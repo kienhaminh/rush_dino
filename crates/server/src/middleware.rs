@@ -19,6 +19,7 @@ use rushdino_common::AppConfig;
 use rushdino_security::auth_hmac::{verify_request, AuthError, NonceCache};
 
 use crate::routes::dashboard_auth::dashboard_session_cookie_from_headers;
+use crate::routes::providers::{MODEL_SOURCE_HEADER, REMOTE_VERIFIED_HEADER};
 use crate::state::AppState;
 
 // ---------------------------------------------------------------------------
@@ -30,13 +31,14 @@ use crate::state::AppState;
 /// If the `security.allowed_origins` list is empty, falls back to a
 /// localhost-only policy (safe default for local dev).
 pub fn cors_layer(config: &AppConfig) -> CorsLayer {
+    let cors = CorsLayer::new()
+        .allow_methods(tower_http::cors::Any)
+        .allow_headers(tower_http::cors::Any)
+        .expose_headers([MODEL_SOURCE_HEADER, REMOTE_VERIFIED_HEADER]);
     let origins = &config.security.allowed_origins;
     if origins.is_empty() {
         let localhost: HeaderValue = "http://localhost:3000".parse().expect("valid origin");
-        return CorsLayer::new()
-            .allow_methods(tower_http::cors::Any)
-            .allow_headers(tower_http::cors::Any)
-            .allow_origin(localhost);
+        return cors.allow_origin(localhost);
     }
 
     let parsed: Vec<HeaderValue> = origins
@@ -51,16 +53,10 @@ pub fn cors_layer(config: &AppConfig) -> CorsLayer {
              Fix the values in security.allowed_origins."
         );
         let localhost: HeaderValue = "http://localhost:3000".parse().expect("valid origin");
-        return CorsLayer::new()
-            .allow_methods(tower_http::cors::Any)
-            .allow_headers(tower_http::cors::Any)
-            .allow_origin(localhost);
+        return cors.allow_origin(localhost);
     }
 
-    CorsLayer::new()
-        .allow_methods(tower_http::cors::Any)
-        .allow_headers(tower_http::cors::Any)
-        .allow_origin(parsed)
+    cors.allow_origin(parsed)
 }
 
 // ---------------------------------------------------------------------------

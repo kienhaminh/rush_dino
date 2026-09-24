@@ -35,7 +35,11 @@ impl ProviderService {
                 api_key.clone(),
                 Some("ollama".to_owned()),
             ))),
-            ProviderConfig::OpenAI { auth, model, base_url } => {
+            ProviderConfig::OpenAI {
+                auth,
+                model,
+                base_url,
+            } => {
                 let base_url = base_url
                     .as_deref()
                     .map(str::trim)
@@ -99,13 +103,25 @@ impl ProviderService {
         }
     }
 
-    pub async fn list_models(&self) -> Result<Vec<ModelInfo>> {
+    /// Returns the provider kind's static local catalog. This does not contact
+    /// the provider and does not establish that any model is remotely available
+    /// or enabled for the current account.
+    pub fn static_model_catalog(&self) -> Vec<ModelInfo> {
         let kind = match self {
             Self::Ollama(_) => ProviderKind::Ollama,
             Self::OpenAI(_) => ProviderKind::OpenAI,
             Self::Anthropic(_) => ProviderKind::Anthropic,
         };
-        Ok(catalog::get_static_models(kind))
+        catalog::get_static_models(kind)
+    }
+
+    /// Backward-compatible alias for [`Self::static_model_catalog`].
+    ///
+    /// Despite its historical name, this method does not query a remote model
+    /// endpoint. Use an explicitly defined inference probe when remote
+    /// connectivity or model access needs to be verified.
+    pub async fn list_models(&self) -> Result<Vec<ModelInfo>> {
+        Ok(self.static_model_catalog())
     }
 
     pub fn model(&self) -> &str {
