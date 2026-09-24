@@ -282,6 +282,7 @@ fn fake_connections_require_test_mode_and_api_connections_reference_provider_pro
     let mut pilot = valid_pilot(&repo_root(&temp));
     pilot.connection_profiles = vec![PilotConnectionProfile::Fake {
         id: "fake_test".to_owned(),
+        probe: None,
     }];
     pilot.workspaces[0].connection_profile_ids = vec!["fake_test".to_owned()];
     assert!(has_code(
@@ -312,6 +313,81 @@ fn fake_connections_require_test_mode_and_api_connections_reference_provider_pro
         base_url: None,
     }];
     assert!(pilot.validate(&profiles).is_empty());
+}
+
+#[test]
+fn fake_probe_config_is_optional_backward_compatible_and_validated() {
+    let legacy: PilotConnectionProfile = serde_json::from_value(serde_json::json!({
+        "kind": "fake",
+        "id": "legacy_fake"
+    }))
+    .expect("old fake profile JSON remains valid");
+    assert!(matches!(
+        legacy,
+        PilotConnectionProfile::Fake { probe: None, .. }
+    ));
+
+    let temp = repository();
+    let root = repo_root(&temp);
+    let mut pilot = valid_pilot(&root);
+    let config_dir = root.join(".fake-config");
+    fs::create_dir_all(&config_dir).expect("fake config directory");
+    pilot.test_mode = true;
+    pilot.connection_profiles = vec![PilotConnectionProfile::Fake {
+        id: "fake_test".to_owned(),
+        probe: Some(super::FakeProbeConfig {
+            executable: root.join("bin/codex"),
+            home: root.join(".pilot-home"),
+            config_dir: config_dir.clone(),
+            path: vec![root.join("bin")],
+            account_id: "fixture_account".to_owned(),
+            keychain_scope: "fixture_keychain".to_owned(),
+            version: "1".to_owned(),
+            allowed_classes: vec![
+                super::ProbeClass::Metadata,
+                super::ProbeClass::Protocol,
+                super::ProbeClass::Auth,
+                super::ProbeClass::Inference,
+                super::ProbeClass::Tool,
+                super::ProbeClass::Lifecycle,
+            ],
+            timeout_ms: 5_000,
+            max_output_bytes: 16_384,
+            freshness_seconds: 300,
+            setup_budget_id: "budget_default".to_owned(),
+        }),
+    }];
+    pilot.workspaces[0].connection_profile_ids = vec!["fake_test".to_owned()];
+    assert!(pilot.validate(&[]).is_empty());
+
+    let mut invalid = pilot.clone();
+    let PilotConnectionProfile::Fake {
+        probe: Some(probe), ..
+    } = &mut invalid.connection_profiles[0]
+    else {
+        unreachable!();
+    };
+    probe.version = "2".to_owned();
+    probe.account_id = "private-sentinel=secret".to_owned();
+    probe.allowed_classes.push(super::ProbeClass::Tool);
+    probe.timeout_ms = 30_001;
+    probe.setup_budget_id = "missing_budget".to_owned();
+    probe.config_dir = root.join("missing");
+    let errors = invalid.validate(&[]);
+    assert!(has_code(
+        &errors,
+        PilotSetupErrorCode::InvalidConnectionProfile
+    ));
+    assert!(has_code(&errors, PilotSetupErrorCode::MissingReference));
+    let safe_errors = serde_json::to_string(&errors).unwrap();
+    assert!(!safe_errors.contains("private-sentinel"));
+    assert!(!safe_errors.contains("secret"));
+
+    let encoded = serde_json::to_value(&pilot.connection_profiles[0]).unwrap();
+    assert!(serde_json::from_value::<PilotConnectionProfile>(encoded.clone()).is_ok());
+    let mut unknown = encoded;
+    unknown["probe"]["environment"] = serde_json::json!({"TOKEN":"fixture"});
+    assert!(serde_json::from_value::<PilotConnectionProfile>(unknown).is_err());
 }
 
 #[test]

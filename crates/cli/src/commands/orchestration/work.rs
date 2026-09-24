@@ -12,7 +12,8 @@ use crate::api_client::ApiClient;
 mod envelope;
 mod ids;
 
-use ids::{validate_command_id, validate_work_id};
+use ids::validate_command_id;
+pub(super) use ids::validate_work_id;
 
 #[derive(Args, Debug)]
 pub struct WorkArgs {
@@ -60,6 +61,22 @@ enum WorkAction {
     },
     /// Read the durable receipt for a create command.
     Receipt { work_id: String, command_id: String },
+    /// Resume a waiting Work and retain its exact command envelope at PATH.
+    Resume {
+        work_id: String,
+        #[arg(long)]
+        expected_work_version: u64,
+        #[arg(long)]
+        connection_id: Option<String>,
+        #[arg(long, value_name = "PATH")]
+        envelope: PathBuf,
+    },
+    /// Replay a retained Work resume envelope against its original Work.
+    ResumeRetry {
+        work_id: String,
+        #[arg(long, value_name = "PATH")]
+        envelope: PathBuf,
+    },
 }
 
 pub async fn run(args: WorkArgs) -> Result<()> {
@@ -137,6 +154,46 @@ pub async fn run(args: WorkArgs) -> Result<()> {
                 .await?;
             print_json(&result)
         }
+        WorkAction::Resume {
+            work_id,
+            expected_work_version,
+            connection_id,
+            envelope: path,
+        } => {
+            let work_id = validate_work_id(&work_id)?;
+            let connection_id = connection_id
+                .as_deref()
+                .map(super::connections::validate_connection_id)
+                .transpose()?;
+            let command = serde_json::json!({
+                "schemaVersion": 1,
+                "commandId": Uuid::new_v4().to_string(),
+                "operation": "resume",
+                "expectedWorkVersion": expected_work_version,
+                "expectedRevisionId": null,
+                "payload": {
+                    "preferredConnectionId": connection_id,
+                    "task": "planner"
+                }
+            });
+            let bytes = serde_json::to_vec(&command)
+                .map_err(|_| AppError::Validation("Cannot serialize resume envelope".into()))?;
+            super::connections::validate_resume_bytes(&bytes)?;
+            let retained = super::connections::persist_resume(&path, work_id, &bytes).await?;
+            let result = super::connections::post_resume(&retained, work_id, &bytes).await?;
+            eprintln!("Work resume envelope retained at {}", retained.display());
+            print_json(&result)
+        }
+        WorkAction::ResumeRetry {
+            work_id,
+            envelope: path,
+        } => {
+            let work_id = validate_work_id(&work_id)?;
+            let (retained, bytes) = super::connections::read_resume(&path, work_id).await?;
+            super::connections::validate_resume_bytes(&bytes)?;
+            let result = super::connections::post_resume(&retained, work_id, &bytes).await?;
+            print_json(&result)
+        }
     }
 }
 
@@ -146,7 +203,7 @@ fn validate_envelope(bytes: &[u8]) -> Result<()> {
         .map_err(AppError::Validation)
 }
 
-async fn persist_envelope(path: &std::path::Path, bytes: &[u8]) -> Result<PathBuf> {
+pub(super) async fn persist_envelope(path: &std::path::Path, bytes: &[u8]) -> Result<PathBuf> {
     let path = path.to_path_buf();
     let bytes = bytes.to_vec();
     tokio::task::spawn_blocking(move || envelope::persist_new(&path, &bytes))
@@ -154,7 +211,7 @@ async fn persist_envelope(path: &std::path::Path, bytes: &[u8]) -> Result<PathBu
         .map_err(|_| AppError::Agent("Work envelope persistence task failed".into()))?
 }
 
-async fn read_envelope(path: &std::path::Path) -> Result<(PathBuf, Vec<u8>)> {
+pub(super) async fn read_envelope(path: &std::path::Path) -> Result<(PathBuf, Vec<u8>)> {
     let path = path.to_path_buf();
     tokio::task::spawn_blocking(move || envelope::read_retained(&path))
         .await

@@ -3,6 +3,7 @@ use rushdino_common::{AppError, Result};
 
 use crate::api_client::ApiClient;
 
+mod connections;
 mod work;
 
 #[derive(Args, Debug)]
@@ -19,6 +20,17 @@ enum OrchestrationAction {
     Status,
     /// Submit and inspect durable pilot Work records.
     Work(Box<work::WorkArgs>),
+    /// Inspect sanitized task-scoped connection readiness.
+    Connections {
+        #[arg(long)]
+        work_id: Option<String>,
+        #[arg(long, value_enum)]
+        task: Option<connections::Task>,
+    },
+    /// Record a classified connection probe and retain it for exact retry.
+    Probe(connections::ProbeArgs),
+    /// Replay a retained probe against its original connection.
+    ProbeRetry(connections::ProbeRetryArgs),
 }
 
 pub async fn run(args: OrchestrationArgs) -> Result<()> {
@@ -26,6 +38,11 @@ pub async fn run(args: OrchestrationArgs) -> Result<()> {
         OrchestrationAction::Profiles => inspect("/api/orchestration/profiles").await,
         OrchestrationAction::Status => inspect("/api/orchestration/status").await,
         OrchestrationAction::Work(args) => work::run(*args).await,
+        OrchestrationAction::Connections { work_id, task } => {
+            connections::list(work_id.as_deref(), task).await
+        }
+        OrchestrationAction::Probe(args) => connections::probe(args).await,
+        OrchestrationAction::ProbeRetry(args) => connections::probe_retry(args).await,
     }
 }
 

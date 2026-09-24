@@ -1,7 +1,7 @@
 use rushdino_common::{AppError, Result};
 use uuid::Uuid;
 
-pub(super) fn validate_work_id(id: &str) -> Result<&str> {
+pub(in crate::commands::orchestration) fn validate_work_id(id: &str) -> Result<&str> {
     let Some(uuid) = id.strip_prefix("work_") else {
         return Err(AppError::Validation("Invalid workId".into()));
     };

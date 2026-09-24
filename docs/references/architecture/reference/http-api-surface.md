@@ -158,3 +158,13 @@ Work IDs use the `work_` namespace and are rejected by generic run/abort routes.
 The Work stores its immutable policy/budget/base commit and absolute deadline;
 no executor or legacy run is launched by these endpoints. See the pilot setup
 reference above for the envelope and CLI commands.
+
+Pilot connection inspection uses signed `GET /api/orchestration/connections`
+with optional `workId` and `task` query parameters. Classified probes use
+`POST /api/orchestration/connections/:id/probes`; only explicitly configured
+external fake fixtures are executable in P0. A strict command envelope binds the
+context fingerprint, task/class, target, expected version and durable command ID.
+`POST /api/orchestration/works/:workId/commands` currently accepts only `resume`
+with a typed payload. It revalidates fresh task evidence and queues eligible Work,
+without resetting its budget/deadline or clearing unknown effects. A command
+receipt acknowledges admission; poll Work/connections for observed results.

@@ -112,13 +112,21 @@ pub async fn get_work(
             .expire_waiting_work(&owner, &work_id)
             .await?;
     }
-    state
+    let mut snapshot = state
         .orchestration
         .store
         .get_work(&owner, &work_id)
         .await?
-        .map(Json)
-        .ok_or_else(missing)
+        .ok_or_else(missing)?;
+    snapshot["connections"] = state
+        .orchestration
+        .connection_report(
+            &owner,
+            Some(&work_id),
+            rushdino_common::orchestration::ProbeTask::Planner,
+        )
+        .await?;
+    Ok(Json(snapshot))
 }
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]

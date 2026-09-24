@@ -5,8 +5,9 @@ use semver::Version;
 use crate::{
     config::ProviderProfile,
     orchestration::{
-        PilotBudget, PilotCliAuthMode, PilotCliVersionPolicy, PilotConfig, PilotConnectionProfile,
-        PilotNetworkPolicy, PilotScope, PilotSetupError, PilotSetupErrorCode,
+        FakeProbeConfig, PilotBudget, PilotCliAuthMode, PilotCliVersionPolicy, PilotConfig,
+        PilotConnectionProfile, PilotNetworkPolicy, PilotScope, PilotSetupError,
+        PilotSetupErrorCode,
     },
 };
 
@@ -24,7 +25,13 @@ pub(super) fn validate_resources(
         validate_budget(budget, errors);
     }
     for connection in &pilot.connection_profiles {
-        validate_connection(connection, pilot.test_mode, provider_profiles, errors);
+        validate_connection(
+            connection,
+            pilot.test_mode,
+            provider_profiles,
+            &pilot.budgets,
+            errors,
+        );
     }
 }
 
@@ -100,6 +107,7 @@ fn validate_connection(
     connection: &PilotConnectionProfile,
     test_mode: bool,
     provider_profiles: &[ProviderProfile],
+    budgets: &[PilotBudget],
     errors: &mut Vec<PilotSetupError>,
 ) {
     match connection {
@@ -135,14 +143,95 @@ fn validate_connection(
                 ));
             }
         }
-        PilotConnectionProfile::Fake { .. } if !test_mode => {
-            errors.push(error(
-                PilotSetupErrorCode::FakeRequiresTestMode,
-                "connection_profiles",
-                "Fake connections require test mode.",
-            ));
+        PilotConnectionProfile::Fake { probe, .. } => {
+            if !test_mode {
+                errors.push(error(
+                    PilotSetupErrorCode::FakeRequiresTestMode,
+                    "connection_profiles",
+                    "Fake connections require test mode.",
+                ));
+            }
+            if let Some(probe) = probe {
+                validate_fake_probe(probe, budgets, errors);
+            }
         }
-        PilotConnectionProfile::Fake { .. } => {}
+    }
+}
+
+fn validate_fake_probe(
+    probe: &FakeProbeConfig,
+    budgets: &[PilotBudget],
+    errors: &mut Vec<PilotSetupError>,
+) {
+    validate_absolute_existing_path(
+        &probe.executable,
+        false,
+        "connection_profiles.probe.executable",
+        errors,
+    );
+    validate_absolute_existing_path(&probe.home, true, "connection_profiles.probe.home", errors);
+    validate_absolute_existing_path(
+        &probe.config_dir,
+        true,
+        "connection_profiles.probe.config_dir",
+        errors,
+    );
+    for path in &probe.path {
+        validate_absolute_existing_path(path, true, "connection_profiles.probe.path", errors);
+    }
+
+    if !is_valid_id(&probe.account_id) || !is_valid_id(&probe.keychain_scope) {
+        errors.push(error(
+            PilotSetupErrorCode::InvalidConnectionProfile,
+            "connection_profiles.probe",
+            "The fake probe identifiers are invalid.",
+        ));
+    }
+    if probe.version != "1" {
+        errors.push(error(
+            PilotSetupErrorCode::InvalidConnectionProfile,
+            "connection_profiles.probe.version",
+            "The fake probe protocol version is unsupported.",
+        ));
+    }
+    let mut classes = HashSet::new();
+    if probe.allowed_classes.is_empty()
+        || probe
+            .allowed_classes
+            .iter()
+            .any(|class| !classes.insert(*class))
+    {
+        errors.push(error(
+            PilotSetupErrorCode::InvalidConnectionProfile,
+            "connection_profiles.probe.allowed_classes",
+            "The fake probe class allowlist is empty or duplicated.",
+        ));
+    }
+    if !(1..=30_000).contains(&probe.timeout_ms)
+        || !(1..=65_536).contains(&probe.max_output_bytes)
+        || !(1..=3_600).contains(&probe.freshness_seconds)
+    {
+        errors.push(error(
+            PilotSetupErrorCode::InvalidConnectionProfile,
+            "connection_profiles.probe",
+            "Fake probe resource limits are outside the supported bounds.",
+        ));
+    }
+    if !is_valid_id(&probe.setup_budget_id) {
+        errors.push(error(
+            PilotSetupErrorCode::InvalidConnectionProfile,
+            "connection_profiles.probe.setup_budget_id",
+            "The fake probe setup budget identifier is invalid.",
+        ));
+    } else if !budgets
+        .iter()
+        .any(|budget| budget.id == probe.setup_budget_id)
+    {
+        errors.push(error(
+            PilotSetupErrorCode::MissingReference,
+            "connection_profiles.probe.setup_budget_id",
+            "The fake probe setup budget does not exist.",
+        ));
     }
 }
 

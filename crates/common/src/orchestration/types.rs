@@ -153,13 +153,94 @@ pub enum PilotConnectionProfile {
     Fake {
         #[serde(default)]
         id: String,
+        /// Optional test-only process configuration. Missing stays unknown for
+        /// older fake profiles and never implies that a probe is ready.
+        #[serde(default)]
+        probe: Option<FakeProbeConfig>,
     },
 }
 
 impl PilotConnectionProfile {
     pub fn id(&self) -> &str {
         match self {
-            Self::NativeCli { id, .. } | Self::Api { id, .. } | Self::Fake { id } => id,
+            Self::NativeCli { id, .. } | Self::Api { id, .. } | Self::Fake { id, .. } => id,
+        }
+    }
+}
+
+/// Explicit paths and bounded permissions for a versioned external fake CLI.
+/// This is accepted only in pilot test mode and contains no environment values.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FakeProbeConfig {
+    #[serde(default)]
+    pub executable: PathBuf,
+    #[serde(default)]
+    pub home: PathBuf,
+    #[serde(default)]
+    pub config_dir: PathBuf,
+    #[serde(default)]
+    pub path: Vec<PathBuf>,
+    #[serde(default)]
+    pub account_id: String,
+    #[serde(default)]
+    pub keychain_scope: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub allowed_classes: Vec<ProbeClass>,
+    #[serde(default)]
+    pub timeout_ms: u64,
+    #[serde(default)]
+    pub max_output_bytes: u64,
+    #[serde(default)]
+    pub freshness_seconds: u64,
+    #[serde(default)]
+    pub setup_budget_id: String,
+}
+
+/// A bounded D2 readiness observation class.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeClass {
+    Metadata,
+    Protocol,
+    Auth,
+    Inference,
+    Tool,
+    Lifecycle,
+}
+
+impl ProbeClass {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Metadata => "metadata",
+            Self::Protocol => "protocol",
+            Self::Auth => "auth",
+            Self::Inference => "inference",
+            Self::Tool => "tool",
+            Self::Lifecycle => "lifecycle",
+        }
+    }
+}
+
+/// The Work role whose readiness is being checked.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeTask {
+    Planner,
+    Code,
+    Test,
+    Review,
+}
+
+impl ProbeTask {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Planner => "planner",
+            Self::Code => "code",
+            Self::Test => "test",
+            Self::Review => "review",
         }
     }
 }
