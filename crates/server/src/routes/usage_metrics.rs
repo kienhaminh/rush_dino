@@ -260,7 +260,7 @@ pub(crate) fn compute_usage_costs(
 fn pricing_document() -> &'static PricingDocument {
     static PRICING: OnceLock<PricingDocument> = OnceLock::new();
     PRICING.get_or_init(|| {
-        serde_json::from_str(include_str!("../../../../docs/provider-model-prices.json"))
+        serde_json::from_str(include_str!("../../data/provider-model-prices.json"))
             .expect("provider-model-prices.json must remain valid")
     })
 }

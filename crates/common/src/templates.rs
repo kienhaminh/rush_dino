@@ -1,14 +1,13 @@
-pub const AGENTS_MD: &str = include_str!("../../../docs/references/templates/AGENTS.md");
-pub const BOOT_MD: &str = include_str!("../../../docs/references/templates/BOOT.md");
-pub const BOOTSTRAP_MD: &str = include_str!("../../../docs/references/templates/BOOTSTRAP.md");
-pub const HEARTBEAT_MD: &str = include_str!("../../../docs/references/templates/HEARTBEAT.md");
-pub const IDENTITY_MD: &str = include_str!("../../../docs/references/templates/IDENTITY.md");
-pub const SOUL_MD: &str = include_str!("../../../docs/references/templates/SOUL.md");
-pub const TOOLS_MD: &str = include_str!("../../../docs/references/templates/TOOLS.md");
-pub const USER_MD: &str = include_str!("../../../docs/references/templates/USER.md");
-pub const CONFIG_TOML: &str = include_str!("../../../docs/references/templates/config.toml");
-pub const CREDENTIALS_TOML: &str =
-    include_str!("../../../docs/references/templates/credentials.toml");
+pub const AGENTS_MD: &str = include_str!("../templates/AGENTS.md");
+pub const BOOT_MD: &str = include_str!("../templates/BOOT.md");
+pub const BOOTSTRAP_MD: &str = include_str!("../templates/BOOTSTRAP.md");
+pub const HEARTBEAT_MD: &str = include_str!("../templates/HEARTBEAT.md");
+pub const IDENTITY_MD: &str = include_str!("../templates/IDENTITY.md");
+pub const SOUL_MD: &str = include_str!("../templates/SOUL.md");
+pub const TOOLS_MD: &str = include_str!("../templates/TOOLS.md");
+pub const USER_MD: &str = include_str!("../templates/USER.md");
+pub const CONFIG_TOML: &str = include_str!("../templates/config.toml");
+pub const CREDENTIALS_TOML: &str = include_str!("../templates/credentials.toml");
 
 /// Returns the template content, stripping YAML frontmatter if present.
 pub fn get_template(content: &'static str) -> &'static str {
