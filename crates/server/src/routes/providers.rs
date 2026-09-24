@@ -4,14 +4,15 @@ use crate::state::AppState;
 use crate::state::{PendingOAuthSession, PendingOAuthStore};
 use axum::{
     extract::{Path, State},
+    http::{header::HeaderName, HeaderValue},
+    response::{IntoResponse, Response},
     Json,
 };
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, AppError, CredentialsConfig, Result,
 };
-use rushdino_providers::types::{AnthropicAuth, ModelInfo, OpenAIAuth, ProviderConfig};
-use rushdino_providers::ProviderService;
+use rushdino_providers::types::ModelInfo;
 use serde::{Deserialize, Serialize};
 
 const OAUTH_PENDING_TTL: Duration = Duration::from_secs(300);
@@ -46,9 +47,16 @@ pub struct StartOAuthResponse {
 pub struct VerifyProviderResponse {
     pub ok: bool,
     pub source: String,
+    pub verification: String,
+    pub remote_verified: bool,
     pub message: String,
     pub model_count: usize,
 }
+
+pub(crate) const MODEL_SOURCE_HEADER: HeaderName =
+    HeaderName::from_static("x-rushdino-model-source");
+pub(crate) const REMOTE_VERIFIED_HEADER: HeaderName =
+    HeaderName::from_static("x-rushdino-remote-verified");
 
 #[derive(Debug, Deserialize)]
 pub struct CompleteOAuthRequest {
@@ -338,75 +346,35 @@ pub async fn delete_profile(
 pub async fn list_provider_models(
     State(state): State<AppState>,
     Path(profile_id): Path<String>,
-) -> Result<Json<Vec<ModelInfo>>> {
-    let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
+) -> Result<Response> {
     let config = AppConfig::load_from_path(&state.config_path)?;
-    let (profile, secrets, defaults) =
-        load_profile_runtime_state(&config, &credentials, &profile_id)?;
-    let Some(provider_config) = build_provider_config(&profile, &secrets) else {
-        return Ok(Json(defaults));
-    };
-
-    let provider = ProviderService::from_config(&provider_config)?;
-    match provider.list_models().await {
-        Ok(models) if !models.is_empty() => Ok(Json(normalize_models(models, &defaults))),
-        Err(e) => {
-            tracing::error!("Failed to fetch models from API: {e}");
-            Ok(Json(defaults))
-        }
-        _ => {
-            tracing::error!("API returned empty models list, falling back to defaults.");
-            Ok(Json(defaults))
-        }
-    }
+    let (_, models) = load_profile_catalog(&config, &profile_id)?;
+    Ok(catalog_response(models))
 }
 
 pub async fn verify_provider_connection(
     State(state): State<AppState>,
     Path(profile_id): Path<String>,
 ) -> Result<Json<VerifyProviderResponse>> {
-    let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
     let config = AppConfig::load_from_path(&state.config_path)?;
-    let (profile, secrets, defaults) =
-        load_profile_runtime_state(&config, &credentials, &profile_id)?;
+    let (_, models) = load_profile_catalog(&config, &profile_id)?;
 
-    let Some(provider_config) = build_provider_config(&profile, &secrets) else {
-        return Ok(Json(VerifyProviderResponse {
-            ok: false,
-            source: "missing_credentials".to_owned(),
-            message: "No API key or OAuth token is saved for this profile yet.".to_owned(),
-            model_count: defaults.len(),
-        }));
-    };
-
-    let provider = ProviderService::from_config(&provider_config)?;
-    match provider.list_models().await {
-        Ok(models) if !models.is_empty() => Ok(Json(VerifyProviderResponse {
-            ok: true,
-            source: "remote".to_owned(),
-            message: "Connected successfully and fetched models from the provider.".to_owned(),
-            model_count: normalize_models(models, &defaults).len(),
-        })),
-        Ok(_) => Ok(Json(VerifyProviderResponse {
-            ok: false,
-            source: "empty_remote".to_owned(),
-            message: "The provider responded, but returned an empty model list.".to_owned(),
-            model_count: 0,
-        })),
-        Err(error) => Ok(Json(VerifyProviderResponse {
-            ok: false,
-            source: "remote_error".to_owned(),
-            message: error.to_string(),
-            model_count: defaults.len(),
-        })),
-    }
+    Ok(Json(VerifyProviderResponse {
+        // `ok` remains false for compatibility with callers that used it as a
+        // readiness signal. Loading a local catalog does not verify a provider.
+        ok: false,
+        source: "static_catalog".to_owned(),
+        verification: "not_performed".to_owned(),
+        remote_verified: false,
+        message: "The local model catalog is available. No provider request or credential validation was performed; catalog entries do not establish remote availability, account entitlement, or inference readiness.".to_owned(),
+        model_count: models.len(),
+    }))
 }
 
-fn load_profile_runtime_state(
+fn load_profile_catalog(
     config: &AppConfig,
-    credentials: &CredentialsConfig,
     profile_id: &str,
-) -> Result<(ProviderProfile, ProfileSecrets, Vec<ModelInfo>)> {
+) -> Result<(ProviderProfile, Vec<ModelInfo>)> {
     let profile = config
         .profiles
         .iter()
@@ -414,112 +382,25 @@ fn load_profile_runtime_state(
         .cloned()
         .ok_or_else(|| AppError::Validation(format!("Profile not found: {}", profile_id)))?;
 
-    let secrets = credentials
-        .profiles
-        .get(profile_id)
-        .cloned()
-        .unwrap_or_default();
-
     let defaults = rushdino_providers::catalog::get_static_models_for_auth(
         profile.provider_kind.clone(),
         &profile.auth_method,
     );
 
-    Ok((profile, secrets, defaults))
+    Ok((profile, defaults))
 }
 
-fn build_provider_config(
-    profile: &ProviderProfile,
-    secrets: &ProfileSecrets,
-) -> Option<ProviderConfig> {
-    match profile.provider_kind {
-        Provider::Ollama => {
-            let mut base_url = profile
-                .base_url
-                .clone()
-                .unwrap_or_else(|| "http://localhost:11434/v1".to_owned());
-            if !base_url.ends_with("/v1") && !base_url.ends_with("/v1/") {
-                base_url = format!("{}/v1", base_url.trim_end_matches('/'));
-            }
-            Some(ProviderConfig::Ollama {
-                base_url,
-                model: profile.default_model.clone(),
-                api_key: None,
-            })
-        }
-        Provider::OpenAI => {
-            let bearer = secrets
-                .api_key
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)?;
-            Some(ProviderConfig::OpenAI {
-                auth: OpenAIAuth::ApiKey { api_key: bearer },
-                model: profile.default_model.clone(),
-                base_url: profile.base_url.clone(),
-            })
-        }
-        Provider::Anthropic => {
-            let auth = if profile.auth_method == AuthMethod::OAuth {
-                let access_token = secrets
-                    .access_token
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)?;
-                AnthropicAuth::OAuth { access_token }
-            } else {
-                let api_key = secrets
-                    .api_key
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)?;
-                AnthropicAuth::ApiKey { api_key }
-            };
-            Some(ProviderConfig::Anthropic {
-                auth,
-                model: profile.default_model.clone(),
-            })
-        }
-    }
-}
-
-fn normalize_models(mut models: Vec<ModelInfo>, defaults: &[ModelInfo]) -> Vec<ModelInfo> {
-    // Filter returned models to those that match our static catalog selection
-    // for the profile's authentication method.
-    //
-    // (This avoids relying on a fragile `id.contains("codex")` heuristic,
-    // since Codex models can now include IDs like `gpt-5.4`.)
-    models.retain(|m| defaults.iter().any(|d| d.id == m.id));
-
-    for model in models.iter_mut() {
-        if let Some(default_model) = defaults.iter().find(|d| d.id == model.id) {
-            if model.name.is_none() {
-                model.name = default_model.name.clone();
-            }
-            if model.description.is_none() {
-                model.description = default_model.description.clone();
-            }
-            if model.context_window.is_none() {
-                model.context_window = default_model.context_window;
-            }
-            if model.is_reasoning.is_none() || model.is_reasoning == Some(false) {
-                model.is_reasoning = default_model.is_reasoning;
-            }
-        }
-    }
-
-    models.sort_by(
-        |a, b| match (a.description.is_some(), b.description.is_some()) {
-            (true, false) => std::cmp::Ordering::Less,
-            (false, true) => std::cmp::Ordering::Greater,
-            _ => a.id.cmp(&b.id),
-        },
+fn catalog_response(models: Vec<ModelInfo>) -> Response {
+    let mut response = Json(models).into_response();
+    response.headers_mut().insert(
+        MODEL_SOURCE_HEADER.clone(),
+        HeaderValue::from_static("static_catalog"),
     );
-
-    models
+    response.headers_mut().insert(
+        REMOTE_VERIFIED_HEADER.clone(),
+        HeaderValue::from_static("false"),
+    );
+    response
 }
 
 #[cfg(test)]

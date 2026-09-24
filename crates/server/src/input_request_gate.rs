@@ -108,7 +108,7 @@ impl InputRequestGate {
             .values()
             .map(|entry| (entry.created_at, entry.request.clone()))
             .collect::<Vec<_>>();
-        pending.sort_by(|a, b| b.0.cmp(&a.0));
+        pending.sort_by_key(|entry| std::cmp::Reverse(entry.0));
         pending.into_iter().map(|(_, request)| request).collect()
     }
 
@@ -121,7 +121,7 @@ impl InputRequestGate {
             .filter(|entry| entry.request.conversation_id == conversation_id)
             .map(|entry| (entry.created_at, entry.request.clone()))
             .collect::<Vec<_>>();
-        pending.sort_by(|a, b| a.0.cmp(&b.0));
+        pending.sort_by_key(|entry| entry.0);
         pending.into_iter().map(|(_, request)| request).collect()
     }
 

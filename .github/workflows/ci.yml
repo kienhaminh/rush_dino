@@ -13,6 +13,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
       - name: Check
         run: cargo check --workspace
       - name: Clippy

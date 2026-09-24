@@ -1,29 +1,16 @@
-use std::{path::Path, sync::Arc, time::Duration};
+mod support;
+
+use std::{path::Path, time::Duration};
 
 use axum::Router;
 use futures::{SinkExt, StreamExt};
 use reqwest::StatusCode;
-use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
-    db, init, AppConfig, CredentialsConfig,
-};
-use rushdino_server::build_app;
+use rushdino_common::config::{AuthMethod, Provider, ProviderProfile};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 async fn create_test_app(home: &Path) -> Router {
-    init::ensure_rushdino_dir_at(home).expect("create rushdino home");
-    std::fs::write(
-        home.join("agents").join("software-engineer.md"),
-        "---\nname: software-engineer\ndescription: Offline websocket smoke agent\n---\n\nYou are the offline websocket smoke-test agent.\n",
-    )
-    .expect("seed default workflow agent");
-
-    let config_path = home.join("config.toml");
-    let credentials_path = home.join("credentials.toml");
-
-    let mut config = AppConfig::load_from_path(&config_path).expect("load default config");
     let default_profile = ProviderProfile {
         id: "offline-ollama-default".to_owned(),
         name: "Offline Ollama Default".to_owned(),
@@ -40,32 +27,7 @@ async fn create_test_app(home: &Path) -> Router {
         default_model: "codellama".to_owned(),
         base_url: Some("http://127.0.0.1:11435".to_owned()),
     };
-    config.default_profile_id = Some(default_profile.id.clone());
-    config.profiles = vec![default_profile, override_profile];
-    config.save_to_path(&config_path).expect("save config");
-
-    CredentialsConfig::default()
-        .save_to_path(&credentials_path)
-        .expect("save credentials");
-
-    let pool = Arc::new(
-        db::init_pool(&home.join("data.db"))
-            .await
-            .expect("init pool"),
-    );
-    db::run_migrations(pool.as_ref())
-        .await
-        .expect("run migrations");
-
-    build_app(
-        Arc::new(config),
-        Arc::new(CredentialsConfig::default()),
-        config_path,
-        credentials_path,
-        pool,
-    )
-    .await
-    .expect("build app")
+    support::create_test_app(home, vec![default_profile, override_profile]).await
 }
 
 async fn spawn_test_server(home: &Path) -> (String, tokio::task::JoinHandle<()>) {

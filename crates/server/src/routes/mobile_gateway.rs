@@ -96,7 +96,7 @@ pub async fn connect_mobile_gateway(
 ) -> impl IntoResponse {
     let auth = match authenticate_mobile_gateway(&state, &headers).await {
         Ok(auth) => auth,
-        Err(response) => return response,
+        Err(response) => return response.into_response(),
     };
     let config = load_runtime_config(&state);
     let publish_host = match mobile_publish_host(&config) {
@@ -142,7 +142,7 @@ pub async fn ws_mobile_gateway(
 ) -> impl IntoResponse {
     let auth = match authenticate_mobile_gateway(&state, &headers).await {
         Ok(auth) => auth,
-        Err(response) => return response,
+        Err(response) => return response.into_response(),
     };
     let gateway_session = match state
         .gateway_sessions
@@ -278,13 +278,12 @@ async fn handle_mobile_socket(
 async fn authenticate_mobile_gateway(
     state: &AppState,
     headers: &HeaderMap,
-) -> std::result::Result<AuthenticatedMobileGatewayKey, axum::response::Response> {
+) -> std::result::Result<AuthenticatedMobileGatewayKey, (StatusCode, Json<serde_json::Value>)> {
     let Some(token) = bearer_token(headers) else {
         return Err((
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "mobile_api_key_required" })),
-        )
-            .into_response());
+        ));
     };
 
     match state.mobile_gateway.validate_key(&token).await {
@@ -292,13 +291,11 @@ async fn authenticate_mobile_gateway(
         Ok(None) => Err((
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "mobile_api_key_invalid" })),
-        )
-            .into_response()),
+        )),
         Err(err) => Err((
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": err.to_string() })),
-        )
-            .into_response()),
+        )),
     }
 }
 

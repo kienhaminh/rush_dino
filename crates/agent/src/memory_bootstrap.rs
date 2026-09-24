@@ -105,11 +105,9 @@ pub fn build_truncation_warning_lines(files: &[BootstrapContextFile]) -> Vec<Str
         .iter()
         .map(|f| {
             let injected = f.content.len();
-            let pct = if f.original_len > 0 {
-                ((f.original_len - injected) * 100) / f.original_len
-            } else {
-                0
-            };
+            let pct = std::num::NonZeroUsize::new(f.original_len).map_or(0, |original_len| {
+                ((original_len.get() - injected) * 100) / original_len.get()
+            });
             format!(
                 "{}: {} raw -> {} injected (~{}% removed).",
                 f.label, f.original_len, injected, pct
@@ -281,5 +279,22 @@ mod tests {
         assert!(lines[0].contains("1000 raw"));
         assert!(lines[0].contains("200 injected"));
         assert!(lines[0].contains("80% removed"));
+    }
+
+    #[test]
+    fn build_truncation_warning_lines_handles_zero_original_length() {
+        for content in ["", "truncation marker"] {
+            let files = [BootstrapContextFile {
+                label: "SOUL.md".to_owned(),
+                content: content.to_owned(),
+                truncated: true,
+                original_len: 0,
+            }];
+            let lines = build_truncation_warning_lines(&files);
+            assert_eq!(
+                lines[0],
+                format!("SOUL.md: 0 raw -> {} injected (~0% removed).", content.len())
+            );
+        }
     }
 }

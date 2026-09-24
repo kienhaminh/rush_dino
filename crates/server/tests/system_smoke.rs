@@ -1,29 +1,16 @@
-use std::{path::Path, sync::Arc};
+mod support;
+
+use std::path::Path;
 
 use axum::{
     body::{to_bytes, Body},
     http::{Method, Request, StatusCode},
 };
-use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
-    db, init, AppConfig, CredentialsConfig,
-};
-use rushdino_server::build_app;
+use rushdino_common::config::{AuthMethod, Provider, ProviderProfile};
 use serde_json::{json, Value};
 use tower::util::ServiceExt;
 
 async fn create_test_app(home: &Path) -> axum::Router {
-    init::ensure_rushdino_dir_at(home).expect("create rushdino home");
-    std::fs::write(
-        home.join("agents").join("software-engineer.md"),
-        "---\nname: software-engineer\ndescription: Offline smoke agent\n---\n\nYou are the offline smoke-test agent.\n",
-    )
-    .expect("seed default workflow agent");
-
-    let config_path = home.join("config.toml");
-    let credentials_path = home.join("credentials.toml");
-
-    let mut config = AppConfig::load_from_path(&config_path).expect("load default config");
     let profile = ProviderProfile {
         id: "offline-ollama".to_owned(),
         name: "Offline Ollama".to_owned(),
@@ -32,32 +19,7 @@ async fn create_test_app(home: &Path) -> axum::Router {
         default_model: "llama3.2".to_owned(),
         base_url: Some("http://127.0.0.1:11434".to_owned()),
     };
-    config.default_profile_id = Some(profile.id.clone());
-    config.profiles = vec![profile];
-    config.save_to_path(&config_path).expect("save config");
-
-    CredentialsConfig::default()
-        .save_to_path(&credentials_path)
-        .expect("save credentials");
-
-    let pool = Arc::new(
-        db::init_pool(&home.join("data.db"))
-            .await
-            .expect("init pool"),
-    );
-    db::run_migrations(pool.as_ref())
-        .await
-        .expect("run migrations");
-
-    build_app(
-        Arc::new(config),
-        Arc::new(CredentialsConfig::default()),
-        config_path,
-        credentials_path,
-        pool,
-    )
-    .await
-    .expect("build app")
+    support::create_test_app(home, vec![profile]).await
 }
 
 async fn send_json(
@@ -90,6 +52,108 @@ async fn send_json(
 
 async fn send_empty(app: &axum::Router, method: Method, uri: &str) -> (StatusCode, Value) {
     send_json(app, method, uri, json!({})).await
+}
+
+#[tokio::test]
+async fn startup_reconciles_stale_runs_and_provider_reload_preserves_history() {
+    let home = tempfile::tempdir().expect("create temp home");
+    let pool = rushdino_common::db::init_pool(&home.path().join("data.db"))
+        .await
+        .expect("init pool");
+    rushdino_common::db::run_migrations(&pool)
+        .await
+        .expect("migrate");
+    sqlx::query(
+        "INSERT INTO runtime_runs (id, kind, state, title, provider, model, created_at, updated_at)
+         VALUES ('stale-run', 'assistant', 'running', 'Interrupted run', 'ollama', 'llama3.2', ?1, ?1)",
+    )
+    .bind(chrono::Utc::now().to_rfc3339())
+    .execute(&pool)
+    .await
+    .expect("seed stale run");
+
+    let app = create_test_app(home.path()).await;
+    let recovered = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            let (status, detail) = send_empty(&app, Method::GET, "/api/runs/stale-run").await;
+            assert_eq!(status, StatusCode::OK);
+            // The legacy detail endpoint reads snapshot and events separately.
+            // A response concurrent with recovery may contain the old snapshot
+            // followed by the new event; wait until both observations agree.
+            if detail["snapshot"]["state"] == "failed"
+                && detail["events"].as_array().is_some_and(|events| {
+                    events
+                        .iter()
+                        .any(|event| event["eventType"] == "reconciled_after_restart")
+                })
+            {
+                break detail;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("startup recovery should complete");
+    assert_eq!(recovered["snapshot"]["state"], "failed");
+
+    sqlx::query(
+        "INSERT INTO runtime_runs (id, kind, state, title, provider, model, created_at, updated_at)
+         VALUES ('current-run', 'assistant', 'running', 'Current run', 'ollama', 'llama3.2', ?1, ?1)",
+    )
+    .bind(chrono::Utc::now().to_rfc3339())
+    .execute(&pool)
+    .await
+    .expect("seed current run after startup recovery");
+
+    // Switching to a missing provider and back rebuilds the engine. Durable
+    // history must still come from the same database/shared runtime services.
+    for profile in [Value::Null, json!("offline-ollama")] {
+        let (status, _) = send_json(
+            &app,
+            Method::PATCH,
+            "/api/config",
+            json!({ "default_profile_id": profile }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let (status, after_reload) = send_empty(&app, Method::GET, "/api/runs/stale-run").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(after_reload, recovered);
+    // A second asynchronous startup reconciliation would incorrectly fail a
+    // current run. Give background tasks time to execute after provider reload.
+    for _ in 0..20 {
+        let (status, current) = send_empty(&app, Method::GET, "/api/runs/current-run").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(current["snapshot"]["state"], "running");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        after_reload["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["eventType"] == "reconciled_after_restart")
+            .count(),
+        1
+    );
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn startup_without_provider_keeps_setup_services_available() {
+    let home = tempfile::tempdir().expect("create temp home");
+    let app = support::create_test_app(home.path(), vec![]).await;
+    let (status, health) = send_empty(&app, Method::GET, "/healthz").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(health["status"], "degraded");
+    assert_eq!(health["provider"], "unavailable");
+    let (status, config) = send_empty(&app, Method::GET, "/api/config").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(config["profiles"], json!([]));
+    let (status, auth) = send_empty(&app, Method::GET, "/api/dashboard-auth/status").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(auth["enabled"], false);
 }
 
 #[tokio::test]

@@ -11,7 +11,9 @@ read_when:
 
 ## Server bootstrap and app wiring
 
-- `crates/server/src/lib.rs`: route registration, gateway registration, provider resolution, runtime startup
+- `crates/server/src/lib.rs`: public app/server entry points and route registration
+- `crates/server/src/startup.rs`: provider-independent service construction, gateway registration, and one-shot legacy runtime startup
+- `crates/server/src/provider_runtime.rs`: provider credential resolution and engine refresh within shared runtime state
 - `crates/server/src/state.rs`: shared app state dependencies
 - `crates/server/src/middleware.rs`: auth/rate-limit middleware
 

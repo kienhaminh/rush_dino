@@ -215,16 +215,22 @@ slack_app_token = "..."
 
 ## Server Integration
 
-In `crates/server/src/lib.rs`:
+`crates/server/src/lib.rs::build_app` constructs shared services, consumes their
+startup boundary in `crates/server/src/startup.rs`, and registers the HTTP routes.
+Within that startup boundary:
 
-1. Create `Gateway` instance with `AgentEngine` and SQLite pool
+1. Create `Gateway` with the shared engine handle and SQLite-backed session manager
 2. Register enabled adapters based on config:
    - Telegram (if token present)
    - Discord (if token present)
    - Slack (if both tokens present)
-   - WebChat (always on)
-3. Spawn gateway in background task via `tokio::spawn()`
-4. WebSocket route (`/api/ws/chat`) connects new browser clients to `WebChatAdapter`
+   - WebChat and Mobile (when enabled)
+3. Call `Gateway::start`, which launches the router and enabled adapters
+4. Initialize the provider engine in the existing shared runtime state
+
+The WebSocket route (`/api/ws/chat`) connects clients to the same `WebChatAdapter`.
+The full legacy worker launch order and pilot interlock entry points are recorded
+in [the launch inventory](plans/2026-09-24-pilot-legacy-launch-inventory.md).
 
 ## Error Handling
 

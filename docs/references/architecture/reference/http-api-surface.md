@@ -107,7 +107,23 @@ Route registration source: `crates/server/src/lib.rs`
 | `PUT` | `/api/profiles/:id` | `routes/providers.rs` |
 | `DELETE` | `/api/profiles/:id` | `routes/providers.rs` |
 | `GET` | `/api/providers/:profile_id/models` | `routes/providers.rs` |
+| `GET` | `/api/providers/:profile_id/verify` | `routes/providers.rs` |
 | `POST` | `/api/providers/:profile_id/connect-oauth` | `routes/providers.rs` |
+
+The models endpoint preserves its JSON array response and labels it with the
+`X-RushDino-Model-Source: static_catalog` and
+`X-RushDino-Remote-Verified: false` headers. The list is local catalog metadata;
+both headers are exposed through CORS to allowed browser origins.
+The lookup does not validate saved credentials, contact a provider, or establish that a
+model is enabled for an account. A configured default model is likewise not
+proof of remote access.
+
+The verify endpoint currently reports `ok: false`,
+`source: "static_catalog"`, `verification: "not_performed"`, and
+`remoteVerified: false`. Its `modelCount` is the number of local catalog entries
+for the profile's provider and authentication mode. It performs no provider
+request or credential refresh, so it must not be treated as execution
+readiness. Viewing profile settings does not trigger an inference request.
 
 ## CRUD relevance notes
 
