@@ -182,7 +182,7 @@ pub fn add_installed_unsupported_cli(config: &mut AppConfig, home: &Path) {
         .push(PilotConnectionProfile::NativeCli {
             id: "native".to_owned(),
             installation_id: "native-install".to_owned(),
-            executable: PathBuf::from("/usr/bin/python3"),
+            executable: PathBuf::from("/usr/bin/python3").canonicalize().unwrap(),
             version_policy: rushdino_common::PilotCliVersionPolicy::Any,
             auth_mode: rushdino_common::PilotCliAuthMode::Inherited,
             home: cli_home.canonicalize().unwrap(),
