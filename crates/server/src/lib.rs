@@ -94,6 +94,19 @@ pub async fn build_app(
         .route("/healthz", get(routes::health::healthz))
         .route("/api/orchestration/profiles", get(orchestration::profiles))
         .route("/api/orchestration/status", get(orchestration::status))
+        .route("/api/orchestration/works", post(orchestration::create_work))
+        .route(
+            "/api/orchestration/works/:work_id",
+            get(orchestration::get_work),
+        )
+        .route(
+            "/api/orchestration/works/:work_id/events",
+            get(orchestration::work_events),
+        )
+        .route(
+            "/api/orchestration/works/:work_id/commands/:command_id",
+            get(orchestration::work_receipt),
+        )
         .route(
             "/api/dashboard-auth/status",
             get(routes::dashboard_auth::get_status),

@@ -1,8 +1,8 @@
 # Orchestration pilot setup
 
 RushDino can inspect trusted pilot profiles without an inference provider. This
-release supports setup inspection and exclusive-instance activation. It does not
-create Work, probe credentials, or launch a pilot executor. Exclusive activation
+release supports setup inspection, exclusive-instance activation, and durable Work
+admission/history. It does not probe credentials or launch a pilot executor. Exclusive activation
 fences legacy execution before reporting the instance enabled.
 
 ## Configure a dedicated instance
@@ -55,6 +55,11 @@ id = "small"
 max_attempts = 3
 max_tokens = 20000
 max_wall_time_seconds = 600
+max_planning_attempts = 2
+max_active_processes = 1
+max_plan_nodes = 16
+max_output_bytes = 1000000
+max_artifact_bytes = 10000000
 
 [[orchestration.pilot.connection_profiles]]
 kind = "api"
@@ -166,3 +171,84 @@ This is an activation boundary, not a general process sandbox or proof about
 untracked processes from old binaries. Use fresh dedicated storage when legacy
 process ownership cannot be established. Normal setup-only/non-pilot execution
 behavior is preserved apart from participating in the shared ownership lock.
+
+## Submit and reopen Work
+
+Once the instance reports `exclusive_ready`, submit a request without an inference
+provider. The CLI saves the complete command envelope before sending it:
+
+```sh
+rushdino orchestration work submit \
+  --request 'Fix the failing parser test' \
+  --objective 'Parser handles empty input' \
+  --criteria 'Add a regression test' \
+  --workspace-profile-id project --base-ref dev \
+  --scope-profile-id local --budget-profile-id small \
+  --envelope ./parser-work.json
+rushdino orchestration work retry --envelope ./parser-work.json
+rushdino orchestration work status work_<uuid>
+rushdino orchestration work events work_<uuid> --after 0 --limit 100
+rushdino orchestration work receipt work_<uuid> <command-uuid>
+```
+
+Keep the envelope after a timeout or lost response. `retry` preserves its bytes,
+Work ID and command ID while generating a new HMAC transport nonce. It does not
+create a replacement Work. The envelope is created exclusively with owner-only
+permissions; an existing file is never overwritten. It contains the request and
+profile IDs, not credentials, but may contain sensitive requirement text.
+
+The new signed HTTP endpoints are:
+
+| Method and path | Result |
+| --- | --- |
+| `POST /api/orchestration/works` | Admit one Work, receipt and event atomically |
+| `GET /api/orchestration/works/:workId` | Current Work, immutable policy/base/deadline and budget summary |
+| `GET /api/orchestration/works/:workId/events?after=0&limit=100` | Ordered events and `nextCursor`; limits are 1–200 |
+| `GET /api/orchestration/works/:workId/commands/:commandId` | Original durable admission response |
+
+The create body uses `schemaVersion: 1`, a UUID `commandId`, a client-generated
+`work_<uuid>` ID, `expectedWorkVersion: 0`, `expectedRevisionId: null`, `request`,
+`workspaceProfileId`, `baseRef`, `scopeProfileId` and `budgetProfileId`. Optional
+`objective`, `criteria` and `conversationId` materialize as null, an empty list and
+null. IDs use canonical lowercase hyphenated UUIDs. Unknown/duplicate JSON fields,
+non-finite numbers and oversized envelopes are rejected. Object key order does not
+change command identity; criterion order does. The envelope is limited to 64 KiB.
+The server takes identity from verified HMAC context; an `actor` field grants no
+access and is rejected.
+
+New admission returns HTTP 202 with `receipt`, `workId`, nullable `runId` and
+`revisionId`, `workVersion`, `eventCursor` and `replayed: false`. Exact retry returns
+HTTP 200 with the same receipt/IDs and `replayed: true`. Reusing a command ID with
+different content or original version fields returns 409. Current authentication
+is checked before any receipt is exposed; foreign Work IDs are hidden as 404.
+Database failure returns 503, never a successful receipt. Generic run read/wait/
+abort endpoints reject pilot Work IDs with `pilot_id_requires_orchestration`.
+
+Admission freezes the selected workspace, scope, connection references, budget
+and resolved local Git base commit. The absolute deadline includes time waiting
+for input, connections and server downtime. Configuration changes and retries do
+not replace the admitted snapshot or restart that deadline. Missing requirements
+remain `waiting_for_input`; otherwise new Work remains `waiting_for_connection`
+with `connection_not_probed`. A durable receipt means accepted, not completed.
+The owning server records an expired waiting Work as failed when its snapshot is
+read, provided no reservation has an unresolved execution effect. A secondary
+inspection server cannot make that transition. Reservations also reject expired
+deadlines; there is no executor or background deadline dispatcher in this slice.
+Deleting a legacy conversation or workflow template cannot cascade into Work
+history. No Run, executor, inference call or coding process is created here.
+
+All budget fields shown above are required positive limits. Existing pilot configs
+must add the new planning/process/plan/output/artifact limits before activation.
+Planning attempts cannot exceed total attempts; wall time is at most one year,
+integer resource limits fit SQLite's signed 64-bit range, and an optional cost cap
+is at most USD 1 billion. These are admission bounds, not a claim that an external
+adapter already enforces a hard cost or descendant-process cap.
+
+The shared ledger reserves resources transactionally from the admitted budget.
+Attempt counters remain charged across failures; concurrent reservations cannot
+spend the same capacity. Unknown effects keep their process/token/cost reservations
+until trusted reconciliation provides evidence. A timeout alone cannot refund
+usage. The public budget summary distinguishes known usage, unknown usage and
+outstanding reservations. Reservation and settlement are internal authority APIs;
+there is no HTTP endpoint that lets a client assert a process ended or claim a
+refund. Adapter probes and planning will consume this same ledger in later slices.

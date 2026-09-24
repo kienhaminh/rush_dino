@@ -46,6 +46,11 @@ fn valid_pilot(root: &std::path::Path) -> PilotConfig {
             max_attempts: 3,
             max_tokens: 100_000,
             max_wall_time_seconds: 3_600,
+            max_planning_attempts: 1,
+            max_active_processes: 1,
+            max_plan_nodes: 16,
+            max_output_bytes: 1_000_000,
+            max_artifact_bytes: 10_000_000,
             max_cost_usd: None,
         }],
         connection_profiles: vec![PilotConnectionProfile::NativeCli {
@@ -354,4 +359,31 @@ fn validation_rejects_dangling_symlinks_and_unbound_cli_paths() {
     }
     errors = pilot.validate(&[]);
     assert!(has_code(&errors, PilotSetupErrorCode::PathNotFound));
+}
+
+#[test]
+fn all_execution_resource_limits_are_required_and_bounded() {
+    let temp = repository();
+    let pilot = valid_pilot(&repo_root(&temp));
+    for field in [
+        "max_planning_attempts",
+        "max_active_processes",
+        "max_plan_nodes",
+        "max_output_bytes",
+        "max_artifact_bytes",
+    ] {
+        let mut encoded = serde_json::to_value(&pilot).unwrap();
+        encoded["budgets"][0].as_object_mut().unwrap().remove(field);
+        let parsed: PilotConfig = serde_json::from_value(encoded).unwrap();
+        assert!(
+            has_code(&parsed.validate(&[]), PilotSetupErrorCode::InvalidBudget),
+            "{field}"
+        );
+    }
+    let mut pilot = pilot;
+    pilot.budgets[0].max_wall_time_seconds = u64::MAX;
+    assert!(has_code(
+        &pilot.validate(&[]),
+        PilotSetupErrorCode::InvalidBudget
+    ));
 }

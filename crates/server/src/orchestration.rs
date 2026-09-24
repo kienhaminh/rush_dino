@@ -1,7 +1,14 @@
-//! Provider-independent pilot activation and inspection. Work dispatch is not implemented.
+//! Provider-independent pilot authority: activation, durable admission and inspection.
 #[path = "orchestration/activation.rs"]
 mod activation;
 pub(crate) use activation::legacy_execution_blocked;
+#[path = "orchestration/work_admission.rs"]
+mod work_admission;
+#[path = "orchestration/work_api.rs"]
+mod work_api;
+#[path = "orchestration/work_budget.rs"]
+mod work_budget;
+mod work_store;
 use axum::{
     extract::State,
     http::StatusCode,
@@ -14,6 +21,8 @@ use rushdino_common::{
 };
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
+pub use work_api::{create_work, get_work, work_events, work_receipt};
+pub use work_store::{BudgetReservation, NoLaunchProof, ReservationRequest, ReservationSettlement};
 
 use crate::state::AppState;
 
@@ -25,6 +34,7 @@ pub struct AuthenticatedOperator {
 
 /// Immutable startup policy and process-held dispatch ownership. No Work executor yet.
 pub struct OrchestrationService {
+    store: work_store::WorkStore,
     operator_id: Option<String>,
     pilot: Option<PilotConfig>,
     setup_errors: Vec<PilotSetupError>,
@@ -80,6 +90,7 @@ impl OrchestrationService {
         }
         let execution_enabled = requested && setup_errors.is_empty() && activation_error.is_none();
         Ok(Self {
+            store: work_store::WorkStore::new(pool.clone()),
             _ownership: ownership,
             activation_error,
             execution_enabled,

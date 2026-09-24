@@ -74,9 +74,19 @@ fn validate_budget(budget: &PilotBudget, errors: &mut Vec<PilotSetupError>) {
     if budget.max_attempts == 0
         || budget.max_tokens == 0
         || budget.max_wall_time_seconds == 0
+        || budget.max_wall_time_seconds > 31_536_000
+        || budget.max_tokens > i64::MAX as u64
+        || budget.max_planning_attempts == 0
+        || budget.max_planning_attempts > budget.max_attempts
+        || budget.max_active_processes == 0
+        || budget.max_plan_nodes == 0
+        || budget.max_output_bytes == 0
+        || budget.max_output_bytes > i64::MAX as u64
+        || budget.max_artifact_bytes == 0
+        || budget.max_artifact_bytes > i64::MAX as u64
         || budget
             .max_cost_usd
-            .is_some_and(|cost| !cost.is_finite() || cost <= 0.0)
+            .is_some_and(|cost| !cost.is_finite() || cost <= 0.0 || cost > 1_000_000_000.0)
     {
         errors.push(error(
             PilotSetupErrorCode::InvalidBudget,
