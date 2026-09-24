@@ -150,6 +150,12 @@ impl ServerServices {
             pending_oauth,
             mcp_manager,
         } = self;
+        // Fail closed before any legacy worker can start.
+        let hmac_auth = resolve_hmac_auth(&config, &credentials)?;
+        let orchestration = Arc::new(
+            crate::orchestration::OrchestrationService::new(&config, runtime_state.pool().as_ref())
+                .await?,
+        );
         // Reconcile stale runs in the background so it doesn't block server startup.
         {
             let runtime_bg = runtime_state.agent_runtime();
@@ -361,10 +367,6 @@ impl ServerServices {
 
         let gateway_control = gateway.start().await?;
 
-        // Build optional HMAC auth state from CredentialsConfig — fail-closed: errors if
-        // hmac_auth_enabled=true but api_secret is missing or empty.
-        let hmac_auth = resolve_hmac_auth(&config, &credentials)?;
-
         // Always enable rate limiting
         let rate_limiters = Some(Arc::new(EndpointLimiters::new()));
 
@@ -424,6 +426,7 @@ impl ServerServices {
             gateway_sessions,
             gateway_control,
             hmac_auth,
+            orchestration,
             rate_limiters,
             runtime_logs: runtime_logs.clone(),
             chat_broadcast,

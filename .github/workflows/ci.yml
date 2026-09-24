@@ -2,8 +2,14 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # Populate base-branch caches that subsequent pull requests can restore.
+    branches: [main, dev]
   pull_request:
+
+env:
+  # Reduce CI artifacts and linker work without changing local debug profiles.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
 
 jobs:
   rust:

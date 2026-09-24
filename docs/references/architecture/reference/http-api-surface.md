@@ -134,3 +134,13 @@ readiness. Viewing profile settings does not trigger an inference request.
 - Gateway now has first-class operator endpoints for adapter status, adapter restart, channel session inspection, and per-session reset from the UI.
 
 Last verified: 2026-03-07
+
+## Orchestration setup
+
+`GET /api/orchestration/profiles` and `GET /api/orchestration/status` require a
+verified HMAC operator, including when the inference engine is unavailable.
+They expose sanitized startup metadata only; readiness remains `not_probed` and
+execution remains disabled. Invalid setup returns a typed 422 response. Operator
+identity is persisted independently of the API secret. Pilot configuration changes
+and active-control secret rotation require a stopped-instance local edit and restart.
+See [pilot setup](../../../orchestration-pilot.md) for configuration and rotation.

@@ -8,6 +8,7 @@ mod knowledge_graph_bridge;
 pub mod mcp_manager;
 pub mod middleware;
 pub mod mobile_gateway;
+pub mod orchestration;
 mod provider_runtime;
 pub mod routes;
 mod runtime_log_store;
@@ -78,6 +79,7 @@ pub async fn build_app(
     credentials_path: std::path::PathBuf,
     pool: Arc<SqlitePool>,
 ) -> Result<Router> {
+    orchestration::validate_startup(&config, &credentials)?;
     let services = startup::ServerServices::new(
         config.clone(),
         credentials,
@@ -88,6 +90,8 @@ pub async fn build_app(
     let state = services.start().await?;
     let app = Router::new()
         .route("/healthz", get(routes::health::healthz))
+        .route("/api/orchestration/profiles", get(orchestration::profiles))
+        .route("/api/orchestration/status", get(orchestration::status))
         .route(
             "/api/dashboard-auth/status",
             get(routes::dashboard_auth::get_status),
