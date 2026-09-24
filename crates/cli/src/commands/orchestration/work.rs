@@ -1,0 +1,187 @@
+use std::path::PathBuf;
+
+use clap::{Args, Subcommand};
+use rushdino_common::{
+    orchestration::{parse_create_work, CreateWorkCommand},
+    AppError, Result,
+};
+use uuid::Uuid;
+
+use crate::api_client::ApiClient;
+
+mod envelope;
+mod ids;
+
+use ids::{validate_command_id, validate_work_id};
+
+#[derive(Args, Debug)]
+pub struct WorkArgs {
+    #[command(subcommand)]
+    action: WorkAction,
+}
+
+#[derive(Subcommand, Debug)]
+enum WorkAction {
+    /// Create a Work and retain its exact command envelope at PATH.
+    Submit {
+        #[arg(long)]
+        request: String,
+        #[arg(long)]
+        objective: Option<String>,
+        #[arg(long = "criteria")]
+        criteria: Vec<String>,
+        #[arg(long)]
+        workspace_profile_id: String,
+        #[arg(long)]
+        base_ref: String,
+        #[arg(long)]
+        scope_profile_id: String,
+        #[arg(long)]
+        budget_profile_id: String,
+        #[arg(long)]
+        conversation_id: Option<String>,
+        #[arg(long, value_name = "PATH")]
+        envelope: PathBuf,
+    },
+    /// Replay a previously retained create envelope without changing its IDs or body.
+    Retry {
+        #[arg(long, value_name = "PATH")]
+        envelope: PathBuf,
+    },
+    /// Read the current authoritative Work snapshot.
+    Status { work_id: String },
+    /// Read ordered Work events after a cursor.
+    Events {
+        work_id: String,
+        #[arg(long, default_value_t = 0)]
+        after: u64,
+        #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u16).range(1..=200))]
+        limit: u16,
+    },
+    /// Read the durable receipt for a create command.
+    Receipt { work_id: String, command_id: String },
+}
+
+pub async fn run(args: WorkArgs) -> Result<()> {
+    match args.action {
+        WorkAction::Submit {
+            request,
+            objective,
+            criteria,
+            workspace_profile_id,
+            base_ref,
+            scope_profile_id,
+            budget_profile_id,
+            conversation_id,
+            envelope: path,
+        } => {
+            let command = CreateWorkCommand {
+                schema_version: 1,
+                command_id: Uuid::new_v4().to_string(),
+                work_id: format!("work_{}", Uuid::new_v4()),
+                expected_work_version: 0,
+                expected_revision_id: None,
+                request,
+                objective,
+                criteria,
+                workspace_profile_id,
+                base_ref,
+                scope_profile_id,
+                budget_profile_id,
+                conversation_id,
+            };
+            let bytes = serde_json::to_vec(&command)
+                .map_err(|_| AppError::Validation("Cannot serialize Work envelope".into()))?;
+            validate_envelope(&bytes)?;
+            let retained = persist_envelope(&path, &bytes).await?;
+            let result = submit_bytes(&retained, &bytes).await?;
+            eprintln!("Work envelope retained at {}", retained.display());
+            print_json(&result)
+        }
+        WorkAction::Retry { envelope: path } => {
+            let (retained, bytes) = read_envelope(&path).await?;
+            validate_envelope(&bytes)?;
+            let result = submit_bytes(&retained, &bytes).await?;
+            print_json(&result)
+        }
+        WorkAction::Status { work_id } => {
+            let work_id = validate_work_id(&work_id)?;
+            let result = ApiClient::try_new()?
+                .pilot_get(&format!("/api/orchestration/works/{work_id}"))
+                .await?;
+            print_json(&result)
+        }
+        WorkAction::Events {
+            work_id,
+            after,
+            limit,
+        } => {
+            let work_id = validate_work_id(&work_id)?;
+            let result = ApiClient::try_new()?
+                .pilot_get(&format!(
+                    "/api/orchestration/works/{work_id}/events?after={after}&limit={limit}"
+                ))
+                .await?;
+            print_json(&result)
+        }
+        WorkAction::Receipt {
+            work_id,
+            command_id,
+        } => {
+            let work_id = validate_work_id(&work_id)?;
+            let command_id = validate_command_id(&command_id)?;
+            let result = ApiClient::try_new()?
+                .pilot_get(&format!(
+                    "/api/orchestration/works/{work_id}/commands/{command_id}"
+                ))
+                .await?;
+            print_json(&result)
+        }
+    }
+}
+
+fn validate_envelope(bytes: &[u8]) -> Result<()> {
+    parse_create_work(bytes)
+        .map(|_| ())
+        .map_err(AppError::Validation)
+}
+
+async fn persist_envelope(path: &std::path::Path, bytes: &[u8]) -> Result<PathBuf> {
+    let path = path.to_path_buf();
+    let bytes = bytes.to_vec();
+    tokio::task::spawn_blocking(move || envelope::persist_new(&path, &bytes))
+        .await
+        .map_err(|_| AppError::Agent("Work envelope persistence task failed".into()))?
+}
+
+async fn read_envelope(path: &std::path::Path) -> Result<(PathBuf, Vec<u8>)> {
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || envelope::read_retained(&path))
+        .await
+        .map_err(|_| AppError::Agent("Work envelope read task failed".into()))?
+}
+
+async fn submit_bytes(path: &std::path::Path, bytes: &[u8]) -> Result<serde_json::Value> {
+    let result = async {
+        ApiClient::try_new()?
+            .pilot_post_bytes("/api/orchestration/works", bytes)
+            .await
+    }
+    .await;
+    result.map_err(|error| {
+        AppError::Agent(format!(
+            "Work submission failed; retained envelope: {}. Retry the exact command with `rushdino orchestration work retry --envelope {}`. {error}",
+            path.display(),
+            path.display()
+        ))
+    })
+}
+
+fn print_json(value: &serde_json::Value) -> Result<()> {
+    println!(
+        "{}",
+        serde_json::to_string_pretty(value)
+            .map_err(|_| AppError::Agent("Cannot render orchestration response".into()))?
+    );
+    Ok(())
+}

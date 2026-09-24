@@ -147,3 +147,14 @@ execution fenced. Invalid setup returns a typed 422 response. Operator
 identity is persisted independently of the API secret. Pilot configuration changes
 and active-control secret rotation require a stopped-instance local edit and restart.
 See [pilot setup](../../../orchestration-pilot.md) for configuration and rotation.
+
+
+`POST /api/orchestration/works` accepts a versioned, retained create command only
+after exclusive activation. Owner-scoped `GET /api/orchestration/works/:workId`,
+`/events?after=&limit=` and `/commands/:commandId` expose the durable Work,
+ordered history and receipt without an inference provider. New admission is 202;
+canonical replay is 200 with the original receipt; changed command content is 409.
+Work IDs use the `work_` namespace and are rejected by generic run/abort routes.
+The Work stores its immutable policy/budget/base commit and absolute deadline;
+no executor or legacy run is launched by these endpoints. See the pilot setup
+reference above for the envelope and CLI commands.

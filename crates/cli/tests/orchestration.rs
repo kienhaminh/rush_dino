@@ -52,7 +52,9 @@ fn config(home: &Path) -> AppConfig {
             "editable_paths": ["src"], "tests": [{"id": "unit", "argv": ["never-launch-this-program"], "cwd": ".", "allowed_env_names": ["PATH"]}],
             "required_toolchains": [], "required_inputs": [], "scope_id": "local", "budget_id": "small", "connection_profile_ids": ["fake"]}],
         "scopes": [{"id": "local", "allowed_operations": ["read", "edit", "test"], "allowed_tools": ["shell"], "network_policy": {"mode": "denied"}}],
-        "budgets": [{"id": "small", "max_attempts": 2, "max_tokens": 1000, "max_wall_time_seconds": 60, "max_cost_usd": null}],
+        "budgets": [{"id": "small", "max_attempts": 2, "max_tokens": 1000, "max_wall_time_seconds": 60,
+            "max_planning_attempts": 1, "max_active_processes": 1, "max_plan_nodes": 8,
+            "max_output_bytes": 100000, "max_artifact_bytes": 100000, "max_cost_usd": null}],
         "connection_profiles": [{"kind": "fake", "id": "fake"}]
     }})).unwrap();
     config
@@ -150,17 +152,18 @@ async fn signed_cli_profiles_and_status_work_without_provider_and_do_not_expose_
             assert_eq!(value["connections"][0]["kind"], "fake");
         }
     }
+    let invalid_work = request(
+        &server,
+        SECRET,
+        "POST",
+        "/api/orchestration/works",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(invalid_work.status(), 422);
     assert_eq!(
-        request(
-            &server,
-            SECRET,
-            "POST",
-            "/api/orchestration/works",
-            Some(json!({}))
-        )
-        .await
-        .status(),
-        404
+        invalid_work.json::<Value>().await.unwrap()["error"],
+        "invalid_work_envelope"
     );
 }
 

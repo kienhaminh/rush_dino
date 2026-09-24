@@ -37,7 +37,7 @@ fn config(home: &Path) -> AppConfig {
             "tests": [{"id": "unit", "argv": ["never-launch"], "cwd": ".", "allowed_env_names": []}],
             "required_toolchains": [], "required_inputs": [], "scope_id": "local", "budget_id": "small", "connection_profile_ids": ["fake"]}],
         "scopes": [{"id": "local", "allowed_operations": ["read", "edit", "test"], "allowed_tools": ["shell"], "network_policy": {"mode": "denied"}}],
-        "budgets": [{"id": "small", "max_attempts": 2, "max_tokens": 1000, "max_wall_time_seconds": 60}],
+        "budgets": [{"id": "small", "max_attempts": 2, "max_tokens": 1000, "max_wall_time_seconds": 60, "max_planning_attempts": 1, "max_active_processes": 1, "max_plan_nodes": 16, "max_output_bytes": 1000000, "max_artifact_bytes": 10000000}],
         "connection_profiles": [{"kind": "fake", "id": "fake"}]
     }})).unwrap();
     config

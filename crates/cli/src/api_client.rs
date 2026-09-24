@@ -61,24 +61,51 @@ impl ApiClient {
     }
 
     pub async fn pilot_get(&self, path: &str) -> Result<Value> {
-        if self.signing_secret.is_none() {
-            return Err(AppError::Validation(
-                "Pilot inspection requires global HMAC and a configured api_secret".into(),
-            ));
-        }
+        self.require_pilot_hmac()?;
         tokio::time::timeout(Duration::from_secs(30), self.get(path))
             .await
             .map_err(|_| AppError::Agent("Pilot inspection timed out".into()))?
     }
 
+    /// Send a retained pilot envelope byte-for-byte, with a fresh HMAC nonce.
+    pub async fn pilot_post_bytes(&self, path: &str, bytes: &[u8]) -> Result<Value> {
+        self.require_pilot_hmac()?;
+        tokio::time::timeout(
+            Duration::from_secs(30),
+            self.request_raw(Method::POST, path, Some(bytes.to_vec())),
+        )
+        .await
+        .map_err(|_| {
+            AppError::Agent("Pilot submission timed out; the server may have accepted it".into())
+        })?
+    }
+
+    fn require_pilot_hmac(&self) -> Result<()> {
+        if self.signing_secret.is_none() {
+            return Err(AppError::Validation(
+                "Pilot API requests require global HMAC and a configured api_secret".into(),
+            ));
+        }
+        Ok(())
+    }
+
     async fn request(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
-        let url = format!("{}{}", self.base_url, path);
         let bytes = body
             .as_ref()
             .map(serde_json::to_vec)
             .transpose()
-            .map_err(|_| AppError::Validation("Cannot serialize request".into()))?
-            .unwrap_or_default();
+            .map_err(|_| AppError::Validation("Cannot serialize request".into()))?;
+        self.request_raw(method, path, bytes).await
+    }
+
+    async fn request_raw(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+    ) -> Result<Value> {
+        let url = format!("{}{}", self.base_url, path);
+        let bytes = body.as_deref().unwrap_or_default();
         let mut request = self.client.request(method.clone(), &url);
         if let Some(secret) = &self.signing_secret {
             let now = SystemTime::now()
@@ -94,7 +121,7 @@ impl ApiClient {
                     &nonce,
                     method.as_str(),
                     path.split('?').next().unwrap_or(path),
-                    &bytes,
+                    bytes,
                 ),
             );
             request = request.header(
@@ -102,10 +129,10 @@ impl ApiClient {
                 format!("HMAC-SHA256 {now}.{nonce}.{signature}"),
             );
         }
-        if body.is_some() {
+        if let Some(body) = body {
             request = request
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
-                .body(bytes);
+                .body(body);
         }
         let response = request
             .send()
