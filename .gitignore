@@ -79,7 +79,6 @@ __tests__
 # Rust / RushDino
 /target
 dist/
-crates/desktop-app/.build/
 *.db
 *.db-shm
 *.db-wal
