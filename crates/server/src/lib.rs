@@ -13,6 +13,7 @@ pub mod routes;
 mod runtime_log_store;
 mod runtime_state;
 pub mod secret_vault;
+mod startup;
 pub mod state;
 mod system_broker;
 pub mod webchat;
@@ -27,34 +28,20 @@ use axum::{
     routing::{get, patch, post},
     Router,
 };
-use state::{AppState, AppStateConfig};
+use state::AppState;
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 
-use rushdino_agent::AgentRuntime;
 use rushdino_common::{asset_sync, db, init, AppConfig, AppError, CredentialsConfig, Result};
-use rushdino_gateway::{
-    Gateway, GatewayAdapterCapabilities, GatewayRichDeliveryMode, GatewayStateStore, SessionManager,
-};
-use rushdino_security::rate_limit::EndpointLimiters;
+use rushdino_gateway::{GatewayAdapterCapabilities, GatewayRichDeliveryMode};
 
 use crate::{
-    approval_gate::ApprovalGate,
-    channel_pairing::{ChannelPairingIngressPolicy, ChannelPairingService},
-    chat_broadcast::{ChatBroadcastHub, GatewayChatObserver},
-    cron_runtime::spawn_cron_runtime,
-    input_request_gate::InputRequestGate,
-    mcp_manager::McpManager,
     middleware::{
         cors_layer, dashboard_auth_middleware, hmac_auth_middleware, rate_limit_middleware,
         HmacAuthState,
     },
-    mobile_gateway::{MobileGatewayAdapter, MobileGatewayService},
     provider_runtime::refresh_runtime_from_disk,
     runtime_log_store::RuntimeLogStore,
-    runtime_state::RuntimeState,
-    system_broker::LocalSystemBroker,
-    webchat::WebChatAdapter,
 };
 
 /// Returns `Ok(Some(state))` when HMAC auth is enabled with a valid secret,
@@ -91,331 +78,14 @@ pub async fn build_app(
     credentials_path: std::path::PathBuf,
     pool: Arc<SqlitePool>,
 ) -> Result<Router> {
-    let chat_broadcast = Arc::new(ChatBroadcastHub::new());
-    let runtime_logs = Arc::new(RuntimeLogStore::new(
-        pool.clone(),
-        Some(chat_broadcast.clone()),
-    ));
-    let gate = ApprovalGate::new();
-    let input_gate = InputRequestGate::new();
-    let secret_vault = crate::secret_vault::SecretVault::new();
-    let runtime = Arc::new(AgentRuntime::new(pool.clone()));
-    // Reconcile stale runs in the background so it doesn't block server startup.
-    {
-        let runtime_bg = runtime.clone();
-        tokio::spawn(async move {
-            if let Err(e) = runtime_bg.reconcile_incomplete_runs().await {
-                tracing::warn!("background run reconciliation failed: {e}");
-            }
-        });
-    }
-    let system_broker = Arc::new(LocalSystemBroker::new(
-        gate.clone(),
-        input_gate.clone(),
-        runtime.clone(),
-        secret_vault.clone(),
-    )) as rushdino_agent::SharedSystemBroker;
-    let runtime_state = Arc::new(RuntimeState::new(
+    let services = startup::ServerServices::new(
         config.clone(),
-        pool.clone(),
-        runtime.clone(),
-        system_broker.clone(),
-        config_path.clone(),
-        credentials_path.clone(),
-        chat_broadcast.sender(),
-    ));
-
-    spawn_cron_runtime(runtime_state.clone());
-
-    let gateway_state = Arc::new(GatewayStateStore::new());
-    let channel_pairing = Arc::new(ChannelPairingService::new((*pool).clone()));
-    let mobile_gateway = Arc::new(MobileGatewayService::new((*pool).clone()));
-    let dashboard_auth = Arc::new(rushdino_common::dashboard_auth::DashboardAuthService::new(
-        (*pool).clone(),
-    ));
-    let ingress_policy = Arc::new(ChannelPairingIngressPolicy::new(
-        config_path.clone(),
-        channel_pairing.clone(),
-        runtime_logs.clone(),
-        chat_broadcast.sender(),
-    ));
-    gateway_state
-        .seed_channel(
-            "telegram",
-            config.gateway.telegram.enabled,
-            gateway_adapter_capabilities("telegram"),
-        )
-        .await;
-    gateway_state
-        .seed_channel(
-            "discord",
-            config.gateway.discord.enabled,
-            gateway_adapter_capabilities("discord"),
-        )
-        .await;
-    gateway_state
-        .seed_channel(
-            "slack",
-            config.gateway.slack.enabled,
-            gateway_adapter_capabilities("slack"),
-        )
-        .await;
-    gateway_state
-        .seed_channel(
-            "webchat",
-            config.gateway.webchat.enabled,
-            gateway_adapter_capabilities("webchat"),
-        )
-        .await;
-    gateway_state
-        .seed_channel(
-            "mobile",
-            config.gateway.mobile.enabled,
-            gateway_adapter_capabilities("mobile"),
-        )
-        .await;
-    let gateway_sessions = Arc::new(SessionManager::new((*pool).clone()));
-
-    // Build gateway and register all enabled channel adapters.
-    let mut gateway = Gateway::new(
-        runtime_state.engine_handle(),
-        gateway_sessions.clone(),
-        gateway_state.clone(),
-        Some(Arc::new(GatewayChatObserver::new(chat_broadcast.clone()))),
-        Some(ingress_policy),
-    );
-
-    // Telegram
-    if config.gateway.telegram.enabled {
-        if should_register_gateway_adapter("telegram", config.as_ref(), credentials.as_ref()) {
-            let token = credentials
-                .telegram_bot_token
-                .as_deref()
-                .expect("telegram token checked by should_register_gateway_adapter");
-            gateway.register(rushdino_telegram::TelegramAdapter::new(
-                token.to_owned(),
-                config.clone(),
-            ));
-            tracing::info!("gateway: telegram adapter registered");
-            let _ = log_runtime(
-                &runtime_logs,
-                "info",
-                "gateway.telegram",
-                "telegram adapter registered",
-                None,
-            )
-            .await;
-        } else {
-            tracing::warn!("gateway: telegram enabled but token missing");
-            gateway_state
-                .reporter("telegram")
-                .degraded("telegram enabled but token missing")
-                .await;
-            let _ = log_runtime(
-                &runtime_logs,
-                "warn",
-                "gateway.telegram",
-                "telegram enabled but token missing",
-                None,
-            )
-            .await;
-        }
-    }
-
-    // Discord
-    if config.gateway.discord.enabled {
-        if should_register_gateway_adapter("discord", config.as_ref(), credentials.as_ref()) {
-            let token = credentials
-                .discord_bot_token
-                .as_deref()
-                .expect("discord token checked by should_register_gateway_adapter");
-            gateway.register(rushdino_discord::DiscordAdapter::new_with_allowlist(
-                token,
-                config.gateway.discord.allowed_user_ids.clone(),
-            ));
-            tracing::info!("gateway: discord adapter registered");
-            let _ = log_runtime(
-                &runtime_logs,
-                "info",
-                "gateway.discord",
-                "discord adapter registered",
-                None,
-            )
-            .await;
-        } else {
-            tracing::warn!("gateway: discord enabled but token missing");
-            gateway_state
-                .reporter("discord")
-                .degraded("discord enabled but token missing")
-                .await;
-            let _ = log_runtime(
-                &runtime_logs,
-                "warn",
-                "gateway.discord",
-                "discord enabled but token missing",
-                None,
-            )
-            .await;
-        }
-    }
-
-    // Slack
-    if config.gateway.slack.enabled {
-        if should_register_gateway_adapter("slack", config.as_ref(), credentials.as_ref()) {
-            let bot = credentials
-                .slack_bot_token
-                .as_deref()
-                .expect("slack bot token checked by should_register_gateway_adapter")
-                .to_owned();
-            let app = credentials
-                .slack_app_token
-                .as_deref()
-                .expect("slack app token checked by should_register_gateway_adapter")
-                .to_owned();
-            gateway.register(rushdino_slack::SlackAdapter::new_with_allowlist(
-                bot,
-                app,
-                config.gateway.slack.allowed_user_ids.clone(),
-            ));
-            tracing::info!("gateway: slack adapter registered");
-            let _ = log_runtime(
-                &runtime_logs,
-                "info",
-                "gateway.slack",
-                "slack adapter registered",
-                None,
-            )
-            .await;
-        } else {
-            tracing::warn!("gateway: slack enabled but tokens missing");
-            gateway_state
-                .reporter("slack")
-                .degraded("slack enabled but tokens missing")
-                .await;
-            let _ = log_runtime(
-                &runtime_logs,
-                "warn",
-                "gateway.slack",
-                "slack enabled but tokens missing",
-                None,
-            )
-            .await;
-        }
-    }
-
-    // WebChat (always on — drives the axum WebSocket route)
-    let webchat = Arc::new(WebChatAdapter::new());
-    if config.gateway.webchat.enabled {
-        gateway.register_arc(webchat.clone() as Arc<dyn rushdino_gateway::ChannelAdapter>);
-        tracing::info!("gateway: webchat adapter registered");
-        let _ = log_runtime(
-            &runtime_logs,
-            "info",
-            "gateway.webchat",
-            "webchat adapter registered",
-            None,
-        )
-        .await;
-    }
-
-    let mobile_gateway_adapter = Arc::new(MobileGatewayAdapter::new());
-    if config.gateway.mobile.enabled {
-        gateway.register_arc(
-            mobile_gateway_adapter.clone() as Arc<dyn rushdino_gateway::ChannelAdapter>
-        );
-        tracing::info!("gateway: mobile adapter registered");
-        let _ = log_runtime(
-            &runtime_logs,
-            "info",
-            "gateway.mobile",
-            "mobile adapter registered",
-            None,
-        )
-        .await;
-    }
-
-    let gateway_control = gateway.start().await?;
-
-    // Build optional HMAC auth state from CredentialsConfig — fail-closed: errors if
-    // hmac_auth_enabled=true but api_secret is missing or empty.
-    let hmac_auth = resolve_hmac_auth(&config, &credentials)?;
-
-    // Always enable rate limiting
-    let rate_limiters = Some(Arc::new(EndpointLimiters::new()));
-
-    if config.knowledge_graph.backfill_on_startup {
-        if let Some(kg) = runtime_state.knowledge_graph() {
-            tokio::spawn(async move {
-                if let Err(err) = kg.run_backfill().await {
-                    tracing::warn!("knowledge graph startup backfill failed: {err}");
-                }
-            });
-        }
-    }
-
-    // Build the guardrail registry for per-session pipeline isolation.
-    let guardrail_registry = state::GuardrailRegistry::new();
-    let pending_oauth = state::PendingOAuthStore::new();
-
-    // MCP: McpManager::new() is now instant (reqwest::Client is lazy).
-    // The HTTP client is created on first reconcile, which happens after
-    // the user configures MCP servers — not unconditionally at startup.
-    let mcp_manager = McpManager::new();
-    let servers_bg = config.mcp_servers.clone();
-
-    // Build the engine synchronously so the router is ready to serve accurate status
-    // immediately (e.g. /healthz). Optional services (KG, MCP) are skipped on startup;
-    // they are activated when the user enables them via config update.
-    if let Err(err) = refresh_runtime_from_disk(runtime_state.as_ref(), None, false).await {
-        tracing::error!("failed to perform initial runtime refresh: {err}");
-    }
-    if let Some(unavailable_error) = runtime_state.status().unavailable_error.clone() {
-        let _ = log_runtime(
-            &runtime_logs,
-            "warn",
-            "provider",
-            "default profile runtime unavailable",
-            Some(serde_json::json!({ "error": unavailable_error })),
-        )
-        .await;
-    }
-
-    // Spawn non-critical startup work in the background.
-    let runtime_state_bg = runtime_state.clone();
-    let mcp_manager_bg = mcp_manager.clone();
-    tokio::spawn(async move {
-        if let Some(engine) = runtime_state_bg.engine_opt() {
-            let registry = engine.tool_registry.clone();
-            mcp_manager_bg
-                .reconcile_and_register(&servers_bg, registry)
-                .await;
-            engine.ensure_main_session().await.ok();
-        }
-    });
-
-    let state = AppState::new(AppStateConfig {
-        runtime: runtime_state.clone(),
+        credentials,
         config_path,
         credentials_path,
-        webchat,
-        gate,
-        input_gate,
-        gateway_state,
-        gateway_sessions,
-        gateway_control,
-        hmac_auth,
-        rate_limiters,
-        runtime_logs: runtime_logs.clone(),
-        chat_broadcast,
-        channel_pairing,
-        dashboard_auth,
-        mobile_gateway,
-        mobile_gateway_adapter,
-        guardrail_registry,
-        pending_oauth,
-        mcp_manager: mcp_manager.clone(),
-        secret_vault,
-    });
+        pool,
+    );
+    let state = services.start().await?;
     let app = Router::new()
         .route("/healthz", get(routes::health::healthz))
         .route(
