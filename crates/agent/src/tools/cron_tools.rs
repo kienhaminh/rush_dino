@@ -222,6 +222,7 @@ pub fn cron_manage_tool(
             let runtime = runtime.clone();
             let provider_name = provider_name.clone();
             async move {
+                crate::ensure_legacy_execution_allowed(ctx.config.legacy_execution_blocked)?;
                 let action = args
                     .get("action")
                     .and_then(Value::as_str)
@@ -303,7 +304,7 @@ pub fn cron_manage_tool(
                                         ctx.provider.model(),
                                     )
                                     .await?;
-                                workflow_runner.spawn_run(run.run_id.clone());
+                                workflow_runner.try_spawn_run(run.run_id.clone())?;
                                 manager
                                     .complete_run(CompleteRunParams {
                                         job_id,
@@ -365,4 +366,123 @@ pub fn cron_manage_tool(
             }
         }
     )
+}
+
+#[cfg(test)]
+mod pilot_tests {
+    use super::*;
+    use crate::{
+        agent_manager::AgentManager, cron_manager::CronScheduleInput, engine::AgentConfig,
+        runtime::AgentRuntime, tool_registry::ToolRegistry,
+    };
+    use rushdino_common::AppError;
+    use rushdino_providers::CompletionsProvider;
+    use sqlx::SqlitePool;
+
+    #[tokio::test]
+    async fn pilot_rejects_both_cron_run_now_targets_before_creating_runs() {
+        let pool = Arc::new(SqlitePool::connect(":memory:").await.expect("memory db"));
+        rushdino_common::db::run_migrations(&pool)
+            .await
+            .expect("run migrations");
+        let cron_manager = Arc::new(CronManager::new(pool.clone()));
+        let workflow_manager = Arc::new(WorkflowManager::new(pool.clone()));
+        let runtime = Arc::new(AgentRuntime::new(pool.clone()));
+        let provider = Arc::new(Provider::Ollama(CompletionsProvider::new(
+            "http://localhost:11434".to_owned(),
+            "test-model".to_owned(),
+            None,
+            None,
+        )));
+        let home = std::env::temp_dir().join(format!("rushdino-cron-pilot-{}", Uuid::new_v4()));
+        let config = AgentConfig {
+            legacy_execution_blocked: true,
+            ..AgentConfig::default()
+        };
+        let conversation = Arc::new(ConversationManager::new(pool.clone()));
+        let memory = Arc::new(MemoryManager::new(home.clone()));
+        let skill_manager = Arc::new(SkillManager::new(home.join("skills")));
+        let registry = Arc::new(ToolRegistry::new_with_legacy_execution_blocked(true));
+        let session_ctx = Arc::new(SessionToolContext::new(Vec::new()));
+        let agent_manager = Arc::new(AgentManager::new(home.join("agents")));
+        let runner = Arc::new(WorkflowRunner {
+            provider: provider.clone(),
+            tool_registry: registry.clone(),
+            session_ctx: Arc::downgrade(&session_ctx),
+            conversation: conversation.clone(),
+            memory: memory.clone(),
+            agent_manager,
+            manager: workflow_manager.clone(),
+            runtime: runtime.clone(),
+            config: config.clone(),
+        });
+        let ctx = AgentTurnCtx {
+            conversation,
+            provider,
+            registry: Arc::downgrade(&registry),
+            session_ctx: Arc::downgrade(&session_ctx),
+            memory,
+            skill_manager,
+            config,
+        };
+        let tool = cron_manage_tool(
+            cron_manager.clone(),
+            ctx,
+            workflow_manager,
+            runner,
+            runtime,
+            "test-provider".to_owned(),
+        );
+        let workflow_target = CronTargetInput::WorkflowRun {
+            workflow_id: "workflow-that-will-not-be-read".to_owned(),
+            input: Some("input".to_owned()),
+            triggered_by: None,
+        };
+        let targets = [
+            CronTargetInput::AgentTurn {
+                message: "run an agent turn".to_owned(),
+                conversation_id: None,
+                title: None,
+                agent_id: None,
+            },
+            workflow_target,
+        ];
+
+        for target in targets {
+            let job = cron_manager
+                .create_job(CreateCronJobInput {
+                    name: "blocked run-now".to_owned(),
+                    description: String::new(),
+                    schedule: CronScheduleInput::Every {
+                        interval_seconds: 3_600,
+                    },
+                    target,
+                    enabled: Some(false),
+                    timezone: None,
+                    reentrant: Some(false),
+                })
+                .await
+                .expect("create cron job");
+
+            let error = tool
+                .execute(json!({"action": "run_now", "jobId": job.id}))
+                .await
+                .expect_err("pilot blocks both cron execution targets");
+
+            assert!(matches!(
+                error,
+                AppError::PilotSetup {
+                    code: "unsupported_in_pilot",
+                    ..
+                }
+            ));
+            assert!(cron_manager
+                .list_runs(&job.id, 10)
+                .await
+                .expect("list cron runs")
+                .is_empty());
+        }
+
+        let _ = std::fs::remove_dir_all(home);
+    }
 }

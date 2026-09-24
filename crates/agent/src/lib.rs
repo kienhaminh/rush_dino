@@ -48,7 +48,10 @@ pub use cron_manager::{
     CreateCronJobInput, CronJobRecord, CronJobState, CronManager, CronRunRecord, CronRunStatus,
     CronScheduleInput, CronTargetInput, UpdateCronJobInput,
 };
-pub use engine::{AgentConfig, AgentEngine};
+pub use engine::{
+    ensure_legacy_execution_allowed, AgentConfig, AgentEngine,
+    PILOT_LEGACY_EXECUTION_BLOCKED_MESSAGE,
+};
 pub use knowledge_graph::KnowledgeGraphAccess;
 pub use runtime::{
     AbortRunOutcome, AgentRuntime, RunCounts, RunDetail, RunEventRecord, RunKind, RunListFilter,

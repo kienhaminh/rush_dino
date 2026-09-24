@@ -1,4 +1,7 @@
-//! Provider-independent, read-only pilot setup. No executor or dispatch path lives here.
+//! Provider-independent pilot activation and inspection. Work dispatch is not implemented.
+#[path = "orchestration/activation.rs"]
+mod activation;
+pub(crate) use activation::legacy_execution_blocked;
 use axum::{
     extract::State,
     http::StatusCode,
@@ -20,15 +23,31 @@ pub struct AuthenticatedOperator {
     pub(crate) id: String,
 }
 
-/// Immutable startup configuration and stable operator binding; never owns execution.
+/// Immutable startup policy and process-held dispatch ownership. No Work executor yet.
 pub struct OrchestrationService {
     operator_id: Option<String>,
     pilot: Option<PilotConfig>,
     setup_errors: Vec<PilotSetupError>,
+    _ownership: Option<activation::DispatchOwnership>,
+    activation_error: Option<&'static str>,
+    execution_enabled: bool,
 }
 
 impl OrchestrationService {
     pub(crate) async fn new(config: &AppConfig, pool: &SqlitePool) -> Result<Self> {
+        let requested = legacy_execution_blocked(config);
+        let home = config.data_dir.clone();
+        let database = pool.connect_options().get_filename().to_path_buf();
+        let ownership = tokio::task::spawn_blocking(move || {
+            activation::DispatchOwnership::acquire(&home, &database, requested)
+        })
+        .await
+        .map_err(|_| AppError::Agent("Dispatcher lock task failed".into()))?;
+        let (ownership, mut activation_error) = match ownership {
+            Ok(guard) => (Some(guard), None),
+            Err(AppError::PilotSetup { code, .. }) if requested => (None, Some(code)),
+            Err(error) => return Err(error),
+        };
         let operator_id = if config.security.hmac_auth_enabled {
             sqlx::query("INSERT OR IGNORE INTO orchestration_operator (singleton, operator_id) VALUES (1, ?)")
                 .bind(uuid::Uuid::new_v4().to_string()).execute(pool).await?;
@@ -52,11 +71,28 @@ impl OrchestrationService {
         })
         .await
         .map_err(|_| AppError::Agent("Pilot setup validation failed".into()))?;
+        if requested
+            && activation_error.is_none()
+            && setup_errors.is_empty()
+            && activation::legacy_is_unresolved(pool).await?
+        {
+            activation_error = Some("pilot_legacy_unresolved");
+        }
+        let execution_enabled = requested && setup_errors.is_empty() && activation_error.is_none();
         Ok(Self {
+            _ownership: ownership,
+            activation_error,
+            execution_enabled,
             operator_id,
             pilot,
             setup_errors,
         })
+    }
+
+    pub(crate) fn legacy_execution_blocked(&self) -> bool {
+        self.pilot
+            .as_ref()
+            .is_some_and(|p| p.enabled || p.exclusive)
     }
 
     pub(crate) fn principal(&self) -> Option<AuthenticatedOperator> {
@@ -107,9 +143,12 @@ impl OrchestrationService {
         let mut result = json!({
             "schema_version": pilot.version,
             "operator_id": self.operator_id,
-            "status": "setup_only",
-            "execution_enabled": false,
-            "execution_reason": "activation_interlock_not_implemented",
+            "status": if self.execution_enabled { "exclusive_ready" } else if self.activation_error.is_some() { "activation_blocked" } else { "setup_only" },
+            "execution_enabled": self.execution_enabled,
+            "execution_reason": self.activation_error.unwrap_or(if self.execution_enabled { "activation_interlock_established" } else { "pilot_disabled" }),
+            "legacy_execution_blocked": self.legacy_execution_blocked(),
+            "dispatcher_owned": self._ownership.is_some() && self.legacy_execution_blocked(),
+            "work_dispatch_available": false,
             "test_mode": pilot.test_mode,
             "connection_readiness": "not_probed",
             "validation": "startup_snapshot",
@@ -157,8 +196,8 @@ pub(crate) fn validate_startup(config: &AppConfig, credentials: &CredentialsConf
         {
             return Err(AppError::PilotSetup { code: "pilot_auth_required", message: "Pilot setup requires global HMAC with a nonempty api_secret and dashboard auth disabled." });
         }
-        if pilot.enabled || pilot.exclusive {
-            return Err(AppError::PilotSetup { code: "pilot_execution_unavailable", message: "Execution and exclusive mode require the activation interlock; use setup-only mode." });
+        if pilot.enabled != pilot.exclusive {
+            return Err(AppError::PilotSetup { code: "pilot_exclusive_required", message: "Pilot activation requires enabled and exclusive together; both false selects setup-only mode." });
         }
     }
     Ok(())
@@ -212,7 +251,7 @@ pub async fn profiles(
         .map(Json)
 }
 
-/// Report setup-only status without consulting an inference provider.
+/// Report activation/setup status without consulting an inference provider.
 pub async fn status(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,

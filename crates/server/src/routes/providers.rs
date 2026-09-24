@@ -81,6 +81,7 @@ pub async fn create_profile(
     State(state): State<AppState>,
     Json(payload): Json<CreateProfileRequest>,
 ) -> Result<Json<ProviderProfile>> {
+    crate::routes::ensure_legacy_execution_allowed(&state)?;
     tracing::info!("POST /api/profiles - creating profile: {}", payload.name);
     validate_create_profile_request(&payload)?;
     let mut config = AppConfig::load_from_path(&state.config_path)?;
@@ -159,6 +160,7 @@ pub async fn update_profile(
     Path(id): Path<String>,
     Json(payload): Json<UpdateProfileRequest>,
 ) -> Result<Json<ProviderProfile>> {
+    crate::routes::ensure_legacy_execution_allowed(&state)?;
     let mut config = AppConfig::load_from_path(&state.config_path)?;
     let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
 
@@ -259,6 +261,7 @@ pub async fn connect_profile_oauth_complete(
     Path(profile_id): Path<String>,
     Json(payload): Json<CompleteOAuthRequest>,
 ) -> Result<Json<serde_json::Value>> {
+    crate::routes::ensure_legacy_execution_allowed(&state)?;
     let config = AppConfig::load_from_path(&state.config_path)?;
     let profile = get_oauth_profile(&config, &profile_id)?;
     let pending = consume_pending_oauth_session(
@@ -319,6 +322,7 @@ pub async fn delete_profile(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>> {
+    crate::routes::ensure_legacy_execution_allowed(&state)?;
     let mut config = AppConfig::load_from_path(&state.config_path)?;
     let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
 

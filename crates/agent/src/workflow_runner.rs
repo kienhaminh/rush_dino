@@ -64,6 +64,14 @@ struct StepExec {
 
 impl WorkflowRunner {
     pub fn spawn_run(&self, run_id: String) {
+        if let Err(error) = self.try_spawn_run(run_id) {
+            tracing::warn!(error = %error, "legacy workflow launch rejected");
+        }
+    }
+
+    /// Starts a workflow run when the immutable engine policy permits legacy execution.
+    pub fn try_spawn_run(&self, run_id: String) -> Result<()> {
+        crate::ensure_legacy_execution_allowed(self.config.legacy_execution_blocked)?;
         let this = self.clone();
         tokio::spawn(async move {
             if let Err(err) = this.execute_run(&run_id).await {
@@ -78,6 +86,7 @@ impl WorkflowRunner {
                     .await;
             }
         });
+        Ok(())
     }
 
     /// Execute a workflow run using a parallel DAG executor.
@@ -92,6 +101,7 @@ impl WorkflowRunner {
     /// failed. Condition strings (`"<step_name>.succeeded"` / `"<step_name>.failed"`) gate
     /// whether a ready step is dispatched or skipped.
     async fn execute_run(&self, run_id: &str) -> Result<()> {
+        crate::ensure_legacy_execution_allowed(self.config.legacy_execution_blocked)?;
         let context = self.manager.load_execution_context(run_id).await?;
         self.manager.mark_run_running(run_id).await?;
         let _ = self
@@ -298,6 +308,7 @@ impl WorkflowRunner {
                 let previous_outputs_clone = previous_outputs;
 
                 in_flight.spawn(async move {
+                    let legacy_execution_blocked = runner.config.legacy_execution_blocked;
                     let outcome = match step_clone.step_type {
                         StepType::Agent => {
                             runner
@@ -318,6 +329,7 @@ impl WorkflowRunner {
                             execute_script_step_with_timeout(
                                 &step_input_clone,
                                 step_clone.timeout_secs,
+                                legacy_execution_blocked,
                             )
                             .await
                         }
@@ -648,7 +660,8 @@ fn build_step_input(
 }
 
 /// Execute a shell command step. The `instructions` field is used as the command string.
-async fn execute_script_step(instructions: &str) -> Result<String> {
+async fn execute_script_step(instructions: &str, legacy_execution_blocked: bool) -> Result<String> {
+    crate::ensure_legacy_execution_allowed(legacy_execution_blocked)?;
     let output = tokio::process::Command::new("sh")
         .arg("-c")
         .arg(instructions)
@@ -671,13 +684,17 @@ async fn execute_script_step(instructions: &str) -> Result<String> {
 async fn execute_script_step_with_timeout(
     instructions: &str,
     timeout_secs: Option<u64>,
+    legacy_execution_blocked: bool,
 ) -> Result<String> {
     if let Some(secs) = timeout_secs {
-        time::timeout(Duration::from_secs(secs), execute_script_step(instructions))
-            .await
-            .unwrap_or_else(|_| Err(AppError::Agent("script step timed out".to_owned())))
+        time::timeout(
+            Duration::from_secs(secs),
+            execute_script_step(instructions, legacy_execution_blocked),
+        )
+        .await
+        .unwrap_or_else(|_| Err(AppError::Agent("script step timed out".to_owned())))
     } else {
-        execute_script_step(instructions).await
+        execute_script_step(instructions, legacy_execution_blocked).await
     }
 }
 
@@ -692,4 +709,48 @@ fn execute_transform_step(
         result = result.replace(&placeholder, output);
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod pilot_execution_tests {
+    use super::execute_script_step;
+    use rushdino_common::AppError;
+
+    #[tokio::test]
+    async fn blocked_script_step_does_not_create_its_sentinel_file() {
+        let sentinel = std::env::temp_dir().join(format!(
+            "rushdino-blocked-script-{}.txt",
+            uuid::Uuid::new_v4()
+        ));
+        let command = format!("printf ran > '{}'", sentinel.display());
+
+        let error = execute_script_step(&command, true)
+            .await
+            .expect_err("pilot blocks script launch");
+
+        assert!(matches!(
+            error,
+            AppError::PilotSetup {
+                code: "unsupported_in_pilot",
+                ..
+            }
+        ));
+        assert!(!sentinel.exists());
+    }
+
+    #[tokio::test]
+    async fn script_step_runs_when_legacy_policy_is_unblocked() {
+        let sentinel = std::env::temp_dir().join(format!(
+            "rushdino-allowed-script-{}.txt",
+            uuid::Uuid::new_v4()
+        ));
+        let command = format!("printf ran > '{}'", sentinel.display());
+
+        execute_script_step(&command, false)
+            .await
+            .expect("normal script step should execute");
+
+        assert_eq!(std::fs::read_to_string(&sentinel).expect("sentinel"), "ran");
+        std::fs::remove_file(sentinel).expect("remove sentinel");
+    }
 }

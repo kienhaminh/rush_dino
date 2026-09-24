@@ -1,9 +1,9 @@
 # Orchestration pilot setup
 
 RushDino can inspect trusted pilot profiles without an inference provider. This
-release supports setup inspection only. It does not create Work, probe credentials,
-launch an executor, or isolate legacy workflows. Execution and exclusive mode are
-rejected at startup until the activation interlock is implemented.
+release supports setup inspection and exclusive-instance activation. It does not
+create Work, probe credentials, or launch a pilot executor. Exclusive activation
+fences legacy execution before reporting the instance enabled.
 
 ## Configure a dedicated instance
 
@@ -91,7 +91,8 @@ The CLI loads the existing operator credential and signs each request with a fre
 nonce. It does not print the credential. The corresponding GET endpoints are
 `/api/orchestration/profiles` and `/api/orchestration/status`.
 
-A successful response reports `status: setup_only`, `execution_enabled: false`,
+With both activation flags false, a successful response reports
+`status: setup_only`, `execution_enabled: false`,
 `connection_readiness: not_probed`, and `validation: startup_snapshot`. Profile
 inspection returns workspace/test IDs, scope/budget choices and connection kinds;
 it omits repository/executable/HOME paths and command arguments. Validation errors
@@ -118,3 +119,50 @@ This is a single local operator contract. It does not protect against a maliciou
 process running as the same OS user with access to the credential or database.
 Future execution must revalidate profiles, paths, provider readiness and authority
 at admission and dispatch; a setup snapshot does not authorize execution.
+
+## Activate an exclusive pilot instance
+
+Use a dedicated RushDino home. Stop/drain the old server and any legacy child
+processes first; then set both `enabled = true` and `exclusive = true` locally
+and restart. A mismatched pair is a typed setup error. Inspect status with the
+same signed CLI commands. Activation does not require an inference provider.
+
+The server takes OS-held locks on the canonical home and database before any
+legacy recovery/worker startup. Normal servers hold shared locks; an exclusive
+pilot excludes both another pilot and a normal server using the same home or
+database. This protocol applies to current binaries only. Do not run an older
+binary against an active pilot's storage. Lock files are permanent coordination
+inodes: their contents/PIDs/age have no authority, and they must not be deleted.
+The OS releases ownership when the process exits.
+
+Activation then inspects durable legacy runs, workflow steps, cron receipts,
+kanban assignments and inbox processing state without changing their status.
+Pending/running/unknown activity blocks activation. A cron row marked `ok` but
+without `completed_at` is still running. Restart-synthesized failures and recorded
+timeouts remain unresolved. Residual ACP session records also block activation:
+a completed ACP prompt does not prove its native process exited. The current
+server has no registered ACP execution routes; this does not enable them.
+
+On success, status reports `exclusive_ready`, `execution_enabled: true`,
+`dispatcher_owned: true`, and `legacy_execution_blocked: true`.
+`work_dispatch_available: false` explicitly means coding Work cannot run yet.
+Invalid profiles return typed setup errors. Lock contention or unresolved legacy
+activity leaves a signed inspection server in `activation_blocked` with
+`execution_enabled: false` and reason `pilot_dispatcher_owned` or
+`pilot_legacy_unresolved`. All legacy fences stay closed in this state. Stop the
+inspection server before draining/reconciling through the legacy instance, then
+restart; this release never clears unresolved evidence automatically.
+
+The immutable startup policy survives provider reloads. Workflow/cron execution,
+team assignment/handoff, direct scripts, shell broker calls and all legacy agent
+tools (including later MCP registrations) return `unsupported_in_pilot` before
+effects. Source/config/provider mutations, manual KG backfill, upgrade and restart
+APIs are also unavailable in this mode; edit trusted setup while stopped. Legacy
+cron, kanban/inbox, external gateway adapters, MCP discovery, KG backfill and asset
+sync do not start. Ordinary HTTP inference, webchat transport and status reads can
+remain available; legacy tools in those chats stay blocked.
+
+This is an activation boundary, not a general process sandbox or proof about
+untracked processes from old binaries. Use fresh dedicated storage when legacy
+process ownership cannot be established. Normal setup-only/non-pilot execution
+behavior is preserved apart from participating in the shared ownership lock.

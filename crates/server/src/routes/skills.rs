@@ -51,6 +51,7 @@ pub async fn upsert_skill(
     State(state): State<AppState>,
     Json(payload): Json<UpsertSkillRequest>,
 ) -> Result<Json<SkillRecord>> {
+    crate::routes::ensure_legacy_execution_allowed(&state)?;
     if is_built_in_skill_name(&payload.name) {
         return Err(AppError::Validation(format!(
             "cannot modify built-in skill {:?}",
@@ -76,6 +77,7 @@ pub async fn delete_skill(
     Path(name): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>> {
+    crate::routes::ensure_legacy_execution_allowed(&state)?;
     if name.is_empty() {
         return Err(AppError::Validation("invalid skill name".to_owned()));
     }

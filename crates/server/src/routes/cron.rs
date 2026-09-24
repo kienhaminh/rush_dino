@@ -34,6 +34,7 @@ pub async fn create_cron_job(
     State(state): State<AppState>,
     Json(payload): Json<CreateCronJobInput>,
 ) -> Result<Json<rushdino_agent::CronJobRecord>> {
+    crate::routes::ensure_legacy_execution_allowed(&state)?;
     let engine = state.engine()?;
     let job = engine.create_cron_job(payload).await?;
     Ok(Json(job))
@@ -44,6 +45,7 @@ pub async fn update_cron_job(
     State(state): State<AppState>,
     Json(payload): Json<UpdateCronJobInput>,
 ) -> Result<Json<rushdino_agent::CronJobRecord>> {
+    crate::routes::ensure_legacy_execution_allowed(&state)?;
     let engine = state.engine()?;
     let job = engine.update_cron_job(&id, payload).await?;
     Ok(Json(job))
@@ -53,6 +55,7 @@ pub async fn pause_cron_job(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<rushdino_agent::CronJobRecord>> {
+    crate::routes::ensure_legacy_execution_allowed(&state)?;
     let engine = state.engine()?;
     let job = engine.pause_cron_job(&id).await?;
     Ok(Json(job))
@@ -62,6 +65,7 @@ pub async fn resume_cron_job(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<rushdino_agent::CronJobRecord>> {
+    crate::routes::ensure_legacy_execution_allowed(&state)?;
     let engine = state.engine()?;
     let job = engine.resume_cron_job(&id).await?;
     Ok(Json(job))
@@ -71,6 +75,7 @@ pub async fn run_cron_job(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>> {
+    crate::routes::ensure_legacy_execution_allowed(&state)?;
     let engine = state.engine()?;
     let (job, session_id, workflow_run_id) = engine.run_cron_job(&id, "manual").await?;
     Ok(Json(serde_json::json!({
@@ -84,6 +89,7 @@ pub async fn delete_cron_job(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>> {
+    crate::routes::ensure_legacy_execution_allowed(&state)?;
     let engine = state.engine()?;
     engine.delete_cron_job(&id).await?;
     Ok(Json(serde_json::json!({ "deleted": true })))

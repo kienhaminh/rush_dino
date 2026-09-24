@@ -43,6 +43,7 @@ impl Tool for RunWorkflowTool {
     }
 
     async fn execute(&self, args: Value) -> Result<String> {
+        crate::ensure_legacy_execution_allowed(self.runner.config.legacy_execution_blocked)?;
         let workflow_id = args
             .get("workflow_id")
             .and_then(Value::as_str)
@@ -60,7 +61,7 @@ impl Tool for RunWorkflowTool {
             .await?;
 
         // Fire-and-forget: the runner executes steps asynchronously in a tokio task.
-        self.runner.spawn_run(run.run_id.clone());
+        self.runner.try_spawn_run(run.run_id.clone())?;
 
         Ok(format!(
             "workflow run {} started (status={})",
@@ -101,6 +102,13 @@ mod tests {
     }
 
     fn build_runner(pool: Arc<SqlitePool>) -> Arc<WorkflowRunner> {
+        build_runner_with_policy(pool, false)
+    }
+
+    fn build_runner_with_policy(
+        pool: Arc<SqlitePool>,
+        legacy_execution_blocked: bool,
+    ) -> Arc<WorkflowRunner> {
         let provider = Arc::new(Provider::Ollama(CompletionsProvider::new(
             "http://localhost:11434".to_owned(),
             "test-model".to_owned(),
@@ -123,7 +131,10 @@ mod tests {
             agent_manager,
             manager: workflow_manager,
             runtime,
-            config: AgentConfig::default(),
+            config: AgentConfig {
+                legacy_execution_blocked,
+                ..AgentConfig::default()
+            },
         })
     }
 
@@ -172,5 +183,48 @@ mod tests {
             .await
             .expect_err("must require workflow_id");
         assert!(err.to_string().contains("workflow_id"));
+    }
+
+    #[tokio::test]
+    async fn pilot_rejects_workflow_tool_before_creating_a_run() {
+        let pool = setup_pool().await;
+        let manager = Arc::new(WorkflowManager::new(pool.clone()));
+        let workflow = manager
+            .create_workflow(
+                CreateWorkflowInput {
+                    name: "Pilot blocked workflow".to_owned(),
+                    description: String::new(),
+                    status: WorkflowStatus::Active,
+                    steps: vec![WorkflowStepInput {
+                        name: "Step".to_owned(),
+                        instructions: "touch /tmp/workflow-must-not-run".to_owned(),
+                        agent_id: "software-engineer".to_owned(),
+                        ..Default::default()
+                    }],
+                },
+                WorkflowSource::Agent,
+                "test",
+            )
+            .await
+            .expect("create workflow");
+        let tool = RunWorkflowTool::new(manager.clone(), build_runner_with_policy(pool, true));
+
+        let error = tool
+            .execute(json!({"workflow_id": workflow.id}))
+            .await
+            .expect_err("pilot must reject legacy workflow execution");
+
+        assert!(matches!(
+            error,
+            AppError::PilotSetup {
+                code: "unsupported_in_pilot",
+                ..
+            }
+        ));
+        assert!(manager
+            .list_runs(&workflow.id, 10)
+            .await
+            .expect("list runs")
+            .is_empty());
     }
 }

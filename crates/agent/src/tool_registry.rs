@@ -9,6 +9,8 @@ use serde_json::Value;
 use rushdino_common::Result;
 use rushdino_providers::types::ToolDefinition;
 
+use crate::ensure_legacy_execution_allowed;
+
 #[async_trait]
 pub trait Tool: Send + Sync {
     fn name(&self) -> &str;
@@ -23,23 +25,35 @@ pub trait Tool: Send + Sync {
     async fn execute(&self, args: Value) -> Result<String>;
 }
 
-#[derive(Default)]
 pub struct ToolRegistry {
     tools: RwLock<HashMap<String, Arc<dyn Tool>>>,
+    legacy_execution_blocked: bool,
 }
 
 impl ToolRegistry {
     pub fn new() -> Self {
+        Self::new_with_legacy_execution_blocked(false)
+    }
+
+    /// Construct a registry whose execution policy is fixed for its lifetime.
+    pub fn new_with_legacy_execution_blocked(legacy_execution_blocked: bool) -> Self {
         Self {
             tools: RwLock::new(HashMap::new()),
+            legacy_execution_blocked,
         }
     }
 
     pub fn register<T: Tool + 'static>(&self, tool: T) {
+        let tool: Arc<dyn Tool> = Arc::new(tool);
+        let tool = if self.legacy_execution_blocked {
+            Arc::new(ExecutionBlockedTool { inner: tool }) as Arc<dyn Tool>
+        } else {
+            tool
+        };
         self.tools
             .write()
             .expect("tool registry lock poisoned")
-            .insert(tool.name().to_owned(), Arc::new(tool));
+            .insert(tool.name().to_owned(), tool);
     }
 
     pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
@@ -79,6 +93,43 @@ impl ToolRegistry {
             .values()
             .cloned()
             .collect()
+    }
+}
+
+impl Default for ToolRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Keeps the public tool shape while fencing execution, including tools registered later.
+struct ExecutionBlockedTool {
+    inner: Arc<dyn Tool>,
+}
+
+#[async_trait]
+impl Tool for ExecutionBlockedTool {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+
+    fn description(&self) -> &str {
+        self.inner.description()
+    }
+
+    fn parameters(&self) -> Value {
+        self.inner.parameters()
+    }
+
+    fn max_calls_per_turn(&self) -> Option<usize> {
+        self.inner.max_calls_per_turn()
+    }
+
+    async fn execute(&self, args: Value) -> Result<String> {
+        match ensure_legacy_execution_allowed(true) {
+            Err(error) => Err(error),
+            Ok(()) => self.inner.execute(args).await,
+        }
     }
 }
 
@@ -134,6 +185,7 @@ mod session_ctx_tests {
     use super::*;
     use async_trait::async_trait;
     use serde_json::{json, Value};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct FakeTool {
         n: &'static str,
@@ -160,6 +212,72 @@ mod session_ctx_tests {
             Arc::new(FakeTool { n: "cron_create" }),
             Arc::new(FakeTool { n: "web_search" }),
         ]
+    }
+
+    struct SentinelTool(Arc<AtomicUsize>);
+
+    #[async_trait]
+    impl Tool for SentinelTool {
+        fn name(&self) -> &str {
+            "sentinel"
+        }
+
+        fn description(&self) -> &str {
+            "increments a counter when executed"
+        }
+
+        fn parameters(&self) -> Value {
+            json!({"type": "object", "properties": {}})
+        }
+
+        async fn execute(&self, _: Value) -> Result<String> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok("executed".to_owned())
+        }
+    }
+
+    #[tokio::test]
+    async fn blocked_registry_wraps_late_tools_in_every_access_path() {
+        let registry = ToolRegistry::new_with_legacy_execution_blocked(true);
+        let executions = Arc::new(AtomicUsize::new(0));
+
+        // This models MCP/tools registered after engine construction.
+        registry.register(SentinelTool(executions.clone()));
+        let from_get = registry.get("sentinel").expect("registered tool");
+        let from_all_tools = registry.all_tools().pop().expect("tool pool");
+        let session = SessionToolContext::new(registry.all_tools());
+
+        for tool in [from_get, from_all_tools, session.pool_tools()[0].clone()] {
+            let error = tool
+                .execute(json!({}))
+                .await
+                .expect_err("pilot should block registered tools");
+            assert!(matches!(
+                error,
+                rushdino_common::AppError::PilotSetup {
+                    code: "unsupported_in_pilot",
+                    ..
+                }
+            ));
+        }
+        assert_eq!(executions.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn normal_registry_preserves_tool_execution() {
+        let registry = ToolRegistry::new();
+        let executions = Arc::new(AtomicUsize::new(0));
+        registry.register(SentinelTool(executions.clone()));
+
+        let result = registry
+            .get("sentinel")
+            .expect("registered tool")
+            .execute(json!({}))
+            .await
+            .expect("normal execution should work");
+
+        assert_eq!(result, "executed");
+        assert_eq!(executions.load(Ordering::SeqCst), 1);
     }
 
     #[test]

@@ -58,6 +58,7 @@ impl crate::engine::AgentEngine {
         job_id: &str,
         trigger_kind: &str,
     ) -> Result<(CronJobRecord, Option<String>, Option<String>)> {
+        crate::ensure_legacy_execution_allowed(self.config.legacy_execution_blocked)?;
         let job = self.cron_manager.get_job(job_id).await?;
         let run_id = self
             .cron_manager

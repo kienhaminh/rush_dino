@@ -139,8 +139,11 @@ Last verified: 2026-03-07
 
 `GET /api/orchestration/profiles` and `GET /api/orchestration/status` require a
 verified HMAC operator, including when the inference engine is unavailable.
-They expose sanitized startup metadata only; readiness remains `not_probed` and
-execution remains disabled. Invalid setup returns a typed 422 response. Operator
+They expose sanitized startup metadata and exclusive activation status; connection
+readiness remains `not_probed` and Work dispatch remains unavailable. Both pilot
+flags false reports `setup_only`; enabled/exclusive together requires OS ownership
+and clean legacy drain checks. A blocked activation stays inspectable with legacy
+execution fenced. Invalid setup returns a typed 422 response. Operator
 identity is persisted independently of the API secret. Pilot configuration changes
 and active-control secret rotation require a stopped-instance local edit and restart.
 See [pilot setup](../../../orchestration-pilot.md) for configuration and rotation.

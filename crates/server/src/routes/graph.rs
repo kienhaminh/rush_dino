@@ -89,6 +89,7 @@ pub async fn stats(State(state): State<AppState>) -> Result<Json<serde_json::Val
 }
 
 pub async fn backfill(State(state): State<AppState>) -> Result<Json<serde_json::Value>> {
+    crate::routes::ensure_legacy_execution_allowed(&state)?;
     let service = state.knowledge_graph().ok_or_else(|| {
         AppError::Validation(
             "Knowledge graph is not connected — check the URI and credentials in Settings"

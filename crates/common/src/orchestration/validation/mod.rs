@@ -21,7 +21,7 @@ impl OrchestrationConfig {
 
 impl PilotConfig {
     /// Validate setup data without exposing config values in returned errors.
-    /// Execution remains unsupported until an executor and activation interlock exist.
+    /// Activation and dispatch remain server-owned decisions after validation.
     pub fn validate(&self, provider_profiles: &[ProviderProfile]) -> Vec<PilotSetupError> {
         let mut errors = Vec::new();
         if self.version != CURRENT_PILOT_VERSION {
@@ -31,11 +31,11 @@ impl PilotConfig {
                 "The orchestration pilot configuration version is unsupported.",
             ));
         }
-        if self.enabled {
+        if self.enabled != self.exclusive {
             errors.push(error(
                 PilotSetupErrorCode::ExecutionUnsupported,
                 "enabled",
-                "Pilot execution is not available in this release.",
+                "Pilot activation requires enabled and exclusive together.",
             ));
         }
 

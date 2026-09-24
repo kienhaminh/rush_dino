@@ -247,6 +247,7 @@ pub async fn patch_core_file(
     State(state): State<AppState>,
     Json(req): Json<PatchCoreFileRequest>,
 ) -> Result<Json<SoulMemoryFile>> {
+    crate::routes::ensure_legacy_execution_allowed(&state)?;
     // Validate that filename is in the allowed list (no path traversal)
     if !ALLOWED_CORE_FILES.contains(&req.filename.as_str()) {
         return Err(AppError::Validation(format!(

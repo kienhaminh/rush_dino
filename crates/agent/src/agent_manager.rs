@@ -142,11 +142,27 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
 #[derive(Clone)]
 pub struct AgentManager {
     agents_dir: PathBuf,
+    legacy_execution_blocked: bool,
 }
 
 impl AgentManager {
     pub fn new(agents_dir: PathBuf) -> Self {
-        Self { agents_dir }
+        Self::new_with_legacy_execution_blocked(agents_dir, false)
+    }
+
+    /// Construct the agent manager with the engine's immutable startup policy.
+    pub fn new_with_legacy_execution_blocked(
+        agents_dir: PathBuf,
+        legacy_execution_blocked: bool,
+    ) -> Self {
+        Self {
+            agents_dir,
+            legacy_execution_blocked,
+        }
+    }
+
+    pub(crate) fn legacy_execution_blocked(&self) -> bool {
+        self.legacy_execution_blocked
     }
 
     /// Rejects names that could escape the agents directory via path traversal.
@@ -257,6 +273,7 @@ impl AgentManager {
     /// Creates the directory if it does not already exist.
     /// Returns the path where the file was written.
     pub fn save(&self, template: &AgentTemplate) -> Result<PathBuf> {
+        crate::ensure_legacy_execution_allowed(self.legacy_execution_blocked)?;
         Self::validate_name(&template.name)?;
         fs::create_dir_all(&self.agents_dir)?;
         let path = self.agents_dir.join(format!("{}.md", template.name));
@@ -297,6 +314,7 @@ impl AgentManager {
 
     /// Deletes both `.md` and `.toml` files for the given agent name, plus any workspace directory.
     pub fn delete(&self, name: &str) -> Result<()> {
+        crate::ensure_legacy_execution_allowed(self.legacy_execution_blocked)?;
         Self::validate_name(name)?;
 
         let md_path = self.agents_dir.join(format!("{name}.md"));
