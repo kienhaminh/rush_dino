@@ -1,3 +1,5 @@
+#[path = "orchestration/probe.rs"]
+mod probe;
 #[path = "orchestration/types.rs"]
 mod types;
 #[path = "orchestration/validation/mod.rs"]
@@ -7,6 +9,10 @@ mod validation;
 #[path = "orchestration/tests.rs"]
 mod tests;
 
+pub use probe::{
+    command_digest, parse_probe, parse_probe_reply, parse_resume, FixtureModel, ProbeCapability,
+    ProbeCommand, ProbeOutcome, ProbeReply, ResumeCommand, ResumeOperation, ResumePayload,
+};
 pub use types::*;
 
 #[path = "orchestration/work.rs"]

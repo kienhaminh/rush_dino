@@ -1,6 +1,5 @@
 //! Version 1 domain envelope; transport nonces are deliberately outside its identity.
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -78,10 +77,7 @@ pub fn parse_create_work(bytes: &[u8]) -> Result<CreateWorkCommand, String> {
 /// Fixed typed field order and materialized defaults define canonicalization version 1.
 /// Bind the operation and original expected versions; never bind transport authentication.
 pub fn canonical_digest(command: &CreateWorkCommand) -> Result<String, serde_json::Error> {
-    let mut hash = Sha256::new();
-    hash.update(b"rushdino:canonical:v1:create_work\0");
-    hash.update(serde_json::to_vec(command)?);
-    Ok(hex::encode(hash.finalize()))
+    super::command_digest("create_work", command)
 }
 
 #[cfg(test)]

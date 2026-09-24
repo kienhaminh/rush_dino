@@ -19,9 +19,12 @@ pub use config::{
 };
 pub use error::{AppError, Result};
 pub use orchestration::{
-    CreateWorkCommand, OrchestrationConfig, PilotApprovedTest, PilotBudget, PilotCliAuthMode,
-    PilotCliVersionPolicy, PilotConfig, PilotConnectionProfile, PilotNetworkPolicy, PilotScope,
-    PilotSetupError, PilotSetupErrorCode, PilotWorkspace,
+    command_digest, parse_probe, parse_probe_reply, parse_resume, CreateWorkCommand,
+    FakeProbeConfig, FixtureModel, OrchestrationConfig, PilotApprovedTest, PilotBudget,
+    PilotCliAuthMode, PilotCliVersionPolicy, PilotConfig, PilotConnectionProfile,
+    PilotNetworkPolicy, PilotScope, PilotSetupError, PilotSetupErrorCode, PilotWorkspace,
+    ProbeCapability, ProbeClass, ProbeCommand, ProbeOutcome, ProbeReply, ProbeTask, ResumeCommand,
+    ResumeOperation, ResumePayload,
 };
 pub use rich_content::{LinkTarget, RichContent, RichContentBlock, TextFormat};
 

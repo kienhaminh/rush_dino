@@ -2,6 +2,12 @@
 #[path = "orchestration/activation.rs"]
 mod activation;
 pub(crate) use activation::legacy_execution_blocked;
+mod connection_context;
+mod connections;
+mod invocation;
+mod probe_api;
+mod probe_service;
+mod resume_api;
 #[path = "orchestration/work_admission.rs"]
 mod work_admission;
 #[path = "orchestration/work_api.rs"]
@@ -15,6 +21,8 @@ use axum::{
     response::{IntoResponse, Response},
     Extension, Json,
 };
+pub use probe_api::{get_connections, probe_connection};
+pub use resume_api::work_command;
 use rushdino_common::{
     AppConfig, AppError, CredentialsConfig, PilotConfig, PilotConnectionProfile, PilotSetupError,
     Result,
@@ -35,6 +43,7 @@ pub struct AuthenticatedOperator {
 /// Immutable startup policy and process-held dispatch ownership. No Work executor yet.
 pub struct OrchestrationService {
     store: work_store::WorkStore,
+    launch_gate: std::sync::Arc<tokio::sync::Mutex<()>>,
     operator_id: Option<String>,
     pilot: Option<PilotConfig>,
     setup_errors: Vec<PilotSetupError>,
@@ -89,8 +98,15 @@ impl OrchestrationService {
             activation_error = Some("pilot_legacy_unresolved");
         }
         let execution_enabled = requested && setup_errors.is_empty() && activation_error.is_none();
+        if execution_enabled {
+            work_store::WorkStore::new(pool.clone())
+                .recover_probe_intents()
+                .await
+                .map_err(|e| AppError::Agent(format!("Probe recovery failed: {e}")))?;
+        }
         Ok(Self {
             store: work_store::WorkStore::new(pool.clone()),
+            launch_gate: std::sync::Arc::new(tokio::sync::Mutex::new(())),
             _ownership: ownership,
             activation_error,
             execution_enabled,

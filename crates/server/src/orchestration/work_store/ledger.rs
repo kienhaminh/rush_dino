@@ -6,10 +6,22 @@ use super::{
 };
 use rushdino_common::PilotBudget;
 use serde_json::json;
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 
 pub(super) async fn reserve(
     pool: &SqlitePool,
+    owner: &str,
+    work_id: &str,
+    request: &ReservationRequest,
+) -> Result<BudgetReservation, StoreError> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let result = reserve_tx(&mut tx, owner, work_id, request).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+pub(super) async fn reserve_tx(
+    tx: &mut Transaction<'_, Sqlite>,
     owner: &str,
     work_id: &str,
     request: &ReservationRequest,
@@ -19,14 +31,13 @@ pub(super) async fn reserve(
         .map(dollars_to_micros_ceil)
         .transpose()?;
     validate_request(request, request_cost)?;
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let work = sqlx::query(
         "SELECT budget_limits_json, deadline_at, state FROM orchestration_works \
          WHERE owner_id = ? AND work_id = ?",
     )
     .bind(owner)
     .bind(work_id)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await?
     .ok_or(StoreError::NotFound)?;
     let budget: PilotBudget =
@@ -39,7 +50,7 @@ pub(super) async fn reserve(
         .bind(owner)
         .bind(work_id)
         .bind(&request.reservation_id)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await?
     {
         let estimated_cost: Option<i64> = existing.try_get("estimated_cost_micro_usd")?;
@@ -53,11 +64,13 @@ pub(super) async fn reserve(
         if !same {
             return Err(StoreError::conflict("reservation_content_conflict"));
         }
-        tx.commit().await?;
         return Ok(reservation);
     }
 
-    if matches!(state.as_str(), "completed" | "failed" | "cancelled") {
+    if matches!(
+        state.as_str(),
+        "completed" | "failed" | "cancelled" | "unknown" | "cancelling"
+    ) {
         return Err(StoreError::conflict("work_terminal"));
     }
     if reservation_deadline <= now() || work_deadline <= now() {
@@ -67,7 +80,7 @@ pub(super) async fn reserve(
     let existing_rows = sqlx::query(RESERVATIONS)
         .bind(owner)
         .bind(work_id)
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut **tx)
         .await?;
     let accounted = account(&existing_rows)?;
     let attempts = u64::try_from(existing_rows.len()).unwrap_or(u64::MAX);
@@ -130,7 +143,7 @@ pub(super) async fn reserve(
     .bind(&deadline_at)
     .bind(&created_at)
     .bind(&created_at)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
 
     let reservation = BudgetReservation {
@@ -147,7 +160,7 @@ pub(super) async fn reserve(
         actual_cost_usd: None,
     };
     events::bump_work(
-        &mut tx,
+        tx,
         owner,
         work_id,
         "budget_reserved",
@@ -155,7 +168,6 @@ pub(super) async fn reserve(
         &created_at,
     )
     .await?;
-    tx.commit().await?;
     Ok(reservation)
 }
 

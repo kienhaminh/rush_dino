@@ -251,4 +251,83 @@ until trusted reconciliation provides evidence. A timeout alone cannot refund
 usage. The public budget summary distinguishes known usage, unknown usage and
 outstanding reservations. Reservation and settlement are internal authority APIs;
 there is no HTTP endpoint that lets a client assert a process ended or claim a
-refund. Adapter probes and planning will consume this same ledger in later slices.
+refund. Fixture probes consume this ledger now; planning will reuse it in the next
+slice.
+
+## Inspect readiness and run bounded fixture probes
+
+The P0 probe path supports only explicitly configured external fake executables.
+Native CLI and API bindings remain unqualified: these endpoints never inspect their
+credential caches, refresh a login, install tools or call a live provider. A fake
+binding is a trusted harmless test fixture, not an OS sandbox for arbitrary code.
+
+Add a `[orchestration.pilot.connection_profiles.probe]` table to a `kind = "fake"`
+binding with `test_mode = true`. Its required fields are `executable`, `home`,
+`config_dir`, `path` (an array of canonical directories), `account_id`,
+`keychain_scope`, `version = "1"`, `allowed_classes`, `timeout_ms`,
+`max_output_bytes`, `freshness_seconds` and `setup_budget_id`. Paths must exist.
+Timeout is at most 30 seconds, combined stdout/stderr capture at most 64 KiB, and
+evidence freshness at most one hour. Account/keychain identifiers are synthetic
+context labels, never credentials. No arbitrary environment values are accepted.
+
+A Work scope must separately permit the exact operations `probe_metadata`,
+`probe_protocol`, `probe_auth`, `probe_inference`, `probe_tool`, and
+`probe_lifecycle` that it needs. Each class also needs permission in the binding's
+`allowed_classes`. Setup probes use that explicit binding permission and a durable
+accounting-only Work backed by `setup_budget_id`; its identity, limits and deadline
+survive restarts and configuration changes. After the first setup command, use the
+returned Work ID/version for further probes. An expired setup budget is not reset
+by retrying or editing configuration.
+
+```sh
+rushdino orchestration connections --work-id work_<uuid> --task planner
+rushdino orchestration probe fixture --work-id work_<uuid> \
+  --expected-work-version 1 --task planner --class metadata \
+  --context-fingerprint <fingerprint-from-connections> --envelope ./probe.json
+rushdino orchestration probe-retry fixture --envelope ./probe.json
+rushdino orchestration work resume work_<uuid> --expected-work-version <current> \
+  --connection-id fixture --envelope ./resume.json
+rushdino orchestration work resume-retry work_<uuid> --envelope ./resume.json
+```
+
+`GET /api/orchestration/connections?workId=...&task=planner` reports all reasons,
+ordered as missing, unsupported, auth_required, blocked, unknown, ready. Readiness
+requires fresh observed metadata/protocol/auth/inference/tool/lifecycle evidence
+for that exact task and reconstructed child context. Installation alone is never
+ready. Tool evidence must include the requested role and scope; lifecycle evidence
+must be explicit. The observed model can be null even when a model was requested.
+All observations are synthetic fixture evidence, not live qualification.
+
+`POST /api/orchestration/connections/:id/probes` takes a strict version-1 envelope
+with `commandId`, optional `workId`, `expectedWorkVersion`, `expectedRevisionId`,
+`contextFingerprint`, `task`, `class` and optional `requestedModel`. The only model
+the fixture protocol can report is `fixture-model`. The first non-Work setup probe
+uses expected version zero. Receipt replay preserves the original request and
+IDs; a probe receipt acknowledges admission, not successful qualification. Poll
+connections or Work status for the sanitized result. CLI retained envelopes bind
+the endpoint target as well as the exact body, preventing retry against another
+connection or Work.
+
+The fixture executable receives fixed argv `--rushdino-probe-v1 <class>` and a
+bounded JSON stdin containing task/requestedModel. Its environment is cleared and
+rebuilt with only configured PATH, HOME, XDG_CONFIG_HOME and the two synthetic
+fixture account/keychain labels. Binary bytes, configuration metadata and context
+are fingerprinted; changed or expired evidence cannot be reused on resume. Raw
+stdout/stderr and parser errors are discarded; only strict enum-based protocol
+results and numeric accounting reach storage, events and CLI output.
+
+Admission atomically writes the command receipt, shared budget reservation and
+launch intent. Unix process ownership is retained in memory for bounded group
+cleanup; stored PID/token values are diagnostics, not restart signaling authority.
+Timeout or restart with an unresolved intent keeps the Work unknown and retains
+its reservations. A new command ID cannot bypass that fence. This slice does not
+implement cancellation/reconciliation of unknown effects; #44/#45 add that path.
+
+`POST /api/orchestration/works/:workId/commands` currently supports only `resume`:
+its envelope has the original expected version/revision and payload
+`{ "preferredConnectionId": "fixture", "task": "planner" }`. Resume rechecks
+policy, exact context and fresh evidence, then queues the waiting Work atomically.
+It preserves the original budget/deadline and cannot clear unknown, terminal or
+cancelled state. Setup accounting Works cannot be resumed. Out-of-policy binding
+changes report `connection_decision_required`; the decision workflow belongs to
+#48. No planner or coding executor is launched by resume in this slice.

@@ -2,10 +2,15 @@
 mod admission;
 mod budget_accounting;
 mod budget_settlement;
+mod command;
 mod error;
 mod events;
+mod invocation_admission;
+mod invocation_results;
 mod ledger;
+mod probe_setup;
 mod queries;
+mod resume;
 mod types;
 
 #[cfg(test)]
@@ -13,6 +18,8 @@ mod types;
 mod tests;
 
 pub use error::StoreError;
+pub(super) use invocation_admission::ProbeAdmission;
+pub(super) use resume::ResumeBinding;
 pub use types::{BudgetReservation, NoLaunchProof, ReservationRequest, ReservationSettlement};
 
 use rushdino_common::{CreateWorkCommand, PilotBudget};

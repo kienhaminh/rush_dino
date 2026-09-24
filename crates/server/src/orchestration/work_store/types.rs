@@ -19,6 +19,7 @@ pub struct ReservationRequest {
 #[serde(rename_all = "snake_case")]
 pub enum NoLaunchProof {
     LaunchIntentNeverCommitted,
+    PreSpawnValidationProvedNoChild,
     SpawnFailureProvedNoChild,
 }
 

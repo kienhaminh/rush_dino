@@ -3,7 +3,7 @@ use super::{
     budget_accounting::*, events, now, stamp, BudgetReservation, ReservationSettlement, StoreError,
 };
 use serde_json::json;
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 
 pub(super) async fn settle(
     pool: &SqlitePool,
@@ -13,11 +13,23 @@ pub(super) async fn settle(
     settlement: ReservationSettlement,
 ) -> Result<BudgetReservation, StoreError> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let result = settle_tx(&mut tx, owner, work_id, reservation_id, settlement).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+pub(super) async fn settle_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &str,
+    work_id: &str,
+    reservation_id: &str,
+    settlement: ReservationSettlement,
+) -> Result<BudgetReservation, StoreError> {
     let row = sqlx::query(&format!("{RESERVATIONS} AND reservation_id = ?"))
         .bind(owner)
         .bind(work_id)
         .bind(reservation_id)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await?
         .ok_or(StoreError::NotFound)?;
     let stored_actual_cost: Option<i64> = row.try_get("actual_cost_micro_usd")?;
@@ -26,7 +38,6 @@ pub(super) async fn settle(
     let (status, launched, actual_tokens, actual_cost, event_type, payload) = match settlement {
         ReservationSettlement::Unknown => {
             if current.status == "unknown" {
-                tx.commit().await?;
                 return Ok(current);
             }
             if current.status != "reserved" {
@@ -43,7 +54,6 @@ pub(super) async fn settle(
         }
         ReservationSettlement::NoLaunch { proof: _proof } => {
             if current.status == "released" {
-                tx.commit().await?;
                 return Ok(current);
             }
             if !matches!(current.status.as_str(), "reserved" | "unknown") {
@@ -70,7 +80,6 @@ pub(super) async fn settle(
                 let merged_tokens = merge_usage(current.actual_tokens, actual_tokens)?;
                 let merged_cost = merge_usage(stored_actual_cost, incoming_cost)?;
                 if merged_tokens == current.actual_tokens && merged_cost == stored_actual_cost {
-                    tx.commit().await?;
                     return Ok(current);
                 }
                 (
@@ -113,11 +122,10 @@ pub(super) async fn settle(
     .bind(owner)
     .bind(work_id)
     .bind(reservation_id)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
 
-    events::bump_work(&mut tx, owner, work_id, event_type, &payload, &updated_at).await?;
-    tx.commit().await?;
+    events::bump_work(tx, owner, work_id, event_type, &payload, &updated_at).await?;
     current.status = status.into();
     current.launched = launched;
     current.actual_tokens = actual_tokens;

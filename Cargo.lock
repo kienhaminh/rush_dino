@@ -6712,6 +6712,7 @@ dependencies = [
  "futures",
  "hex",
  "ipnet",
+ "libc",
  "reqwest 0.12.28",
  "rushdino-agent",
  "rushdino-auth",
