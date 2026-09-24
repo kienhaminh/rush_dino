@@ -2,8 +2,6 @@
 
 This document describes RushDino's intended product architecture at a high level.
 
-For crate-level and route-level implementation details, see [docs/system-architecture.md](./docs/system-architecture.md) and [docs/references/architecture/index.md](./docs/references/architecture/index.md).
-
 ## Architectural Model
 
 RushDino is not built around a single stateless chatbot.
