@@ -75,12 +75,10 @@ impl GuardrailPipeline {
         let policy_decision = self.policy_enforcer.check(action);
         match &policy_decision {
             FilterDecision::Deny(reason) => return InputDecision::Denied(reason.clone()),
-            FilterDecision::Allow => {
-                // Check if this is an always-allow (has explicit allow rule)
-                if self.is_explicitly_allowed(action) {
-                    let redacted = self.data_redactor.redact(&action.raw_content);
-                    return InputDecision::Allowed { redacted_content: redacted };
-                }
+            // An explicit allow rule bypasses the trust gate, but still redacts secrets.
+            FilterDecision::Allow if self.is_explicitly_allowed(action) => {
+                let redacted = self.data_redactor.redact(&action.raw_content);
+                return InputDecision::Allowed { redacted_content: redacted };
             }
             _ => {}
         }

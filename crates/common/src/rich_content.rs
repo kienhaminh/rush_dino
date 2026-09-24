@@ -401,10 +401,8 @@ fn markdown_to_plain_text(markdown: &str) -> String {
             | Event::End(TagEnd::Heading(_))
             | Event::End(TagEnd::BlockQuote(_))
             | Event::End(TagEnd::List(_))
-            | Event::End(TagEnd::Item) => {
-                if !out.ends_with('\n') {
-                    out.push('\n');
-                }
+            | Event::End(TagEnd::Item) if !out.ends_with('\n') => {
+                out.push('\n');
             }
             _ => {}
         }

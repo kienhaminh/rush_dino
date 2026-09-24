@@ -182,7 +182,7 @@ impl PatternRegistry {
         let mut result = text.to_string();
         // Process matches in reverse order to preserve byte indices
         let mut matches = self.scan(text);
-        matches.sort_by(|a, b| b.start.cmp(&a.start));
+        matches.sort_by_key(|m| std::cmp::Reverse(m.start));
 
         for m in matches {
             let hash = short_hash(&m.matched_text);
