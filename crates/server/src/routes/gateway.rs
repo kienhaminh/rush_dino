@@ -193,6 +193,7 @@ pub async fn restart_gateway_adapter(
     Path(channel_id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>> {
+    crate::routes::ensure_legacy_execution_allowed(&state)?;
     state.gateway_control.restart_adapter(&channel_id).await?;
     Ok(Json(serde_json::json!({
         "restarted": true,

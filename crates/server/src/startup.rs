@@ -34,6 +34,7 @@ use sqlx::SqlitePool;
 /// Construction does not resolve a provider or launch any background task.
 pub(crate) struct ServerServices {
     config: Arc<AppConfig>,
+    orchestration: Arc<crate::orchestration::OrchestrationService>,
     credentials: Arc<CredentialsConfig>,
     config_path: PathBuf,
     credentials_path: PathBuf,
@@ -62,7 +63,9 @@ impl ServerServices {
         config_path: PathBuf,
         credentials_path: PathBuf,
         pool: Arc<SqlitePool>,
+        orchestration: Arc<crate::orchestration::OrchestrationService>,
     ) -> Self {
+        let legacy_blocked = orchestration.legacy_execution_blocked();
         let chat_broadcast = Arc::new(ChatBroadcastHub::new());
         let runtime_logs = Arc::new(RuntimeLogStore::new(
             pool.clone(),
@@ -72,20 +75,26 @@ impl ServerServices {
         let input_gate = InputRequestGate::new();
         let secret_vault = crate::secret_vault::SecretVault::new();
         let runtime = Arc::new(AgentRuntime::new(pool.clone()));
-        let system_broker = Arc::new(LocalSystemBroker::new(
-            gate.clone(),
-            input_gate.clone(),
-            runtime.clone(),
-            secret_vault.clone(),
-        )) as rushdino_agent::SharedSystemBroker;
+        let system_broker = Arc::new(
+            LocalSystemBroker::new(
+                gate.clone(),
+                input_gate.clone(),
+                runtime.clone(),
+                secret_vault.clone(),
+            )
+            .with_legacy_execution_blocked(legacy_blocked),
+        ) as rushdino_agent::SharedSystemBroker;
         let runtime_state = Arc::new(RuntimeState::new(
             config.clone(),
             pool.clone(),
             runtime.clone(),
             system_broker.clone(),
-            config_path.clone(),
-            credentials_path.clone(),
+            crate::runtime_state::RuntimeConfigPaths {
+                config: config_path.clone(),
+                credentials: credentials_path.clone(),
+            },
             chat_broadcast.sender(),
+            orchestration.clone(),
         ));
 
         let gateway_state = Arc::new(GatewayStateStore::new());
@@ -101,6 +110,7 @@ impl ServerServices {
         let pending_oauth = state::PendingOAuthStore::new();
         let mcp_manager = McpManager::new();
         Self {
+            orchestration,
             config,
             credentials,
             config_path,
@@ -129,6 +139,7 @@ impl ServerServices {
     /// Recovery remains asynchronous; this does not add a recovery barrier.
     pub(crate) async fn start(self) -> Result<AppState> {
         let Self {
+            orchestration,
             config,
             credentials,
             config_path,
@@ -152,20 +163,19 @@ impl ServerServices {
         } = self;
         // Fail closed before any legacy worker can start.
         let hmac_auth = resolve_hmac_auth(&config, &credentials)?;
-        let orchestration = Arc::new(
-            crate::orchestration::OrchestrationService::new(&config, runtime_state.pool().as_ref())
-                .await?,
-        );
-        // Reconcile stale runs in the background so it doesn't block server startup.
-        {
-            let runtime_bg = runtime_state.agent_runtime();
-            tokio::spawn(async move {
-                if let Err(e) = runtime_bg.reconcile_incomplete_runs().await {
-                    tracing::warn!("background run reconciliation failed: {e}");
-                }
-            });
+        let legacy_blocked = orchestration.legacy_execution_blocked();
+        if !legacy_blocked {
+            // Reconcile stale runs in the background so it doesn't block server startup.
+            {
+                let runtime_bg = runtime_state.agent_runtime();
+                tokio::spawn(async move {
+                    if let Err(e) = runtime_bg.reconcile_incomplete_runs().await {
+                        tracing::warn!("background run reconciliation failed: {e}");
+                    }
+                });
+            }
+            spawn_cron_runtime(runtime_state.clone());
         }
-        spawn_cron_runtime(runtime_state.clone());
 
         let ingress_policy = Arc::new(ChannelPairingIngressPolicy::new(
             config_path.clone(),
@@ -176,21 +186,21 @@ impl ServerServices {
         gateway_state
             .seed_channel(
                 "telegram",
-                config.gateway.telegram.enabled,
+                !legacy_blocked && config.gateway.telegram.enabled,
                 gateway_adapter_capabilities("telegram"),
             )
             .await;
         gateway_state
             .seed_channel(
                 "discord",
-                config.gateway.discord.enabled,
+                !legacy_blocked && config.gateway.discord.enabled,
                 gateway_adapter_capabilities("discord"),
             )
             .await;
         gateway_state
             .seed_channel(
                 "slack",
-                config.gateway.slack.enabled,
+                !legacy_blocked && config.gateway.slack.enabled,
                 gateway_adapter_capabilities("slack"),
             )
             .await;
@@ -204,7 +214,7 @@ impl ServerServices {
         gateway_state
             .seed_channel(
                 "mobile",
-                config.gateway.mobile.enabled,
+                !legacy_blocked && config.gateway.mobile.enabled,
                 gateway_adapter_capabilities("mobile"),
             )
             .await;
@@ -219,7 +229,7 @@ impl ServerServices {
         );
 
         // Telegram
-        if config.gateway.telegram.enabled {
+        if !legacy_blocked && config.gateway.telegram.enabled {
             if should_register_gateway_adapter("telegram", config.as_ref(), credentials.as_ref()) {
                 let token = credentials
                     .telegram_bot_token
@@ -256,7 +266,7 @@ impl ServerServices {
         }
 
         // Discord
-        if config.gateway.discord.enabled {
+        if !legacy_blocked && config.gateway.discord.enabled {
             if should_register_gateway_adapter("discord", config.as_ref(), credentials.as_ref()) {
                 let token = credentials
                     .discord_bot_token
@@ -293,7 +303,7 @@ impl ServerServices {
         }
 
         // Slack
-        if config.gateway.slack.enabled {
+        if !legacy_blocked && config.gateway.slack.enabled {
             if should_register_gateway_adapter("slack", config.as_ref(), credentials.as_ref()) {
                 let bot = credentials
                     .slack_bot_token
@@ -350,7 +360,7 @@ impl ServerServices {
             .await;
         }
 
-        if config.gateway.mobile.enabled {
+        if !legacy_blocked && config.gateway.mobile.enabled {
             gateway.register_arc(
                 mobile_gateway_adapter.clone() as Arc<dyn rushdino_gateway::ChannelAdapter>
             );
@@ -370,7 +380,7 @@ impl ServerServices {
         // Always enable rate limiting
         let rate_limiters = Some(Arc::new(EndpointLimiters::new()));
 
-        if config.knowledge_graph.backfill_on_startup {
+        if !legacy_blocked && config.knowledge_graph.backfill_on_startup {
             if let Some(kg) = runtime_state.knowledge_graph() {
                 tokio::spawn(async move {
                     if let Err(err) = kg.run_backfill().await {
@@ -403,17 +413,19 @@ impl ServerServices {
         }
 
         // Spawn non-critical startup work in the background.
-        let runtime_state_bg = runtime_state.clone();
-        let mcp_manager_bg = mcp_manager.clone();
-        tokio::spawn(async move {
-            if let Some(engine) = runtime_state_bg.engine_opt() {
-                let registry = engine.tool_registry.clone();
-                mcp_manager_bg
-                    .reconcile_and_register(&servers_bg, registry)
-                    .await;
-                engine.ensure_main_session().await.ok();
-            }
-        });
+        if !legacy_blocked {
+            let runtime_state_bg = runtime_state.clone();
+            let mcp_manager_bg = mcp_manager.clone();
+            tokio::spawn(async move {
+                if let Some(engine) = runtime_state_bg.engine_opt() {
+                    let registry = engine.tool_registry.clone();
+                    mcp_manager_bg
+                        .reconcile_and_register(&servers_bg, registry)
+                        .await;
+                    engine.ensure_main_session().await.ok();
+                }
+            });
+        }
 
         Ok(AppState::new(AppStateConfig {
             runtime: runtime_state.clone(),

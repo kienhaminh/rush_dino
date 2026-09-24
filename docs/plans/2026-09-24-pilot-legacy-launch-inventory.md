@@ -2,7 +2,8 @@
 
 Implementation reference for [#37](https://github.com/kienhaminh/rush_dino/issues/37)
 and the activation interlock in [#39](https://github.com/kienhaminh/rush_dino/issues/39).
-This inventory does not assert that these paths are fenced yet.
+The inventory below records the original launch paths; the final section records
+the #39 fences and corrections verified against the compiled server.
 
 ## Composition and startup
 
@@ -17,7 +18,7 @@ The legacy launch order is preserved:
 1. Spawn `AgentRuntime::reconcile_incomplete_runs` asynchronously.
 2. Spawn `cron_runtime::spawn_cron_runtime` (checks the current engine handle).
 3. Seed/register gateway adapters and start the gateway router/adapters.
-4. Resolve HMAC state; consider the existing optional KG backfill hook.
+4. Consider the existing optional KG backfill hook (HMAC now resolves before step 1).
 5. Refresh the provider engine synchronously. `AgentEngine::new` starts its own
    kanban and inbox dispatchers.
 6. Spawn MCP registration and main-session initialization.
@@ -25,9 +26,8 @@ The legacy launch order is preserved:
 Shared resources are now allocated before step 1. No asynchronous operation or
 worker launch was moved across these steps. Recovery is still asynchronous:
 there is no new recovery-before-dispatch guarantee. The KG hook still precedes
-initial provider refresh, so it ordinarily has no gateway to backfill. Invalid
-HMAC setup still fails after gateway startup. These are existing behaviors, not
-pilot guarantees introduced by this refactor.
+initial provider refresh, so it ordinarily has no gateway to backfill. HMAC setup now fails before legacy workers start, as introduced by #38.
+The legacy sequence remains unchanged when exclusive pilot mode is off.
 
 Engine construction/reload still owns the legacy kanban/inbox loops. The pilot
 interlock must suppress those constructor effects as well as server startup;
@@ -60,3 +60,38 @@ workspace path check alone does not establish exclusive execution.
 migrations and caller-supplied fixture profiles/credentials. `system_smoke` and
 `ws_chat_overrides` keep using production `build_app`; no mock composition or
 external provider is required to construct the test application.
+
+## Exclusive activation fences (#39)
+
+`build_app` validates auth/mode, constructs the orchestration service and acquires
+OS-held home/database locks before constructing/starting legacy services. Current
+normal instances use shared locks; pilot instances require exclusive ownership.
+The service reads legacy drain evidence before any generic reconciliation.
+A contending or unresolved pilot remains inspectable but never starts legacy
+workers or clears its execution fence.
+
+`RuntimeState` retains the orchestration service (and lock lifetime) and supplies
+an immutable execution policy to every rebuilt engine. `AgentEngine::new` skips
+kanban/inbox dispatchers. Server startup suppresses cron, recovery, MCP discovery,
+external gateway adapters, KG backfill and asset sync. Webchat/inference remains
+possible with all legacy tools wrapped by the blocked `ToolRegistry`, including
+late registrations and delegated session pools.
+
+Engine workflow and cron entry points, workflow-runner dispatch/script launch,
+workflow and cron tools, and team/agent mutation seams reject before persistence
+or execution. `LocalSystemBroker::execute_shell` checks before approval/spawn.
+HTTP guards additionally cover direct file/source/agent/skill changes, team
+handoffs, config/provider changes, manual KG backfill, gateway restart and binary
+upgrade/restart. Normal mode retains its existing execution paths.
+
+Two corrections to the original inventory: `routes/acp.rs` is not registered in
+`routes/mod.rs` or the router, and no ACP manager is held by AppState. No native ACP
+launch is reachable through this server; this ticket does not activate dormant
+code. Existing ACP table rows, if found, block pilot activation because prompt
+completion does not prove process exit. MCP registration uses HTTP discovery,
+not stdio process launch; it is still suppressed to avoid background calls.
+
+Verification lives in `server/tests/pilot_activation.rs` (real-process ownership,
+restart, signed HTTP fences and preserved recovery evidence), activation drain
+unit tests, broker sentinel tests, and the agent's tool/workflow/team/dispatcher
+regressions. No Work lifecycle or coding executor is introduced here.

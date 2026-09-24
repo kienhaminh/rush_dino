@@ -51,6 +51,7 @@ impl crate::engine::AgentEngine {
         triggered_by: &str,
         run_input: &str,
     ) -> Result<WorkflowRunStartResponse> {
+        crate::ensure_legacy_execution_allowed(self.config.legacy_execution_blocked)?;
         let workflow = self.workflow_manager.get_workflow(workflow_id).await?;
         let run = self
             .workflow_manager
@@ -66,7 +67,7 @@ impl crate::engine::AgentEngine {
                 self.provider.model(),
             )
             .await?;
-        self.workflow_runner.spawn_run(run.run_id.clone());
+        self.workflow_runner.try_spawn_run(run.run_id.clone())?;
         Ok(run)
     }
 

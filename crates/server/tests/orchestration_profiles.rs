@@ -40,7 +40,7 @@ async fn pilot_reads_fail_closed_without_operator_authentication() {
 }
 
 #[tokio::test]
-async fn startup_rejects_missing_auth_and_unimplemented_execution_before_workers() {
+async fn startup_rejects_missing_auth_and_nonexclusive_activation_before_workers() {
     use rushdino_common::{db, AppConfig, AppError, CredentialsConfig};
     use serde_json::json;
     use std::sync::Arc;
@@ -68,7 +68,7 @@ async fn startup_rejects_missing_auth_and_unimplemented_execution_before_workers
             Some("fixture"),
             true,
             false,
-            "pilot_execution_unavailable",
+            "pilot_exclusive_required",
         ),
         (
             true,
@@ -76,7 +76,7 @@ async fn startup_rejects_missing_auth_and_unimplemented_execution_before_workers
             Some("fixture"),
             false,
             true,
-            "pilot_execution_unavailable",
+            "pilot_exclusive_required",
         ),
     ] {
         let home = tempfile::tempdir().unwrap();

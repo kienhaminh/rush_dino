@@ -66,6 +66,7 @@ impl Tool for AgentInboxTool {
     }
 
     async fn execute(&self, args: Value) -> Result<String> {
+        crate::ensure_legacy_execution_allowed(self.agent_manager.legacy_execution_blocked())?;
         let action = args
             .get("action")
             .and_then(Value::as_str)
@@ -129,5 +130,70 @@ impl Tool for AgentInboxTool {
             }
             _ => Err(AppError::Validation(format!("unknown action: {action}"))),
         }
+    }
+}
+
+#[cfg(test)]
+mod pilot_tests {
+    use super::*;
+    use crate::{agent_manager::AgentManager, agent_message_store::AgentMessageStore};
+    use rushdino_common::AppError;
+    use sqlx::SqlitePool;
+
+    #[tokio::test]
+    async fn pilot_policy_blocks_direct_inbox_send_before_persistence() {
+        let pool = Arc::new(SqlitePool::connect(":memory:").await.expect("memory db"));
+        rushdino_common::db::run_migrations(&pool)
+            .await
+            .expect("run migrations");
+        let home =
+            std::env::temp_dir().join(format!("rushdino-inbox-pilot-{}", uuid::Uuid::new_v4()));
+        let normal_manager = AgentManager::new(home.clone());
+        normal_manager
+            .save(&crate::agent_manager::AgentTemplate {
+                name: "writer".to_owned(),
+                description: "writes".to_owned(),
+                system_prompt: "write".to_owned(),
+                icon: None,
+                tools: None,
+                skills: None,
+                color: None,
+                model: None,
+                inbox_enabled: true,
+                claims_tasks: true,
+                claim_tags: vec![],
+                sandbox_policy: None,
+            })
+            .expect("seed recipient");
+        let blocked_manager = Arc::new(AgentManager::new_with_legacy_execution_blocked(
+            home.clone(),
+            true,
+        ));
+        let messages = Arc::new(AgentMessageStore::new(pool));
+        let tool = AgentInboxTool::new(messages.clone(), blocked_manager);
+
+        let error = tool
+            .execute(json!({
+                "action": "send",
+                "from": "main",
+                "to": "writer",
+                "content": "Must not be queued"
+            }))
+            .await
+            .expect_err("pilot blocks direct inbox tool execution");
+
+        assert!(matches!(
+            error,
+            AppError::PilotSetup {
+                code: "unsupported_in_pilot",
+                ..
+            }
+        ));
+        assert!(messages
+            .inbox("writer", false)
+            .await
+            .expect("writer inbox")
+            .is_empty());
+        let _ = std::fs::remove_dir_all(home);
     }
 }

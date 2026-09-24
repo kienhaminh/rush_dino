@@ -105,6 +105,7 @@ pub fn persist_teammate(
     manager: &AgentManager,
     input: PersistTeammateInput,
 ) -> Result<AgentTemplate> {
+    crate::ensure_legacy_execution_allowed(manager.legacy_execution_blocked())?;
     let name = normalize_agent_name(&input.name);
     if name.is_empty() {
         return Err(AppError::Validation("agent name is required".to_owned()));
@@ -184,6 +185,7 @@ pub async fn assign_work(
     conversations: &ConversationManager,
     input: AssignWorkInput,
 ) -> Result<AssignmentRecord> {
+    crate::ensure_legacy_execution_allowed(manager.legacy_execution_blocked())?;
     let agent_id = normalize_agent_name(&input.agent_id);
     let message = input.message.trim();
     if message.is_empty() {
@@ -228,6 +230,7 @@ pub async fn handoff(
     messages: &AgentMessageStore,
     input: HandoffInput,
 ) -> Result<AgentMessage> {
+    crate::ensure_legacy_execution_allowed(manager.legacy_execution_blocked())?;
     let from = input.from.trim();
     let to = normalize_agent_name(&input.to);
     let message = input.message.trim();

@@ -109,6 +109,7 @@ pub async fn start_workflow_run(
     State(state): State<AppState>,
     Json(payload): Json<StartWorkflowRunRequest>,
 ) -> Result<Json<rushdino_agent::WorkflowRunStartResponse>> {
+    crate::routes::ensure_legacy_execution_allowed(&state)?;
     let engine = state.engine()?;
     let response = engine
         .start_workflow_run(

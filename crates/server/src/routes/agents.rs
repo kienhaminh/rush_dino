@@ -242,6 +242,7 @@ pub async fn update_agent_file(
     State(state): State<AppState>,
     Json(payload): Json<UpdateAgentFileRequest>,
 ) -> Result<Json<AgentFileRecord>> {
+    crate::routes::ensure_legacy_execution_allowed(&state)?;
     let config = state.config();
     if !is_valid_agent_id(&agent_id)
         || file_name.contains('/')
@@ -281,6 +282,7 @@ pub async fn delete_agent(
     Path(agent_id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>> {
+    crate::routes::ensure_legacy_execution_allowed(&state)?;
     let engine = state.engine()?;
     if !is_valid_agent_id(&agent_id) {
         return Err(AppError::Validation("invalid agent id".to_owned()));

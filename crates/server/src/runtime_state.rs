@@ -17,7 +17,14 @@ pub struct RuntimeStatus {
     pub unavailable_error: Option<String>,
 }
 
+pub struct RuntimeConfigPaths {
+    pub config: PathBuf,
+    pub credentials: PathBuf,
+}
+
 pub struct RuntimeState {
+    // Held by every background owner, so dispatch ownership outlives the HTTP router.
+    orchestration: Arc<crate::orchestration::OrchestrationService>,
     engine: Arc<ArcSwapOption<AgentEngine>>,
     config: Arc<ArcSwap<AppConfig>>,
     knowledge_graph: Arc<ArcSwapOption<KgGateway>>,
@@ -40,11 +47,12 @@ impl RuntimeState {
         pool: Arc<SqlitePool>,
         runtime: Arc<AgentRuntime>,
         system_broker: SharedSystemBroker,
-        config_path: PathBuf,
-        credentials_path: PathBuf,
+        paths: RuntimeConfigPaths,
         broadcast_tx: tokio::sync::broadcast::Sender<serde_json::Value>,
+        orchestration: Arc<crate::orchestration::OrchestrationService>,
     ) -> Self {
         Self {
+            orchestration,
             engine: Arc::new(ArcSwapOption::new(None)),
             config: Arc::new(ArcSwap::new(initial_config)),
             knowledge_graph: Arc::new(ArcSwapOption::new(None)),
@@ -52,11 +60,15 @@ impl RuntimeState {
             pool,
             runtime,
             system_broker,
-            config_path,
-            credentials_path,
+            config_path: paths.config,
+            credentials_path: paths.credentials,
             thinking_level_override: Arc::new(RwLock::new(None)),
             broadcast_tx,
         }
+    }
+
+    pub fn legacy_execution_blocked(&self) -> bool {
+        self.orchestration.legacy_execution_blocked()
     }
 
     pub fn config(&self) -> Arc<AppConfig> {

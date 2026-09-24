@@ -5,7 +5,9 @@ use std::{
 
 use tokio::sync::{mpsc, oneshot, Mutex};
 
-use rushdino_common::{config::AuthMethod, models::Message, models::Role, Result, RichContent};
+use rushdino_common::{
+    config::AuthMethod, models::Message, models::Role, AppError, Result, RichContent,
+};
 use rushdino_providers::{types::ChatChunk, types::ChatResponse, types::ThinkingLevel, Provider};
 use serde_json::Value;
 use uuid::Uuid;
@@ -41,6 +43,9 @@ pub struct AgentConfig {
     /// Delay in milliseconds between react loop iterations (after tool execution,
     /// before the next LLM call). Prevents rapid-fire tool cycling.
     pub turn_delay_ms: u64,
+    /// Blocks legacy execution surfaces when an exclusive orchestration pilot owns execution.
+    /// This is fixed at startup and is not changed by provider reloads.
+    pub legacy_execution_blocked: bool,
 }
 
 impl Default for AgentConfig {
@@ -55,7 +60,24 @@ impl Default for AgentConfig {
             bootstrap_max_chars: crate::memory_bootstrap::DEFAULT_BOOTSTRAP_MAX_CHARS,
             bootstrap_total_max_chars: crate::memory_bootstrap::DEFAULT_BOOTSTRAP_TOTAL_MAX_CHARS,
             turn_delay_ms: 500,
+            legacy_execution_blocked: false,
         }
+    }
+}
+
+/// Stable error returned when a legacy execution surface is unavailable during a pilot.
+pub const PILOT_LEGACY_EXECUTION_BLOCKED_MESSAGE: &str =
+    "Legacy execution is disabled while the exclusive orchestration pilot is active.";
+
+/// Rejects legacy execution when the immutable startup policy blocks it.
+pub fn ensure_legacy_execution_allowed(blocked: bool) -> Result<()> {
+    if blocked {
+        Err(AppError::PilotSetup {
+            code: "unsupported_in_pilot",
+            message: PILOT_LEGACY_EXECUTION_BLOCKED_MESSAGE,
+        })
+    } else {
+        Ok(())
     }
 }
 
@@ -161,7 +183,10 @@ pub struct GatewayRunHandle {
 
 #[cfg(test)]
 mod config_tests {
-    use super::AgentConfig;
+    use super::{
+        ensure_legacy_execution_allowed, AgentConfig, PILOT_LEGACY_EXECUTION_BLOCKED_MESSAGE,
+    };
+    use rushdino_common::AppError;
     use rushdino_providers::types::ThinkingLevel;
     use std::sync::{Arc, RwLock};
 
@@ -175,6 +200,22 @@ mod config_tests {
     fn default_context_budget_is_large_enough_for_longer_conversations() {
         let config = AgentConfig::default();
         assert_eq!(config.max_context_tokens, 200_000);
+    }
+
+    #[test]
+    fn legacy_execution_policy_defaults_to_unblocked_and_returns_stable_pilot_error() {
+        let config = AgentConfig::default();
+        assert!(!config.legacy_execution_blocked);
+        assert!(ensure_legacy_execution_allowed(config.legacy_execution_blocked).is_ok());
+
+        let error = ensure_legacy_execution_allowed(true).expect_err("blocked policy");
+        assert!(matches!(
+            error,
+            AppError::PilotSetup {
+                code: "unsupported_in_pilot",
+                message: PILOT_LEGACY_EXECUTION_BLOCKED_MESSAGE,
+            }
+        ));
     }
 
     // Note: constructing AgentEngine in a unit test requires the full dependency graph
@@ -213,6 +254,10 @@ mod config_tests {
     }
 }
 
+#[cfg(test)]
+#[path = "engine_pilot_tests.rs"]
+mod pilot_dispatcher_tests;
+
 impl AgentEngine {
     pub fn new(
         input: crate::engine_deps::EngineBuildInput,
@@ -227,39 +272,41 @@ impl AgentEngine {
 
         let usage_metrics = Arc::new(UsageMetricsStore::new(deps.pool.clone()));
 
-        // Start the kanban dispatcher background loop. It polls the backlog and
-        // auto-executes matched tasks using isolated react loops.
-        let dispatcher = Arc::new(crate::kanban_dispatcher::KanbanDispatcher {
-            store: deps.kanban_store.clone(),
-            agent_manager: deps.agent_manager.clone(),
-            provider: provider.clone(),
-            config: config.clone(),
-            registry: Arc::downgrade(&deps.tool_registry),
-            session_ctx: Arc::downgrade(&deps.session_ctx),
-            memory: deps.memory.clone(),
-            skill_manager: deps.skill_manager.clone(),
-            conversation: deps.conversation.clone(),
-            task_memory: deps.task_memory.clone(),
-            health_store: deps.health_store.clone(),
-            home_dir: deps.home_dir.clone(),
-            broadcast_tx: deps.broadcast_tx.clone(),
-            task_notify: deps.task_notify.clone(),
-        });
-        dispatcher.start();
+        if !config.legacy_execution_blocked {
+            // Start the kanban dispatcher background loop. It polls the backlog and
+            // auto-executes matched tasks using isolated react loops.
+            let dispatcher = Arc::new(crate::kanban_dispatcher::KanbanDispatcher {
+                store: deps.kanban_store.clone(),
+                agent_manager: deps.agent_manager.clone(),
+                provider: provider.clone(),
+                config: config.clone(),
+                registry: Arc::downgrade(&deps.tool_registry),
+                session_ctx: Arc::downgrade(&deps.session_ctx),
+                memory: deps.memory.clone(),
+                skill_manager: deps.skill_manager.clone(),
+                conversation: deps.conversation.clone(),
+                task_memory: deps.task_memory.clone(),
+                health_store: deps.health_store.clone(),
+                home_dir: deps.home_dir.clone(),
+                broadcast_tx: deps.broadcast_tx.clone(),
+                task_notify: deps.task_notify.clone(),
+            });
+            dispatcher.start();
 
-        let inbox_dispatcher = Arc::new(crate::inbox_dispatcher::InboxDispatcher::new(
-            deps.message_store.clone(),
-            deps.agent_manager.clone(),
-            provider.clone(),
-            config.clone(),
-            Arc::downgrade(&deps.tool_registry),
-            Arc::downgrade(&deps.session_ctx),
-            deps.conversation.clone(),
-            deps.task_memory.clone(),
-            deps.home_dir.clone(),
-            deps.message_notify.clone(),
-        ));
-        inbox_dispatcher.start();
+            let inbox_dispatcher = Arc::new(crate::inbox_dispatcher::InboxDispatcher::new(
+                deps.message_store.clone(),
+                deps.agent_manager.clone(),
+                provider.clone(),
+                config.clone(),
+                Arc::downgrade(&deps.tool_registry),
+                Arc::downgrade(&deps.session_ctx),
+                deps.conversation.clone(),
+                deps.task_memory.clone(),
+                deps.home_dir.clone(),
+                deps.message_notify.clone(),
+            ));
+            inbox_dispatcher.start();
+        }
 
         Ok(Self {
             provider,

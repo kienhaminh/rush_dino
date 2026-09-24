@@ -80,12 +80,14 @@ pub async fn build_app(
     pool: Arc<SqlitePool>,
 ) -> Result<Router> {
     orchestration::validate_startup(&config, &credentials)?;
+    let orchestration = Arc::new(orchestration::OrchestrationService::new(&config, &pool).await?);
     let services = startup::ServerServices::new(
         config.clone(),
         credentials,
         config_path,
         credentials_path,
         pool,
+        orchestration,
     );
     let state = services.start().await?;
     let app = Router::new()
@@ -445,11 +447,13 @@ pub async fn run_server() -> Result<()> {
     tracing::info!("rushdino server listening on http://{addr}");
 
     let asset_home = init::default_home_dir();
-    tokio::spawn(async move {
-        if let Err(e) = asset_sync::sync_bundled_assets(&asset_home).await {
-            tracing::warn!("asset_sync failed: {e}");
-        }
-    });
+    if !orchestration::legacy_execution_blocked(&config) {
+        tokio::spawn(async move {
+            if let Err(e) = asset_sync::sync_bundled_assets(&asset_home).await {
+                tracing::warn!("asset_sync failed: {e}");
+            }
+        });
+    }
 
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())

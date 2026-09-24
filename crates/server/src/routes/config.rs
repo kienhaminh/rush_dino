@@ -32,6 +32,7 @@ pub async fn patch_config(
     principal: Option<Extension<AuthenticatedOperator>>,
     Json(patch): Json<Value>,
 ) -> std::result::Result<Json<Value>, PilotApiError> {
+    crate::routes::ensure_legacy_execution_allowed(&state)?;
     // Load the current config from disk, then merge the patch on top.
     let current = AppConfig::load_from_path(&state.config_path)?;
     if patch.get("orchestration").is_some()
@@ -167,6 +168,7 @@ pub async fn patch_credentials(
     principal: Option<Extension<AuthenticatedOperator>>,
     Json(patch): Json<Value>,
 ) -> std::result::Result<Json<Value>, PilotApiError> {
+    crate::routes::ensure_legacy_execution_allowed(&state)?;
     if state.orchestration.control_active() {
         state
             .orchestration
