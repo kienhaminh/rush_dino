@@ -20,6 +20,11 @@ pub enum AppError {
     NotFound(String),
     #[error("validation error: {0}")]
     Validation(String),
+    #[error("pilot setup {code}: {message}")]
+    PilotSetup {
+        code: &'static str,
+        message: &'static str,
+    },
 }
 
 pub type Result<T> = std::result::Result<T, AppError>;
@@ -45,6 +50,8 @@ impl From<figment::Error> for AppError {
 #[derive(Debug, Serialize)]
 struct ErrorBody {
     error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
 }
 
 impl IntoResponse for AppError {
@@ -52,6 +59,7 @@ impl IntoResponse for AppError {
         let status = match &self {
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::Validation(_) => StatusCode::BAD_REQUEST,
+            Self::PilotSetup { .. } => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Config(_) | Self::Provider(_) | Self::Agent(_) => StatusCode::BAD_GATEWAY,
             Self::Db(_) | Self::Migrate(_) | Self::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
@@ -68,6 +76,10 @@ impl IntoResponse for AppError {
 
         let body = Json(ErrorBody {
             error: client_message,
+            code: match self {
+                Self::PilotSetup { code, .. } => Some(code),
+                _ => None,
+            },
         });
         (status, body).into_response()
     }

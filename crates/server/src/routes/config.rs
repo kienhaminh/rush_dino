@@ -5,7 +5,8 @@
 //! GET  /api/credentials   — return CredentialsConfig as JSON
 //! PATCH /api/credentials  — merge JSON patch, skip fields whose value is "***"
 
-use axum::{extract::State, Json};
+use crate::orchestration::{AuthenticatedOperator, PilotApiError};
+use axum::{extract::State, Extension, Json};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -28,10 +29,19 @@ pub async fn get_config(State(state): State<AppState>) -> Result<Json<Value>> {
 /// PATCH /api/config — deep-merge the JSON body into the current config and save.
 pub async fn patch_config(
     State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
     Json(patch): Json<Value>,
-) -> Result<Json<Value>> {
+) -> std::result::Result<Json<Value>, PilotApiError> {
     // Load the current config from disk, then merge the patch on top.
     let current = AppConfig::load_from_path(&state.config_path)?;
+    if patch.get("orchestration").is_some()
+        || state.orchestration.control_active()
+        || current.orchestration.pilot.is_some()
+    {
+        state
+            .orchestration
+            .authorize(principal.as_ref().map(|p| &p.0))?;
+    }
     let mut current_value = serde_json::to_value(&current)
         .map_err(|e| AppError::Validation(format!("serialization error: {e}")))?;
     json_merge(&mut current_value, patch);
@@ -39,6 +49,15 @@ pub async fn patch_config(
     // Validate by deserializing into AppConfig before saving.
     let updated: AppConfig = serde_json::from_value(current_value)
         .map_err(|e| AppError::Validation(format!("invalid config: {e}")))?;
+    if current.orchestration != updated.orchestration
+        || (state.orchestration.control_active()
+            && (!updated.security.hmac_auth_enabled
+                || updated.security.dashboard_auth_enabled
+                || current.data_dir != updated.data_dir
+                || current.db_path != updated.db_path))
+    {
+        return Err(PilotApiError::restart_required());
+    }
     validate_security_config(&updated)?;
     updated.save_to_path(&state.config_path)?;
     let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
@@ -145,8 +164,14 @@ pub async fn get_credentials(State(state): State<AppState>) -> Result<Json<Value
 /// PATCH /api/credentials — merge patch, skipping any field whose value is "***".
 pub async fn patch_credentials(
     State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
     Json(patch): Json<Value>,
-) -> Result<Json<Value>> {
+) -> std::result::Result<Json<Value>, PilotApiError> {
+    if state.orchestration.control_active() {
+        state
+            .orchestration
+            .authorize(principal.as_ref().map(|p| &p.0))?;
+    }
     let current = CredentialsConfig::load_from_path(&state.credentials_path)?;
     let mut current_value = serde_json::to_value(&current)
         .map_err(|e| AppError::Validation(format!("serialization error: {e}")))?;
@@ -159,6 +184,9 @@ pub async fn patch_credentials(
 
     let updated: CredentialsConfig = serde_json::from_value(current_value)
         .map_err(|e| AppError::Validation(format!("invalid credentials: {e}")))?;
+    if state.orchestration.control_active() && current.api_secret != updated.api_secret {
+        return Err(PilotApiError::restart_required());
+    }
     tracing::info!(
         path = %state.credentials_path.display(),
         "saving credentials to disk"

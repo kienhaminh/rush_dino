@@ -1,0 +1,224 @@
+//! Provider-independent, read-only pilot setup. No executor or dispatch path lives here.
+use axum::{
+    extract::State,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    Extension, Json,
+};
+use rushdino_common::{
+    AppConfig, AppError, CredentialsConfig, PilotConfig, PilotConnectionProfile, PilotSetupError,
+    Result,
+};
+use serde_json::{json, Value};
+use sqlx::SqlitePool;
+
+use crate::state::AppState;
+
+/// Constructed only after the request HMAC has been verified; never from actor fields.
+#[derive(Clone)]
+pub struct AuthenticatedOperator {
+    pub(crate) id: String,
+}
+
+/// Immutable startup configuration and stable operator binding; never owns execution.
+pub struct OrchestrationService {
+    operator_id: Option<String>,
+    pilot: Option<PilotConfig>,
+    setup_errors: Vec<PilotSetupError>,
+}
+
+impl OrchestrationService {
+    pub(crate) async fn new(config: &AppConfig, pool: &SqlitePool) -> Result<Self> {
+        let operator_id = if config.security.hmac_auth_enabled {
+            sqlx::query("INSERT OR IGNORE INTO orchestration_operator (singleton, operator_id) VALUES (1, ?)")
+                .bind(uuid::Uuid::new_v4().to_string()).execute(pool).await?;
+            Some(
+                sqlx::query_scalar(
+                    "SELECT operator_id FROM orchestration_operator WHERE singleton = 1",
+                )
+                .fetch_one(pool)
+                .await?,
+            )
+        } else {
+            None
+        };
+        let pilot = config.orchestration.pilot.clone();
+        let validation_input = pilot.clone();
+        let provider_profiles = config.profiles.clone();
+        let setup_errors = tokio::task::spawn_blocking(move || {
+            validation_input
+                .map(|p| p.validate(&provider_profiles))
+                .unwrap_or_default()
+        })
+        .await
+        .map_err(|_| AppError::Agent("Pilot setup validation failed".into()))?;
+        Ok(Self {
+            operator_id,
+            pilot,
+            setup_errors,
+        })
+    }
+
+    pub(crate) fn principal(&self) -> Option<AuthenticatedOperator> {
+        self.operator_id
+            .as_ref()
+            .map(|id| AuthenticatedOperator { id: id.clone() })
+    }
+
+    pub(crate) fn control_active(&self) -> bool {
+        self.pilot.is_some()
+    }
+
+    pub(crate) fn authorize(
+        &self,
+        principal: Option<&AuthenticatedOperator>,
+    ) -> std::result::Result<(), PilotApiError> {
+        if principal.is_none() || self.operator_id.as_deref() != principal.map(|p| p.id.as_str()) {
+            return Err(PilotApiError::new(
+                StatusCode::UNAUTHORIZED,
+                "operator_auth_required",
+                "Sign the request with the configured operator credential.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn inspect(
+        &self,
+        principal: Option<&AuthenticatedOperator>,
+        profiles: bool,
+    ) -> std::result::Result<Value, PilotApiError> {
+        self.authorize(principal)?;
+        let pilot = self.pilot.as_ref().ok_or_else(|| {
+            PilotApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "pilot_not_configured",
+                "Configure orchestration.pilot locally and restart.",
+            )
+        })?;
+        if !self.setup_errors.is_empty() {
+            return Err(PilotApiError::Setup {
+                status: StatusCode::UNPROCESSABLE_ENTITY,
+                body: json!({
+                    "error": "pilot_setup_invalid", "errors": self.setup_errors, "execution_enabled": false,
+                }),
+            });
+        }
+        let mut result = json!({
+            "schema_version": pilot.version,
+            "operator_id": self.operator_id,
+            "status": "setup_only",
+            "execution_enabled": false,
+            "execution_reason": "activation_interlock_not_implemented",
+            "test_mode": pilot.test_mode,
+            "connection_readiness": "not_probed",
+            "validation": "startup_snapshot",
+        });
+        if profiles {
+            // IDs and policy choices only: no executable paths, arguments, HOME or secrets.
+            result["workspaces"] = json!(pilot
+                .workspaces
+                .iter()
+                .map(|w| json!({
+                    "id": w.id, "scope_id": w.scope_id, "budget_id": w.budget_id,
+                    "connection_profile_ids": w.connection_profile_ids,
+                    "tests": w.tests.iter().map(|t| &t.id).collect::<Vec<_>>(),
+                }))
+                .collect::<Vec<_>>());
+            result["scopes"] = json!(pilot.scopes);
+            result["budgets"] = json!(pilot.budgets);
+            // The common schema is tagged and secret-free; expose only ID/kind, never raw fields.
+            result["connections"] = json!(pilot
+                .connection_profiles
+                .iter()
+                .map(|p| {
+                    let kind = match p {
+                        PilotConnectionProfile::NativeCli { .. } => "native_cli",
+                        PilotConnectionProfile::Api { .. } => "api",
+                        PilotConnectionProfile::Fake { .. } => "fake",
+                    };
+                    json!({"id": p.id(), "kind": kind, "readiness": "not_probed"})
+                })
+                .collect::<Vec<_>>());
+        }
+        Ok(result)
+    }
+}
+
+/// Reject auth/activation mistakes before any legacy worker or provider startup.
+pub(crate) fn validate_startup(config: &AppConfig, credentials: &CredentialsConfig) -> Result<()> {
+    if let Some(pilot) = &config.orchestration.pilot {
+        if !config.security.hmac_auth_enabled
+            || config.security.dashboard_auth_enabled
+            || credentials
+                .api_secret
+                .as_deref()
+                .is_none_or(|s| s.trim().is_empty())
+        {
+            return Err(AppError::PilotSetup { code: "pilot_auth_required", message: "Pilot setup requires global HMAC with a nonempty api_secret and dashboard auth disabled." });
+        }
+        if pilot.enabled || pilot.exclusive {
+            return Err(AppError::PilotSetup { code: "pilot_execution_unavailable", message: "Execution and exclusive mode require the activation interlock; use setup-only mode." });
+        }
+    }
+    Ok(())
+}
+
+/// Structured setup/auth errors alongside unchanged application error responses.
+pub enum PilotApiError {
+    Setup { status: StatusCode, body: Value },
+    Application(AppError),
+}
+
+impl PilotApiError {
+    pub(crate) fn new(status: StatusCode, code: &str, message: &str) -> Self {
+        Self::Setup {
+            status,
+            body: json!({"error": code, "message": message}),
+        }
+    }
+    pub(crate) fn restart_required() -> Self {
+        Self::new(
+            StatusCode::CONFLICT,
+            "pilot_restart_required",
+            "Stop the server, update trusted local configuration or credentials, then restart.",
+        )
+    }
+}
+
+impl IntoResponse for PilotApiError {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Setup { status, body } => (status, Json(body)).into_response(),
+            Self::Application(error) => error.into_response(),
+        }
+    }
+}
+
+impl From<AppError> for PilotApiError {
+    fn from(error: AppError) -> Self {
+        Self::Application(error)
+    }
+}
+
+/// Inspect sanitized startup profile choices after operator authentication.
+pub async fn profiles(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+) -> std::result::Result<Json<Value>, PilotApiError> {
+    state
+        .orchestration
+        .inspect(principal.as_ref().map(|p| &p.0), true)
+        .map(Json)
+}
+
+/// Report setup-only status without consulting an inference provider.
+pub async fn status(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+) -> std::result::Result<Json<Value>, PilotApiError> {
+    state
+        .orchestration
+        .inspect(principal.as_ref().map(|p| &p.0), false)
+        .map(Json)
+}

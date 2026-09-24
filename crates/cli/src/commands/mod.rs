@@ -13,6 +13,7 @@ pub mod init;
 pub mod kanban;
 pub mod memory;
 pub mod message;
+pub mod orchestration;
 pub mod release_updater;
 pub mod reset;
 pub mod sessions;

@@ -112,7 +112,7 @@ pub async fn hmac_auth_middleware(
     let method = request.method().as_str().to_owned();
 
     // Buffer the body so we can hash it, then reconstruct the request
-    let (parts, body) = request.into_parts();
+    let (mut parts, body) = request.into_parts();
     let body_bytes = match axum::body::to_bytes(body, 1024 * 1024).await {
         Ok(b) => b,
         Err(_) => return (StatusCode::BAD_REQUEST, "failed to read request body").into_response(),
@@ -135,6 +135,9 @@ pub async fn hmac_auth_middleware(
 
     match result {
         Ok(()) => {
+            if let Some(principal) = state.orchestration.principal() {
+                parts.extensions.insert(principal);
+            }
             let request = Request::from_parts(parts, axum::body::Body::from(body_bytes));
             next.run(request).await
         }

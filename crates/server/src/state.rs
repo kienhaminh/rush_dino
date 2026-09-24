@@ -168,6 +168,7 @@ pub struct AppState {
     pub gateway_control: GatewayControl,
     /// HMAC authentication state — `None` when auth is disabled.
     pub hmac_auth: Option<Arc<HmacAuthState>>,
+    pub orchestration: Arc<crate::orchestration::OrchestrationService>,
     /// Per-endpoint rate limiters — `None` when rate limiting is disabled.
     pub rate_limiters: Option<Arc<EndpointLimiters>>,
     /// SQLite-backed runtime logs store.
@@ -205,6 +206,7 @@ pub struct AppStateConfig {
     pub gateway_sessions: Arc<SessionManager>,
     pub gateway_control: GatewayControl,
     pub hmac_auth: Option<Arc<HmacAuthState>>,
+    pub orchestration: Arc<crate::orchestration::OrchestrationService>,
     pub rate_limiters: Option<Arc<EndpointLimiters>>,
     pub runtime_logs: Arc<RuntimeLogStore>,
     pub chat_broadcast: Arc<ChatBroadcastHub>,
@@ -232,6 +234,7 @@ impl AppState {
             gateway_sessions: cfg.gateway_sessions,
             gateway_control: cfg.gateway_control,
             hmac_auth: cfg.hmac_auth,
+            orchestration: cfg.orchestration,
             rate_limiters: cfg.rate_limiters,
             runtime_logs: cfg.runtime_logs,
             chat_broadcast: cfg.chat_broadcast,
