@@ -49,8 +49,10 @@ enum WorkAction {
         #[arg(long, value_name = "PATH")]
         envelope: PathBuf,
     },
-    /// Read the current authoritative Work snapshot.
+    /// Read the current authoritative Work snapshot, including planning attempts.
     Status { work_id: String },
+    /// Read the admitted immutable plan revision and planning attempt diagnostics.
+    Plan { work_id: String },
     /// Read ordered Work events after a cursor.
     Events {
         work_id: String,
@@ -125,6 +127,13 @@ pub async fn run(args: WorkArgs) -> Result<()> {
             let work_id = validate_work_id(&work_id)?;
             let result = ApiClient::try_new()?
                 .pilot_get(&format!("/api/orchestration/works/{work_id}"))
+                .await?;
+            print_json(&result)
+        }
+        WorkAction::Plan { work_id } => {
+            let work_id = validate_work_id(&work_id)?;
+            let result = ApiClient::try_new()?
+                .pilot_get(&format!("/api/orchestration/works/{work_id}/plan"))
                 .await?;
             print_json(&result)
         }

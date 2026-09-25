@@ -46,6 +46,69 @@ except Exception:
     request = {}
 
 mode = os.environ.get("RUSHDINO_FIXTURE_ACCOUNT_ID", "")
+clean_env = (
+    os.environ.get("XDG_CONFIG_HOME")
+    and os.environ.get("XDG_CONFIG_HOME") != os.environ.get("HOME")
+    and os.environ.get("PATH") == "/usr/bin"
+    and "RUSHDINO_HOME" not in os.environ
+    and "RUSHDINO_PROBE_PARENT_SENTINEL" not in os.environ
+)
+
+if args == ["--rushdino-plan-v1"]:
+    # Fixture planner protocol: a synthetic serial plan built only from the input.
+    if not clean_env or request.get("protocolVersion") != 1:
+        sys.exit(3)
+    first_repairable = mode in ("plan-repair", "plan-repair-hold") and request.get("repair") is None
+    if mode == "plan-hold" or (mode == "plan-repair-hold" and first_repairable):
+        (home / "plan-started").write_text("started", encoding="utf-8")
+        deadline = time.monotonic() + 4
+        while not (home / "plan-release").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+    if mode == "plan-malformed":
+        sys.stdout.write("PLAN_STDOUT_SECRET_SENTINEL not json")
+        sys.stderr.write("PLAN_STDERR_SECRET_SENTINEL")
+        sys.exit(0)
+    tests = request.get("approvedTests") or ["missing"]
+    editable = (request.get("editablePaths") or ["src"])[0]
+    nodes = [
+        {"id": "code-1", "role": "code", "instructions": "Apply the requested change",
+         "requirements": {"model": "fixture-model", "effort": "medium"},
+         "inputs": [f"workspace:{editable}"], "outputs": [f"workspace:{editable}/fix.rs"],
+         "timeoutSeconds": 30, "maxAttempts": 2},
+        {"id": "test-1", "role": "test", "dependsOn": ["code-1"], "instructions": "Run approved tests",
+         "requirements": {"effort": "low"}, "inputs": ["node:code-1"],
+         "outputs": ["artifact:test-report"], "timeoutSeconds": 30, "maxAttempts": 1,
+         "testRefs": [tests[0]]},
+        {"id": "review-1", "role": "review", "dependsOn": ["test-1"], "instructions": "Review the candidate",
+         "requirements": {"effort": "high"}, "inputs": ["node:code-1", "node:test-1"],
+         "timeoutSeconds": 30, "maxAttempts": 1},
+    ]
+    if mode == "plan-invalid" or first_repairable:
+        nodes = nodes[:2] if first_repairable else nodes
+        if mode == "plan-invalid":
+            nodes[0]["dependsOn"] = ["review-1"]
+    if mode == "plan-forbidden":
+        nodes[1]["argv"] = ["sh", "-c", "PLAN_FORBIDDEN_SECRET_SENTINEL"]
+    plan = {
+        "schemaVersion": 1,
+        "objectiveRef": request.get("objectiveRef"),
+        "criteriaRefs": [c["ref"] for c in request.get("criteria", [])],
+        "nodes": nodes,
+        "limits": {"maxReplans": 0, "maxRepairAttempts": 1},
+        "completionPolicy": {"requiredStages": ["code", "test", "review"], "requireAllCriteria": True},
+    }
+    limit = request.get("limits", {}).get("tokenLimit", 1)
+    reply = {
+        "protocolVersion": 1,
+        "actualTokens": limit + 1 if mode == "plan-overuse" else 5,
+        "actualCostUsd": 0,
+        "plan": plan,
+    }
+    if mode != "plan-no-model":
+        reply["effectiveModel"] = "fixture-model"
+    sys.stdout.write(json.dumps(reply))
+    sys.exit(0)
+
 probe_class = args[1] if len(args) > 1 else "missing"
 expected_model = "fixture-model" if probe_class == "inference" else None
 valid_call = (
@@ -406,6 +469,22 @@ pub fn launch_count(config: &FakeProbeConfig) -> usize {
     std::fs::read_to_string(config.home.join("launches"))
         .map(|value| value.lines().count())
         .unwrap_or(0)
+}
+
+/// Launches of the fixture planner protocol, counted separately from probes.
+pub fn planner_launch_count(config: &FakeProbeConfig) -> usize {
+    std::fs::read_to_string(config.home.join("launches"))
+        .map(|value| {
+            value
+                .lines()
+                .filter(|line| *line == "--rushdino-plan-v1")
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+pub fn probe_launch_count(config: &FakeProbeConfig) -> usize {
+    launch_count(config) - planner_launch_count(config)
 }
 
 pub struct ProbeServer {

@@ -5,6 +5,7 @@ pub(crate) use activation::legacy_execution_blocked;
 mod connection_context;
 mod connections;
 mod invocation;
+mod planning_service;
 mod probe_api;
 mod probe_service;
 mod resume_api;
@@ -29,7 +30,7 @@ use rushdino_common::{
 };
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
-pub use work_api::{create_work, get_work, work_events, work_receipt};
+pub use work_api::{create_work, get_work, work_events, work_plan, work_receipt};
 pub use work_store::{BudgetReservation, NoLaunchProof, ReservationRequest, ReservationSettlement};
 
 use crate::state::AppState;

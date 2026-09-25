@@ -1,5 +1,7 @@
 #[path = "support/pilot_work.rs"]
 mod fixture;
+#[path = "support/pilot_planning.rs"]
+mod planning;
 #[path = "support/pilot_probes.rs"]
 mod probes;
 mod support;
@@ -185,9 +187,10 @@ async fn six_observed_probe_classes_qualify_only_the_requested_task_and_resume_r
     assert_eq!(status, StatusCode::OK, "{stored_resume_receipt}");
     assert_eq!(stored_resume_receipt["receipt"], resume_receipt);
 
-    let (status, resumed_work) = request(app.clone(), "GET", &initial_work, Value::Null).await;
-    assert_eq!(status, StatusCode::OK, "{resumed_work}");
+    // Resume schedules exactly one planner launch from durable state; wait for it to settle.
+    let resumed_work = planning::wait_for_planning(app.clone(), work_id).await;
     assert_eq!(resumed_work["state"], "queued");
+    assert_eq!(resumed_work["reason"], "run_scheduled");
     assert_eq!(resumed_work["deadline"], deadline);
     let budget_after_resume = resumed_work["budget"].clone();
     let (status, resume_replay) = request(
@@ -204,7 +207,12 @@ async fn six_observed_probe_classes_qualify_only_the_requested_task_and_resume_r
     assert_eq!(status, StatusCode::OK, "{after_replay}");
     assert_eq!(after_replay["deadline"], deadline);
     assert_eq!(after_replay["budget"], budget_after_resume);
-    assert_eq!(launch_count(&fake), 6);
+    assert_eq!(probe_launch_count(&fake), 6);
+    assert_eq!(
+        planner_launch_count(&fake),
+        1,
+        "resume replay must not launch the planner again"
+    );
 }
 
 #[tokio::test]
