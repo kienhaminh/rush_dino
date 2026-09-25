@@ -129,7 +129,6 @@ struct ChatView: View {
 }
 
 /// Tracks distance from the bottom and breaks follow on a user scroll-up.
-/// Scroll geometry needs macOS 15; on macOS 14 the transcript always follows.
 private struct FollowTracking: ViewModifier {
     @Binding var follow: Bool
     @Binding var distanceFromBottom: CGFloat
@@ -137,25 +136,21 @@ private struct FollowTracking: ViewModifier {
     let slack: CGFloat
 
     func body(content: Content) -> some View {
-        if #available(macOS 15.0, *) {
-            content
-                .defaultScrollAnchor(.bottom, for: .initialOffset)
-                .onScrollPhaseChange { _, phase in
-                    userScrolling = phase == .interacting || phase == .tracking || phase == .decelerating
+        content
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .onScrollPhaseChange { _, phase in
+                userScrolling = phase == .interacting || phase == .tracking || phase == .decelerating
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentSize.height - geometry.containerSize.height - geometry.contentOffset.y
+            } action: { _, distance in
+                distanceFromBottom = distance
+                if distance <= slack {
+                    follow = true
+                } else if userScrolling {
+                    follow = false
                 }
-                .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                    geometry.contentSize.height - geometry.containerSize.height - geometry.contentOffset.y
-                } action: { _, distance in
-                    distanceFromBottom = distance
-                    if distance <= slack {
-                        follow = true
-                    } else if userScrolling {
-                        follow = false
-                    }
-                }
-        } else {
-            content.defaultScrollAnchor(.bottom)
-        }
+            }
     }
 }
 

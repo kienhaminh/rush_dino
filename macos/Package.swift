@@ -1,9 +1,9 @@
-// swift-tools-version:6.0
+// swift-tools-version:6.2
 import PackageDescription
 
 let package = Package(
     name: "RushDinoMac",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v26)],
     products: [
         .executable(name: "RushDino", targets: ["RushDinoMac"]),
         // Linked by the Xcode app target (RushDino.xcodeproj).
