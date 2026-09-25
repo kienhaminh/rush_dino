@@ -12,10 +12,9 @@ RushDino is a local AI assistant platform: a Rust workspace with an Axum API ser
 | `crates/providers`                              | LLM providers (OpenAI-compatible, Anthropic) + model catalog                                                                                   |
 | `crates/gateway`                                | Channel-agnostic ingress/router/session/delivery                                                                                               |
 | `crates/extensions/{telegram,discord,slack}`    | Channel adapters                                                                                                                               |
-| `crates/security`                               | Policy, audit, HMAC auth, taint, sandbox, egress                                                                                               |
-| `crates/acp`                                    | Agent Client Protocol bridge for external coding agents                                                                                        |
+| `crates/security`                               | Policy, audit, HMAC auth, taint, guardrails, rate limits, validation                                                                                               |
 | `crates/cli`                                    | Binary `rushdino` (init/start/stop/upgrade, orchestration commands)                                                                            |
-| `crates/auth`, `knowledge-graph`, `skill-graph` | OAuth PKCE, knowledge graph (neo4rs), skill scoring                                                                                            |
+| `crates/auth`, `crates/knowledge-graph`         | OAuth PKCE, knowledge graph (neo4rs)                                                                                                           |
 | `macos/`                                        | Desktop client: SwiftUI Swift package, binary `RushDino`; bundles and launches `rushdino-server`                                               |
 | `landing/` (Next.js), `mobile/` (Expo)          | Separate npm projects; commands in each `package.json`                                                                                         |
 
@@ -49,7 +48,6 @@ RushDino is a local AI assistant platform: a Rust workspace with an Axum API ser
 
 - UI-first: the desktop app is the operator surface; the CLI is for bootstrap, service control, and hard repair.
 - Workspace invariants (required files, schema) are enforced in code at request boundaries, not delegated to LLM instructions.
-- Past corrections and the rules derived from them: `tasks/lessons.md` — read before product-surface or cleanup work, and append a lesson after a user correction.
 - AGENTS.md describes only what exists now. Delete legacy and dead code instead of documenting it; no "X was removed" or "do not reintroduce" notes.
 
 ## Docs

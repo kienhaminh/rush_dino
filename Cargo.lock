@@ -3336,22 +3336,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rushdino-acp"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "futures",
- "rushdino-common",
- "serde",
- "serde_json",
- "sqlx",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
 name = "rushdino-agent"
 version = "0.1.0"
 dependencies = [
@@ -3605,20 +3589,6 @@ dependencies = [
  "url",
  "uuid",
  "walkdir",
-]
-
-[[package]]
-name = "rushdino-skill-graph"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "rushdino-common",
- "serde",
- "serde_json",
- "sqlx",
- "tokio",
- "tracing",
- "uuid",
 ]
 
 [[package]]
