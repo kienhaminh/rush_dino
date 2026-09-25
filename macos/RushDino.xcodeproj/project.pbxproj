@@ -81,14 +81,6 @@
 			path = Resources;
 			sourceTree = "<group>";
 		};
-		D1A000000000000000000605 /* Tests */ = {
-			isa = PBXGroup;
-			children = (
-				D1A000000000000000000302 /* RushDinoCoreTests */,
-			);
-			path = Tests;
-			sourceTree = "<group>";
-		};
 		D1A000000000000000000604 /* Products */ = {
 			isa = PBXGroup;
 			children = (
@@ -96,6 +88,14 @@
 				D1A000000000000000000205 /* RushDinoCoreTests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		D1A000000000000000000605 /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				D1A000000000000000000302 /* RushDinoCoreTests */,
+			);
+			path = Tests;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */

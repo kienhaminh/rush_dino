@@ -37,6 +37,10 @@ struct RootView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .background(Theme.ink)
+            if store.showsChat && store.decisionsVisible {
+                DecisionsPanel(store: store)
+                    .transition(.move(edge: .trailing))
+            }
         }
         .ignoresSafeArea()
         .background(WindowConfigurator())
@@ -50,6 +54,15 @@ struct RootView: View {
                 ToolbarItem(placement: .navigation) { SidebarToggle(store: store) }
                     .sharedBackgroundVisibility(.hidden)
             }
+            if store.showsChat {
+                ToolbarItem(placement: .primaryAction) { DecisionsToggle(store: store) }
+                    .sharedBackgroundVisibility(.hidden)
+            }
+        }
+        .confirmationDialog("Start a new chat?", isPresented: $store.confirmingNewChat) {
+            Button("Start New Chat", role: .destructive) { store.startNewChat() }
+        } message: {
+            Text("This clears the current conversation and its run history. It cannot be undone.")
         }
         // The header draws its own title; the window title would render
         // underneath it once the sidebar is hidden.
@@ -65,6 +78,7 @@ struct RootView: View {
             return .systemAction
         })
         .animation(.easeInOut(duration: 0.2), value: store.sidebarVisible)
+        .animation(.easeInOut(duration: 0.2), value: store.decisionsVisible)
     }
 
     /// Invisible item that keeps the unified toolbar (and its 52pt band) alive.

@@ -1,7 +1,8 @@
 import RushDinoCore
 import SwiftUI
 
-/// Chat area: turn-structured transcript, pending gates, and composer.
+/// Chat area: turn-structured transcript and composer. Pending approvals and
+/// input requests live in the Decisions panel; the transcript only points there.
 ///
 /// Turns read like a signed runtime log rather than chat bubbles: a mono
 /// metadata line names the speaker, assistant turns carry a moss rule, and
@@ -21,44 +22,66 @@ struct ChatView: View {
     private static let followSlack: CGFloat = 32
     private static let bottomId = "transcript-bottom"
 
+    private var isEmpty: Bool { store.messages.isEmpty }
+
+    /// This chat is blocked on something in the Decisions panel.
+    private var waitingOnDecision: Bool {
+        !store.pendingApprovals.isEmpty || !store.pendingInputRequests.isEmpty
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    transcript
-                        .frame(maxWidth: Theme.column)
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 24)
-                        .frame(maxWidth: .infinity)
-                    Color.clear.frame(height: 1).id(Self.bottomId)
+            if isEmpty {
+                // Outside the scroll view: nothing to scroll, so no scrollbar.
+                EmptyChatState {
+                    store.composerText = $0
+                    composerFocused = true
                 }
-                .modifier(FollowTracking(
-                    follow: $follow,
-                    distanceFromBottom: $distanceFromBottom,
-                    userScrolling: $userScrolling,
-                    slack: Self.followSlack
-                ))
-                .onChange(of: store.messages.last?.content) { pin(proxy) }
-                .onChange(of: store.messages.count) { pin(proxy) }
-                .onChange(of: store.pendingApprovals.count) { pin(proxy) }
-                .onChange(of: store.pendingInputRequests.count) { pin(proxy) }
-                .overlay(alignment: .bottom) {
-                    if !follow && distanceFromBottom > Self.followSlack {
-                        Button {
-                            follow = true
-                            withAnimation { proxy.scrollTo(Self.bottomId, anchor: .bottom) }
-                        } label: {
-                            Label("Latest", systemImage: "arrow.down")
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .padding(.bottom, 8)
-                    }
-                }
+                .padding(.horizontal, 40)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                messageScroll
             }
             ComposerView(store: store, focused: $composerFocused)
-                .padding(.horizontal, 24)
-                .padding(.bottom, 16)
+                .padding(.horizontal, 40)
+                .padding(.bottom, 20)
+        }
+    }
+
+    private var messageScroll: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                transcript
+                    .frame(maxWidth: Theme.column)
+                    .padding(.horizontal, 40)
+                    .padding(.top, 28)
+                    .padding(.bottom, 12)
+                    .frame(maxWidth: .infinity)
+                Color.clear.frame(height: 1).id(Self.bottomId)
+            }
+            .modifier(FollowTracking(
+                follow: $follow,
+                distanceFromBottom: $distanceFromBottom,
+                userScrolling: $userScrolling,
+                slack: Self.followSlack
+            ))
+            .onChange(of: store.messages.last?.content) { pin(proxy) }
+            .onChange(of: store.messages.count) { pin(proxy) }
+            .onChange(of: store.pendingApprovals.count) { pin(proxy) }
+            .onChange(of: store.pendingInputRequests.count) { pin(proxy) }
+            .overlay(alignment: .bottom) {
+                if !follow && distanceFromBottom > Self.followSlack {
+                    Button {
+                        follow = true
+                        withAnimation { proxy.scrollTo(Self.bottomId, anchor: .bottom) }
+                    } label: {
+                        Label("Latest", systemImage: "arrow.down")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .padding(.bottom, 8)
+                }
+            }
         }
     }
 
@@ -66,18 +89,22 @@ struct ChatView: View {
         if follow { proxy.scrollTo(Self.bottomId, anchor: .bottom) }
     }
 
-    @ViewBuilder private var transcript: some View {
-        if store.messages.isEmpty && store.pendingApprovals.isEmpty && store.pendingInputRequests.isEmpty {
-            EmptyChatState {
-                store.composerText = $0
-                composerFocused = true
-            }
-        } else {
-            LazyVStack(alignment: .leading, spacing: 20) {
+    private var transcript: some View {
+        let turns = turns
+        let lastUser = store.messages.last { $0.role == .user }
+        let idle = !store.isSending && !store.chatBusy
+        return VStack(alignment: .leading, spacing: 24) {
+            LazyVStack(alignment: .leading, spacing: 24) {
                 ForEach(turns) { turn in
                     switch turn.kind {
                     case .user(let message):
-                        UserTurn(message: message)
+                        UserTurn(
+                            message: message,
+                            edit: idle && message.id == lastUser?.id ? {
+                                store.editInComposer(message.content)
+                                composerFocused = true
+                            } : nil
+                        )
                     case .tool(let message):
                         ToolEventRow(message: message)
                     case .assistant(let message, let tools):
@@ -85,20 +112,16 @@ struct ChatView: View {
                             message: message,
                             tools: tools,
                             streamingSince: message.id == store.streamingMessageId
-                                ? store.streamingStartedAt ?? Date() : nil
+                                ? store.streamingStartedAt ?? Date() : nil,
+                            stopped: store.stoppedMessageIDs.contains(message.id),
+                            askAgain: idle && turn.id == turns.last?.id
+                                ? lastUser.map { user in { store.sendMessage(user.content) } } : nil
                         )
                     }
                 }
-                ForEach(store.pendingApprovals) { approval in
-                    ApprovalCard(approval: approval) { approved in
-                        store.decideApproval(approval.requestId, approved: approved)
-                    }
-                }
-                ForEach(store.pendingInputRequests) { request in
-                    InputRequestCard(request: request) { values in
-                        store.resolveInputRequest(request.requestId, values: values)
-                    }
-                }
+            }
+            if waitingOnDecision {
+                DecisionNotice { store.decisionsVisible = true }
             }
         }
     }
@@ -125,6 +148,27 @@ struct ChatView: View {
             }
         }
         return result
+    }
+}
+
+/// Inline pointer to the Decisions panel while this chat waits on the operator.
+private struct DecisionNotice: View {
+    let show: () -> Void
+
+    var body: some View {
+        Button(action: show) {
+            HStack(spacing: 8) {
+                Image(systemName: "hand.raised.fill").foregroundStyle(Theme.amber)
+                Text("Waiting for your decision")
+                    .foregroundStyle(Theme.bone)
+                Text("Open Decisions →").foregroundStyle(Theme.ash)
+            }
+            .font(.system(size: Theme.secondary))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .card(fill: Theme.gateSurface)
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -165,127 +209,96 @@ private struct Turn: Identifiable {
     let kind: Kind
 }
 
-/// Empty transcript: what this surface is, and three ways to start.
+/// Empty transcript: a time-of-day greeting, a question, and a few starters
+/// drawn from a pool so the screen does not read the same every time.
 private struct EmptyChatState: View {
     let pick: (String) -> Void
+    @State private var starters = Array(Self.pool.shuffled().prefix(3))
 
-    private let starters = [
-        ("Ask what RushDino can do", "sparkles"),
-        ("Plan a multi-step workflow", "arrow.triangle.branch"),
+    private static let pool: [(String, String)] = [
+        ("What can you do on this machine?", "sparkles"),
+        ("Plan a multi-step workflow for me", "arrow.triangle.branch"),
         ("Schedule a daily standup summary at 9am", "calendar"),
+        ("Summarize what my agents did today", "list.bullet.rectangle"),
+        ("Search the web and brief me on a topic", "magnifyingglass"),
+        ("Help me draft a message to my team", "text.bubble"),
     ]
 
+    private var greeting: String {
+        switch Calendar.current.component(.hour, from: Date()) {
+        case 5..<12: "Good morning."
+        case 12..<18: "Good afternoon."
+        default: "Good evening."
+        }
+    }
+
     var body: some View {
-        VStack(spacing: 12) {
-            Text("Say hello.").font(.system(size: Theme.title, weight: .semibold))
-            Text("RushDino runs entirely on this machine. Nothing you type leaves it.")
-                .font(.system(size: Theme.secondary))
-                .foregroundStyle(Theme.ash)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
-            HStack(spacing: 8) {
+        VStack(spacing: 24) {
+            VStack(spacing: 8) {
+                Text(greeting)
+                    .font(.system(size: Theme.title + 6, weight: .semibold))
+                Text("What can I help you with today?")
+                    .font(.system(size: Theme.body))
+                    .foregroundStyle(Theme.bone.opacity(0.85))
+                Text("Pick a suggestion or type below. Messages go only to the model provider you choose in Settings.")
+                    .font(.system(size: Theme.secondary))
+                    .foregroundStyle(Theme.ash)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 440)
+                    .padding(.top, 2)
+            }
+            VStack(spacing: 8) {
                 ForEach(starters, id: \.0) { prompt, symbol in
-                    Button { pick(prompt) } label: { Label(prompt, systemImage: symbol) }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                    StarterCard(prompt: prompt, symbol: symbol) { pick(prompt) }
                 }
             }
-        }
-        .frame(maxWidth: .infinity, minHeight: 390)
-    }
-}
-
-private struct UserTurn: View {
-    let message: ChatMessage
-
-    var body: some View {
-        VStack(alignment: .trailing, spacing: 4) {
-            Meta(text: message.createdAt.map { "you · \(shortTime($0))" } ?? "you")
-            Text(message.content)
-                .font(.system(size: Theme.body))
-                .textSelection(.enabled)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .card(fill: Theme.muted)
-                .frame(maxWidth: 672, alignment: .trailing)
-        }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-    }
-}
-
-private struct AssistantTurn: View {
-    let message: ChatMessage
-    let tools: [ChatMessage]
-    /// Non-nil while this turn is the live run.
-    let streamingSince: Date?
-
-    @State private var pulse = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            label
-            HStack(alignment: .top, spacing: 12) {
-                Capsule()
-                    .fill(Theme.moss)
-                    .frame(width: 2)
-                    .opacity(streamingSince != nil ? (pulse ? 1 : 0.35) : 1)
-                    .animation(
-                        streamingSince != nil
-                            ? .easeInOut(duration: 0.8).repeatForever(autoreverses: true) : .default,
-                        value: pulse
-                    )
-                    .onAppear { pulse = streamingSince != nil }
-                    .onChange(of: streamingSince == nil) { pulse = streamingSince != nil }
-                if !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    MarkdownText(source: message.content)
-                        .frame(maxWidth: 672, alignment: .leading)
-                } else {
-                    Color.clear.frame(height: 18)
+            .frame(maxWidth: 420)
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    starters = Array(Self.pool.filter { item in !starters.contains { $0.0 == item.0 } }
+                        .shuffled().prefix(3))
                 }
+            } label: {
+                Label("More ideas", systemImage: "arrow.triangle.2.circlepath")
+                    .font(.system(size: Theme.micro))
             }
-            .fixedSize(horizontal: false, vertical: true)
-            if !tools.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(tools) { ToolEventRow(message: $0) }
-                }
-                .padding(.top, 4)
-            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(Theme.ash)
         }
-    }
-
-    @ViewBuilder private var label: some View {
-        if let streamingSince {
-            TimelineView(.periodic(from: streamingSince, by: 1)) { context in
-                let seconds = max(0, Int(context.date.timeIntervalSince(streamingSince)))
-                Meta(text: String(format: "rushdino · %d:%02d", seconds / 60, seconds % 60))
-            }
-        } else {
-            Meta(text: message.createdAt.map { "rushdino · \(shortTime($0))" } ?? "rushdino")
-        }
+        .frame(maxWidth: .infinity)
     }
 }
 
-/// Inline mono line for tool activity; the glyph encodes completion.
-struct ToolEventRow: View {
-    let message: ChatMessage
+/// One starter prompt; picking it fills the composer rather than sending.
+private struct StarterCard: View {
+    let prompt: String
+    let symbol: String
+    let pick: () -> Void
+    @State private var hovering = false
 
     var body: some View {
-        let running = message.content.hasSuffix("running")
-        HStack(spacing: 8) {
-            Text(running ? "…" : "✓")
-                .font(.system(size: Theme.micro, weight: .semibold, design: .monospaced))
-                .foregroundStyle(running ? Theme.amber : Theme.moss)
-            Meta(text: message.content)
+        Button(action: pick) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.moss)
+                    .frame(width: 16)
+                Text(prompt)
+                    .font(.system(size: Theme.secondary))
+                    .foregroundStyle(Theme.bone)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.up.left")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Theme.ash)
+                    .opacity(hovering ? 1 : 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .card(fill: hovering ? Theme.ridge : Theme.muted)
+            .contentShape(RoundedRectangle(cornerRadius: 6))
         }
-        .padding(.leading, 14)
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
-}
-
-/// RFC3339-ish timestamps collapse to HH:MM; anything else passes through.
-func shortTime(_ timestamp: String) -> String {
-    let chars = Array(timestamp)
-    if chars.count >= 16, chars[4] == "-", chars[7] == "-", chars[10] == "T" || chars[10] == " " {
-        return String(chars[11..<16])
-    }
-    return timestamp
 }

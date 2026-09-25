@@ -1,23 +1,24 @@
 import RushDinoCore
 import SwiftUI
 
-/// Sidebar: the single chat, quick destinations, workspace sections, and a
-/// connection footer.
+/// Sidebar: the desktop chat, workspace sections, and a pinned Settings row.
 struct SidebarView: View {
     @Bindable var store: AppStore
+
+    private static let chatTag = Selection.conversation(AppStore.defaultDesktopConversationID)
 
     private var selection: Binding<Selection?> {
         Binding(
             get: {
-                if case .workspace(.chat) = store.selection {
-                    return .conversation(store.selectedConversationID)
+                switch store.selection {
+                case .workspace(.chat), .conversation: Self.chatTag
+                default: store.selection
                 }
-                return store.selection
             },
             set: { newValue in
                 switch newValue {
                 case .workspace(let destination): store.loadDestination(destination)
-                case .conversation(let id): store.selectConversation(id: id)
+                case .conversation: store.selectConversation(id: AppStore.defaultDesktopConversationID)
                 case .settings: store.openSettings()
                 case nil: break
                 }
@@ -28,42 +29,26 @@ struct SidebarView: View {
     var body: some View {
         List(selection: selection) {
             Section {
-                Label(Destination.chat.title, systemImage: Destination.chat.symbol)
-                    .tag(Selection.workspace(.chat))
-                ForEach(Destination.quick, id: \.self) { destination in
-                    Label(destination.title, systemImage: destination.symbol)
-                        .tag(Selection.workspace(destination))
-                }
-            }
-            if !store.conversations.isEmpty {
-                Section("Conversations") {
-                    ForEach(store.conversations) { conversation in
-                        Label {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(conversation.displayTitle).lineLimit(1)
-                                    Meta(text: conversation.source)
-                                }
-                                Spacer(minLength: 4)
-                                if let count = store.conversationActivityCount[conversation.id], count > 0 {
-                                    Text(count > 99 ? "99+" : String(count))
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(Theme.panel)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Theme.moss, in: Capsule())
-                                        .accessibilityLabel("\(count) new updates")
-                                }
-                            }
-                        } icon: {
-                            Image(systemName: Self.symbol(for: conversation.source))
+                Label {
+                    HStack {
+                        Text(Destination.chat.title)
+                        Spacer(minLength: 4)
+                        if let count = store.conversationActivityCount[AppStore.defaultDesktopConversationID],
+                           count > 0 {
+                            Text(count > 99 ? "99+" : String(count))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Theme.panel)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Theme.moss, in: Capsule())
+                                .accessibilityLabel("\(count) new updates")
                         }
-                        .tag(Selection.conversation(conversation.id))
                     }
+                } icon: {
+                    Image(systemName: Destination.chat.symbol)
                 }
-            }
-            Section("Workspace") {
-                ForEach(Destination.workspace, id: \.self) { destination in
+                .tag(Self.chatTag)
+                ForEach(Destination.sections, id: \.self) { destination in
                     Label(destination.title, systemImage: destination.symbol)
                         .tag(Selection.workspace(destination))
                 }
@@ -85,31 +70,37 @@ struct SidebarView: View {
         .safeAreaInset(edge: .bottom) { footer }
     }
 
+    /// Pinned Settings row, styled like a list row and highlighted while open.
     private var footer: some View {
-        let live = store.booted && store.error == nil
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(live ? Theme.moss : Theme.amber)
-                    .frame(width: 6, height: 6)
-                Meta(text: live ? "Connected" : "Starting…")
-            }
-            Button {
-                store.openSettings()
-            } label: {
-                Label("Settings", systemImage: "gearshape")
-            }
-            .buttonStyle(.borderless)
+        VStack(spacing: 0) {
+            Rectangle().fill(Theme.ridge).frame(height: 1)
+            SettingsRow(selected: store.selection == .settings) { store.openSettings() }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
+        .background(Theme.panel)
     }
+}
 
-    private static func symbol(for source: String) -> String {
-        switch source.lowercased() {
-        case "desktop": "macbook"
-        case "legacy": "archivebox"
-        default: "bubble.left"
+private struct SettingsRow: View {
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Label("Settings", systemImage: "gearshape")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8)
+                .frame(height: 28)
+                .contentShape(Rectangle())
+                .background(
+                    selected ? Theme.ridge : hovering ? Theme.muted : .clear,
+                    in: RoundedRectangle(cornerRadius: 6)
+                )
         }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Settings (⌘,)")
     }
 }

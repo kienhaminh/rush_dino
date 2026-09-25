@@ -2,6 +2,12 @@
 
 RushDino is a local AI assistant platform: a Rust workspace with an Axum API server (port `28847`, no browser UI), a native macOS client (SwiftUI, `macos/`), and a recovery CLI. The macOS app is the only user surface. Current focus is **dynamic workflows** (the `work` tool, immutable DAG revisions, source-scoped conversations).
 
+## Rules
+- NEVER write unit tests after you write code.
+- Highly prefer E2E tests as the sole testing mechanism. Use them to verify complex features work. At the end of E2E tests, produce a verifiable and repeatable artifact.
+- If you must test a system in isolation, first write down all the ways it could fail, then write the code.
+- Do not write too much detail comments. Keep it simple and easy to understand.
+
 ## Layout
 
 | Path                                            | Role                                                                                                                                           |
@@ -57,16 +63,16 @@ RushDino is a local AI assistant platform: a Rust workspace with an Axum API ser
 
 Branch from an up-to-date `dev`; PRs target `dev` (`main` is release-only). Pick the type by the change's intent; the branch prefix and commit type match:
 
-| Change | Branch | Commit |
-|--------|--------|--------|
-| New capability | `feat/<topic>` | `feat(<scope>): ...` |
-| Bug fix | `fix/<topic>` | `fix(<scope>): ...` |
+| Change                          | Branch             | Commit                   |
+| ------------------------------- | ------------------ | ------------------------ |
+| New capability                  | `feat/<topic>`     | `feat(<scope>): ...`     |
+| Bug fix                         | `fix/<topic>`      | `fix(<scope>): ...`      |
 | Restructure, no behavior change | `refactor/<topic>` | `refactor(<scope>): ...` |
-| Performance | `perf/<topic>` | `perf(<scope>): ...` |
-| Tests only | `test/<topic>` | `test(<scope>): ...` |
-| Docs only | `docs/<topic>` | `docs(<scope>): ...` |
-| CI workflows | `ci/<topic>` | `ci: ...` |
-| Deps, tooling, cleanup | `chore/<topic>` | `chore(<scope>): ...` |
+| Performance                     | `perf/<topic>`     | `perf(<scope>): ...`     |
+| Tests only                      | `test/<topic>`     | `test(<scope>): ...`     |
+| Docs only                       | `docs/<topic>`     | `docs(<scope>): ...`     |
+| CI workflows                    | `ci/<topic>`       | `ci: ...`                |
+| Deps, tooling, cleanup          | `chore/<topic>`    | `chore(<scope>): ...`    |
 
 - `<topic>`: short kebab-case, e.g. `feat/workflow-retries`, `fix/macos-sidebar-collapse`.
 - `<scope>`: the crate or area touched, without the `rushdino-` prefix: `orchestration`, `server`, `agent`, `macos`, `providers`, `cli`, ...

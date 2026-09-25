@@ -23,9 +23,18 @@ struct RushDinoApp: App {
             CommandGroup(before: .sidebar) {
                 Button("Toggle Sidebar") { appDelegate.store.sidebarVisible.toggle() }
                     .keyboardShortcut("s", modifiers: [.command, .control])
+                Button("Toggle Decisions") { appDelegate.store.decisionsVisible.toggle() }
+                    .keyboardShortcut("0", modifiers: [.command, .option])
             }
-            // One operator window; conversations are selected in the sidebar.
-            CommandGroup(replacing: .newItem) {}
+            // One operator window with one chat; "new" clears that chat.
+            CommandGroup(replacing: .newItem) {
+                Button("New Chat") {
+                    let store = appDelegate.store
+                    if !store.showsChat { store.selectConversation(id: AppStore.defaultDesktopConversationID) }
+                    if store.canStartNewChat { store.confirmingNewChat = true }
+                }
+                .keyboardShortcut("n")
+            }
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { appDelegate.store.openSettings() }
                     .keyboardShortcut(",")

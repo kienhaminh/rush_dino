@@ -440,7 +440,21 @@ impl CredentialsConfig {
             crate::AppError::Validation(format!("failed to serialize credentials: {e}"))
         })?;
         let tmp_path = path.with_extension("tmp");
-        fs::write(&tmp_path, serialized)?;
+        // The rename replaces the owner-only file created by `init`, so the
+        // replacement must be owner-only from creation or secrets become
+        // readable by other local users.
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            options.mode(0o600);
+            // `mode` only applies on creation; tighten a leftover tmp file too.
+            if tmp_path.exists() {
+                fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600))?;
+            }
+        }
+        std::io::Write::write_all(&mut options.open(&tmp_path)?, serialized.as_bytes())?;
         fs::rename(tmp_path, path)?;
         Ok(())
     }
