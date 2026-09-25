@@ -12,7 +12,7 @@ use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, AppError, CredentialsConfig, Result,
 };
-use rushdino_knowledge_graph::KgGateway;
+use rushdino_knowledge_graph::KnowledgeGraphService;
 use rushdino_providers::{
     types::{AnthropicAuth, OpenAIAuth, ProviderConfig},
     ProviderService,
@@ -90,14 +90,9 @@ pub fn validate_default_profile_execution(
 }
 
 /// Reload configuration and rebuild the agent engine.
-///
-/// `init_optional_services`: when `true` (config-update path), connect
-/// KgGateway if enabled. Pass `false` on startup so optional integrations
-/// are only activated when the user explicitly enables them.
 pub async fn refresh_runtime_from_disk(
     runtime: &RuntimeState,
     mcp_manager: Option<&McpManager>,
-    init_optional_services: bool,
 ) -> Result<()> {
     let config = Arc::new(AppConfig::load_from_path(runtime.config_path())?);
     let mut credentials = CredentialsConfig::load_from_path(runtime.credentials_path())?;
@@ -114,32 +109,13 @@ pub async fn refresh_runtime_from_disk(
             let pool = runtime.pool();
             let provider = Arc::new(ProviderService::from_config(&resolved.provider_config)?);
 
-            // KgGateway is only connected when the caller explicitly requests it
-            // (i.e. after the user enables it via config, not on every startup).
-            let knowledge_graph_service = if config.knowledge_graph.enabled
-                && init_optional_services
-            {
-                let kg_fut = KgGateway::from_config(
-                    &config.knowledge_graph,
-                    &credentials.knowledge_graph,
+            let knowledge_graph_service = config.knowledge_graph.enabled.then(|| {
+                Arc::new(KnowledgeGraphService::new(
+                    (*pool).clone(),
                     provider.clone(),
-                    pool.clone(),
-                    config.data_dir.clone(),
-                );
-                match tokio::time::timeout(std::time::Duration::from_millis(500), kg_fut).await {
-                    Ok(Ok(gw)) => Some(Arc::new(gw)),
-                    Ok(Err(err)) => {
-                        tracing::warn!("knowledge graph gateway init failed: {err}");
-                        None
-                    }
-                    Err(_) => {
-                        tracing::warn!("knowledge graph gateway init timed out");
-                        None
-                    }
-                }
-            } else {
-                None
-            };
+                    config.knowledge_graph.clone(),
+                ))
+            });
             let knowledge_graph_bridge = knowledge_graph_service.as_ref().map(|gw| {
                 Arc::new(KnowledgeGraphBridge::new(gw.clone())) as Arc<dyn KnowledgeGraphAccess>
             });

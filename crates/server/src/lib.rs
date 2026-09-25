@@ -221,11 +221,7 @@ pub async fn build_app(
             post(routes::documents::ingest_documents),
         )
         .route("/api/messages", get(routes::messages::list_messages))
-        .route("/api/graph/search", get(routes::graph::search))
         .route("/api/graph/facts", get(routes::graph::facts))
-        .route("/api/graph/node/:id", get(routes::graph::node))
-        .route("/api/graph/stats", get(routes::graph::stats))
-        .route("/api/graph/backfill", post(routes::graph::backfill))
         .route(
             "/api/approval/:request_id",
             get(routes::approval::get_approval_status),
@@ -372,14 +368,7 @@ async fn log_runtime(
 }
 
 pub async fn refresh_engine_provider(state: &AppState) -> Result<()> {
-    // init_optional_services=true: user explicitly triggered a config update,
-    // so KgGateway and MCP are connected/reconciled if enabled.
-    refresh_runtime_from_disk(
-        state.runtime.as_ref(),
-        Some(state.mcp_manager.as_ref()),
-        true,
-    )
-    .await
+    refresh_runtime_from_disk(state.runtime.as_ref(), Some(state.mcp_manager.as_ref())).await
 }
 
 async fn shutdown_signal() {

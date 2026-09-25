@@ -12,7 +12,7 @@ RushDino is a local AI assistant platform: a Rust workspace with an Axum API ser
 | `crates/providers`                              | LLM providers (OpenAI-compatible, Anthropic) + model catalog                                                                                   |
 | `crates/security`                               | Policy, audit, HMAC auth, taint, guardrails, rate limits, validation                                                                                               |
 | `crates/cli`                                    | Binary `rushdino` (init/start/stop/upgrade, workflow repair commands)                                                                         |
-| `crates/auth`, `crates/knowledge-graph`         | OAuth PKCE, knowledge graph (neo4rs)                                                                                                           |
+| `crates/auth`, `crates/knowledge-graph`         | OAuth PKCE, local SQLite knowledge graph                                                                                                       |
 | `macos/`                                        | Desktop client: SwiftUI Swift package, binary `RushDino`; bundles and launches `rushdino-server`                                               |
 | `landing/` (Next.js)                            | Separate npm project; commands in its `package.json`                                                                                           |
 

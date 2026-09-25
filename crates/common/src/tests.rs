@@ -126,7 +126,6 @@ fn credentials_save_round_trip_special_chars() {
         gemini_api_key: None,
         profiles: std::collections::HashMap::new(),
         api_secret: None,
-        knowledge_graph: crate::config::KgCredentials::default(),
     };
 
     credentials

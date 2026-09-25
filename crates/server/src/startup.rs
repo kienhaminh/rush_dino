@@ -110,7 +110,7 @@ impl ServerServices {
     }
 
     /// Starts legacy workers once for this application. Keep the launch order:
-    /// recovery, cron, optional KG backfill, engine, MCP/session setup.
+    /// recovery, cron, engine, MCP/session setup.
     /// Recovery remains asynchronous; this does not add a recovery barrier.
     pub(crate) async fn start(self) -> Result<AppState> {
         let Self {
@@ -144,16 +144,6 @@ impl ServerServices {
         // Always enable rate limiting
         let rate_limiters = Some(Arc::new(EndpointLimiters::new()));
 
-        if config.knowledge_graph.backfill_on_startup {
-            if let Some(kg) = runtime_state.knowledge_graph() {
-                tokio::spawn(async move {
-                    if let Err(err) = kg.run_backfill().await {
-                        tracing::warn!("knowledge graph startup backfill failed: {err}");
-                    }
-                });
-            }
-        }
-
         // MCP: McpManager::new() is now instant (reqwest::Client is lazy).
         // The HTTP client is created on first reconcile, which happens after
         // the user configures MCP servers — not unconditionally at startup.
@@ -162,7 +152,7 @@ impl ServerServices {
         // Build the engine synchronously so the router is ready to serve accurate status
         // immediately (e.g. /healthz). Optional services (KG, MCP) are skipped on startup;
         // they are activated when the user enables them via config update.
-        if let Err(err) = refresh_runtime_from_disk(runtime_state.as_ref(), None, false).await {
+        if let Err(err) = refresh_runtime_from_disk(runtime_state.as_ref(), None).await {
             tracing::error!("failed to perform initial runtime refresh: {err}");
         }
         if let Some(unavailable_error) = runtime_state.status().unavailable_error.clone() {

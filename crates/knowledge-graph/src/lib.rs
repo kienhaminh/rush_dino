@@ -1,10 +1,8 @@
-pub(crate) mod adapters;
+//! Local SQLite knowledge graph: LLM-extracted facts with source evidence.
 mod extractor;
-pub(crate) mod gateway;
 mod models;
 mod repository;
 mod service;
 
-pub use gateway::KgGateway;
-pub use models::{ExtractedTriple, GraphEntity, GraphFact, GraphNode, GraphStats, IngestStats};
+pub use models::{ExtractedTriple, GraphFact, IngestStats};
 pub use service::{is_supported_text_file, KnowledgeGraphService};

@@ -1,14 +1,6 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GraphEntity {
-    pub id: String,
-    pub canonical_name: String,
-    pub entity_type: Option<String>,
-    pub last_seen_at: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GraphFact {
     pub id: String,
     pub subject: String,
@@ -18,21 +10,6 @@ pub struct GraphFact {
     pub support_count: i64,
     pub last_seen_at: String,
     pub evidence: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GraphNode {
-    pub entity: GraphEntity,
-    pub outgoing: Vec<GraphFact>,
-    pub incoming: Vec<GraphFact>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GraphStats {
-    pub sources: i64,
-    pub entities: i64,
-    pub relations: i64,
-    pub evidence: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
