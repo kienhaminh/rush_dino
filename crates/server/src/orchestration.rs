@@ -2,9 +2,11 @@
 #[path = "orchestration/activation.rs"]
 mod activation;
 pub(crate) use activation::legacy_execution_blocked;
+mod cancel_service;
 mod connection_context;
 mod connections;
 mod invocation;
+mod launch_window;
 mod planning_service;
 mod probe_api;
 mod probe_service;
@@ -45,6 +47,9 @@ pub struct AuthenticatedOperator {
 pub struct OrchestrationService {
     store: work_store::WorkStore,
     launch_gate: std::sync::Arc<tokio::sync::Mutex<()>>,
+    /// Stop handles for launch intents this process committed and still owns.
+    owned_launches:
+        std::sync::Mutex<std::collections::HashMap<String, cancel_service::OwnedLaunch>>,
     operator_id: Option<String>,
     pilot: Option<PilotConfig>,
     setup_errors: Vec<PilotSetupError>,
@@ -99,22 +104,31 @@ impl OrchestrationService {
             activation_error = Some("pilot_legacy_unresolved");
         }
         let execution_enabled = requested && setup_errors.is_empty() && activation_error.is_none();
-        if execution_enabled {
-            work_store::WorkStore::new(pool.clone())
-                .recover_probe_intents()
-                .await
-                .map_err(|e| AppError::Agent(format!("Probe recovery failed: {e}")))?;
-        }
-        Ok(Self {
+        let service = Self {
             store: work_store::WorkStore::new(pool.clone()),
             launch_gate: std::sync::Arc::new(tokio::sync::Mutex::new(())),
+            owned_launches: std::sync::Mutex::new(std::collections::HashMap::new()),
             _ownership: ownership,
             activation_error,
             execution_enabled,
             operator_id,
             pilot,
             setup_errors,
-        })
+        };
+        if execution_enabled {
+            // Dispatcher ownership is held: mark interrupted launches unknown, then
+            // continue pending cancellation cleanup on verified identities only.
+            service
+                .store
+                .recover_probe_intents()
+                .await
+                .map_err(|e| AppError::Agent(format!("Probe recovery failed: {e}")))?;
+            service
+                .recover_cancellations()
+                .await
+                .map_err(|e| AppError::Agent(format!("Cancel recovery failed: {e}")))?;
+        }
+        Ok(service)
     }
 
     pub(crate) fn legacy_execution_blocked(&self) -> bool {

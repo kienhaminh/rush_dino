@@ -2,7 +2,10 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 use rushdino_common::{
-    orchestration::{parse_create_work, CreateWorkCommand},
+    orchestration::{
+        parse_cancel, parse_create_work, CancelCommand, CancelOperation, CancelPayload,
+        CreateWorkCommand,
+    },
     AppError, Result,
 };
 use uuid::Uuid;
@@ -75,6 +78,19 @@ enum WorkAction {
     },
     /// Replay a retained Work resume envelope against its original Work.
     ResumeRetry {
+        work_id: String,
+        #[arg(long, value_name = "PATH")]
+        envelope: PathBuf,
+    },
+    /// Cancel a Work and retain its exact command envelope at PATH. The receipt means
+    /// the launch fence is durable; read status to see whether processes stopped.
+    Cancel {
+        work_id: String,
+        #[arg(long, value_name = "PATH")]
+        envelope: PathBuf,
+    },
+    /// Replay a retained cancel envelope; the server continues any pending cleanup.
+    CancelRetry {
         work_id: String,
         #[arg(long, value_name = "PATH")]
         envelope: PathBuf,
@@ -203,7 +219,65 @@ pub async fn run(args: WorkArgs) -> Result<()> {
             let result = super::connections::post_resume(&retained, work_id, &bytes).await?;
             print_json(&result)
         }
+        WorkAction::Cancel {
+            work_id,
+            envelope: path,
+        } => {
+            let work_id = validate_work_id(&work_id)?;
+            let command = CancelCommand {
+                schema_version: 1,
+                command_id: Uuid::new_v4().to_string(),
+                operation: CancelOperation::Cancel,
+                payload: CancelPayload::default(),
+            };
+            let bytes = serde_json::to_vec(&command)
+                .map_err(|_| AppError::Validation("Cannot serialize cancel envelope".into()))?;
+            validate_cancel_bytes(&bytes)?;
+            let retained = super::connections::persist_cancel(&path, work_id, &bytes).await?;
+            let result = post_cancel(&retained, work_id, &bytes).await?;
+            eprintln!("Work cancel envelope retained at {}", retained.display());
+            print_json(&result)
+        }
+        WorkAction::CancelRetry {
+            work_id,
+            envelope: path,
+        } => {
+            let work_id = validate_work_id(&work_id)?;
+            let (retained, bytes) = super::connections::read_cancel(&path, work_id).await?;
+            validate_cancel_bytes(&bytes)?;
+            let result = post_cancel(&retained, work_id, &bytes).await?;
+            print_json(&result)
+        }
     }
+}
+
+fn validate_cancel_bytes(bytes: &[u8]) -> Result<()> {
+    parse_cancel(bytes)
+        .map(|_| ())
+        .map_err(AppError::Validation)
+}
+
+async fn post_cancel(
+    path: &std::path::Path,
+    work_id: &str,
+    bytes: &[u8],
+) -> Result<serde_json::Value> {
+    let result = async {
+        ApiClient::try_new()?
+            .pilot_post_bytes(
+                &format!("/api/orchestration/works/{work_id}/commands"),
+                bytes,
+            )
+            .await
+    }
+    .await;
+    result.map_err(|error| {
+        AppError::Agent(format!(
+            "Work cancel failed; retained envelope: {}. Retry the exact command with `rushdino orchestration work cancel-retry {work_id} --envelope {}`. {error}",
+            path.display(),
+            path.display()
+        ))
+    })
 }
 
 fn validate_envelope(bytes: &[u8]) -> Result<()> {

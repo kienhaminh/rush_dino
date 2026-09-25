@@ -1,6 +1,7 @@
 //! One transaction reserves planning budget, writes launch intent and binds the attempt.
 use super::{
-    decode, events, ledger, now, planning_input, stamp, ReservationRequest, StoreError, WorkStore,
+    cancellation, decode, events, ledger, now, planning_input, stamp, ReservationRequest,
+    StoreError, WorkStore,
 };
 use chrono::{DateTime, Duration, Utc};
 use rushdino_common::{PilotBudget, PilotWorkspace};
@@ -143,6 +144,10 @@ pub(super) async fn admit_planning_tx(
     repair: Option<Repair<'_>>,
     timeout_ms: u64,
 ) -> Result<PlanningLaunch, StoreError> {
+    // The durable cancel fence closes every new launch intent for the Work.
+    if cancellation::fenced_tx(tx, owner, work).await? {
+        return Err(StoreError::conflict("work_cancelled"));
+    }
     let unresolved: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM orchestration_invocations WHERE state IN ('launch_intent','running','unknown'))").fetch_one(&mut **tx).await?;
     if unresolved {
         return Err(StoreError::conflict("invocation_unresolved"));

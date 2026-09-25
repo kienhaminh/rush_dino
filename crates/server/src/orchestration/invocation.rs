@@ -3,6 +3,8 @@
 mod io;
 mod planner;
 mod probe;
+#[cfg(unix)]
+pub(super) mod proc_table;
 mod process;
 mod run;
 
@@ -14,6 +16,11 @@ mod tests;
 
 pub(super) use planner::{invoke_planner, PlannerOutcome};
 pub(super) use probe::invoke;
+pub(super) use process::stop_recorded_group;
+pub(super) use run::STOP_REQUESTED;
+
+/// Raised by the authority after a durable cancel fence; the child's owner stops it.
+pub(super) type StopSignal = tokio::sync::watch::Receiver<bool>;
 
 /// Identity retained after the OS has successfully started the configured child.
 /// `invocation_token` is process-local correlation evidence, not an authority token.
@@ -21,6 +28,8 @@ pub(super) use probe::invoke;
 pub(super) struct OwnedProcessIdentity {
     pub pid: u32,
     pub invocation_token: String,
+    /// OS start time proving PID ownership after restart; None cannot be verified.
+    pub start_marker: Option<String>,
 }
 
 /// Sanitized adapter result. This type intentionally has no stdout, stderr, or error text.

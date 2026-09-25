@@ -178,6 +178,21 @@ pub(super) async fn read_resume(
     envelope::read_resume(path, work_id).await
 }
 
+pub(super) async fn persist_cancel(
+    path: &std::path::Path,
+    work_id: &str,
+    bytes: &[u8],
+) -> Result<PathBuf> {
+    envelope::persist_cancel(path, work_id, bytes).await
+}
+
+pub(super) async fn read_cancel(
+    path: &std::path::Path,
+    work_id: &str,
+) -> Result<(PathBuf, Vec<u8>)> {
+    envelope::read_cancel(path, work_id).await
+}
+
 pub(super) async fn post_resume(
     path: &std::path::Path,
     work_id: &str,

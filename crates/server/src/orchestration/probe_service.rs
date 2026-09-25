@@ -1,7 +1,8 @@
 //! Authoritative probe admission followed by one owned detached invocation.
 use super::{
-    connection_context as context, connections::error, invocation, work_store::ProbeAdmission,
-    NoLaunchProof, OrchestrationService, PilotApiError, ReservationSettlement,
+    connection_context as context, connections::error, invocation, launch_window::LaunchWindow,
+    work_store::ProbeAdmission, NoLaunchProof, OrchestrationService, PilotApiError,
+    ReservationSettlement,
 };
 use rushdino_common::orchestration::{command_digest, ProbeCommand};
 use serde_json::{json, Value};
@@ -137,8 +138,16 @@ impl OrchestrationService {
         )
         .map_err(|_| error("deadline_invalid"))?;
         let service = self.clone();
+        let stop = self.register_launch(&invocation_id, &work);
+        let window = LaunchWindow::new(guard);
         tokio::spawn(async move {
-            let _guard = guard;
+            // Held until the child's identity or its no-launch/unknown outcome is durable.
+            let _window = window.clone();
+            let fenced = service
+                .store
+                .invocation_fenced(&invocation_id)
+                .await
+                .unwrap_or(true);
             // Recheck binary/context after committed intent; changes cannot be silently launched.
             let unchanged = context::inspect(&profile)
                 .await
@@ -146,8 +155,14 @@ impl OrchestrationService {
             let timeout = (deadline.with_timezone(&chrono::Utc) - chrono::Utc::now())
                 .to_std()
                 .unwrap_or(Duration::ZERO);
-            if !unchanged || timeout.is_zero() {
-                let result = json!({"code":"context_changed_before_spawn","reply":null,"processStopped":true,"effectsKnown":true});
+            if fenced || !unchanged || timeout.is_zero() {
+                let code = if fenced {
+                    "work_cancelled"
+                } else {
+                    "context_changed_before_spawn"
+                };
+                let result =
+                    json!({"code":code,"reply":null,"processStopped":true,"effectsKnown":true});
                 let _ = service
                     .store
                     .finish_invocation(
@@ -160,10 +175,12 @@ impl OrchestrationService {
                         true,
                     )
                     .await;
+                service.release_launch(&invocation_id);
                 return;
             }
             let record_id = invocation_id.clone();
             let callback_service = service.clone();
+            let recorded = window.clone();
             let outcome = invocation::invoke(
                 &cfg,
                 c.class,
@@ -171,16 +188,26 @@ impl OrchestrationService {
                 c.requested_model.as_deref(),
                 timeout,
                 output_limit,
+                stop,
                 move |identity| async move {
                     callback_service
                         .store
-                        .record_process(&record_id, identity.pid, &identity.invocation_token)
-                        .await
+                        .record_process(
+                            &record_id,
+                            identity.pid,
+                            &identity.invocation_token,
+                            identity.start_marker.as_deref(),
+                        )
+                        .await?;
+                    recorded.close();
+                    Ok::<_, super::work_store::StoreError>(())
                 },
             )
             .await;
             let no_launch = outcome.identity.is_none();
-            let known = outcome.process_stopped && outcome.effects_known;
+            // A fence stop that reaped the whole tree is resolved; its usage stays unknown and held.
+            let stopped = outcome.code == invocation::STOP_REQUESTED && outcome.process_stopped;
+            let known = stopped || (outcome.process_stopped && outcome.effects_known);
             let settlement = if !known {
                 ReservationSettlement::Unknown
             } else if no_launch {
@@ -204,6 +231,7 @@ impl OrchestrationService {
                     "Probe result persistence failed; durable intent remains unresolved"
                 );
             }
+            service.release_launch(&invocation_id);
         });
         Ok(response)
     }

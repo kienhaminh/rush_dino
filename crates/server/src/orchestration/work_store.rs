@@ -2,6 +2,7 @@
 mod admission;
 mod budget_accounting;
 mod budget_settlement;
+mod cancellation;
 mod command;
 mod error;
 mod events;
