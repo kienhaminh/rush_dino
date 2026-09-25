@@ -152,6 +152,11 @@ private func settingsRoundTrip(_ api: APIClient) async throws {
     try check(try await api.credentials()["brave_api_key"]?.stringValue == "***", "credential not stored")
     try await api.setCredential(.braveAPIKey, value: nil)
     try check(try await api.credentials()["brave_api_key"]?.stringValue == nil, "credential not cleared")
+
+    try await api.setCredential(.openaiAPIKey, value: "sk-openai-smoke")
+    try check(try await api.credentials()["openai_api_key"]?.stringValue == "***", "openai credential not stored")
+    try await api.setCredential(.openaiAPIKey, value: nil)
+    try check(try await api.credentials()["openai_api_key"]?.stringValue == nil, "openai credential not cleared")
     print("smoke: settings credential set/clear ok")
 
     if let home = ProcessInfo.processInfo.environment["RUSHDINO_HOME"] {

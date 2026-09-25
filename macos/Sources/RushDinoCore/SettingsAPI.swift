@@ -22,17 +22,23 @@ public enum ProviderKind: String, CaseIterable, Identifiable, Sendable {
 
 /// Top-level secret fields in `credentials.toml`.
 public enum CredentialKey: String, CaseIterable, Identifiable, Sendable {
+    case openaiAPIKey = "openai_api_key"
+    case anthropicAPIKey = "anthropic_api_key"
     case braveAPIKey = "brave_api_key"
     case geminiAPIKey = "gemini_api_key"
 
     public var id: String { rawValue }
 
-    /// Service keys shown in the API keys group. Model provider keys are
-    /// stored per profile, not here.
+    /// AI provider credential keys managed directly.
+    public static let aiProviderKeys: [CredentialKey] = [.openaiAPIKey, .anthropicAPIKey]
+
+    /// Service keys shown in the search and tools group.
     public static let serviceKeys: [CredentialKey] = [.braveAPIKey, .geminiAPIKey]
 
     public var title: String {
         switch self {
+        case .openaiAPIKey: "OpenAI API key"
+        case .anthropicAPIKey: "Anthropic API key"
         case .braveAPIKey: "Brave Search API key"
         case .geminiAPIKey: "Gemini API key (images)"
         }
