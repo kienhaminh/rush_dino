@@ -50,12 +50,8 @@ struct RootView: View {
 
     /// Invisible item that keeps the unified toolbar (and its 52pt band) alive.
     private var placeholderToolbarItem: some ToolbarContent {
-        if #available(macOS 26.0, *) {
-            return ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
-                .sharedBackgroundVisibility(.hidden)
-        } else {
-            return ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
-        }
+        ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
+            .sharedBackgroundVisibility(.hidden)
     }
 
     private var header: some View {
