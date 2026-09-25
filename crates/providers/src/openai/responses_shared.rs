@@ -247,8 +247,8 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                             done: true,
                             usage: None,
                             thinking_delta: None,
-                        total_ms: None,
-                        ttft_ms: None,
+                            total_ms: None,
+                            ttft_ms: None,
                         })
                         .await;
                     return;
@@ -313,8 +313,8 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                                     done: false,
                                     usage: None,
                                     thinking_delta: None,
-                                total_ms: None,
-                                ttft_ms: None,
+                                    total_ms: None,
+                                    ttft_ms: None,
                                 })
                                 .await;
                         }
@@ -335,8 +335,8 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                                     done: false,
                                     usage: None,
                                     thinking_delta: None,
-                                total_ms: None,
-                                ttft_ms: None,
+                                    total_ms: None,
+                                    ttft_ms: None,
                                 })
                                 .await;
                         }
@@ -422,8 +422,8 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                                             done: false,
                                             usage: None,
                                             thinking_delta: None,
-                                        total_ms: None,
-                                        ttft_ms: None,
+                                            total_ms: None,
+                                            ttft_ms: None,
                                         })
                                         .await;
                                 }
@@ -433,20 +433,20 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
 
                     // -------------------------- Completion ---------------------------------
                     "response.completed" | "response.done" => {
-                        let usage = event
-                            .pointer("/response/usage")
-                            .and_then(|u| {
-                                let input = u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
-                                let output = u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
-                                if input == 0 && output == 0 {
-                                    return None;
-                                }
-                                Some(Usage {
-                                    prompt_tokens: input,
-                                    completion_tokens: output,
-                                    total_tokens: input + output,
-                                })
-                            });
+                        let usage = event.pointer("/response/usage").and_then(|u| {
+                            let input =
+                                u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
+                            let output =
+                                u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
+                            if input == 0 && output == 0 {
+                                return None;
+                            }
+                            Some(Usage {
+                                prompt_tokens: input,
+                                completion_tokens: output,
+                                total_tokens: input + output,
+                            })
+                        });
                         let _ = tx
                             .send(ChatChunk {
                                 delta: String::new(),
@@ -454,8 +454,8 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                                 done: true,
                                 usage,
                                 thinking_delta: None,
-                            total_ms: None,
-                            ttft_ms: None,
+                                total_ms: None,
+                                ttft_ms: None,
                             })
                             .await;
                         return;
@@ -478,8 +478,8 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                                 done: true,
                                 usage: None,
                                 thinking_delta: None,
-                            total_ms: None,
-                            ttft_ms: None,
+                                total_ms: None,
+                                ttft_ms: None,
                             })
                             .await;
                         return;
@@ -493,8 +493,8 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                                 done: true,
                                 usage: None,
                                 thinking_delta: None,
-                            total_ms: None,
-                            ttft_ms: None,
+                                total_ms: None,
+                                ttft_ms: None,
                             })
                             .await;
                         return;
@@ -510,8 +510,8 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                                     done: false,
                                     usage: None,
                                     thinking_delta: Some(text.to_owned()),
-                                total_ms: None,
-                                ttft_ms: None,
+                                    total_ms: None,
+                                    ttft_ms: None,
                                 })
                                 .await;
                         }
@@ -531,8 +531,8 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
             done: true,
             usage: None,
             thinking_delta: None,
-        total_ms: None,
-        ttft_ms: None,
+            total_ms: None,
+            ttft_ms: None,
         })
         .await;
 }
@@ -560,7 +560,9 @@ mod tests {
     }
 
     fn default_opts() -> ConvertResponsesMessagesOptions {
-        ConvertResponsesMessagesOptions { include_system_prompt: true }
+        ConvertResponsesMessagesOptions {
+            include_system_prompt: true,
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -626,7 +628,9 @@ mod tests {
     #[test]
     fn include_system_prompt_false_skips_system_entry() {
         // Codex path: system prompt goes to `instructions`, not `input`.
-        let opts = ConvertResponsesMessagesOptions { include_system_prompt: false };
+        let opts = ConvertResponsesMessagesOptions {
+            include_system_prompt: false,
+        };
         let result = convert_responses_messages(
             &[],
             Some("instructions"),
@@ -652,7 +656,9 @@ mod tests {
             false,
             &no_providers(),
             "",
-            &ConvertResponsesMessagesOptions { include_system_prompt: false },
+            &ConvertResponsesMessagesOptions {
+                include_system_prompt: false,
+            },
         );
         assert_eq!(result.len(), 1);
         assert_eq!(result[0]["role"], "user");

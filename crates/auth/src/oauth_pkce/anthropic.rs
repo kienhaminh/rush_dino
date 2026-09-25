@@ -115,10 +115,7 @@ pub async fn complete_anthropic_login(
     post_token_request(client, body).await
 }
 
-pub async fn refresh_anthropic_token(
-    client: &Client,
-    refresh_token: &str,
-) -> Result<OAuthTokens> {
+pub async fn refresh_anthropic_token(client: &Client, refresh_token: &str) -> Result<OAuthTokens> {
     let body = serde_json::json!({
         "grant_type": "refresh_token",
         "client_id": CLIENT_ID,
@@ -137,7 +134,9 @@ mod tests {
         assert_eq!(login.state, login.verifier);
         assert!(login.auth_url.contains("https://claude.ai/oauth/authorize"));
         assert!(login.auth_url.contains("code_challenge="));
-        assert!(login.auth_url.contains(&format!("state={}", login.verifier)));
+        assert!(login
+            .auth_url
+            .contains(&format!("state={}", login.verifier)));
     }
 
     #[test]
@@ -156,15 +155,15 @@ mod tests {
 
     #[test]
     fn extract_anthropic_code_accepts_bare_code() {
-        let code = extract_anthropic_code("abc123", "my-verifier")
-            .expect("bare code should be accepted");
+        let code =
+            extract_anthropic_code("abc123", "my-verifier").expect("bare code should be accepted");
         assert_eq!(code, "abc123");
     }
 
     #[test]
     fn extract_anthropic_code_rejects_empty_input() {
-        let error = extract_anthropic_code("   ", "my-verifier")
-            .expect_err("empty input should fail");
+        let error =
+            extract_anthropic_code("   ", "my-verifier").expect_err("empty input should fail");
         assert!(error.to_string().contains("No authorization code"));
     }
 }

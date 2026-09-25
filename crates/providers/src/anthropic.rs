@@ -17,8 +17,12 @@ pub struct AnthropicProvider {
 impl AnthropicProvider {
     pub fn new(model: String, auth: AnthropicAuth) -> Self {
         let auth = match auth {
-            AnthropicAuth::ApiKey { api_key } => AnthropicAuth::ApiKey { api_key: api_key.trim().to_owned() },
-            AnthropicAuth::OAuth { access_token } => AnthropicAuth::OAuth { access_token: access_token.trim().to_owned() },
+            AnthropicAuth::ApiKey { api_key } => AnthropicAuth::ApiKey {
+                api_key: api_key.trim().to_owned(),
+            },
+            AnthropicAuth::OAuth { access_token } => AnthropicAuth::OAuth {
+                access_token: access_token.trim().to_owned(),
+            },
         };
         Self {
             client: Client::new(),
@@ -185,7 +189,9 @@ impl AnthropicProvider {
                         "message_start" => {
                             // Anthropic sends input_tokens in message_start.message.usage
                             if let Some(u) = value.pointer("/message/usage") {
-                                input_tokens += u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
+                                input_tokens +=
+                                    u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0)
+                                        as u32;
                             }
                         }
                         "content_block_start" => {
@@ -269,7 +275,9 @@ impl AnthropicProvider {
                         "message_delta" => {
                             // Anthropic sends output_tokens in message_delta.usage
                             if let Some(u) = value.get("usage") {
-                                output_tokens += u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
+                                output_tokens +=
+                                    u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0)
+                                        as u32;
                             }
                             // Emit accumulated tool calls once the message is finishing.
                             if !pending_tools.is_empty() {
@@ -347,8 +355,7 @@ fn append_tool_partial(pending_tools: &mut [ToolCall], index: usize, partial: &s
     }
 }
 
-const CLAUDE_CODE_IDENTITY: &str =
-    "You are Claude Code, Anthropic's official CLI for Claude.";
+const CLAUDE_CODE_IDENTITY: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
 
 /// Strip unpaired Unicode surrogates that would cause Anthropic API errors.
 fn sanitize_surrogates(s: &str) -> String {
@@ -389,7 +396,11 @@ fn to_anthropic_body(request: ChatRequest, model: String, stream: bool, is_oauth
     // Merge consecutive same-role messages into a single message.
     let messages = {
         let mut merged: Vec<Value> = Vec::new();
-        for m in request.messages.into_iter().filter(|m| !matches!(m.role, rushdino_common::models::Role::System)) {
+        for m in request
+            .messages
+            .into_iter()
+            .filter(|m| !matches!(m.role, rushdino_common::models::Role::System))
+        {
             let role = if matches!(m.role, rushdino_common::models::Role::Assistant) {
                 "assistant"
             } else {
@@ -422,8 +433,7 @@ fn to_anthropic_body(request: ChatRequest, model: String, stream: bool, is_oauth
 
     // Opus 4.6 and Sonnet 4.6 use adaptive thinking (model decides when/how much).
     // Older models use budget-based thinking with an explicit token budget.
-    let is_adaptive_model =
-        model.contains("opus-4-6") || model.contains("sonnet-4-6");
+    let is_adaptive_model = model.contains("opus-4-6") || model.contains("sonnet-4-6");
 
     let thinking_level = request.thinking_level.as_ref();
     let thinking_budget = thinking_level.and_then(|l| l.anthropic_budget_tokens());
@@ -505,8 +515,16 @@ mod tests {
     fn append_tool_partial_routes_by_index() {
         // Two pending tool calls
         let mut tools: Vec<ToolCall> = vec![
-            ToolCall { id: "t1".into(), name: "tool_a".into(), arguments: json!("") },
-            ToolCall { id: "t2".into(), name: "tool_b".into(), arguments: json!("") },
+            ToolCall {
+                id: "t1".into(),
+                name: "tool_a".into(),
+                arguments: json!(""),
+            },
+            ToolCall {
+                id: "t2".into(),
+                name: "tool_b".into(),
+                arguments: json!(""),
+            },
         ];
 
         // index=0 → tool_a gets partial `{"k`

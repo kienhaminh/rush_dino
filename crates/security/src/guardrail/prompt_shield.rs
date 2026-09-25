@@ -147,7 +147,10 @@ impl PromptShield {
             .iter()
             .map(|f| format!("'{}' ({})", f.text, f.reason))
             .collect();
-        let message = format!("Potential prompt injection detected: {}", summary.join(", "));
+        let message = format!(
+            "Potential prompt injection detected: {}",
+            summary.join(", ")
+        );
 
         if result.confidence.high() {
             FilterDecision::NeedsApproval(message)
