@@ -4,6 +4,9 @@ pub(in crate::orchestration) mod archive_recovery;
 mod budget_accounting;
 mod budget_settlement;
 mod cancellation;
+mod coding_admission;
+mod coding_queries;
+mod coding_results;
 mod command;
 mod error;
 mod events;
@@ -24,6 +27,7 @@ mod types;
 #[path = "work_store/tests.rs"]
 mod tests;
 
+pub(super) use coding_admission::{CodingAdmission, CodingLaunch};
 pub use error::StoreError;
 pub(super) use invocation_admission::ProbeAdmission;
 pub(super) use planning_admission::PlanningLaunch;

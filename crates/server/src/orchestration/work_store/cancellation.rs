@@ -288,6 +288,7 @@ async fn resolve_stopped_tx(
     let at = stamp(now());
     sqlx::query("UPDATE orchestration_planning_attempts SET state='failed',outcome_code=COALESCE(outcome_code,?),updated_at=? WHERE attempt_id=? AND state IN ('pending','unknown')")
         .bind(&code).bind(&at).bind(invocation).execute(&mut **tx).await?;
+    sqlx::query("UPDATE orchestration_coding_attempts SET state='failed',outcome_code=?,updated_at=? WHERE attempt_id=? AND state IN ('pending','unknown')").bind(&code).bind(&at).bind(invocation).execute(&mut **tx).await?;
     events::bump_work(
         tx,
         owner,

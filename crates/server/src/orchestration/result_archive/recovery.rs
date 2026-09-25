@@ -79,6 +79,10 @@ impl OrchestrationService {
             }
             let registered_result = match archive.kind {
                 ArchiveKind::Probe => self.store.finish_invocation_archive(&archive).await,
+                ArchiveKind::Coding => match self.validate_coding_archive(&archive).await {
+                    Ok(()) => self.store.finish_coding_archive(&archive).await,
+                    Err(error) => Err(error),
+                },
                 ArchiveKind::Planning => {
                     match self.store.revalidate_planning_archive(&archive).await {
                         Ok(false) => Err(StoreError::Corrupt("planning archive policy mismatch")),

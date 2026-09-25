@@ -35,6 +35,8 @@ impl WorkStore {
             .await?;
         sqlx::query("UPDATE orchestration_planning_attempts SET state='unknown',outcome_code='result_unresolved',updated_at=? WHERE attempt_id=? AND state='pending'")
             .bind(&at).bind(id).execute(&mut *tx).await?;
+        sqlx::query("UPDATE orchestration_coding_attempts SET state='unknown',outcome_code='result_unresolved',updated_at=? WHERE attempt_id=? AND state='pending'").bind(stamp(now())).bind(id).execute(&mut *tx).await?;
+        sqlx::query("UPDATE orchestration_runs SET state='unknown',updated_at=? WHERE run_id IN (SELECT run_id FROM orchestration_coding_attempts WHERE attempt_id=?)").bind(stamp(now())).bind(id).execute(&mut *tx).await?;
         sqlx::query("UPDATE orchestration_works SET state='unknown',reason='invocation_unresolved' WHERE owner_id=? AND work_id=?")
             .bind(&owner).bind(&work).execute(&mut *tx).await?;
         events::bump_work(
@@ -51,7 +53,7 @@ impl WorkStore {
     }
 
     pub async fn expire_waiting_batch(&self) -> Result<(), StoreError> {
-        let rows: Vec<(String, String)> = sqlx::query_as("SELECT owner_id,work_id FROM orchestration_works w WHERE state IN ('waiting_for_connection','waiting_for_input') AND deadline_at<=? AND NOT EXISTS(SELECT 1 FROM orchestration_budget_ledger b WHERE b.work_id=w.work_id AND b.status IN ('reserved','unknown')) ORDER BY deadline_at LIMIT 64")
+        let rows: Vec<(String, String)> = sqlx::query_as("SELECT owner_id,work_id FROM orchestration_works w WHERE state IN ('waiting_for_connection','waiting_for_input','verifying') AND deadline_at<=? AND NOT EXISTS(SELECT 1 FROM orchestration_budget_ledger b WHERE b.work_id=w.work_id AND b.status IN ('reserved','unknown')) ORDER BY deadline_at LIMIT 64")
             .bind(stamp(now())).fetch_all(&self.pool).await?;
         for (owner, work) in rows {
             self.expire_waiting_work(&owner, &work).await?;

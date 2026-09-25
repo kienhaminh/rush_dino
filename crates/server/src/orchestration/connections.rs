@@ -291,6 +291,9 @@ impl OrchestrationService {
             .iter()
             .find(|w| Some(w.id.as_str()) == snapshot["workspaceProfileId"].as_str())
             .ok_or_else(|| error("workspace_policy_revoked"))?;
+        if serde_json::to_value(workspace).ok().as_ref() != Some(&policy["workspace"]) {
+            return Err(error("workspace_policy_changed"));
+        }
         if !workspace
             .connection_profile_ids
             .iter()

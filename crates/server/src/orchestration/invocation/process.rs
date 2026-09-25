@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
 use rushdino_common::orchestration::FakeProbeConfig;
 use std::process::Stdio;
@@ -47,6 +47,7 @@ pub(in crate::orchestration) fn inspect_recorded_group(
 pub(super) async fn fixture_command(
     config: &FakeProbeConfig,
     args: &[&str],
+    working_directory: Option<&Path>,
 ) -> Result<Command, &'static str> {
     let executable = match tokio::fs::metadata(&config.executable).await {
         Ok(metadata) if metadata.is_file() => &config.executable,
@@ -60,7 +61,7 @@ pub(super) async fn fixture_command(
     let mut command = Command::new(executable);
     command
         .args(args)
-        .current_dir(&config.home)
+        .current_dir(working_directory.unwrap_or(&config.home))
         .env_clear()
         .env("HOME", &config.home)
         .env("XDG_CONFIG_HOME", &config.config_dir)

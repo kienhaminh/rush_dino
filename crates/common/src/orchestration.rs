@@ -1,5 +1,7 @@
 #[path = "orchestration/cancel.rs"]
 mod cancel;
+#[path = "orchestration/coder.rs"]
+mod coder;
 #[path = "orchestration/plan.rs"]
 mod plan;
 #[path = "orchestration/plan_validation.rs"]
@@ -22,6 +24,7 @@ mod tests;
 mod plan_tests;
 
 pub use cancel::{command_operation, parse_cancel, CancelCommand, CancelOperation, CancelPayload};
+pub use coder::{parse_coder_reply, CoderOutcomeKind, CoderReply};
 pub use plan::{
     parse_plan, parse_planner_reply, plan_digest, CompletionPolicy, PlanDiagnostic, PlanEffort,
     PlanLimits, PlanNode, PlanRole, PlanV1, PlannerReply, TaskRequirements, MAX_PLAN_DIAGNOSTICS,

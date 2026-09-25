@@ -1,5 +1,6 @@
-//! Shared bounded process boundary for explicitly configured fixture probes and planners.
+//! Shared bounded process boundary for explicitly configured fixture protocols.
 
+mod coder;
 mod io;
 mod planner;
 mod probe;
@@ -14,6 +15,7 @@ use rushdino_common::orchestration::ProbeReply;
 #[path = "invocation/tests.rs"]
 mod tests;
 
+pub(super) use coder::{invoke_coder, CoderOutcome};
 pub(super) use planner::{invoke_planner, PlannerOutcome};
 pub(super) use probe::invoke;
 pub(super) use process::inspect_recorded_group;

@@ -111,6 +111,11 @@ pub async fn get_work(
         .get_work(&owner, &work_id)
         .await?
         .ok_or_else(missing)?;
+    snapshot["coding"] = state
+        .orchestration
+        .store
+        .coding_view(&owner, &work_id)
+        .await?;
     snapshot["planning"] = state
         .orchestration
         .store

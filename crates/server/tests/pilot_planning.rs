@@ -37,8 +37,8 @@ async fn resume_admits_one_fixture_plan_as_an_immutable_revision_without_launchi
     assert_eq!(first.1["state"], "queued");
 
     let work = wait_for_planning(app.clone(), &work_id).await;
-    assert_eq!(work["state"], "queued", "{work}");
-    assert_eq!(work["reason"], "run_scheduled");
+    assert_eq!(work["state"], "waiting_for_connection", "{work}");
+    assert_eq!(work["reason"], "code_connection_not_ready");
     assert_eq!(
         work["deadline"], deadline,
         "planning never resets the deadline"
@@ -156,7 +156,7 @@ async fn an_invalid_plan_gets_one_bounded_repair_charged_to_the_work() {
         .any(|d| d["code"] == "review_stage_missing"));
     assert_eq!(attempts[1]["state"], "plan_admitted");
     assert_eq!(attempts[1]["repairOf"], attempts[0]["attemptId"]);
-    assert_eq!(work["state"], "queued");
+    assert_eq!(work["state"], "waiting_for_connection");
     assert_eq!(work["budget"]["planningAttemptsConsumed"], 2);
     assert_eq!(
         work["budget"]["tokensUsedKnown"], 11,

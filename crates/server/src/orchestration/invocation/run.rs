@@ -1,4 +1,4 @@
-use std::{future::Future, time::Duration};
+use std::{future::Future, path::Path, time::Duration};
 
 use rushdino_common::orchestration::FakeProbeConfig;
 use std::sync::{
@@ -71,6 +71,37 @@ pub(super) async fn run_bounded<F, Fut, E>(
     input: Vec<u8>,
     timeout: Duration,
     output_limit: usize,
+    stop: StopSignal,
+    on_spawn: F,
+) -> RawOutcome
+where
+    F: FnOnce(OwnedProcessIdentity) -> Fut,
+    Fut: Future<Output = Result<(), E>>,
+{
+    run_bounded_in(
+        config,
+        args,
+        input,
+        timeout,
+        output_limit,
+        None,
+        stop,
+        on_spawn,
+    )
+    .await
+}
+
+/// Run a fixture with an operation-specific working directory while preserving the
+/// configured HOME, XDG config, PATH, and fixture context. The override is only a
+/// current-directory choice; it never changes argv or the reconstructed environment.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn run_bounded_in<F, Fut, E>(
+    config: &FakeProbeConfig,
+    args: &[&str],
+    input: Vec<u8>,
+    timeout: Duration,
+    output_limit: usize,
+    working_directory: Option<&Path>,
     mut stop: StopSignal,
     on_spawn: F,
 ) -> RawOutcome
@@ -82,15 +113,18 @@ where
     if *stop.borrow() {
         return raw_no_launch("work_cancelled");
     }
-    let mut child = match tokio::time::timeout_at(deadline, fixture_command(config, args)).await {
-        Ok(Ok(_)) if Instant::now() >= deadline => return raw_no_launch("deadline_expired"),
-        Ok(Ok(mut command)) => match command.spawn() {
-            Ok(child) => child,
-            Err(_) => return raw_no_launch("launch_failed"),
-        },
-        Ok(Err(code)) => return raw_no_launch(code),
-        Err(_) => return raw_no_launch("deadline_expired"),
-    };
+    let mut child =
+        match tokio::time::timeout_at(deadline, fixture_command(config, args, working_directory))
+            .await
+        {
+            Ok(Ok(_)) if Instant::now() >= deadline => return raw_no_launch("deadline_expired"),
+            Ok(Ok(mut command)) => match command.spawn() {
+                Ok(child) => child,
+                Err(_) => return raw_no_launch("launch_failed"),
+            },
+            Ok(Err(code)) => return raw_no_launch(code),
+            Err(_) => return raw_no_launch("deadline_expired"),
+        };
     let Some(pid) = child.id() else {
         return RawOutcome {
             code: "process_identity_unavailable",
