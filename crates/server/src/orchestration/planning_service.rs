@@ -3,6 +3,7 @@
 use super::{
     connection_context as context,
     invocation::{self, PlannerOutcome},
+    launch_window::LaunchWindow,
     work_store::{PlannerUsage, PlanningLaunch, PlanningVerdict, StoreError},
     NoLaunchProof, OrchestrationService, PilotApiError,
 };
@@ -39,8 +40,8 @@ impl OrchestrationService {
 
     async fn dispatch_planning(self: Arc<Self>) {
         loop {
-            // Background task: wait for any in-flight probe instead of abandoning queued Work.
-            let guard = self.launch_gate.clone().lock_owned().await;
+            // Background task: wait for any in-flight launch window instead of abandoning queued Work.
+            let window = LaunchWindow::open(&self.launch_gate).await;
             let dispatch = match self.next_dispatch().await {
                 Ok(Some(dispatch)) => dispatch,
                 Ok(None) => return,
@@ -49,9 +50,8 @@ impl OrchestrationService {
                     return;
                 }
             };
-            // The gate stays held through every attempt and repair of this Work.
+            window.close();
             self.run_planning(dispatch).await;
-            drop(guard);
         }
     }
 
@@ -150,6 +150,7 @@ impl OrchestrationService {
             usize::try_from(config.max_output_bytes.min(policy.budget.max_output_bytes))
                 .unwrap_or(usize::MAX);
         loop {
+            let window = LaunchWindow::open(&self.launch_gate).await;
             // Recheck binary/context after committed intent; a change is positive no-launch evidence.
             let unchanged = match self.connection(&launch.connection_id) {
                 Ok(profile) => context::inspect(profile)
@@ -176,6 +177,7 @@ impl OrchestrationService {
             } else {
                 let record_id = launch.attempt_id.clone();
                 let store = self.store.clone();
+                let recorded = window.clone();
                 let outcome = invocation::invoke_planner(
                     &config,
                     launch.input.clone(),
@@ -184,11 +186,20 @@ impl OrchestrationService {
                     move |identity| async move {
                         store
                             .record_process(&record_id, identity.pid, &identity.invocation_token)
-                            .await
+                            .await?;
+                        recorded.close();
+                        Ok::<_, StoreError>(())
                     },
                 )
                 .await;
                 evaluate(outcome, &launch, &policy)
+            };
+            // An outcome without durable identity is persisted before the window closes;
+            // a repair intent is admitted under the gate like every other admission.
+            let _window = if window.is_open() {
+                window
+            } else {
+                LaunchWindow::open(&self.launch_gate).await
             };
             match self
                 .store

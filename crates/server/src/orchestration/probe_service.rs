@@ -1,7 +1,8 @@
 //! Authoritative probe admission followed by one owned detached invocation.
 use super::{
-    connection_context as context, connections::error, invocation, work_store::ProbeAdmission,
-    NoLaunchProof, OrchestrationService, PilotApiError, ReservationSettlement,
+    connection_context as context, connections::error, invocation, launch_window::LaunchWindow,
+    work_store::ProbeAdmission, NoLaunchProof, OrchestrationService, PilotApiError,
+    ReservationSettlement,
 };
 use rushdino_common::orchestration::{command_digest, ProbeCommand};
 use serde_json::{json, Value};
@@ -137,8 +138,10 @@ impl OrchestrationService {
         )
         .map_err(|_| error("deadline_invalid"))?;
         let service = self.clone();
+        let window = LaunchWindow::new(guard);
         tokio::spawn(async move {
-            let _guard = guard;
+            // Held until the child's identity or its no-launch/unknown outcome is durable.
+            let _window = window.clone();
             // Recheck binary/context after committed intent; changes cannot be silently launched.
             let unchanged = context::inspect(&profile)
                 .await
@@ -164,6 +167,7 @@ impl OrchestrationService {
             }
             let record_id = invocation_id.clone();
             let callback_service = service.clone();
+            let recorded = window.clone();
             let outcome = invocation::invoke(
                 &cfg,
                 c.class,
@@ -175,7 +179,9 @@ impl OrchestrationService {
                     callback_service
                         .store
                         .record_process(&record_id, identity.pid, &identity.invocation_token)
-                        .await
+                        .await?;
+                    recorded.close();
+                    Ok::<_, super::work_store::StoreError>(())
                 },
             )
             .await;

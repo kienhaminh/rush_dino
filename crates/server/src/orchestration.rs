@@ -5,6 +5,7 @@ pub(crate) use activation::legacy_execution_blocked;
 mod connection_context;
 mod connections;
 mod invocation;
+mod launch_window;
 mod planning_service;
 mod probe_api;
 mod probe_service;

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 /// Fixture children spawned concurrently by parallel tests in one process can inherit
 /// each other's pipe ends (macOS sets CLOEXEC after `pipe()`), delaying stdin EOF.
-/// The server's launch gate prevents this in production; tests share one gate here.
+/// Production admits one unresolved invocation at a time; tests share one lock here.
 pub async fn serial() -> tokio::sync::MutexGuard<'static, ()> {
     static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     SERIAL.lock().await
