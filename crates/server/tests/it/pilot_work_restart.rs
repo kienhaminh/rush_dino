@@ -1,5 +1,4 @@
-#[path = "support/pilot_work.rs"]
-mod fixture;
+use crate::fixture;
 use fixture::*;
 use rushdino_common::AppConfig;
 use serde_json::Value;

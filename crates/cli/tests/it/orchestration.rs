@@ -1,6 +1,5 @@
 //! Real server + subprocess CLI checks, using only fixture credentials.
-#[path = "../../server/tests/support/mod.rs"]
-mod support;
+use crate::support;
 
 use rushdino_common::{
     config::{AuthMethod, Provider, ProviderProfile},

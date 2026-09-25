@@ -28,7 +28,7 @@ RushDino is a local AI assistant platform: a Rust workspace with an Axum API ser
   cargo clippy --workspace -- -D warnings
   cargo test --workspace
   ```
-  Iterate with `-p <crate>` (e.g. `cargo test -p rushdino-server --test pilot_work`), then run the full gate.
+  Iterate with `-p <crate>` (e.g. `cargo test -p rushdino-server --test it pilot_work::`), then run the full gate.
 - Run `cargo fmt` on the files you touched (`cargo fmt -p <crate>` or `rustfmt <file>`), keeping unrelated uncommitted edits intact.
 - macOS app: `./scripts/build-and-run.sh [smoke|release]`, unit tests `cd macos && swift test`. All shell scripts live in `scripts/` (`release.sh`, `install.sh`, `sign-and-notarize.sh`, `xcode-bundle-server.sh`).
 

@@ -1,8 +1,4 @@
-#[path = "support/pilot_work.rs"]
-mod fixture;
-#[path = "support/pilot_probes.rs"]
-mod probes;
-mod support;
+use crate::{fixture, planning, probes};
 
 use fixture::*;
 use probes::*;
@@ -98,7 +94,7 @@ async fn start(
 
 #[tokio::test]
 async fn restart_after_planner_intent_stays_unknown_and_is_never_redispatched() {
-    let _serial = SERIAL.lock().await;
+    let _serial = planning::serial().await;
     let home = tempfile::tempdir().unwrap();
     let (mut server, config, fake, work_id) = start(home.path(), "plan-hold").await;
     qualify(&server, &work_id).await;
@@ -179,7 +175,7 @@ async fn restart_after_planner_intent_stays_unknown_and_is_never_redispatched() 
 
 #[tokio::test]
 async fn restart_after_resume_commit_before_intent_dispatches_exactly_once() {
-    let _serial = SERIAL.lock().await;
+    let _serial = planning::serial().await;
     let home = tempfile::tempdir().unwrap();
     let (server, config, fake, work_id) = start(home.path(), "ready").await;
     let ready = qualify(&server, &work_id).await;
@@ -240,6 +236,3 @@ async fn restart_after_resume_commit_before_intent_dispatches_exactly_once() {
     assert_eq!(after["revisionId"], work["revisionId"]);
     assert_eq!(planner_launch_count(&fake), 1);
 }
-
-/// Restart tests share one process; serialize fixture spawning (see support/pilot_planning.rs).
-static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

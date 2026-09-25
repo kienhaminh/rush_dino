@@ -1,8 +1,4 @@
-#[path = "support/pilot_work.rs"]
-mod fixture;
-#[path = "support/pilot_probes.rs"]
-mod probes;
-mod support;
+use crate::{fixture, probes};
 
 use fixture::*;
 use probes::*;

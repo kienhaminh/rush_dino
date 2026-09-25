@@ -1,5 +1,4 @@
-#[path = "support/orchestration_http.rs"]
-mod http;
+use crate::http;
 
 use http::{read_request, run_cli, signature_is_valid, write_cli_config, write_json};
 use serde_json::json;

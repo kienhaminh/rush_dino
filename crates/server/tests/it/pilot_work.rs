@@ -1,6 +1,4 @@
-#[path = "support/pilot_work.rs"]
-mod fixture;
-mod support;
+use crate::{fixture, support};
 use axum::http::StatusCode;
 use fixture::*;
 use serde_json::{json, Value};

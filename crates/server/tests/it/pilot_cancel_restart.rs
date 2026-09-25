@@ -1,10 +1,4 @@
-#[path = "support/pilot_work.rs"]
-mod fixture;
-#[path = "support/pilot_planning.rs"]
-mod planning;
-#[path = "support/pilot_probes.rs"]
-mod probes;
-mod support;
+use crate::{fixture, planning, probes};
 
 use fixture::*;
 use planning::{alive, cancel_body, fixture_pid, wait_for_file, wait_gone};
@@ -156,7 +150,7 @@ async fn pool(home: &std::path::Path) -> sqlx::SqlitePool {
 
 #[tokio::test]
 async fn crash_after_fence_continues_cleanup_on_restart_and_replay_keeps_the_receipt() {
-    let _serial = SERIAL.lock().await;
+    let _serial = planning::serial().await;
     let home = tempfile::tempdir().unwrap();
     let mut started = planning_tree(home.path()).await;
     let worker = fixture_pid(&started.fake, "worker.pid").await;
@@ -206,7 +200,7 @@ async fn crash_after_fence_continues_cleanup_on_restart_and_replay_keeps_the_rec
 
 #[tokio::test]
 async fn unverifiable_process_identity_is_reported_unknown_and_never_signaled() {
-    let _serial = SERIAL.lock().await;
+    let _serial = planning::serial().await;
     let home = tempfile::tempdir().unwrap();
     let mut started = planning_tree(home.path()).await;
     let worker = fixture_pid(&started.fake, "worker.pid").await;
@@ -246,7 +240,7 @@ async fn unverifiable_process_identity_is_reported_unknown_and_never_signaled() 
 
 #[tokio::test]
 async fn restart_after_policy_revocation_fences_and_stops_the_interrupted_launch() {
-    let _serial = SERIAL.lock().await;
+    let _serial = planning::serial().await;
     let home = tempfile::tempdir().unwrap();
     let Started {
         server,
@@ -271,6 +265,3 @@ async fn restart_after_policy_revocation_fences_and_stops_the_interrupted_launch
     assert!(wait_gone(worker).await && wait_gone(descendant).await);
     assert_eq!(planner_launch_count(&fake), 1);
 }
-
-/// Restart tests share one process; serialize fixture spawning (see support/pilot_planning.rs).
-static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
