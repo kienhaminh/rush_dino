@@ -203,24 +203,22 @@ async fn handoff_persists_sender_and_receiver() {
 
 #[test]
 fn desktop_agents_surface_is_team_hq_not_raw_json_inspector() {
-    let src =
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../desktop-app/src");
-    let sidebar =
-        std::fs::read_to_string(src.join("ui/sidebar_view.rs")).expect("sidebar_view.rs");
-    let chat = std::fs::read_to_string(src.join("ui/chat_view.rs")).expect("chat_view.rs");
-    let models = std::fs::read_to_string(src.join("models.rs")).expect("models.rs");
+    let src = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../macos/Sources");
+    let models =
+        std::fs::read_to_string(src.join("RushDinoCore/Models.swift")).expect("Models.swift");
+    let rows = std::fs::read_to_string(src.join("RushDinoMac/Views/ResourceListView.swift"))
+        .expect("ResourceListView.swift");
 
     assert!(
-        sidebar.contains("Destination::Agents"),
+        models.contains("public static let workspace: [Destination] = [\n        .agents,"),
         "Agents must be a first-class sidebar destination"
     );
     assert!(
-        models.contains("Self::Agents => Some(\"/api/agents\")"),
+        models.contains("case .agents: \"/api/agents\""),
         "Agents surface must load the shipped agents collection"
     );
     assert!(
-        chat.contains("crate::models::display_title")
-            && chat.contains("crate::models::display_subtitle"),
+        rows.contains("item.displayTitle") && rows.contains("item.displaySubtitle"),
         "Agent rows must render curated titles and subtitles, not raw JSON"
     );
 }

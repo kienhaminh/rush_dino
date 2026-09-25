@@ -11,8 +11,6 @@ RushDino is an **open-source local AI assistant platform** written in Rust, desi
 - [Vision](./VISION.md)
 - [Security](./SECURITY.md)
 - [Architecture](./ARCHITECTURE.md)
-- [Detailed system architecture](./docs/system-architecture.md)
-- [Installation & Deployment](./docs/deployment-guide.md)
 
 ## Quickstart (pre-built binary)
 
@@ -22,7 +20,6 @@ RushDino is an **open-source local AI assistant platform** written in Rust, desi
 # One-liner installer
 curl -fsSL https://raw.githubusercontent.com/kienhaminh/rush_dino/main/scripts/install.sh | bash
 
-# Or download manually — see docs/deployment-guide.md (Option A1) for step-by-step instructions
 ```
 
 After installing, run `rushdino init` then `rushdino start`.
@@ -37,7 +34,7 @@ After installing, run `rushdino init` then `rushdino start`.
 4. Start server in foreground:
    - `rushdino start`
 
-On macOS 26, build and run the native app with
+On macOS, build and run the native SwiftUI app (`macos/`) with
 `./script/build_and_run.sh`. The standalone server exposes APIs on port
 `28847`; it no longer serves a browser UI.
 
@@ -45,7 +42,6 @@ On macOS 26, build and run the native app with
 
 - Build a stable release: `./scripts/release.sh patch --latest`
 - Build a beta release: `./scripts/release.sh patch --beta`
-- Full release guidelines: [docs/deployment-guide.md](./docs/deployment-guide.md)
 
 ## Upgrade and Downgrade
 

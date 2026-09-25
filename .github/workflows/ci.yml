@@ -19,10 +19,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
-      - name: Install Linux desktop dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
       - name: Check
         run: cargo check --workspace
       - name: Clippy
@@ -31,11 +27,12 @@ jobs:
         run: cargo test --workspace
 
   desktop-macos:
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-      - name: Build GPUI desktop app
-        run: cargo build -p rushdino-desktop
+      - name: Build native macOS app
+        working-directory: macos
+        run: swift build
+      - name: Test native macOS app
+        working-directory: macos
+        run: swift test

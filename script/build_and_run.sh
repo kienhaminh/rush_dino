@@ -1,20 +1,21 @@
 #!/usr/bin/env bash
+# Build the native SwiftUI client (macos/), bundle rushdino-server into it, and run.
 set -euo pipefail
 
 MODE="${1:-run}"
 APP_NAME="RushDino"
+EXECUTABLE="RushDino"
 BUNDLE_ID="ai.rushdino.desktop"
 BUILD_CONFIGURATION="${RUSHDINO_BUILD_CONFIGURATION:-debug}"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+MACOS_DIR="$ROOT_DIR/macos"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
 APP_CONTENTS="$APP_BUNDLE/Contents"
 APP_MACOS="$APP_CONTENTS/MacOS"
 APP_RESOURCES="$APP_CONTENTS/Resources"
-APP_BINARY="$APP_MACOS/$APP_NAME"
-DESKTOP_PACKAGE="rushdino-desktop"
-SERVER_PACKAGE="rushdino-server"
+APP_BINARY="$APP_MACOS/$EXECUTABLE"
 APP_VERSION="${RUSHDINO_APP_VERSION:-$(
   awk -F ' *= *' '/^version = / { gsub(/"/, "", $2); print $2; exit }' "$ROOT_DIR/Cargo.toml"
 )}"
@@ -23,29 +24,42 @@ APP_BUILD_NUMBER="${RUSHDINO_BUILD_NUMBER:-1}"
 pkill -f "$APP_BINARY" >/dev/null 2>&1 || true
 pkill -f "$APP_RESOURCES/rushdino-server" >/dev/null 2>&1 || true
 
+# 1. Rust backend.
+cd "$ROOT_DIR"
 if [[ "$BUILD_CONFIGURATION" == "release" ]]; then
-  cargo build --release -p "$SERVER_PACKAGE" -p "$DESKTOP_PACKAGE"
+  cargo build --release -p rushdino-server
 else
-  cargo build -p "$SERVER_PACKAGE" -p "$DESKTOP_PACKAGE"
+  cargo build -p rushdino-server
 fi
-
 RUST_TARGET_DIR="$(
   cargo metadata --no-deps --format-version 1 \
     | /usr/bin/plutil -extract target_directory raw -o - -
 )"
 SERVER_BINARY="$RUST_TARGET_DIR/$BUILD_CONFIGURATION/rushdino-server"
-DESKTOP_BINARY="$RUST_TARGET_DIR/$BUILD_CONFIGURATION/RushDino"
 
+# 2. Swift client.
+cd "$MACOS_DIR"
+swift build -c "$BUILD_CONFIGURATION" --product "$EXECUTABLE"
+SWIFT_BIN_DIR="$(swift build -c "$BUILD_CONFIGURATION" --show-bin-path)"
+
+# 3. Assemble the .app bundle.
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_MACOS" "$APP_RESOURCES"
-cp "$DESKTOP_BINARY" "$APP_BINARY"
+cp "$SWIFT_BIN_DIR/$EXECUTABLE" "$APP_BINARY"
 cp "$SERVER_BINARY" "$APP_RESOURCES/rushdino-server"
-cp "$ROOT_DIR/crates/desktop-app/Resources/AppIcon.png" "$APP_RESOURCES/AppIcon.png"
-cp "$ROOT_DIR/crates/desktop-app/Resources/Info.plist" "$APP_CONTENTS/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" \
-  "$APP_CONTENTS/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $APP_BUILD_NUMBER" \
-  "$APP_CONTENTS/Info.plist"
+cp "$MACOS_DIR/Resources/Info.plist" "$APP_CONTENTS/Info.plist"
+
+ICONSET="$(mktemp -d)/AppIcon.iconset"
+mkdir -p "$ICONSET"
+for size in 16 32 128 256 512; do
+  sips -z "$size" "$size" "$MACOS_DIR/Resources/AppIcon.png" --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
+  sips -z $((size * 2)) $((size * 2)) "$MACOS_DIR/Resources/AppIcon.png" \
+    --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$APP_RESOURCES/AppIcon.icns"
+
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" "$APP_CONTENTS/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $APP_BUILD_NUMBER" "$APP_CONTENTS/Info.plist"
 chmod +x "$APP_BINARY" "$APP_RESOURCES/rushdino-server"
 codesign --force --sign - "$APP_RESOURCES/rushdino-server" >/dev/null
 codesign --force --sign - "$APP_BINARY" >/dev/null
@@ -61,24 +75,24 @@ case "$MODE" in
   run)
     open_app
     ;;
+  --smoke|smoke)
+    # Headless: boot the bundled server in a throwaway home, sign a request, open the socket.
+    RUSHDINO_HOME="$(mktemp -d)" "$APP_BINARY" --smoke
+    ;;
   --debug|debug)
     lldb -- "$APP_BINARY"
     ;;
   --logs|logs)
     open_app
-    /usr/bin/log stream --info --style compact --predicate "process == \"$APP_NAME\""
-    ;;
-  --telemetry|telemetry)
-    open_app
-    /usr/bin/log stream --info --style compact --predicate "subsystem == \"$BUNDLE_ID\""
+    /usr/bin/log stream --info --style compact --predicate "process == \"$EXECUTABLE\""
     ;;
   --verify|verify)
     open_app
     sleep 2
-    pgrep -x "$APP_NAME" >/dev/null
+    pgrep -x "$EXECUTABLE" >/dev/null
     ;;
   *)
-    echo "usage: $0 [build|run|--debug|--logs|--telemetry|--verify]" >&2
+    echo "usage: $0 [build|run|smoke|--debug|--logs|--verify]" >&2
     exit 2
     ;;
 esac
