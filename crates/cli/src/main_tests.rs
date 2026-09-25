@@ -167,36 +167,29 @@ fn command_variants_parse_for_all_supported_argv() {
             "Workflow",
         ),
         (
-            "workflow_run_parses_with_id",
-            &["rushdino", "workflow", "run", "wf-abc"],
+            "workflow_get_parses_with_id",
+            &["rushdino", "workflow", "get", "work-abc"],
             "Workflow",
         ),
         (
-            "workflow_run_parses_with_input",
-            &["rushdino", "workflow", "run", "wf-abc", "--input", "hello"],
+            "workflow_pause_parses",
+            &["rushdino", "workflow", "pause", "work-abc", "--json"],
             "Workflow",
         ),
         (
-            "kanban_board_parses",
-            &["rushdino", "kanban", "board"],
-            "Kanban",
+            "workflow_resume_parses",
+            &["rushdino", "workflow", "resume", "work-abc"],
+            "Workflow",
         ),
         (
-            "kanban_list_parses",
-            &["rushdino", "kanban", "list"],
-            "Kanban",
+            "workflow_cancel_parses",
+            &["rushdino", "workflow", "cancel", "work-abc"],
+            "Workflow",
         ),
         (
-            "kanban_list_with_filters_parses",
-            &[
-                "rushdino", "kanban", "list", "--status", "backlog", "--agent", "planner",
-            ],
-            "Kanban",
-        ),
-        (
-            "kanban_get_parses",
-            &["rushdino", "kanban", "get", "task-abc"],
-            "Kanban",
+            "workflow_retry_parses",
+            &["rushdino", "workflow", "retry", "work-abc", "--json"],
+            "Workflow",
         ),
         (
             "approvals_list_parses",
@@ -378,56 +371,6 @@ fn command_variants_parse_for_all_supported_argv() {
             &["rushdino", "cron", "runs", "job-123", "--json"],
             "Cron",
         ),
-        (
-            "workflow_create_parses",
-            &[
-                "rushdino",
-                "workflow",
-                "create",
-                "--name",
-                "my-wf",
-                "--steps",
-                r#"[{"type":"prompt","prompt":"hello"}]"#,
-            ],
-            "Workflow",
-        ),
-        (
-            "workflow_create_json_flag_parses",
-            &[
-                "rushdino", "workflow", "create", "--name", "my-wf", "--steps", r#"[]"#, "--json",
-            ],
-            "Workflow",
-        ),
-        (
-            "workflow_delete_parses",
-            &["rushdino", "workflow", "delete", "wf-abc"],
-            "Workflow",
-        ),
-        (
-            "workflow_runs_parses",
-            &["rushdino", "workflow", "runs", "wf-abc"],
-            "Workflow",
-        ),
-        (
-            "workflow_runs_limit_parses",
-            &["rushdino", "workflow", "runs", "wf-abc", "--limit", "5"],
-            "Workflow",
-        ),
-        (
-            "workflow_runs_json_flag_parses",
-            &["rushdino", "workflow", "runs", "wf-abc", "--json"],
-            "Workflow",
-        ),
-        (
-            "workflow_run_status_parses",
-            &["rushdino", "workflow", "run-status", "run-abc"],
-            "Workflow",
-        ),
-        (
-            "workflow_run_status_json_flag_parses",
-            &["rushdino", "workflow", "run-status", "run-abc", "--json"],
-            "Workflow",
-        ),
     ];
     for &(name, args, expected) in cases {
         let cli =
@@ -436,7 +379,6 @@ fn command_variants_parse_for_all_supported_argv() {
             "Sessions" => matches!(&cli.command, Command::Sessions(_)),
             "Agents" => matches!(&cli.command, Command::Agents(_)),
             "Workflow" => matches!(&cli.command, Command::Workflow(_)),
-            "Kanban" => matches!(&cli.command, Command::Kanban(_)),
             "Approvals" => matches!(&cli.command, Command::Approvals(_)),
             "Configure" => matches!(&cli.command, Command::Configure(_)),
             "Doctor" => matches!(&cli.command, Command::Doctor(_)),
@@ -475,16 +417,6 @@ fn invalid_command_argv_is_rejected() {
             &[],
         ),
         (
-            "workflow_run_requires_id",
-            &["rushdino", "workflow", "run"],
-            &[],
-        ),
-        (
-            "kanban_get_requires_id",
-            &["rushdino", "kanban", "get"],
-            &[],
-        ),
-        (
             "approvals_approve_requires_session",
             &["rushdino", "approvals", "approve", "req-1"],
             &[],
@@ -516,26 +448,6 @@ fn invalid_command_argv_is_rejected() {
             &["rushdino", "cron", "create", "--prompt", "do something"],
             &[],
         ),
-        (
-            "workflow_create_requires_name_and_steps",
-            &["rushdino", "workflow", "create", "--name", "my-wf"],
-            &[],
-        ),
-        (
-            "workflow_delete_requires_id",
-            &["rushdino", "workflow", "delete"],
-            &[],
-        ),
-        (
-            "workflow_runs_requires_id",
-            &["rushdino", "workflow", "runs"],
-            &[],
-        ),
-        (
-            "workflow_run_status_requires_id",
-            &["rushdino", "workflow", "run-status"],
-            &[],
-        ),
     ];
     for &(name, args, expected_fragments) in cases {
         let err = Cli::try_parse_from(args.iter().copied()).expect_err(name);
@@ -546,5 +458,20 @@ fn invalid_command_argv_is_rejected() {
                 "{name}: expected {fragment:?} in {rendered:?}"
             );
         }
+    }
+}
+
+#[test]
+fn retired_kanban_command_is_not_registered() {
+    assert!(Cli::try_parse_from(["rushdino", "kanban", "board"]).is_err());
+}
+
+#[test]
+fn retired_workflow_execution_commands_are_not_registered() {
+    for command in ["run", "create", "delete", "runs", "run-status"] {
+        assert!(
+            Cli::try_parse_from(["rushdino", "workflow", command, "work-abc"]).is_err(),
+            "legacy workflow command {command} must not be registered"
+        );
     }
 }

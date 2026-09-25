@@ -2,10 +2,12 @@ import Foundation
 
 public struct APIError: LocalizedError, Sendable {
     public let message: String
+    public let statusCode: Int?
     public var errorDescription: String? { message }
 
-    public init(message: String) {
+    public init(message: String, statusCode: Int? = nil) {
         self.message = message
+        self.statusCode = statusCode
     }
 }
 
@@ -40,6 +42,34 @@ public final class APIClient: Sendable {
         try JSONDecoder().decode(T.self, from: try await request("GET", path, body: nil))
     }
 
+    public func getConversations() async throws -> ConversationListResponse {
+        try await get("/api/conversations")
+    }
+
+    public func getConversation(_ conversationID: String) async throws -> ConversationDetail {
+        try await get("/api/conversations/\(Self.pathSegment(conversationID))")
+    }
+
+    public func getWorkflows() async throws -> WorkflowListResponse {
+        try await get("/api/workflows")
+    }
+
+    public func getWorkflow(_ workID: String) async throws -> WorkflowDetail {
+        try await get("/api/workflows/\(Self.pathSegment(workID))")
+    }
+
+    public func sendWorkflowCommand(_ workID: String, command: WorkflowCommandRequest) async throws {
+        let body = try JSONEncoder().encode(command)
+        _ = try await request("POST", "/api/workflows/\(Self.pathSegment(workID))/commands", body: body)
+    }
+
+    private static func pathSegment(_ value: String) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed)
+            ?? value
+    }
+
     private func request(_ method: String, _ path: String, body: Data?) async throws -> Data {
         guard let url = URL(string: baseURL + path) else {
             throw APIError(message: "Invalid URL \(baseURL)\(path)")
@@ -58,7 +88,8 @@ public final class APIClient: Sendable {
         let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            throw APIError(message: "Server returned \(status): \(String(decoding: data, as: UTF8.self))")
+            // Response bodies can contain provider, workspace, or user data.
+            throw APIError(message: "Server returned HTTP \(status)", statusCode: status)
         }
         return data
     }

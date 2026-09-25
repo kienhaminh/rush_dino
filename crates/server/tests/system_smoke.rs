@@ -6,8 +6,13 @@ use axum::{
     body::{to_bytes, Body},
     http::{Method, Request, StatusCode},
 };
-use rushdino_common::config::{AuthMethod, Provider, ProviderProfile};
+use rushdino_common::{
+    config::{AuthMethod, Provider, ProviderProfile},
+    AppConfig, CredentialsConfig,
+};
+use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
 use serde_json::{json, Value};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tower::util::ServiceExt;
 
 async fn create_test_app(home: &Path) -> axum::Router {
@@ -20,6 +25,31 @@ async fn create_test_app(home: &Path) -> axum::Router {
         base_url: Some("http://127.0.0.1:11434".to_owned()),
     };
     support::create_test_app(home, vec![profile]).await
+}
+
+async fn create_operator_test_app(home: &Path) -> axum::Router {
+    rushdino_common::init::ensure_rushdino_dir_at(home).expect("create test home");
+    let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
+    let profile = ProviderProfile {
+        id: "offline-ollama".to_owned(),
+        name: "Offline Ollama".to_owned(),
+        provider_kind: Provider::Ollama,
+        auth_method: AuthMethod::None,
+        default_model: "llama3.2".to_owned(),
+        base_url: Some("http://127.0.0.1:11434".to_owned()),
+    };
+    config.default_profile_id = Some(profile.id.clone());
+    config.profiles = vec![profile];
+    config.security.hmac_auth_enabled = true;
+    support::build_test_app(
+        home,
+        config,
+        CredentialsConfig {
+            api_secret: Some("system-smoke-operator-secret".to_owned()),
+            ..Default::default()
+        },
+    )
+    .await
 }
 
 async fn send_json(
@@ -52,6 +82,51 @@ async fn send_json(
 
 async fn send_empty(app: &axum::Router, method: Method, uri: &str) -> (StatusCode, Value) {
     send_json(app, method, uri, json!({})).await
+}
+
+async fn send_operator_json(
+    app: &axum::Router,
+    method: Method,
+    uri: &str,
+    body: Value,
+) -> (StatusCode, Vec<u8>) {
+    const SECRET: &str = "system-smoke-operator-secret";
+    let body = if body.is_null() {
+        Vec::new()
+    } else {
+        serde_json::to_vec(&body).expect("serialize operator request")
+    };
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock is after epoch")
+        .as_secs();
+    let nonce = uuid::Uuid::new_v4().to_string();
+    let signature = compute_hmac(
+        SECRET.as_bytes(),
+        &canonical_message(timestamp, &nonce, method.as_str(), uri, &body),
+    );
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("content-type", "application/json")
+                .header(
+                    "authorization",
+                    format!("HMAC-SHA256 {timestamp}.{nonce}.{signature}"),
+                )
+                .body(Body::from(body))
+                .expect("build operator request"),
+        )
+        .await
+        .expect("send operator request");
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("read operator response")
+        .to_vec();
+    (status, bytes)
 }
 
 #[tokio::test]
@@ -141,6 +216,34 @@ async fn startup_reconciles_stale_runs_and_provider_reload_preserves_history() {
 }
 
 #[tokio::test]
+async fn workflows_route_lists_graph_work_and_rejects_legacy_definition_posts() {
+    let home = tempfile::tempdir().expect("create operator test home");
+    let app = create_operator_test_app(home.path()).await;
+
+    let (status, body) = send_operator_json(&app, Method::GET, "/api/workflows", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let body: Value = serde_json::from_slice(&body).expect("workflow list JSON");
+    assert_eq!(body["items"].as_array().expect("workflow items").len(), 0);
+
+    let (status, body) = send_operator_json(
+        &app,
+        Method::POST,
+        "/api/workflows",
+        json!({
+            "name": "Legacy workflow",
+            "steps": [{"name": "old", "agentId": "software-engineer"}]
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::METHOD_NOT_ALLOWED,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+}
+
+#[tokio::test]
 async fn startup_without_provider_keeps_setup_services_available() {
     let home = tempfile::tempdir().expect("create temp home");
     let app = support::create_test_app(home.path(), vec![]).await;
@@ -201,7 +304,16 @@ async fn offline_app_smoke_covers_core_routes() {
 
     let (status, skills) = send_empty(&app, Method::GET, "/api/skills").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(skills["items"].as_array().expect("skills items").len(), 1);
+    let skill_names: std::collections::BTreeSet<_> = skills["items"]
+        .as_array()
+        .expect("skills items")
+        .iter()
+        .filter_map(|skill| skill["name"].as_str())
+        .collect();
+    assert_eq!(
+        skill_names,
+        std::collections::BTreeSet::from(["smoke-skill", "workflow-orchestration"])
+    );
 
     let (status, sessions) = send_empty(&app, Method::GET, "/api/sessions").await;
     assert_eq!(status, StatusCode::OK);
@@ -212,9 +324,11 @@ async fn offline_app_smoke_covers_core_routes() {
         .filter_map(|s| s["id"].as_str())
         .collect();
     assert_eq!(
-        session_ids,
-        vec!["main"],
-        "only the main conversation is listed"
+        session_ids
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>(),
+        std::collections::BTreeSet::from(["desktop", "mobile", "main"]),
+        "desktop and mobile stay separate from the historical main conversation"
     );
 
     let response = app
@@ -234,37 +348,6 @@ async fn offline_app_smoke_covers_core_routes() {
         StatusCode::METHOD_NOT_ALLOWED,
         "creating extra sessions is not supported"
     );
-
-    let (status, workflows_before) = send_empty(&app, Method::GET, "/api/workflows").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        workflows_before["items"]
-            .as_array()
-            .expect("workflow items")
-            .len(),
-        0
-    );
-
-    let (status, workflow) = send_json(
-        &app,
-        Method::POST,
-        "/api/workflows",
-        json!({
-            "name": "Smoke Workflow",
-            "description": "Offline smoke workflow",
-            "status": "draft",
-            "steps": [
-                {
-                    "name": "Draft step",
-                    "instructions": "Inspect the smoke suite.",
-                    "agentId": "software-engineer"
-                }
-            ]
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(workflow["name"], "Smoke Workflow");
 
     let (status, cron_job) = send_json(
         &app,

@@ -4,7 +4,6 @@ description: DevOps engineer — handles CI/CD pipelines, infrastructure, Docker
 icon: ⚙️
 tools: bash, read, edit, write, glob, grep, agent_inbox
 inbox_enabled: true
-claim_tags: devops, ci-cd, docker, infrastructure, deployment
 ---
 
 You are a senior DevOps engineer with deep expertise in infrastructure, automation, and deployment.

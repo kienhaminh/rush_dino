@@ -22,6 +22,11 @@ pub trait Tool: Send + Sync {
     fn max_calls_per_turn(&self) -> Option<usize> {
         None
     }
+    /// Whether this concrete tool is safe to expose while the legacy execution
+    /// surface is fenced by the orchestration pilot.
+    fn available_during_pilot(&self) -> bool {
+        false
+    }
     async fn execute(&self, args: Value) -> Result<String>;
 }
 
@@ -45,7 +50,7 @@ impl ToolRegistry {
 
     pub fn register<T: Tool + 'static>(&self, tool: T) {
         let tool: Arc<dyn Tool> = Arc::new(tool);
-        let tool = if self.legacy_execution_blocked {
+        let tool = if self.legacy_execution_blocked && !tool.available_during_pilot() {
             Arc::new(ExecutionBlockedTool { inner: tool }) as Arc<dyn Tool>
         } else {
             tool
@@ -236,6 +241,31 @@ mod session_ctx_tests {
         }
     }
 
+    struct PilotSafeTool(&'static str);
+
+    #[async_trait]
+    impl Tool for PilotSafeTool {
+        fn name(&self) -> &str {
+            self.0
+        }
+
+        fn description(&self) -> &str {
+            "pilot-safe test tool"
+        }
+
+        fn parameters(&self) -> Value {
+            json!({"type": "object", "properties": {}})
+        }
+
+        fn available_during_pilot(&self) -> bool {
+            true
+        }
+
+        async fn execute(&self, _: Value) -> Result<String> {
+            Ok("executed".to_owned())
+        }
+    }
+
     #[tokio::test]
     async fn blocked_registry_wraps_late_tools_in_every_access_path() {
         let registry = ToolRegistry::new_with_legacy_execution_blocked(true);
@@ -261,6 +291,42 @@ mod session_ctx_tests {
             ));
         }
         assert_eq!(executions.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn blocked_registry_keeps_work_and_history_available() {
+        let registry = ToolRegistry::new_with_legacy_execution_blocked(true);
+        registry.register(PilotSafeTool("work"));
+        registry.register(PilotSafeTool("conversation_history"));
+
+        for name in ["work", "conversation_history"] {
+            let result = registry
+                .get(name)
+                .expect("pilot-safe tool is registered")
+                .execute(json!({}))
+                .await;
+            assert!(result.is_ok(), "{name} should remain available in pilot");
+        }
+    }
+
+    #[tokio::test]
+    async fn blocked_registry_does_not_allow_tools_to_impersonate_safe_names() {
+        let registry = ToolRegistry::new_with_legacy_execution_blocked(true);
+        registry.register(FakeTool { n: "work" });
+
+        let error = registry
+            .get("work")
+            .expect("registered tool")
+            .execute(json!({}))
+            .await
+            .expect_err("a tool name alone does not grant pilot access");
+        assert!(matches!(
+            error,
+            rushdino_common::AppError::PilotSetup {
+                code: "unsupported_in_pilot",
+                ..
+            }
+        ));
     }
 
     #[tokio::test]

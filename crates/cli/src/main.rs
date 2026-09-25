@@ -60,7 +60,6 @@ enum Command {
     Workflow(commands::workflow::WorkflowArgs),
     Orchestration(commands::orchestration::OrchestrationArgs),
     Cron(commands::cron::CronArgs),
-    Kanban(commands::kanban::KanbanArgs),
     Approvals(commands::approval::ApprovalsArgs),
 }
 
@@ -106,7 +105,6 @@ async fn run() -> Result<()> {
         Command::Workflow(args) => commands::workflow::run(args).await,
         Command::Orchestration(args) => commands::orchestration::run(args).await,
         Command::Cron(args) => commands::cron::run(args).await,
-        Command::Kanban(args) => commands::kanban::run(args).await,
         Command::Approvals(args) => commands::approval::run(args).await,
     }
 }

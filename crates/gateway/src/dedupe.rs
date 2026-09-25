@@ -64,6 +64,7 @@ mod tests {
         IncomingMessage {
             channel_id: "slack".to_owned(),
             sender_id: "C123".to_owned(),
+            external_thread_id: None,
             actor_id: "U123".to_owned(),
             actor_display: Some("Alice".to_owned()),
             reply_target: "C123".to_owned(),

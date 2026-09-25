@@ -1,6 +1,6 @@
 # AGENTS.md
 
-RushDino is a local AI assistant platform: a Rust workspace with an Axum API server (port `28847`, no browser UI), a native macOS client (SwiftUI, `macos/`), a recovery CLI, and channel adapters (Telegram, Discord, Slack). Current focus is the **orchestration pilot** (durable Work, exclusive activation, trusted profiles).
+RushDino is a local AI assistant platform: a Rust workspace with an Axum API server (port `28847`, no browser UI), a native macOS client (SwiftUI, `macos/`), a recovery CLI, and channel adapters (Telegram, Discord, Slack). Current focus is **dynamic workflows** (the `work` tool, immutable DAG revisions, source-scoped conversations) alongside the process orchestration pilot.
 
 ## Layout
 
@@ -8,7 +8,7 @@ RushDino is a local AI assistant platform: a Rust workspace with an Axum API ser
 | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `crates/common`                                 | Config (`config.rs`), SQLite pool + migrations (`db.rs`, `migrations/`), shared models, orchestration types/validation                         |
 | `crates/server`                                 | Axum server binary `rushdino-server`: `routes/`, WebSocket chat, approval/guardrail gates, `orchestration/` (activation, work admission/store) |
-| `crates/agent`                                  | Agent engine (`engine_*.rs`), agent team, kanban, cron, compaction                                                                             |
+| `crates/agent`                                  | Agent engine (`engine_*.rs`), agent team, workflow node execution, cron, compaction                                                                             |
 | `crates/providers`                              | LLM providers (OpenAI-compatible, Anthropic) + model catalog                                                                                   |
 | `crates/gateway`                                | Channel-agnostic ingress/router/session/delivery                                                                                               |
 | `crates/extensions/{telegram,discord,slack}`    | Channel adapters                                                                                                                               |

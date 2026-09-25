@@ -63,16 +63,42 @@ impl Message {
     }
 }
 
-/// The single operator conversation. Every user-facing surface (desktop app,
-/// channels, mobile) reads and writes this history.
+/// The historical conversation whose messages may come from several sources.
+/// New user-facing surfaces must use their own conversation IDs.
 pub const MAIN_CONVERSATION_ID: &str = "main";
+pub const DEFAULT_DESKTOP_CONVERSATION_ID: &str = "desktop";
+pub const DEFAULT_MOBILE_CONVERSATION_ID: &str = "mobile";
 
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub const LOCAL_CONVERSATION_OWNER_ID: &str = "local";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ConversationKind {
+    User,
+    Agent,
+}
+
+impl ConversationKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Agent => "agent",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Conversation {
     pub id: String,
     pub title: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    pub owner_id: String,
+    pub source: String,
+    pub kind: ConversationKind,
+    pub external_chat_id: Option<String>,
+    pub external_thread_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]

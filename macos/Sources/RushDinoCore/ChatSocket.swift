@@ -1,8 +1,6 @@
 import Foundation
 
-/// Events forwarded from the chat socket to the UI.
-/// Every run shares the main conversation, so events carry the run id and the
-/// store tells its own run apart from turns arriving from other channels.
+/// Events forwarded from a conversation-bound chat socket to the UI.
 public enum ChatSocketEvent: Sendable, Equatable {
     case runAccepted(runId: String)
     case chunk(delta: String, runId: String?)
@@ -13,6 +11,9 @@ public enum ChatSocketEvent: Sendable, Equatable {
     case approval(PendingApproval)
     case approvalResolved(requestId: String)
     case inputRequest(InputRequest)
+    /// Metadata-only notice that another conversation changed. It never
+    /// carries transcript content.
+    case conversationActivity(conversationID: String, source: String, activity: String)
     case failure(String)
 }
 
@@ -21,10 +22,11 @@ public final class ChatSocket: @unchecked Sendable {
     public static let path = "/api/ws/chat"
 
     private let task: URLSessionWebSocketTask
+    private let conversationID: String?
     public let events: AsyncStream<ChatSocketEvent>
     private let continuation: AsyncStream<ChatSocketEvent>.Continuation
 
-    public init(api: APIClient, session: URLSession = .shared) throws {
+    public init(api: APIClient, conversationID: String? = nil, session: URLSession = .shared) throws {
         let wsBase = api.baseURL.replacingOccurrences(of: "http", with: "ws", options: .anchored)
         guard let url = URL(string: wsBase + Self.path) else {
             throw APIError(message: "Invalid WebSocket URL")
@@ -32,11 +34,16 @@ public final class ChatSocket: @unchecked Sendable {
         var request = URLRequest(url: url)
         request.setValue(api.authorization(path: Self.path), forHTTPHeaderField: "Authorization")
         task = session.webSocketTask(with: request)
+        self.conversationID = conversationID
         (events, continuation) = AsyncStream.makeStream(of: ChatSocketEvent.self)
     }
 
-    public func connect() {
+    public func connect(conversationID: String) async throws {
         task.resume()
+        try await send([
+            "type": .string("select_conversation"),
+            "conversation_id": .string(conversationID),
+        ])
         receiveNext()
     }
 
@@ -80,10 +87,10 @@ public final class ChatSocket: @unchecked Sendable {
             guard let self else { return }
             switch result {
             case .success(.string(let text)):
-                if let event = Self.parse(Data(text.utf8)) { continuation.yield(event) }
+                if let event = Self.parse(Data(text.utf8), expectedConversationID: conversationID) { continuation.yield(event) }
                 receiveNext()
             case .success(.data(let data)):
-                if let event = Self.parse(data) { continuation.yield(event) }
+                if let event = Self.parse(data, expectedConversationID: conversationID) { continuation.yield(event) }
                 receiveNext()
             case .success:
                 receiveNext()
@@ -95,14 +102,26 @@ public final class ChatSocket: @unchecked Sendable {
     }
 
     /// Map one server frame to a typed event; unknown frame types are dropped.
-    public static func parse(_ data: Data) -> ChatSocketEvent? {
+    public static func parse(_ data: Data, expectedConversationID: String? = nil) -> ChatSocketEvent? {
         let payload = JSONValue.parse(data)
         guard let kind = payload["type"]?.stringValue else { return nil }
+        let frameConversationID = payload["conversation_id"]?.stringValue
+        if let expectedConversationID,
+           let frameConversationID,
+           frameConversationID != expectedConversationID,
+           kind != "conversation_activity" {
+            return nil
+        }
         let runId = payload["run_id"]?.stringValue
         let requestId = payload["request_id"]?.stringValue ?? ""
         let toolName = payload["tool_name"]?.stringValue ?? "Tool"
 
         switch kind {
+        case "conversation_activity":
+            guard let id = frameConversationID,
+                  let source = payload["source"]?.stringValue,
+                  let activity = payload["activity"]?.stringValue else { return nil }
+            return .conversationActivity(conversationID: id, source: source, activity: activity)
         case "run_accepted":
             return runId.map(ChatSocketEvent.runAccepted)
         case "chat_chunk":

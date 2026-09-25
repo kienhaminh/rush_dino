@@ -29,6 +29,7 @@ impl ChatBroadcastHub {
             "type": "user_message",
             "conversation_id": conversation_id,
             "channel": channel,
+            "source": channel,
             "content": content,
         }));
     }
@@ -37,6 +38,7 @@ impl ChatBroadcastHub {
         &self,
         run_id: &str,
         conversation_id: &str,
+        source: &str,
         content: &str,
         rich_content: Option<&RichContent>,
     ) {
@@ -44,6 +46,7 @@ impl ChatBroadcastHub {
             "type": "assistant_message",
             "run_id": run_id,
             "conversation_id": conversation_id,
+            "source": source,
             "content": content,
             "rich_content": rich_content,
         }));
@@ -91,13 +94,14 @@ impl GatewayEventObserver for GatewayChatObserver {
         &self,
         run_id: &str,
         conversation_id: &str,
-        _channel_id: &str,
+        channel_id: &str,
         content: &str,
         rich_content: Option<RichContent>,
     ) {
         self.hub.broadcast_assistant_message(
             run_id,
             conversation_id,
+            channel_id,
             content,
             rich_content.as_ref(),
         );

@@ -1,0 +1,112 @@
+//! Graph operations share Work state, command receipts, events and budget accounting.
+mod commands;
+mod delivery;
+mod dispatch;
+mod queries;
+
+use rushdino_common::orchestration::WorkflowGraph;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sqlx::{Sqlite, Transaction};
+
+use super::{events, now, stamp, StoreError};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct GraphCommand {
+    pub action: GraphAction,
+    pub command_id: String,
+    pub expected_version: u64,
+    #[serde(default)]
+    pub graph: Option<WorkflowGraph>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum GraphAction {
+    Create,
+    Start,
+    Pause,
+    Resume,
+    Cancel,
+    Retry,
+    Reconcile,
+    Revise,
+}
+
+pub(crate) struct GraphAdmission<'a> {
+    pub conversation_id: &'a str,
+    pub source_run_id: Option<&'a str>,
+    pub provider_profile_id: &'a str,
+    pub model: &'a str,
+}
+
+pub(crate) struct GraphLaunch {
+    pub owner: String,
+    pub work_id: String,
+    pub revision_id: String,
+    pub attempt_id: String,
+    pub node: rushdino_common::orchestration::WorkflowNode,
+    pub objective: String,
+    pub criteria: Vec<String>,
+    pub inputs: Value,
+    pub provider_profile_id: String,
+    pub model: String,
+}
+
+pub(crate) const NODE_TOKEN_LIMIT: u64 = 32_768;
+
+pub(super) fn budget() -> rushdino_common::PilotBudget {
+    rushdino_common::PilotBudget {
+        id: "workflow_default".into(),
+        max_attempts: 128,
+        max_tokens: 4_194_304,
+        max_wall_time_seconds: 86_400,
+        max_planning_attempts: 1,
+        max_active_processes: 4,
+        max_plan_nodes: 32,
+        max_output_bytes: 65_536,
+        max_artifact_bytes: 2_097_152,
+        max_cost_usd: None,
+    }
+}
+
+async fn set_state(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &str,
+    work: &str,
+    state: &str,
+    reason: &str,
+) -> Result<(), StoreError> {
+    sqlx::query("UPDATE orchestration_works SET state=?,reason=? WHERE owner_id=? AND work_id=?")
+        .bind(state)
+        .bind(reason)
+        .bind(owner)
+        .bind(work)
+        .execute(&mut **tx)
+        .await?;
+    let revision: String = sqlx::query_scalar(
+        "SELECT revision_id FROM orchestration_works WHERE owner_id=? AND work_id=?",
+    )
+    .bind(owner)
+    .bind(work)
+    .fetch_one(&mut **tx)
+    .await?;
+    events::bump_work(
+        tx,
+        owner,
+        work,
+        "workflow_state",
+        &serde_json::json!({"state":state,"reason":reason,"revisionId":revision}),
+        &stamp(now()),
+    )
+    .await?;
+    Ok(())
+}
+
+fn encode(value: &impl Serialize) -> Result<String, StoreError> {
+    serde_json::to_string(value).map_err(|_| StoreError::invalid("invalid_graph_command"))
+}
+
+#[cfg(test)]
+mod tests;

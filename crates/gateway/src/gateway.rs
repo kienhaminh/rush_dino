@@ -1,4 +1,8 @@
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Weak},
+    time::Duration,
+};
 
 use arc_swap::ArcSwapOption;
 use tokio::{
@@ -11,11 +15,11 @@ use rushdino_agent::AgentEngine;
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    adapter::{AdapterContext, ChannelAdapter},
+    adapter::{AdapterContext, ChannelAdapter, DeliveryContext, DeliveryOutcome},
     dedupe::GatewayMessageDedupe,
     delivery::GatewayDeliveryHandle,
     ingress::GatewayIngressPolicy,
-    message::IncomingMessage,
+    message::{IncomingMessage, OutgoingMessage},
     observer::GatewayEventObserver,
     router::Router,
     session::SessionManager,
@@ -40,6 +44,27 @@ pub struct Gateway {
 #[derive(Clone)]
 pub struct GatewayControl {
     inner: Arc<GatewayControlInner>,
+}
+
+/// A non-owning gateway handle for background workers that should not keep the
+/// application runtime alive while idle.
+#[derive(Clone)]
+pub struct WeakGatewayControl {
+    inner: Weak<GatewayControlInner>,
+}
+
+impl GatewayControl {
+    pub fn downgrade(&self) -> WeakGatewayControl {
+        WeakGatewayControl {
+            inner: Arc::downgrade(&self.inner),
+        }
+    }
+}
+
+impl WeakGatewayControl {
+    pub fn upgrade(&self) -> Option<GatewayControl> {
+        self.inner.upgrade().map(|inner| GatewayControl { inner })
+    }
 }
 
 struct GatewayControlInner {
@@ -174,6 +199,43 @@ impl GatewayControl {
         self.inner.adapters.write().await.remove(channel_id);
         self.inner.delivery.unregister_adapter(channel_id).await;
         Ok(())
+    }
+
+    /// Deliver a workflow notification directly and await the platform result.
+    /// This gives the durable workflow outbox an observable acknowledgement
+    /// instead of treating an in-memory queue acceptance as delivery.
+    pub async fn deliver_workflow(
+        &self,
+        channel_id: &str,
+        recipient: &str,
+        context: DeliveryContext,
+        message: OutgoingMessage,
+    ) -> Result<DeliveryOutcome> {
+        if context.source != channel_id {
+            return Err(AppError::Validation(
+                "workflow delivery source must match the selected gateway channel".to_owned(),
+            ));
+        }
+        if context.run_id.trim().is_empty() {
+            return Err(AppError::Validation(
+                "workflow delivery run ID is required".to_owned(),
+            ));
+        }
+        let adapter = self
+            .inner
+            .adapters
+            .read()
+            .await
+            .get(channel_id)
+            .cloned()
+            .ok_or_else(|| {
+                AppError::DeliveryUnavailable(format!(
+                    "gateway adapter '{channel_id}' is not registered"
+                ))
+            })?;
+        adapter
+            .send_message_with_context(recipient, &context, message)
+            .await
     }
 
     async fn channel_ids(&self) -> Vec<String> {

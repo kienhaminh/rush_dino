@@ -1,21 +1,16 @@
 import RushDinoCore
 import SwiftUI
 
-/// Workspace section: the loaded resource list, or kanban columns.
+/// Workspace section backed by an existing API resource.
 struct ResourceListView: View {
     let destination: Destination
     let value: JSONValue?
-
-    private static let kanbanColumns = [
-        ("backlog", "Backlog"), ("todo", "To do"), ("in_progress", "In progress"),
-        ("review", "Review"), ("testing", "Testing"), ("done", "Done"), ("blocked", "Blocked"),
-    ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             PageTitle(
                 text: destination.title,
-                count: destination == .kanban ? nil : value?.collectionItems.count
+                count: value?.collectionItems.count
             )
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
@@ -31,24 +26,11 @@ struct ResourceListView: View {
 
     @ViewBuilder private var content: some View {
         if let value {
-            if destination == .kanban {
-                ForEach(Self.kanbanColumns, id: \.0) { key, title in
-                    if let items = value[key]?.arrayValue, !items.isEmpty {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(title).font(.system(size: Theme.secondary, weight: .semibold))
-                            Meta(text: "· \(items.count)")
-                        }
-                        .padding(.top, 8)
-                        rows(items)
-                    }
-                }
-            } else {
-                let items = value.collectionItems
-                if items.isEmpty {
-                    Meta(text: "Nothing here yet.")
-                }
-                rows(items)
+            let items = value.collectionItems
+            if items.isEmpty {
+                Meta(text: "Nothing here yet.")
             }
+            rows(items)
         } else {
             ProgressView().controlSize(.small)
         }

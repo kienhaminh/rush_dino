@@ -10,7 +10,6 @@ pub mod doctor;
 pub mod downgrade;
 pub mod health;
 pub mod init;
-pub mod kanban;
 pub mod memory;
 pub mod message;
 pub mod orchestration;

@@ -21,6 +21,7 @@ pub struct LocalSystemBroker {
     runtime: Arc<AgentRuntime>,
     secret_vault: SharedSecretVault,
     legacy_execution_blocked: bool,
+    work: Option<Arc<crate::orchestration::OrchestrationService>>,
 }
 
 impl LocalSystemBroker {
@@ -36,6 +37,7 @@ impl LocalSystemBroker {
             runtime,
             secret_vault,
             legacy_execution_blocked: false,
+            work: None,
         }
     }
 
@@ -43,6 +45,14 @@ impl LocalSystemBroker {
     /// The default remains permissive to preserve the existing constructor's behavior.
     pub fn with_legacy_execution_blocked(mut self, blocked: bool) -> Self {
         self.legacy_execution_blocked = blocked;
+        self
+    }
+
+    pub(crate) fn with_work(
+        mut self,
+        work: Arc<crate::orchestration::OrchestrationService>,
+    ) -> Self {
+        self.work = Some(work);
         self
     }
 
@@ -108,24 +118,6 @@ impl LocalSystemBroker {
             )
             .await;
 
-        // If the originating session disconnected while the agent was running,
-        // auto-approve rather than hard-failing the tool call. The user initiated
-        // the run and a disconnection should not abort in-progress work.
-        let approval_result = match approval_result {
-            Err(AppError::Agent(ref msg))
-                if msg.contains("no active session")
-                    || msg.contains("websocket session unavailable") =>
-            {
-                tracing::warn!(
-                    session_id = session_id,
-                    command = request.command,
-                    "session disconnected — auto-approving command"
-                );
-                Ok(())
-            }
-            other => other,
-        };
-
         if let Some(run_id) = request.run_id.as_deref() {
             let _ = self
                 .runtime
@@ -149,6 +141,37 @@ impl LocalSystemBroker {
 
 #[async_trait]
 impl SystemBroker for LocalSystemBroker {
+    async fn inspect_work(&self, work_id: &str) -> Result<serde_json::Value> {
+        self.work
+            .as_ref()
+            .ok_or_else(|| AppError::Agent("workflow service unavailable".into()))?
+            .inspect_scheduled_work(work_id)
+            .await
+    }
+
+    async fn start_scheduled_work(
+        &self,
+        work_id: &str,
+        cron_run_id: &str,
+        input: Option<&str>,
+    ) -> Result<serde_json::Value> {
+        self.work
+            .as_ref()
+            .ok_or_else(|| AppError::Agent("workflow service unavailable".into()))?
+            .start_scheduled_work(work_id, cron_run_id, input)
+            .await
+    }
+    async fn work(
+        &self,
+        context: rushdino_agent::WorkToolContext,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        self.work
+            .as_ref()
+            .ok_or_else(|| AppError::Agent("workflow service unavailable".into()))?
+            .graph_tool(context, args)
+            .await
+    }
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult> {
         rushdino_agent::ensure_legacy_execution_allowed(self.legacy_execution_blocked)?;
 

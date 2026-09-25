@@ -31,6 +31,18 @@ pub struct PreviewUpdateOutcome {
     pub fallback_reason: Option<String>,
 }
 
+/// Routing metadata for a response produced by a persisted gateway run.
+/// `conversation_id` is absent only for ingress-policy replies that were sent
+/// before a conversation session was admitted.
+#[derive(Debug, Clone, Default)]
+pub struct DeliveryContext {
+    pub run_id: String,
+    pub conversation_id: Option<String>,
+    pub source: String,
+    pub external_thread_id: Option<String>,
+    pub message_id: Option<String>,
+}
+
 /// Every messaging platform must implement this trait.
 /// `start()` launches the platform listener (blocking until stopped).
 /// `send_message()` delivers a response back to the original sender.
@@ -71,6 +83,32 @@ pub trait ChannelAdapter: Send + Sync + 'static {
         Ok(DeliveryOutcome::default())
     }
 
+    /// Deliver into an existing platform thread when the adapter supports it.
+    /// Platforms whose thread identifier is already the recipient keep using
+    /// the regular message path.
+    async fn send_message_with_thread(
+        &self,
+        recipient: &str,
+        _external_thread_id: Option<&str>,
+        msg: OutgoingMessage,
+    ) -> Result<DeliveryOutcome> {
+        self.send_message_with_outcome(recipient, msg).await
+    }
+
+    /// Deliver a response with its source transcript and run identifiers.
+    /// Existing platform adapters only need thread routing; stream-like
+    /// adapters can override this method to include the metadata in their
+    /// event frames.
+    async fn send_message_with_context(
+        &self,
+        recipient: &str,
+        context: &DeliveryContext,
+        msg: OutgoingMessage,
+    ) -> Result<DeliveryOutcome> {
+        self.send_message_with_thread(recipient, context.external_thread_id.as_deref(), msg)
+            .await
+    }
+
     /// Update the preview state for a still-running assistant response.
     async fn update_preview(
         &self,
@@ -81,13 +119,38 @@ pub trait ChannelAdapter: Send + Sync + 'static {
         Ok(PreviewUpdateOutcome::default())
     }
 
+    async fn update_preview_with_context(
+        &self,
+        context: &DeliveryContext,
+        recipient: &str,
+        text: &str,
+    ) -> Result<PreviewUpdateOutcome> {
+        self.update_preview(&context.run_id, recipient, text).await
+    }
+
     /// Materialize the preview into the permanent channel message(s).
     async fn finalize_preview(&self, _run_id: &str, _recipient: &str) -> Result<()> {
         Ok(())
     }
 
+    async fn finalize_preview_with_context(
+        &self,
+        context: &DeliveryContext,
+        recipient: &str,
+    ) -> Result<()> {
+        self.finalize_preview(&context.run_id, recipient).await
+    }
+
     /// Clear any pending preview before sending a non-preview final response.
     async fn clear_preview(&self, _run_id: &str, _recipient: &str) -> Result<()> {
         Ok(())
+    }
+
+    async fn clear_preview_with_context(
+        &self,
+        context: &DeliveryContext,
+        recipient: &str,
+    ) -> Result<()> {
+        self.clear_preview(&context.run_id, recipient).await
     }
 }

@@ -17,6 +17,7 @@ use crate::{
     session::SessionManager,
 };
 use rushdino_agent::{react_loop::StreamingEvent, AgentEngine};
+use rushdino_common::models::LOCAL_CONVERSATION_OWNER_ID;
 
 const PREVIEW_UPDATE_THROTTLE: Duration = Duration::from_millis(1000);
 
@@ -113,7 +114,12 @@ impl Router {
 
         let gateway_session = match self
             .session_manager
-            .get_or_create(&msg.channel_id, &msg.sender_id)
+            .get_or_create_for_identity(
+                LOCAL_CONVERSATION_OWNER_ID,
+                &msg.channel_id,
+                &msg.sender_id,
+                msg.external_thread_id.as_deref(),
+            )
             .await
         {
             Ok(record) => record,

@@ -98,7 +98,7 @@ async fn concurrent_creates_and_replay_preserve_one_receipt_and_history() {
     let pool = rushdino_common::db::init_pool(&home.path().join("data.db"))
         .await
         .unwrap();
-    for table in ["runtime_runs", "workflow_runs"] {
+    for table in ["runtime_runs", "archived_workflow_runs"] {
         let n: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
             .fetch_one(&pool)
             .await
@@ -161,7 +161,7 @@ async fn malformed_or_unauthorized_commands_never_receive_receipts() {
 }
 
 #[tokio::test]
-async fn foreign_work_is_hidden_and_legacy_deletion_preserves_history() {
+async fn foreign_work_is_hidden_and_source_deletion_is_rejected() {
     let home = tempfile::tempdir().unwrap();
     let cfg = config(home.path());
     let app = support::build_test_app(home.path(), cfg, credentials(SECRET)).await;
@@ -179,10 +179,19 @@ async fn foreign_work_is_hidden_and_legacy_deletion_preserves_history() {
     )
     .await;
     assert_eq!(s, StatusCode::ACCEPTED, "{admitted}");
-    sqlx::query("DELETE FROM conversations WHERE id='source'")
+    let deletion = sqlx::query("DELETE FROM conversations WHERE id='source'")
         .execute(&pool)
         .await
-        .unwrap();
+        .expect_err("durable Work preserves its source conversation");
+    assert!(deletion
+        .to_string()
+        .contains("conversation is referenced by durable Work"));
+    let retained: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversations WHERE id='source')")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(retained);
     let path = format!(
         "/api/orchestration/works/{}",
         command["workId"].as_str().unwrap()

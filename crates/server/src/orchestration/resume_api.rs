@@ -21,6 +21,13 @@ pub async fn work_command(
 ) -> Result<(StatusCode, Json<Value>), PilotApiError> {
     let service = &state.orchestration;
     let owner = owner(service, principal)?;
+    if service.store.is_graph_work(&owner, &work).await? {
+        return Err(PilotApiError::new(
+            StatusCode::CONFLICT,
+            "workflow_command_required",
+            "Use the workflow control endpoint for graph Work.",
+        ));
+    }
     if command_operation(&body).as_deref() == Some("reconcile") {
         let (status, v) = service.submit_reconcile(&owner, &work, &body).await?;
         return Ok((status, Json(v)));

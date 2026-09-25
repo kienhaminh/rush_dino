@@ -3,7 +3,10 @@ use serde::Serialize;
 use tracing::debug;
 
 use rushdino_agent::{InputRequest, RunSnapshot, RunState};
-use rushdino_common::Result;
+use rushdino_common::{
+    models::{Conversation, LOCAL_CONVERSATION_OWNER_ID},
+    AppError, Result,
+};
 use rushdino_providers::catalog::context_window_for_model;
 
 use crate::{routes::usage_metrics::compute_usage_costs, state::AppState};
@@ -34,10 +37,42 @@ pub struct ConversationDetail {
     pub active_run: Option<RunSnapshot>,
 }
 
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateConversationRequest {
+    pub title: Option<String>,
+    pub source: Option<String>,
+}
+
 pub async fn list_conversations(State(state): State<AppState>) -> Result<Json<serde_json::Value>> {
     let engine = state.engine()?;
-    let items = engine.list_conversations().await?;
+    let items = engine
+        .list_owned_conversations(LOCAL_CONVERSATION_OWNER_ID)
+        .await?;
     Ok(Json(serde_json::json!({"items": items})))
+}
+
+pub async fn create_conversation(
+    State(state): State<AppState>,
+    Json(request): Json<CreateConversationRequest>,
+) -> Result<Json<Conversation>> {
+    let source = request.source.as_deref().unwrap_or("desktop").trim();
+    if source != "desktop" && source != "mobile" {
+        return Err(AppError::Validation(
+            "operator conversations must use the desktop or mobile source".to_owned(),
+        ));
+    }
+    let title = request
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .unwrap_or("New conversation");
+    let engine = state.engine()?;
+    let conversation = engine
+        .create_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, source, title)
+        .await?;
+    Ok(Json(conversation))
 }
 
 pub async fn get_conversation(
@@ -45,6 +80,9 @@ pub async fn get_conversation(
     State(state): State<AppState>,
 ) -> Result<Json<ConversationDetail>> {
     let engine = state.engine()?;
+    let _conversation = engine
+        .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &id)
+        .await?;
     let messages = engine.get_conversation_messages(&id).await?;
     let pending_input_requests = state.input_gate.list_pending_for_conversation(&id).await;
     let latest_metrics = build_latest_metrics(&engine, &id).await.ok().flatten();

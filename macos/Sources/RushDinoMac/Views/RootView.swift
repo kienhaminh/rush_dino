@@ -57,6 +57,13 @@ struct RootView: View {
         .toolbarBackground(.hidden, for: .windowToolbar)
         .tint(Theme.moss)
         .foregroundStyle(Theme.bone)
+        .environment(\.openURL, OpenURLAction { url in
+            if let link = WorkflowLink(url: url) {
+                store.openWorkflow(link.workId)
+                return .handled
+            }
+            return .systemAction
+        })
         .animation(.easeInOut(duration: 0.2), value: store.sidebarVisible)
     }
 
@@ -109,8 +116,12 @@ struct RootView: View {
         switch store.selection {
         case .settings:
             SettingsView(store: store)
+        case .conversation:
+            ChatView(store: store)
         case .workspace(.search):
             SearchView(store: store)
+        case .workspace(.workflows):
+            WorkflowsView(store: store)
         case .workspace(let destination) where destination.apiPath != nil:
             ResourceListView(destination: destination, value: store.resources[destination])
         default:

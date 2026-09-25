@@ -70,19 +70,26 @@ type NativeWebSocketConstructor = {
   ): NativeWebSocket;
 };
 
-type SocketChunkEvent = {
+type SocketFrameContext = {
+  conversation_id?: string;
+  run_id?: string;
+  source?: string | null;
+  message_id?: string | null;
+};
+
+type SocketChunkEvent = SocketFrameContext & {
   type: 'chat_chunk';
   run_id: string;
   delta: string;
   done: boolean;
 };
 
-type SocketAssistantMessageEvent = {
+type SocketAssistantMessageEvent = SocketFrameContext & {
   type: 'assistant_message';
   content?: string;
 };
 
-type SocketAssistantResetEvent = {
+type SocketAssistantResetEvent = SocketFrameContext & {
   type: 'assistant_reset';
   run_id: string;
 };
@@ -136,11 +143,15 @@ function parseSocketEvent(raw: string): SocketEvent | null {
   }
 }
 
+function isMobileSourceEvent(event: SocketFrameContext) {
+  return event.source == null || event.source === 'mobile';
+}
+
 export function MobileGatewayProvider({ children }: PropsWithChildren) {
   const socketRef = useRef<NativeWebSocket | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const credentialsRef = useRef<StoredMobileGatewayConnection | null>(null);
-  const previewMessageIdRef = useRef<string | null>(null);
+  const previewMessageIdsByRunRef = useRef<Map<string, string>>(new Map());
   const manualDisconnectRef = useRef(false);
 
   const [ready, setReady] = useState(false);
@@ -173,7 +184,7 @@ export function MobileGatewayProvider({ children }: PropsWithChildren) {
   });
 
   const resetTransientState = useEffectEvent((clearMessages: boolean) => {
-    previewMessageIdRef.current = null;
+    previewMessageIdsByRunRef.current.clear();
     setPendingApproval(null);
     setApprovalSubmitting(false);
     if (clearMessages) {
@@ -196,11 +207,15 @@ export function MobileGatewayProvider({ children }: PropsWithChildren) {
     }
 
     if (event.type === 'chat_chunk') {
+      if (!isMobileSourceEvent(event) || !event.run_id) {
+        return;
+      }
+      const previewId =
+        previewMessageIdsByRunRef.current.get(event.run_id) ??
+        createMessageId('assistant-preview');
+      previewMessageIdsByRunRef.current.set(event.run_id, previewId);
       startTransition(() => {
         setMessages((current) => {
-          const previewId = previewMessageIdRef.current ?? createMessageId('assistant-preview');
-          previewMessageIdRef.current = previewId;
-
           const index = current.findIndex((message) => message.id === previewId);
           if (index === -1) {
             return [
@@ -229,8 +244,11 @@ export function MobileGatewayProvider({ children }: PropsWithChildren) {
     }
 
     if (event.type === 'assistant_reset') {
-      const previewId = previewMessageIdRef.current;
-      previewMessageIdRef.current = null;
+      if (!isMobileSourceEvent(event)) {
+        return;
+      }
+      const previewId = previewMessageIdsByRunRef.current.get(event.run_id);
+      previewMessageIdsByRunRef.current.delete(event.run_id);
       if (!previewId) {
         return;
       }
@@ -241,32 +259,61 @@ export function MobileGatewayProvider({ children }: PropsWithChildren) {
     }
 
     if (event.type === 'assistant_message') {
+      if (!isMobileSourceEvent(event)) {
+        return;
+      }
       const finalContent = typeof event.content === 'string' ? event.content : '';
+      const runId = event.run_id;
+      const previewId = runId
+        ? previewMessageIdsByRunRef.current.get(runId) ?? null
+        : null;
+      if (runId) {
+        previewMessageIdsByRunRef.current.delete(runId);
+      }
+      const messageId = event.message_id?.trim() || null;
       startTransition(() => {
         setMessages((current) => {
-          const previewId = previewMessageIdRef.current;
-          previewMessageIdRef.current = null;
-
-          if (!previewId) {
-            return [
-              ...current,
-              {
-                id: createMessageId('assistant'),
-                role: 'assistant',
-                content: finalContent,
-              },
-            ];
+          if (messageId) {
+            const hasStableMessage = current.some((message) => message.id === messageId);
+            if (hasStableMessage) {
+              return current
+                .filter(
+                  (message) =>
+                    !previewId || previewId === messageId || message.id !== previewId,
+                )
+                .map((message) =>
+                  message.id === messageId
+                    ? { ...message, role: 'assistant', content: finalContent, pending: false }
+                    : message,
+                );
+            }
           }
 
-          return current.map((message) =>
-            message.id === previewId
-              ? {
-                  ...message,
-                  content: finalContent,
-                  pending: false,
-                }
-              : message,
-          );
+          const previewIndex = previewId
+            ? current.findIndex((message) => message.id === previewId)
+            : -1;
+          if (previewId && previewIndex !== -1) {
+            return current.map((message) =>
+              message.id === previewId
+                ? {
+                    ...message,
+                    id: messageId ?? previewId,
+                    role: 'assistant',
+                    content: finalContent,
+                    pending: false,
+                  }
+                : message,
+            );
+          }
+
+          return [
+            ...current,
+            {
+              id: messageId ?? createMessageId('assistant'),
+              role: 'assistant',
+              content: finalContent,
+            },
+          ];
         });
       });
       return;

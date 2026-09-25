@@ -40,13 +40,7 @@ pub const MAX_DELEGATION_DEPTH: u8 = 3;
 /// `ToolRegistry → DelegateToAgentTool → ToolRegistry`.
 /// Tools that are always available to every delegated agent, regardless of
 /// the agent template's `tools` field.
-const AGENT_BASE_TOOLS: &[&str] = &[
-    "delegate",
-    "message",
-    "post_task",
-    "claim_task",
-    "update_task",
-];
+const AGENT_BASE_TOOLS: &[&str] = &["delegate", "message"];
 
 /// Parses the agent template's `tools` field (comma-separated) into a list of
 /// tool names, merging in the always-available base tools.
@@ -262,7 +256,7 @@ impl Tool for DelegateToAgentTool {
         let conv_id_str = agent_name.to_lowercase().replace(' ', "-");
         let conv_title = format!("{agent_name}: {}", title_from(task));
         self.conversation
-            .create_conversation_with_id(&conv_id_str, &conv_title)
+            .create_agent_conversation_with_id(&conv_id_str, &conv_title)
             .await?;
 
         // Build the initial message list: target system prompt followed by the task.
@@ -495,8 +489,6 @@ mod tests {
                 color: None,
                 model: None,
                 inbox_enabled: false,
-                claims_tasks: true,
-                claim_tags: Vec::new(),
                 sandbox_policy: None,
             })
             .unwrap();

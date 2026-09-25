@@ -16,7 +16,6 @@ pub mod graph;
 pub mod guardrail;
 pub mod health;
 pub mod input_requests;
-pub mod kanban;
 pub mod logs;
 pub mod mcp;
 pub mod messages;
@@ -29,7 +28,6 @@ pub mod soul_memory;
 pub mod system;
 pub mod usage_metrics;
 pub mod version;
-pub mod workflows;
 
 /// Deny server control-plane paths that could start legacy work while the
 /// immutable startup policy reserves execution for the exclusive pilot.

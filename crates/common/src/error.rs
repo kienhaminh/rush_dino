@@ -16,6 +16,8 @@ pub enum AppError {
     Provider(String),
     #[error("agent error: {0}")]
     Agent(String),
+    #[error("delivery unavailable: {0}")]
+    DeliveryUnavailable(String),
     #[error("not found: {0}")]
     NotFound(String),
     #[error("validation error: {0}")]
@@ -57,6 +59,7 @@ struct ErrorBody {
 impl IntoResponse for AppError {
     fn into_response(self) -> axum::response::Response {
         let status = match &self {
+            Self::DeliveryUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::Validation(_) => StatusCode::BAD_REQUEST,
             Self::PilotSetup { .. } => StatusCode::UNPROCESSABLE_ENTITY,

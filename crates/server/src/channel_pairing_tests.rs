@@ -157,6 +157,7 @@ async fn ingress_policy_blocks_unpaired_direct_messages() {
         .evaluate(&IncomingMessage {
             channel_id: "telegram".to_owned(),
             sender_id: "chat-1".to_owned(),
+            external_thread_id: None,
             actor_id: "42".to_owned(),
             actor_display: Some("Alice".to_owned()),
             reply_target: "chat-1".to_owned(),
@@ -205,6 +206,7 @@ async fn ingress_policy_allows_manual_allowlist_sender() {
         .evaluate(&IncomingMessage {
             channel_id: "telegram".to_owned(),
             sender_id: "chat-1".to_owned(),
+            external_thread_id: None,
             actor_id: "42".to_owned(),
             actor_display: Some("Alice".to_owned()),
             reply_target: "chat-1".to_owned(),

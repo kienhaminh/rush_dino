@@ -23,3 +23,9 @@ pub const SKILL_PATHS: &[&str] = &[
     "image-generator/SKILL.md",
     "rushdino-cli/SKILL.md",
 ];
+
+/// A core skill embedded in the binary so first-turn workflow guidance is
+/// available before any background asset download completes.
+pub const WORKFLOW_ORCHESTRATION_SKILL_PATH: &str = "workflow-orchestration/SKILL.md";
+pub const WORKFLOW_ORCHESTRATION_SKILL: &str =
+    include_str!("skills/workflow-orchestration/SKILL.md");

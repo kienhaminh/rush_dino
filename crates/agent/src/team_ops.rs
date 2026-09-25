@@ -33,8 +33,6 @@ pub struct PersistTeammateInput {
     pub tools: Option<String>,
     pub skills: Option<String>,
     pub inbox_enabled: Option<bool>,
-    pub claims_tasks: Option<bool>,
-    pub claim_tags: Vec<String>,
     pub data_capable: bool,
 }
 
@@ -81,14 +79,6 @@ pub fn normalize_agent_name(raw: &str) -> String {
 /// True when this teammate can work local files or structured data.
 pub fn teammate_is_data_capable(template: &AgentTemplate) -> bool {
     if template.name == "data-analyst" {
-        return true;
-    }
-    if template.claim_tags.iter().any(|tag| {
-        matches!(
-            tag.to_ascii_lowercase().as_str(),
-            "data" | "analytics" | "statistics" | "csv" | "sql"
-        )
-    }) {
         return true;
     }
     template
@@ -152,17 +142,6 @@ pub fn persist_teammate(
         inbox_enabled: input
             .inbox_enabled
             .unwrap_or_else(|| existing.as_ref().map(|t| t.inbox_enabled).unwrap_or(true)),
-        claims_tasks: input
-            .claims_tasks
-            .unwrap_or_else(|| existing.as_ref().map(|t| t.claims_tasks).unwrap_or(true)),
-        claim_tags: if input.claim_tags.is_empty() {
-            existing
-                .as_ref()
-                .map(|t| t.claim_tags.clone())
-                .unwrap_or_default()
-        } else {
-            input.claim_tags
-        },
         sandbox_policy: existing.as_ref().and_then(|t| t.sandbox_policy.clone()),
     };
 
@@ -203,7 +182,7 @@ pub async fn assign_work(
     let conversation_id = agent_id.clone();
     let title = format!("{agent_id}: {}", title_from(message));
     conversations
-        .create_conversation_with_id(&conversation_id, &title)
+        .create_agent_conversation_with_id(&conversation_id, &title)
         .await?;
     conversations
         .save_message(

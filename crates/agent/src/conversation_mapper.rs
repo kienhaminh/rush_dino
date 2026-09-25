@@ -2,19 +2,36 @@ use chrono::{DateTime, Utc};
 use sqlx::Row;
 
 use rushdino_common::{
-    models::{Conversation, Message, Role, ToolCall},
+    models::{Conversation, ConversationKind, Message, Role, ToolCall},
     AppError, Result,
 };
 
 pub fn map_conversation(row: sqlx::sqlite::SqliteRow) -> Result<Conversation> {
     let created_at = row.try_get::<String, _>("created_at")?;
     let updated_at = row.try_get::<String, _>("updated_at")?;
+    let kind = row.try_get::<String, _>("kind")?;
+    let kind = match kind.as_str() {
+        "user" => ConversationKind::User,
+        "agent" => ConversationKind::Agent,
+        value => {
+            return Err(AppError::Validation(format!(
+                "invalid conversation kind {value:?}"
+            )));
+        }
+    };
+    let external_chat_id: String = row.try_get("external_chat_id")?;
+    let external_thread_id: String = row.try_get("external_thread_id")?;
 
     Ok(Conversation {
         id: row.try_get("id")?,
         title: row.try_get("title")?,
         created_at: parse_ts(&created_at)?,
         updated_at: parse_ts(&updated_at)?,
+        owner_id: row.try_get("owner_id")?,
+        source: row.try_get("source")?,
+        kind,
+        external_chat_id: (!external_chat_id.is_empty()).then_some(external_chat_id),
+        external_thread_id: (!external_thread_id.is_empty()).then_some(external_thread_id),
     })
 }
 

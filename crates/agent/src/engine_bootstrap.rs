@@ -133,8 +133,6 @@ mod tests {
             color: None,
             model: None,
             inbox_enabled: false,
-            claims_tasks: true,
-            claim_tags: Vec::new(),
             sandbox_policy: None,
         }];
         let msg = system_message(&config, &memory, vec![], &session_ctx, &agents);
@@ -163,5 +161,23 @@ mod tests {
         let s = "a".repeat(80);
         let result = title_from(&s);
         assert_eq!(result.len(), 60);
+    }
+
+    #[tokio::test]
+    async fn freshly_initialized_home_discovers_embedded_workflow_skill() {
+        let home = tempfile::tempdir().unwrap();
+        rushdino_common::init::ensure_rushdino_dir_at(home.path()).unwrap();
+        let skill_manager = SkillManager::new(home.path().join("skills"));
+
+        let listed = resolve_skills_for_prompt(&skill_manager, "plan a workflow").await;
+        assert!(listed.iter().any(|skill| {
+            skill.name == "workflow-orchestration" && skill.description.contains("durable")
+        }));
+        let loaded = skill_manager.load("workflow-orchestration").unwrap();
+        assert!(loaded.instructions.contains("Graph shape"));
+        assert_eq!(
+            loaded.tools.unwrap(),
+            vec!["work", "read", "conversation_history"]
+        );
     }
 }

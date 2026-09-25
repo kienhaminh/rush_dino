@@ -5,6 +5,7 @@ import RushDinoCore
 /// Current sidebar selection.
 enum Selection: Hashable {
     case workspace(Destination)
+    case conversation(String)
     case settings
 }
 
@@ -26,7 +27,11 @@ final class AppStore {
 
     var selection: Selection? = .workspace(.chat)
     var sidebarVisible = true
-    /// History of the single main conversation shared with every channel.
+    static let defaultDesktopConversationID = ConversationSelection.desktopDefaultID
+    private(set) var selectedConversationID: String
+    var conversations: [ConversationSummary] = []
+    var conversationActivityCount: [String: Int] = [:]
+    /// Only the selected conversation's transcript is projected into the chat.
     var messages: [ChatMessage] = []
 
     var composerText = ""
@@ -34,7 +39,7 @@ final class AppStore {
     var streamingMessageId: String?
     /// Run id of this window's in-flight turn, once the server accepts it.
     var localRunId: String?
-    /// Another channel changed history while our turn was in flight.
+    /// Another run changed this conversation while our turn was in flight.
     @ObservationIgnored private var historyStale = false
     /// When the current run started, for the live elapsed readout.
     var streamingStartedAt: Date?
@@ -45,9 +50,31 @@ final class AppStore {
     var resources: [Destination: JSONValue] = [:]
     var settings: SettingsData?
 
+    var workflows: [WorkflowSummary] = []
+    var selectedWorkID: String?
+    var workflowDetail: WorkflowDetail?
+    var workflowListLoading = false
+    var workflowDetailLoading = false
+    var workflowCommandPending = false
+    var workflowError: String?
+
+    @ObservationIgnored private var workflowListRequestID = UUID()
+    @ObservationIgnored private var workflowDetailRequestID = UUID()
+
     @ObservationIgnored private var backend: BackendProcess?
     @ObservationIgnored private var api: APIClient?
     @ObservationIgnored private var socket: ChatSocket?
+    @ObservationIgnored private var conversationSocketRequestID = UUID()
+    @ObservationIgnored private var conversationListPollingTask: Task<Void, Never>?
+
+    init() {
+        selectedConversationID = UserDefaults.standard.string(forKey: "activeConversationID")
+            ?? Self.defaultDesktopConversationID
+    }
+
+    var selectedConversation: ConversationSummary? {
+        conversations.first { $0.id == selectedConversationID }
+    }
 
     // MARK: Lifecycle
 
@@ -60,14 +87,17 @@ final class AppStore {
             self.api = api
             provider = (try? await api.get("/healthz", as: HealthResponse.self))?.provider
             booted = true
+            await reloadConversations()
             await reloadHistory()
 
-            let socket = try ChatSocket(api: api)
-            self.socket = socket
-            socket.connect()
-            Task { [weak self] in
-                for await event in socket.events {
-                    self?.handle(event)
+            let socketRequestID = UUID()
+            conversationSocketRequestID = socketRequestID
+            await connectChatSocket(conversationID: selectedConversationID, requestID: socketRequestID)
+            conversationListPollingTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(nanoseconds: 15_000_000_000) } catch { return }
+                    guard !Task.isCancelled else { return }
+                    await self?.reloadConversations()
                 }
             }
         } catch {
@@ -76,6 +106,10 @@ final class AppStore {
     }
 
     func shutdown() {
+        conversationListPollingTask?.cancel()
+        conversationSocketRequestID = UUID()
+        workflowListRequestID = UUID()
+        workflowDetailRequestID = UUID()
         socket?.close()
         backend?.stop()
     }
@@ -85,6 +119,7 @@ final class AppStore {
     func sendMessage() {
         let text = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isSending, booted, let socket else { return }
+        let conversationID = selectedConversationID
         composerText = ""
         error = nil
         messages.append(ChatMessage(role: .user, content: text))
@@ -99,6 +134,7 @@ final class AppStore {
             do {
                 try await socket.sendChat(text)
             } catch {
+                guard selectedConversationID == conversationID else { return }
                 handle(.failure(error.localizedDescription))
             }
         }
@@ -106,6 +142,10 @@ final class AppStore {
 
     func loadDestination(_ destination: Destination) {
         selection = .workspace(destination)
+        if destination == .workflows {
+            Task { await loadWorkflows() }
+            return
+        }
         if destination == .chat {
             if !isSending { Task { await reloadHistory() } }
             return
@@ -118,6 +158,138 @@ final class AppStore {
                 self.error = error.localizedDescription
             }
         }
+    }
+
+    func selectConversation(id: String) {
+        guard !id.isEmpty else { return }
+        conversationActivityCount[id] = nil
+        let changed = id != selectedConversationID
+        selectedConversationID = id
+        UserDefaults.standard.set(id, forKey: "activeConversationID")
+        selection = .conversation(id)
+        guard changed else { return }
+
+        let requestID = UUID()
+        conversationSocketRequestID = requestID
+        socket?.close()
+        socket = nil
+        isSending = false
+        localRunId = nil
+        streamingMessageId = nil
+        streamingStartedAt = nil
+        historyStale = false
+        composerText = ""
+        error = nil
+        pendingApprovals = []
+        pendingInputRequests = []
+        messages = []
+        Task {
+            await reloadHistory(conversationID: id, requestID: requestID)
+            guard selectedConversationID == id, conversationSocketRequestID == requestID else { return }
+            await connectChatSocket(conversationID: id, requestID: requestID)
+        }
+    }
+
+    func openWorkflow(_ workID: String) {
+        let alreadySelected = selectedWorkID == workID
+        selection = .workspace(.workflows)
+        selectedWorkID = workID
+        if !alreadySelected {
+            workflowDetail = nil
+        }
+    }
+
+    func loadWorkflows() async {
+        guard let api else { return }
+        let requestID = UUID()
+        workflowListRequestID = requestID
+        workflowListLoading = workflows.isEmpty
+        do {
+            let response = try await api.getWorkflows()
+            guard !Task.isCancelled, requestID == workflowListRequestID else { return }
+            workflows = response.items
+            workflowListLoading = false
+            workflowError = nil
+        } catch {
+            guard !Task.isCancelled, requestID == workflowListRequestID else { return }
+            workflowListLoading = false
+            workflowError = "Workflows could not be loaded. Check the connection and retry."
+        }
+    }
+
+    func loadWorkflow(_ workID: String) async {
+        guard let api else { return }
+        let requestID = UUID()
+        workflowDetailRequestID = requestID
+        workflowDetailLoading = true
+        do {
+            let detail = try await api.getWorkflow(workID)
+            guard !Task.isCancelled,
+                  requestID == workflowDetailRequestID,
+                  selectedWorkID == workID,
+                  selection == .workspace(.workflows) else { return }
+            workflowDetail = detail
+            workflowDetailLoading = false
+            workflowError = nil
+            if !workflows.contains(where: { $0.workId == detail.workId }) {
+                workflows.insert(detail.summary, at: 0)
+            } else {
+                workflows = workflows.map { $0.workId == detail.workId ? detail.summary : $0 }
+            }
+        } catch {
+            guard !Task.isCancelled,
+                  requestID == workflowDetailRequestID,
+                  selectedWorkID == workID,
+                  selection == .workspace(.workflows) else { return }
+            workflowDetailLoading = false
+            workflowError = "This workflow could not be loaded. Reload and try again."
+        }
+    }
+
+    @discardableResult
+    func sendWorkflowAction(
+        _ action: String,
+        workID: String? = nil,
+        expectedVersion: Int? = nil,
+        graph: WorkflowGraph? = nil
+    ) async -> Bool {
+        guard let api, let detail = workflowDetail,
+              detail.availableActions.contains(action), !workflowCommandPending else { return false }
+        let targetWorkID = workID ?? detail.workId
+        guard detail.workId == targetWorkID else { return false }
+        workflowCommandPending = true
+        workflowError = nil
+        do {
+            try await api.sendWorkflowCommand(
+                targetWorkID,
+                command: WorkflowCommandRequest(
+                    action: action,
+                    expectedVersion: expectedVersion ?? detail.workVersion,
+                    graph: graph
+                )
+            )
+            await loadWorkflows()
+            if case .workspace(.workflows) = selection,
+               let selectedWorkID {
+                await loadWorkflow(selectedWorkID)
+            }
+            workflowCommandPending = false
+            return true
+        } catch {
+            workflowCommandPending = false
+            if let error = error as? APIError, error.statusCode == 409 {
+                workflowError = "This workflow changed while you were viewing it. Reload before trying again."
+            } else if let error = error as? APIError, error.statusCode == 400 || error.statusCode == 422 {
+                workflowError = "The server rejected this workflow change. Review the graph and try again."
+            } else {
+                workflowError = "The workflow action could not be completed. Refresh and try again."
+            }
+            return false
+        }
+    }
+
+    func dismissWorkflowError() {
+        workflowError = nil
     }
 
     /// Open the settings screen and refresh its data from the server.
@@ -167,6 +339,8 @@ final class AppStore {
         switch selection {
         case .workspace(let destination):
             destination.title
+        case .conversation:
+            selectedConversation?.displayTitle ?? "Chat"
         case .settings:
             "Settings"
         case nil:
@@ -176,16 +350,73 @@ final class AppStore {
 
     // MARK: Socket events
 
-    private func reloadHistory() async {
+    private func reloadConversations() async {
         guard let api else { return }
         do {
-            let detail: ConversationDetail = try await api.get("/api/conversations/main")
+            let response = try await api.getConversations()
+            conversations = response.items.filter { $0.kind == "user" }.sorted { lhs, rhs in
+                let lhsUpdated = lhs.updatedAt ?? lhs.createdAt ?? ""
+                let rhsUpdated = rhs.updatedAt ?? rhs.createdAt ?? ""
+                return lhsUpdated > rhsUpdated
+            }
+            let resolved = ConversationSelection.resolve(
+                persistedID: selectedConversationID,
+                available: conversations
+            )
+            if resolved != selectedConversationID {
+                selectConversation(id: resolved)
+            }
+        } catch {
+            // The desktop default remains usable if an older server lacks the list route.
+        }
+    }
+
+    private func connectChatSocket(conversationID: String, requestID: UUID) async {
+        guard let api else { return }
+        guard selectedConversationID == conversationID,
+              requestID == conversationSocketRequestID else { return }
+        do {
+            let socket = try ChatSocket(api: api, conversationID: conversationID)
+            try await socket.connect(conversationID: conversationID)
+            guard requestID == conversationSocketRequestID,
+                  selectedConversationID == conversationID else {
+                socket.close()
+                return
+            }
+            self.socket = socket
+            Task { [weak self] in
+                for await event in socket.events {
+                    guard let self,
+                          self.selectedConversationID == conversationID,
+                          self.conversationSocketRequestID == requestID else { continue }
+                    self.handle(event)
+                }
+            }
+        } catch {
+            guard selectedConversationID == conversationID,
+                  requestID == conversationSocketRequestID else { return }
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func reloadHistory(conversationID: String? = nil, requestID: UUID? = nil) async {
+        guard let api else { return }
+        let conversationID = conversationID ?? selectedConversationID
+        let requestID = requestID ?? conversationSocketRequestID
+        do {
+            let detail = try await api.getConversation(conversationID)
+            guard !Task.isCancelled,
+                  selectedConversationID == conversationID,
+                  conversationSocketRequestID == requestID else { return }
             messages = detail.messages
             for request in detail.pendingInputRequests ?? []
             where !pendingInputRequests.contains(where: { $0.requestId == request.requestId }) {
                 pendingInputRequests.append(request)
             }
         } catch {
+            guard !Task.isCancelled,
+                  selectedConversationID == conversationID,
+                  conversationSocketRequestID == requestID else { return }
             self.error = error.localizedDescription
         }
     }
@@ -232,6 +463,15 @@ final class AppStore {
             if !pendingInputRequests.contains(where: { $0.requestId == request.requestId }) {
                 pendingInputRequests.append(request)
             }
+        case .conversationActivity(let conversationID, _, _):
+            if conversationID == selectedConversationID {
+                remoteHistoryChanged()
+            } else {
+                conversationActivityCount[conversationID, default: 0] += 1
+                if !conversations.contains(where: { $0.id == conversationID }) {
+                    Task { await reloadConversations() }
+                }
+            }
         case .failure(let message):
             error = message
             removeStreaming()
@@ -243,8 +483,8 @@ final class AppStore {
         return messages.firstIndex { $0.id == id }
     }
 
-    /// Another channel wrote to main: refresh now, or after our turn finishes
-    /// so the live stream is not replaced mid-run.
+    /// A remote run wrote to this conversation: refresh now, or after our
+    /// turn finishes so the live stream is not replaced mid-run.
     private func remoteHistoryChanged() {
         if isSending {
             historyStale = true

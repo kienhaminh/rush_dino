@@ -8,6 +8,8 @@ mod candidate_workspace;
 mod coding_service;
 mod connection_context;
 mod connections;
+pub(crate) mod graph_api;
+mod graph_service;
 mod invocation;
 mod launch_window;
 mod planning_service;
@@ -38,6 +40,7 @@ use rushdino_common::{
 };
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
+use std::sync::Arc;
 pub use work_api::{create_work, get_work, work_events, work_plan, work_receipt};
 pub use work_store::{BudgetReservation, NoLaunchProof, ReservationRequest, ReservationSettlement};
 
@@ -69,6 +72,8 @@ pub struct OrchestrationService {
     _ownership: Option<activation::DispatchOwnership>,
     activation_error: Option<&'static str>,
     execution_enabled: bool,
+    graph_ownership: Option<Arc<activation::DispatchOwnership>>,
+    graph_profile: std::sync::RwLock<Option<(String, String)>>,
 }
 
 impl OrchestrationService {
@@ -117,6 +122,12 @@ impl OrchestrationService {
             activation_error = Some("pilot_legacy_unresolved");
         }
         let execution_enabled = requested && setup_errors.is_empty() && activation_error.is_none();
+        let graph_ownership = activation::DispatchOwnership::acquire_graph(
+            &config.data_dir,
+            pool.connect_options().get_filename(),
+        )
+        .ok()
+        .map(Arc::new);
         let service = Self {
             store: work_store::WorkStore::new(pool.clone()),
             launch_gate: std::sync::Arc::new(tokio::sync::Mutex::new(())),
@@ -134,6 +145,8 @@ impl OrchestrationService {
             operator_id,
             pilot,
             setup_errors,
+            graph_ownership,
+            graph_profile: std::sync::RwLock::new(None),
         };
         if execution_enabled {
             service

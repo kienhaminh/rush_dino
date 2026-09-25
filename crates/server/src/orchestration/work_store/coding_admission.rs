@@ -32,7 +32,7 @@ pub(in crate::orchestration) struct CodingAdmission<'a> {
 
 impl WorkStore {
     pub async fn coding_queue(&self) -> Result<Vec<(String, String)>, StoreError> {
-        Ok(sqlx::query_as("SELECT owner_id,work_id FROM orchestration_works w WHERE revision_id IS NOT NULL AND (state='queued' OR (state='waiting_for_connection' AND reason='code_connection_not_ready')) AND NOT EXISTS(SELECT 1 FROM orchestration_coding_attempts a WHERE a.run_id=w.run_id) AND NOT EXISTS(SELECT 1 FROM orchestration_cancellations c WHERE c.work_id=w.work_id) ORDER BY created_at,work_id LIMIT 32")
+        Ok(sqlx::query_as("SELECT owner_id,work_id FROM orchestration_works w WHERE EXISTS(SELECT 1 FROM orchestration_revisions r WHERE r.revision_id=w.revision_id) AND (state='queued' OR (state='waiting_for_connection' AND reason='code_connection_not_ready')) AND NOT EXISTS(SELECT 1 FROM orchestration_coding_attempts a WHERE a.run_id=w.run_id) AND NOT EXISTS(SELECT 1 FROM orchestration_cancellations c WHERE c.work_id=w.work_id) ORDER BY created_at,work_id LIMIT 32")
             .fetch_all(&self.pool).await?)
     }
 

@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use rushdino_common::{
-    models::{Message, Role, MAIN_CONVERSATION_ID},
+    models::{ConversationKind, Message, Role, MAIN_CONVERSATION_ID},
     AppError, Result,
 };
 use rushdino_providers::Provider;
@@ -21,15 +21,13 @@ use crate::{
     engine_bootstrap::system_message,
     memory::MemoryManager,
     react_loop::run_react_loop,
-    runtime::AgentRuntime,
     skill_manager::SkillManager,
+    system_broker::{SharedSystemBroker, WorkToolContext},
     system_prompt::SkillEntry,
     tool_registry::{SessionToolContext, Tool, ToolRegistry},
     tools::bash::{
         current_tool_execution_context, with_tool_execution_context, ToolExecutionContext,
     },
-    workflow_manager::WorkflowManager,
-    workflow_runner::WorkflowRunner,
 };
 
 /// Shared context for running an agent turn (cron or manual).
@@ -50,6 +48,20 @@ async fn run_agent_turn(ctx: AgentTurnCtx, conversation_id: &str, input: &str) -
             "scheduled agent turns cannot target the main conversation".to_owned(),
         ));
     }
+    match ctx.conversation.get_conversation(conversation_id).await {
+        Ok(conversation) if conversation.kind == ConversationKind::User => {
+            return Err(AppError::Validation(
+                "scheduled agent turns cannot target user conversations".to_owned(),
+            ));
+        }
+        Ok(_) => {}
+        Err(AppError::NotFound(_)) => {
+            ctx.conversation
+                .create_agent_conversation_with_id(conversation_id, input)
+                .await?;
+        }
+        Err(error) => return Err(error),
+    }
     let registry = ctx
         .registry
         .upgrade()
@@ -63,12 +75,6 @@ async fn run_agent_turn(ctx: AgentTurnCtx, conversation_id: &str, input: &str) -
         .get_messages(conversation_id)
         .await
         .unwrap_or_default();
-    if messages.is_empty() {
-        let _ = ctx
-            .conversation
-            .create_conversation_with_id(conversation_id, input)
-            .await?;
-    }
     let skills = ctx
         .skill_manager
         .list()
@@ -146,34 +152,25 @@ macro_rules! json_tool {
         }
         ToolImpl($body, $schema)
     }};
-    // Convenience form for tools with no parameters.
     ($name:expr, $desc:expr, $body:expr) => {
         json_tool!($name, $desc, json!({"type": "object", "properties": {}}), $body)
     };
 }
 
 pub fn cron_list_tool(manager: Arc<CronManager>) -> impl Tool {
-    json_tool!(
-        "cron_list",
-        "List configured cron jobs.",
-        json!({"type": "object", "properties": {}}),
-        move |_args| {
-            let manager = manager.clone();
-            async move {
-                serde_json::to_string_pretty(&json!({ "items": manager.list_jobs().await? }))
-                    .map_err(|e| AppError::Agent(e.to_string()))
-            }
+    json_tool!("cron_list", "List configured cron jobs.", move |_args| {
+        let manager = manager.clone();
+        async move {
+            serde_json::to_string_pretty(&json!({ "items": manager.list_jobs().await? }))
+                .map_err(|e| AppError::Agent(e.to_string()))
         }
-    )
+    })
 }
 
 pub fn cron_manage_tool(
     manager: Arc<CronManager>,
     ctx: AgentTurnCtx,
-    workflow_manager: Arc<WorkflowManager>,
-    workflow_runner: Arc<WorkflowRunner>,
-    runtime: Arc<AgentRuntime>,
-    provider_name: String,
+    work_broker: SharedSystemBroker,
 ) -> impl Tool {
     json_tool!(
         "cron_manage",
@@ -192,16 +189,15 @@ pub fn cron_manage_tool(
             });
             let target_schema = json!({
                 "type": "object",
-                "description": "Target to execute. Use one of: {kind:'agent_turn', message:'...', conversation_id?:'...', title?:'...'} | {kind:'workflow_run', workflow_id:'...', input?:'...', triggered_by?:'...'}",
+                "description": "Target to execute. Use {kind:'agent_turn', message:'...', conversation_id?:'...', title?:'...'} or {kind:'work_run', work_id:'...', input?:'...'}.",
                 "properties": {
-                    "kind": {"type": "string", "enum": ["agent_turn", "workflow_run"]},
+                    "kind": {"type": "string", "enum": ["agent_turn", "work_run"]},
                     "message": {"type": "string", "description": "Message to send (required when kind=agent_turn)"},
                     "conversation_id": {"type": "string"},
                     "title": {"type": "string"},
                     "agent_id": {"type": "string"},
-                    "workflow_id": {"type": "string", "description": "Workflow ID (required when kind=workflow_run)"},
-                    "input": {"type": "string"},
-                    "triggered_by": {"type": "string"}
+                    "work_id": {"type": "string", "description": "Canonical Work ID (required when kind=work_run)"},
+                    "input": {"type": "string"}
                 },
                 "required": ["kind"]
             });
@@ -225,12 +221,8 @@ pub fn cron_manage_tool(
         move |args: Value| {
             let manager = manager.clone();
             let ctx = ctx.clone();
-            let workflow_manager = workflow_manager.clone();
-            let workflow_runner = workflow_runner.clone();
-            let runtime = runtime.clone();
-            let provider_name = provider_name.clone();
+            let work_broker = work_broker.clone();
             async move {
-                crate::ensure_legacy_execution_allowed(ctx.config.legacy_execution_blocked)?;
                 let action = args
                     .get("action")
                     .and_then(Value::as_str)
@@ -251,6 +243,7 @@ pub fn cron_manage_tool(
                     "create" => {
                         let payload: CreateCronJobInput = serde_json::from_value(args)
                             .map_err(|e| AppError::Validation(e.to_string()))?;
+                        validate_target(&ctx, work_broker.as_ref(), &payload.target).await?;
                         serde_json::to_string_pretty(&manager.create_job(payload).await?)
                             .map_err(|e| AppError::Agent(e.to_string()))
                     }
@@ -262,111 +255,108 @@ pub fn cron_manage_tool(
                             .to_owned();
                         let payload: UpdateCronJobInput = serde_json::from_value(args)
                             .map_err(|e| AppError::Validation(e.to_string()))?;
+                        if let Some(target) = payload.target.as_ref() {
+                            validate_target(&ctx, work_broker.as_ref(), target).await?;
+                        }
                         serde_json::to_string_pretty(&manager.update_job(&job_id, payload).await?)
                             .map_err(|e| AppError::Agent(e.to_string()))
                     }
                     "pause" => {
-                        let job_id = args
-                            .get("jobId")
-                            .and_then(Value::as_str)
-                            .ok_or_else(|| AppError::Validation("jobId is required for pause".to_owned()))?;
+                        let job_id = required_job_id(&args, "pause")?;
                         serde_json::to_string_pretty(&manager.pause_job(job_id).await?)
                             .map_err(|e| AppError::Agent(e.to_string()))
                     }
                     "resume" => {
-                        let job_id = args
-                            .get("jobId")
-                            .and_then(Value::as_str)
-                            .ok_or_else(|| AppError::Validation("jobId is required for resume".to_owned()))?;
+                        let job_id = required_job_id(&args, "resume")?;
                         serde_json::to_string_pretty(&manager.resume_job(job_id).await?)
                             .map_err(|e| AppError::Agent(e.to_string()))
                     }
                     "run_now" => {
-                        let job_id = args
-                            .get("jobId")
-                            .and_then(Value::as_str)
-                            .ok_or_else(|| AppError::Validation("jobId is required for run_now".to_owned()))?;
+                        let job_id = required_job_id(&args, "run_now")?;
                         let job = manager.get_job(job_id).await?;
+                        if let CronTargetInput::WorkRun { work_id, .. } = &job.target {
+                            let _ = inspect_work_from_tool_context(
+                                work_broker.as_ref(),
+                                work_id,
+                            )
+                            .await?;
+                        }
                         let run_id = manager.begin_run(job_id, "manual", Utc::now()).await?;
-                        let output = match &job.target {
-                            CronTargetInput::WorkflowRun {
-                                workflow_id,
-                                input,
-                                triggered_by,
-                            } => {
-                                let workflow = workflow_manager.get_workflow(workflow_id).await?;
-                                let run = workflow_manager
-                                    .create_run(
-                                        workflow_id,
-                                        triggered_by.as_deref().unwrap_or("cron"),
-                                        input.as_deref().unwrap_or(""),
-                                    )
+                        let execution: Result<(Value, Option<String>, Option<String>, &'static str)> = async {
+                            match &job.target {
+                                CronTargetInput::WorkRun { work_id, input } => {
+                                    let result = work_broker
+                                        .start_scheduled_work(work_id, &run_id, input.as_deref())
+                                        .await?;
+                                    let launched_work_id = result
+                                        .get("workId")
+                                        .and_then(Value::as_str)
+                                        .ok_or_else(|| AppError::Agent("scheduled Work response omitted workId".to_owned()))?
+                                        .to_owned();
+                                    Ok((json!({"workId": launched_work_id}), None, Some(launched_work_id), "scheduled Work started"))
+                                }
+                                CronTargetInput::AgentTurn { message, conversation_id, title, .. } => {
+                                    crate::ensure_legacy_execution_allowed(ctx.config.legacy_execution_blocked)?;
+                                    let session_id = if let Some(existing_id) = conversation_id.clone() {
+                                        validate_agent_turn_conversation(&ctx, &existing_id).await?;
+                                        existing_id
+                                    } else {
+                                        let id = Uuid::new_v4().to_string();
+                                        ctx.conversation
+                                            .create_agent_conversation_with_id(&id, title.as_deref().unwrap_or("Scheduled task"))
+                                            .await?;
+                                        id
+                                    };
+                                    let reply = run_agent_turn(ctx.clone(), &session_id, message).await?;
+                                    Ok((json!({"sessionId": session_id, "reply": reply}), Some(session_id), None, "agent turn completed"))
+                                }
+                                CronTargetInput::WorkflowRun { .. } => Err(AppError::Validation(
+                                    "legacy workflow cron targets are archived and cannot run".into(),
+                                )),
+                            }
+                        }
+                        .await;
+                        let error_message = execution.as_ref().err().map(ToString::to_string);
+                        match &execution {
+                            Ok((_, _, Some(work_id), _)) => {
+                                manager
+                                    .record_work_dispatch(job_id, &run_id, work_id, Utc::now())
                                     .await?;
-                                runtime
-                                    .register_workflow_run(
-                                        &run.run_id,
-                                        workflow_id,
-                                        &workflow.name,
-                                        input.as_deref(),
-                                        &provider_name,
-                                        ctx.provider.model(),
-                                    )
-                                    .await?;
-                                workflow_runner.try_spawn_run(run.run_id.clone())?;
+                            }
+                            Ok((_, session_id, None, summary)) => {
                                 manager
                                     .complete_run(CompleteRunParams {
                                         job_id,
                                         run_id: &run_id,
                                         status: CronRunStatus::Ok,
-                                        summary: Some("workflow run started"),
+                                        summary: Some(*summary),
                                         error: None,
+                                        session_id: session_id.as_deref(),
+                                        work_id: None,
+                                        now: Utc::now(),
+                                    })
+                                    .await?;
+                            }
+                            Err(_) => {
+                                manager
+                                    .complete_run(CompleteRunParams {
+                                        job_id,
+                                        run_id: &run_id,
+                                        status: CronRunStatus::Error,
+                                        summary: None,
+                                        error: error_message.as_deref(),
                                         session_id: None,
-                                        workflow_run_id: Some(&run.run_id),
+                                        work_id: None,
                                         now: Utc::now(),
                                     })
                                     .await?;
-                                json!({"workflowRunId": run.run_id})
                             }
-                            CronTargetInput::AgentTurn {
-                                message,
-                                conversation_id,
-                                title,
-                                ..
-                            } => {
-                                let session_id = if let Some(existing_id) = conversation_id.clone() {
-                                    existing_id
-                                } else {
-                                    ctx.conversation
-                                        .create_conversation_with_id(
-                                            &Uuid::new_v4().to_string(),
-                                            title.as_deref().unwrap_or("Scheduled task"),
-                                        )
-                                        .await?
-                                        .id
-                                };
-                                let reply = run_agent_turn(ctx.clone(), &session_id, message).await?;
-                                manager
-                                    .complete_run(CompleteRunParams {
-                                        job_id,
-                                        run_id: &run_id,
-                                        status: CronRunStatus::Ok,
-                                        summary: Some("agent turn completed"),
-                                        error: None,
-                                        session_id: Some(&session_id),
-                                        workflow_run_id: None,
-                                        now: Utc::now(),
-                                    })
-                                    .await?;
-                                json!({"sessionId": session_id, "reply": reply})
-                            }
-                        };
+                        }
+                        let (output, _, _, _) = execution?;
                         serde_json::to_string_pretty(&output).map_err(|e| AppError::Agent(e.to_string()))
                     }
                     "delete" => {
-                        let job_id = args
-                            .get("jobId")
-                            .and_then(Value::as_str)
-                            .ok_or_else(|| AppError::Validation("jobId is required for delete".to_owned()))?;
+                        let job_id = required_job_id(&args, "delete")?;
                         manager.delete_job(job_id).await?;
                         Ok(format!("cron job deleted: {job_id}"))
                     }
@@ -379,121 +369,87 @@ pub fn cron_manage_tool(
     )
 }
 
-#[cfg(test)]
-mod pilot_tests {
-    use super::*;
-    use crate::{
-        agent_manager::AgentManager, cron_manager::CronScheduleInput, engine::AgentConfig,
-        runtime::AgentRuntime, tool_registry::ToolRegistry,
-    };
-    use rushdino_common::AppError;
-    use rushdino_providers::CompletionsProvider;
-    use sqlx::SqlitePool;
+fn required_job_id<'a>(args: &'a Value, action: &str) -> Result<&'a str> {
+    args.get("jobId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| AppError::Validation(format!("jobId is required for {action}")))
+}
 
-    #[tokio::test]
-    async fn pilot_rejects_both_cron_run_now_targets_before_creating_runs() {
-        let pool = Arc::new(SqlitePool::connect(":memory:").await.expect("memory db"));
-        rushdino_common::db::run_migrations(&pool)
-            .await
-            .expect("run migrations");
-        let cron_manager = Arc::new(CronManager::new(pool.clone()));
-        let workflow_manager = Arc::new(WorkflowManager::new(pool.clone()));
-        let runtime = Arc::new(AgentRuntime::new(pool.clone()));
-        let provider = Arc::new(Provider::Ollama(CompletionsProvider::new(
-            "http://localhost:11434".to_owned(),
-            "test-model".to_owned(),
-            None,
-            None,
-        )));
-        let home = std::env::temp_dir().join(format!("rushdino-cron-pilot-{}", Uuid::new_v4()));
-        let config = AgentConfig {
-            legacy_execution_blocked: true,
-            ..AgentConfig::default()
-        };
-        let conversation = Arc::new(ConversationManager::new(pool.clone()));
-        let memory = Arc::new(MemoryManager::new(home.clone()));
-        let skill_manager = Arc::new(SkillManager::new(home.join("skills")));
-        let registry = Arc::new(ToolRegistry::new_with_legacy_execution_blocked(true));
-        let session_ctx = Arc::new(SessionToolContext::new(Vec::new()));
-        let agent_manager = Arc::new(AgentManager::new(home.join("agents")));
-        let runner = Arc::new(WorkflowRunner {
-            provider: provider.clone(),
-            tool_registry: registry.clone(),
-            session_ctx: Arc::downgrade(&session_ctx),
-            conversation: conversation.clone(),
-            memory: memory.clone(),
-            agent_manager,
-            manager: workflow_manager.clone(),
-            runtime: runtime.clone(),
-            config: config.clone(),
-        });
-        let ctx = AgentTurnCtx {
-            conversation,
-            provider,
-            registry: Arc::downgrade(&registry),
-            session_ctx: Arc::downgrade(&session_ctx),
-            memory,
-            skill_manager,
-            config,
-        };
-        let tool = cron_manage_tool(
-            cron_manager.clone(),
-            ctx,
-            workflow_manager,
-            runner,
-            runtime,
-            "test-provider".to_owned(),
-        );
-        let workflow_target = CronTargetInput::WorkflowRun {
-            workflow_id: "workflow-that-will-not-be-read".to_owned(),
-            input: Some("input".to_owned()),
-            triggered_by: None,
-        };
-        let targets = [
-            CronTargetInput::AgentTurn {
-                message: "run an agent turn".to_owned(),
-                conversation_id: None,
-                title: None,
-                agent_id: None,
-            },
-            workflow_target,
-        ];
-
-        for target in targets {
-            let job = cron_manager
-                .create_job(CreateCronJobInput {
-                    name: "blocked run-now".to_owned(),
-                    description: String::new(),
-                    schedule: CronScheduleInput::Every {
-                        interval_seconds: 3_600,
-                    },
-                    target,
-                    enabled: Some(false),
-                    timezone: None,
-                    reentrant: Some(false),
-                })
-                .await
-                .expect("create cron job");
-
-            let error = tool
-                .execute(json!({"action": "run_now", "jobId": job.id}))
-                .await
-                .expect_err("pilot blocks both cron execution targets");
-
-            assert!(matches!(
-                error,
-                AppError::PilotSetup {
-                    code: "unsupported_in_pilot",
-                    ..
-                }
-            ));
-            assert!(cron_manager
-                .list_runs(&job.id, 10)
-                .await
-                .expect("list cron runs")
-                .is_empty());
+async fn validate_target(
+    ctx: &AgentTurnCtx,
+    work_broker: &dyn crate::system_broker::SystemBroker,
+    target: &CronTargetInput,
+) -> Result<()> {
+    match target {
+        CronTargetInput::WorkRun { work_id, .. } => {
+            let _ = inspect_work_from_tool_context(work_broker, work_id).await?;
+            Ok(())
         }
-
-        let _ = std::fs::remove_dir_all(home);
+        CronTargetInput::AgentTurn {
+            conversation_id, ..
+        } => {
+            crate::ensure_legacy_execution_allowed(ctx.config.legacy_execution_blocked)?;
+            if let Some(conversation_id) = conversation_id {
+                validate_agent_turn_conversation(ctx, conversation_id).await?;
+            }
+            Ok(())
+        }
+        CronTargetInput::WorkflowRun { .. } => Err(AppError::Validation(
+            "legacy workflow cron targets are archived; create a new work_run target".into(),
+        )),
     }
 }
+
+async fn inspect_work_from_tool_context(
+    work_broker: &dyn crate::system_broker::SystemBroker,
+    work_id: &str,
+) -> Result<Value> {
+    let context = current_tool_execution_context().ok_or_else(|| {
+        AppError::Validation("cron Work targets require a trusted conversation context".into())
+    })?;
+    if context.delegation_depth > 0 {
+        return Err(AppError::Validation(
+            "delegated agents cannot schedule Work".into(),
+        ));
+    }
+    let conversation_id = context.conversation_id.ok_or_else(|| {
+        AppError::Validation("cron Work targets require a trusted conversation ID".into())
+    })?;
+    let run_id = context.run_id.ok_or_else(|| {
+        AppError::Validation("cron Work targets require a trusted foreground run ID".into())
+    })?;
+    let tool_call_id = crate::tools::work::current_tool_call_id().ok_or_else(|| {
+        AppError::Validation("cron Work targets require a provider tool-call identity".into())
+    })?;
+    work_broker
+        .work(
+            WorkToolContext {
+                conversation_id,
+                run_id,
+                tool_call_id,
+            },
+            json!({"action": "get", "workId": work_id}),
+        )
+        .await
+}
+
+async fn validate_agent_turn_conversation(ctx: &AgentTurnCtx, conversation_id: &str) -> Result<()> {
+    if conversation_id == MAIN_CONVERSATION_ID {
+        return Err(AppError::Validation(
+            "scheduled agent turns cannot target the main conversation".to_owned(),
+        ));
+    }
+    match ctx.conversation.get_conversation(conversation_id).await {
+        Ok(conversation) if conversation.kind == ConversationKind::User => {
+            Err(AppError::Validation(
+                "scheduled agent turns cannot target user conversations".to_owned(),
+            ))
+        }
+        Ok(_) | Err(AppError::NotFound(_)) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+#[path = "cron_tools_tests.rs"]
+mod tests;

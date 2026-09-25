@@ -32,8 +32,8 @@ enum SmokeTest {
             // ...and a signed one is accepted (this path needs no provider).
             _ = try await api.getJSON("/api/profiles")
             print("smoke: unsigned → 401, signed GET /api/profiles ok")
-            let socket = try ChatSocket(api: api)
-            socket.connect()
+            let socket = try ChatSocket(api: api, conversationID: "desktop")
+            try await socket.connect(conversationID: ConversationSelection.desktopDefaultID)
             try await socket.ping()
             print("smoke: chat socket ok")
             // Send a real chat frame; any server-authored reply (an `error`

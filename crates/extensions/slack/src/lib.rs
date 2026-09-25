@@ -149,6 +149,10 @@ impl SlackAdapter {
                         let incoming = IncomingMessage {
                             channel_id: "slack".to_owned(),
                             sender_id: channel.clone(),
+                            external_thread_id: event["thread_ts"]
+                                .as_str()
+                                .filter(|thread_ts| event["ts"].as_str() != Some(*thread_ts))
+                                .map(ToOwned::to_owned),
                             actor_id,
                             actor_display: None,
                             reply_target: channel.clone(),
@@ -257,12 +261,79 @@ impl ChannelAdapter for SlackAdapter {
             }
         }
     }
+
+    async fn send_message_with_thread(
+        &self,
+        recipient: &str,
+        external_thread_id: Option<&str>,
+        msg: OutgoingMessage,
+    ) -> Result<DeliveryOutcome> {
+        let Some(thread_ts) = external_thread_id else {
+            return self.send_message_with_outcome(recipient, msg).await;
+        };
+        let client = reqwest::Client::new();
+
+        match plan_delivery(&msg, &self.capabilities()) {
+            SlackDeliveryPlan::TextOnly { text } => {
+                post_message(
+                    &client,
+                    &self.bot_token,
+                    slack_text_body_in_thread(recipient, &text, thread_ts),
+                )
+                .await?;
+                Ok(DeliveryOutcome::default())
+            }
+            SlackDeliveryPlan::Degraded { text, reason } => {
+                post_message(
+                    &client,
+                    &self.bot_token,
+                    slack_text_body_in_thread(recipient, &text, thread_ts),
+                )
+                .await?;
+                Ok(DeliveryOutcome {
+                    fallback_reason: Some(reason),
+                })
+            }
+            SlackDeliveryPlan::Native { text, blocks } => {
+                let native_body = serde_json::json!({
+                    "channel": recipient,
+                    "text": text,
+                    "blocks": blocks,
+                    "thread_ts": thread_ts,
+                });
+                if let Err(err) = post_message(&client, &self.bot_token, native_body).await {
+                    let degraded = render_markdown_fallback_message(&msg, &self.capabilities());
+                    post_message(
+                        &client,
+                        &self.bot_token,
+                        slack_text_body_in_thread(recipient, &degraded, thread_ts),
+                    )
+                    .await?;
+                    return Ok(DeliveryOutcome {
+                        fallback_reason: Some(format!(
+                            "slack native thread delivery degraded after API rejection: {err}"
+                        )),
+                    });
+                }
+
+                Ok(DeliveryOutcome::default())
+            }
+        }
+    }
 }
 
 fn slack_text_body(recipient: &str, text: &str) -> serde_json::Value {
     serde_json::json!({
         "channel": recipient,
         "text": text,
+    })
+}
+
+fn slack_text_body_in_thread(recipient: &str, text: &str, thread_ts: &str) -> serde_json::Value {
+    serde_json::json!({
+        "channel": recipient,
+        "text": text,
+        "thread_ts": thread_ts,
     })
 }
 

@@ -19,8 +19,6 @@ fn sample_template(name: &str) -> AgentTemplate {
         color: None,
         model: None,
         inbox_enabled: false,
-        claims_tasks: true,
-        claim_tags: Vec::new(),
         sandbox_policy: None,
     }
 }
@@ -147,6 +145,14 @@ fn markdown_parse_save_and_get_round_trips() {
 }
 
 #[test]
+fn markdown_with_retired_claim_metadata_remains_loadable() {
+    let content = "---\nname: legacy-agent\ndescription: Existing profile\nclaims_tasks: false\nclaim_tags: code, review\n---\n\nKeep this agent available.";
+    let template = parse_agent_markdown(content).expect("legacy front matter is ignored");
+    assert_eq!(template.name, "legacy-agent");
+    assert_eq!(template.system_prompt, "Keep this agent available.");
+}
+
+#[test]
 fn bundled_agent_templates_do_not_pin_models() {
     let common_agents_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../common/src/agents");
     let entries = read_dir(&common_agents_dir).expect("bundled agents dir should exist");
@@ -190,7 +196,10 @@ fn bundled_agent_templates_define_expected_team_skills() {
 
     assert_eq!(designer.skills.as_deref(), Some("image-generator"));
     assert_eq!(planner.skills.as_deref(), Some("skill-creator"));
-    assert_eq!(workflow_generator.skills.as_deref(), Some("skill-creator"));
+    assert_eq!(
+        workflow_generator.skills.as_deref(),
+        Some("workflow-orchestration")
+    );
     assert!(writer.skills.is_none());
 }
 

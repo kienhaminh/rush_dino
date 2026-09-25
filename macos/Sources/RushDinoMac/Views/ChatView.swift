@@ -171,7 +171,7 @@ private struct EmptyChatState: View {
 
     private let starters = [
         ("Ask what RushDino can do", "sparkles"),
-        ("Show the kanban board", "rectangle.split.3x1"),
+        ("Plan a multi-step workflow", "arrow.triangle.branch"),
         ("Schedule a daily standup summary at 9am", "calendar"),
     ]
 

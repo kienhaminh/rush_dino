@@ -3,8 +3,8 @@ import XCTest
 @testable import RushDinoCore
 
 final class ChatSocketParseTests: XCTestCase {
-    private func parse(_ json: String) -> ChatSocketEvent? {
-        ChatSocket.parse(Data(json.utf8))
+    private func parse(_ json: String, expectedConversationID: String? = nil) -> ChatSocketEvent? {
+        ChatSocket.parse(Data(json.utf8), expectedConversationID: expectedConversationID)
     }
 
     func testStreamingFrames() {
@@ -53,6 +53,25 @@ final class ChatSocketParseTests: XCTestCase {
         XCTAssertEqual(request.spec.fields.map(\.name), ["token", "env"])
         XCTAssertTrue(request.spec.fields[0].secret)
         XCTAssertEqual(request.spec.fields[1].options.first?.value, "prod")
+    }
+
+    func testConversationActivityContainsMetadataOnlyAndOtherConversationFramesAreDropped() {
+        let activity = #"{"type":"conversation_activity","conversation_id":"telegram-1","source":"telegram","activity":"user_message"}"#
+        XCTAssertEqual(
+            parse(activity, expectedConversationID: "desktop"),
+            .conversationActivity(conversationID: "telegram-1", source: "telegram", activity: "user_message")
+        )
+        XCTAssertNil(parse(
+            #"{"type":"assistant_message","conversation_id":"telegram-1","content":"private"}"#,
+            expectedConversationID: "desktop"
+        ))
+        XCTAssertEqual(
+            parse(
+                #"{"type":"conversation_activity","conversation_id":"telegram-1","source":"telegram","activity":"user_message","content":"private"}"#,
+                expectedConversationID: "desktop"
+            ),
+            .conversationActivity(conversationID: "telegram-1", source: "telegram", activity: "user_message")
+        )
     }
 
     func testConversationDetailDecodesCamelCasePendingInputRequests() throws {

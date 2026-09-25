@@ -160,8 +160,6 @@ mod pilot_tests {
                 color: None,
                 model: None,
                 inbox_enabled: true,
-                claims_tasks: true,
-                claim_tags: vec![],
                 sandbox_policy: None,
             })
             .expect("seed recipient");

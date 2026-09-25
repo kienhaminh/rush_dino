@@ -9,14 +9,12 @@ use rushdino_security::guardrail::pipeline::GuardrailPipeline;
 use sqlx::SqlitePool;
 
 use crate::{
-    agent_health_store::AgentHealthStore,
     agent_manager::AgentManager,
     agent_message_store::AgentMessageStore,
     agent_task_memory::AgentTaskMemory,
     conversation::ConversationManager,
     cron_manager::CronManager,
     engine::AgentConfig,
-    kanban_store::KanbanStore,
     knowledge_graph::KnowledgeGraphAccess,
     memory::MemoryManager,
     runtime::AgentRuntime,
@@ -26,6 +24,7 @@ use crate::{
     tools::{
         agent_inbox::AgentInboxTool,
         bash::ShellExecTool,
+        conversation_history::ConversationHistoryTool,
         cron_tools::{cron_list_tool, cron_manage_tool, AgentTurnCtx},
         delegate_to_agent::DelegateToAgentTool,
         file_edit::FileEditTool,
@@ -34,22 +33,17 @@ use crate::{
         glob_search::GlobSearchTool,
         grep_search::GrepSearchTool,
         image::ImageTool,
-        kanban_tools::{ClaimTaskTool, PostTaskTool, ReviewTaskTool, UpdateTaskTool},
         knowledge_graph::KnowledgeGraphTool,
         memory_search::MemorySearchTool,
         memory_write::MemoryWriteTool,
         present_message::PresentMessageTool,
         request_user_input::RequestUserInputTool,
-        run_workflow::RunWorkflowTool,
         session_tools::{SessionManageTool, SessionSendTool},
         spawn_agent::SpawnAgentTool,
-        team_status::TeamStatusTool,
         web_fetch::WebFetchTool,
         web_search::WebSearchTool,
-        workflow_manage::WorkflowManageTool,
+        work::WorkTool,
     },
-    workflow_manager::WorkflowManager,
-    workflow_runner::WorkflowRunner,
 };
 
 /// All inputs required to build a set of agent engine dependencies.
@@ -75,17 +69,13 @@ pub struct EngineDeps {
     pub memory: Arc<MemoryManager>,
     pub skill_manager: Arc<SkillManager>,
     pub agent_manager: Arc<AgentManager>,
-    pub workflow_manager: Arc<WorkflowManager>,
-    pub kanban_store: Arc<KanbanStore>,
     pub cron_manager: Arc<CronManager>,
-    pub workflow_runner: Arc<WorkflowRunner>,
+    pub work_broker: SharedSystemBroker,
     pub task_memory: Arc<AgentTaskMemory>,
-    pub health_store: Arc<AgentHealthStore>,
     pub message_store: Arc<AgentMessageStore>,
     pub session_ctx: Arc<SessionToolContext>,
     pub home_dir: std::path::PathBuf,
     pub broadcast_tx: tokio::sync::broadcast::Sender<serde_json::Value>,
-    pub task_notify: Arc<tokio::sync::Notify>,
     pub message_notify: Arc<tokio::sync::Notify>,
 }
 
@@ -97,7 +87,7 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
         brave_api_key,
         gemini_api_key,
         config,
-        runtime,
+        runtime: _,
         system_broker,
         knowledge_graph,
         guardrail_pipeline: _guardrail_pipeline,
@@ -105,13 +95,9 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
     } = input;
     let memory = Arc::new(MemoryManager::new(home_dir.clone()));
     let skills = Arc::new(SkillManager::new(home_dir.join("skills")));
-    let workflow_manager = Arc::new(WorkflowManager::new(pool.clone()));
     let cron_manager = Arc::new(CronManager::new(pool.clone()));
     let task_memory = Arc::new(AgentTaskMemory::new(home_dir.clone()));
-    let task_notify = Arc::new(tokio::sync::Notify::new());
     let message_notify = Arc::new(tokio::sync::Notify::new());
-    let kanban_store = Arc::new(KanbanStore::with_notify(pool.clone(), task_notify.clone()));
-    let health_store = Arc::new(AgentHealthStore::new(pool.clone()));
     let message_store = Arc::new(AgentMessageStore::with_notify(
         pool.clone(),
         message_notify.clone(),
@@ -129,10 +115,7 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
     // Clone all variables needed inside Arc::new_cyclic closures before they
     // capture them. The closures are SYNC so all construction inside must be sync.
     let agent_manager_c2 = agent_manager.clone();
-    let agent_manager_c3 = agent_manager.clone();
     let memory_c = memory.clone();
-    let workflow_manager_c = workflow_manager.clone();
-    let workflow_manager_c3 = workflow_manager.clone();
     let home_c = home_dir.clone();
     let brave_c = brave_api_key.clone();
     let system_broker_c = system_broker.clone();
@@ -168,10 +151,7 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
         r.register(RequestUserInputTool::new(system_broker_c.clone()));
         r.register(MemorySearchTool::new(memory_c.clone()));
         r.register(MemoryWriteTool::new(memory_c, graph_c.clone()));
-        r.register(WorkflowManageTool::new(
-            workflow_manager_c,
-            agent_manager_c3,
-        ));
+        r.register(WorkTool::new(system_broker_c.clone()));
         if let Some(graph) = graph_c {
             r.register(KnowledgeGraphTool::new(graph));
         }
@@ -182,15 +162,9 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
     // Build WebFetchTool, attaching the provider.
     let web_fetch = WebFetchTool::new().with_provider(provider.clone());
     registry.register(web_fetch);
+    registry.register(ConversationHistoryTool::new(pool.clone()));
     registry.register(SessionManageTool::new(conversation.clone()));
     registry.register(cron_list_tool(cron_manager.clone()));
-
-    // Kanban task board tools for inter-agent collaboration.
-    registry.register(PostTaskTool::new(kanban_store.clone()));
-    registry.register(ClaimTaskTool::new(kanban_store.clone()));
-    registry.register(UpdateTaskTool::new(kanban_store.clone()));
-    registry.register(ReviewTaskTool::new(kanban_store.clone()));
-    registry.register(TeamStatusTool::new(kanban_store.clone()));
 
     // Inter-agent messaging tool.
     registry.register(AgentInboxTool::new(
@@ -198,37 +172,12 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
         agent_manager.clone(),
     ));
 
-    let _ = system_broker;
-
-    // Use OnceLock so WorkflowRunner built inside the session_ctx closure can be
-    // retrieved outside for storage in EngineDeps.
-    let workflow_runner_once: Arc<std::sync::OnceLock<Arc<WorkflowRunner>>> =
-        Arc::new(std::sync::OnceLock::new());
-
     // Build SessionToolContext with Arc::new_cyclic so that tools which need a
-    // Weak<SessionToolContext> back-reference (ToolSearchTool, SessionSendTool,
-    // cron_manage_tool, WorkflowRunner) can be registered/constructed inside the
+    // Weak<SessionToolContext> back-reference (SessionSendTool,
+    // DelegateToAgentTool, cron_manage_tool) can be registered/constructed inside the
     // closure without a retain cycle:
     //   SessionToolContext.pool → Arc<Tool> → Weak<SessionToolContext>
-    let workflow_runner_once_c = workflow_runner_once.clone();
     let session_ctx = Arc::new_cyclic(|weak: &Weak<SessionToolContext>| {
-        // WorkflowRunner and cron_manage need session_ctx; build WorkflowRunner here.
-        let workflow_runner = Arc::new(WorkflowRunner {
-            provider: provider.clone(),
-            tool_registry: registry.clone(),
-            session_ctx: weak.clone(),
-            conversation: conversation.clone(),
-            memory: memory.clone(),
-            agent_manager: agent_manager.clone(),
-            manager: workflow_manager.clone(),
-            runtime: runtime.clone(),
-            config: config.clone(),
-        });
-        let _ = workflow_runner_once_c.set(workflow_runner.clone());
-        registry.register(RunWorkflowTool::new(
-            workflow_manager_c3,
-            workflow_runner.clone(),
-        ));
         registry.register(SessionSendTool::new(
             conversation.clone(),
             provider.clone(),
@@ -263,20 +212,11 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
                 skill_manager: skills.clone(),
                 config: config.clone(),
             },
-            workflow_manager.clone(),
-            workflow_runner.clone(),
-            runtime.clone(),
-            provider.model().to_owned(),
+            system_broker.clone(),
         ));
         let pool = registry.all_tools();
         SessionToolContext::new(pool)
     });
-
-    // SAFETY: session_ctx's Arc::new_cyclic closure always sets workflow_runner_once.
-    let workflow_runner = workflow_runner_once
-        .get()
-        .expect("workflow_runner set inside session_ctx closure")
-        .clone();
 
     Ok(EngineDeps {
         pool: pool.clone(),
@@ -285,17 +225,13 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
         memory,
         skill_manager: skills,
         agent_manager,
-        workflow_manager,
-        kanban_store,
-        health_store,
         message_store,
         cron_manager,
-        workflow_runner,
+        work_broker: system_broker,
         task_memory,
         session_ctx,
         home_dir,
         broadcast_tx,
-        task_notify,
         message_notify,
     })
 }

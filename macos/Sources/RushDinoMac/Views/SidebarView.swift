@@ -8,10 +8,16 @@ struct SidebarView: View {
 
     private var selection: Binding<Selection?> {
         Binding(
-            get: { store.selection },
+            get: {
+                if case .workspace(.chat) = store.selection {
+                    return .conversation(store.selectedConversationID)
+                }
+                return store.selection
+            },
             set: { newValue in
                 switch newValue {
                 case .workspace(let destination): store.loadDestination(destination)
+                case .conversation(let id): store.selectConversation(id: id)
                 case .settings: store.openSettings()
                 case nil: break
                 }
@@ -27,6 +33,33 @@ struct SidebarView: View {
                 ForEach(Destination.quick, id: \.self) { destination in
                     Label(destination.title, systemImage: destination.symbol)
                         .tag(Selection.workspace(destination))
+                }
+            }
+            if !store.conversations.isEmpty {
+                Section("Conversations") {
+                    ForEach(store.conversations) { conversation in
+                        Label {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(conversation.displayTitle).lineLimit(1)
+                                    Meta(text: conversation.source)
+                                }
+                                Spacer(minLength: 4)
+                                if let count = store.conversationActivityCount[conversation.id], count > 0 {
+                                    Text(count > 99 ? "99+" : String(count))
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(Theme.panel)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Theme.moss, in: Capsule())
+                                        .accessibilityLabel("\(count) new updates")
+                                }
+                            }
+                        } icon: {
+                            Image(systemName: Self.symbol(for: conversation.source))
+                        }
+                        .tag(Selection.conversation(conversation.id))
+                    }
                 }
             }
             Section("Workspace") {
@@ -70,5 +103,17 @@ struct SidebarView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
+    }
+
+    private static func symbol(for source: String) -> String {
+        switch source.lowercased() {
+        case "desktop": "macbook"
+        case "mobile": "iphone"
+        case "telegram": "paperplane"
+        case "discord": "bubble.left.and.bubble.right"
+        case "slack": "number"
+        case "legacy": "archivebox"
+        default: "bubble.left"
+        }
     }
 }

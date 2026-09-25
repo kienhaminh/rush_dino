@@ -21,10 +21,9 @@ use crate::{
     memory::MemoryManager,
     react_loop::StreamingEvent,
     runtime::{AgentRuntime, RunSnapshot},
+    system_broker::SharedSystemBroker,
     tool_registry::{SessionToolContext, ToolRegistry},
     usage_metrics_store::UsageMetricsStore,
-    workflow_manager::WorkflowManager,
-    workflow_runner::WorkflowRunner,
 };
 
 #[derive(Debug, Clone)]
@@ -88,16 +87,13 @@ pub struct AgentEngine {
     pub(crate) memory: Arc<MemoryManager>,
     pub(crate) skill_manager: Arc<crate::skill_manager::SkillManager>,
     pub(crate) agent_manager: Arc<AgentManager>,
-    pub(crate) workflow_manager: Arc<WorkflowManager>,
-    pub(crate) kanban_store: Arc<crate::kanban_store::KanbanStore>,
     pub(crate) cron_manager: Arc<CronManager>,
-    pub(crate) workflow_runner: Arc<WorkflowRunner>,
+    pub(crate) work_broker: SharedSystemBroker,
     pub(crate) usage_metrics: Arc<UsageMetricsStore>,
     pub(crate) provider_name: String,
     pub(crate) auth_method: AuthMethod,
     pub(crate) knowledge_graph: Option<Arc<dyn KnowledgeGraphAccess>>,
     pub(crate) session_ctx: Arc<SessionToolContext>,
-    pub(crate) health_store: Arc<crate::agent_health_store::AgentHealthStore>,
     pub(crate) message_store: Arc<crate::agent_message_store::AgentMessageStore>,
     pub(crate) config: AgentConfig,
     /// Shared runtime override — same Arc as RuntimeState.thinking_level_override.
@@ -254,10 +250,6 @@ mod config_tests {
     }
 }
 
-#[cfg(test)]
-#[path = "engine_pilot_tests.rs"]
-mod pilot_dispatcher_tests;
-
 impl AgentEngine {
     pub fn new(
         input: crate::engine_deps::EngineBuildInput,
@@ -273,26 +265,6 @@ impl AgentEngine {
         let usage_metrics = Arc::new(UsageMetricsStore::new(deps.pool.clone()));
 
         if !config.legacy_execution_blocked {
-            // Start the kanban dispatcher background loop. It polls the backlog and
-            // auto-executes matched tasks using isolated react loops.
-            let dispatcher = Arc::new(crate::kanban_dispatcher::KanbanDispatcher {
-                store: deps.kanban_store.clone(),
-                agent_manager: deps.agent_manager.clone(),
-                provider: provider.clone(),
-                config: config.clone(),
-                registry: Arc::downgrade(&deps.tool_registry),
-                session_ctx: Arc::downgrade(&deps.session_ctx),
-                memory: deps.memory.clone(),
-                skill_manager: deps.skill_manager.clone(),
-                conversation: deps.conversation.clone(),
-                task_memory: deps.task_memory.clone(),
-                health_store: deps.health_store.clone(),
-                home_dir: deps.home_dir.clone(),
-                broadcast_tx: deps.broadcast_tx.clone(),
-                task_notify: deps.task_notify.clone(),
-            });
-            dispatcher.start();
-
             let inbox_dispatcher = Arc::new(crate::inbox_dispatcher::InboxDispatcher::new(
                 deps.message_store.clone(),
                 deps.agent_manager.clone(),
@@ -315,16 +287,13 @@ impl AgentEngine {
             memory: deps.memory,
             skill_manager: deps.skill_manager,
             agent_manager: deps.agent_manager,
-            workflow_manager: deps.workflow_manager,
-            kanban_store: deps.kanban_store,
             cron_manager: deps.cron_manager,
-            workflow_runner: deps.workflow_runner,
+            work_broker: deps.work_broker,
             usage_metrics,
             provider_name,
             auth_method,
             knowledge_graph,
             session_ctx: deps.session_ctx,
-            health_store: deps.health_store,
             message_store: deps.message_store,
             config,
             thinking_level_override: Arc::new(RwLock::new(None)),

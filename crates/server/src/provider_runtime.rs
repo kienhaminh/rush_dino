@@ -213,12 +213,18 @@ pub async fn refresh_runtime_from_disk(
             }
             let engine = Arc::new(engine_inner);
 
+            runtime.set_graph_profile(Some((
+                resolved.profile_id.clone(),
+                engine.workflow_model().to_owned(),
+            )));
+
             status.effective_profile_id = Some(resolved.profile_id);
             status.effective_provider_kind = Some(resolved.provider_kind);
             status.unavailable_error = None;
             runtime.update_available(config, engine, knowledge_graph_service, status);
         }
         Err(err) => {
+            runtime.set_graph_profile(None);
             status.unavailable_error = Some(err.to_string());
             tracing::warn!("runtime refresh unavailable: {err}");
             runtime.update_unavailable(config, status);
