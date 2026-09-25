@@ -29,6 +29,8 @@ pub struct AgentListItem {
     pub tools: Option<String>,
     pub inbox_enabled: bool,
     pub data_capable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claim_tags: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -457,6 +459,7 @@ pub(crate) fn agent_to_list_item(
         tools: agent.tools,
         inbox_enabled: agent.inbox_enabled,
         data_capable,
+        claim_tags: agent.claim_tags,
     }
 }
 
@@ -636,6 +639,7 @@ mod tests {
                     inject: Default::default(),
                 }],
             }),
+            claim_tags: None,
         };
 
         let value = serde_json::to_value(item).expect("agent list item should serialize");
@@ -655,6 +659,7 @@ mod tests {
             inbox_enabled: true,
             data_capable: false,
             sandbox_policy: None,
+            claim_tags: None,
         };
 
         let value = serde_json::to_value(item).expect("agent list item should serialize");

@@ -133,6 +133,7 @@ mod tests {
             color: None,
             model: None,
             inbox_enabled: false,
+            claim_tags: None,
             sandbox_policy: None,
         }];
         let msg = system_message(&config, &memory, vec![], &session_ctx, &agents);

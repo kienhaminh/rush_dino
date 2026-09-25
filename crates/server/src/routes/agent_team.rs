@@ -22,6 +22,7 @@ pub struct PersistTeammateRequest {
     pub inbox_enabled: Option<bool>,
     #[serde(default)]
     pub data_capable: bool,
+    pub claim_tags: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -80,6 +81,7 @@ pub async fn persist_agent(
         skills: payload.skills,
         inbox_enabled: payload.inbox_enabled,
         data_capable: payload.data_capable,
+        claim_tags: payload.claim_tags,
     })?;
     let workspace = agent_workspace(&config.data_dir.join("agents"), &template.name);
     Ok(Json(agent_to_list_item(template, workspace, false)))

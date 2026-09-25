@@ -27,6 +27,9 @@ pub struct AgentTemplate {
     /// Whether this agent should auto-consume inter-agent inbox messages.
     #[serde(default)]
     pub inbox_enabled: bool,
+    /// Informational list of claim tags (e.g. "data, analytics, statistics").
+    #[serde(default)]
+    pub claim_tags: Option<String>,
     /// Optional sandbox policy loaded from `{agents_dir}/{name}/sandbox.yaml`.
     /// Present only when the file exists; absent for agents without a sandbox config.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -74,6 +77,7 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
     let mut color: Option<String> = None;
     let mut model: Option<String> = None;
     let mut inbox_enabled: Option<bool> = None;
+    let mut claim_tags: Option<String> = None;
 
     for line in front_matter.lines() {
         if let Some(colon_pos) = line.find(':') {
@@ -88,6 +92,7 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
                 "color" => color = Some(value),
                 "model" => model = Some(value),
                 "inbox_enabled" => inbox_enabled = Some(value == "true"),
+                "claim_tags" => claim_tags = Some(value),
                 _ => {}
             }
         }
@@ -105,6 +110,7 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
         color,
         model,
         inbox_enabled: inbox_enabled.unwrap_or(false),
+        claim_tags,
         // sandbox_policy is populated by AgentManager::get/list after parsing.
         sandbox_policy: None,
     })
@@ -260,6 +266,9 @@ impl AgentManager {
         }
         if template.inbox_enabled {
             content.push_str("inbox_enabled: true\n");
+        }
+        if let Some(claim_tags) = &template.claim_tags {
+            content.push_str(&format!("claim_tags: {}\n", claim_tags));
         }
         content.push_str("---\n\n");
         content.push_str(&template.system_prompt);

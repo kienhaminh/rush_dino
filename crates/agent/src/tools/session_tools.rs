@@ -419,6 +419,7 @@ mod tests {
                 color: None,
                 model: None,
                 inbox_enabled: false,
+                claim_tags: None,
                 sandbox_policy: None,
             })
             .unwrap();

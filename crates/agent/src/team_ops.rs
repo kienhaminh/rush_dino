@@ -34,6 +34,7 @@ pub struct PersistTeammateInput {
     pub skills: Option<String>,
     pub inbox_enabled: Option<bool>,
     pub data_capable: bool,
+    pub claim_tags: Option<String>,
 }
 
 /// Work the operator (or another agent) wants a named teammate to take.
@@ -141,6 +142,9 @@ pub fn persist_teammate(
         inbox_enabled: input
             .inbox_enabled
             .unwrap_or_else(|| existing.as_ref().map(|t| t.inbox_enabled).unwrap_or(true)),
+        claim_tags: input
+            .claim_tags
+            .or_else(|| existing.as_ref().and_then(|t| t.claim_tags.clone())),
         sandbox_policy: existing.as_ref().and_then(|t| t.sandbox_policy.clone()),
     };
 

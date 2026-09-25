@@ -121,7 +121,8 @@ async fn persist_then_list_returns_new_teammate_with_role() {
             "name": "csv wrangler",
             "description": role,
             "systemPrompt": "You clean CSVs on this machine.",
-            "dataCapable": true
+            "dataCapable": true,
+            "claimTags": "csv, tabular, clean"
         }),
     )
     .await;
@@ -129,6 +130,7 @@ async fn persist_then_list_returns_new_teammate_with_role() {
     assert_eq!(created["id"], "csv-wrangler");
     assert_eq!(created["description"], role);
     assert_eq!(created["dataCapable"], true);
+    assert_eq!(created["claimTags"], "csv, tabular, clean");
 
     let (status, listed) = send_json(&app, Method::GET, "/api/agents", json!({})).await;
     assert_eq!(status, StatusCode::OK);
@@ -139,6 +141,7 @@ async fn persist_then_list_returns_new_teammate_with_role() {
         .expect("persisted teammate should appear in GET /api/agents");
     assert_eq!(found["description"], role);
     assert_eq!(found["dataCapable"], true);
+    assert_eq!(found["claimTags"], "csv, tabular, clean");
 
     let _ = std::fs::remove_dir_all(&home);
 }
