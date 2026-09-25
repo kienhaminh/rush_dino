@@ -80,7 +80,7 @@ public final class APIClient: Sendable {
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        // Sign over the exact path + query and the exact body bytes sent.
+        // Sign over the path and the exact body bytes sent.
         request.setValue(
             authorization(method: method, path: path, body: body ?? Data()),
             forHTTPHeaderField: "Authorization"
