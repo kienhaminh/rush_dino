@@ -27,7 +27,7 @@ jobs:
         run: cargo test --workspace
 
   desktop-macos:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - name: Build native macOS app
