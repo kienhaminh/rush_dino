@@ -28,7 +28,9 @@ final class AppStore {
     var selection: Selection? = .workspace(.chat)
     var sidebarVisible = true
     static let defaultDesktopConversationID = ConversationSelection.desktopDefaultID
-    private(set) var selectedConversationID: String
+    /// The desktop has one chat; other threads open only via deep links
+    /// (e.g. a workflow's source), so every launch starts on the desktop chat.
+    private(set) var selectedConversationID = AppStore.defaultDesktopConversationID
     var conversations: [ConversationSummary] = []
     var conversationActivityCount: [String: Int] = [:]
     /// Only the selected conversation's transcript is projected into the chat.
@@ -66,11 +68,6 @@ final class AppStore {
     @ObservationIgnored private var socket: ChatSocket?
     @ObservationIgnored private var conversationSocketRequestID = UUID()
     @ObservationIgnored private var conversationListPollingTask: Task<Void, Never>?
-
-    init() {
-        selectedConversationID = UserDefaults.standard.string(forKey: "activeConversationID")
-            ?? Self.defaultDesktopConversationID
-    }
 
     var selectedConversation: ConversationSummary? {
         conversations.first { $0.id == selectedConversationID }
@@ -165,7 +162,6 @@ final class AppStore {
         conversationActivityCount[id] = nil
         let changed = id != selectedConversationID
         selectedConversationID = id
-        UserDefaults.standard.set(id, forKey: "activeConversationID")
         selection = .conversation(id)
         guard changed else { return }
 

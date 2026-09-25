@@ -196,9 +196,9 @@ public struct InputRequest: Decodable, Identifiable, Hashable, Sendable {
 public enum Destination: String, CaseIterable, Hashable, Sendable {
     case chat, search, automations, agents, sessions, workflows, knowledgeGraph, approvals, logs
 
-    public static let quick: [Destination] = [.search, .automations]
-    public static let workspace: [Destination] = [
-        .agents, .sessions, .workflows, .knowledgeGraph, .approvals, .logs,
+    /// Sections listed under the chat row, in sidebar order.
+    public static let sections: [Destination] = [
+        .workflows, .automations, .agents, .approvals, .search, .sessions, .knowledgeGraph, .logs,
     ]
 
     public var title: String {
