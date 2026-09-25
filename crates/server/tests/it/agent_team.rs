@@ -147,6 +147,41 @@ async fn persist_then_list_returns_new_teammate_with_role() {
 }
 
 #[tokio::test]
+async fn create_rejects_an_existing_agent_id() {
+    let home = std::env::temp_dir().join(format!("rushdino-team-dup-{}", uuid::Uuid::new_v4()));
+    let app = create_test_app(&home).await;
+    let before = std::fs::read_to_string(home.join("agents").join("writer.md")).unwrap();
+
+    // "Writer" normalizes to the seeded "writer" id.
+    let (status, body) = send_json(
+        &app,
+        Method::POST,
+        "/api/agents",
+        json!({ "name": "Writer", "description": "Impostor", "create": true }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(body["error"].as_str().unwrap().contains("writer"));
+    assert_eq!(
+        std::fs::read_to_string(home.join("agents").join("writer.md")).unwrap(),
+        before,
+        "a rejected create must leave the existing agent untouched"
+    );
+
+    let (status, updated) = send_json(
+        &app,
+        Method::POST,
+        "/api/agents",
+        json!({ "name": "writer", "description": "Edits prose" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["description"], "Edits prose");
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[tokio::test]
 async fn assign_records_chosen_agent_identity() {
     let home = std::env::temp_dir().join(format!("rushdino-team-assign-{}", uuid::Uuid::new_v4()));
     let app = create_test_app(&home).await;
