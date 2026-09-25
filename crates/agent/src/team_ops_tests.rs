@@ -31,7 +31,6 @@ fn persist_input(name: &str, description: &str) -> PersistTeammateInput {
         system_prompt: format!("You are {name}."),
         icon: Some("📊".to_owned()),
         data_capable: true,
-        claim_tags: vec!["data".to_owned()],
         ..PersistTeammateInput::default()
     }
 }

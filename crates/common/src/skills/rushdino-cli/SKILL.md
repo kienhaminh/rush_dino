@@ -1,8 +1,8 @@
 ---
 name: rushdino-cli
-description: Use the rushdino CLI to manage RushDino system operations. Covers session management, sending messages to agents, triggering workflows, viewing the kanban board, posting or updating tasks, and approving pending requests. Use when you need to interact with the RushDino system programmatically rather than through tool calls.
+description: Use the rushdino CLI to manage RushDino system operations. Covers session management, sending messages to agents, triggering workflows, and approving pending requests. Use when you need to interact with the RushDino system programmatically rather than through tool calls.
 category: system
-tags: rushdino, cli, sessions, workflows, kanban, approvals
+tags: rushdino, cli, sessions, workflows, approvals
 ---
 
 # rushdino CLI Reference
@@ -35,23 +35,20 @@ If the server is not running, commands exit non-zero with a clear error on stder
 
 ---
 
-## Workflows
+## Workflow recovery
 
 | Command | Purpose | Example |
 |---------|---------|---------|
-| `rushdino workflow list [--json]` | List all workflows | `rushdino workflow list --json` |
-| `rushdino workflow get <id> [--json]` | Get workflow details | `rushdino workflow get wf-id --json` |
-| `rushdino workflow run <id> [--input <text>] [--json]` | Trigger a workflow run | `rushdino workflow run wf-id --input "process this" --json` |
+| `rushdino workflow list [--json]` | List durable workflows | `rushdino workflow list --json` |
+| `rushdino workflow get <id> [--json]` | Inspect a workflow and its attempts | `rushdino workflow get work-id --json` |
+| `rushdino workflow pause <id> [--json]` | Pause a running workflow | `rushdino workflow pause work-id --json` |
+| `rushdino workflow resume <id> [--json]` | Resume a paused workflow | `rushdino workflow resume work-id --json` |
+| `rushdino workflow cancel <id> [--json]` | Cancel a workflow | `rushdino workflow cancel work-id --json` |
+| `rushdino workflow retry <id> [--json]` | Retry a failed workflow within saved limits | `rushdino workflow retry work-id --json` |
+
+Create and start durable Work through the `work` tool; the CLI is for inspection and recovery.
 
 ---
-
-## Kanban
-
-| Command | Purpose | Example |
-|---------|---------|---------|
-| `rushdino kanban board [--json]` | View the full kanban board | `rushdino kanban board --json` |
-| `rushdino kanban list [--status <status>] [--agent <name>] [--json]` | List tasks with optional filters | `rushdino kanban list --status todo --json` |
-| `rushdino kanban get <id> [--json]` | Get details for a specific task | `rushdino kanban get task-id --json` |
 
 ---
 

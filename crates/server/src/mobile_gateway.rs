@@ -11,8 +11,8 @@ use uuid::Uuid;
 
 use rushdino_common::{AppError, Result};
 use rushdino_gateway::{
-    AdapterContext, ChannelAdapter, GatewayAdapterCapabilities, GatewayRichDeliveryMode,
-    IncomingMessage, OutgoingMessage, PreviewUpdateOutcome,
+    AdapterContext, ChannelAdapter, DeliveryContext, DeliveryOutcome, GatewayAdapterCapabilities,
+    GatewayRichDeliveryMode, IncomingMessage, OutgoingMessage, PreviewUpdateOutcome,
 };
 
 type ResponseTx = mpsc::UnboundedSender<String>;
@@ -224,6 +224,7 @@ impl MobileGatewayAdapter {
             let incoming = IncomingMessage {
                 channel_id: "mobile".to_owned(),
                 sender_id: sender_id.clone(),
+                external_thread_id: None,
                 actor_id: sender_id.clone(),
                 actor_display: None,
                 reply_target: sender_id,
@@ -238,11 +239,71 @@ impl MobileGatewayAdapter {
     }
 
     async fn send_event(&self, recipient: &str, payload: serde_json::Value) -> Result<()> {
-        let channels = self.response_channels.lock().await;
-        if let Some(tx) = channels.get(recipient) {
-            let _ = tx.send(payload.to_string());
+        let mut channels = self.response_channels.lock().await;
+        let Some(tx) = channels.get(recipient) else {
+            return Err(AppError::DeliveryUnavailable(format!(
+                "mobile recipient {recipient} is disconnected"
+            )));
+        };
+        if tx.send(payload.to_string()).is_err() {
+            channels.remove(recipient);
+            return Err(AppError::DeliveryUnavailable(format!(
+                "mobile recipient {recipient} disconnected before delivery"
+            )));
         }
         Ok(())
+    }
+
+    async fn update_preview_for_context(
+        &self,
+        context: &DeliveryContext,
+        recipient: &str,
+        text: &str,
+    ) -> Result<PreviewUpdateOutcome> {
+        let key = preview_key(recipient, &context.run_id);
+        let mut previews = self.preview_snapshots.lock().await;
+        let previous = previews.insert(key, text.to_owned()).unwrap_or_default();
+        drop(previews);
+
+        let delta = if let Some(delta) = text.strip_prefix(&previous) {
+            delta.to_owned()
+        } else {
+            self.send_context_event(recipient, context, json!({ "type": "assistant_reset" }))
+                .await?;
+            text.to_owned()
+        };
+        self.send_context_event(
+            recipient,
+            context,
+            json!({
+                "type": "chat_chunk",
+                "delta": delta,
+                "tool_calls": [],
+                "done": false,
+            }),
+        )
+        .await?;
+        Ok(PreviewUpdateOutcome {
+            started: previous.is_empty(),
+            fallback_reason: None,
+        })
+    }
+
+    async fn send_context_event(
+        &self,
+        recipient: &str,
+        context: &DeliveryContext,
+        mut payload: serde_json::Value,
+    ) -> Result<()> {
+        if let Some(object) = payload.as_object_mut() {
+            object.insert("run_id".to_owned(), json!(context.run_id));
+            object.insert("conversation_id".to_owned(), json!(context.conversation_id));
+            object.insert("source".to_owned(), json!(context.source));
+            if let Some(message_id) = context.message_id.as_deref() {
+                object.insert("message_id".to_owned(), json!(message_id));
+            }
+        }
+        self.send_event(recipient, payload).await
     }
 }
 
@@ -291,6 +352,25 @@ impl ChannelAdapter for MobileGatewayAdapter {
         .await
     }
 
+    async fn send_message_with_context(
+        &self,
+        recipient: &str,
+        context: &DeliveryContext,
+        msg: OutgoingMessage,
+    ) -> Result<DeliveryOutcome> {
+        self.send_context_event(
+            recipient,
+            context,
+            json!({
+                "type": "assistant_message",
+                "content": msg.fallback_text,
+                "rich_content": msg,
+            }),
+        )
+        .await?;
+        Ok(DeliveryOutcome::default())
+    }
+
     async fn update_preview(
         &self,
         run_id: &str,
@@ -331,6 +411,16 @@ impl ChannelAdapter for MobileGatewayAdapter {
         })
     }
 
+    async fn update_preview_with_context(
+        &self,
+        context: &DeliveryContext,
+        recipient: &str,
+        text: &str,
+    ) -> Result<PreviewUpdateOutcome> {
+        self.update_preview_for_context(context, recipient, text)
+            .await
+    }
+
     async fn finalize_preview(&self, run_id: &str, recipient: &str) -> Result<()> {
         self.preview_snapshots
             .lock()
@@ -349,6 +439,28 @@ impl ChannelAdapter for MobileGatewayAdapter {
         .await
     }
 
+    async fn finalize_preview_with_context(
+        &self,
+        context: &DeliveryContext,
+        recipient: &str,
+    ) -> Result<()> {
+        self.preview_snapshots
+            .lock()
+            .await
+            .remove(&preview_key(recipient, &context.run_id));
+        self.send_context_event(
+            recipient,
+            context,
+            json!({
+                "type": "chat_chunk",
+                "delta": "",
+                "tool_calls": [],
+                "done": true,
+            }),
+        )
+        .await
+    }
+
     async fn clear_preview(&self, run_id: &str, recipient: &str) -> Result<()> {
         self.preview_snapshots
             .lock()
@@ -359,6 +471,19 @@ impl ChannelAdapter for MobileGatewayAdapter {
             json!({ "type": "assistant_reset", "run_id": run_id }),
         )
         .await
+    }
+
+    async fn clear_preview_with_context(
+        &self,
+        context: &DeliveryContext,
+        recipient: &str,
+    ) -> Result<()> {
+        self.preview_snapshots
+            .lock()
+            .await
+            .remove(&preview_key(recipient, &context.run_id));
+        self.send_context_event(recipient, context, json!({ "type": "assistant_reset" }))
+            .await
     }
 }
 
@@ -380,5 +505,60 @@ fn map_key_row(row: sqlx::sqlite::SqliteRow) -> MobileGatewayKeyRecord {
         created_at: row.get("created_at"),
         last_seen_at: row.get("last_seen_at"),
         revoked_at: row.get("revoked_at"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn mobile_response_frames_carry_conversation_run_and_source() {
+        let adapter = MobileGatewayAdapter::new();
+        let mut receiver = adapter.connect("mobile-sender".to_owned()).await;
+        let context = DeliveryContext {
+            run_id: "run-7".to_owned(),
+            conversation_id: Some("mobile-conversation".to_owned()),
+            source: "mobile".to_owned(),
+            external_thread_id: None,
+            message_id: Some("outbox-1".to_owned()),
+        };
+
+        adapter
+            .send_message_with_context(
+                "mobile-sender",
+                &context,
+                OutgoingMessage::plain_text("response"),
+            )
+            .await
+            .expect("send contextual response");
+        let final_frame: serde_json::Value =
+            serde_json::from_str(&receiver.recv().await.expect("receive final response frame"))
+                .expect("valid final response JSON");
+        assert_eq!(final_frame["run_id"], "run-7");
+        assert_eq!(final_frame["conversation_id"], "mobile-conversation");
+        assert_eq!(final_frame["source"], "mobile");
+        assert_eq!(final_frame["message_id"], "outbox-1");
+
+        adapter
+            .update_preview_with_context(&context, "mobile-sender", "working")
+            .await
+            .expect("send contextual preview");
+        let preview_frame: serde_json::Value =
+            serde_json::from_str(&receiver.recv().await.expect("receive preview frame"))
+                .expect("valid preview JSON");
+        assert_eq!(preview_frame["run_id"], "run-7");
+        assert_eq!(preview_frame["conversation_id"], "mobile-conversation");
+        assert_eq!(preview_frame["source"], "mobile");
+
+        let disconnected = adapter
+            .send_message_with_context(
+                "offline-sender",
+                &context,
+                OutgoingMessage::plain_text("workflow completion"),
+            )
+            .await
+            .expect_err("a missing mobile connection must not be reported delivered");
+        assert!(matches!(disconnected, AppError::DeliveryUnavailable(_)));
     }
 }

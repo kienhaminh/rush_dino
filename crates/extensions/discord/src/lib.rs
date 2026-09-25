@@ -46,6 +46,9 @@ impl EventHandler for DiscordHandler {
             channel_id: "discord".to_owned(),
             // Use the channel_id as recipient so send_message can reply to the same channel.
             sender_id: msg.channel_id.get().to_string(),
+            // Discord thread channels have their own channel IDs, so including
+            // the channel as external_chat_id already isolates each thread.
+            external_thread_id: None,
             actor_id: msg.author.id.get().to_string(),
             actor_display: msg
                 .author

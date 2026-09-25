@@ -1,0 +1,123 @@
+use super::*;
+use rushdino_common::{orchestration::WorkflowGraph, AppConfig};
+
+async fn setup() -> (tempfile::TempDir, OrchestrationService) {
+    let home = tempfile::tempdir().unwrap();
+    let pool = rushdino_common::db::init_pool(&home.path().join("work.db"))
+        .await
+        .unwrap();
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let mut config = AppConfig {
+        data_dir: home.path().to_path_buf(),
+        ..Default::default()
+    };
+    config.security.hmac_auth_enabled = true;
+    let service = OrchestrationService::new(&config, &pool).await.unwrap();
+    service.set_graph_profile(Some(("test-provider".into(), "test-model".into())));
+    (home, service)
+}
+
+fn graph(objective: &str) -> WorkflowGraph {
+    serde_json::from_value(json!({
+        "schemaVersion":2, "objective":objective, "criteria":["Summarize the supplied notes"],
+        "maxConcurrency":1, "nodes":[{
+            "id":"summary", "capability":"agent", "instructions":"Summarize the supplied notes.",
+            "dependsOn":[], "inputs":[], "outputs":["summary"], "timeoutSeconds":60, "maxAttempts":1
+        }]
+    }))
+    .unwrap()
+}
+
+async fn create(service: &OrchestrationService, id: &str, objective: &str) {
+    service
+        .execute_graph_command(
+            id,
+            &GraphCommand {
+                action: GraphAction::Create,
+                command_id: format!("create-{id}"),
+                expected_version: 0,
+                graph: Some(graph(objective)),
+            },
+            Some("desktop"),
+            None,
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn scheduled_replay_uses_admitted_snapshot_after_template_changes() {
+    let (_home, service) = setup().await;
+    create(&service, "template", "Original notes").await;
+    let first = service
+        .start_scheduled_work("template", "cron-one", None)
+        .await
+        .unwrap();
+    service
+        .execute_graph_command(
+            "template",
+            &GraphCommand {
+                action: GraphAction::Revise,
+                command_id: "revise-template".into(),
+                expected_version: 1,
+                graph: Some(graph("Changed notes")),
+            },
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let replay = service
+        .start_scheduled_work("template", "cron-one", None)
+        .await
+        .unwrap();
+    assert_eq!(first["workId"], replay["workId"]);
+    assert_eq!(replay["graph"]["objective"], "Original notes");
+    let next = service
+        .start_scheduled_work("template", "cron-two", None)
+        .await
+        .unwrap();
+    assert_ne!(first["workId"], next["workId"]);
+    let next = service
+        .inspect_scheduled_work(next["workId"].as_str().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(next["graph"]["objective"], "Changed notes");
+}
+
+#[tokio::test]
+async fn scheduled_recovery_starts_original_draft_without_reading_template() {
+    let (_home, service) = setup().await;
+    let digest = rushdino_common::orchestration::command_digest(
+        "scheduled_work",
+        &("missing-template", "cron-gap"),
+    )
+    .unwrap();
+    let work = format!("work_{}", &digest[..32]);
+    create(&service, &work, "Already admitted notes").await;
+    let result = service
+        .start_scheduled_work("missing-template", "cron-gap", None)
+        .await
+        .unwrap();
+    assert_eq!(result["state"], "executing");
+    assert_eq!(result["workId"], work);
+}
+
+#[tokio::test]
+async fn external_work_tool_cannot_inspect_another_conversation() {
+    let (_home, service) = setup().await;
+    create(&service, "desktop-work", "Desktop notes").await;
+    sqlx::query("UPDATE conversations SET source='telegram' WHERE id='mobile'")
+        .execute(service.store.pool())
+        .await
+        .unwrap();
+    let context = WorkToolContext {
+        conversation_id: "mobile".into(),
+        run_id: "run".into(),
+        tool_call_id: "tool".into(),
+    };
+    let result = service
+        .graph_tool(context, json!({"action":"get","workId":"desktop-work"}))
+        .await;
+    assert!(matches!(result, Err(AppError::NotFound(_))));
+}

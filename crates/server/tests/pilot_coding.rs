@@ -318,6 +318,8 @@ async fn coder_changes_outside_planner_outputs_fail_without_registering_a_candid
 
     let child = wait_for_code_launch(&fixture.fake).await;
     let workspace = Path::new(child["workspaceRoot"].as_str().unwrap());
+    // The launch record precedes file writes; inspect only after the child settles.
+    let work = wait_for_coding_settled(fixture.app.clone(), &fixture.work_id).await;
     assert_eq!(
         fs::read(workspace.join("src/main.rs")).unwrap(),
         b"fn main() { println!(\"candidate\"); }\n"
@@ -328,7 +330,6 @@ async fn coder_changes_outside_planner_outputs_fail_without_registering_a_candid
         b"case = 'candidate'\n"
     );
 
-    let work = wait_for_coding_settled(fixture.app.clone(), &fixture.work_id).await;
     assert_ne!(
         work["state"], "completed",
         "undeclared outputs cannot complete Work"

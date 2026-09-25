@@ -11,10 +11,11 @@ pub mod session;
 pub mod state;
 
 pub use adapter::{
-    AdapterContext, ChannelAdapter, DeliveryOutcome, DeliveryPreview, PreviewUpdateOutcome,
+    AdapterContext, ChannelAdapter, DeliveryContext, DeliveryOutcome, DeliveryPreview,
+    PreviewUpdateOutcome,
 };
 pub use delivery::{DeliveryJob, GatewayDeliveryHandle};
-pub use gateway::{Gateway, GatewayControl};
+pub use gateway::{Gateway, GatewayControl, WeakGatewayControl};
 pub use ingress::{GatewayIngressPolicy, IngressBlockResponse, IngressDecision};
 pub use message::{IncomingMessage, OutgoingMessage};
 pub use observer::GatewayEventObserver;

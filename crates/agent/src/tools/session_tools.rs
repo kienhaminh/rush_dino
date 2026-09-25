@@ -60,7 +60,7 @@ async fn run_session_turn(
     if messages.is_empty() {
         let _ = deps
             .conversation
-            .create_conversation_with_id(conversation_id, input)
+            .create_agent_conversation_with_id(conversation_id, input)
             .await?;
     }
     let skills = deps
@@ -181,7 +181,7 @@ impl Tool for SessionManageTool {
                 })?;
                 let session = self
                     .conversation
-                    .create_conversation_with_id(&Uuid::new_v4().to_string(), title.trim())
+                    .create_agent_conversation_with_id(&Uuid::new_v4().to_string(), title.trim())
                     .await?;
                 serde_json::to_string_pretty(&json!(session))
                     .map_err(|e| AppError::Agent(e.to_string()))
@@ -419,8 +419,6 @@ mod tests {
                 color: None,
                 model: None,
                 inbox_enabled: false,
-                claims_tasks: false,
-                claim_tags: Vec::new(),
                 sandbox_policy: None,
             })
             .unwrap();
@@ -475,8 +473,8 @@ mod tests {
             user_sessions
                 .iter()
                 .map(|c| c.id.as_str())
-                .collect::<Vec<_>>(),
-            vec![MAIN_CONVERSATION_ID],
+                .collect::<std::collections::BTreeSet<_>>(),
+            std::collections::BTreeSet::from(["desktop", "mobile", MAIN_CONVERSATION_ID]),
             "agent sessions must not leak into the user session list"
         );
 

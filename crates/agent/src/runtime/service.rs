@@ -151,39 +151,6 @@ impl AgentRuntime {
         Ok((next, start_now))
     }
 
-    pub async fn register_workflow_run(
-        &self,
-        run_id: &str,
-        workflow_id: &str,
-        title: &str,
-        input_text: Option<&str>,
-        provider: &str,
-        model: &str,
-    ) -> Result<RunSnapshot> {
-        let snapshot = self
-            .store
-            .insert_run(NewRunRecord {
-                id: run_id.to_owned(),
-                kind: RunKind::Workflow,
-                state: RunState::Queued,
-                origin: RunOriginMetadata::default(),
-                session_id: None,
-                conversation_id: None,
-                workflow_id: Some(workflow_id.to_owned()),
-                title: title.to_owned(),
-                input_text: input_text.map(ToOwned::to_owned),
-                provider: provider.to_owned(),
-                model: model.to_owned(),
-                fallback_profile_id: None,
-                queue_position: None,
-                policy: RunPolicySnapshot::default(),
-                trace_id: Some(Uuid::new_v4().to_string()),
-            })
-            .await?;
-        self.notify_run(run_id).await;
-        Ok(snapshot)
-    }
-
     pub async fn mark_running(&self, run_id: &str, message: &str) -> Result<RunSnapshot> {
         let snapshot = self
             .store

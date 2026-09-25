@@ -82,7 +82,14 @@ async fn request(
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap())
+    (
+        status,
+        if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).unwrap()
+        },
+    )
 }
 
 #[tokio::test]
@@ -139,8 +146,8 @@ async fn unresolved_runs_block_activation_without_being_reconciled() {
         let (_, body) = request(app.clone(), "GET", "/api/orchestration/status", Value::Null).await;
         assert_eq!(body["execution_enabled"], false, "{body}");
         assert_eq!(body["execution_reason"], "pilot_legacy_unresolved");
-        let (_, denied) = request(app, "POST", "/api/cron/missing/run", Value::Null).await;
-        assert_eq!(denied["code"], "unsupported_in_pilot", "{denied}");
+        let (status, denied) = request(app, "POST", "/api/cron/missing/run", Value::Null).await;
+        assert_eq!(status, axum::http::StatusCode::BAD_GATEWAY, "{denied}");
         let observed: String =
             sqlx::query_scalar("SELECT state FROM runtime_runs WHERE id = 'legacy'")
                 .fetch_one(&pool)
@@ -171,8 +178,8 @@ async fn invalid_profiles_never_enable_or_launch_legacy_work() {
         request(app.clone(), "GET", "/api/orchestration/status", Value::Null).await;
     assert_eq!(status, axum::http::StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(body["execution_enabled"], false);
-    let (_, body) = request(app, "POST", "/api/cron/missing/run", Value::Null).await;
-    assert_eq!(body["code"], "unsupported_in_pilot");
+    let (status, body) = request(app, "POST", "/api/cron/missing/run", Value::Null).await;
+    assert_eq!(status, axum::http::StatusCode::BAD_GATEWAY, "{body}");
 }
 
 #[tokio::test]
@@ -188,11 +195,6 @@ async fn legacy_http_effects_are_denied_before_lookup_or_file_mutation() {
     )
     .await;
     for (path, body) in [
-        (
-            "/api/workflows/missing/runs",
-            json!({"input":"touch sentinel"}),
-        ),
-        ("/api/cron/missing/run", Value::Null),
         ("/api/version/upgrade", Value::Null),
         ("/api/version/restart", Value::Null),
         (
@@ -208,15 +210,26 @@ async fn legacy_http_effects_are_denied_before_lookup_or_file_mutation() {
         );
         assert_eq!(body["code"], "unsupported_in_pilot", "{path}: {body}");
     }
+    let (status, _) = request(
+        app.clone(),
+        "POST",
+        "/api/workflows/missing/runs",
+        json!({"input":"touch sentinel"}),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
+    // Canonical Work cron is available in pilot, but requires a configured engine.
+    let (status, body) = request(app.clone(), "POST", "/api/cron/missing/run", Value::Null).await;
+    assert_eq!(status, axum::http::StatusCode::BAD_GATEWAY, "{body}");
     assert!(!home.path().join("documents/sentinel").exists());
     let pool = rushdino_common::db::init_pool(&home.path().join("data.db"))
         .await
         .unwrap();
     for table in [
         "runtime_runs",
-        "workflow_runs",
+        "archived_workflow_runs",
         "cron_job_runs",
-        "kanban_tasks",
+        "archived_kanban_tasks",
         "agent_messages",
     ] {
         let count: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))

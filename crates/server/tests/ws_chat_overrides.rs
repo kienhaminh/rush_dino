@@ -70,8 +70,8 @@ async fn websocket_chat_persists_override_metadata_in_run_snapshot() {
     let home = tempfile::tempdir().expect("create temp home");
     let (base_url, server) = spawn_test_server(home.path()).await;
     let ws_url = base_url.replacen("http://", "ws://", 1) + "/api/ws/chat";
-    // Clients cannot pick a conversation: every chat run lands in `main`.
-    let requested_conversation_id = "ws-conversation-override";
+    // A selected, persisted user conversation owns its run and provider override.
+    let requested_conversation_id = "mobile";
 
     let (mut socket, _response) = connect_async(&ws_url).await.expect("connect websocket");
 
@@ -88,8 +88,8 @@ async fn websocket_chat_persists_override_metadata_in_run_snapshot() {
         .await
         .expect("send chat payload");
 
-    let run = wait_for_run(&base_url, "main").await;
-    assert_eq!(run["conversationId"], "main");
+    let run = wait_for_run(&base_url, requested_conversation_id).await;
+    assert_eq!(run["conversationId"], requested_conversation_id);
     assert_eq!(run["provider"], "ollama");
     assert_eq!(run["model"], "codellama");
     assert_eq!(run["fallbackProfileId"], "offline-ollama-override");

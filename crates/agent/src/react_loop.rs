@@ -23,6 +23,7 @@ use crate::{
     context::estimate_tokens,
     engine::AgentConfig,
     tool_registry::{SessionToolContext, ToolRegistry},
+    tools::work::with_tool_call_id,
 };
 
 /// Timing data for a single tool execution, returned from the react loop for persistence.
@@ -804,10 +805,13 @@ async fn append_tool_outputs(
 
             if let Some(tool) = registry.get(&call.name) {
                 let start = Instant::now();
-                let result = match tool.execute(call.arguments.clone()).await {
-                    Ok(value) => (call, value, false),
-                    Err(err) => (call, err.to_string(), true),
-                };
+                let result =
+                    match with_tool_call_id(call.id.clone(), tool.execute(call.arguments.clone()))
+                        .await
+                    {
+                        Ok(value) => (call, value, false),
+                        Err(err) => (call, err.to_string(), true),
+                    };
                 let duration_ms = start.elapsed().as_millis() as i64;
                 tracing::info!(
                     tool = %result.0.name,

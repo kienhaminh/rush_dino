@@ -4,6 +4,7 @@ use axum::{extract::State, Json};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use rushdino_common::models::{DEFAULT_DESKTOP_CONVERSATION_ID, LOCAL_CONVERSATION_OWNER_ID};
 use rushdino_common::{AppError, Result};
 use rushdino_security::{
     taint::TaintLevel,
@@ -15,6 +16,8 @@ use crate::state::AppState;
 #[derive(Debug, Deserialize)]
 pub struct ChatRequest {
     pub message: String,
+    #[serde(default)]
+    pub conversation_id: Option<String>,
 }
 
 /// Normal completed response.
@@ -47,6 +50,14 @@ pub async fn chat(
     Json(request): Json<ChatRequest>,
 ) -> Result<Json<ChatResponse>> {
     let engine = state.engine()?;
+    let conversation_id = request
+        .conversation_id
+        .as_deref()
+        .filter(|id| !id.trim().is_empty())
+        .unwrap_or(DEFAULT_DESKTOP_CONVERSATION_ID);
+    engine
+        .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, conversation_id)
+        .await?;
     // Layer 4d: enforce message size limit.
     check_body_size(request.message.len())
         .map_err(|e| AppError::Validation(format!("message too large: {e}")))?;
@@ -79,7 +90,9 @@ pub async fn chat(
 
     let gate = state.gate.clone();
     let message = request.message.clone();
-    let (run, mut result_rx) = engine.submit_http_run(&session_id, &message).await?;
+    let (run, mut result_rx) = engine
+        .submit_http_run(&session_id, conversation_id, &message)
+        .await?;
 
     tokio::select! {
         approval = approval_rx.recv() => {
@@ -128,9 +141,9 @@ pub async fn chat(
 
             Ok(Json(ChatResponse {
                 run_id: run.id,
-                conversation_id: run
-                    .conversation_id
-                    .unwrap_or_else(|| Uuid::new_v4().to_string()),
+            conversation_id: run
+                .conversation_id
+                .unwrap_or_else(|| conversation_id.to_owned()),
                 content: response.content,
                 rich_content: response.rich_content,
                 finish_reason: response.finish_reason,

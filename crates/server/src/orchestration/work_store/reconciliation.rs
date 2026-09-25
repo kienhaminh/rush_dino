@@ -53,7 +53,7 @@ impl WorkStore {
     }
 
     pub async fn expire_waiting_batch(&self) -> Result<(), StoreError> {
-        let rows: Vec<(String, String)> = sqlx::query_as("SELECT owner_id,work_id FROM orchestration_works w WHERE state IN ('waiting_for_connection','waiting_for_input','verifying') AND deadline_at<=? AND NOT EXISTS(SELECT 1 FROM orchestration_budget_ledger b WHERE b.work_id=w.work_id AND b.status IN ('reserved','unknown')) ORDER BY deadline_at LIMIT 64")
+        let rows: Vec<(String, String)> = sqlx::query_as("SELECT owner_id,work_id FROM orchestration_works w WHERE NOT EXISTS(SELECT 1 FROM orchestration_graph_revisions g WHERE g.work_id=w.work_id) AND state IN ('waiting_for_connection','waiting_for_input','verifying') AND deadline_at<=? AND NOT EXISTS(SELECT 1 FROM orchestration_budget_ledger b WHERE b.work_id=w.work_id AND b.status IN ('reserved','unknown')) ORDER BY deadline_at LIMIT 64")
             .bind(stamp(now())).fetch_all(&self.pool).await?;
         for (owner, work) in rows {
             self.expire_waiting_work(&owner, &work).await?;

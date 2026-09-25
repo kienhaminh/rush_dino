@@ -14,6 +14,29 @@ use crate::{
 };
 
 impl crate::engine::AgentEngine {
+    pub async fn list_owned_conversations(
+        &self,
+        owner_id: &str,
+    ) -> Result<Vec<rushdino_common::models::Conversation>> {
+        self.conversation.list_owned_conversations(owner_id).await
+    }
+    pub async fn get_owned_conversation(
+        &self,
+        owner_id: &str,
+        id: &str,
+    ) -> Result<rushdino_common::models::Conversation> {
+        self.conversation.get_owned_conversation(owner_id, id).await
+    }
+    pub async fn create_owned_conversation(
+        &self,
+        owner_id: &str,
+        source: &str,
+        title: &str,
+    ) -> Result<rushdino_common::models::Conversation> {
+        self.conversation
+            .create_owned_conversation(owner_id, source, title)
+            .await
+    }
     pub async fn list_conversations(&self) -> Result<Vec<rushdino_common::models::Conversation>> {
         self.conversation.list_conversations().await
     }
@@ -86,11 +109,13 @@ impl crate::engine::AgentEngine {
         self.conversation.get_messages(id).await
     }
 
-    /// Creates the main workspace session with the fixed ID `"main"` if it does
-    /// not yet exist. Safe to call on every startup (uses INSERT OR IGNORE).
-    pub async fn ensure_main_session(&self) -> Result<rushdino_common::models::Conversation> {
+    /// Ensure the app sources exist independently of transport reconnects.
+    pub async fn ensure_app_conversations(&self) -> Result<rushdino_common::models::Conversation> {
         self.conversation
-            .create_conversation_with_id(rushdino_common::models::MAIN_CONVERSATION_ID, "Main")
+            .create_user_conversation_with_id("mobile", "Mobile", "local", "mobile")
+            .await?;
+        self.conversation
+            .create_user_conversation_with_id("desktop", "Desktop", "local", "desktop")
             .await
     }
 
@@ -145,14 +170,6 @@ impl crate::engine::AgentEngine {
 
     pub fn agent_manager(&self) -> &AgentManager {
         &self.agent_manager
-    }
-
-    pub fn kanban_store(&self) -> &crate::kanban_store::KanbanStore {
-        &self.kanban_store
-    }
-
-    pub fn health_store(&self) -> &crate::agent_health_store::AgentHealthStore {
-        &self.health_store
     }
 
     pub fn message_store(&self) -> &crate::agent_message_store::AgentMessageStore {

@@ -1,0 +1,210 @@
+use super::super::WorkStore;
+use super::*;
+use rushdino_common::orchestration::{
+    command_digest, validate_workflow_graph, workflow_graph_digest,
+};
+use serde_json::json;
+use sqlx::Row;
+
+impl WorkStore {
+    pub(crate) async fn graph_command(
+        &self,
+        owner: &str,
+        work: &str,
+        command: &GraphCommand,
+        admission: Option<GraphAdmission<'_>>,
+    ) -> Result<Value, StoreError> {
+        if command.command_id.is_empty() || command.command_id.len() > 256 {
+            return Err(StoreError::invalid("invalid_command_id"));
+        }
+        if let Some(graph) = &command.graph {
+            validate_workflow_graph(graph)
+                .map_err(|_| StoreError::invalid("invalid_workflow_graph"))?;
+        }
+        let digest = command_digest(
+            "work_graph",
+            &(command, admission.as_ref().map(|a| a.conversation_id)),
+        )
+        .map_err(|_| StoreError::invalid("invalid_graph_command"))?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        if let Some(row) = sqlx::query("SELECT payload_digest,response_json FROM orchestration_command_receipts WHERE owner_id=? AND work_id=? AND command_id=?")
+            .bind(owner).bind(work).bind(&command.command_id).fetch_optional(&mut *tx).await? {
+            if row.get::<String,_>("payload_digest") != digest {return Err(StoreError::conflict("command_content_conflict"));}
+            let mut response: Value=serde_json::from_str(&row.get::<String,_>("response_json")).map_err(|_| StoreError::Corrupt("graph receipt"))?;
+            response["replayed"]=json!(true);
+            return Ok(response);
+        }
+        let at = stamp(now());
+        if command.action == GraphAction::Create {
+            if command.expected_version != 0 {
+                return Err(StoreError::conflict("version_conflict"));
+            }
+            let admission = admission.ok_or(StoreError::invalid("missing_admission"))?;
+            let graph = command
+                .graph
+                .as_ref()
+                .ok_or(StoreError::invalid("graph_required"))?;
+            let exists: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM orchestration_works WHERE work_id=?)",
+            )
+            .bind(work)
+            .fetch_one(&mut *tx)
+            .await?;
+            if exists {
+                return Err(StoreError::conflict("work_id_exists"));
+            }
+            let revision = uuid::Uuid::new_v4().to_string();
+            let deadline =
+                stamp(now() + chrono::Duration::seconds(budget().max_wall_time_seconds as i64));
+            sqlx::query("INSERT INTO orchestration_works (work_id,owner_id,command_id,request,objective,criteria_json,workspace_profile_id,base_ref,base_commit,scope_profile_id,budget_profile_id,conversation_id,policy_snapshot_json,budget_limits_json,deadline_at,state,reason,work_version,event_cursor,revision_id,created_at,updated_at) VALUES (?,?,?,?,?,?,'none','none','none','workflow_content','workflow_default',?,?,?,?,'queued','draft',1,1,?,?,?)")
+                .bind(work).bind(owner).bind(&command.command_id).bind(&graph.objective).bind(&graph.objective).bind(encode(&graph.criteria)?)
+                .bind(admission.conversation_id).bind(encode(&json!({"kind":"workflow_graph","providerProfileId":admission.provider_profile_id,"model":admission.model,"sourceRunId":admission.source_run_id,"capabilities":["agent"]}))?).bind(encode(&budget())?).bind(deadline).bind(&revision).bind(&at).bind(&at).execute(&mut *tx).await?;
+            insert_revision(&mut tx, owner, work, &revision, graph).await?;
+            events::append_tx(
+                &mut tx,
+                owner,
+                work,
+                1,
+                "workflow_created",
+                &json!({"revisionId":revision,"state":"queued","reason":"draft"}),
+                &at,
+            )
+            .await?;
+        } else {
+            let row=sqlx::query("SELECT w.state,w.reason,w.work_version,w.revision_id FROM orchestration_works w JOIN orchestration_graph_revisions g ON g.revision_id=w.revision_id WHERE w.owner_id=? AND w.work_id=?")
+                .bind(owner).bind(work).fetch_optional(&mut *tx).await?.ok_or(StoreError::NotFound)?;
+            if row.get::<i64, _>("work_version") as u64 != command.expected_version {
+                return Err(StoreError::conflict("version_conflict"));
+            }
+            let state: String = row.get("state");
+            let reason: String = row.get("reason");
+            let revision: String = row.get("revision_id");
+            let pending:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM orchestration_graph_attempts WHERE work_id=? AND status IN ('running','unknown'))").bind(work).fetch_one(&mut *tx).await?;
+            if command.action != GraphAction::Revise && command.graph.is_some() {
+                return Err(StoreError::invalid("unexpected_graph"));
+            }
+            let (next, reason) = match command.action {
+                GraphAction::Start if state == "queued" && reason == "draft" => {
+                    ("executing", "running")
+                }
+                GraphAction::Pause if state == "executing" => ("waiting_for_input", "paused"),
+                GraphAction::Resume if state == "waiting_for_input" && reason == "paused" => {
+                    ("executing", "running")
+                }
+                GraphAction::Cancel
+                    if !matches!(state.as_str(), "completed" | "cancelled" | "unknown") =>
+                {
+                    if pending {
+                        ("cancelling", "waiting_for_attempts")
+                    } else {
+                        ("cancelled", "cancelled_by_operator")
+                    }
+                }
+                GraphAction::Reconcile
+                    if matches!(state.as_str(), "unknown" | "failed" | "cancelling") =>
+                {
+                    let running:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM orchestration_graph_attempts WHERE work_id=? AND status='running')").bind(work).fetch_one(&mut *tx).await?;
+                    if running {
+                        return Err(StoreError::conflict("attempts_still_running"));
+                    }
+                    let attempts:Vec<String>=sqlx::query_scalar("SELECT attempt_id FROM orchestration_graph_attempts WHERE owner_id=? AND work_id=? AND status='unknown'").bind(owner).bind(work).fetch_all(&mut *tx).await?;
+                    if attempts.is_empty() {
+                        return Err(StoreError::conflict("no_unknown_attempts"));
+                    }
+                    // This capability has no tool/external-effect authority. The operator
+                    // discards unavailable output; unknown billing remains fully held.
+                    for attempt in attempts {
+                        super::super::budget_settlement::settle_tx(
+                            &mut tx,
+                            owner,
+                            work,
+                            &attempt,
+                            super::super::ReservationSettlement::Finished {
+                                actual_tokens: None,
+                                actual_cost_usd: None,
+                            },
+                        )
+                        .await?;
+                        sqlx::query("UPDATE orchestration_graph_attempts SET status='failed',error='operator discarded unavailable provider result; usage unknown',completed_at=? WHERE attempt_id=? AND status='unknown'").bind(&at).bind(&attempt).execute(&mut *tx).await?;
+                    }
+                    ("failed", "provider_result_discarded")
+                }
+                GraphAction::Retry if state == "failed" && !pending => {
+                    let graph = load_graph(&mut tx, &revision).await?;
+                    let verifier_attempts:i64=sqlx::query_scalar("SELECT COUNT(*) FROM orchestration_graph_attempts WHERE revision_id=? AND node_id='__verify'").bind(&revision).fetch_one(&mut *tx).await?;
+                    if verifier_attempts >= 2 {
+                        return Err(StoreError::conflict("verification_attempt_limit_reached"));
+                    }
+                    for node in &graph.nodes {
+                        let (count,success):(i64,i64)=sqlx::query_as("SELECT COUNT(*),COALESCE(MAX(status='succeeded'),0) FROM orchestration_graph_attempts WHERE revision_id=? AND node_id=?").bind(&revision).bind(&node.id).fetch_one(&mut *tx).await?;
+                        if success == 0 && count >= i64::from(node.max_attempts) {
+                            return Err(StoreError::conflict("node_attempt_limit_reached"));
+                        }
+                    }
+                    ("executing", "running")
+                }
+                GraphAction::Revise
+                    if !pending
+                        && (state == "queued"
+                            || (state == "waiting_for_input" && reason == "paused")
+                            || state == "failed") =>
+                {
+                    let graph = command
+                        .graph
+                        .as_ref()
+                        .ok_or(StoreError::invalid("graph_required"))?;
+                    let revision = uuid::Uuid::new_v4().to_string();
+                    insert_revision(&mut tx, owner, work, &revision, graph).await?;
+                    sqlx::query("UPDATE orchestration_works SET revision_id=? WHERE owner_id=? AND work_id=?").bind(&revision).bind(owner).bind(work).execute(&mut *tx).await?;
+                    ("queued", "draft")
+                }
+                _ => return Err(StoreError::conflict("invalid_workflow_transition")),
+            };
+            set_state(&mut tx, owner, work, next, reason).await?;
+        }
+        let row=sqlx::query("SELECT state,reason,work_version,event_cursor,revision_id FROM orchestration_works WHERE work_id=? AND owner_id=?").bind(work).bind(owner).fetch_one(&mut *tx).await?;
+        let receipt = uuid::Uuid::new_v4().to_string();
+        let response = json!({"workId":work,"state":row.get::<String,_>("state"),"reason":row.get::<String,_>("reason"),"workVersion":row.get::<i64,_>("work_version"),"eventCursor":row.get::<i64,_>("event_cursor"),"revisionId":row.get::<String,_>("revision_id"),"receipt":{"receiptId":receipt,"commandId":command.command_id,"committedAt":at},"replayed":false,"uiTarget":format!("rushdino://workflows/{work}")});
+        sqlx::query("INSERT INTO orchestration_command_receipts (receipt_id,owner_id,work_id,command_id,operation,canonicalization_version,payload_digest,verdict,response_json,committed_at) VALUES (?,?,?,?,'work_graph',1,?,'accepted',?,?)")
+            .bind(receipt).bind(owner).bind(work).bind(&command.command_id).bind(digest).bind(encode(&response)?).bind(at).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(response)
+    }
+}
+
+async fn insert_revision(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &str,
+    work: &str,
+    id: &str,
+    graph: &WorkflowGraph,
+) -> Result<(), StoreError> {
+    let ordinal: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(ordinal),0)+1 FROM orchestration_graph_revisions WHERE work_id=?",
+    )
+    .bind(work)
+    .fetch_one(&mut **tx)
+    .await?;
+    sqlx::query("INSERT INTO orchestration_graph_revisions (revision_id,owner_id,work_id,ordinal,graph_json,graph_digest,created_at) VALUES (?,?,?,?,?,?,?)").bind(id).bind(owner).bind(work).bind(ordinal).bind(encode(graph)?).bind(workflow_graph_digest(graph).map_err(|_|StoreError::invalid("invalid_graph"))?).bind(stamp(now())).execute(&mut **tx).await?;
+    Ok(())
+}
+
+pub(super) async fn load_graph(
+    tx: &mut Transaction<'_, Sqlite>,
+    revision: &str,
+) -> Result<WorkflowGraph, StoreError> {
+    let row = sqlx::query(
+        "SELECT graph_json,graph_digest FROM orchestration_graph_revisions WHERE revision_id=?",
+    )
+    .bind(revision)
+    .fetch_one(&mut **tx)
+    .await?;
+    let graph: WorkflowGraph = serde_json::from_str(&row.get::<String, _>("graph_json"))
+        .map_err(|_| StoreError::Corrupt("graph"))?;
+    if workflow_graph_digest(&graph).map_err(|_| StoreError::Corrupt("graph"))?
+        != row.get::<String, _>("graph_digest")
+    {
+        return Err(StoreError::Corrupt("graph digest"));
+    }
+    Ok(graph)
+}

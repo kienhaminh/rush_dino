@@ -111,6 +111,7 @@ impl ChannelAdapter for TelegramAdapter {
                 let incoming = IncomingMessage {
                     channel_id: "telegram".to_owned(),
                     sender_id: msg.chat.id.0.to_string(),
+                    external_thread_id: msg.thread_id.map(|thread_id| thread_id.to_string()),
                     actor_id,
                     actor_display,
                     reply_target: msg.chat.id.0.to_string(),
@@ -244,6 +245,37 @@ impl ChannelAdapter for TelegramAdapter {
                 Ok(DeliveryOutcome::default())
             }
         }
+    }
+
+    async fn send_message_with_thread(
+        &self,
+        recipient: &str,
+        external_thread_id: Option<&str>,
+        msg: OutgoingMessage,
+    ) -> Result<DeliveryOutcome> {
+        let Some(thread_id) = external_thread_id else {
+            return self.send_message_with_outcome(recipient, msg).await;
+        };
+        let thread_id = thread_id.parse::<i32>().map_err(|error| {
+            AppError::Validation(format!("invalid telegram thread ID '{thread_id}': {error}"))
+        })?;
+        let chat_id = parse_chat_id(recipient)?;
+        self.bot
+            .clone()
+            .send_message(chat_id, msg.fallback_text)
+            .message_thread_id(teloxide::types::ThreadId(teloxide::types::MessageId(
+                thread_id,
+            )))
+            .await
+            .map_err(|error| {
+                AppError::Agent(format!("telegram thread delivery failed: {error}"))
+            })?;
+        Ok(DeliveryOutcome {
+            fallback_reason: Some(
+                "thread delivery used plain text because rich delivery cannot target a thread"
+                    .to_owned(),
+            ),
+        })
     }
 
     async fn update_preview(

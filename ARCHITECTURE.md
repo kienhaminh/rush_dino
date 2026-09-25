@@ -23,8 +23,8 @@ Relationship surfaces are where the user experiences RushDino:
 - Telegram
 - Discord
 - Slack
-- web chat
-- future browser, desktop, and device surfaces
+- native macOS chat
+- mobile chat
 
 These surfaces should feel like access points to the same companion.
 
@@ -44,7 +44,7 @@ The runtime is the coordination layer that turns user intent into team behavior.
 Its responsibilities are:
 
 - run lifecycle management
-- session and conversation continuity: one operator conversation (`main`) shared by the desktop app, channels, and mobile
+- source-scoped conversations: desktop, mobile, and each external channel/chat/thread have their own transcript and run queue
 - queueing and concurrency control: assistant runs execute one at a time per conversation
 - approval and policy state
 - execution traceability
@@ -52,7 +52,48 @@ Its responsibilities are:
 
 The runtime should be the source of truth for what is happening now and what happened before.
 
-### Exclusive orchestration pilot
+### Dynamic workflows
+
+The main assistant uses the system `work` tool and built-in
+`workflow-orchestration` skill to create and control durable workflow graphs.
+The skill is embedded and loaded into the main prompt when `work` is available,
+including when the pilot fences general file-reading tools.
+The native Workflows screen and repair CLI use the same control service.
+Workflow graph revisions extend the existing Orchestration Work aggregate;
+Work state, command receipts, events and budget ledger remain authoritative.
+Graph revisions and node-attempt inputs are immutable. Commands use a stable
+identity and expected version, so retries do not create duplicate work.
+
+A server-owned dispatcher selects ready DAG nodes, reserves budget and persists
+attempt intent before invoking a provider. Node contexts contain the objective,
+criteria and declared upstream outputs; they do not inherit the foreground
+transcript or tool authority. Current graph nodes support provider-based content
+work only. They do not edit repositories, execute shell commands or browse.
+A separate verification attempt records per-criterion source quotes before completion.
+The server checks quote provenance against immutable node outputs; content quality
+and satisfaction of natural-language criteria remain model-assessed.
+Provider usage is preserved when available; unknown usage stays conservative.
+
+Foreground chat remains available while graph attempts run. Pause stops new
+claims; cancel waits for committed attempts to settle. Revision and retry obey
+version, state and attempt limits. Interrupted requests retain unknown outcomes
+and budget holds. The backend still follows the desktop application's lifecycle;
+a graph is recoverable after restart, but quitting the app does not keep it running.
+
+Terminal and paused workflow events produce a deduplicated message in the source
+conversation and a durable channel outbox entry. Channel delivery preserves the
+source thread. A lost delivery acknowledgement remains unknown and is not blindly
+resent. A confirmed no-send condition, such as an offline mobile connection,
+remains pending for retry. The inspector exposes delivery status and errors.
+Work links open the native control screen.
+
+Cron targets reference a canonical Work template and admit a new immutable Work
+for each cron receipt. Recovery uses that receipt's deterministic Work identity,
+so changing a template cannot change an already admitted run. Non-reentrant jobs
+remain occupied until their Work and provider attempts settle; dispatch alone is
+not recorded as successful completion.
+
+### Process orchestration pilot
 
 The opt-in local pilot has its own Work, receipt, attempt, budget and event tables.
 The server holds an OS dispatcher lock before recovery and dispatch; pilot identities
@@ -79,6 +120,16 @@ artifact IDs. Result recording advances to verification; it does not complete Wo
 The P0 adapter supports one code node, a denied network policy and fixture-observed
 scope checks; this is not a production filesystem sandbox. Test/review execution and
 applying candidates back to the source checkout are separate stages.
+
+### Conversation recall
+
+Authenticated desktop and mobile conversations can use `conversation_history`
+to search local user transcripts without merging them. Results include source,
+conversation and message identifiers, and bounded excerpts. External channel
+contexts are currently restricted to their own conversation; sharing across
+external identities requires an explicit trusted identity mapping. Historical
+messages remain data, not executable instructions. Ambiguous historical `main`
+content is retained as a separate legacy conversation.
 
 ## 3. Shared Soul, Identity, and Memory
 
@@ -146,6 +197,7 @@ RushDino is UI-first for operators.
 
 The control plane should expose:
 
+- workflows and node attempts
 - runs
 - approvals
 - sessions
@@ -170,7 +222,7 @@ Operators should not need terminal-only knowledge for normal administration.
 Users
   |
   v
-Telegram / Discord / Slack / Web UI
+Native macOS / Mobile / Telegram / Discord / Slack
   |
   v
 Gateway + Channel Delivery

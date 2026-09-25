@@ -63,7 +63,7 @@ fn build_agents_section(agents: &[AgentEntry]) -> Vec<String> {
     }
     let mut lines = vec![
         "## Available Agents".to_owned(),
-        "Use `post_task` to delegate complex work. Use `delegate` for quick synchronous tasks."
+        "Use `work` for durable multi-step plans. Use `delegate` for a short synchronous specialist task."
             .to_owned(),
         String::new(),
     ];
@@ -128,8 +128,20 @@ pub fn build_system_prompt(params: SystemPromptParams) -> String {
     lines.extend(build_language_section());
     lines.extend(build_tooling_section(&params.tool_defs));
     lines.extend(build_safety_section());
+    if params.tool_defs.iter().any(|tool| tool.name == "work") {
+        // Core workflow guidance must remain usable when the pilot fences the
+        // general file reader, including before first-run assets are downloaded.
+        lines.push("## Built-in workflow guidance (already loaded)".to_owned());
+        lines.push("The workflow-orchestration skill below is already loaded. You do not need a file-read tool call to use it.".to_owned());
+        lines.push(rushdino_common::skills::WORKFLOW_ORCHESTRATION_SKILL.to_owned());
+        lines.push(String::new());
+    }
     if !params.skills.is_empty() {
         lines.push("## Skills".to_owned());
+        lines.push(
+            "Use `read` to open a listed skill's SKILL.md before following its workflow, unless its content is already loaded above."
+                .to_owned(),
+        );
         for skill in &params.skills {
             lines.push(format!("- {}: {}", skill.name, skill.description));
         }
@@ -170,6 +182,22 @@ mod tests {
             truncation_warnings: vec![],
             workspace_dir: Some("/home/user/.rushdino".to_owned()),
         }
+    }
+
+    #[test]
+    fn work_guidance_is_available_without_the_file_reader_or_downloaded_skills() {
+        let mut params = make_params();
+        params.tool_defs = vec![ToolDefinition {
+            name: "work".into(),
+            description: "Operate Work".into(),
+            parameters: serde_json::Value::Null,
+        }];
+        let prompt = build_system_prompt(params);
+        assert!(prompt.contains("workflow-orchestration skill below is already loaded"));
+        assert!(prompt.contains(
+            "Current graph agents make provider calls without file, shell, or web tools"
+        ));
+        assert!(prompt.contains("After `start` succeeds"));
     }
 
     #[test]
@@ -241,6 +269,21 @@ mod tests {
     }
 
     #[test]
+    fn agent_guidance_uses_work_for_durable_multistep_tasks() {
+        let mut params = make_params();
+        params.agents.push(AgentEntry {
+            name: "researcher".to_owned(),
+            description: "Research specialist".to_owned(),
+            icon: None,
+        });
+        let prompt = build_system_prompt(params);
+
+        assert!(prompt.contains("Use `work` for durable multi-step plans"));
+        assert!(!prompt.contains("post_task"));
+        assert!(!prompt.contains("kanban"));
+    }
+
+    #[test]
     fn indexes_all_skills_by_name_and_description() {
         let mut params = make_params();
         params.skills = vec![
@@ -255,6 +298,7 @@ mod tests {
         ];
         let prompt = build_system_prompt(params);
         assert!(prompt.contains("## Skills"));
+        assert!(prompt.contains("Use `read` to open a listed skill's SKILL.md"));
         assert!(prompt.contains("- skill-creator: Create and improve skills"));
         assert!(prompt.contains("- rushdino-cli: Manage RushDino via CLI"));
         assert!(!prompt.contains("## Skills (mandatory)"));

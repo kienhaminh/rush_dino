@@ -168,6 +168,7 @@ pub(super) async fn expire_waiting_work(
              event_cursor = event_cursor + 1, updated_at = ? \
          WHERE owner_id = ? AND work_id = ? \
            AND state IN ('waiting_for_connection', 'waiting_for_input', 'verifying') \
+           AND NOT EXISTS (SELECT 1 FROM orchestration_graph_revisions g WHERE g.work_id=orchestration_works.work_id) \
            AND deadline_at <= ? \
            AND NOT EXISTS (SELECT 1 FROM orchestration_budget_ledger b \
                            WHERE b.owner_id = orchestration_works.owner_id \

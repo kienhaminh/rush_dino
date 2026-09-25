@@ -16,7 +16,7 @@ async fn create_test_app(home: &Path) -> axum::Router {
     init::ensure_rushdino_dir_at(home).expect("create rushdino home");
     std::fs::write(
         home.join("agents").join("data-analyst.md"),
-        "---\nname: data-analyst\ndescription: Interprets local datasets\nicon: 📊\ntools: bash, read, glob, grep, agent_inbox\ninbox_enabled: true\nclaim_tags: data, analytics\n---\n\nYou analyze local files.\n",
+        "---\nname: data-analyst\ndescription: Interprets local datasets\nicon: 📊\ntools: bash, read, glob, grep, agent_inbox\ninbox_enabled: true\n---\n\nYou analyze local files.\n",
     )
     .expect("seed data-analyst");
     std::fs::write(

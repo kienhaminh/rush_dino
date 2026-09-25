@@ -45,6 +45,12 @@ pub enum CronTargetInput {
         title: Option<String>,
         agent_id: Option<String>,
     },
+    WorkRun {
+        work_id: String,
+        input: Option<String>,
+    },
+    /// Read-only compatibility for pre-graph cron rows. Migration 024 pauses
+    /// these targets and cron execution never dispatches them.
     WorkflowRun {
         workflow_id: String,
         input: Option<String>,
@@ -99,6 +105,7 @@ pub struct CronJobRecord {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CronRunStatus {
+    Running,
     Ok,
     Error,
     Blocked,
@@ -107,6 +114,7 @@ pub enum CronRunStatus {
 impl CronRunStatus {
     fn as_str(&self) -> &'static str {
         match self {
+            Self::Running => "running",
             Self::Ok => "ok",
             Self::Error => "error",
             Self::Blocked => "blocked",
@@ -122,7 +130,7 @@ pub struct CompleteRunParams<'a> {
     pub summary: Option<&'a str>,
     pub error: Option<&'a str>,
     pub session_id: Option<&'a str>,
-    pub workflow_run_id: Option<&'a str>,
+    pub work_id: Option<&'a str>,
     pub now: DateTime<Utc>,
 }
 
@@ -136,10 +144,31 @@ pub struct CronRunRecord {
     pub summary: Option<String>,
     pub error: Option<String>,
     pub session_id: Option<String>,
+    pub work_id: Option<String>,
+    /// Kept for archived cron receipt history from the legacy workflow runner.
     pub workflow_run_id: Option<String>,
     pub started_at: String,
     pub completed_at: Option<String>,
     pub created_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PendingWorkRun {
+    pub job_id: String,
+    pub run_id: String,
+    pub template_work_id: String,
+    pub work_id: Option<String>,
+    pub input: Option<String>,
+}
+
+pub(crate) struct CompleteWorkRunParams<'a> {
+    pub job_id: &'a str,
+    pub run_id: &'a str,
+    pub status: CronRunStatus,
+    pub summary: Option<&'a str>,
+    pub error: Option<&'a str>,
+    pub work_id: &'a str,
+    pub now: DateTime<Utc>,
 }
 
 #[derive(Clone)]
@@ -200,9 +229,9 @@ impl CronManager {
         sqlx::query(
             r#"
             INSERT INTO cron_jobs (
-                id, name, description, schedule_kind, schedule_payload, timezone, target_kind, target_payload,
+                id, name, description, schedule_kind, schedule_payload, timezone, target_kind, target_payload, work_id,
                 enabled, reentrant, state, last_run_at, next_run_at, last_error, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL, ?12, NULL, ?13, ?14)
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, NULL, ?13, NULL, ?14, ?15)
             "#,
         )
         .bind(&id)
@@ -213,6 +242,7 @@ impl CronManager {
         .bind(&timezone)
         .bind(target_kind(&input.target))
         .bind(serde_json::to_string(&input.target).map_err(json_err)?)
+        .bind(target_work_id(&input.target))
         .bind(i64::from(input.enabled.unwrap_or(true)))
         .bind(i64::from(input.reentrant.unwrap_or(false)))
         .bind(state.as_str())
@@ -258,9 +288,9 @@ impl CronManager {
             r#"
             UPDATE cron_jobs
             SET name = ?1, description = ?2, schedule_kind = ?3, schedule_payload = ?4, timezone = ?5,
-                target_kind = ?6, target_payload = ?7, enabled = ?8, reentrant = ?9,
-                state = ?10, next_run_at = ?11, updated_at = ?12
-            WHERE id = ?13
+                target_kind = ?6, target_payload = ?7, work_id = ?8, enabled = ?9, reentrant = ?10,
+                state = ?11, next_run_at = ?12, updated_at = ?13
+            WHERE id = ?14
             "#,
         )
         .bind(name.trim())
@@ -270,6 +300,7 @@ impl CronManager {
         .bind(&timezone)
         .bind(target_kind(&target))
         .bind(serde_json::to_string(&target).map_err(json_err)?)
+        .bind(target_work_id(&target))
         .bind(i64::from(enabled))
         .bind(i64::from(reentrant))
         .bind(state.as_str())
@@ -303,13 +334,28 @@ impl CronManager {
 
     async fn set_enabled_state(&self, id: &str, enabled: bool) -> Result<CronJobRecord> {
         let job = self.get_job(id).await?;
+        if enabled && matches!(&job.target, CronTargetInput::WorkflowRun { .. }) {
+            return Err(AppError::Validation(
+                "legacy workflow cron targets are archived; create a new work_run target"
+                    .to_owned(),
+            ));
+        }
+        let has_open_run: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM cron_job_runs WHERE job_id=? AND completed_at IS NULL)",
+        )
+        .bind(id)
+        .fetch_one(self.pool.as_ref())
+        .await?;
+        let waiting_for_non_reentrant_work = enabled && !job.reentrant && has_open_run;
         let timezone = job.timezone.as_deref().unwrap_or("UTC");
-        let next_run_at = if enabled {
+        let next_run_at = if enabled && !waiting_for_non_reentrant_work {
             compute_next_run_at(&job.schedule, timezone, Utc::now())?
         } else {
             None
         };
-        let state = if enabled {
+        let state = if waiting_for_non_reentrant_work {
+            CronJobState::Running
+        } else if enabled {
             CronJobState::Active
         } else {
             CronJobState::Paused
@@ -332,18 +378,38 @@ impl CronManager {
         limit: i64,
         now: DateTime<Utc>,
     ) -> Result<Vec<CronJobRecord>> {
+        self.claim_due_jobs_filtered(limit, now, false).await
+    }
+
+    pub(crate) async fn claim_due_work_jobs(
+        &self,
+        limit: i64,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<CronJobRecord>> {
+        self.claim_due_jobs_filtered(limit, now, true).await
+    }
+
+    async fn claim_due_jobs_filtered(
+        &self,
+        limit: i64,
+        now: DateTime<Utc>,
+        work_only: bool,
+    ) -> Result<Vec<CronJobRecord>> {
         let rows = sqlx::query(
             r#"
             SELECT id, name, description, schedule_kind, schedule_payload, timezone, target_kind, target_payload,
                    enabled, reentrant, state, last_run_at, next_run_at, last_error, created_at, updated_at
             FROM cron_jobs
-            WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?1 AND state != 'running'
+            WHERE enabled = 1 AND target_kind != 'workflow_run' AND (?3 = 0 OR target_kind = 'work_run')
+              AND next_run_at IS NOT NULL AND next_run_at <= ?1 AND state != 'running'
+              AND (reentrant != 0 OR NOT EXISTS (SELECT 1 FROM cron_job_runs r WHERE r.job_id=cron_jobs.id AND r.completed_at IS NULL))
             ORDER BY next_run_at ASC
             LIMIT ?2
             "#,
         )
         .bind(now.to_rfc3339())
         .bind(limit)
+        .bind(i64::from(work_only))
         .fetch_all(self.pool.as_ref())
         .await?;
 
@@ -370,11 +436,37 @@ impl CronManager {
         trigger_kind: &str,
         now: DateTime<Utc>,
     ) -> Result<String> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let row = sqlx::query("SELECT reentrant, state FROM cron_jobs WHERE id=?")
+            .bind(job_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("cron job {job_id} not found")))?;
+        let reentrant = row.get::<i64, _>("reentrant") != 0;
+        let state: String = row.get("state");
+        if !reentrant {
+            let has_open_run: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM cron_job_runs WHERE job_id=? AND completed_at IS NULL)",
+            )
+            .bind(job_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if has_open_run {
+                return Err(AppError::Validation(
+                    "cron job already has an unfinished run".to_owned(),
+                ));
+            }
+            if state == "running" && trigger_kind != "schedule" {
+                return Err(AppError::Validation(
+                    "cron job is already running or claimed by the scheduler".to_owned(),
+                ));
+            }
+        }
         let run_id = Uuid::new_v4().to_string();
         sqlx::query(
             r#"
-            INSERT INTO cron_job_runs (id, job_id, status, trigger_kind, summary, error, session_id, workflow_run_id, started_at, completed_at, created_at)
-            VALUES (?1, ?2, 'ok', ?3, NULL, NULL, NULL, NULL, ?4, NULL, ?5)
+            INSERT INTO cron_job_runs (id, job_id, status, trigger_kind, summary, error, session_id, workflow_run_id, work_id, started_at, completed_at, created_at)
+            VALUES (?1, ?2, 'running', ?3, NULL, NULL, NULL, NULL, NULL, ?4, NULL, ?5)
             "#,
         )
         .bind(&run_id)
@@ -382,9 +474,159 @@ impl CronManager {
         .bind(trigger_kind)
         .bind(now.to_rfc3339())
         .bind(now.to_rfc3339())
-        .execute(self.pool.as_ref())
+        .execute(&mut *tx)
         .await?;
+        sqlx::query("UPDATE cron_jobs SET state='running', last_run_at=?, updated_at=? WHERE id=?")
+            .bind(now.to_rfc3339())
+            .bind(now.to_rfc3339())
+            .bind(job_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
         Ok(run_id)
+    }
+
+    pub(crate) async fn pending_work_runs(&self) -> Result<Vec<PendingWorkRun>> {
+        let rows = sqlx::query(
+            "SELECT r.job_id, r.id AS run_id, r.work_id, j.work_id AS template_work_id, j.target_payload \
+             FROM cron_job_runs r JOIN cron_jobs j ON j.id=r.job_id \
+             WHERE j.target_kind='work_run' AND r.completed_at IS NULL ORDER BY r.started_at",
+        )
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                let target: CronTargetInput =
+                    serde_json::from_str(&row.get::<String, _>("target_payload"))
+                        .map_err(json_err)?;
+                let input = match target {
+                    CronTargetInput::WorkRun { input, .. } => input,
+                    _ => {
+                        return Err(AppError::Validation(
+                            "cron target kind does not match its payload".to_owned(),
+                        ));
+                    }
+                };
+                Ok(PendingWorkRun {
+                    job_id: row.get("job_id"),
+                    run_id: row.get("run_id"),
+                    template_work_id: row.get("template_work_id"),
+                    work_id: row.get("work_id"),
+                    input,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) async fn record_work_dispatch(
+        &self,
+        job_id: &str,
+        run_id: &str,
+        work_id: &str,
+        now: DateTime<Utc>,
+    ) -> Result<()> {
+        let job = self.get_job(job_id).await?;
+        let timezone = job.timezone.as_deref().unwrap_or("UTC");
+        let next_run_at = if job.enabled && job.reentrant {
+            compute_next_run_after(&job.schedule, timezone, now)?
+        } else {
+            None
+        };
+        let state = if !job.reentrant {
+            CronJobState::Running
+        } else if job.enabled {
+            CronJobState::Active
+        } else {
+            CronJobState::Paused
+        };
+        let mut tx = self.pool.begin().await?;
+        let run_update = sqlx::query(
+            "UPDATE cron_job_runs SET status='running', summary='scheduled Work started', error=NULL, work_id=? WHERE id=? AND job_id=? AND completed_at IS NULL",
+        )
+        .bind(work_id)
+        .bind(run_id)
+        .bind(job_id)
+        .execute(&mut *tx)
+        .await?;
+        if run_update.rows_affected() != 1 {
+            return Err(AppError::NotFound(format!("cron run {run_id} not found")));
+        }
+        sqlx::query(
+            "UPDATE cron_jobs SET state=?, last_run_at=?, next_run_at=?, last_error=NULL, updated_at=? WHERE id=?",
+        )
+        .bind(state.as_str())
+        .bind(now.to_rfc3339())
+        .bind(next_run_at.as_ref().map(DateTime::<Utc>::to_rfc3339))
+        .bind(now.to_rfc3339())
+        .bind(job_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub(crate) async fn complete_work_run(
+        &self,
+        p: CompleteWorkRunParams<'_>,
+    ) -> Result<CronJobRecord> {
+        let job = self.get_job(p.job_id).await?;
+        let timezone = job.timezone.as_deref().unwrap_or("UTC");
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let run_update = sqlx::query(
+            "UPDATE cron_job_runs SET status=?, summary=?, error=?, work_id=?, completed_at=? WHERE id=? AND job_id=? AND completed_at IS NULL",
+        )
+        .bind(p.status.as_str())
+        .bind(p.summary)
+        .bind(p.error)
+        .bind(p.work_id)
+        .bind(p.now.to_rfc3339())
+        .bind(p.run_id)
+        .bind(p.job_id)
+        .execute(&mut *tx)
+        .await?;
+        if run_update.rows_affected() != 1 {
+            return Err(AppError::NotFound(format!(
+                "unfinished cron run {} not found",
+                p.run_id
+            )));
+        }
+        let other_open_runs: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM cron_job_runs WHERE job_id=? AND completed_at IS NULL)",
+        )
+        .bind(p.job_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let next_run_at = if job.reentrant {
+            job.next_run_at.as_deref().map(parse_rfc3339).transpose()?
+        } else if other_open_runs {
+            None
+        } else if job.enabled {
+            compute_next_run_after(&job.schedule, timezone, p.now)?
+        } else {
+            None
+        };
+        let state = if other_open_runs && !job.reentrant {
+            CronJobState::Running
+        } else if p.status == CronRunStatus::Error || p.status == CronRunStatus::Blocked {
+            CronJobState::Error
+        } else if job.enabled {
+            CronJobState::Active
+        } else {
+            CronJobState::Paused
+        };
+        sqlx::query(
+            "UPDATE cron_jobs SET state=?, last_run_at=?, next_run_at=?, last_error=?, updated_at=? WHERE id=?",
+        )
+        .bind(state.as_str())
+        .bind(p.now.to_rfc3339())
+        .bind(next_run_at.as_ref().map(DateTime::<Utc>::to_rfc3339))
+        .bind(p.error)
+        .bind(p.now.to_rfc3339())
+        .bind(p.job_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        self.get_job(p.job_id).await
     }
 
     pub async fn complete_run(&self, p: CompleteRunParams<'_>) -> Result<CronJobRecord> {
@@ -396,6 +638,7 @@ impl CronManager {
             None
         };
         let job_state = match p.status {
+            CronRunStatus::Running => CronJobState::Running,
             CronRunStatus::Ok => {
                 if job.enabled {
                     CronJobState::Active
@@ -410,7 +653,7 @@ impl CronManager {
         sqlx::query(
             r#"
             UPDATE cron_job_runs
-            SET status = ?1, summary = ?2, error = ?3, session_id = ?4, workflow_run_id = ?5, completed_at = ?6
+            SET status = ?1, summary = ?2, error = ?3, session_id = ?4, work_id = ?5, completed_at = ?6
             WHERE id = ?7
             "#,
         )
@@ -418,7 +661,7 @@ impl CronManager {
         .bind(p.summary)
         .bind(p.error)
         .bind(p.session_id)
-        .bind(p.workflow_run_id)
+        .bind(p.work_id)
         .bind(p.now.to_rfc3339())
         .bind(p.run_id)
         .execute(&mut *tx)
@@ -447,7 +690,7 @@ impl CronManager {
     pub async fn list_runs(&self, job_id: &str, limit: i64) -> Result<Vec<CronRunRecord>> {
         let rows = sqlx::query(
             r#"
-            SELECT id, job_id, status, trigger_kind, summary, error, session_id, workflow_run_id, started_at, completed_at, created_at
+            SELECT id, job_id, status, trigger_kind, summary, error, session_id, workflow_run_id, work_id, started_at, completed_at, created_at
             FROM cron_job_runs
             WHERE job_id = ?1
             ORDER BY started_at DESC
@@ -473,7 +716,15 @@ fn schedule_kind(schedule: &CronScheduleInput) -> &'static str {
 fn target_kind(target: &CronTargetInput) -> &'static str {
     match target {
         CronTargetInput::AgentTurn { .. } => "agent_turn",
+        CronTargetInput::WorkRun { .. } => "work_run",
         CronTargetInput::WorkflowRun { .. } => "workflow_run",
+    }
+}
+
+fn target_work_id(target: &CronTargetInput) -> Option<&str> {
+    match target {
+        CronTargetInput::WorkRun { work_id, .. } => Some(work_id),
+        CronTargetInput::AgentTurn { .. } | CronTargetInput::WorkflowRun { .. } => None,
     }
 }
 
@@ -514,12 +765,18 @@ fn validate_target(target: &CronTargetInput) -> Result<()> {
                 ));
             }
         }
-        CronTargetInput::WorkflowRun { workflow_id, .. } => {
-            if workflow_id.trim().is_empty() {
+        CronTargetInput::WorkRun { work_id, .. } => {
+            if work_id.trim().is_empty() {
                 return Err(AppError::Validation(
-                    "workflow run target requires workflow_id".to_owned(),
+                    "work_run target requires work_id".to_owned(),
                 ));
             }
+        }
+        CronTargetInput::WorkflowRun { .. } => {
+            return Err(AppError::Validation(
+                "legacy workflow cron targets are archived; create a new work_run target"
+                    .to_owned(),
+            ));
         }
     }
     Ok(())
@@ -610,6 +867,7 @@ fn map_cron_run(row: sqlx::sqlite::SqliteRow) -> Result<CronRunRecord> {
         summary: row.get("summary"),
         error: row.get("error"),
         session_id: row.get("session_id"),
+        work_id: row.get("work_id"),
         workflow_run_id: row.get("workflow_run_id"),
         started_at: row.get("started_at"),
         completed_at: row.get("completed_at"),
@@ -629,6 +887,7 @@ fn parse_state(value: &str) -> Result<CronJobState> {
 
 fn parse_run_status(value: &str) -> Result<CronRunStatus> {
     match value {
+        "running" => Ok(CronRunStatus::Running),
         "ok" => Ok(CronRunStatus::Ok),
         "error" => Ok(CronRunStatus::Error),
         "blocked" => Ok(CronRunStatus::Blocked),

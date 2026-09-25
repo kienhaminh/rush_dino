@@ -17,6 +17,7 @@ use crate::state::AppState;
 pub struct CreateRunRequest {
     pub message: String,
     pub session_id: Option<String>,
+    pub conversation_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -48,7 +49,11 @@ pub async fn create_run(
         .session_id
         .unwrap_or_else(|| format!("ui-run-{}", Uuid::new_v4()));
     let (run, _result_rx) = engine
-        .submit_http_run(&session_id, &payload.message)
+        .submit_http_run(
+            &session_id,
+            payload.conversation_id.as_deref().unwrap_or("desktop"),
+            &payload.message,
+        )
         .await?;
     Ok(Json(run))
 }

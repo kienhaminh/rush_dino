@@ -37,11 +37,14 @@ pub struct RuntimeState {
     /// Runtime-only override for the agent's thinking level.
     /// Shared with the engine via Arc so it survives engine swaps.
     pub thinking_level_override: Arc<RwLock<Option<ThinkingLevel>>>,
-    /// Broadcast channel sender for pushing events (e.g. kanban completions) to WebSocket clients.
+    /// Broadcast channel sender for pushing runtime events to WebSocket clients.
     pub broadcast_tx: tokio::sync::broadcast::Sender<serde_json::Value>,
 }
 
 impl RuntimeState {
+    pub(crate) fn set_graph_profile(&self, profile: Option<(String, String)>) {
+        self.orchestration.set_graph_profile(profile);
+    }
     pub fn new(
         initial_config: Arc<AppConfig>,
         pool: Arc<SqlitePool>,

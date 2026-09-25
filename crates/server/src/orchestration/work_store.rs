@@ -10,6 +10,7 @@ mod coding_results;
 mod command;
 mod error;
 mod events;
+pub(crate) mod graph;
 mod invocation_admission;
 mod invocation_results;
 mod ledger;
@@ -46,6 +47,9 @@ pub struct WorkStore {
 }
 
 impl WorkStore {
+    pub(super) fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
     }

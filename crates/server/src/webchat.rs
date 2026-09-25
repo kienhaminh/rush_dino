@@ -51,6 +51,7 @@ impl WebChatAdapter {
             let incoming = IncomingMessage {
                 channel_id: "webchat".to_owned(),
                 sender_id: client_id.clone(),
+                external_thread_id: None,
                 actor_id: client_id.clone(),
                 actor_display: None,
                 reply_target: client_id,

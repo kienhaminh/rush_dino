@@ -12,6 +12,8 @@ pub struct IncomingMessage {
     pub channel_id: String,
     /// Gateway session routing identifier (chat_id, channel_id, socket_id)
     pub sender_id: String,
+    /// Channel-specific thread or topic identifier within `sender_id`.
+    pub external_thread_id: Option<String>,
     /// Platform-specific actor identifier for access control decisions.
     pub actor_id: String,
     /// Optional human-readable actor label.

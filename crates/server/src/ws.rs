@@ -1,3 +1,5 @@
+use std::{collections::HashMap, sync::Arc};
+
 use axum::{
     extract::{ws::Message, State, WebSocketUpgrade},
     response::IntoResponse,
@@ -5,11 +7,14 @@ use axum::{
 use futures::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::json;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, RwLock};
 use uuid::Uuid;
 
 use rushdino_agent::engine::{AssistantRunOverrides, WsStreamEvent};
-use rushdino_common::{models::MAIN_CONVERSATION_ID, CredentialsConfig};
+use rushdino_common::{
+    models::{DEFAULT_DESKTOP_CONVERSATION_ID, LOCAL_CONVERSATION_OWNER_ID},
+    CredentialsConfig,
+};
 use rushdino_providers::{types::ThinkingLevel, ProviderService};
 
 use crate::{
@@ -19,7 +24,10 @@ use crate::{
 
 #[derive(Debug, Deserialize)]
 struct WsChatRequest {
-    message: String,
+    #[serde(rename = "type")]
+    frame_type: Option<String>,
+    message: Option<String>,
+    conversation_id: Option<String>,
     profile_id: Option<String>,
     thinking_mode: Option<ThinkingLevel>,
 }
@@ -33,6 +41,23 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
     let mut approval_rx = state.gate.register_session(&session_id).await;
     let mut input_request_rx = state.input_gate.register_session(&session_id).await;
     let mut broadcast_rx = state.chat_broadcast.subscribe();
+    let allowed_conversations = Arc::new(RwLock::new(HashMap::<String, String>::new()));
+    if let Ok(engine) = state.runtime.engine() {
+        if let Ok(conversations) = engine
+            .list_owned_conversations(LOCAL_CONVERSATION_OWNER_ID)
+            .await
+        {
+            let mut allowed = allowed_conversations.write().await;
+            allowed.extend(
+                conversations
+                    .into_iter()
+                    .map(|conversation| (conversation.id, conversation.source)),
+            );
+        }
+    }
+    let allowed_for_send = allowed_conversations.clone();
+    let selected_conversation = Arc::new(RwLock::new(DEFAULT_DESKTOP_CONVERSATION_ID.to_owned()));
+    let selected_for_send = selected_conversation.clone();
     let (mut ws_sink, mut ws_recv) = socket.split();
 
     let (outbound_tx, mut outbound_rx) = mpsc::channel::<serde_json::Value>(256);
@@ -42,34 +67,64 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
             tokio::select! {
                 outbound = outbound_rx.recv() => {
                     let Some(payload) = outbound else { break };
+                    let selected = selected_for_send.read().await.clone();
+                    let allowed = allowed_for_send.read().await;
+                    let Some(payload) = filter_direct_event(payload, &selected, &allowed) else {
+                        continue;
+                    };
+                    drop(allowed);
                     if ws_sink.send(Message::Text(payload.to_string())).await.is_err() {
                         break;
                     }
                 }
                 approval = approval_rx.recv() => {
                     let Some(request) = approval else { break };
-                    let payload = json!({
-                        "type": "approval_request",
-                        "request_id": request.request_id,
-                        "run_id": request.run_id,
-                        "conversation_id": request.conversation_id,
-                        "tool": request.tool,
-                        "args": request.args,
-                    });
+                    let conversation_id = request.conversation_id.clone();
+                    let allowed = allowed_for_send.read().await;
+                    let source = allowed.get(&conversation_id).cloned();
+                    if source.is_none() { continue; }
+                    let selected = selected_for_send.read().await;
+                    let payload = if selected.as_str() == conversation_id {
+                        json!({
+                            "type": "approval_request",
+                            "request_id": request.request_id,
+                            "run_id": request.run_id,
+                            "conversation_id": conversation_id,
+                            "source": source,
+                            "tool": request.tool,
+                            "args": request.args,
+                        })
+                    } else {
+                        activity_payload(&conversation_id, source.as_deref().unwrap_or(""), "approval_request")
+                    };
+                    drop(selected);
+                    drop(allowed);
                     if ws_sink.send(Message::Text(payload.to_string())).await.is_err() {
                         break;
                     }
                 }
                 input_request = input_request_rx.recv() => {
                     let Some(request) = input_request else { break };
-                    let payload = json!({
-                        "type": "input_request",
-                        "request_id": request.request_id,
-                        "run_id": request.run_id,
-                        "conversation_id": request.conversation_id,
-                        "payload": request.payload,
-                        "created_at": request.created_at,
-                    });
+                    let conversation_id = request.conversation_id.clone();
+                    let allowed = allowed_for_send.read().await;
+                    let source = allowed.get(&conversation_id).cloned();
+                    if source.is_none() { continue; }
+                    let selected = selected_for_send.read().await;
+                    let payload = if selected.as_str() == conversation_id {
+                        json!({
+                            "type": "input_request",
+                            "request_id": request.request_id,
+                            "run_id": request.run_id,
+                            "conversation_id": conversation_id,
+                            "source": source,
+                            "payload": request.payload,
+                            "created_at": request.created_at,
+                        })
+                    } else {
+                        activity_payload(&conversation_id, source.as_deref().unwrap_or(""), "input_request")
+                    };
+                    drop(selected);
+                    drop(allowed);
                     if ws_sink.send(Message::Text(payload.to_string())).await.is_err() {
                         break;
                     }
@@ -78,6 +133,12 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                     let Ok(payload) = broadcast else {
                         continue;
                     };
+                    let selected = selected_for_send.read().await.clone();
+                    let allowed = allowed_for_send.read().await;
+                    let Some(payload) = filter_broadcast_event(payload, &selected, &allowed) else {
+                        continue;
+                    };
+                    drop(allowed);
                     if ws_sink.send(Message::Text(payload.to_string())).await.is_err() {
                         break;
                     }
@@ -90,6 +151,9 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
     let gate = state.gate.clone();
     let runtime_logs = state.runtime_logs.clone();
     let state_for_overrides = state.clone();
+    let state_for_conversations = state.clone();
+    let allowed_for_recv = allowed_conversations.clone();
+    let selected_for_recv = selected_conversation.clone();
     let session_id_clone = session_id.clone();
     let mut recv_task = tokio::spawn(async move {
         while let Some(Ok(message)) = ws_recv.next().await {
@@ -100,6 +164,8 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
             if let Some((request_id, approved)) = parse_approval_response(&text) {
                 match gate.resolve(&session_id_clone, &request_id, approved).await {
                     Ok(request) => {
+                        let conversation_id = request.conversation_id.clone();
+                        let source = allowed_for_recv.read().await.get(&conversation_id).cloned();
                         let _ = runtime_logs
                             .insert(
                                 "info",
@@ -119,6 +185,8 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                                 "type": "approval_result",
                                 "request_id": request.request_id,
                                 "run_id": request.run_id,
+                                "conversation_id": conversation_id,
+                                "source": source,
                                 "approved": approved,
                             }))
                             .await;
@@ -138,8 +206,59 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
             }
 
             let request = parse_chat_payload(&text);
+            if request.frame_type.as_deref() == Some("select_conversation") {
+                let Some(conversation_id) = request.conversation_id.as_deref() else {
+                    let _ = outbound_tx
+                        .send(json!({"type":"error", "message":"conversation_id is required"}))
+                        .await;
+                    continue;
+                };
+                let engine = match state_for_conversations.runtime.engine() {
+                    Ok(engine) => engine,
+                    Err(err) => {
+                        let _ = outbound_tx
+                            .send(json!({"type":"error", "message":err.to_string()}))
+                            .await;
+                        continue;
+                    }
+                };
+                match engine
+                    .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, conversation_id)
+                    .await
+                {
+                    Ok(conversation) => {
+                        *selected_for_recv.write().await = conversation.id.clone();
+                        allowed_for_recv
+                            .write()
+                            .await
+                            .insert(conversation.id.clone(), conversation.source.clone());
+                        let _ = outbound_tx
+                            .send(json!({
+                                "type":"conversation_selected",
+                                "conversation_id":conversation.id,
+                                "source":conversation.source,
+                            }))
+                            .await;
+                    }
+                    Err(err) => {
+                        let _ = outbound_tx
+                            .send(json!({"type":"error", "message":err.to_string()}))
+                            .await;
+                    }
+                }
+                continue;
+            }
+
             let Some(user_text) = request.message else {
                 continue;
+            };
+            let conversation_id = match request
+                .conversation_id
+                .as_deref()
+                .filter(|id| !id.trim().is_empty())
+            {
+                Some(id) => id.to_owned(),
+                None => selected_for_recv.read().await.clone(),
             };
 
             let (event_tx, mut event_rx) = mpsc::channel::<WsStreamEvent>(128);
@@ -156,6 +275,27 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                     continue;
                 }
             };
+            let conversation = match engine
+                .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &conversation_id)
+                .await
+            {
+                Ok(conversation) => conversation,
+                Err(err) => {
+                    let _ = outbound_tx
+                        .send(json!({
+                            "type": "error",
+                            "message": err.to_string(),
+                        }))
+                        .await;
+                    continue;
+                }
+            };
+            *selected_for_recv.write().await = conversation_id.clone();
+            allowed_for_recv
+                .write()
+                .await
+                .insert(conversation.id.clone(), conversation.source.clone());
+            let source = conversation.source.clone();
             let overrides = match resolve_run_overrides(
                 &state_for_overrides,
                 request.profile_id,
@@ -176,17 +316,23 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
             };
 
             match engine
-                .submit_ws_run(&session_id_clone, &user_text, overrides, event_tx)
+                .submit_ws_run(
+                    &session_id_clone,
+                    &conversation_id,
+                    &user_text,
+                    overrides,
+                    event_tx,
+                )
                 .await
             {
                 Ok(run) => {
-                    // Lets the client tell its own run apart from turns other
-                    // channels add to the shared main conversation.
+                    // Lets the client route this run to the selected source conversation.
                     let _ = outbound_tx
                         .send(serde_json::json!({
                             "type": "run_accepted",
                             "run_id": run.id,
-                            "conversation_id": MAIN_CONVERSATION_ID,
+                            "conversation_id": conversation_id.clone(),
+                            "source": source.clone(),
                             "state": run.state,
                         }))
                         .await;
@@ -195,7 +341,7 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                     let outbound_tx_clone = outbound_tx.clone();
                     tokio::spawn(async move {
                         while let Some(event) = event_rx.recv().await {
-                            let payload = serialize_ws_event(event);
+                            let payload = serialize_ws_event(event, &source);
                             if outbound_tx_clone.send(payload).await.is_err() {
                                 break;
                             }
@@ -212,7 +358,8 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                     let _ = outbound_tx
                         .send(serde_json::json!({
                             "type": "chat_chunk",
-                            "conversation_id": MAIN_CONVERSATION_ID,
+                            "conversation_id": conversation_id,
+                            "source": source,
                             "delta": format!("Error: {err}"),
                             "tool_calls": [],
                             "done": true,
@@ -242,11 +389,69 @@ fn parse_approval_response(text: &str) -> Option<(String, bool)> {
     Some((request_id.to_owned(), approved))
 }
 
+fn activity_payload(conversation_id: &str, source: &str, activity: &str) -> serde_json::Value {
+    json!({
+        "type": "conversation_activity",
+        "conversation_id": conversation_id,
+        "source": source,
+        "activity": activity,
+    })
+}
+
+fn filter_broadcast_event(
+    mut payload: serde_json::Value,
+    selected_conversation_id: &str,
+    allowed_conversations: &HashMap<String, String>,
+) -> Option<serde_json::Value> {
+    let Some(conversation_id) = payload
+        .get("conversation_id")
+        .and_then(serde_json::Value::as_str)
+    else {
+        return (payload.get("type").and_then(serde_json::Value::as_str)
+            == Some("runtime_log_error"))
+        .then_some(payload);
+    };
+    let source = allowed_conversations.get(conversation_id)?;
+    if conversation_id != selected_conversation_id {
+        let activity = payload
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("conversation_update");
+        return Some(activity_payload(conversation_id, source, activity));
+    }
+    if let Some(object) = payload.as_object_mut() {
+        object.insert("source".to_owned(), json!(source));
+    }
+    Some(payload)
+}
+
+fn filter_direct_event(
+    mut payload: serde_json::Value,
+    selected_conversation_id: &str,
+    allowed_conversations: &HashMap<String, String>,
+) -> Option<serde_json::Value> {
+    let Some(conversation_id) = payload
+        .get("conversation_id")
+        .and_then(serde_json::Value::as_str)
+    else {
+        return (payload.get("type").and_then(serde_json::Value::as_str) == Some("error"))
+            .then_some(payload);
+    };
+    if conversation_id != selected_conversation_id {
+        return None;
+    }
+    let source = allowed_conversations.get(conversation_id)?;
+    if let Some(object) = payload.as_object_mut() {
+        object.insert("source".to_owned(), json!(source));
+    }
+    Some(payload)
+}
+
 /// Converts a [`WsStreamEvent`] into a JSON payload for the WebSocket wire.
 /// Handles `DelegateEvent` recursively by serializing the inner event and
 /// wrapping it with delegate metadata.
-fn serialize_ws_event(event: WsStreamEvent) -> serde_json::Value {
-    match event {
+fn serialize_ws_event(event: WsStreamEvent, source: &str) -> serde_json::Value {
+    let mut payload = match event {
         WsStreamEvent::ChatChunk {
             run_id,
             conversation_id,
@@ -330,14 +535,20 @@ fn serialize_ws_event(event: WsStreamEvent) -> serde_json::Value {
             "delegate_conversation_id": delegate_conversation_id,
             "agent_name": agent_name,
             "delegation_depth": delegation_depth,
-            "inner": serialize_ws_event(*inner),
+            "inner": serialize_ws_event(*inner, source),
         }),
+    };
+    if let Some(object) = payload.as_object_mut() {
+        object.insert("source".to_owned(), json!(source));
     }
+    payload
 }
 
 #[derive(Default)]
 struct ParsedChatPayload {
+    frame_type: Option<String>,
     message: Option<String>,
+    conversation_id: Option<String>,
     profile_id: Option<String>,
     thinking_mode: Option<ThinkingLevel>,
 }
@@ -345,13 +556,17 @@ struct ParsedChatPayload {
 fn parse_chat_payload(text: &str) -> ParsedChatPayload {
     if let Ok(request) = serde_json::from_str::<WsChatRequest>(text) {
         return ParsedChatPayload {
-            message: Some(request.message),
+            frame_type: request.frame_type,
+            message: request.message,
+            conversation_id: request.conversation_id,
             profile_id: request.profile_id,
             thinking_mode: request.thinking_mode,
         };
     }
     ParsedChatPayload {
+        frame_type: None,
         message: Some(text.to_owned()),
+        conversation_id: None,
         profile_id: None,
         thinking_mode: None,
     }
@@ -409,7 +624,7 @@ async fn resolve_profile_override(
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::{collections::HashMap, fs};
 
     use rushdino_common::{
         config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
@@ -417,7 +632,9 @@ mod tests {
     };
     use rushdino_providers::types::ThinkingLevel;
 
-    use super::{parse_chat_payload, resolve_profile_override};
+    use super::{
+        filter_broadcast_event, filter_direct_event, parse_chat_payload, resolve_profile_override,
+    };
 
     fn temp_credentials_path() -> std::path::PathBuf {
         std::env::temp_dir().join(format!(
@@ -444,6 +661,7 @@ mod tests {
         );
 
         assert_eq!(payload.message.as_deref(), Some("hello"));
+        assert_eq!(payload.conversation_id.as_deref(), Some("conv-1"));
         assert_eq!(payload.profile_id.as_deref(), Some("primary"));
         assert_eq!(payload.thinking_mode, Some(ThinkingLevel::High));
     }
@@ -455,6 +673,53 @@ mod tests {
         assert_eq!(payload.message.as_deref(), Some("hello"));
         assert_eq!(payload.profile_id, None);
         assert_eq!(payload.thinking_mode, None);
+    }
+
+    #[test]
+    fn parse_chat_payload_reads_conversation_selection_frame() {
+        let payload =
+            parse_chat_payload(r#"{"type":"select_conversation","conversation_id":"telegram-1"}"#);
+
+        assert_eq!(payload.frame_type.as_deref(), Some("select_conversation"));
+        assert_eq!(payload.conversation_id.as_deref(), Some("telegram-1"));
+        assert_eq!(payload.message, None);
+    }
+
+    #[test]
+    fn websocket_sends_full_content_only_for_selected_owned_conversation() {
+        let allowed = HashMap::from([
+            ("desktop".to_owned(), "desktop".to_owned()),
+            ("telegram-1".to_owned(), "telegram".to_owned()),
+        ]);
+        let current = serde_json::json!({
+            "type":"assistant_message",
+            "conversation_id":"desktop",
+            "content":"desktop response",
+        });
+        let current = filter_direct_event(current, "desktop", &allowed)
+            .expect("selected conversation event is delivered");
+        assert_eq!(current["source"], "desktop");
+        assert_eq!(current["content"], "desktop response");
+
+        let other = serde_json::json!({
+            "type":"assistant_message",
+            "conversation_id":"telegram-1",
+            "content":"private channel response",
+        });
+        assert!(filter_direct_event(other.clone(), "desktop", &allowed).is_none());
+        let activity = filter_broadcast_event(other, "desktop", &allowed)
+            .expect("owned non-selected conversations report activity");
+        assert_eq!(activity["type"], "conversation_activity");
+        assert_eq!(activity["conversation_id"], "telegram-1");
+        assert_eq!(activity["source"], "telegram");
+        assert!(activity.get("content").is_none());
+
+        let unowned = serde_json::json!({
+            "type":"assistant_message",
+            "conversation_id":"foreign",
+            "content":"must not leak",
+        });
+        assert!(filter_broadcast_event(unowned, "desktop", &allowed).is_none());
     }
 
     #[tokio::test]

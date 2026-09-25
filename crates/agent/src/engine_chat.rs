@@ -24,6 +24,20 @@ impl crate::engine::AgentEngine {
         }
         let title = session_title_from_id(conversation_id)
             .unwrap_or_else(|| title_from(user_input).to_owned());
+        match self.conversation.get_conversation(conversation_id).await {
+            Ok(existing) if existing.kind == rushdino_common::models::ConversationKind::User => {
+                return Err(AppError::Validation(
+                    "user conversations only accept queued runs".into(),
+                ));
+            }
+            Ok(_) => {}
+            Err(AppError::NotFound(_)) => {
+                self.conversation
+                    .create_agent_conversation_with_id(conversation_id, &title)
+                    .await?;
+            }
+            Err(error) => return Err(error),
+        }
         let mut messages = self
             .conversation
             .ensure_conversation(conversation_id, &title)

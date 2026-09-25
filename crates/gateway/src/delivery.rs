@@ -14,7 +14,9 @@ use rushdino_agent::AgentEngine;
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    adapter::ChannelAdapter, message::OutgoingMessage, session::SessionManager,
+    adapter::{ChannelAdapter, DeliveryContext},
+    message::OutgoingMessage,
+    session::SessionManager,
     state::GatewayStateStore,
 };
 
@@ -197,12 +199,20 @@ impl DeliveryWorker {
             }
             DeliveryJob::PreviewUpdate {
                 recipient,
+                gateway_session_id,
                 run_id,
                 text,
                 ..
             } => {
-                self.process_preview_update(lifecycle, last_sent_at, &recipient, &run_id, &text)
-                    .await;
+                self.process_preview_update(
+                    lifecycle,
+                    last_sent_at,
+                    &recipient,
+                    &gateway_session_id,
+                    &run_id,
+                    &text,
+                )
+                .await;
             }
             DeliveryJob::PreviewFinalize {
                 recipient,
@@ -220,10 +230,19 @@ impl DeliveryWorker {
                 .await;
             }
             DeliveryJob::PreviewClear {
-                recipient, run_id, ..
+                recipient,
+                gateway_session_id,
+                run_id,
+                ..
             } => {
-                self.process_preview_clear(lifecycle, last_sent_at, &recipient, &run_id)
-                    .await;
+                self.process_preview_clear(
+                    lifecycle,
+                    last_sent_at,
+                    &recipient,
+                    &gateway_session_id,
+                    &run_id,
+                )
+                .await;
             }
             DeliveryJob::SetTyping { recipient, .. } => {
                 let _ = self.adapter.set_typing(&recipient).await;
@@ -240,6 +259,23 @@ impl DeliveryWorker {
         run_id: &str,
         message: OutgoingMessage,
     ) {
+        let context = match self
+            .resolve_delivery_context(gateway_session_id, run_id)
+            .await
+        {
+            Ok(context) => context,
+            Err(err) => {
+                let message = err.to_string();
+                self.record_run_event(run_id, "delivery_failed", message.clone())
+                    .await;
+                let _ = self
+                    .sessions
+                    .note_delivery_result(gateway_session_id, run_id, Some(&message))
+                    .await;
+                lifecycle.degraded(message).await;
+                return;
+            }
+        };
         let preview = self.adapter.preview_delivery(&message);
         self.record_run_event(
             run_id,
@@ -258,7 +294,7 @@ impl DeliveryWorker {
 
             match self
                 .adapter
-                .send_message_with_outcome(recipient, message.clone())
+                .send_message_with_context(recipient, &context, message.clone())
                 .await
             {
                 Ok(outcome) => {
@@ -330,12 +366,27 @@ impl DeliveryWorker {
         lifecycle: &crate::state::AdapterLifecycleHandle,
         last_sent_at: &mut Option<Instant>,
         recipient: &str,
+        gateway_session_id: &str,
         run_id: &str,
         text: &str,
     ) {
+        let context = match self
+            .resolve_delivery_context(gateway_session_id, run_id)
+            .await
+        {
+            Ok(context) => context,
+            Err(err) => {
+                lifecycle.degraded(err.to_string()).await;
+                return;
+            }
+        };
         self.enforce_rate_limit(last_sent_at).await;
 
-        match self.adapter.update_preview(run_id, recipient, text).await {
+        match self
+            .adapter
+            .update_preview_with_context(&context, recipient, text)
+            .await
+        {
             Ok(outcome) => {
                 if outcome.started {
                     self.record_run_event(
@@ -385,9 +436,23 @@ impl DeliveryWorker {
         gateway_session_id: &str,
         run_id: &str,
     ) {
+        let context = match self
+            .resolve_delivery_context(gateway_session_id, run_id)
+            .await
+        {
+            Ok(context) => context,
+            Err(err) => {
+                lifecycle.degraded(err.to_string()).await;
+                return;
+            }
+        };
         self.enforce_rate_limit(last_sent_at).await;
 
-        match self.adapter.finalize_preview(run_id, recipient).await {
+        match self
+            .adapter
+            .finalize_preview_with_context(&context, recipient)
+            .await
+        {
             Ok(()) => {
                 self.record_run_event(
                     run_id,
@@ -438,11 +503,26 @@ impl DeliveryWorker {
         lifecycle: &crate::state::AdapterLifecycleHandle,
         last_sent_at: &mut Option<Instant>,
         recipient: &str,
+        gateway_session_id: &str,
         run_id: &str,
     ) {
+        let context = match self
+            .resolve_delivery_context(gateway_session_id, run_id)
+            .await
+        {
+            Ok(context) => context,
+            Err(err) => {
+                lifecycle.degraded(err.to_string()).await;
+                return;
+            }
+        };
         self.enforce_rate_limit(last_sent_at).await;
 
-        match self.adapter.clear_preview(run_id, recipient).await {
+        match self
+            .adapter
+            .clear_preview_with_context(&context, recipient)
+            .await
+        {
             Ok(()) => {
                 self.record_run_event(
                     run_id,
@@ -469,6 +549,39 @@ impl DeliveryWorker {
                 lifecycle.degraded(message).await;
             }
         }
+    }
+
+    async fn resolve_delivery_context(
+        &self,
+        gateway_session_id: &str,
+        run_id: &str,
+    ) -> Result<DeliveryContext> {
+        if gateway_session_id.starts_with("ingress-blocked:") {
+            return Ok(DeliveryContext {
+                run_id: run_id.to_owned(),
+                conversation_id: None,
+                source: self.channel_id.clone(),
+                external_thread_id: None,
+                message_id: None,
+            });
+        }
+        let session = self
+            .sessions
+            .get_by_id(gateway_session_id)
+            .await?
+            .ok_or_else(|| {
+                AppError::NotFound(format!(
+                    "gateway session {gateway_session_id} not found for delivery"
+                ))
+            })?;
+        Ok(DeliveryContext {
+            run_id: run_id.to_owned(),
+            conversation_id: Some(session.conversation_id),
+            source: session.channel_id,
+            external_thread_id: (!session.external_thread_id.is_empty())
+                .then_some(session.external_thread_id),
+            message_id: None,
+        })
     }
 
     async fn record_native_fallback(&self, run_id: &str, reason: Option<&str>) {

@@ -82,7 +82,8 @@ impl ServerServices {
                 runtime.clone(),
                 secret_vault.clone(),
             )
-            .with_legacy_execution_blocked(legacy_blocked),
+            .with_legacy_execution_blocked(legacy_blocked)
+            .with_work(orchestration.clone()),
         ) as rushdino_agent::SharedSystemBroker;
         let runtime_state = Arc::new(RuntimeState::new(
             config.clone(),
@@ -422,11 +423,18 @@ impl ServerServices {
                     mcp_manager_bg
                         .reconcile_and_register(&servers_bg, registry)
                         .await;
-                    engine.ensure_main_session().await.ok();
+                    engine.ensure_app_conversations().await.ok();
                 }
             });
         }
 
+        orchestration
+            .start_graph_dispatch(
+                Arc::downgrade(&runtime_state),
+                gateway_control.clone(),
+                chat_broadcast.sender(),
+            )
+            .await?;
         Ok(AppState::new(AppStateConfig {
             runtime: runtime_state.clone(),
             config_path,

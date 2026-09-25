@@ -27,6 +27,16 @@ pub struct ShellExecResult {
     pub source_tag: SourceTag,
 }
 
+/// Trusted provenance for a command issued by the main agent's `work` tool.
+/// These values come from the persisted chat/run and provider tool call, never
+/// from model supplied tool arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkToolContext {
+    pub conversation_id: String,
+    pub run_id: String,
+    pub tool_call_id: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum InputRequestKind {
@@ -150,6 +160,35 @@ impl InputRequestResult {
 pub trait SystemBroker: Send + Sync {
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult>;
     async fn request_user_input(&self, request: InputRequest) -> Result<InputRequestResult>;
+    /// Execute a Work command through the orchestration authority.
+    ///
+    /// The default keeps broker mocks and non-server embeddings source
+    /// compatible while ensuring an unwired broker fails explicitly.
+    async fn work(&self, _context: WorkToolContext, _args: Value) -> Result<Value> {
+        Err(rushdino_common::AppError::Agent(
+            "work commands are unavailable through this broker".to_owned(),
+        ))
+    }
+    /// Read a durable Work record through the orchestration authority.
+    ///
+    /// Cron jobs use this to inspect their referenced Work without depending
+    /// on the retired workflow runner.
+    async fn inspect_work(&self, _work_id: &str) -> Result<Value> {
+        Err(rushdino_common::AppError::Agent(
+            "work inspection is unavailable through this broker".to_owned(),
+        ))
+    }
+    /// Start a scheduled Work run through the orchestration authority.
+    async fn start_scheduled_work(
+        &self,
+        _work_id: &str,
+        _cron_run_id: &str,
+        _input: Option<&str>,
+    ) -> Result<Value> {
+        Err(rushdino_common::AppError::Agent(
+            "scheduled work is unavailable through this broker".to_owned(),
+        ))
+    }
     /// Substitute any `secret://uuid` tokens in `input` with their stored values.
     /// Used by file-writing tools so secrets flow into files without passing through the LLM.
     async fn resolve_secrets(&self, input: String) -> String;

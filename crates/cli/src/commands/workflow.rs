@@ -1,7 +1,7 @@
 use clap::Subcommand;
 use colored::Colorize;
-
-use rushdino_common::Result;
+use rushdino_common::{AppError, Result};
+use serde_json::json;
 
 use crate::api_client::ApiClient;
 
@@ -13,46 +13,37 @@ pub struct WorkflowArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum WorkflowAction {
-    /// List all workflows
+    /// List durable workflow graphs
     List {
         #[arg(long)]
         json: bool,
     },
-    /// Get details for a workflow
+    /// Inspect a durable workflow graph and its attempts
     Get {
         id: String,
         #[arg(long)]
         json: bool,
     },
-    /// Start a workflow run
-    Run {
+    /// Pause a running workflow graph
+    Pause {
         id: String,
         #[arg(long)]
-        input: Option<String>,
-        #[arg(long)]
         json: bool,
     },
-    /// Create a new workflow definition
-    Create {
-        #[arg(long)]
-        name: String,
-        #[arg(long)]
-        steps: String,
-        #[arg(long)]
-        json: bool,
-    },
-    /// Delete a workflow
-    Delete { id: String },
-    /// List runs for a workflow
-    Runs {
+    /// Resume a paused workflow graph
+    Resume {
         id: String,
-        #[arg(long, default_value = "20")]
-        limit: u32,
         #[arg(long)]
         json: bool,
     },
-    /// Get status of a specific workflow run
-    RunStatus {
+    /// Cancel a workflow graph
+    Cancel {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Retry a failed workflow graph within its saved limits
+    Retry {
         id: String,
         #[arg(long)]
         json: bool,
@@ -66,132 +57,96 @@ pub async fn run(args: WorkflowArgs) -> Result<()> {
     })?;
 
     match args.action {
-        WorkflowAction::List { json } => {
+        WorkflowAction::List { json: as_json } => {
             let data = client.get("/api/workflows").await?;
-            if json {
+            if as_json {
                 println!("{}", serde_json::to_string(&data).unwrap_or_default());
+                return Ok(());
+            }
+            let items = data["items"].as_array().cloned().unwrap_or_default();
+            println!("{} {}", "⚙️".bold(), "Workflows".blue().bold());
+            println!("{}", "========================================".dimmed());
+            if items.is_empty() {
+                println!("{} No workflows found.", "i".yellow());
             } else {
-                let items = data["items"].as_array().cloned().unwrap_or_default();
-                println!("{} {}", "⚙️".bold(), "Workflows".blue().bold());
-                println!("{}", "========================================".dimmed());
-                if items.is_empty() {
-                    println!("{} No workflows found.", "i".yellow());
-                } else {
-                    for item in &items {
-                        let id = item["id"].as_str().unwrap_or("-");
-                        let name = item["name"].as_str().unwrap_or("-");
-                        let status = item["status"].as_str().unwrap_or("-");
-                        println!(
-                            "  {} {} {}",
-                            id.dimmed(),
-                            name.bold(),
-                            format!("[{status}]").yellow()
-                        );
-                    }
-                    println!("\n{} {} workflows", "✔".green(), items.len());
+                for item in &items {
+                    let id = item["workId"].as_str().unwrap_or("-");
+                    let objective = item["objective"].as_str().unwrap_or("-");
+                    let state = item["state"].as_str().unwrap_or("-");
+                    println!(
+                        "  {} {} {}",
+                        id.dimmed(),
+                        objective,
+                        format!("[{state}]").yellow()
+                    );
                 }
+                println!("\n{} {} workflows", "✔".green(), items.len());
             }
         }
-        WorkflowAction::Get { id, json } => {
+        WorkflowAction::Get { id, json: as_json } => {
             let data = client.get(&format!("/api/workflows/{id}")).await?;
-            if json {
+            if as_json {
                 println!("{}", serde_json::to_string(&data).unwrap_or_default());
             } else {
-                let name = data["name"].as_str().unwrap_or("-");
-                let status = data["status"].as_str().unwrap_or("-");
-                let steps = data["steps"].as_array().map(|s| s.len()).unwrap_or(0);
+                let objective = data["objective"].as_str().unwrap_or("-");
+                let state = data["state"].as_str().unwrap_or("-");
+                let nodes = data["graph"]["nodes"].as_array().map(Vec::len).unwrap_or(0);
+                let attempts = data["attempts"].as_array().map(Vec::len).unwrap_or(0);
                 println!(
-                    "{} {} {} — {} steps",
+                    "{} {} [{}] — {nodes} nodes, {attempts} attempts",
                     "⚙️".bold(),
-                    name.bold(),
-                    format!("[{status}]").yellow(),
-                    steps
+                    objective.bold(),
+                    state.yellow()
                 );
             }
         }
-        WorkflowAction::Run { id, input, json } => {
-            let mut body = serde_json::json!({ "triggered_by": "cli" });
-            if let Some(text) = input {
-                body["input"] = serde_json::Value::String(text);
-            }
-            let body = body;
-            let data = client
-                .post(&format!("/api/workflows/{id}/runs"), body)
-                .await?;
-            if json {
-                println!("{}", serde_json::to_string(&data).unwrap_or_default());
-            } else {
-                let run_id = data["id"].as_str().unwrap_or("-");
-                println!("{} Workflow run started: {}", "✔".green(), run_id.bold());
-            }
+        WorkflowAction::Pause { id, json: as_json } => {
+            apply_transition(&client, &id, "pause", as_json).await?;
         }
-        WorkflowAction::Create { name, steps, json } => {
-            let steps_value: serde_json::Value = serde_json::from_str(&steps).map_err(|e| {
-                rushdino_common::AppError::Validation(format!("invalid steps JSON: {e}"))
-            })?;
-            let data = client
-                .post(
-                    "/api/workflows",
-                    serde_json::json!({ "name": name, "steps": steps_value }),
-                )
-                .await?;
-            if json {
-                println!("{}", serde_json::to_string(&data).unwrap_or_default());
-            } else {
-                let id = data["id"].as_str().unwrap_or("-");
-                println!("{} Workflow created: {}", "✔".green(), id.bold());
-            }
+        WorkflowAction::Resume { id, json: as_json } => {
+            apply_transition(&client, &id, "resume", as_json).await?;
         }
-        WorkflowAction::Delete { id } => {
-            client.delete(&format!("/api/workflows/{id}")).await?;
-            println!("{} Workflow {} deleted.", "✔".green(), id.bold());
+        WorkflowAction::Cancel { id, json: as_json } => {
+            apply_transition(&client, &id, "cancel", as_json).await?;
         }
-        WorkflowAction::Runs { id, limit, json } => {
-            let data = client
-                .get(&format!("/api/workflows/{id}/runs?limit={limit}"))
-                .await?;
-            if json {
-                println!("{}", serde_json::to_string(&data).unwrap_or_default());
-            } else {
-                let items = data["items"].as_array().cloned().unwrap_or_default();
-                println!("{} {}", "⚙️".bold(), "Workflow Runs".blue().bold());
-                println!("{}", "========================================".dimmed());
-                if items.is_empty() {
-                    println!("{} No runs found.", "i".yellow());
-                } else {
-                    for item in &items {
-                        let run_id = item["id"].as_str().unwrap_or("-");
-                        let status = item["status"].as_str().unwrap_or("-");
-                        let started = item["startedAt"].as_str().unwrap_or("-");
-                        println!(
-                            "  {} {} {}",
-                            run_id.dimmed(),
-                            format!("[{status}]").yellow(),
-                            started.dimmed()
-                        );
-                    }
-                    println!("\n{} {} runs", "✔".green(), items.len());
-                }
-            }
+        WorkflowAction::Retry { id, json: as_json } => {
+            apply_transition(&client, &id, "retry", as_json).await?;
         }
-        WorkflowAction::RunStatus { id, json } => {
-            let data = client.get(&format!("/api/workflow-runs/{id}")).await?;
-            if json {
-                println!("{}", serde_json::to_string(&data).unwrap_or_default());
-            } else {
-                let status = data["status"].as_str().unwrap_or("-");
-                let workflow_id = data["workflowId"].as_str().unwrap_or("-");
-                let started = data["startedAt"].as_str().unwrap_or("-");
-                println!(
-                    "{} Run {} — {} — workflow: {} — started: {}",
-                    "⚙️".bold(),
-                    id.bold(),
-                    format!("[{status}]").yellow(),
-                    workflow_id.dimmed(),
-                    started.dimmed()
-                );
-            }
-        }
+    }
+    Ok(())
+}
+
+async fn apply_transition(
+    client: &ApiClient,
+    work_id: &str,
+    action: &str,
+    as_json: bool,
+) -> Result<()> {
+    let current = client.get(&format!("/api/workflows/{work_id}")).await?;
+    let expected_version = current["workVersion"].as_u64().ok_or_else(|| {
+        AppError::Validation("workflow response has no valid workVersion".to_owned())
+    })?;
+    let result = client
+        .post(
+            &format!("/api/workflows/{work_id}/commands"),
+            json!({
+                "action": action,
+                "commandId": format!("cli:{}", uuid::Uuid::new_v4()),
+                "expectedVersion": expected_version,
+            }),
+        )
+        .await?;
+    if as_json {
+        println!("{}", serde_json::to_string(&result).unwrap_or_default());
+    } else {
+        let state = result["state"].as_str().unwrap_or("updated");
+        println!(
+            "{} Workflow {}: {} [{}]",
+            "✔".green(),
+            action,
+            work_id.bold(),
+            state.yellow()
+        );
     }
     Ok(())
 }

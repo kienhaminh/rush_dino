@@ -14,13 +14,26 @@ pub(super) struct DispatchOwnership {
 
 impl DispatchOwnership {
     pub(super) fn acquire(home: &Path, database: &Path, exclusive: bool) -> Result<Self> {
+        Self::acquire_named(home, database, ".dispatcher.lock", exclusive)
+    }
+
+    pub(super) fn acquire_graph(home: &Path, database: &Path) -> Result<Self> {
+        Self::acquire_named(home, database, ".workflow-dispatcher.lock", true)
+    }
+
+    fn acquire_named(
+        home: &Path,
+        database: &Path,
+        lock_name: &str,
+        exclusive: bool,
+    ) -> Result<Self> {
         std::fs::create_dir_all(home)?;
-        let mut paths = vec![home.canonicalize()?.join(".dispatcher.lock")];
+        let mut paths = vec![home.canonicalize()?.join(lock_name)];
         // Also exclude a second config home that points at the same database.
         if database != Path::new(":memory:") {
             let canonical = database.canonicalize()?;
             let mut name = canonical.as_os_str().to_os_string();
-            name.push(".dispatcher.lock");
+            name.push(lock_name);
             paths.push(name.into());
         }
         paths.sort();
@@ -63,11 +76,11 @@ pub(crate) fn legacy_execution_blocked(config: &AppConfig) -> bool {
 pub(super) async fn legacy_is_unresolved(pool: &SqlitePool) -> Result<bool> {
     for query in [
         "SELECT EXISTS(SELECT 1 FROM runtime_runs WHERE state NOT IN ('completed','failed','aborted') OR reason = 'server restarted before the run reached a terminal state' OR error = 'server restarted before the run reached a terminal state' OR error LIKE '%timed out%' OR error LIKE '%timeout%')",
-        "SELECT EXISTS(SELECT 1 FROM workflow_runs WHERE status NOT IN ('succeeded','failed'))",
-        "SELECT EXISTS(SELECT 1 FROM workflow_run_steps WHERE status NOT IN ('succeeded','failed','skipped') OR error LIKE '%timed out%' OR error LIKE '%timeout%')",
-        "SELECT EXISTS(SELECT 1 FROM cron_job_runs WHERE completed_at IS NULL OR status NOT IN ('ok','error','blocked'))",
+        "SELECT EXISTS(SELECT 1 FROM archived_workflow_runs WHERE status NOT IN ('succeeded','failed'))",
+        "SELECT EXISTS(SELECT 1 FROM archived_workflow_run_steps WHERE status NOT IN ('succeeded','failed','skipped') OR error LIKE '%timed out%' OR error LIKE '%timeout%')",
+        "SELECT EXISTS(SELECT 1 FROM cron_job_runs r JOIN cron_jobs j ON j.id=r.job_id WHERE j.target_kind != 'work_run' AND (r.completed_at IS NULL OR r.status NOT IN ('ok','error','blocked')))",
         "SELECT EXISTS(SELECT 1 FROM cron_jobs WHERE state NOT IN ('active','paused','error'))",
-        "SELECT EXISTS(SELECT 1 FROM kanban_tasks WHERE status NOT IN ('done','failed'))",
+        "SELECT EXISTS(SELECT 1 FROM archived_kanban_tasks WHERE status NOT IN ('backlog','done','failed'))",
     ] {
         if sqlx::query_scalar::<_, bool>(query).fetch_one(pool).await? {
             return Ok(true);
@@ -138,16 +151,33 @@ mod tests {
     #[tokio::test]
     async fn workflow_terminal_rows_are_allowed_but_unknown_and_timeout_are_not() {
         let pool = pool().await;
-        sqlx::query("INSERT INTO workflows (id,name,source,status,created_by,created_at,updated_at) VALUES ('w','w','user','active','user','now','now')").execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO workflow_runs (id,workflow_id,status,triggered_by,started_at,completed_at) VALUES ('r','w','succeeded','user','now','now')").execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO workflow_run_steps (id,run_id,step_id,position,step_name,agent_id,status,completed_at) VALUES ('s','r','step',0,'s','agent','succeeded','now')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO archived_workflows (id,name,source,status,created_by,created_at,updated_at) VALUES ('w','w','user','active','user','now','now')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO archived_workflow_runs (id,workflow_id,status,triggered_by,started_at,completed_at) VALUES ('r','w','succeeded','user','now','now')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO archived_workflow_run_steps (id,run_id,step_id,position,step_name,agent_id,status,completed_at) VALUES ('s','r','step',0,'s','agent','succeeded','now')").execute(&pool).await.unwrap();
         assert!(!legacy_is_unresolved(&pool).await.unwrap());
-        sqlx::query("UPDATE workflow_run_steps SET status='unexpected'")
+        sqlx::query("UPDATE archived_workflow_run_steps SET status='unexpected'")
             .execute(&pool)
             .await
             .unwrap();
         assert!(legacy_is_unresolved(&pool).await.unwrap());
-        sqlx::query("UPDATE workflow_run_steps SET status='failed', error='script step timed out'")
+        sqlx::query(
+            "UPDATE archived_workflow_run_steps SET status='failed', error='script step timed out'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert!(legacy_is_unresolved(&pool).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn safely_archived_backlog_does_not_block_activation() {
+        let pool = pool().await;
+        sqlx::query("INSERT INTO archived_kanban_tasks (id,title,description,status,created_at,updated_at) VALUES ('old','old task','preserved task','backlog','now','now')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(!legacy_is_unresolved(&pool).await.unwrap());
+        sqlx::query("UPDATE archived_kanban_tasks SET status='unknown' WHERE id='old'")
             .execute(&pool)
             .await
             .unwrap();

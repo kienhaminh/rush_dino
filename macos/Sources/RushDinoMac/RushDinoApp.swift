@@ -24,7 +24,7 @@ struct RushDinoApp: App {
                 Button("Toggle Sidebar") { appDelegate.store.sidebarVisible.toggle() }
                     .keyboardShortcut("s", modifiers: [.command, .control])
             }
-            // One window, one conversation: no New Chat / New Window.
+            // One operator window; conversations are selected in the sidebar.
             CommandGroup(replacing: .newItem) {}
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { appDelegate.store.openSettings() }

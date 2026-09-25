@@ -41,6 +41,66 @@ public struct ConversationDetail: Decodable, Sendable {
     public let pendingInputRequests: [InputRequest]?
 }
 
+/// A conversation the signed-in desktop operator may select.
+public struct ConversationSummary: Decodable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let title: String?
+    public let ownerID: String?
+    public let source: String
+    public let kind: String
+    public let createdAt: String?
+    public let updatedAt: String?
+
+    public var displayTitle: String {
+        if let title, !title.isEmpty { return title }
+        return source.capitalized
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, source, kind, createdAt, updatedAt
+        case ownerID = "ownerId"
+        // Accept the first snake_case development responses as well as the
+        // canonical camelCase API contract.
+        case ownerIDSnake = "owner_id"
+        case createdAtSnake = "created_at"
+        case updatedAtSnake = "updated_at"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        title = try container.decodeIfPresent(String.self, forKey: .title)
+        source = try container.decode(String.self, forKey: .source)
+        kind = try container.decode(String.self, forKey: .kind)
+        ownerID = try container.decodeIfPresent(String.self, forKey: .ownerID)
+            ?? container.decodeIfPresent(String.self, forKey: .ownerIDSnake)
+        createdAt = try container.decodeIfPresent(String.self, forKey: .createdAt)
+            ?? container.decodeIfPresent(String.self, forKey: .createdAtSnake)
+        updatedAt = try container.decodeIfPresent(String.self, forKey: .updatedAt)
+            ?? container.decodeIfPresent(String.self, forKey: .updatedAtSnake)
+    }
+}
+
+public struct ConversationListResponse: Decodable, Sendable {
+    public let items: [ConversationSummary]
+}
+
+/// Resolves the operator's saved conversation against the conversations the
+/// backend says are available, while keeping the stable desktop default.
+public enum ConversationSelection {
+    public static let desktopDefaultID = "desktop"
+
+    public static func resolve(persistedID: String?, available: [ConversationSummary]) -> String {
+        if let persistedID, available.contains(where: { $0.id == persistedID }) {
+            return persistedID
+        }
+        guard !available.isEmpty else {
+            return persistedID ?? desktopDefaultID
+        }
+        return available.first(where: { $0.id == desktopDefaultID })?.id ?? desktopDefaultID
+    }
+}
+
 public struct HealthResponse: Decodable, Sendable {
     public let status: String
     public let provider: String?
@@ -134,9 +194,9 @@ public struct InputRequest: Decodable, Identifiable, Hashable, Sendable {
 
 /// Sidebar navigation destinations (workspace sections).
 public enum Destination: String, CaseIterable, Hashable, Sendable {
-    case chat, search, automations, kanban, agents, sessions, workflows, knowledgeGraph, approvals, logs
+    case chat, search, automations, agents, sessions, workflows, knowledgeGraph, approvals, logs
 
-    public static let quick: [Destination] = [.search, .automations, .kanban]
+    public static let quick: [Destination] = [.search, .automations]
     public static let workspace: [Destination] = [
         .agents, .sessions, .workflows, .knowledgeGraph, .approvals, .logs,
     ]
@@ -146,7 +206,6 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         case .chat: "Chat"
         case .search: "Search"
         case .automations: "Automations"
-        case .kanban: "Kanban"
         case .agents: "Agents"
         case .sessions: "Agent Sessions"
         case .workflows: "Workflows"
@@ -162,7 +221,6 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         case .chat: "bubble.left.and.bubble.right"
         case .search: "magnifyingglass"
         case .automations: "calendar.badge.clock"
-        case .kanban: "rectangle.split.3x1"
         case .agents: "person.2"
         case .sessions: "tray"
         case .workflows: "arrow.triangle.branch"
@@ -182,7 +240,6 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         case .approvals: "/api/approvals"
         case .logs: "/api/logs?limit=200"
         case .automations: "/api/cron"
-        case .kanban: "/api/kanban/board"
         case .chat, .search: nil
         }
     }

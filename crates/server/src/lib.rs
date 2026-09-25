@@ -165,7 +165,8 @@ pub async fn build_app(
         )
         .route(
             "/api/conversations",
-            get(routes::conversations::list_conversations),
+            get(routes::conversations::list_conversations)
+                .post(routes::conversations::create_conversation),
         )
         .route("/api/sessions", get(routes::sessions::list_sessions))
         .route(
@@ -298,31 +299,11 @@ pub async fn build_app(
             "/api/agents/:id/files/:filename",
             patch(routes::agents::update_agent_file),
         )
+        .route("/api/workflows", get(orchestration::graph_api::list))
+        .route("/api/workflows/:id", get(orchestration::graph_api::get))
         .route(
-            "/api/agents/:id/health",
-            get(routes::agents::get_agent_health),
-        )
-        .route(
-            "/api/agents/:id/health/reset",
-            post(routes::agents::reset_agent_health),
-        )
-        .route(
-            "/api/workflows",
-            get(routes::workflows::list_workflows).post(routes::workflows::create_workflow),
-        )
-        .route(
-            "/api/workflows/:id",
-            get(routes::workflows::get_workflow)
-                .patch(routes::workflows::update_workflow)
-                .delete(routes::workflows::delete_workflow),
-        )
-        .route(
-            "/api/workflows/:id/runs",
-            get(routes::workflows::list_workflow_runs).post(routes::workflows::start_workflow_run),
-        )
-        .route(
-            "/api/workflow-runs/:run_id",
-            get(routes::workflows::get_workflow_run),
+            "/api/workflows/:id/commands",
+            post(orchestration::graph_api::command),
         )
         .route(
             "/api/conversations/:id",
@@ -332,14 +313,6 @@ pub async fn build_app(
             "/api/documents/ingest",
             post(routes::documents::ingest_documents),
         )
-        // Kanban task board
-        .route("/api/kanban/board", get(routes::kanban::get_kanban_board))
-        .route("/api/kanban/tasks", get(routes::kanban::list_kanban_tasks))
-        .route(
-            "/api/kanban/tasks/:id",
-            get(routes::kanban::get_kanban_task).delete(routes::kanban::delete_kanban_task),
-        )
-        .route("/api/kanban/stats", get(routes::kanban::get_kanban_stats))
         .route("/api/messages", get(routes::messages::list_messages))
         .route("/api/graph/search", get(routes::graph::search))
         .route("/api/graph/facts", get(routes::graph::facts))
