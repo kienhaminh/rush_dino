@@ -374,5 +374,5 @@ pub(super) fn store_error(error: super::work_store::StoreError) -> AppError {
 }
 
 #[cfg(test)]
-#[path = "graph_service_tests.rs"]
+#[path = "workflow_service_tests.rs"]
 mod tests;

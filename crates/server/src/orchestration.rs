@@ -1,9 +1,9 @@
 //! Durable workflow authority: operator identity, graph dispatch ownership and Work storage.
 #[path = "orchestration/activation.rs"]
 mod activation;
-pub(crate) mod graph_api;
-mod graph_service;
 mod work_store;
+mod workflow_service;
+pub(crate) mod workflows_api;
 use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},

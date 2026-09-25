@@ -186,11 +186,11 @@ pub async fn build_app(
             "/api/agents/:id/files/:filename",
             patch(routes::agents::update_agent_file),
         )
-        .route("/api/workflows", get(orchestration::graph_api::list))
-        .route("/api/workflows/:id", get(orchestration::graph_api::get))
+        .route("/api/workflows", get(orchestration::workflows_api::list))
+        .route("/api/workflows/:id", get(orchestration::workflows_api::get))
         .route(
             "/api/workflows/:id/commands",
-            post(orchestration::graph_api::command),
+            post(orchestration::workflows_api::command),
         )
         .route(
             "/api/conversations/:id",
