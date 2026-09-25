@@ -14,6 +14,7 @@ struct SettingsData {
     var profiles: JSONValue?
     var channels: JSONValue?
     var config: JSONValue?
+    var credentials: JSONValue?
 }
 
 /// Application state shared by all views. Owns the backend process,
@@ -60,11 +61,14 @@ final class AppStore {
     var workflowCommandPending = false
     var workflowError: String?
 
+    /// A settings mutation is in flight; controls are disabled meanwhile.
+    var settingsBusy = false
+    var settingsError: String?
     @ObservationIgnored private var workflowListRequestID = UUID()
     @ObservationIgnored private var workflowDetailRequestID = UUID()
 
     @ObservationIgnored private var backend: BackendProcess?
-    @ObservationIgnored private var api: APIClient?
+    @ObservationIgnored private(set) var api: APIClient?
     @ObservationIgnored private var socket: ChatSocket?
     @ObservationIgnored private var conversationSocketRequestID = UUID()
     @ObservationIgnored private var conversationListPollingTask: Task<Void, Never>?
@@ -286,18 +290,6 @@ final class AppStore {
 
     func dismissWorkflowError() {
         workflowError = nil
-    }
-
-    /// Open the settings screen and refresh its data from the server.
-    func openSettings() {
-        selection = .settings
-        guard let api else { return }
-        Task {
-            async let profiles = try? api.getJSON("/api/profiles")
-            async let channels = try? api.getJSON("/api/gateway/adapters")
-            async let config = try? api.getJSON("/api/config")
-            settings = SettingsData(profiles: await profiles, channels: await channels, config: await config)
-        }
     }
 
     func decideApproval(_ requestId: String, approved: Bool) {

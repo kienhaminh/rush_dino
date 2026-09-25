@@ -45,12 +45,81 @@ enum SmokeTest {
                 throw APIError(message: "socket closed after chat send")
             }
             print("smoke: chat send answered with \(reply)")
+            try await settingsRoundTrip(api)
             return 0
         } catch {
             print("smoke: FAILED: \(error.localizedDescription)")
             return 1
         }
     }
+}
+
+/// Drives the Settings screen's mutations against the live server and checks
+/// the persisted result, including the owner-only mode of `credentials.toml`.
+private func settingsRoundTrip(_ api: APIClient) async throws {
+    func check(_ condition: Bool, _ message: String) throws {
+        if !condition { throw APIError(message: "settings: \(message)") }
+    }
+    func profileKey(_ id: String) async throws -> String? {
+        try await api.credentials()["profiles"]?[id]?["api_key"]?.stringValue
+    }
+
+    let created = try await api.createProfile(ProfileDraft(
+        name: "Smoke", providerKind: .anthropic, defaultModel: "claude-sonnet-5", apiKey: "sk-smoke"
+    ))
+    guard let id = created["id"]?.stringValue else { throw APIError(message: "settings: create returned no id") }
+    try check(try await profileKey(id) == "***", "created profile key not stored")
+
+    try await api.setDefaultProfile(id: id)
+    try check(try await api.getJSON("/api/config")["default_profile_id"]?.stringValue == id, "default not set")
+
+    var draft = ProfileDraft(profile: created)
+    draft.name = "Smoke renamed"
+    try await api.updateProfile(id: id, draft)
+    let renamed = try await api.getJSON("/api/profiles").arrayValue?.first { $0["id"]?.stringValue == id }
+    try check(renamed?["name"]?.stringValue == "Smoke renamed", "rename not saved")
+    try check(try await profileKey(id) == "***", "update without a key cleared the stored key")
+    let models = try await api.profileModels(id: id)
+    print("smoke: settings profile create/default/update ok (\(models.count) catalog models)")
+
+    // Editing must keep a profile's auth method (an OAuth profile has no key).
+    let oauth = try await api.send("POST", "/api/profiles", body: .object([
+        "name": .string("Smoke OAuth"), "provider_kind": .string("anthropic"),
+        "auth_method": .string("oauth"), "default_model": .string("claude-sonnet-5"),
+    ]))
+    guard let oauthID = oauth["id"]?.stringValue else { throw APIError(message: "settings: oauth create returned no id") }
+    var oauthDraft = ProfileDraft(profile: oauth)
+    oauthDraft.name = "Smoke OAuth renamed"
+    try await api.updateProfile(id: oauthID, oauthDraft)
+    let oauthSaved = try await api.getJSON("/api/profiles").arrayValue?.first { $0["id"]?.stringValue == oauthID }
+    try check(oauthSaved?["auth_method"]?.stringValue == "oauth", "update changed the oauth profile's auth method")
+    try await api.deleteProfile(id: oauthID)
+    print("smoke: settings oauth profile keeps auth method ok")
+
+    try await api.setCredential(.braveAPIKey, value: "brave-smoke")
+    try check(try await api.credentials()["brave_api_key"]?.stringValue == "***", "credential not stored")
+    try await api.setCredential(.braveAPIKey, value: nil)
+    try check(try await api.credentials()["brave_api_key"]?.stringValue == nil, "credential not cleared")
+    print("smoke: settings credential set/clear ok")
+
+    try await api.setChannelEnabled(.discord, enabled: true)
+    try check(try await api.getJSON("/api/config")["gateway"]?["discord"]?["enabled"]?.boolValue == true, "channel not enabled")
+    try await api.setChannelEnabled(.discord, enabled: false)
+    try check(try await api.getJSON("/api/config")["gateway"]?["discord"]?["enabled"]?.boolValue == false, "channel not disabled")
+    print("smoke: settings channel toggle ok")
+
+    if let home = ProcessInfo.processInfo.environment["RUSHDINO_HOME"] {
+        let path = URL(fileURLWithPath: home).appendingPathComponent("credentials.toml").path
+        let mode = (try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? NSNumber)?.intValue
+        try check(mode == 0o600, "credentials.toml mode is \(String(mode ?? 0, radix: 8)), expected 600")
+        print("smoke: settings credentials.toml mode 600 ok")
+    }
+
+    try await api.deleteProfile(id: id)
+    let remaining = try await api.getJSON("/api/profiles").arrayValue ?? []
+    try check(!remaining.contains { $0["id"]?.stringValue == id }, "profile not deleted")
+    try check(try await profileKey(id) == nil, "deleted profile key left behind")
+    print("smoke: settings profile delete ok")
 }
 
 private func firstEvent(
