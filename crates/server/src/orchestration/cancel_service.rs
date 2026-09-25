@@ -47,7 +47,7 @@ impl OrchestrationService {
         }
     }
 
-    fn owned(&self, invocation: &str) -> bool {
+    pub(super) fn owned(&self, invocation: &str) -> bool {
         self.owned_launches
             .lock()
             .map_or(true, |owned| owned.contains_key(invocation))
@@ -124,6 +124,7 @@ impl OrchestrationService {
         owner: &str,
         work: &str,
     ) -> Result<(), super::work_store::StoreError> {
+        let _cleanup = self.cleanup_gate.lock().await;
         let targets = {
             // Admission and registration share this window, so ownership is exact here.
             let _window = LaunchWindow::open(&self.launch_gate).await;
@@ -156,15 +157,29 @@ impl OrchestrationService {
 
     /// Startup: continue every pending fence, and fence Works whose interrupted launch
     /// lost its connection policy so they take the same verified cleanup path.
-    pub(super) async fn recover_cancellations(&self) -> Result<(), super::work_store::StoreError> {
-        for (owner, work, connection) in self.store.interrupted_launches().await? {
+    pub(super) async fn fence_interrupted_policies(
+        &self,
+    ) -> Result<(), super::work_store::StoreError> {
+        for (owner, work, connection, fingerprint) in self.store.interrupted_launches().await? {
+            self.store.fence_expired(&owner, &work).await?;
             let snapshot = self.store.get_work(&owner, &work).await?;
-            let revoked = self.connection(&connection).is_err()
+            let unchanged = match self.connection(&connection) {
+                Ok(profile) => super::connection_context::inspect(profile)
+                    .await
+                    .is_ok_and(|current| current.fingerprint == fingerprint),
+                Err(_) => false,
+            };
+            let revoked = !unchanged
                 || snapshot.is_none_or(|s| self.probe_policy(&s, &connection, None).is_err());
             if revoked {
                 self.store.fence_revoked(&owner, &work).await?;
             }
         }
+        Ok(())
+    }
+
+    pub(super) async fn recover_cancellations(&self) -> Result<(), super::work_store::StoreError> {
+        self.fence_interrupted_policies().await?;
         for (owner, work) in self.store.pending_cancellations().await? {
             self.cleanup_unowned(&owner, &work).await?;
         }
@@ -180,7 +195,7 @@ impl OrchestrationService {
     }
 
     /// Abort the process at a named point, simulating a crash after durable state.
-    fn fault(&self, name: &str) {
+    pub(super) fn fault(&self, name: &str) {
         if self
             .barrier_dir()
             .is_some_and(|dir| dir.join(name).exists())

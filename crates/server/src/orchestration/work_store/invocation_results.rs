@@ -3,6 +3,10 @@ use super::{
     budget_settlement, cancellation, decode, events, now, stamp, ReservationSettlement, StoreError,
     WorkStore,
 };
+use crate::orchestration::{
+    result_archive::{ArchivePayload, ResultArchive},
+    work_store::archive_recovery::register_result_archive_tx,
+};
 use serde_json::{json, Value};
 use sqlx::{Row, Sqlite, Transaction};
 impl WorkStore {
@@ -19,16 +23,47 @@ impl WorkStore {
         }
         Ok(())
     }
-    pub async fn finish_invocation(
+    pub async fn finish_invocation_archive(
         &self,
-        id: &str,
-        result: &Value,
-        settlement: ReservationSettlement,
-        known: bool,
-        no_launch: bool,
+        archive: &ResultArchive,
     ) -> Result<(), StoreError> {
+        let ArchivePayload::Probe {
+            settlement,
+            known,
+            no_launch,
+        } = &archive.payload
+        else {
+            return Err(StoreError::Corrupt("probe result archive payload"));
+        };
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        record_result_tx(&mut tx, id, result, settlement, known, no_launch).await?;
+        if !register_result_archive_tx(&mut tx, archive).await? {
+            tx.commit().await?;
+            return Ok(());
+        }
+        record_result_tx(
+            &mut tx,
+            &archive.invocation_id,
+            &archive.result,
+            *settlement,
+            *known,
+            *no_launch,
+        )
+        .await?;
+        if *known {
+            let changed = sqlx::query("UPDATE orchestration_works SET state='waiting_for_connection',reason='probe_recovered' WHERE owner_id=? AND work_id=? AND state='unknown' AND reason='invocation_unresolved' AND revision_id IS NULL AND NOT EXISTS(SELECT 1 FROM orchestration_cancellations c WHERE c.work_id=orchestration_works.work_id) AND NOT EXISTS(SELECT 1 FROM orchestration_invocations i WHERE i.work_id=orchestration_works.work_id AND i.state IN ('launch_intent','running','unknown'))")
+                .bind(&archive.owner_id).bind(&archive.work_id).execute(&mut *tx).await?;
+            if changed.rows_affected() == 1 {
+                events::bump_work(
+                    &mut tx,
+                    &archive.owner_id,
+                    &archive.work_id,
+                    "probe_recovered",
+                    &json!({"invocationId": archive.invocation_id}),
+                    &stamp(now()),
+                )
+                .await?;
+            }
+        }
         tx.commit().await?;
         Ok(())
     }
@@ -96,7 +131,7 @@ pub(super) async fn record_result_tx(
     no_launch: bool,
 ) -> Result<(String, String), StoreError> {
     let row = sqlx::query(
-        "SELECT owner_id,work_id,state FROM orchestration_invocations WHERE invocation_id=?",
+        "SELECT owner_id,work_id,state,result_json FROM orchestration_invocations WHERE invocation_id=?",
     )
     .bind(id)
     .fetch_one(&mut **tx)
@@ -105,8 +140,9 @@ pub(super) async fn record_result_tx(
     let work: String = row.try_get("work_id")?;
     if !matches!(
         row.try_get::<String, _>("state")?.as_str(),
-        "running" | "launch_intent"
-    ) {
+        "running" | "launch_intent" | "unknown"
+    ) || row.try_get::<Option<String>, _>("result_json")?.is_some()
+    {
         return Err(StoreError::conflict("invocation_already_finished"));
     }
     budget_settlement::settle_tx(tx, &owner, &work, id, settlement).await?;

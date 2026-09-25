@@ -105,13 +105,6 @@ pub async fn get_work(
     Path(work_id): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let owner = owner(&state, principal)?;
-    if state.orchestration.execution_enabled {
-        state
-            .orchestration
-            .store
-            .expire_waiting_work(&owner, &work_id)
-            .await?;
-    }
     let mut snapshot = state
         .orchestration
         .store

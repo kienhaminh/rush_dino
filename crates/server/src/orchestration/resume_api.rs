@@ -21,6 +21,10 @@ pub async fn work_command(
 ) -> Result<(StatusCode, Json<Value>), PilotApiError> {
     let service = &state.orchestration;
     let owner = owner(service, principal)?;
+    if command_operation(&body).as_deref() == Some("reconcile") {
+        let (status, v) = service.submit_reconcile(&owner, &work, &body).await?;
+        return Ok((status, Json(v)));
+    }
     if command_operation(&body).as_deref() == Some("cancel") {
         let (status, v) = service.submit_cancel(&owner, &work, &body).await?;
         return Ok((status, Json(v)));
@@ -29,7 +33,7 @@ pub async fn work_command(
         PilotApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "invalid_work_command",
-            "Only valid resume and cancel commands are implemented in this slice.",
+            "Expected a valid resume, cancel or reconcile command.",
         )
     })?;
     let digest =
@@ -123,6 +127,7 @@ pub async fn work_command(
         )
         .await?;
     drop(guard);
+    service.fault("crash-after-resume-commit");
     if v["replayed"] != true {
         service.start_planning_dispatch();
     }

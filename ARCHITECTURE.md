@@ -52,6 +52,23 @@ Its responsibilities are:
 
 The runtime should be the source of truth for what is happening now and what happened before.
 
+### Exclusive orchestration pilot
+
+The opt-in local pilot has its own Work, receipt, attempt, budget and event tables.
+The server holds an OS dispatcher lock before recovery and dispatch; pilot identities
+are not inserted into the generic runtime tables. A committed queue entry without
+launch intent may resume after restart. An unresolved intent retains the single
+execution slot until evidence resolves it, even when the operator changes command IDs.
+
+The authority publishes immutable result archives under the configured data directory
+before registering results in SQLite. Restart and bounded background reconciliation
+validate orphan archives, preserve conflicting evidence for inspection, and continue
+pending process cleanup. Missing or unverifiable evidence stays unknown. Signed
+`reconcile` requests trigger evidence inspection and cannot assert success or no effect.
+Work snapshots and event pages are read-only; deadline enforcement runs in the authority.
+This pilot promises process-crash recovery, not power-loss durability or live-executor
+qualification.
+
 ## 3. Shared Soul, Identity, and Memory
 
 RushDino's team shares a single higher-level companion identity.

@@ -291,7 +291,27 @@ async fn expired_work_keeps_original_receipt_and_cannot_reset_its_deadline() {
         command["workId"].as_str().unwrap()
     );
     let (_, before) = request(app.clone(), "GET", &path, Value::Null).await;
-    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    // Deadline enforcement is driven by the authority worker without a GET mutation.
+    let pool = rushdino_common::db::init_pool(&home.path().join("data.db"))
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
+    loop {
+        let state: String =
+            sqlx::query_scalar("SELECT state FROM orchestration_works WHERE work_id=?")
+                .bind(command["workId"].as_str().unwrap())
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        if state == "failed" {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "background deadline enforcement stalled"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    }
     let (_, expired) = request(app.clone(), "GET", &path, Value::Null).await;
     assert_eq!(expired["state"], "failed");
     assert_eq!(expired["reason"], "budget_exhausted");
