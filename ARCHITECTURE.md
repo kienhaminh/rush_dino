@@ -69,6 +69,17 @@ Work snapshots and event pages are read-only; deadline enforcement runs in the a
 This pilot promises process-crash recovery, not power-loss durability or live-executor
 qualification.
 
+The code stage requires separate observed Code capability evidence. Its fixture process
+runs in a registered, detached worktree at the Work's pinned base commit. Source WIP is
+reported as excluded. The same invocation slot, budget, cancellation fence and archive
+recovery apply to coding. Only after the owned process tree stops does the authority
+validate editable paths and declared node outputs, then freeze an immutable candidate outside that worktree.
+Candidate reads return the manifest and binary Git diff through owner-authorized opaque
+artifact IDs. Result recording advances to verification; it does not complete Work.
+The P0 adapter supports one code node, a denied network policy and fixture-observed
+scope checks; this is not a production filesystem sandbox. Test/review execution and
+applying candidates back to the source checkout are separate stages.
+
 ## 3. Shared Soul, Identity, and Memory
 
 RushDino's team shares a single higher-level companion identity.

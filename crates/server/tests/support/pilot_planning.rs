@@ -102,7 +102,7 @@ pub async fn wait_for_planning(app: axum::Router, work_id: &str) -> Value {
             .as_array()
             .unwrap_or_else(|| panic!("no planning view: {work}"));
         let pending = attempts.iter().any(|a| a["state"] == "pending");
-        let undispatched = work["state"] == "queued" && work["revisionId"].is_null();
+        let undispatched = work["state"] == "queued";
         if !attempts.is_empty() && !pending && work["state"] != "planning" && !undispatched {
             return work;
         }

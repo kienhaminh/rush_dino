@@ -57,6 +57,13 @@ enum WorkAction {
     Status { work_id: String },
     /// Read the admitted immutable plan revision and planning attempt diagnostics.
     Plan { work_id: String },
+    /// Read a registered immutable candidate manifest or its binary Git diff.
+    Artifact {
+        work_id: String,
+        artifact_id: String,
+        #[arg(long)]
+        diff: bool,
+    },
     /// Read ordered Work events after a cursor.
     Events {
         work_id: String,
@@ -169,6 +176,35 @@ pub async fn run(args: WorkArgs) -> Result<()> {
                 .pilot_get(&format!("/api/orchestration/works/{work_id}/plan"))
                 .await?;
             print_json(&result)
+        }
+        WorkAction::Artifact {
+            work_id,
+            artifact_id,
+            diff,
+        } => {
+            let work_id = validate_work_id(&work_id)?;
+            let id = Uuid::parse_str(&artifact_id)
+                .map_err(|_| AppError::Validation("Invalid artifact ID".into()))?;
+            if id.to_string() != artifact_id {
+                return Err(AppError::Validation("Invalid artifact ID".into()));
+            }
+            let result = ApiClient::try_new()?
+                .pilot_get(&format!(
+                    "/api/orchestration/works/{work_id}/artifacts/{artifact_id}"
+                ))
+                .await?;
+            if diff {
+                let encoded = result["diffHex"]
+                    .as_str()
+                    .ok_or_else(|| AppError::Validation("Candidate diff is missing".into()))?;
+                let bytes = hex::decode(encoded)
+                    .map_err(|_| AppError::Validation("Candidate diff is corrupt".into()))?;
+                use std::io::Write as _;
+                std::io::stdout().write_all(&bytes)?;
+                Ok(())
+            } else {
+                print_json(&result)
+            }
         }
         WorkAction::Events {
             work_id,

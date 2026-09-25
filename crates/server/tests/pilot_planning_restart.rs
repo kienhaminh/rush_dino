@@ -220,7 +220,7 @@ async fn restart_after_resume_commit_before_intent_dispatches_exactly_once() {
     let deadline = Instant::now() + Duration::from_secs(10);
     let work = loop {
         let (_, work) = restarted.request("GET", &path, Value::Null, SECRET).await;
-        if work["revisionId"].is_string() {
+        if work["revisionId"].is_string() && work["state"] == "waiting_for_connection" {
             break work;
         }
         assert!(
@@ -229,7 +229,7 @@ async fn restart_after_resume_commit_before_intent_dispatches_exactly_once() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
-    assert_eq!(work["reason"], "run_scheduled");
+    assert_eq!(work["reason"], "code_connection_not_ready");
     assert_eq!(work["planning"]["attempts"].as_array().unwrap().len(), 1);
     drop(restarted);
 

@@ -189,8 +189,8 @@ async fn six_observed_probe_classes_qualify_only_the_requested_task_and_resume_r
 
     // Resume schedules exactly one planner launch from durable state; wait for it to settle.
     let resumed_work = planning::wait_for_planning(app.clone(), work_id).await;
-    assert_eq!(resumed_work["state"], "queued");
-    assert_eq!(resumed_work["reason"], "run_scheduled");
+    assert_eq!(resumed_work["state"], "waiting_for_connection");
+    assert_eq!(resumed_work["reason"], "code_connection_not_ready");
     assert_eq!(resumed_work["deadline"], deadline);
     let budget_after_resume = resumed_work["budget"].clone();
     let (status, resume_replay) = request(

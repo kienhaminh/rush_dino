@@ -456,7 +456,7 @@ async fn admit_revision(
         Some(&revision_id),
     )
     .await?;
-    // No coder is launched in this slice: the Run stays scheduled with the Work queued.
+    // Commit the queue transition first; code dispatch separately validates readiness and scope.
     sqlx::query("UPDATE orchestration_works SET revision_id=?,run_id=?,state='queued',reason='run_scheduled' WHERE owner_id=? AND work_id=?")
         .bind(&revision_id).bind(&run_id).bind(&owner).bind(&work).execute(&mut **tx).await?;
     events::bump_work(

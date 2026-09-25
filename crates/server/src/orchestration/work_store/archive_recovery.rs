@@ -25,7 +25,7 @@ impl WorkStore {
         &self,
         after: i64,
     ) -> Result<(Vec<ArchiveCandidate>, Vec<ArchiveCandidate>), StoreError> {
-        let pending = sqlx::query("SELECT i.invocation_id,i.owner_id,i.work_id,CASE WHEN i.class='planning' THEN 'planning' ELSE 'probe' END AS kind FROM orchestration_invocations i WHERE i.state IN ('launch_intent','running','unknown') AND i.result_json IS NULL ORDER BY i.created_at LIMIT ?")
+        let pending = sqlx::query("SELECT i.invocation_id,i.owner_id,i.work_id,CASE WHEN i.class IN ('planning','coding') THEN i.class ELSE 'probe' END AS kind FROM orchestration_invocations i WHERE i.state IN ('launch_intent','running','unknown') AND i.result_json IS NULL ORDER BY i.created_at LIMIT ?")
             .bind(RECOVERY_PAGE_SIZE).fetch_all(&self.pool).await?
             .into_iter().map(|row| Ok(ArchiveCandidate {
                 audit_cursor: 0, invocation_id: row.try_get("invocation_id")?, owner_id: row.try_get("owner_id")?,
@@ -105,7 +105,11 @@ pub(super) async fn register_result_archive_tx(
     let result_json: Option<String> = row.try_get("result_json")?;
     if owner != archive.owner_id
         || work != archive.work_id
-        || (class == "planning") != (archive.kind_str() == "planning")
+        || (if matches!(class.as_str(), "planning" | "coding") {
+            class.as_str()
+        } else {
+            "probe"
+        }) != archive.kind_str()
     {
         return Err(StoreError::Conflict("result_archive_identity_conflict"));
     }

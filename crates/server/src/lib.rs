@@ -83,6 +83,7 @@ pub async fn build_app(
     let orchestration = Arc::new(orchestration::OrchestrationService::new(&config, &pool).await?);
     // Recovery ran inside `new`; only then may durable queued Work be dispatched.
     orchestration.start_planning_dispatch();
+    orchestration.start_coding_dispatch();
     orchestration.start_recovery();
     let services = startup::ServerServices::new(
         config.clone(),
@@ -117,6 +118,10 @@ pub async fn build_app(
         .route(
             "/api/orchestration/works/:work_id/events",
             get(orchestration::work_events),
+        )
+        .route(
+            "/api/orchestration/works/:work_id/artifacts/:artifact_id",
+            get(orchestration::work_artifact),
         )
         .route(
             "/api/orchestration/works/:work_id/plan",

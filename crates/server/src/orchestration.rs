@@ -2,7 +2,10 @@
 #[path = "orchestration/activation.rs"]
 mod activation;
 pub(crate) use activation::legacy_execution_blocked;
+mod artifact_api;
 mod cancel_service;
+mod candidate_workspace;
+mod coding_service;
 mod connection_context;
 mod connections;
 mod invocation;
@@ -20,6 +23,7 @@ mod work_api;
 #[path = "orchestration/work_budget.rs"]
 mod work_budget;
 mod work_store;
+pub use artifact_api::work_artifact;
 use axum::{
     extract::State,
     http::StatusCode,
@@ -50,6 +54,8 @@ pub struct OrchestrationService {
     store: work_store::WorkStore,
     launch_gate: std::sync::Arc<tokio::sync::Mutex<()>>,
     recovery_gate: tokio::sync::Mutex<()>,
+    coding_dispatch_gate: tokio::sync::Mutex<()>,
+    candidate_root: std::path::PathBuf,
     cleanup_gate: tokio::sync::Mutex<()>,
     recovery_notify: std::sync::Arc<tokio::sync::Notify>,
     result_archive_root: std::path::PathBuf,
@@ -115,6 +121,8 @@ impl OrchestrationService {
             store: work_store::WorkStore::new(pool.clone()),
             launch_gate: std::sync::Arc::new(tokio::sync::Mutex::new(())),
             recovery_gate: tokio::sync::Mutex::new(()),
+            coding_dispatch_gate: tokio::sync::Mutex::new(()),
+            candidate_root: config.data_dir.join("pilot-candidates"),
             cleanup_gate: tokio::sync::Mutex::new(()),
             recovery_notify: std::sync::Arc::new(tokio::sync::Notify::new()),
             result_archive_root: config.data_dir.join("pilot-result-archives"),
@@ -215,7 +223,7 @@ impl OrchestrationService {
             "execution_reason": self.activation_error.unwrap_or(if self.execution_enabled { "activation_interlock_established" } else { "pilot_disabled" }),
             "legacy_execution_blocked": self.legacy_execution_blocked(),
             "dispatcher_owned": self._ownership.is_some() && self.legacy_execution_blocked(),
-            "work_dispatch_available": false,
+            "work_dispatch_available": self.execution_enabled && pilot.test_mode,
             "test_mode": pilot.test_mode,
             "connection_readiness": "not_probed",
             "validation": "startup_snapshot",

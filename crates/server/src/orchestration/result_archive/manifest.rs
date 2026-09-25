@@ -162,6 +162,40 @@ impl ResultArchive {
     fn validate_payload(&self) -> Result<(), StoreError> {
         match (&self.kind, &self.payload) {
             (
+                ArchiveKind::Coding,
+                ArchivePayload::Coding {
+                    settlement,
+                    known,
+                    no_launch,
+                    candidate_id,
+                    candidate_digest,
+                },
+            ) => {
+                if *known
+                    != (self.result["processStopped"] == true
+                        && (self.result["effectsKnown"] == true
+                            || self.result["code"] == "stop_requested"))
+                    || (*no_launch && (self.process_identity.is_some() || !*known))
+                    || (!*no_launch && *known && self.process_identity.is_none())
+                    || (!*known && !matches!(settlement, ReservationSettlement::Unknown))
+                    || (*no_launch && !matches!(settlement, ReservationSettlement::NoLaunch { .. }))
+                    || (*known
+                        && !*no_launch
+                        && !matches!(settlement, ReservationSettlement::Finished { .. }))
+                    || candidate_id.is_some() != candidate_digest.is_some()
+                    || candidate_id.is_some()
+                        && (!*known || *no_launch || self.result["code"] != "candidate_recorded")
+                    || candidate_id
+                        .as_ref()
+                        .is_some_and(|id| uuid::Uuid::parse_str(id).is_err())
+                    || candidate_digest
+                        .as_ref()
+                        .is_some_and(|d| d.len() != 64 || !d.bytes().all(|b| b.is_ascii_hexdigit()))
+                {
+                    return Err(StoreError::Corrupt("coding result archive"));
+                }
+            }
+            (
                 ArchiveKind::Probe,
                 ArchivePayload::Probe {
                     settlement,
@@ -247,6 +281,7 @@ impl ResultArchive {
         match self.kind {
             ArchiveKind::Probe => "probe",
             ArchiveKind::Planning => "planning",
+            ArchiveKind::Coding => "coding",
         }
     }
 

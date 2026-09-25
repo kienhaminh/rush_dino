@@ -57,6 +57,7 @@ impl OrchestrationService {
             let stop = self.register_launch(&dispatch.launch.attempt_id, &dispatch.work);
             window.close();
             self.run_planning(dispatch, stop).await;
+            self.start_coding_dispatch();
         }
     }
 

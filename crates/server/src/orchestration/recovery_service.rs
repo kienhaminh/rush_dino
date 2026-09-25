@@ -63,6 +63,7 @@ impl OrchestrationService {
                     );
                 }
                 service.start_planning_dispatch();
+                service.start_coding_dispatch();
             }
         });
     }

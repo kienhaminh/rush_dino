@@ -102,7 +102,7 @@ async fn exclusive_activation_is_visible_without_a_provider() {
     assert_eq!(body["execution_enabled"], true, "{body}");
     assert_eq!(body["legacy_execution_blocked"], true);
     assert_eq!(body["dispatcher_owned"], true);
-    assert_eq!(body["work_dispatch_available"], false);
+    assert_eq!(body["work_dispatch_available"], true);
 }
 
 async fn seed_runtime(pool: &sqlx::SqlitePool, state: &str, reason: Option<&str>) {

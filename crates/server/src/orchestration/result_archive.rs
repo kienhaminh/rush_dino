@@ -42,11 +42,19 @@ pub(super) struct ResultArchive {
 pub(super) enum ArchiveKind {
     Probe,
     Planning,
+    Coding,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum ArchivePayload {
+    Coding {
+        settlement: ReservationSettlement,
+        known: bool,
+        no_launch: bool,
+        candidate_id: Option<String>,
+        candidate_digest: Option<String>,
+    },
     Probe {
         settlement: ReservationSettlement,
         known: bool,

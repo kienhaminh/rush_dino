@@ -167,7 +167,7 @@ pub(super) async fn expire_waiting_work(
          SET state = 'failed', reason = 'budget_exhausted', work_version = work_version + 1, \
              event_cursor = event_cursor + 1, updated_at = ? \
          WHERE owner_id = ? AND work_id = ? \
-           AND state IN ('waiting_for_connection', 'waiting_for_input') \
+           AND state IN ('waiting_for_connection', 'waiting_for_input', 'verifying') \
            AND deadline_at <= ? \
            AND NOT EXISTS (SELECT 1 FROM orchestration_budget_ledger b \
                            WHERE b.owner_id = orchestration_works.owner_id \
@@ -181,6 +181,7 @@ pub(super) async fn expire_waiting_work(
     .execute(&mut *tx)
     .await?;
     if changed.rows_affected() == 1 {
+        sqlx::query("UPDATE orchestration_runs SET state='failed',updated_at=? WHERE owner_id=? AND work_id=? AND state IN ('scheduled','verifying')").bind(&at).bind(owner).bind(work_id).execute(&mut *tx).await?;
         let cursor: i64 = sqlx::query_scalar(
             "SELECT event_cursor FROM orchestration_works WHERE owner_id = ? AND work_id = ?",
         )
