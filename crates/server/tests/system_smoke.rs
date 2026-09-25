@@ -203,16 +203,6 @@ async fn offline_app_smoke_covers_core_routes() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(skills["items"].as_array().expect("skills items").len(), 1);
 
-    let (status, created_session) = send_json(
-        &app,
-        Method::POST,
-        "/api/sessions",
-        json!({ "title": "Smoke Session" }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(created_session["title"], "Smoke Session");
-
     let (status, sessions) = send_empty(&app, Method::GET, "/api/sessions").await;
     assert_eq!(status, StatusCode::OK);
     let session_ids: Vec<&str> = sessions["items"]
@@ -221,9 +211,28 @@ async fn offline_app_smoke_covers_core_routes() {
         .iter()
         .filter_map(|s| s["id"].as_str())
         .collect();
-    assert!(
-        session_ids.contains(&created_session["id"].as_str().unwrap()),
-        "created session must appear in list"
+    assert_eq!(
+        session_ids,
+        vec!["main"],
+        "only the main conversation is listed"
+    );
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/sessions")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "title": "Extra" }).to_string()))
+                .expect("build request"),
+        )
+        .await
+        .expect("send request");
+    assert_eq!(
+        response.status(),
+        StatusCode::METHOD_NOT_ALLOWED,
+        "creating extra sessions is not supported"
     );
 
     let (status, workflows_before) = send_empty(&app, Method::GET, "/api/workflows").await;

@@ -101,7 +101,11 @@ impl crate::engine::AgentEngine {
                 let conversation = if let Some(existing_id) = conversation_id.clone() {
                     existing_id
                 } else {
-                    self.create_session(title.as_deref().unwrap_or("Scheduled task"))
+                    self.conversation
+                        .create_conversation_with_id(
+                            &uuid::Uuid::new_v4().to_string(),
+                            title.as_deref().unwrap_or("Scheduled task"),
+                        )
                         .await?
                         .id
                 };

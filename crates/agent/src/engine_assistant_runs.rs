@@ -7,9 +7,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot};
-use uuid::Uuid;
 
-use rushdino_common::{models::Message, Result};
+use rushdino_common::{
+    models::{Message, MAIN_CONVERSATION_ID},
+    Result,
+};
 use rushdino_providers::{types::ChatResponse, Provider};
 
 use crate::{
@@ -31,13 +33,12 @@ impl crate::engine::AgentEngine {
     pub async fn submit_http_run(
         self: &Arc<Self>,
         session_id: &str,
-        conversation_id: Option<String>,
         user_input: &str,
     ) -> Result<(
         RunSnapshot,
         oneshot::Receiver<std::result::Result<ChatResponse, String>>,
     )> {
-        let conversation_id = conversation_id.unwrap_or_else(|| Uuid::new_v4().to_string());
+        let conversation_id = MAIN_CONVERSATION_ID.to_owned();
         let (snapshot, start_now) = self
             .runtime
             .submit_assistant_run(
@@ -161,12 +162,11 @@ impl crate::engine::AgentEngine {
     pub async fn submit_ws_run(
         self: &Arc<Self>,
         session_id: &str,
-        conversation_id: Option<String>,
         user_input: &str,
         overrides: AssistantRunOverrides,
         event_tx: mpsc::Sender<WsStreamEvent>,
     ) -> Result<RunSnapshot> {
-        let conversation_id = conversation_id.unwrap_or_else(|| Uuid::new_v4().to_string());
+        let conversation_id = MAIN_CONVERSATION_ID.to_owned();
         let provider_name = overrides
             .provider_name
             .unwrap_or_else(|| self.provider_name.clone());

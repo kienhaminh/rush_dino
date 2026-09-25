@@ -1,6 +1,5 @@
 mod draft_api;
 mod draft_preview;
-mod handler;
 mod rich_delivery;
 mod util;
 
@@ -17,8 +16,7 @@ use teloxide::{
 use tokio::task::JoinHandle;
 use url::Url;
 
-use rushdino_agent::AgentEngine;
-use rushdino_common::{AppConfig, AppError, CredentialsConfig, Result};
+use rushdino_common::{AppConfig, AppError, Result};
 use rushdino_gateway::{
     rich_message::render_html_fallback_message, AdapterContext, ChannelAdapter, DeliveryOutcome,
     DeliveryPreview, GatewayAdapterCapabilities, GatewayRichDeliveryMode, IncomingMessage,
@@ -342,21 +340,6 @@ async fn send_native_photo(
         .await
         .map_err(|err| AppError::Agent(format!("telegram send_photo: {err}")))?;
     Ok(())
-}
-
-/// Backward-compatible entry point used before gateway wiring was added.
-/// The server calls this when gateway is not yet in use.
-pub async fn start_bot(
-    engine: Arc<AgentEngine>,
-    config: Arc<AppConfig>,
-    credentials: Arc<CredentialsConfig>,
-) -> Result<()> {
-    let token = credentials.telegram_bot_token.clone().unwrap_or_default();
-    if token.trim().is_empty() {
-        tracing::warn!("telegram token missing, bot disabled");
-        return Ok(());
-    }
-    handler::run_bot(token, engine, config).await
 }
 
 fn parse_chat_id(recipient: &str) -> Result<ChatId> {

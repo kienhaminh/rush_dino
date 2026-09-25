@@ -24,10 +24,8 @@ struct RushDinoApp: App {
                 Button("Toggle Sidebar") { appDelegate.store.sidebarVisible.toggle() }
                     .keyboardShortcut("s", modifiers: [.command, .control])
             }
-            CommandGroup(replacing: .newItem) {
-                Button("New Chat") { appDelegate.store.newChat() }
-                    .keyboardShortcut("n")
-            }
+            // One window, one conversation: no New Chat / New Window.
+            CommandGroup(replacing: .newItem) {}
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { appDelegate.store.openSettings() }
                     .keyboardShortcut(",")

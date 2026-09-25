@@ -2,10 +2,10 @@ use serde::Serialize;
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
-use rushdino_common::Result;
+use rushdino_common::{models::MAIN_CONVERSATION_ID, Result};
 
-/// Manages the mapping of (channel_id, sender_id) → conversation_id in SQLite.
-/// Each unique sender on each channel gets a persistent conversation context.
+/// Tracks delivery state per (channel_id, sender_id) in SQLite. Every sender on
+/// every channel shares the single main conversation.
 pub struct SessionManager {
     pool: SqlitePool,
 }
@@ -30,22 +30,13 @@ impl SessionManager {
     /// Return the existing gateway session for this sender, or atomically create a new session.
     ///
     /// Uses INSERT OR IGNORE to avoid a TOCTOU race when two messages from the same
-    /// (channel_id, sender_id) pair arrive concurrently — both callers will see the
-    /// same conversation_id regardless of which INSERT won.
+    /// (channel_id, sender_id) pair arrive concurrently.
     pub async fn get_or_create(
         &self,
         channel_id: &str,
         sender_id: &str,
     ) -> Result<GatewaySessionRecord> {
         let session_id = Uuid::new_v4().to_string();
-        // Derive a stable, human-readable conversation ID from channel + sender context.
-        // mobile sender_id is "mobile-{device_id}" from key issuance, so strip the prefix.
-        let conversation_id = if channel_id == "mobile" {
-            let device_id = sender_id.strip_prefix("mobile-").unwrap_or(sender_id);
-            format!("main::mobile::{}", device_id)
-        } else {
-            format!("main::{}", channel_id)
-        };
         let now = chrono::Utc::now().to_rfc3339();
 
         // Atomic insert: if the row already exists the IGNORE silently skips it.
@@ -57,23 +48,8 @@ impl SessionManager {
         .bind(&session_id)
         .bind(channel_id)
         .bind(sender_id)
-        .bind(&conversation_id)
+        .bind(MAIN_CONVERSATION_ID)
         .bind(&now)
-        .execute(&self.pool)
-        .await?;
-
-        // Migrate any existing row that still has an old opaque UUID as conversation_id.
-        // UUID format: 36 chars with 4 hyphens — replace with the structured name.
-        sqlx::query(
-            "UPDATE gateway_sessions \
-             SET conversation_id = ?, last_active = ? \
-             WHERE channel_id = ? AND sender_id = ? \
-               AND length(conversation_id) = 36 AND instr(conversation_id, '-') > 0",
-        )
-        .bind(&conversation_id)
-        .bind(&now)
-        .bind(channel_id)
-        .bind(sender_id)
         .execute(&self.pool)
         .await?;
 

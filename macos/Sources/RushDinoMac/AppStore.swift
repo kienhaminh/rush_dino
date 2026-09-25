@@ -5,7 +5,6 @@ import RushDinoCore
 /// Current sidebar selection.
 enum Selection: Hashable {
     case workspace(Destination)
-    case conversation(String)
     case settings
 }
 
@@ -27,13 +26,16 @@ final class AppStore {
 
     var selection: Selection? = .workspace(.chat)
     var sidebarVisible = true
-    var conversations: [ConversationSummary] = []
+    /// History of the single main conversation shared with every channel.
     var messages: [ChatMessage] = []
-    var activeConversation: String?
 
     var composerText = ""
     var isSending = false
     var streamingMessageId: String?
+    /// Run id of this window's in-flight turn, once the server accepts it.
+    var localRunId: String?
+    /// Another channel changed history while our turn was in flight.
+    @ObservationIgnored private var historyStale = false
     /// When the current run started, for the live elapsed readout.
     var streamingStartedAt: Date?
 
@@ -58,7 +60,7 @@ final class AppStore {
             self.api = api
             provider = (try? await api.get("/healthz", as: HealthResponse.self))?.provider
             booted = true
-            await refreshConversations()
+            await reloadHistory()
 
             let socket = try ChatSocket(api: api)
             self.socket = socket
@@ -91,49 +93,23 @@ final class AppStore {
         messages.append(streaming)
         streamingStartedAt = Date()
         isSending = true
+        localRunId = nil
 
-        let conversationId = activeConversation
         Task {
             do {
-                try await socket.sendChat(text, conversationId: conversationId)
+                try await socket.sendChat(text)
             } catch {
                 handle(.failure(error.localizedDescription))
             }
         }
     }
 
-    func newChat() {
-        guard !isSending else { return }
-        activeConversation = nil
-        messages.removeAll()
-        composerText = ""
-        pendingApprovals.removeAll()
-        pendingInputRequests.removeAll()
-        selection = .workspace(.chat)
-    }
-
-    func selectConversation(_ id: String) {
-        guard !isSending, let api else { return }
-        selection = .conversation(id)
-        Task {
-            do {
-                let detail: ConversationDetail = try await api.get("/api/conversations/\(id)")
-                activeConversation = detail.id
-                messages = detail.messages
-                pendingApprovals.removeAll()
-                pendingInputRequests.removeAll()
-            } catch {
-                self.error = error.localizedDescription
-            }
-        }
-    }
-
     func loadDestination(_ destination: Destination) {
+        selection = .workspace(destination)
         if destination == .chat {
-            newChat()
+            if !isSending { Task { await reloadHistory() } }
             return
         }
-        selection = .workspace(destination)
         guard let path = destination.apiPath, let api else { return }
         Task {
             do {
@@ -189,8 +165,6 @@ final class AppStore {
     /// Title of the current selection, for the window toolbar.
     var detailTitle: String {
         switch selection {
-        case .conversation(let id):
-            conversations.first { $0.id == id }?.title ?? "Chat"
         case .workspace(let destination):
             destination.title
         case .settings:
@@ -202,25 +176,48 @@ final class AppStore {
 
     // MARK: Socket events
 
-    private func refreshConversations() async {
+    private func reloadHistory() async {
         guard let api else { return }
-        if let list = try? await api.get("/api/conversations", as: ListResponse<ConversationSummary>.self) {
-            conversations = list.items
+        do {
+            let detail: ConversationDetail = try await api.get("/api/conversations/main")
+            messages = detail.messages
+            for request in detail.pendingInputRequests ?? []
+            where !pendingInputRequests.contains(where: { $0.requestId == request.requestId }) {
+                pendingInputRequests.append(request)
+            }
+        } catch {
+            self.error = error.localizedDescription
         }
+    }
+
+    /// True when a run-scoped event belongs to another channel's turn.
+    private func isRemote(_ runId: String?) -> Bool {
+        guard let runId else { return false }
+        return runId != localRunId
     }
 
     func handle(_ event: ChatSocketEvent) {
         switch event {
-        case .chunk(let delta, let conversationId):
-            if let conversationId { activeConversation = conversationId }
+        case .runAccepted(let runId):
+            localRunId = runId
+        case .chunk(let delta, let runId):
+            guard !isRemote(runId) else { return }
             if let index = streamingIndex { messages[index].content += delta }
-        case .completed(let content, let conversationId):
-            if let conversationId { activeConversation = conversationId }
+        case .completed(let content, let runId):
+            if isRemote(runId) || !isSending {
+                remoteHistoryChanged()
+                return
+            }
             if let content, !content.isEmpty, let index = streamingIndex {
                 messages[index].content = content
             }
             finishStreaming()
-            Task { await refreshConversations() }
+            if historyStale {
+                historyStale = false
+                Task { await reloadHistory() }
+            }
+        case .remoteUserMessage:
+            remoteHistoryChanged()
         case .reset:
             removeStreaming()
         case .tool(let name, let completed):
@@ -246,7 +243,18 @@ final class AppStore {
         return messages.firstIndex { $0.id == id }
     }
 
+    /// Another channel wrote to main: refresh now, or after our turn finishes
+    /// so the live stream is not replaced mid-run.
+    private func remoteHistoryChanged() {
+        if isSending {
+            historyStale = true
+        } else {
+            Task { await reloadHistory() }
+        }
+    }
+
     private func finishStreaming() {
+        localRunId = nil
         streamingMessageId = nil
         streamingStartedAt = nil
         isSending = false

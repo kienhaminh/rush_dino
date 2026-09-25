@@ -44,8 +44,8 @@ The runtime is the coordination layer that turns user intent into team behavior.
 Its responsibilities are:
 
 - run lifecycle management
-- session and conversation continuity
-- queueing and concurrency control
+- session and conversation continuity: one operator conversation (`main`) shared by the desktop app, channels, and mobile
+- queueing and concurrency control: assistant runs execute one at a time per conversation
 - approval and policy state
 - execution traceability
 - streaming and final response delivery

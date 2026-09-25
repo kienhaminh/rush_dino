@@ -1,6 +1,6 @@
 use uuid::Uuid;
 
-use rushdino_common::models::{Message, Role};
+use rushdino_common::models::{Message, Role, MAIN_CONVERSATION_ID};
 
 use crate::{
     engine::AgentConfig,
@@ -40,8 +40,6 @@ pub fn title_from(input: &str) -> &str {
 ///
 /// Examples:
 ///   "main"                    → "Main"
-///   "main::telegram"          → "Telegram"
-///   "main::mobile::842UGSWI"  → "Mobile · 842UGSWI"
 ///   "writer"                  → "Writer"
 ///   "code-reviewer"           → "Code Reviewer"
 pub fn session_title_from_id(id: &str) -> Option<String> {
@@ -49,16 +47,8 @@ pub fn session_title_from_id(id: &str) -> Option<String> {
     if id.len() == 36 && id.chars().filter(|c| *c == '-').count() == 4 {
         return None;
     }
-    if id == "main" {
+    if id == MAIN_CONVERSATION_ID {
         return Some("Main".to_owned());
-    }
-    if let Some(rest) = id.strip_prefix("main::") {
-        let parts: Vec<&str> = rest.split("::").collect();
-        let channel = capitalize_word(parts[0]);
-        if parts.len() > 1 {
-            return Some(format!("{} · {}", channel, parts[1..].join(" · ")));
-        }
-        return Some(channel);
     }
     // Agent name: "code-reviewer" → "Code Reviewer"
     Some(

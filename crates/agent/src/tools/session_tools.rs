@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use rushdino_common::{
-    models::{Message, Role},
+    models::{Message, Role, MAIN_CONVERSATION_ID},
     AppError, Result,
 };
 use rushdino_providers::{types::ChatResponse, Provider};
@@ -39,6 +39,11 @@ async fn run_session_turn(
     conversation_id: &str,
     input: &str,
 ) -> Result<ChatResponse> {
+    if conversation_id == MAIN_CONVERSATION_ID {
+        return Err(AppError::Validation(
+            "cannot send to the main conversation from a tool; reply directly instead".to_owned(),
+        ));
+    }
     let registry = deps
         .registry
         .upgrade()
@@ -174,7 +179,10 @@ impl Tool for SessionManageTool {
                 let title = args.get("title").and_then(Value::as_str).ok_or_else(|| {
                     AppError::Validation("title is required for 'create'".to_owned())
                 })?;
-                let session = self.conversation.create_conversation(title.trim()).await?;
+                let session = self
+                    .conversation
+                    .create_conversation_with_id(&Uuid::new_v4().to_string(), title.trim())
+                    .await?;
                 serde_json::to_string_pretty(&json!(session))
                     .map_err(|e| AppError::Agent(e.to_string()))
             }
@@ -209,7 +217,7 @@ impl Tool for SessionManageTool {
                         .ok_or_else(|| {
                             AppError::Validation("sessionId is required for 'delete'".to_owned())
                         })?;
-                if session_id == "main" {
+                if session_id == MAIN_CONVERSATION_ID {
                     return Err(AppError::Validation(
                         "Cannot delete the main session".to_owned(),
                     ));
@@ -328,7 +336,7 @@ mod tests {
         assert_eq!(body["title"], "Complex Task Session");
         assert!(body["id"].is_string(), "session id should be a string");
 
-        let sessions = conversation.list_conversations().await.unwrap();
+        let sessions = conversation.list_agent_conversations().await.unwrap();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].title, "Complex Task Session");
     }
@@ -463,8 +471,12 @@ mod tests {
 
         // It must NOT appear in the regular user session list.
         let user_sessions = conversation.list_conversations().await.unwrap();
-        assert!(
-            user_sessions.is_empty(),
+        assert_eq!(
+            user_sessions
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![MAIN_CONVERSATION_ID],
             "agent sessions must not leak into the user session list"
         );
 

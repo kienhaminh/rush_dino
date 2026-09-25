@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::conversation_mapper::{map_conversation, map_message, role_to_str};
 use rushdino_common::{
-    models::{Conversation, Message, ToolCall},
+    models::{Conversation, Message, ToolCall, MAIN_CONVERSATION_ID},
     AppError, Result,
 };
 
@@ -25,28 +25,8 @@ impl ConversationManager {
         Self { pool }
     }
 
-    pub async fn create_conversation(&self, title: &str) -> Result<Conversation> {
-        let now = Utc::now();
-        let conversation = Conversation {
-            id: Uuid::new_v4().to_string(),
-            title: title.to_owned(),
-            created_at: now,
-            updated_at: now,
-        };
-
-        sqlx::query(
-            "INSERT INTO conversations (id, title, created_at, updated_at, archived_at) VALUES (?1, ?2, ?3, ?4, NULL)",
-        )
-        .bind(&conversation.id)
-        .bind(&conversation.title)
-        .bind(conversation.created_at.to_rfc3339())
-        .bind(conversation.updated_at.to_rfc3339())
-        .execute(self.pool.as_ref())
-        .await?;
-
-        Ok(conversation)
-    }
-
+    /// Create the conversation `id` if missing. Only the main conversation is
+    /// user-facing (`kind = 'user'`); every other id is an internal agent context.
     pub async fn create_conversation_with_id(&self, id: &str, title: &str) -> Result<Conversation> {
         let now = Utc::now();
         let conversation = Conversation {
@@ -55,14 +35,20 @@ impl ConversationManager {
             created_at: now,
             updated_at: now,
         };
+        let kind = if id == MAIN_CONVERSATION_ID {
+            "user"
+        } else {
+            "agent"
+        };
 
         sqlx::query(
-            "INSERT OR IGNORE INTO conversations (id, title, created_at, updated_at, archived_at) VALUES (?1, ?2, ?3, ?4, NULL)",
+            "INSERT OR IGNORE INTO conversations (id, title, created_at, updated_at, archived_at, kind) VALUES (?1, ?2, ?3, ?4, NULL, ?5)",
         )
         .bind(&conversation.id)
         .bind(&conversation.title)
         .bind(conversation.created_at.to_rfc3339())
         .bind(conversation.updated_at.to_rfc3339())
+        .bind(kind)
         .execute(self.pool.as_ref())
         .await?;
 
@@ -81,30 +67,6 @@ impl ConversationManager {
             let _ = self.create_conversation_with_id(id, title).await?;
         }
         Ok(messages)
-    }
-
-    /// Create an isolated conversation for a sub-agent delegation. These are marked
-    /// `kind = 'agent'` so they are excluded from the main session list.
-    pub async fn create_agent_conversation(&self, id: &str, title: &str) -> Result<Conversation> {
-        let now = Utc::now();
-        let conversation = Conversation {
-            id: id.to_owned(),
-            title: title.to_owned(),
-            created_at: now,
-            updated_at: now,
-        };
-
-        sqlx::query(
-            "INSERT OR IGNORE INTO conversations (id, title, created_at, updated_at, archived_at, kind) VALUES (?1, ?2, ?3, ?4, NULL, 'agent')",
-        )
-        .bind(&conversation.id)
-        .bind(&conversation.title)
-        .bind(conversation.created_at.to_rfc3339())
-        .bind(conversation.updated_at.to_rfc3339())
-        .execute(self.pool.as_ref())
-        .await?;
-
-        Ok(conversation)
     }
 
     pub async fn list_conversations(&self) -> Result<Vec<Conversation>> {
@@ -332,10 +294,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn archive_and_reset_preserve_conversation_record() {
+    async fn reset_preserves_conversation_record() {
         let manager = setup_manager().await;
         let conversation = manager
-            .create_conversation("Example")
+            .create_conversation_with_id("conv-example", "Example")
             .await
             .expect("create conversation");
         manager
@@ -364,12 +326,38 @@ mod tests {
             .expect("read messages after reset");
         assert!(messages.is_empty());
 
-        let archived = manager
-            .archive_conversation(&conversation.id)
+        let record = manager
+            .get_conversation_record(&conversation.id)
             .await
-            .expect("archive conversation");
-        assert!(archived.archived_at.is_some());
-        assert_eq!(archived.conversation.id, conversation.id);
+            .expect("record survives reset");
+        assert_eq!(record.conversation.id, conversation.id);
+    }
+
+    #[tokio::test]
+    async fn only_main_is_listed_as_user_conversation() {
+        let manager = setup_manager().await;
+        manager
+            .create_conversation_with_id(MAIN_CONVERSATION_ID, "Main")
+            .await
+            .expect("create main");
+        manager
+            .create_conversation_with_id("cron-job-1", "Scheduled task")
+            .await
+            .expect("create internal conversation");
+
+        let user = manager.list_conversations().await.expect("list user");
+        assert_eq!(
+            user.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            vec![MAIN_CONVERSATION_ID]
+        );
+        let agent = manager
+            .list_agent_conversations()
+            .await
+            .expect("list agent");
+        assert_eq!(
+            agent.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            vec!["cron-job-1"]
+        );
     }
 
     #[tokio::test]
@@ -383,7 +371,7 @@ mod tests {
         let manager = ConversationManager::new(Arc::new(pool.clone()));
 
         let conv = manager
-            .create_conversation("obs-test")
+            .create_conversation_with_id("conv-obs-test", "obs-test")
             .await
             .expect("create conversation");
 

@@ -30,6 +30,7 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 
 use rushdino_agent::engine::WsStreamEvent;
+use rushdino_common::models::MAIN_CONVERSATION_ID;
 
 use crate::{state::AppState, ws::resolve_run_overrides};
 
@@ -64,7 +65,8 @@ pub async fn run_stream(
 
     let runtime = state.runtime.clone();
     let state_for_overrides = state.clone();
-    let conversation_id = thread_id.clone();
+    // AG-UI threads all map onto the single main conversation.
+    let conversation_id = MAIN_CONVERSATION_ID.to_owned();
     let session_for_engine = session_id.clone();
     tokio::spawn(async move {
         let engine = match runtime.engine() {
@@ -96,13 +98,7 @@ pub async fn run_stream(
             };
         let user_text = user_text.unwrap_or_default();
         if let Err(err) = engine
-            .submit_ws_run(
-                &session_for_engine,
-                Some(conversation_id.clone()),
-                &user_text,
-                overrides,
-                event_tx.clone(),
-            )
+            .submit_ws_run(&session_for_engine, &user_text, overrides, event_tx.clone())
             .await
         {
             let _ = event_tx

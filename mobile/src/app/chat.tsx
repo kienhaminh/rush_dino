@@ -130,8 +130,8 @@ export default function ChatScreen() {
             <View style={styles.emptyState}>
               <Text style={styles.emptyTitle}>RushDino is ready.</Text>
               <Text style={styles.emptyBody}>
-                Send a message once the status switches to live. This mobile channel keeps a single
-                conversation per API key.
+                Send a message once the status switches to live. Mobile shares the one RushDino
+                conversation with the desktop app and every other channel.
               </Text>
             </View>
           ) : null}

@@ -1,8 +1,8 @@
 import RushDinoCore
 import SwiftUI
 
-/// Sidebar: new chat, quick destinations, recent conversations, workspace
-/// sections, and a connection footer.
+/// Sidebar: the single chat, quick destinations, workspace sections, and a
+/// connection footer.
 struct SidebarView: View {
     @Bindable var store: AppStore
 
@@ -12,7 +12,6 @@ struct SidebarView: View {
             set: { newValue in
                 switch newValue {
                 case .workspace(let destination): store.loadDestination(destination)
-                case .conversation(let id): store.selectConversation(id)
                 case .settings: store.openSettings()
                 case nil: break
                 }
@@ -23,25 +22,11 @@ struct SidebarView: View {
     var body: some View {
         List(selection: selection) {
             Section {
-                // A button, not a selectable row: clicking it again must still reset.
-                Button { store.newChat() } label: {
-                    Label(Destination.chat.title, systemImage: Destination.chat.symbol)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(store.isSending)
+                Label(Destination.chat.title, systemImage: Destination.chat.symbol)
+                    .tag(Selection.workspace(.chat))
                 ForEach(Destination.quick, id: \.self) { destination in
                     Label(destination.title, systemImage: destination.symbol)
                         .tag(Selection.workspace(destination))
-                }
-            }
-            Section("Recent") {
-                ForEach(store.conversations) { conversation in
-                    Text(conversation.title)
-                        .lineLimit(1)
-                        .tag(Selection.conversation(conversation.id))
-                        .disabled(store.isSending)
                 }
             }
             Section("Workspace") {

@@ -14,7 +14,6 @@ use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
 pub struct ChatRequest {
-    pub conversation_id: Option<String>,
     pub message: String,
 }
 
@@ -80,9 +79,7 @@ pub async fn chat(
 
     let gate = state.gate.clone();
     let message = request.message.clone();
-    let (run, mut result_rx) = engine
-        .submit_http_run(&session_id, request.conversation_id.clone(), &message)
-        .await?;
+    let (run, mut result_rx) = engine.submit_http_run(&session_id, &message).await?;
 
     tokio::select! {
         approval = approval_rx.recv() => {

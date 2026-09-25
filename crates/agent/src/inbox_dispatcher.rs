@@ -157,7 +157,7 @@ impl InboxDispatcher {
         let conv_id = Uuid::new_v4().to_string();
         let conv_title = format!("{agent_name}: inbox reply");
         self.conversation
-            .create_agent_conversation(&conv_id, &conv_title)
+            .create_conversation_with_id(&conv_id, &conv_title)
             .await?;
 
         let mut system_content = template.system_prompt.clone();
