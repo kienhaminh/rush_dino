@@ -118,6 +118,11 @@ pub async fn get_work(
         .get_work(&owner, &work_id)
         .await?
         .ok_or_else(missing)?;
+    snapshot["planning"] = state
+        .orchestration
+        .store
+        .planning_view(&owner, &work_id)
+        .await?;
     snapshot["connections"] = state
         .orchestration
         .connection_report(
@@ -178,4 +183,26 @@ pub async fn work_receipt(
         .await?
         .map(Json)
         .ok_or_else(missing)
+}
+
+/// Current immutable revision (full plan) plus the planning attempt history.
+pub async fn work_plan(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Path(work_id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let owner = owner(&state, principal)?;
+    let store = &state.orchestration.store;
+    store
+        .get_work(&owner, &work_id)
+        .await?
+        .ok_or_else(missing)?;
+    let planning = store.planning_view(&owner, &work_id).await?;
+    let revision = store.current_revision(&owner, &work_id).await?;
+    Ok(Json(serde_json::json!({
+        "schemaVersion": 1,
+        "workId": work_id,
+        "revision": revision,
+        "attempts": planning["attempts"],
+    })))
 }

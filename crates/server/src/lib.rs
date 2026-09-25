@@ -81,6 +81,8 @@ pub async fn build_app(
 ) -> Result<Router> {
     orchestration::validate_startup(&config, &credentials)?;
     let orchestration = Arc::new(orchestration::OrchestrationService::new(&config, &pool).await?);
+    // Recovery ran inside `new`; only then may durable queued Work be dispatched.
+    orchestration.start_planning_dispatch();
     let services = startup::ServerServices::new(
         config.clone(),
         credentials,
@@ -114,6 +116,10 @@ pub async fn build_app(
         .route(
             "/api/orchestration/works/:work_id/events",
             get(orchestration::work_events),
+        )
+        .route(
+            "/api/orchestration/works/:work_id/plan",
+            get(orchestration::work_plan),
         )
         .route(
             "/api/orchestration/works/:work_id/commands/:command_id",

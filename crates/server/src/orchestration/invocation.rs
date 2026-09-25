@@ -1,6 +1,8 @@
-//! Bounded process boundary for explicitly configured fake connection probes.
+//! Shared bounded process boundary for explicitly configured fixture probes and planners.
 
 mod io;
+mod planner;
+mod probe;
 mod process;
 mod run;
 
@@ -10,7 +12,8 @@ use rushdino_common::orchestration::ProbeReply;
 #[path = "invocation/tests.rs"]
 mod tests;
 
-pub(super) use run::invoke;
+pub(super) use planner::{invoke_planner, PlannerOutcome};
+pub(super) use probe::invoke;
 
 /// Identity retained after the OS has successfully started the configured child.
 /// `invocation_token` is process-local correlation evidence, not an authority token.

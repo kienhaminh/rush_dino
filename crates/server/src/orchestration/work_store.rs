@@ -8,6 +8,10 @@ mod events;
 mod invocation_admission;
 mod invocation_results;
 mod ledger;
+mod planning_admission;
+mod planning_input;
+mod planning_queries;
+mod planning_results;
 mod probe_setup;
 mod queries;
 mod resume;
@@ -19,6 +23,8 @@ mod tests;
 
 pub use error::StoreError;
 pub(super) use invocation_admission::ProbeAdmission;
+pub(super) use planning_admission::PlanningLaunch;
+pub(super) use planning_results::{PlannerUsage, PlanningVerdict};
 pub(super) use resume::ResumeBinding;
 pub use types::{BudgetReservation, NoLaunchProof, ReservationRequest, ReservationSettlement};
 

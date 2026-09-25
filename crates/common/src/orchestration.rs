@@ -1,3 +1,7 @@
+#[path = "orchestration/plan.rs"]
+mod plan;
+#[path = "orchestration/plan_validation.rs"]
+mod plan_validation;
 #[path = "orchestration/probe.rs"]
 mod probe;
 #[path = "orchestration/types.rs"]
@@ -9,6 +13,15 @@ mod validation;
 #[path = "orchestration/tests.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "orchestration/plan_tests.rs"]
+mod plan_tests;
+
+pub use plan::{
+    parse_plan, parse_planner_reply, plan_digest, CompletionPolicy, PlanDiagnostic, PlanEffort,
+    PlanLimits, PlanNode, PlanRole, PlanV1, PlannerReply, TaskRequirements, MAX_PLAN_DIAGNOSTICS,
+};
+pub use plan_validation::{validate_plan, PlanContext, FIXTURE_MODEL};
 pub use probe::{
     command_digest, parse_probe, parse_probe_reply, parse_resume, FixtureModel, ProbeCapability,
     ProbeCommand, ProbeOutcome, ProbeReply, ResumeCommand, ResumeOperation, ResumePayload,

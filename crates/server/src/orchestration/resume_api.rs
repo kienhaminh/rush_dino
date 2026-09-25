@@ -1,4 +1,5 @@
-//! Resume validates the pinned policy and observed readiness; it never launches a planner here.
+//! Resume validates the pinned policy and observed readiness, durably binds the chosen
+//! connection and then schedules dispatch; the planner launches from durable state.
 use super::{
     connection_context as context, connections::error, probe_api::owner, AuthenticatedOperator,
     PilotApiError,
@@ -43,7 +44,7 @@ pub async fn work_command(
     if c.payload.task != rushdino_common::orchestration::ProbeTask::Planner {
         return Err(error("resume_requires_planner"));
     }
-    let _guard = service.launch_gate.lock().await;
+    let guard = service.launch_gate.lock().await;
     if let Some(v) = service
         .store
         .lookup_replay(&owner, &work, &c.command_id, &digest)
@@ -62,7 +63,9 @@ pub async fn work_command(
         .ok_or_else(|| {
             PilotApiError::new(StatusCode::NOT_FOUND, "work_not_found", "Work not found.")
         })?;
-    if snapshot["reason"] == "budget_exhausted" {
+    // Only an expired (failed) Work maps to deadline expiry; an exhausted planning
+    // budget stays waiting and is rejected below with its specific limit code.
+    if snapshot["state"] == "failed" && snapshot["reason"] == "budget_exhausted" {
         return Err(error("deadline_expired"));
     }
     let report = service
@@ -107,9 +110,14 @@ pub async fn work_command(
                 connection: id,
                 fingerprint: &current.fingerprint,
                 evidence_ids: &evidence,
+                requested_model: candidate["effectiveModel"].as_str(),
             },
         )
         .await?;
+    drop(guard);
+    if v["replayed"] != true {
+        service.start_planning_dispatch();
+    }
     Ok((
         if v["replayed"] == true {
             StatusCode::OK
