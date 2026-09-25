@@ -167,20 +167,23 @@ async fn killed_server_reopens_work_and_rotated_auth_replays_original_snapshot()
 async fn secondary_inspection_server_cannot_advance_work_deadlines() {
     let home = tempfile::tempdir().unwrap();
     let mut cfg = config(home.path());
-    cfg.orchestration.pilot.as_mut().unwrap().budgets[0].max_wall_time_seconds = 1;
+    cfg.orchestration.pilot.as_mut().unwrap().budgets[0].max_wall_time_seconds = 3;
     let primary = Server::start(home.path(), cfg.clone(), SECRET).await;
     let command = envelope();
     let (s, admitted) = primary
         .request("POST", "/api/orchestration/works", command.clone(), SECRET)
         .await;
     assert_eq!(s, 202, "{admitted}");
-    let secondary = Server::start(home.path(), cfg, SECRET).await;
+    let secondary = Server::start(home.path(), cfg.clone(), SECRET).await;
     let (_, status) = secondary
         .request("GET", "/api/orchestration/status", Value::Null, SECRET)
         .await;
     assert_eq!(status["execution_enabled"], false);
     assert_eq!(status["execution_reason"], "pilot_dispatcher_owned");
-    tokio::time::sleep(Duration::from_millis(1100)).await;
+    // Keep the inspection process alive alone: it must neither claim ownership
+    // nor enforce deadlines when the original authority disappears.
+    drop(primary);
+    tokio::time::sleep(Duration::from_millis(3100)).await;
     let path = format!(
         "/api/orchestration/works/{}",
         command["workId"].as_str().unwrap()
@@ -189,7 +192,33 @@ async fn secondary_inspection_server_cannot_advance_work_deadlines() {
     assert_eq!(s, 200, "{observed}");
     assert_eq!(observed["state"], "waiting_for_connection");
     assert_eq!(observed["eventCursor"], 1);
+    let primary = Server::start(home.path(), cfg, SECRET).await;
+    let pool = rushdino_common::db::init_pool(&home.path().join("data.db"))
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        let state: String =
+            sqlx::query_scalar("SELECT state FROM orchestration_works WHERE work_id=?")
+                .bind(command["workId"].as_str().unwrap())
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        if state == "failed" {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "authority deadline worker stalled"
+        );
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    // Both GETs now project the already-persisted transition without driving it.
     let (_, advanced) = primary.request("GET", &path, Value::Null, SECRET).await;
     assert_eq!(advanced["state"], "failed");
     assert_eq!(advanced["eventCursor"], 2);
+    let (_, observed) = secondary.request("GET", &path, Value::Null, SECRET).await;
+    for key in ["state", "reason", "eventCursor", "workVersion", "updatedAt"] {
+        assert_eq!(observed[key], advanced[key], "{key}");
+    }
 }

@@ -5,6 +5,7 @@ use super::{
     connection_context as context,
     invocation::{self, PlannerOutcome, StopSignal},
     launch_window::LaunchWindow,
+    result_archive::{ProcessIdentity, ResultArchive},
     work_store::{PlannerUsage, PlanningLaunch, PlanningVerdict, StoreError},
     NoLaunchProof, OrchestrationService, PilotApiError,
 };
@@ -26,6 +27,7 @@ struct PlanningPolicy {
 }
 
 struct Dispatch {
+    owner: String,
     work: String,
     launch: PlanningLaunch,
     config: FakeProbeConfig,
@@ -120,6 +122,7 @@ impl OrchestrationService {
             {
                 Ok(launch) => {
                     return Ok(Some(Dispatch {
+                        owner: owner.clone(),
                         work: work.clone(),
                         launch,
                         config,
@@ -146,6 +149,7 @@ impl OrchestrationService {
 
     async fn run_planning(&self, dispatch: Dispatch, mut stop: StopSignal) {
         let Dispatch {
+            owner,
             work,
             mut launch,
             config,
@@ -174,7 +178,7 @@ impl OrchestrationService {
             let timeout = (launch.deadline - Utc::now())
                 .to_std()
                 .unwrap_or(Duration::ZERO);
-            let (result, verdict) = if fenced || !unchanged || timeout.is_zero() {
+            let (result, verdict, identity) = if fenced || !unchanged || timeout.is_zero() {
                 let code = if fenced {
                     "work_cancelled"
                 } else if unchanged {
@@ -185,9 +189,10 @@ impl OrchestrationService {
                 (
                     json!({"code": code, "processStopped": true, "effectsKnown": true, "synthetic": true}),
                     PlanningVerdict::NoLaunch {
-                        code,
+                        code: code.to_owned(),
                         proof: NoLaunchProof::PreSpawnValidationProvedNoChild,
                     },
+                    None,
                 )
             } else {
                 let record_id = launch.attempt_id.clone();
@@ -215,7 +220,13 @@ impl OrchestrationService {
                     },
                 )
                 .await;
-                evaluate(outcome, &launch, &policy)
+                let identity = outcome.identity.as_ref().map(|identity| ProcessIdentity {
+                    pid: identity.pid,
+                    invocation_token: identity.invocation_token.clone(),
+                    start_marker: identity.start_marker.clone(),
+                });
+                let (result, verdict) = evaluate(outcome, &launch, &policy);
+                (result, verdict, identity)
             };
             // An outcome without durable identity is persisted before the window closes;
             // a repair intent is admitted under the gate like every other admission.
@@ -224,10 +235,20 @@ impl OrchestrationService {
             } else {
                 LaunchWindow::open(&self.launch_gate).await
             };
-            let finished = self
-                .store
-                .finish_planning(&launch.attempt_id, &result, verdict, config.timeout_ms)
-                .await;
+            let finished = async {
+                let archive = ResultArchive::planning(
+                    launch.attempt_id.clone(),
+                    owner.clone(),
+                    work.clone(),
+                    identity,
+                    result,
+                    &verdict,
+                    config.timeout_ms,
+                )?;
+                self.publish_result_archive(&archive).await?;
+                self.store.finish_planning_archive(&archive, false).await
+            }
+            .await;
             self.release_launch(&launch.attempt_id);
             match finished {
                 Ok(Some(next)) => {
@@ -277,12 +298,16 @@ fn evaluate(
         .and_then(|r| r.effective_model)
         .map(|_| rushdino_common::orchestration::FIXTURE_MODEL.to_owned());
     let verdict = if outcome.code == invocation::STOP_REQUESTED && outcome.process_stopped {
-        PlanningVerdict::Stopped { code: outcome.code }
+        PlanningVerdict::Stopped {
+            code: outcome.code.to_owned(),
+        }
     } else if !known {
-        PlanningVerdict::Unknown { code: outcome.code }
+        PlanningVerdict::Unknown {
+            code: outcome.code.to_owned(),
+        }
     } else if outcome.identity.is_none() {
         PlanningVerdict::NoLaunch {
-            code: outcome.code,
+            code: outcome.code.to_owned(),
             proof: NoLaunchProof::SpawnFailureProvedNoChild,
         }
     } else {
@@ -299,7 +324,7 @@ fn evaluate(
         PlanningVerdict::NoLaunch { code, .. }
         | PlanningVerdict::Unknown { code }
         | PlanningVerdict::Stopped { code }
-        | PlanningVerdict::Rejected { code, .. } => *code,
+        | PlanningVerdict::Rejected { code, .. } => code.as_str(),
         PlanningVerdict::Valid { .. } => "plan_valid",
     };
     let result = json!({
@@ -322,14 +347,15 @@ fn classify_reply(
     usage: PlannerUsage,
     effective_model: Option<String>,
 ) -> PlanningVerdict {
-    let rejected = |code, plan_invalid, diagnostics, proposal_digest| PlanningVerdict::Rejected {
-        code,
-        plan_invalid,
-        diagnostics,
-        usage,
-        effective_model: effective_model.clone(),
-        proposal_digest,
-    };
+    let rejected =
+        |code: &str, plan_invalid, diagnostics, proposal_digest| PlanningVerdict::Rejected {
+            code: code.to_owned(),
+            plan_invalid,
+            diagnostics,
+            usage,
+            effective_model: effective_model.clone(),
+            proposal_digest,
+        };
     let Some(reply) = reply else {
         return rejected(code, false, Vec::new(), None);
     };
@@ -374,5 +400,6 @@ fn classify_reply(
         digest,
         usage,
         effective_model,
+        validated_remaining_seconds: remaining,
     }
 }

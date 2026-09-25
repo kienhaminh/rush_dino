@@ -10,6 +10,8 @@ mod launch_window;
 mod planning_service;
 mod probe_api;
 mod probe_service;
+mod recovery_service;
+mod result_archive;
 mod resume_api;
 #[path = "orchestration/work_admission.rs"]
 mod work_admission;
@@ -43,10 +45,15 @@ pub struct AuthenticatedOperator {
     pub(crate) id: String,
 }
 
-/// Immutable startup policy and process-held dispatch ownership. No Work executor yet.
+/// Immutable startup policy, process-held ownership and the fixture dispatch authority.
 pub struct OrchestrationService {
     store: work_store::WorkStore,
     launch_gate: std::sync::Arc<tokio::sync::Mutex<()>>,
+    recovery_gate: tokio::sync::Mutex<()>,
+    cleanup_gate: tokio::sync::Mutex<()>,
+    recovery_notify: std::sync::Arc<tokio::sync::Notify>,
+    result_archive_root: std::path::PathBuf,
+    archive_audit_cursor: std::sync::atomic::AtomicI64,
     /// Stop handles for launch intents this process committed and still owns.
     owned_launches:
         std::sync::Mutex<std::collections::HashMap<String, cancel_service::OwnedLaunch>>,
@@ -107,6 +114,11 @@ impl OrchestrationService {
         let service = Self {
             store: work_store::WorkStore::new(pool.clone()),
             launch_gate: std::sync::Arc::new(tokio::sync::Mutex::new(())),
+            recovery_gate: tokio::sync::Mutex::new(()),
+            cleanup_gate: tokio::sync::Mutex::new(()),
+            recovery_notify: std::sync::Arc::new(tokio::sync::Notify::new()),
+            result_archive_root: config.data_dir.join("pilot-result-archives"),
+            archive_audit_cursor: std::sync::atomic::AtomicI64::new(0),
             owned_launches: std::sync::Mutex::new(std::collections::HashMap::new()),
             _ownership: ownership,
             activation_error,
@@ -116,6 +128,14 @@ impl OrchestrationService {
             setup_errors,
         };
         if execution_enabled {
+            service
+                .fence_interrupted_policies()
+                .await
+                .map_err(|e| AppError::Agent(format!("Recovery policy check failed: {e}")))?;
+            service
+                .recover_result_archives()
+                .await
+                .map_err(|e| AppError::Agent(format!("Result recovery failed: {e}")))?;
             // Dispatcher ownership is held: mark interrupted launches unknown, then
             // continue pending cancellation cleanup on verified identities only.
             service
@@ -127,6 +147,11 @@ impl OrchestrationService {
                 .recover_cancellations()
                 .await
                 .map_err(|e| AppError::Agent(format!("Cancel recovery failed: {e}")))?;
+            service
+                .store
+                .observe_interrupted_processes()
+                .await
+                .map_err(|e| AppError::Agent(format!("Process recovery failed: {e}")))?;
         }
         Ok(service)
     }

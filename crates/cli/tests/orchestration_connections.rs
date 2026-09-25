@@ -517,6 +517,134 @@ async fn resume_retains_command_and_retries_same_work_route() {
     );
 }
 
+#[tokio::test]
+async fn reconcile_retains_command_and_retries_same_work_route() {
+    let home = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    write_cli_config(home.path(), port);
+    let server = tokio::spawn(async move {
+        let mut captured = Vec::new();
+        for attempt in 0..2 {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            captured.push(read_request(&mut stream).await.unwrap());
+            if attempt == 0 {
+                drop(stream);
+                continue;
+            }
+            let command: Value = serde_json::from_slice(&captured[0].body).unwrap();
+            write_json(
+                &mut stream,
+                &json!({
+                    "schemaVersion": 1,
+                    "receipt": {"receiptId": "reconcile-receipt-1", "commandId": command["commandId"]},
+                    "workId": "work-fixture",
+                    "replayed": true
+                }),
+            )
+            .await
+            .unwrap();
+        }
+        captured
+    });
+
+    let work_id = format!("work_{}", uuid::Uuid::new_v4());
+    let envelope = home.path().join("inflight").join("reconcile.json");
+    let envelope_string = envelope.to_str().unwrap();
+    let first = run_cli(
+        home.path(),
+        &[
+            "orchestration",
+            "work",
+            "reconcile",
+            &work_id,
+            "--expected-work-version",
+            "9",
+            "--expected-revision-id",
+            "rev-fixture",
+            "--envelope",
+            envelope_string,
+        ],
+    )
+    .await;
+    assert!(!first.status.success());
+    assert!(envelope.is_file());
+    let retained: Value = serde_json::from_slice(&std::fs::read(&envelope).unwrap()).unwrap();
+    assert_eq!(retained["envelopeVersion"], 1);
+    assert_eq!(retained["target"]["kind"], "reconcile");
+    assert_eq!(retained["target"]["workId"], work_id);
+    let body_bytes = retained["body"].as_str().unwrap().as_bytes().to_vec();
+    let body: Value = serde_json::from_slice(&body_bytes).unwrap();
+    assert_eq!(body["schemaVersion"], 1);
+    assert_eq!(body["operation"], "reconcile");
+    assert_eq!(body["expectedWorkVersion"], 9);
+    assert_eq!(body["expectedRevisionId"], "rev-fixture");
+    assert_eq!(body["payload"], json!({}));
+    assert!(body["commandId"]
+        .as_str()
+        .unwrap()
+        .parse::<uuid::Uuid>()
+        .is_ok());
+
+    let retry = run_cli(
+        home.path(),
+        &[
+            "orchestration",
+            "work",
+            "reconcile-retry",
+            &work_id,
+            "--envelope",
+            envelope_string,
+        ],
+    )
+    .await;
+    assert!(
+        retry.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retry.stderr)
+    );
+    let receipt: Value = serde_json::from_slice(&retry.stdout).unwrap();
+    assert_eq!(receipt["receipt"]["receiptId"], "reconcile-receipt-1");
+    assert_eq!(receipt["receipt"]["commandId"], body["commandId"]);
+
+    let changed_target = run_cli(
+        home.path(),
+        &[
+            "orchestration",
+            "work",
+            "reconcile-retry",
+            &format!("work_{}", uuid::Uuid::new_v4()),
+            "--envelope",
+            envelope_string,
+        ],
+    )
+    .await;
+    assert!(!changed_target.status.success());
+
+    let captured = tokio::time::timeout(Duration::from_secs(10), server)
+        .await
+        .expect("mock server saw reconcile and replay")
+        .unwrap();
+    assert_eq!(captured.len(), 2);
+    for request in &captured {
+        assert_eq!(
+            request.line,
+            format!("POST /api/orchestration/works/{work_id}/commands HTTP/1.1")
+        );
+        assert_eq!(request.body, body_bytes);
+        assert!(signature_is_valid(
+            &request.authorization,
+            "POST",
+            &format!("/api/orchestration/works/{work_id}/commands"),
+            &request.body
+        ));
+    }
+    assert_ne!(
+        auth_nonce(&captured[0].authorization),
+        auth_nonce(&captured[1].authorization)
+    );
+}
+
 fn auth_nonce(authorization: &str) -> &str {
     authorization
         .strip_prefix("HMAC-SHA256 ")

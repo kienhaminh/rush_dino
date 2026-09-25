@@ -23,6 +23,7 @@ enum Target {
     Probe { connection_id: String },
     Resume { work_id: String },
     Cancel { work_id: String },
+    Reconcile { work_id: String },
 }
 
 pub(super) async fn persist_probe(
@@ -86,6 +87,34 @@ pub(super) async fn read_cancel(path: &Path, work_id: &str) -> Result<(PathBuf, 
     read(
         path,
         Target::Cancel {
+            work_id: work_id.to_owned(),
+        },
+    )
+    .await
+}
+
+pub(in crate::commands::orchestration) async fn persist_reconcile(
+    path: &Path,
+    work_id: &str,
+    bytes: &[u8],
+) -> Result<PathBuf> {
+    persist(
+        path,
+        Target::Reconcile {
+            work_id: work_id.to_owned(),
+        },
+        bytes,
+    )
+    .await
+}
+
+pub(in crate::commands::orchestration) async fn read_reconcile(
+    path: &Path,
+    work_id: &str,
+) -> Result<(PathBuf, Vec<u8>)> {
+    read(
+        path,
+        Target::Reconcile {
             work_id: work_id.to_owned(),
         },
     )

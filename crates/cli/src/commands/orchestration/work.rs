@@ -14,6 +14,7 @@ use crate::api_client::ApiClient;
 
 mod envelope;
 mod ids;
+mod reconcile;
 
 use ids::validate_command_id;
 pub(super) use ids::validate_work_id;
@@ -78,6 +79,22 @@ enum WorkAction {
     },
     /// Replay a retained Work resume envelope against its original Work.
     ResumeRetry {
+        work_id: String,
+        #[arg(long, value_name = "PATH")]
+        envelope: PathBuf,
+    },
+    /// Inspect interrupted execution evidence; never force success or clear unknown.
+    Reconcile {
+        work_id: String,
+        #[arg(long)]
+        expected_work_version: u64,
+        #[arg(long)]
+        expected_revision_id: Option<String>,
+        #[arg(long, value_name = "PATH")]
+        envelope: PathBuf,
+    },
+    /// Replay an unchanged reconciliation request against its original Work.
+    ReconcileRetry {
         work_id: String,
         #[arg(long, value_name = "PATH")]
         envelope: PathBuf,
@@ -218,6 +235,27 @@ pub async fn run(args: WorkArgs) -> Result<()> {
             super::connections::validate_resume_bytes(&bytes)?;
             let result = super::connections::post_resume(&retained, work_id, &bytes).await?;
             print_json(&result)
+        }
+        WorkAction::Reconcile {
+            work_id,
+            expected_work_version,
+            expected_revision_id,
+            envelope,
+        } => {
+            let work_id = validate_work_id(&work_id)?;
+            let value = reconcile::submit(
+                work_id,
+                expected_work_version,
+                expected_revision_id,
+                &envelope,
+            )
+            .await?;
+            print_json(&value)
+        }
+        WorkAction::ReconcileRetry { work_id, envelope } => {
+            let work_id = validate_work_id(&work_id)?;
+            let value = reconcile::retry(work_id, &envelope).await?;
+            print_json(&value)
         }
         WorkAction::Cancel {
             work_id,

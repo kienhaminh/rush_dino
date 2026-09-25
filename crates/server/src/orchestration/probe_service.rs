@@ -1,8 +1,12 @@
 //! Authoritative probe admission followed by one owned detached invocation.
 use super::{
-    connection_context as context, connections::error, invocation, launch_window::LaunchWindow,
-    work_store::ProbeAdmission, NoLaunchProof, OrchestrationService, PilotApiError,
-    ReservationSettlement,
+    connection_context as context,
+    connections::error,
+    invocation,
+    launch_window::LaunchWindow,
+    result_archive::{ProcessIdentity, ResultArchive},
+    work_store::ProbeAdmission,
+    NoLaunchProof, OrchestrationService, PilotApiError, ReservationSettlement,
 };
 use rushdino_common::orchestration::{command_digest, ProbeCommand};
 use serde_json::{json, Value};
@@ -138,6 +142,7 @@ impl OrchestrationService {
         )
         .map_err(|_| error("deadline_invalid"))?;
         let service = self.clone();
+        let owner = owner.to_owned();
         let stop = self.register_launch(&invocation_id, &work);
         let window = LaunchWindow::new(guard);
         tokio::spawn(async move {
@@ -163,18 +168,28 @@ impl OrchestrationService {
                 };
                 let result =
                     json!({"code":code,"reply":null,"processStopped":true,"effectsKnown":true});
-                let _ = service
-                    .store
-                    .finish_invocation(
-                        &invocation_id,
-                        &result,
+                let finished = async {
+                    let archive = ResultArchive::probe(
+                        invocation_id.clone(),
+                        owner.clone(),
+                        work.clone(),
+                        None,
+                        result,
                         ReservationSettlement::NoLaunch {
                             proof: NoLaunchProof::PreSpawnValidationProvedNoChild,
                         },
                         true,
                         true,
-                    )
-                    .await;
+                    )?;
+                    service.publish_result_archive(&archive).await?;
+                    service.store.finish_invocation_archive(&archive).await
+                }
+                .await;
+                if finished.is_err() {
+                    tracing::error!(
+                        "Probe no-launch result persistence failed; intent remains unresolved"
+                    );
+                }
                 service.release_launch(&invocation_id);
                 return;
             }
@@ -204,10 +219,10 @@ impl OrchestrationService {
                 },
             )
             .await;
-            let no_launch = outcome.identity.is_none();
             // A fence stop that reaped the whole tree is resolved; its usage stays unknown and held.
             let stopped = outcome.code == invocation::STOP_REQUESTED && outcome.process_stopped;
             let known = stopped || (outcome.process_stopped && outcome.effects_known);
+            let no_launch = known && outcome.identity.is_none();
             let settlement = if !known {
                 ReservationSettlement::Unknown
             } else if no_launch {
@@ -221,12 +236,32 @@ impl OrchestrationService {
                 }
             };
             let result = json!({"code":outcome.code,"reply":outcome.reply,"processStopped":outcome.process_stopped,"effectsKnown":outcome.effects_known});
-            if service
-                .store
-                .finish_invocation(&invocation_id, &result, settlement, known, no_launch)
-                .await
-                .is_err()
-            {
+            let identity = outcome.identity.as_ref().map(|identity| ProcessIdentity {
+                pid: identity.pid,
+                invocation_token: identity.invocation_token.clone(),
+                start_marker: identity.start_marker.clone(),
+            });
+            let _result_window = if window.is_open() {
+                window
+            } else {
+                LaunchWindow::open(&service.launch_gate).await
+            };
+            let finished = async {
+                let archive = ResultArchive::probe(
+                    invocation_id.clone(),
+                    owner,
+                    work,
+                    identity,
+                    result,
+                    settlement,
+                    known,
+                    no_launch,
+                )?;
+                service.publish_result_archive(&archive).await?;
+                service.store.finish_invocation_archive(&archive).await
+            }
+            .await;
+            if finished.is_err() {
                 tracing::error!(
                     "Probe result persistence failed; durable intent remains unresolved"
                 );

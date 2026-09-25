@@ -8,6 +8,7 @@ use uuid::Uuid;
 use crate::api_client::ApiClient;
 
 mod envelope;
+pub(super) use envelope::{persist_reconcile, read_reconcile};
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
 pub enum Task {

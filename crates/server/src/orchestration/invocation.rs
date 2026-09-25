@@ -16,6 +16,7 @@ mod tests;
 
 pub(super) use planner::{invoke_planner, PlannerOutcome};
 pub(super) use probe::invoke;
+pub(super) use process::inspect_recorded_group;
 pub(super) use process::stop_recorded_group;
 pub(super) use run::STOP_REQUESTED;
 

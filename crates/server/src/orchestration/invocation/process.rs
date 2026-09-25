@@ -14,6 +14,35 @@ use super::{run::RawOutcome, OwnedProcessIdentity};
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(2);
 const GROUP_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
+/// Observe an interrupted launch without signaling or treating absence as no effect.
+#[cfg(unix)]
+pub(in crate::orchestration) fn inspect_recorded_group(
+    pid: Option<u32>,
+    marker: Option<&str>,
+) -> &'static str {
+    let Some(pid) = pid else {
+        return "launch_window_unresolved";
+    };
+    match proc_table::info(pid) {
+        Some(process)
+            if Some(process.start.as_str()) == marker && process.pgid == pid && !process.zombie =>
+        {
+            "process_live_verified"
+        }
+        Some(_) => "process_ownership_unverifiable",
+        None if pid_exists(pid) || group_exists(pid) => "process_ownership_unverifiable",
+        None => "result_missing_process_gone",
+    }
+}
+
+#[cfg(not(unix))]
+pub(in crate::orchestration) fn inspect_recorded_group(
+    _pid: Option<u32>,
+    _marker: Option<&str>,
+) -> &'static str {
+    "process_ownership_unverifiable"
+}
+
 /// Build the fixture child with an explicitly reconstructed environment and fixed argv.
 pub(super) async fn fixture_command(
     config: &FakeProbeConfig,

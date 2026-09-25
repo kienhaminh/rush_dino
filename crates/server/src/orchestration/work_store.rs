@@ -1,5 +1,6 @@
 //! Durable Work admission, receipts, event history and budget reservations.
 mod admission;
+pub(in crate::orchestration) mod archive_recovery;
 mod budget_accounting;
 mod budget_settlement;
 mod cancellation;
@@ -15,6 +16,7 @@ mod planning_queries;
 mod planning_results;
 mod probe_setup;
 mod queries;
+mod reconciliation;
 mod resume;
 mod types;
 

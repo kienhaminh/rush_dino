@@ -16,6 +16,14 @@ pub(in crate::orchestration) struct CleanupTarget {
 const UNRESOLVED: &str = "state IN ('launch_intent','running','unknown')";
 
 impl WorkStore {
+    /// Restart cannot grant an interrupted process extra time beyond the Work deadline.
+    pub async fn fence_expired(&self, owner: &str, work: &str) -> Result<(), StoreError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        fence_expired_tx(&mut tx, owner, work).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Commit the receipt plus fence atomically. A failed transaction leaves neither.
     pub async fn cancel_work(
         &self,
@@ -100,8 +108,10 @@ impl WorkStore {
     }
 
     /// Unfenced Works with a launch interrupted by restart, for startup revocation checks.
-    pub async fn interrupted_launches(&self) -> Result<Vec<(String, String, String)>, StoreError> {
-        Ok(sqlx::query_as("SELECT DISTINCT i.owner_id,i.work_id,i.connection_id FROM orchestration_invocations i WHERE i.state='unknown' AND i.result_json IS NULL AND NOT EXISTS(SELECT 1 FROM orchestration_probe_setups s WHERE s.work_id=i.work_id) AND NOT EXISTS(SELECT 1 FROM orchestration_cancellations c WHERE c.work_id=i.work_id)")
+    pub async fn interrupted_launches(
+        &self,
+    ) -> Result<Vec<(String, String, String, String)>, StoreError> {
+        Ok(sqlx::query_as("SELECT DISTINCT i.owner_id,i.work_id,i.connection_id,i.context_fingerprint FROM orchestration_invocations i WHERE i.state IN ('launch_intent','running','unknown') AND i.result_json IS NULL AND NOT EXISTS(SELECT 1 FROM orchestration_probe_setups s WHERE s.work_id=i.work_id) AND NOT EXISTS(SELECT 1 FROM orchestration_cancellations c WHERE c.work_id=i.work_id)")
             .fetch_all(&self.pool).await?)
     }
 
