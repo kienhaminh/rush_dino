@@ -79,6 +79,7 @@ struct RootView: View {
         })
         .animation(.easeInOut(duration: 0.2), value: store.sidebarVisible)
         .animation(.easeInOut(duration: 0.2), value: store.decisionsVisible)
+        .enableHotReload()
     }
 
     /// Invisible item that keeps the unified toolbar (and its 52pt band) alive.

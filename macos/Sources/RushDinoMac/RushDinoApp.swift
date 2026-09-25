@@ -53,6 +53,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         stopBackendOnSignals()
+        #if DEBUG
+        HotReload.loadInjectionBundle()
+        #endif
     }
 
     /// SIGTERM/SIGINT skip `applicationWillTerminate`; stop the owned server

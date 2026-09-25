@@ -46,6 +46,7 @@ struct ChatView: View {
                 .padding(.horizontal, 40)
                 .padding(.bottom, 20)
         }
+        .enableHotReload()
     }
 
     private var messageScroll: some View {

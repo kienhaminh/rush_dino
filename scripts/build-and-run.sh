@@ -33,16 +33,19 @@ pkill -f "$APP_RESOURCES/rushdino-server" >/dev/null 2>&1 || true
 
 # 1. Rust backend.
 cd "$ROOT_DIR"
-if [[ "$BUILD_CONFIGURATION" == "release" ]]; then
-  cargo build --release -p rushdino-server
-else
-  cargo build -p rushdino-server
-fi
 RUST_TARGET_DIR="$(
   cargo metadata --no-deps --format-version 1 \
     | /usr/bin/plutil -extract target_directory raw -o - -
 )"
 SERVER_BINARY="$RUST_TARGET_DIR/$BUILD_CONFIGURATION/rushdino-server"
+
+if [[ "${RUSHDINO_SKIP_RUST:-0}" != "1" && "$MODE" != "fast" && "$MODE" != "--fast" ]]; then
+  if [[ "$BUILD_CONFIGURATION" == "release" ]]; then
+    cargo build --release -p rushdino-server
+  else
+    cargo build -p rushdino-server
+  fi
+fi
 
 # 2. Swift client.
 cd "$MACOS_DIR"
@@ -57,14 +60,19 @@ cp "$SERVER_BINARY" "$APP_RESOURCES/rushdino-server"
 cp "$MACOS_DIR/Resources/Info.plist" "$APP_CONTENTS/Info.plist"
 
 APP_ICON_PNG="$MACOS_DIR/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
-ICONSET="$(mktemp -d)/AppIcon.iconset"
-mkdir -p "$ICONSET"
-for size in 16 32 128 256 512; do
-  sips -z "$size" "$size" "$APP_ICON_PNG" --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
-  sips -z $((size * 2)) $((size * 2)) "$APP_ICON_PNG" \
-    --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
-done
-iconutil -c icns "$ICONSET" -o "$APP_RESOURCES/AppIcon.icns"
+CACHED_ICNS="$DIST_DIR/.AppIcon.icns"
+if [[ ! -f "$CACHED_ICNS" || "$APP_ICON_PNG" -nt "$CACHED_ICNS" ]]; then
+  ICONSET="$(mktemp -d)/AppIcon.iconset"
+  mkdir -p "$ICONSET"
+  for size in 16 32 128 256 512; do
+    sips -z "$size" "$size" "$APP_ICON_PNG" --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
+    sips -z $((size * 2)) $((size * 2)) "$APP_ICON_PNG" \
+      --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
+  done
+  iconutil -c icns "$ICONSET" -o "$CACHED_ICNS"
+  rm -rf "$ICONSET"
+fi
+cp "$CACHED_ICNS" "$APP_RESOURCES/AppIcon.icns"
 
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" "$APP_CONTENTS/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $APP_BUILD_NUMBER" "$APP_CONTENTS/Info.plist"
@@ -87,7 +95,7 @@ case "$MODE" in
       echo "ℹ APPLE_SIGNING_IDENTITY / APPLE_NOTARY_PROFILE not set — using ad-hoc signature"
     fi
     ;;
-  run)
+  fast|--fast|run)
     open_app
     ;;
   --smoke|smoke)
@@ -107,7 +115,7 @@ case "$MODE" in
     pgrep -x "$EXECUTABLE" >/dev/null
     ;;
   *)
-    echo "usage: $0 [build|release|run|smoke|--debug|--logs|--verify]" >&2
+    echo "usage: $0 [build|fast|release|run|smoke|--debug|--logs|--verify]" >&2
     exit 2
     ;;
 esac
