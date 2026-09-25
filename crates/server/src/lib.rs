@@ -15,6 +15,7 @@ pub mod secret_vault;
 mod startup;
 pub mod state;
 mod system_broker;
+mod usage_pricing;
 pub mod ws;
 
 use std::sync::Arc;
@@ -33,10 +34,7 @@ use tower_http::trace::TraceLayer;
 use rushdino_common::{asset_sync, db, init, AppConfig, AppError, CredentialsConfig, Result};
 
 use crate::{
-    middleware::{
-        cors_layer, dashboard_auth_middleware, hmac_auth_middleware, rate_limit_middleware,
-        HmacAuthState,
-    },
+    middleware::{cors_layer, hmac_auth_middleware, rate_limit_middleware, HmacAuthState},
     provider_runtime::refresh_runtime_from_disk,
     runtime_log_store::RuntimeLogStore,
 };
@@ -87,21 +85,8 @@ pub async fn build_app(
     let state = services.start().await?;
     let app = Router::new()
         .route("/healthz", get(routes::health::healthz))
-        .route(
-            "/api/dashboard-auth/status",
-            get(routes::dashboard_auth::get_status),
-        )
-        .route(
-            "/api/dashboard-auth/exchange",
-            post(routes::dashboard_auth::exchange),
-        )
-        .route(
-            "/api/dashboard-auth/logout",
-            post(routes::dashboard_auth::logout),
-        )
         .route("/api/chat", post(routes::chat::chat))
         .route("/api/ws/chat", get(ws::ws_chat))
-        .route("/api/ag-ui/run", post(routes::ag_ui::run_stream))
         .route(
             "/api/conversations",
             get(routes::conversations::list_conversations)
@@ -141,7 +126,6 @@ pub async fn build_app(
             "/api/input-requests/:request_id",
             post(routes::input_requests::resolve_input_request),
         )
-        .route("/api/files", post(routes::files::mutate_file))
         .route(
             "/api/runs",
             get(routes::runs::list_runs).post(routes::runs::create_run),
@@ -173,10 +157,6 @@ pub async fn build_app(
         .route(
             "/api/system/tools",
             get(routes::soul_memory::get_registered_tools),
-        )
-        .route(
-            "/api/usage/metrics",
-            get(routes::usage_metrics::get_usage_metrics),
         )
         .route(
             "/api/agents",
@@ -216,11 +196,6 @@ pub async fn build_app(
             "/api/conversations/:id",
             get(routes::conversations::get_conversation),
         )
-        .route(
-            "/api/documents/ingest",
-            post(routes::documents::ingest_documents),
-        )
-        .route("/api/messages", get(routes::messages::list_messages))
         .route("/api/graph/facts", get(routes::graph::facts))
         .route(
             "/api/approval/:request_id",
@@ -303,10 +278,6 @@ pub async fn build_app(
         .layer(axum_middleware::from_fn_with_state(
             state.clone(),
             rate_limit_middleware,
-        ))
-        .layer(axum_middleware::from_fn_with_state(
-            state.clone(),
-            dashboard_auth_middleware,
         ))
         .layer(axum_middleware::from_fn_with_state(
             state.clone(),

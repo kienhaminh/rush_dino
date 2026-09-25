@@ -93,6 +93,20 @@ async fn send_json(
     )
 }
 
+/// Reads an agent inbox straight from the database the app writes to.
+async fn inbox(home: &Path, agent: &str) -> Vec<(String, String, String)> {
+    let pool = db::init_pool(&home.join("data.db"))
+        .await
+        .expect("open pool");
+    sqlx::query_as(
+        "SELECT id, from_agent, to_agent FROM agent_messages WHERE to_agent = ? ORDER BY created_at",
+    )
+    .bind(agent)
+    .fetch_all(&pool)
+    .await
+    .expect("read inbox")
+}
+
 #[tokio::test]
 async fn persist_then_list_returns_new_teammate_with_role() {
     let home = std::env::temp_dir().join(format!("rushdino-team-persist-{}", uuid::Uuid::new_v4()));
@@ -152,19 +166,11 @@ async fn assign_records_chosen_agent_identity() {
         .is_some_and(|id| !id.is_empty()));
     assert_eq!(assigned["conversationId"], "data-analyst");
 
-    let (status, inbox) = send_json(
-        &app,
-        Method::GET,
-        "/api/messages?agent=data-analyst",
-        json!({}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    let items = inbox["items"].as_array().expect("inbox items");
+    let items = inbox(&home, "data-analyst").await;
     assert_eq!(items.len(), 1);
-    assert_eq!(items[0]["from_agent"], "operator");
-    assert_eq!(items[0]["to_agent"], "data-analyst");
-    assert_eq!(items[0]["id"], assigned["assignmentId"]);
+    assert_eq!(items[0].0, assigned["assignmentId"].as_str().unwrap());
+    assert_eq!(items[0].1, "operator");
+    assert_eq!(items[0].2, "data-analyst");
 
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -189,14 +195,11 @@ async fn handoff_persists_sender_and_receiver() {
     assert_eq!(record["to_agent"], "writer");
     assert_eq!(record["content"], "Draft findings from notes.md");
 
-    let (status, inbox) =
-        send_json(&app, Method::GET, "/api/messages?agent=writer", json!({})).await;
-    assert_eq!(status, StatusCode::OK);
-    let items = inbox["items"].as_array().expect("inbox items");
+    let items = inbox(&home, "writer").await;
     assert_eq!(items.len(), 1);
-    assert_eq!(items[0]["from_agent"], "data-analyst");
-    assert_eq!(items[0]["to_agent"], "writer");
-    assert_eq!(items[0]["id"], record["id"]);
+    assert_eq!(items[0].0, record["id"].as_str().unwrap());
+    assert_eq!(items[0].1, "data-analyst");
+    assert_eq!(items[0].2, "writer");
 
     let _ = std::fs::remove_dir_all(&home);
 }

@@ -37,7 +37,6 @@ pub async fn patch_config(
     // Validate by deserializing into AppConfig before saving.
     let updated: AppConfig = serde_json::from_value(current_value)
         .map_err(|e| AppError::Validation(format!("invalid config: {e}")))?;
-    validate_security_config(&updated)?;
     updated.save_to_path(&state.config_path)?;
     if execution_runtime_reload_required_from_config(&current, &updated) {
         crate::refresh_engine_provider(&state).await?;
@@ -225,16 +224,6 @@ fn json_merge(base: &mut Value, patch: Value) {
         }
         (base, patch) => *base = patch,
     }
-}
-
-fn validate_security_config(config: &AppConfig) -> Result<()> {
-    if config.security.dashboard_auth_enabled && config.security.hmac_auth_enabled {
-        return Err(AppError::Validation(
-            "dashboard auth cannot be enabled while HMAC auth is enabled".to_owned(),
-        ));
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]

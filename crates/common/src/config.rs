@@ -85,14 +85,8 @@ pub struct SecurityConfig {
     /// Whether HMAC-SHA256 authentication is required on all API requests.
     /// Defaults to `false` so existing installs keep working until they opt in.
     pub hmac_auth_enabled: bool,
-    /// Whether the browser dashboard requires a login-code-issued session.
-    /// Defaults to `false` so existing installs keep working until they opt in.
-    pub dashboard_auth_enabled: bool,
     /// SSRF: hosts explicitly allowed even if their IPs are in private ranges.
     pub allowed_external_hosts: Vec<String>,
-    /// Allowed root paths for document/file operations (path traversal guard).
-    /// Defaults to the `data_dir` configured in `AppConfig`.
-    pub allowed_read_roots: Vec<PathBuf>,
     /// CIDR ranges of trusted reverse proxies whose X-Forwarded-For header is
     /// honored for rate limiting. Empty list (default) means X-Forwarded-For
     /// is never trusted — the raw TCP peer address is always used.
@@ -111,9 +105,7 @@ impl Default for SecurityConfig {
                 "http://localhost:28847".to_owned(),
             ],
             hmac_auth_enabled: false,
-            dashboard_auth_enabled: false,
             allowed_external_hosts: Vec::new(),
-            allowed_read_roots: Vec::new(),
             trusted_proxies: Vec::new(),
         }
     }

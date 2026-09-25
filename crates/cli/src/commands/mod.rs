@@ -5,7 +5,6 @@ pub mod browser;
 pub mod config;
 pub mod configure;
 pub mod cron;
-pub mod dashboard;
 pub mod doctor;
 pub mod downgrade;
 pub mod health;

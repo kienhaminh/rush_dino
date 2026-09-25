@@ -20,7 +20,6 @@ use crate::runtime_state::{RuntimeState, RuntimeStatus};
 use crate::secret_vault::SharedSecretVault;
 use rushdino_agent::AgentEngine;
 use rushdino_auth::oauth_pkce::PendingOAuthLogin;
-use rushdino_common::dashboard_auth::DashboardAuthService;
 use rushdino_common::{AppConfig, Result};
 
 // ---------------------------------------------------------------------------
@@ -163,8 +162,6 @@ pub struct AppState {
     pub runtime_logs: Arc<RuntimeLogStore>,
     /// Broadcast hub for server-originated chat and log events.
     pub chat_broadcast: Arc<ChatBroadcastHub>,
-    /// SQLite-backed dashboard auth state store.
-    pub dashboard_auth: Arc<DashboardAuthService>,
     /// Guardrail registry: maps session IDs to their per-session guardrail pipelines.
     pub guardrail_registry: Arc<GuardrailRegistry>,
     /// Temporary OAuth PKCE sessions for UI-driven headless login.
@@ -188,7 +185,6 @@ pub struct AppStateConfig {
     pub rate_limiters: Option<Arc<EndpointLimiters>>,
     pub runtime_logs: Arc<RuntimeLogStore>,
     pub chat_broadcast: Arc<ChatBroadcastHub>,
-    pub dashboard_auth: Arc<DashboardAuthService>,
     pub guardrail_registry: Arc<GuardrailRegistry>,
     pub pending_oauth: Arc<PendingOAuthStore>,
     pub mcp_manager: Arc<McpManager>,
@@ -209,7 +205,6 @@ impl AppState {
             rate_limiters: cfg.rate_limiters,
             runtime_logs: cfg.runtime_logs,
             chat_broadcast: cfg.chat_broadcast,
-            dashboard_auth: cfg.dashboard_auth,
             guardrail_registry: cfg.guardrail_registry,
             pending_oauth: cfg.pending_oauth,
             mcp_manager: cfg.mcp_manager,

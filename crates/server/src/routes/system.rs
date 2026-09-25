@@ -315,17 +315,6 @@ fn build_doctor_findings(
         });
     }
 
-    if config.security.dashboard_auth_enabled && config.security.hmac_auth_enabled {
-        findings.push(DoctorFindingView {
-            code: "dashboard_auth_hmac_conflict".to_owned(),
-            severity: "error".to_owned(),
-            title: "Dashboard auth conflicts with HMAC auth".to_owned(),
-            detail: "Browser dashboard sessions and HMAC API authentication cannot both protect the same dashboard surface.".to_owned(),
-            action: "Disable either security.dashboard_auth_enabled or security.hmac_auth_enabled so the dashboard has a single authentication boundary.".to_owned(),
-            fixable: true,
-        });
-    }
-
     if !config.execution.shell_exec_sandbox.enabled {
         findings.push(DoctorFindingView {
             code: "shell_sandbox_disabled".to_owned(),
@@ -514,18 +503,5 @@ mod tests {
         assert!(findings
             .iter()
             .any(|finding| finding.code == "default_profile_execution_invalid"));
-    }
-
-    #[test]
-    fn doctor_flags_dashboard_auth_hmac_conflict() {
-        let mut config = AppConfig::default();
-        config.security.dashboard_auth_enabled = true;
-        config.security.hmac_auth_enabled = true;
-        let credentials = CredentialsConfig::default();
-
-        let findings = build_doctor_findings(&config, &credentials, &RuntimeStatus::default());
-        assert!(findings
-            .iter()
-            .any(|finding| finding.code == "dashboard_auth_hmac_conflict"));
     }
 }

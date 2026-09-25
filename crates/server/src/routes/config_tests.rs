@@ -3,7 +3,6 @@ use rushdino_common::{AppConfig, CredentialsConfig};
 use super::{
     execution_runtime_reload_required_from_config,
     execution_runtime_reload_required_from_credentials, mask_credentials_for_response,
-    validate_security_config,
 };
 
 #[test]
@@ -15,19 +14,6 @@ fn config_reload_triggers_for_default_profile_change() {
     assert!(execution_runtime_reload_required_from_config(
         &current, &updated
     ));
-}
-
-#[test]
-fn security_validation_rejects_dashboard_auth_with_hmac() {
-    let mut config = AppConfig::default();
-    config.security.dashboard_auth_enabled = true;
-    config.security.hmac_auth_enabled = true;
-
-    let error = validate_security_config(&config).expect_err("config should be rejected");
-    assert!(
-        error.to_string().contains("dashboard auth"),
-        "error should mention dashboard auth conflict"
-    );
 }
 
 #[test]

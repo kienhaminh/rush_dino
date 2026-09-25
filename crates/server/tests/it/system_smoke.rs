@@ -254,9 +254,6 @@ async fn startup_without_provider_keeps_setup_services_available() {
     let (status, config) = send_empty(&app, Method::GET, "/api/config").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(config["profiles"], json!([]));
-    let (status, auth) = send_empty(&app, Method::GET, "/api/dashboard-auth/status").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(auth["enabled"], false);
 }
 
 #[tokio::test]
@@ -268,10 +265,6 @@ async fn offline_app_smoke_covers_core_routes() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(health["status"], "ok");
     assert_eq!(health["provider"], "ollama");
-
-    let (status, auth_status) = send_empty(&app, Method::GET, "/api/dashboard-auth/status").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(auth_status["enabled"], false);
 
     let (status, config_before) = send_empty(&app, Method::GET, "/api/config").await;
     assert_eq!(status, StatusCode::OK);
@@ -377,7 +370,6 @@ async fn offline_app_smoke_covers_core_routes() {
         "/api/system/summary",
         "/api/system/soul-memory",
         "/api/system/tools",
-        "/api/usage/metrics",
     ] {
         let (status, _body) = send_empty(&app, Method::GET, route).await;
         assert_eq!(status, StatusCode::OK, "route {route} should be healthy");

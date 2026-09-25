@@ -16,7 +16,6 @@ colored.workspace = true
 dirs.workspace = true
 hex.workspace = true
 dialoguer.workspace = true
-open.workspace = true
 rand.workspace = true
 reqwest.workspace = true
 self_update.workspace = true

@@ -52,7 +52,6 @@ default_model = "fixture-model"
 base_url = "http://127.0.0.1:{provider.server_port}/v1"
 [security]
 hmac_auth_enabled = true
-dashboard_auth_enabled = false
 ''');(home/'credentials.toml').write_text('api_secret = "'+secret.hex()+'"\n')
 env={k:v for k,v in os.environ.items() if not k.startswith(('RUSHDINO_','RUSH_DINO_'))};env.update(RUSHDINO_HOME=str(home),RUSHDINO_BACKGROUND='1')
 log=open(home/'server.log','wb');process=subprocess.Popen([str(pathlib.Path(__file__).resolve().parents[1]/'target/debug/rushdino-server')],env=env,stdout=log,stderr=log)

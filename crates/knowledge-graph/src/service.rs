@@ -1,4 +1,4 @@
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -97,12 +97,6 @@ impl KnowledgeGraphService {
         Ok(stats)
     }
 
-    pub async fn ingest_document_file(&self, path: &Path) -> Result<IngestStats> {
-        let text = tokio::fs::read_to_string(path).await?;
-        self.ingest_text("document", &path.display().to_string(), &text)
-            .await
-    }
-
     pub async fn facts(&self, query: &str, limit: usize) -> Result<Vec<GraphFact>> {
         self.repository.query_facts(query, limit).await
     }
@@ -149,19 +143,6 @@ impl KnowledgeGraphService {
         let facts = self.facts(query, limit).await?;
         Ok(json!({ "facts": facts }))
     }
-}
-
-pub fn is_supported_text_file(path: &Path) -> bool {
-    const EXTENSIONS: &[&str] = &[
-        "txt", "md", "markdown", "json", "jsonl", "yaml", "yml", "toml", "ini", "log", "rs", "ts",
-        "tsx", "js", "jsx", "py", "go", "java", "kt", "swift", "c", "cpp", "h", "hpp", "sh", "zsh",
-        "bash", "sql", "html", "css", "scss", "xml", "csv",
-    ];
-
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .map(|ext| EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
-        .unwrap_or(false)
 }
 
 fn hash_content(content: &str) -> String {

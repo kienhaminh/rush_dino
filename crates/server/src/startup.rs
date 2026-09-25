@@ -38,7 +38,6 @@ pub(crate) struct ServerServices {
     gate: Arc<ApprovalGate>,
     input_gate: Arc<InputRequestGate>,
     secret_vault: SharedSecretVault,
-    dashboard_auth: Arc<rushdino_common::dashboard_auth::DashboardAuthService>,
     guardrail_registry: Arc<state::GuardrailRegistry>,
     pending_oauth: Arc<state::PendingOAuthStore>,
     mcp_manager: Arc<McpManager>,
@@ -84,9 +83,6 @@ impl ServerServices {
             orchestration.clone(),
         ));
 
-        let dashboard_auth = Arc::new(rushdino_common::dashboard_auth::DashboardAuthService::new(
-            (*pool).clone(),
-        ));
         let guardrail_registry = state::GuardrailRegistry::new();
         let pending_oauth = state::PendingOAuthStore::new();
         let mcp_manager = McpManager::new();
@@ -102,7 +98,6 @@ impl ServerServices {
             gate,
             input_gate,
             secret_vault,
-            dashboard_auth,
             guardrail_registry,
             pending_oauth,
             mcp_manager,
@@ -125,7 +120,6 @@ impl ServerServices {
             gate,
             input_gate,
             secret_vault,
-            dashboard_auth,
             guardrail_registry,
             pending_oauth,
             mcp_manager,
@@ -193,7 +187,6 @@ impl ServerServices {
             rate_limiters,
             runtime_logs: runtime_logs.clone(),
             chat_broadcast,
-            dashboard_auth,
             guardrail_registry,
             pending_oauth,
             mcp_manager: mcp_manager.clone(),
