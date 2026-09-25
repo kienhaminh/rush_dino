@@ -210,7 +210,7 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
 
     /// Sections listed under the chat row, in sidebar order.
     public static let sections: [Destination] = [
-        .workflows, .automations, .agents, .approvals, .search, .sessions, .knowledgeGraph, .logs,
+        .search, .workflows, .automations, .agents, .knowledgeGraph, .logs,
     ]
 
     public var title: String {
