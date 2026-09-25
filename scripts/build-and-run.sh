@@ -7,6 +7,8 @@ set -euo pipefail
 MODE="${1:-run}"
 APP_NAME="RushDino"
 EXECUTABLE="RushDino"
+# SwiftPM product that becomes the bundle executable.
+SWIFT_PRODUCT="RushDinoMac"
 BUNDLE_ID="ai.rushdino.desktop"
 BUILD_CONFIGURATION="${RUSHDINO_BUILD_CONFIGURATION:-debug}"
 if [[ "$MODE" == "release" ]]; then
@@ -44,13 +46,13 @@ SERVER_BINARY="$RUST_TARGET_DIR/$BUILD_CONFIGURATION/rushdino-server"
 
 # 2. Swift client.
 cd "$MACOS_DIR"
-swift build -c "$BUILD_CONFIGURATION" --product "$EXECUTABLE"
+swift build -c "$BUILD_CONFIGURATION" --product "$SWIFT_PRODUCT"
 SWIFT_BIN_DIR="$(swift build -c "$BUILD_CONFIGURATION" --show-bin-path)"
 
 # 3. Assemble the .app bundle.
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_MACOS" "$APP_RESOURCES"
-cp "$SWIFT_BIN_DIR/$EXECUTABLE" "$APP_BINARY"
+cp "$SWIFT_BIN_DIR/$SWIFT_PRODUCT" "$APP_BINARY"
 cp "$SERVER_BINARY" "$APP_RESOURCES/rushdino-server"
 cp "$MACOS_DIR/Resources/Info.plist" "$APP_CONTENTS/Info.plist"
 

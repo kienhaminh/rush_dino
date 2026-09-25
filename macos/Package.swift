@@ -5,7 +5,9 @@ let package = Package(
     name: "RushDinoMac",
     platforms: [.macOS(.v26)],
     products: [
-        .executable(name: "RushDino", targets: ["RushDinoMac"]),
+        // Bare executable for scripts/build-and-run.sh. Named apart from the
+        // app scheme ("RushDino") so Xcode does not list two RushDino schemes.
+        .executable(name: "RushDinoMac", targets: ["RushDinoMac"]),
         // Linked by the Xcode app target (RushDino.xcodeproj).
         .library(name: "RushDinoCore", targets: ["RushDinoCore"]),
     ],
