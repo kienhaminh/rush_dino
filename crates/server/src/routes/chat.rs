@@ -4,7 +4,7 @@ use axum::{extract::State, Json};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use rushdino_common::models::{DEFAULT_DESKTOP_CONVERSATION_ID, LOCAL_CONVERSATION_OWNER_ID};
+use rushdino_common::models::{DESKTOP_CONVERSATION_ID, LOCAL_CONVERSATION_OWNER_ID};
 use rushdino_common::{AppError, Result};
 use rushdino_security::{
     taint::TaintLevel,
@@ -54,7 +54,7 @@ pub async fn chat(
         .conversation_id
         .as_deref()
         .filter(|id| !id.trim().is_empty())
-        .unwrap_or(DEFAULT_DESKTOP_CONVERSATION_ID);
+        .unwrap_or(DESKTOP_CONVERSATION_ID);
     engine
         .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, conversation_id)
         .await?;

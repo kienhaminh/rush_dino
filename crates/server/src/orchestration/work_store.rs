@@ -35,7 +35,7 @@ impl WorkStore {
     ) -> Result<serde_json::Value, StoreError> {
         let mut tx = self.pool.begin().await?;
         let raw: String = sqlx::query_scalar(
-            "SELECT budget_limits_json FROM orchestration_works WHERE owner_id = ? AND work_id = ?",
+            "SELECT budget_limits_json FROM works WHERE owner_id = ? AND work_id = ?",
         )
         .bind(owner)
         .bind(work_id)

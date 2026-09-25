@@ -109,12 +109,8 @@ pub struct RunSnapshot {
     pub kind: RunKind,
     pub state: RunState,
     pub source: Option<String>,
-    pub channel_id: Option<String>,
-    pub sender_id: Option<String>,
-    pub gateway_session_id: Option<String>,
     pub session_id: Option<String>,
     pub conversation_id: Option<String>,
-    pub workflow_id: Option<String>,
     pub title: String,
     pub input_text: Option<String>,
     pub output_text: Option<String>,
@@ -158,8 +154,6 @@ pub struct RunListFilter {
     pub kind: Option<RunKind>,
     pub state: Option<RunState>,
     pub source: Option<String>,
-    pub channel_id: Option<String>,
-    pub gateway_session_id: Option<String>,
     pub session_id: Option<String>,
     pub conversation_id: Option<String>,
     pub limit: i64,
@@ -168,9 +162,6 @@ pub struct RunListFilter {
 #[derive(Debug, Clone, Default)]
 pub struct RunOriginMetadata {
     pub source: Option<String>,
-    pub channel_id: Option<String>,
-    pub sender_id: Option<String>,
-    pub gateway_session_id: Option<String>,
 }
 
 impl Default for RunListFilter {
@@ -179,8 +170,6 @@ impl Default for RunListFilter {
             kind: None,
             state: None,
             source: None,
-            channel_id: None,
-            gateway_session_id: None,
             session_id: None,
             conversation_id: None,
             limit: 50,

@@ -1,6 +1,6 @@
 use uuid::Uuid;
 
-use rushdino_common::models::{Message, Role, MAIN_CONVERSATION_ID};
+use rushdino_common::models::{Message, Role, DESKTOP_CONVERSATION_ID};
 
 use crate::{
     engine::AgentConfig,
@@ -39,7 +39,7 @@ pub fn title_from(input: &str) -> &str {
 /// Returns `None` for opaque UUIDs (fall back to first-message title).
 ///
 /// Examples:
-///   "main"                    → "Main"
+///   "desktop"                 → "Desktop"
 ///   "writer"                  → "Writer"
 ///   "code-reviewer"           → "Code Reviewer"
 pub fn session_title_from_id(id: &str) -> Option<String> {
@@ -47,8 +47,8 @@ pub fn session_title_from_id(id: &str) -> Option<String> {
     if id.len() == 36 && id.chars().filter(|c| *c == '-').count() == 4 {
         return None;
     }
-    if id == MAIN_CONVERSATION_ID {
-        return Some("Main".to_owned());
+    if id == DESKTOP_CONVERSATION_ID {
+        return Some("Desktop".to_owned());
     }
     // Agent name: "code-reviewer" → "Code Reviewer"
     Some(

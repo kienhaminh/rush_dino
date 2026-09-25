@@ -115,7 +115,6 @@ impl AgentRuntime {
                 origin: p.origin,
                 session_id: Some(p.session_id.to_owned()),
                 conversation_id: Some(p.conversation_id.to_owned()),
-                workflow_id: None,
                 title: p.title.to_owned(),
                 input_text: Some(p.input_text.to_owned()),
                 provider: p.provider.to_owned(),

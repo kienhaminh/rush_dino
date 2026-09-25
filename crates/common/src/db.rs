@@ -1,4 +1,7 @@
-use std::{path::Path, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
@@ -57,309 +60,146 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use sqlx::SqlitePool;
-
-    #[tokio::test]
-    async fn migration_002_applies_cleanly() {
-        let pool = SqlitePool::connect(":memory:").await.expect("in-memory db");
-        run_migrations(&pool)
-            .await
-            .expect("migrations should apply");
-
-        // Verify new columns exist by inserting a row that uses them.
-        sqlx::query(
-            "INSERT INTO conversations (id, title, created_at, updated_at) \
-             VALUES ('c1', 'test', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-        )
-        .execute(&pool)
-        .await
-        .expect("insert conversation");
-
-        sqlx::query(
-            "INSERT INTO runtime_runs \
-             (id, kind, state, title, provider, model, \
-              policy_decision, approval_state, sandbox_state, effective_scope, \
-              abort_requested, created_at, updated_at, trace_id) \
-             VALUES ('r1', 'assistant', 'queued', 'test', 'anthropic', 'claude-sonnet-4-6', \
-                     'allow', 'not_required', 'unknown', 'workspace', \
-                     0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'trace-uuid-here')",
-        )
-        .execute(&pool)
-        .await
-        .expect("runtime_runs should accept trace_id column");
-
-        // Verify tool_logs accepts duration_ms and success columns.
-        sqlx::query(
-            "INSERT INTO messages (id, conversation_id, role, content, created_at) \
-             VALUES ('m1', 'c1', 'user', 'hello', '2026-01-01T00:00:00Z')",
-        )
-        .execute(&pool)
-        .await
-        .expect("insert message");
-
-        sqlx::query(
-            "INSERT INTO tool_logs \
-             (id, message_id, tool_name, arguments, result, is_error, created_at, duration_ms, success) \
-             VALUES ('t1', 'm1', 'bash', '{}', 'ok', 0, '2026-01-01T00:00:00Z', 42, 1)",
-        )
-        .execute(&pool)
-        .await
-        .expect("tool_logs should accept duration_ms and success columns");
-
-        // Verify usage_metrics accepts ttft_ms and total_ms columns.
-        sqlx::query(
-            "INSERT INTO usage_metrics \
-             (id, conversation_id, provider, model, auth_method, \
-              prompt_tokens, completion_tokens, total_tokens, created_at, ttft_ms, total_ms) \
-             VALUES ('u1', 'c1', 'anthropic', 'claude-sonnet-4-6', 'apikey', \
-                     100, 50, 150, '2026-01-01T00:00:00Z', 312, 1850)",
-        )
-        .execute(&pool)
-        .await
-        .expect("usage_metrics should accept ttft_ms and total_ms columns");
-    }
-
-    #[tokio::test]
-    async fn migration_021_keeps_main_legacy_and_scopes_existing_gateway_sessions() {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("in-memory db");
-        let mut before = sqlx::migrate!("./migrations");
-        before.migrations = std::borrow::Cow::Owned(
-            before
-                .migrations
-                .iter()
-                .filter(|m| m.version < 20)
-                .cloned()
-                .collect(),
-        );
-        before.run(&pool).await.expect("migrations up to 019");
-
-        let ts = "2026-01-01T00:00:00Z";
-        for (id, kind) in [
-            ("main", "user"),
-            ("old-chat", "user"),
-            ("tg-42", "user"),
-            ("sub-agent", "agent"),
-        ] {
-            sqlx::query(
-                "INSERT INTO conversations (id, title, kind, created_at, updated_at) \
-                 VALUES (?1, ?1, ?2, ?3, ?3)",
-            )
-            .bind(id)
-            .bind(kind)
-            .bind(ts)
+/// Open the application database and bring it to the current schema.
+///
+/// A database created before the schema baseline is copied to
+/// `<db>.pre-baseline-<timestamp>` and replaced by a fresh one.
+pub async fn open_and_migrate(db_path: &Path) -> Result<SqlitePool> {
+    let mut pool = init_pool(db_path).await?;
+    if predates_baseline(&pool).await? {
+        let backup = backup_path(db_path);
+        sqlx::query("VACUUM INTO ?1")
+            .bind(backup.to_string_lossy().into_owned())
             .execute(&pool)
-            .await
-            .expect("seed conversation");
-            sqlx::query(
-                "INSERT INTO messages (id, conversation_id, role, content, created_at) \
-                 VALUES (?1, ?2, 'user', 'hi', ?3)",
-            )
-            .bind(format!("m-{id}"))
-            .bind(id)
-            .bind(ts)
-            .execute(&pool)
-            .await
-            .expect("seed message");
+            .await?;
+        pool.close().await;
+        for suffix in ["", "-wal", "-shm"] {
+            let mut path = db_path.as_os_str().to_os_string();
+            path.push(suffix);
+            match std::fs::remove_file(PathBuf::from(path)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
         }
-        sqlx::query(
-            "INSERT INTO gateway_sessions (id, channel_id, sender_id, conversation_id, last_active) \
-             VALUES ('gs1', 'telegram', '42', 'main::telegram', ?1)",
-        )
-        .bind(ts)
-        .execute(&pool)
-        .await
-        .expect("seed gateway session");
-
-        run_migrations(&pool).await.expect("apply 020");
-
-        let ids: Vec<(String, String)> =
-            sqlx::query_as("SELECT id, kind FROM conversations ORDER BY id")
-                .fetch_all(&pool)
-                .await
-                .expect("list conversations");
-        for expected in [
-            ("desktop", "user"),
-            ("main", "user"),
-            ("sub-agent", "agent"),
-        ] {
-            assert!(ids.contains(&(expected.0.to_owned(), expected.1.to_owned())));
-        }
-        assert!(
-            !ids.iter().any(|(id, _)| id == "mobile"),
-            "the empty seeded mobile conversation is retired"
+        tracing::warn!(
+            backup = %backup.display(),
+            "database predates the schema baseline; saved a backup and started a new database"
         );
-        assert_eq!(
-            ids.len(),
-            4,
-            "one empty conversation is created per old session"
-        );
-        let orphan_messages: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM messages WHERE conversation_id IN ('old-chat', 'tg-42')",
-        )
-        .fetch_one(&pool)
-        .await
-        .expect("count messages");
-        assert_eq!(orphan_messages, 0);
-        let legacy_source: String =
-            sqlx::query_scalar("SELECT source FROM conversations WHERE id = 'main'")
-                .fetch_one(&pool)
-                .await
-                .expect("legacy main source");
-        assert_eq!(legacy_source, "legacy");
-        let legacy_message_count: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE conversation_id = 'main'")
-                .fetch_one(&pool)
-                .await
-                .expect("count preserved main history");
-        assert_eq!(legacy_message_count, 1);
-        let gateway_conversation: String =
-            sqlx::query_scalar("SELECT conversation_id FROM gateway_sessions WHERE id = 'gs1'")
-                .fetch_one(&pool)
-                .await
-                .expect("gateway session");
-        assert_ne!(gateway_conversation, "main");
-        let gateway_source: String =
-            sqlx::query_scalar("SELECT source FROM conversations WHERE id = ?1")
-                .bind(gateway_conversation)
-                .fetch_one(&pool)
-                .await
-                .expect("gateway conversation source");
-        assert_eq!(gateway_source, "telegram");
+        pool = init_pool(db_path).await?;
     }
+    run_migrations(&pool).await?;
+    Ok(pool)
+}
 
-    #[tokio::test]
-    async fn migration_026_keeps_mobile_conversation_with_history() {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("in-memory db");
-        let mut before = sqlx::migrate!("./migrations");
-        before.migrations = std::borrow::Cow::Owned(
-            before
-                .migrations
-                .iter()
-                .filter(|m| m.version < 26)
-                .cloned()
-                .collect(),
-        );
-        before.run(&pool).await.expect("migrations up to 025");
-        sqlx::query(
-            "INSERT INTO messages (id, conversation_id, role, content, created_at) \
-             VALUES ('m1', 'mobile', 'user', 'hi', '2026-01-01T00:00:00Z')",
+/// True when the database holds tables but was not built from the current migrations.
+async fn predates_baseline(pool: &SqlitePool) -> Result<bool> {
+    let tracked: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations')",
+    )
+    .fetch_one(pool)
+    .await?;
+    if !tracked {
+        let has_tables: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%')",
         )
-        .execute(&pool)
-        .await
-        .expect("seed mobile message");
-
-        run_migrations(&pool).await.expect("apply 026");
-
-        let kept: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM conversations WHERE id = 'mobile'")
-                .fetch_one(&pool)
-                .await
-                .expect("count mobile conversation");
-        assert_eq!(kept, 1, "mobile history stays readable");
+        .fetch_one(pool)
+        .await?;
+        return Ok(has_tables);
     }
+    let applied: Vec<i64> = sqlx::query_scalar("SELECT version FROM _sqlx_migrations")
+        .fetch_all(pool)
+        .await?;
+    let migrator = sqlx::migrate!("./migrations");
+    Ok(applied
+        .iter()
+        .any(|version| !migrator.iter().any(|m| m.version == *version)))
+}
 
-    async fn legacy_kanban_pool(statuses: &[(&str, &str)]) -> SqlitePool {
-        let pool = SqlitePool::connect("sqlite::memory:")
-            .await
-            .expect("in-memory db");
-        sqlx::raw_sql(
-            "CREATE TABLE kanban_tasks (id TEXT PRIMARY KEY, status TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);\
-             CREATE TABLE agent_match_outcomes (id TEXT PRIMARY KEY);\
-             CREATE TABLE agent_health_events (id TEXT PRIMARY KEY);",
-        )
-        .execute(&pool)
-        .await
-        .expect("legacy Kanban tables");
-        for (id, status) in statuses {
-            sqlx::query("INSERT INTO kanban_tasks (id,status,title,description,created_at,updated_at) VALUES (?,?,?,?,'now','now')")
-                .bind(id)
-                .bind(status)
-                .bind(id)
-                .bind("legacy task")
-                .execute(&pool)
-                .await
-                .expect("legacy task row");
-        }
-        pool
-    }
-
-    #[tokio::test]
-    async fn kanban_retirement_archives_backlog_and_preserves_status() {
-        let pool = legacy_kanban_pool(&[("queued", "backlog"), ("done", "done")]).await;
-        sqlx::raw_sql(include_str!("../migrations/023_retire_kanban.sql"))
-            .execute(&pool)
-            .await
-            .expect("retirement migration");
-
-        let archived: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
-            "SELECT id,status,archive_reason,archived_at FROM archived_kanban_tasks ORDER BY id",
-        )
-        .fetch_all(&pool)
-        .await
-        .expect("archived rows");
-        assert_eq!(archived.len(), 2);
-        assert_eq!(archived[0].0, "done");
-        assert_eq!(archived[0].1, "done");
-        assert_eq!(archived[1].0, "queued");
-        assert_eq!(archived[1].1, "backlog");
-        assert!(archived
-            .iter()
-            .all(|row| row.2.is_some() && row.3.is_some()));
-
-        let original_table: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='kanban_tasks')",
-        )
-        .fetch_one(&pool)
-        .await
-        .expect("sqlite metadata");
-        assert!(!original_table);
-        let match_history: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='archived_kanban_match_outcomes')",
-        )
-        .fetch_one(&pool)
-        .await
-        .expect("sqlite metadata");
-        let health_history: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='archived_kanban_health_events')",
-        )
-        .fetch_one(&pool)
-        .await
-        .expect("sqlite metadata");
-        assert!(match_history && health_history);
-    }
-
-    #[tokio::test]
-    async fn kanban_retirement_requires_non_backlog_work_to_be_resolved() {
-        let pool = legacy_kanban_pool(&[("claimed", "claimed")]).await;
-        let result = sqlx::raw_sql(include_str!("../migrations/023_retire_kanban.sql"))
-            .execute(&pool)
-            .await;
-        assert!(result.is_err(), "claimed task must block retirement");
-
-        let original_table: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='kanban_tasks')",
-        )
-        .fetch_one(&pool)
-        .await
-        .expect("sqlite metadata");
-        assert!(
-            original_table,
-            "failed migration leaves active data in place"
-        );
-    }
+fn backup_path(db_path: &Path) -> PathBuf {
+    let stamp = chrono::Utc::now().format("%Y%m%d%H%M%S");
+    let mut name = db_path.as_os_str().to_os_string();
+    name.push(format!(".pre-baseline-{stamp}"));
+    PathBuf::from(name)
 }
 
 #[cfg(test)]
-#[path = "workflow_retirement_tests.rs"]
-mod workflow_retirement_tests;
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn fresh_database_migrates_to_the_baseline() {
+        let home = tempfile::tempdir().expect("temp dir");
+        let db_path = home.path().join("data.db");
+        let pool = open_and_migrate(&db_path).await.expect("open fresh db");
+        let tables: Vec<String> = sqlx::query_scalar(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('works', 'workflow_attempts', 'conversations')",
+        )
+        .fetch_all(&pool)
+        .await
+        .expect("list tables");
+        assert_eq!(tables.len(), 3);
+        pool.close().await;
+
+        let reopened = open_and_migrate(&db_path).await.expect("reopen current db");
+        reopened.close().await;
+        let backups = std::fs::read_dir(home.path())
+            .expect("read home")
+            .filter_map(std::result::Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().contains("pre-baseline"))
+            .count();
+        assert_eq!(backups, 0, "a current database is never reset");
+    }
+
+    #[tokio::test]
+    async fn database_from_before_the_baseline_is_backed_up_and_rebuilt() {
+        let home = tempfile::tempdir().expect("temp dir");
+        let db_path = home.path().join("data.db");
+        let lock_path = home.path().join("data.db.workflow-dispatcher.lock");
+        std::fs::write(&lock_path, "").expect("lock file");
+        {
+            let legacy = init_pool(&db_path).await.expect("legacy pool");
+            sqlx::raw_sql(
+                "CREATE TABLE _sqlx_migrations (version BIGINT PRIMARY KEY);
+                 INSERT INTO _sqlx_migrations VALUES (1), (24);
+                 CREATE TABLE conversations (id TEXT PRIMARY KEY, title TEXT);
+                 INSERT INTO conversations VALUES ('main', 'Main');",
+            )
+            .execute(&legacy)
+            .await
+            .expect("seed legacy schema");
+            legacy.close().await;
+        }
+
+        let pool = open_and_migrate(&db_path).await.expect("rebuild legacy db");
+        let conversations: Vec<String> = sqlx::query_scalar("SELECT id FROM conversations")
+            .fetch_all(&pool)
+            .await
+            .expect("list conversations");
+        assert_eq!(conversations, ["desktop"]);
+        pool.close().await;
+        assert!(
+            lock_path.exists(),
+            "dispatcher lock files are never removed"
+        );
+
+        let backup = std::fs::read_dir(home.path())
+            .expect("read home")
+            .filter_map(std::result::Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| path.to_string_lossy().contains(".pre-baseline-"))
+            .expect("backup file");
+        let saved = SqlitePool::connect(&format!("sqlite://{}", backup.display()))
+            .await
+            .expect("open backup");
+        let versions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM _sqlx_migrations")
+            .fetch_one(&saved)
+            .await
+            .expect("count legacy versions");
+        let title: String = sqlx::query_scalar("SELECT title FROM conversations WHERE id = 'main'")
+            .fetch_one(&saved)
+            .await
+            .expect("legacy row");
+        assert_eq!((versions, title.as_str()), (2, "Main"));
+    }
+}

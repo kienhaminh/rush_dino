@@ -32,14 +32,14 @@ pub struct OrchestrationService {
 impl OrchestrationService {
     pub(crate) async fn new(config: &AppConfig, pool: &SqlitePool) -> Result<Self> {
         let operator_id = if config.security.hmac_auth_enabled {
-            sqlx::query("INSERT OR IGNORE INTO orchestration_operator (singleton, operator_id) VALUES (1, ?)")
-                .bind(uuid::Uuid::new_v4().to_string()).execute(pool).await?;
+            sqlx::query("INSERT OR IGNORE INTO operator (singleton, operator_id) VALUES (1, ?)")
+                .bind(uuid::Uuid::new_v4().to_string())
+                .execute(pool)
+                .await?;
             Some(
-                sqlx::query_scalar(
-                    "SELECT operator_id FROM orchestration_operator WHERE singleton = 1",
-                )
-                .fetch_one(pool)
-                .await?,
+                sqlx::query_scalar("SELECT operator_id FROM operator WHERE singleton = 1")
+                    .fetch_one(pool)
+                    .await?,
             )
         } else {
             None

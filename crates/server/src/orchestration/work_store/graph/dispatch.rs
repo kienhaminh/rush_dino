@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 impl WorkStore {
     pub(crate) async fn graph_expire(&self) -> Result<(), StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let rows:Vec<(String,String)>=sqlx::query_as("SELECT w.owner_id,w.work_id FROM orchestration_works w JOIN orchestration_graph_revisions g ON g.revision_id=w.revision_id WHERE w.state IN ('queued','executing','waiting_for_input') AND w.deadline_at<=? LIMIT 64").bind(stamp(now())).fetch_all(&mut *tx).await?;
+        let rows:Vec<(String,String)>=sqlx::query_as("SELECT w.owner_id,w.work_id FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.state IN ('queued','executing','waiting_for_input') AND w.deadline_at<=? LIMIT 64").bind(stamp(now())).fetch_all(&mut *tx).await?;
         for (owner, work) in rows {
             set_state(&mut tx, &owner, &work, "failed", "deadline_expired").await?;
         }
@@ -23,7 +23,7 @@ impl WorkStore {
         reason: &str,
     ) -> Result<(), StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let changed=sqlx::query("UPDATE orchestration_graph_attempts SET status='failed',error=?,completed_at=? WHERE attempt_id=? AND owner_id=? AND status='running'").bind(reason).bind(stamp(now())).bind(&launch.attempt_id).bind(&launch.owner).execute(&mut *tx).await?;
+        let changed=sqlx::query("UPDATE workflow_attempts SET status='failed',error=?,completed_at=? WHERE attempt_id=? AND owner_id=? AND status='running'").bind(reason).bind(stamp(now())).bind(&launch.attempt_id).bind(&launch.owner).execute(&mut *tx).await?;
         if changed.rows_affected() == 1 {
             budget_settlement::settle_tx(
                 &mut tx,
@@ -35,13 +35,12 @@ impl WorkStore {
                 },
             )
             .await?;
-            let state: String =
-                sqlx::query_scalar("SELECT state FROM orchestration_works WHERE work_id=?")
-                    .bind(&launch.work_id)
-                    .fetch_one(&mut *tx)
-                    .await?;
+            let state: String = sqlx::query_scalar("SELECT state FROM works WHERE work_id=?")
+                .bind(&launch.work_id)
+                .fetch_one(&mut *tx)
+                .await?;
             if state == "cancelling" {
-                let pending:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM orchestration_graph_attempts WHERE work_id=? AND status IN ('running','unknown'))").bind(&launch.work_id).fetch_one(&mut *tx).await?;
+                let pending:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM workflow_attempts WHERE work_id=? AND status IN ('running','unknown'))").bind(&launch.work_id).fetch_one(&mut *tx).await?;
                 if !pending {
                     set_state(
                         &mut tx,
@@ -63,7 +62,7 @@ impl WorkStore {
     /// and launch intent commit together; no external call happens before commit.
     pub(crate) async fn graph_claim(&self) -> Result<Option<GraphLaunch>, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let works=sqlx::query("SELECT w.* FROM orchestration_works w JOIN orchestration_graph_revisions g ON g.revision_id=w.revision_id WHERE w.state='executing' ORDER BY w.updated_at,w.work_id").fetch_all(&mut *tx).await?;
+        let works=sqlx::query("SELECT w.* FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.state='executing' ORDER BY w.updated_at,w.work_id").fetch_all(&mut *tx).await?;
         for work in works {
             let owner: String = work.get("owner_id");
             let id: String = work.get("work_id");
@@ -73,7 +72,7 @@ impl WorkStore {
                 continue;
             }
             let graph = commands::load_graph(&mut tx, &revision).await?;
-            let attempts=sqlx::query("SELECT node_id,status,output,output_digest,ordinal FROM orchestration_graph_attempts WHERE revision_id=? ORDER BY ordinal").bind(&revision).fetch_all(&mut *tx).await?;
+            let attempts=sqlx::query("SELECT node_id,status,output,output_digest,ordinal FROM workflow_attempts WHERE revision_id=? ORDER BY ordinal").bind(&revision).fetch_all(&mut *tx).await?;
             let active = attempts
                 .iter()
                 .filter(|r| r.get::<String, _>("status") == "running")
@@ -164,7 +163,7 @@ impl WorkStore {
                 }
                 Err(error) => return Err(error),
             }
-            sqlx::query("INSERT INTO orchestration_graph_attempts (attempt_id,owner_id,work_id,revision_id,node_id,ordinal,status,input_json,started_at) VALUES (?,?,?,?,?,?,'running',?,?)")
+            sqlx::query("INSERT INTO workflow_attempts (attempt_id,owner_id,work_id,revision_id,node_id,ordinal,status,input_json,started_at) VALUES (?,?,?,?,?,?,'running',?,?)")
                 .bind(&attempt).bind(&owner).bind(&id).bind(&revision).bind(&node.id).bind(ordinal).bind(encode(&inputs)?).bind(stamp(now())).execute(&mut *tx).await?;
             events::bump_work(
                 &mut tx,
@@ -175,9 +174,8 @@ impl WorkStore {
                 &stamp(now()),
             )
             .await?;
-            let policy: Value =
-                serde_json::from_str(&work.get::<String, _>("policy_snapshot_json"))
-                    .map_err(|_| StoreError::Corrupt("graph policy"))?;
+            let policy: Value = serde_json::from_str(&work.get::<String, _>("admission_json"))
+                .map_err(|_| StoreError::Corrupt("graph policy"))?;
             let launch = GraphLaunch {
                 owner,
                 work_id: id,
@@ -210,7 +208,7 @@ impl WorkStore {
         uncertain: bool,
     ) -> Result<(), StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let status:String=sqlx::query_scalar("SELECT status FROM orchestration_graph_attempts WHERE attempt_id=? AND owner_id=? AND revision_id=?").bind(&launch.attempt_id).bind(&launch.owner).bind(&launch.revision_id).fetch_one(&mut *tx).await?;
+        let status:String=sqlx::query_scalar("SELECT status FROM workflow_attempts WHERE attempt_id=? AND owner_id=? AND revision_id=?").bind(&launch.attempt_id).bind(&launch.owner).bind(&launch.revision_id).fetch_one(&mut *tx).await?;
         if status != "running" {
             return Ok(());
         }
@@ -250,7 +248,7 @@ impl WorkStore {
             .map(|s| rushdino_common::orchestration::command_digest("graph_output", s))
             .transpose()
             .map_err(|_| StoreError::invalid("output_digest"))?;
-        sqlx::query("UPDATE orchestration_graph_attempts SET status=?,output=?,error=?,output_digest=?,completed_at=? WHERE attempt_id=?")
+        sqlx::query("UPDATE workflow_attempts SET status=?,output=?,error=?,output_digest=?,completed_at=? WHERE attempt_id=?")
             .bind(status).bind(&output).bind(&error).bind(digest).bind(&at).bind(&launch.attempt_id).execute(&mut *tx).await?;
         budget_settlement::settle_tx(
             &mut tx,
@@ -276,7 +274,7 @@ impl WorkStore {
             &at,
         )
         .await?;
-        let row = sqlx::query("SELECT state,deadline_at FROM orchestration_works WHERE work_id=?")
+        let row = sqlx::query("SELECT state,deadline_at FROM works WHERE work_id=?")
             .bind(&launch.work_id)
             .fetch_one(&mut *tx)
             .await?;
@@ -309,7 +307,7 @@ impl WorkStore {
                 .await?;
             }
         } else if state == "cancelling" {
-            let pending:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM orchestration_graph_attempts WHERE work_id=? AND status IN ('running','unknown'))").bind(&launch.work_id).fetch_one(&mut *tx).await?;
+            let pending:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM workflow_attempts WHERE work_id=? AND status IN ('running','unknown'))").bind(&launch.work_id).fetch_one(&mut *tx).await?;
             if !pending {
                 set_state(
                     &mut tx,
@@ -354,12 +352,16 @@ impl WorkStore {
 
     pub(crate) async fn graph_recover(&self) -> Result<(), StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let rows=sqlx::query("SELECT owner_id,work_id,attempt_id FROM orchestration_graph_attempts WHERE status='running'").fetch_all(&mut *tx).await?;
+        let rows = sqlx::query(
+            "SELECT owner_id,work_id,attempt_id FROM workflow_attempts WHERE status='running'",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
         for row in rows {
             let owner: String = row.get("owner_id");
             let work: String = row.get("work_id");
             let attempt: String = row.get("attempt_id");
-            sqlx::query("UPDATE orchestration_graph_attempts SET status='unknown',error='server restarted before result commit' WHERE attempt_id=?").bind(&attempt).execute(&mut *tx).await?;
+            sqlx::query("UPDATE workflow_attempts SET status='unknown',error='server restarted before result commit' WHERE attempt_id=?").bind(&attempt).execute(&mut *tx).await?;
             budget_settlement::settle_tx(
                 &mut tx,
                 &owner,
@@ -368,11 +370,10 @@ impl WorkStore {
                 ReservationSettlement::Unknown,
             )
             .await?;
-            let state: String =
-                sqlx::query_scalar("SELECT state FROM orchestration_works WHERE work_id=?")
-                    .bind(&work)
-                    .fetch_one(&mut *tx)
-                    .await?;
+            let state: String = sqlx::query_scalar("SELECT state FROM works WHERE work_id=?")
+                .bind(&work)
+                .fetch_one(&mut *tx)
+                .await?;
             if !matches!(
                 state.as_str(),
                 "failed" | "cancelled" | "completed" | "unknown"

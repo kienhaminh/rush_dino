@@ -95,7 +95,7 @@ pub(super) async fn settle_tx(
 
     let updated_at = stamp(now());
     sqlx::query(
-        "UPDATE orchestration_budget_ledger \
+        "UPDATE work_budget_ledger \
          SET status = ?, launched = ?, actual_tokens = ?, actual_cost_micro_usd = ?, \
              usage_recorded_at = ?, updated_at = ? \
          WHERE owner_id = ? AND work_id = ? AND reservation_id = ?",

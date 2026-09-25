@@ -299,8 +299,7 @@ pub async fn run_server() -> Result<()> {
     let config = Arc::new(AppConfig::load_and_reconcile()?);
     let credentials = Arc::new(CredentialsConfig::load()?);
 
-    let pool = Arc::new(db::init_pool(&config.db_path).await?);
-    db::run_migrations(pool.as_ref()).await?;
+    let pool = Arc::new(db::open_and_migrate(&config.db_path).await?);
 
     let app = build_app(
         config.clone(),

@@ -166,8 +166,8 @@ mod tests {
         let conversation_id = "test-conv-oauth-filter";
         let now = Utc::now().to_rfc3339();
         sqlx::query(
-            "INSERT INTO conversations (id, title, created_at, updated_at, archived_at) \
-             VALUES (?1, ?2, ?3, ?4, NULL)",
+            "INSERT INTO conversations (id, title, source, created_at, updated_at) \
+             VALUES (?1, ?2, 'desktop', ?3, ?4)",
         )
         .bind(conversation_id)
         .bind("test")
@@ -252,7 +252,7 @@ mod tests {
         let conversation_id = "test-conv-timing";
         let now = Utc::now().to_rfc3339();
         sqlx::query(
-            "INSERT INTO conversations (id, title, created_at, updated_at, archived_at) VALUES (?1, ?2, ?3, ?4, NULL)",
+            "INSERT INTO conversations (id, title, source, created_at, updated_at) VALUES (?1, ?2, 'desktop', ?3, ?4)",
         )
         .bind(conversation_id)
         .bind("timing test")

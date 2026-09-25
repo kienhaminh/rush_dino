@@ -63,10 +63,8 @@ impl Message {
     }
 }
 
-/// The historical conversation whose messages may come from several sources.
-/// New user-facing surfaces must use their own conversation IDs.
-pub const MAIN_CONVERSATION_ID: &str = "main";
-pub const DEFAULT_DESKTOP_CONVERSATION_ID: &str = "desktop";
+/// The operator's conversation in the macOS app. The schema seeds it.
+pub const DESKTOP_CONVERSATION_ID: &str = "desktop";
 
 pub const LOCAL_CONVERSATION_OWNER_ID: &str = "local";
 
@@ -96,8 +94,6 @@ pub struct Conversation {
     pub owner_id: String,
     pub source: String,
     pub kind: ConversationKind,
-    pub external_chat_id: Option<String>,
-    pub external_thread_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
