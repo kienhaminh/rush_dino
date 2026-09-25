@@ -13,6 +13,9 @@ import SwiftUI
 /// follow; returning to the bottom (or the "Latest" chip) restores it.
 struct ChatView: View {
     @Bindable var store: AppStore
+    /// Narrow side-panel mode: tighter gutters, and the decision notice
+    /// navigates to the full chat screen (the Decisions panel only exists there).
+    var compact = false
     @FocusState private var composerFocused: Bool
     @State private var follow = true
     @State private var distanceFromBottom: CGFloat = 0
@@ -29,6 +32,8 @@ struct ChatView: View {
         !store.pendingApprovals.isEmpty || !store.pendingInputRequests.isEmpty
     }
 
+    private var gutter: CGFloat { compact ? 16 : 40 }
+
     var body: some View {
         VStack(spacing: 0) {
             if isEmpty {
@@ -37,13 +42,13 @@ struct ChatView: View {
                     store.composerText = $0
                     composerFocused = true
                 }
-                .padding(.horizontal, 40)
+                .padding(.horizontal, gutter)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 messageScroll
             }
             ComposerView(store: store, focused: $composerFocused)
-                .padding(.horizontal, 40)
+                .padding(.horizontal, gutter)
                 .padding(.bottom, 20)
         }
         .enableHotReload()
@@ -54,7 +59,7 @@ struct ChatView: View {
             ScrollView {
                 transcript
                     .frame(maxWidth: Theme.column)
-                    .padding(.horizontal, 40)
+                    .padding(.horizontal, gutter)
                     .padding(.top, 28)
                     .padding(.bottom, 12)
                     .frame(maxWidth: .infinity)
@@ -122,7 +127,13 @@ struct ChatView: View {
                 }
             }
             if waitingOnDecision {
-                DecisionNotice { store.decisionsVisible = true }
+                DecisionNotice {
+                    if compact {
+                        store.loadDestination(.chat)
+                    } else {
+                        store.decisionsVisible = true
+                    }
+                }
             }
         }
     }

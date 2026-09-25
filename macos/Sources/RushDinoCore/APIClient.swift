@@ -70,6 +70,32 @@ public final class APIClient: Sendable {
         _ = try await request("POST", "/api/workflows/\(Self.pathSegment(workID))/commands", body: body)
     }
 
+    public func getAgents() async throws -> AgentListResponse {
+        try await get("/api/agents")
+    }
+
+    public func getAgentRuntime(_ agentID: String) async throws -> AgentRuntime {
+        try await get("/api/agents/\(Self.pathSegment(agentID))/runtime")
+    }
+
+    public func persistAgent(_ request: PersistAgentRequest) async throws -> AgentSummary {
+        let body = try JSONEncoder().encode(request)
+        let data = try await self.request("POST", "/api/agents", body: body)
+        return try JSONDecoder().decode(AgentSummary.self, from: data)
+    }
+
+    public func deleteAgent(_ agentID: String) async throws {
+        _ = try await request("DELETE", "/api/agents/\(Self.pathSegment(agentID))", body: nil)
+    }
+
+    public func getRegisteredTools() async throws -> RegisteredToolsResponse {
+        try await get("/api/system/tools")
+    }
+
+    public func getSkills() async throws -> AvailableSkillsResponse {
+        try await get("/api/skills")
+    }
+
     public static func pathSegment(_ value: String) -> String {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")

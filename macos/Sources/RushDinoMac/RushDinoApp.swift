@@ -23,8 +23,12 @@ struct RushDinoApp: App {
             CommandGroup(before: .sidebar) {
                 Button("Toggle Sidebar") { appDelegate.store.sidebarVisible.toggle() }
                     .keyboardShortcut("s", modifiers: [.command, .control])
-                Button("Toggle Decisions") { appDelegate.store.decisionsVisible.toggle() }
-                    .keyboardShortcut("0", modifiers: [.command, .option])
+                // One shortcut for the current screen's right-hand panel.
+                Button(appDelegate.store.showsAgents ? "Toggle Main Agent Chat" : "Toggle Decisions") {
+                    let store = appDelegate.store
+                    if store.showsAgents { store.agentChatVisible.toggle() } else { store.decisionsVisible.toggle() }
+                }
+                .keyboardShortcut("0", modifiers: [.command, .option])
             }
             // One operator window with one chat; "new" clears that chat.
             CommandGroup(replacing: .newItem) {

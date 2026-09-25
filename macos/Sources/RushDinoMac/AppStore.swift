@@ -82,8 +82,24 @@ final class AppStore {
     var workflowCommandPending = false
     var workflowError: String?
 
+    var agents: [AgentSummary] = []
+    var selectedAgentID: String?
+    var agentRuntime: AgentRuntime?
+    var registeredTools: [RegisteredToolItem] = []
+    var availableSkills: [AvailableSkill] = []
+    var agentListLoading = false
+    var agentDetailLoading = false
+    var agentCommandPending = false
+    var agentError: String?
+    /// Right-side main-agent chat panel on the Agents screen.
+    var agentChatVisible = true
+    /// The detail area shows the Agents screen.
+    var showsAgents: Bool { selection == .workspace(.agents) }
+
     @ObservationIgnored private var workflowListRequestID = UUID()
     @ObservationIgnored private var workflowDetailRequestID = UUID()
+    @ObservationIgnored var agentListRequestID = UUID()
+    @ObservationIgnored var agentDetailRequestID = UUID()
 
     @ObservationIgnored private var backend: BackendProcess?
     @ObservationIgnored private(set) var api: APIClient?
@@ -132,6 +148,8 @@ final class AppStore {
         conversationSocketRequestID = UUID()
         workflowListRequestID = UUID()
         workflowDetailRequestID = UUID()
+        agentListRequestID = UUID()
+        agentDetailRequestID = UUID()
         socket?.close()
         backend?.stop()
     }
@@ -167,6 +185,10 @@ final class AppStore {
         selection = .workspace(destination)
         if destination == .workflows {
             Task { await loadWorkflows() }
+            return
+        }
+        if destination == .agents {
+            Task { await loadAgents() }
             return
         }
         if destination == .chat {

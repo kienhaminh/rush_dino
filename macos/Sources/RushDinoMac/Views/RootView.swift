@@ -40,6 +40,9 @@ struct RootView: View {
             if store.showsChat && store.decisionsVisible {
                 DecisionsPanel(store: store)
                     .transition(.move(edge: .trailing))
+            } else if store.showsAgents && store.agentChatVisible {
+                MainAgentChatPanel(store: store)
+                    .transition(.move(edge: .trailing))
             }
         }
         .ignoresSafeArea()
@@ -56,6 +59,9 @@ struct RootView: View {
             }
             if store.showsChat {
                 ToolbarItem(placement: .primaryAction) { DecisionsToggle(store: store) }
+                    .sharedBackgroundVisibility(.hidden)
+            } else if store.showsAgents {
+                ToolbarItem(placement: .primaryAction) { MainAgentChatToggle(store: store) }
                     .sharedBackgroundVisibility(.hidden)
             }
         }
@@ -79,6 +85,7 @@ struct RootView: View {
         })
         .animation(.easeInOut(duration: 0.2), value: store.sidebarVisible)
         .animation(.easeInOut(duration: 0.2), value: store.decisionsVisible)
+        .animation(.easeInOut(duration: 0.2), value: store.agentChatVisible)
         .enableHotReload()
     }
 
@@ -137,6 +144,8 @@ struct RootView: View {
             SearchView(store: store)
         case .workspace(.workflows):
             WorkflowsView(store: store)
+        case .workspace(.agents):
+            AgentsView(store: store)
         case .workspace(let destination) where destination.apiPath != nil:
             ResourceListView(destination: destination, value: store.resources[destination])
         default:
