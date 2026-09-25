@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Build the native SwiftUI client (macos/), bundle rushdino-server into it, and run.
+# `release` builds an optimized dist/RushDino.app and signs + notarizes it when
+# APPLE_SIGNING_IDENTITY and APPLE_NOTARY_PROFILE are set.
 set -euo pipefail
 
 MODE="${1:-run}"
@@ -7,6 +9,9 @@ APP_NAME="RushDino"
 EXECUTABLE="RushDino"
 BUNDLE_ID="ai.rushdino.desktop"
 BUILD_CONFIGURATION="${RUSHDINO_BUILD_CONFIGURATION:-debug}"
+if [[ "$MODE" == "release" ]]; then
+  BUILD_CONFIGURATION="release"
+fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MACOS_DIR="$ROOT_DIR/macos"
@@ -73,6 +78,13 @@ open_app() {
 case "$MODE" in
   --build|build)
     ;;
+  release)
+    if [[ -n "${APPLE_SIGNING_IDENTITY:-}" && -n "${APPLE_NOTARY_PROFILE:-}" ]]; then
+      "$ROOT_DIR/scripts/sign-and-notarize.sh"
+    else
+      echo "ℹ APPLE_SIGNING_IDENTITY / APPLE_NOTARY_PROFILE not set — using ad-hoc signature"
+    fi
+    ;;
   run)
     open_app
     ;;
@@ -93,7 +105,7 @@ case "$MODE" in
     pgrep -x "$EXECUTABLE" >/dev/null
     ;;
   *)
-    echo "usage: $0 [build|run|smoke|--debug|--logs|--verify]" >&2
+    echo "usage: $0 [build|release|run|smoke|--debug|--logs|--verify]" >&2
     exit 2
     ;;
 esac
