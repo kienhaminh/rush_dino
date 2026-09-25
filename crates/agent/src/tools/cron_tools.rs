@@ -296,7 +296,6 @@ pub fn cron_manage_tool(
                                     Ok((json!({"workId": launched_work_id}), None, Some(launched_work_id), "scheduled Work started"))
                                 }
                                 CronTargetInput::AgentTurn { message, conversation_id, title, .. } => {
-                                    crate::ensure_legacy_execution_allowed(ctx.config.legacy_execution_blocked)?;
                                     let session_id = if let Some(existing_id) = conversation_id.clone() {
                                         validate_agent_turn_conversation(&ctx, &existing_id).await?;
                                         existing_id
@@ -388,7 +387,6 @@ async fn validate_target(
         CronTargetInput::AgentTurn {
             conversation_id, ..
         } => {
-            crate::ensure_legacy_execution_allowed(ctx.config.legacy_execution_blocked)?;
             if let Some(conversation_id) = conversation_id {
                 validate_agent_turn_conversation(ctx, conversation_id).await?;
             }

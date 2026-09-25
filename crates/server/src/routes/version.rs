@@ -46,9 +46,7 @@ pub async fn check_version(_state: State<AppState>) -> Result<Json<serde_json::V
 /// 5. Invalidates the version-check cache.
 ///
 /// Returns `{ success, installed_version, cleanup_files }`.
-pub async fn trigger_upgrade(State(state): State<AppState>) -> Result<Json<serde_json::Value>> {
-    crate::routes::ensure_legacy_execution_allowed(&state)?;
-
+pub async fn trigger_upgrade(State(_state): State<AppState>) -> Result<Json<serde_json::Value>> {
     // Fetch releases off the async executor — self_update uses reqwest blocking.
     let releases = tokio::task::spawn_blocking(fetch_releases)
         .await
@@ -116,9 +114,7 @@ pub async fn trigger_upgrade(State(state): State<AppState>) -> Result<Json<serde
 /// - Fallback: `std::process::exit(0)` to let the service manager restart
 ///
 /// Returns `{ "status": "restarting" }` immediately.
-pub async fn trigger_restart(State(state): State<AppState>) -> Result<Json<serde_json::Value>> {
-    crate::routes::ensure_legacy_execution_allowed(&state)?;
-
+pub async fn trigger_restart(State(_state): State<AppState>) -> Result<Json<serde_json::Value>> {
     tokio::spawn(async move {
         // Give the response time to flush before we tear down.
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;

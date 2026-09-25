@@ -42,8 +42,7 @@ The runtime should be the source of truth for what is happening now and what hap
 
 The main assistant uses the system `work` tool and built-in
 `workflow-orchestration` skill to create and control durable workflow graphs.
-The skill is embedded and loaded into the main prompt when `work` is available,
-including when the pilot fences general file-reading tools.
+The skill is embedded and loaded into the main prompt when `work` is available.
 The native Workflows screen and repair CLI use the same control service.
 Workflow graph revisions extend the existing Orchestration Work aggregate;
 Work state, command receipts, events and budget ledger remain authoritative.
@@ -75,34 +74,6 @@ for each cron receipt. Recovery uses that receipt's deterministic Work identity,
 so changing a template cannot change an already admitted run. Non-reentrant jobs
 remain occupied until their Work and provider attempts settle; dispatch alone is
 not recorded as successful completion.
-
-### Process orchestration pilot
-
-The opt-in local pilot has its own Work, receipt, attempt, budget and event tables.
-The server holds an OS dispatcher lock before recovery and dispatch; pilot identities
-are not inserted into the generic runtime tables. A committed queue entry without
-launch intent may resume after restart. An unresolved intent retains the single
-execution slot until evidence resolves it, even when the operator changes command IDs.
-
-The authority publishes immutable result archives under the configured data directory
-before registering results in SQLite. Restart and bounded background reconciliation
-validate orphan archives, preserve conflicting evidence for inspection, and continue
-pending process cleanup. Missing or unverifiable evidence stays unknown. Signed
-`reconcile` requests trigger evidence inspection and cannot assert success or no effect.
-Work snapshots and event pages are read-only; deadline enforcement runs in the authority.
-This pilot promises process-crash recovery, not power-loss durability or live-executor
-qualification.
-
-The code stage requires separate observed Code capability evidence. Its fixture process
-runs in a registered, detached worktree at the Work's pinned base commit. Source WIP is
-reported as excluded. The same invocation slot, budget, cancellation fence and archive
-recovery apply to coding. Only after the owned process tree stops does the authority
-validate editable paths and declared node outputs, then freeze an immutable candidate outside that worktree.
-Candidate reads return the manifest and binary Git diff through owner-authorized opaque
-artifact IDs. Result recording advances to verification; it does not complete Work.
-The P0 adapter supports one code node, a denied network policy and fixture-observed
-scope checks; this is not a production filesystem sandbox. Test/review execution and
-applying candidates back to the source checkout are separate stages.
 
 ### Conversation recall
 

@@ -43,7 +43,6 @@ pub async fn mutate_file(
     State(state): State<AppState>,
     Json(request): Json<FileMutationRequest>,
 ) -> Result<Json<FileMutationResponse>> {
-    crate::routes::ensure_legacy_execution_allowed(&state)?;
     let config = state.config();
     Ok(Json(apply_file_mutation(
         config.data_dir.as_path(),

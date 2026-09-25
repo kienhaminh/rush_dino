@@ -11,7 +11,6 @@ pub mod downgrade;
 pub mod health;
 pub mod init;
 pub mod memory;
-pub mod orchestration;
 pub mod release_updater;
 pub mod reset;
 pub mod sessions;

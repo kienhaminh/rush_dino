@@ -33,6 +33,3 @@ rushdino-server = { path = "../server" }
 rushdino-auth = { path = "../auth" }
 rushdino-security = { path = "../security" }
 
-[dev-dependencies]
-tempfile = "3"
-sqlx.workspace = true

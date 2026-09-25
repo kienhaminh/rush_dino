@@ -6,7 +6,6 @@ use figment::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::orchestration::OrchestrationConfig;
 use crate::{error::Result, init};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -249,9 +248,6 @@ pub struct AppConfig {
     /// Tools discovered from these servers are available to all agents automatically.
     #[serde(default)]
     pub mcp_servers: Vec<McpServerConfig>,
-    /// Opt-in, read-only orchestration setup and policy configuration.
-    #[serde(default)]
-    pub orchestration: OrchestrationConfig,
 }
 
 impl Default for AppConfig {
@@ -284,7 +280,6 @@ impl Default for AppConfig {
             bootstrap: BootstrapConfig::default(),
             agent: AgentSection::default(),
             mcp_servers: Vec::new(),
-            orchestration: OrchestrationConfig::default(),
         }
     }
 }

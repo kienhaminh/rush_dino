@@ -70,10 +70,6 @@ impl RuntimeState {
         }
     }
 
-    pub fn legacy_execution_blocked(&self) -> bool {
-        self.orchestration.legacy_execution_blocked()
-    }
-
     pub fn config(&self) -> Arc<AppConfig> {
         self.config.load_full()
     }

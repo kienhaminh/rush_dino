@@ -18,14 +18,7 @@ pub use config::{
     ShellExecSandboxConfig,
 };
 pub use error::{AppError, Result};
-pub use orchestration::{
-    command_digest, parse_probe, parse_probe_reply, parse_resume, CreateWorkCommand,
-    FakeProbeConfig, FixtureModel, OrchestrationConfig, PilotApprovedTest, PilotBudget,
-    PilotCliAuthMode, PilotCliVersionPolicy, PilotConfig, PilotConnectionProfile,
-    PilotNetworkPolicy, PilotScope, PilotSetupError, PilotSetupErrorCode, PilotWorkspace,
-    ProbeCapability, ProbeClass, ProbeCommand, ProbeOutcome, ProbeReply, ProbeTask, ResumeCommand,
-    ResumeOperation, ResumePayload,
-};
+pub use orchestration::{command_digest, PilotBudget};
 pub use rich_content::{LinkTarget, RichContent, RichContentBlock, TextFormat};
 
 #[cfg(test)]

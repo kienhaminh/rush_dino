@@ -1,30 +1,25 @@
 //! Conservative resource totals and persisted usage conversion.
 use super::{BudgetReservation, StoreError};
 use chrono::{DateTime, Utc};
-use rushdino_common::PilotBudget;
-use serde_json::{json, Value};
-use sqlx::{sqlite::SqliteRow, Row, Sqlite, Transaction};
+use sqlx::{sqlite::SqliteRow, Row};
 pub(super) const RESERVATIONS: &str = "SELECT reservation_id, kind, planning, tokens_reserved, estimated_cost_micro_usd, process_slots, deadline_at, status, launched, actual_tokens, actual_cost_micro_usd FROM orchestration_budget_ledger WHERE owner_id = ? AND work_id = ?";
 
+#[cfg(test)]
 pub(super) async fn summary_tx(
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     owner: &str,
     work_id: &str,
-    budget: &PilotBudget,
-) -> Result<Value, StoreError> {
+    budget: &rushdino_common::PilotBudget,
+) -> Result<serde_json::Value, StoreError> {
     let rows = sqlx::query(RESERVATIONS)
         .bind(owner)
         .bind(work_id)
         .fetch_all(&mut **tx)
         .await?;
     let accounted = account(&rows)?;
-    Ok(summary_value(budget, accounted))
-}
-
-fn summary_value(budget: &PilotBudget, accounted: Accounting) -> Value {
-    json!({
+    Ok(serde_json::json!({
         "limits": budget,
-        "attemptsConsumed": accounted.attempts,
+        "attemptsConsumed": rows.len(),
         "planningAttemptsConsumed": accounted.planning_attempts,
         "activeProcesses": accounted.processes_active,
         "tokensUsedKnown": accounted.tokens_actual,
@@ -33,12 +28,11 @@ fn summary_value(budget: &PilotBudget, accounted: Accounting) -> Value {
         "costUsdUsedKnown": micros_to_dollars(accounted.cost_actual_micro_usd),
         "costUsdReserved": micros_to_dollars(accounted.cost_held_micro_usd),
         "costUnknown": accounted.cost_unknown,
-    })
+    }))
 }
 
 #[derive(Default)]
 pub(super) struct Accounting {
-    pub(super) attempts: u64,
     pub(super) planning_attempts: u64,
     pub(super) processes_active: u64,
     pub(super) tokens_actual: u64,
@@ -53,11 +47,7 @@ pub(super) struct Accounting {
 }
 
 pub(super) fn account(rows: &[SqliteRow]) -> Result<Accounting, StoreError> {
-    let attempts = u64::try_from(rows.len()).unwrap_or(u64::MAX);
-    let mut result = Accounting {
-        attempts,
-        ..Accounting::default()
-    };
+    let mut result = Accounting::default();
     for row in rows {
         let planning: i64 = row.try_get("planning")?;
         let status: String = row.try_get("status")?;

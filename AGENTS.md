@@ -1,17 +1,17 @@
 # AGENTS.md
 
-RushDino is a local AI assistant platform: a Rust workspace with an Axum API server (port `28847`, no browser UI), a native macOS client (SwiftUI, `macos/`), and a recovery CLI. The macOS app is the only user surface. Current focus is **dynamic workflows** (the `work` tool, immutable DAG revisions, source-scoped conversations) alongside the process orchestration pilot.
+RushDino is a local AI assistant platform: a Rust workspace with an Axum API server (port `28847`, no browser UI), a native macOS client (SwiftUI, `macos/`), and a recovery CLI. The macOS app is the only user surface. Current focus is **dynamic workflows** (the `work` tool, immutable DAG revisions, source-scoped conversations).
 
 ## Layout
 
 | Path                                            | Role                                                                                                                                           |
 | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `crates/common`                                 | Config (`config.rs`), SQLite pool + migrations (`db.rs`, `migrations/`), shared models, orchestration types/validation                         |
-| `crates/server`                                 | Axum server binary `rushdino-server`: `routes/`, WebSocket chat, approval/guardrail gates, `orchestration/` (activation, work admission/store) |
+| `crates/common`                                 | Config (`config.rs`), SQLite pool + migrations (`db.rs`, `migrations/`), shared models, workflow graph types                                    |
+| `crates/server`                                 | Axum server binary `rushdino-server`: `routes/`, WebSocket chat, approval/guardrail gates, `orchestration/` (workflow dispatch, Work store)      |
 | `crates/agent`                                  | Agent engine (`engine_*.rs`), agent team, workflow node execution, cron, compaction                                                                             |
 | `crates/providers`                              | LLM providers (OpenAI-compatible, Anthropic) + model catalog                                                                                   |
 | `crates/security`                               | Policy, audit, HMAC auth, taint, guardrails, rate limits, validation                                                                                               |
-| `crates/cli`                                    | Binary `rushdino` (init/start/stop/upgrade, orchestration commands)                                                                            |
+| `crates/cli`                                    | Binary `rushdino` (init/start/stop/upgrade, workflow repair commands)                                                                         |
 | `crates/auth`, `crates/knowledge-graph`         | OAuth PKCE, knowledge graph (neo4rs)                                                                                                           |
 | `macos/`                                        | Desktop client: SwiftUI Swift package, binary `RushDino`; bundles and launches `rushdino-server`                                               |
 | `landing/` (Next.js)                            | Separate npm project; commands in its `package.json`                                                                                           |
@@ -25,14 +25,14 @@ RushDino is a local AI assistant platform: a Rust workspace with an Axum API ser
   cargo clippy --workspace -- -D warnings
   cargo test --workspace
   ```
-  Iterate with `-p <crate>` (e.g. `cargo test -p rushdino-server --test it pilot_work::`), then run the full gate.
+  Iterate with `-p <crate>` (e.g. `cargo test -p rushdino-server --test it system_smoke::`), then run the full gate.
 - Run `cargo fmt` on the files you touched (`cargo fmt -p <crate>` or `rustfmt <file>`), keeping unrelated uncommitted edits intact.
 - macOS app: `./scripts/build-and-run.sh [smoke|release]`, unit tests `cd macos && swift test`. All shell scripts live in `scripts/` (`release.sh`, `install.sh`, `sign-and-notarize.sh`, `xcode-bundle-server.sh`).
 
 ## Local runtime
 
 - Runtime home is `~/.rushdino` (`config.toml`, `credentials.toml`, SQLite DB). Set `RUSHDINO_HOME=<tmpdir>` for manual runs and tests so the operator's real instance stays untouched.
-- Secrets belong in `credentials.toml`, never in `config.toml` or orchestration profiles.
+- Secrets belong in `credentials.toml`, never in `config.toml`.
 
 ## Code conventions
 
@@ -68,7 +68,7 @@ Branch from an up-to-date `dev`; PRs target `dev` (`main` is release-only). Pick
 | CI workflows | `ci/<topic>` | `ci: ...` |
 | Deps, tooling, cleanup | `chore/<topic>` | `chore(<scope>): ...` |
 
-- `<topic>`: short kebab-case, e.g. `feat/pilot-work-receipts`, `fix/macos-sidebar-collapse`.
+- `<topic>`: short kebab-case, e.g. `feat/workflow-retries`, `fix/macos-sidebar-collapse`.
 - `<scope>`: the crate or area touched, without the `rushdino-` prefix: `orchestration`, `server`, `agent`, `macos`, `providers`, `cli`, ...
 - Subject: imperative, lowercase, no trailing period, under ~72 chars. Body explains *why* when not obvious.
 - One logical change per commit; a branch that mixes a fix into a feature gets two commits, each with its own type.

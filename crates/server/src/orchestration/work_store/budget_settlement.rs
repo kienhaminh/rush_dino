@@ -3,20 +3,7 @@ use super::{
     budget_accounting::*, events, now, stamp, BudgetReservation, ReservationSettlement, StoreError,
 };
 use serde_json::json;
-use sqlx::{Row, Sqlite, SqlitePool, Transaction};
-
-pub(super) async fn settle(
-    pool: &SqlitePool,
-    owner: &str,
-    work_id: &str,
-    reservation_id: &str,
-    settlement: ReservationSettlement,
-) -> Result<BudgetReservation, StoreError> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let result = settle_tx(&mut tx, owner, work_id, reservation_id, settlement).await?;
-    tx.commit().await?;
-    Ok(result)
-}
+use sqlx::{Row, Sqlite, Transaction};
 
 pub(super) async fn settle_tx(
     tx: &mut Transaction<'_, Sqlite>,

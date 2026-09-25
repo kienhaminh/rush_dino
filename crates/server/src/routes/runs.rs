@@ -8,7 +8,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use rushdino_agent::{InputRequestResult, RunKind, RunListFilter, RunSnapshot, RunState};
-use rushdino_common::{AppError, Result};
+use rushdino_common::Result;
 
 use crate::state::AppState;
 
@@ -82,7 +82,6 @@ pub async fn get_run(
     Path(run_id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<rushdino_agent::RunDetail>> {
-    reject_pilot_id(&run_id)?;
     let engine = state.engine()?;
     let detail = engine.get_run_detail(&run_id, 100).await?;
     Ok(Json(detail))
@@ -92,7 +91,6 @@ pub async fn abort_run(
     Path(run_id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<RunSnapshot>> {
-    reject_pilot_id(&run_id)?;
     let engine = state.engine()?;
     let snapshot = engine.abort_run(&run_id).await?;
 
@@ -119,7 +117,6 @@ pub async fn wait_for_run(
     Query(query): Query<WaitQuery>,
     State(state): State<AppState>,
 ) -> Result<Json<RunSnapshot>> {
-    reject_pilot_id(&run_id)?;
     let engine = state.engine()?;
     let snapshot = engine
         .wait_for_run(
@@ -141,14 +138,4 @@ pub async fn list_session_runs(
         .list_session_runs(&session_id, query.limit.unwrap_or(20))
         .await?;
     Ok(Json(serde_json::json!({ "items": items })))
-}
-
-fn reject_pilot_id(id: &str) -> Result<()> {
-    if id.starts_with("work_") {
-        return Err(AppError::PilotSetup {
-            code: "pilot_id_requires_orchestration",
-            message: "Use the orchestration API for pilot Work identifiers.",
-        });
-    }
-    Ok(())
 }

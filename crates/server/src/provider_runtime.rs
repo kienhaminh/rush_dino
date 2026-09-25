@@ -118,7 +118,6 @@ pub async fn refresh_runtime_from_disk(
             // (i.e. after the user enables it via config, not on every startup).
             let knowledge_graph_service = if config.knowledge_graph.enabled
                 && init_optional_services
-                && !runtime.legacy_execution_blocked()
             {
                 let kg_fut = KgGateway::from_config(
                     &config.knowledge_graph,
@@ -167,7 +166,6 @@ pub async fn refresh_runtime_from_disk(
                     DEFAULT_BOOTSTRAP_MAX_CHARS, DEFAULT_BOOTSTRAP_TOTAL_MAX_CHARS,
                 };
                 AgentConfig {
-                    legacy_execution_blocked: runtime.legacy_execution_blocked(),
                     bootstrap_max_chars: config
                         .bootstrap
                         .max_chars_per_file

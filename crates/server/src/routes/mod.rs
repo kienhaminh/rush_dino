@@ -25,11 +25,3 @@ pub mod soul_memory;
 pub mod system;
 pub mod usage_metrics;
 pub mod version;
-
-/// Deny server control-plane paths that could start legacy work while the
-/// immutable startup policy reserves execution for the exclusive pilot.
-pub(crate) fn ensure_legacy_execution_allowed(
-    state: &crate::state::AppState,
-) -> rushdino_common::Result<()> {
-    rushdino_agent::ensure_legacy_execution_allowed(state.runtime.legacy_execution_blocked())
-}

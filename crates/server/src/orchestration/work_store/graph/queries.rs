@@ -4,10 +4,6 @@ use serde_json::json;
 use sqlx::Row;
 
 impl WorkStore {
-    pub(crate) async fn is_graph_work(&self, owner: &str, work: &str) -> Result<bool, StoreError> {
-        Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM orchestration_graph_revisions WHERE owner_id=? AND work_id=?)").bind(owner).bind(work).fetch_one(&self.pool).await?)
-    }
-
     pub(crate) async fn graph_list(
         &self,
         owner: &str,

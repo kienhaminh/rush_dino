@@ -46,7 +46,6 @@ rushdino-security = { path = "../security", features = ["audit-log"] }
 serde_yaml = "0.9"
 self_update = { workspace = true }
 semver.workspace = true
-libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"

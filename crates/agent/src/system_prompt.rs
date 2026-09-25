@@ -129,8 +129,7 @@ pub fn build_system_prompt(params: SystemPromptParams) -> String {
     lines.extend(build_tooling_section(&params.tool_defs));
     lines.extend(build_safety_section());
     if params.tool_defs.iter().any(|tool| tool.name == "work") {
-        // Core workflow guidance must remain usable when the pilot fences the
-        // general file reader, including before first-run assets are downloaded.
+        // Core workflow guidance must remain usable before first-run assets are downloaded.
         lines.push("## Built-in workflow guidance (already loaded)".to_owned());
         lines.push("The workflow-orchestration skill below is already loaded. You do not need a file-read tool call to use it.".to_owned());
         lines.push(rushdino_common::skills::WORKFLOW_ORCHESTRATION_SKILL.to_owned());

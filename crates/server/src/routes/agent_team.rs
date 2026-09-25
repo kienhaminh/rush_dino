@@ -69,7 +69,6 @@ pub async fn persist_agent(
     State(state): State<AppState>,
     Json(payload): Json<PersistTeammateRequest>,
 ) -> Result<Json<AgentListItem>> {
-    crate::routes::ensure_legacy_execution_allowed(&state)?;
     let engine = state.engine()?;
     let config = state.config();
     let template = engine.persist_teammate(PersistTeammateInput {
@@ -92,7 +91,6 @@ pub async fn assign_agent_work(
     State(state): State<AppState>,
     Json(payload): Json<AssignWorkRequest>,
 ) -> Result<Json<AssignmentResponse>> {
-    crate::routes::ensure_legacy_execution_allowed(&state)?;
     let engine = state.engine()?;
     if id.trim().is_empty() {
         return Err(AppError::Validation("invalid agent id".to_owned()));
@@ -112,7 +110,6 @@ pub async fn handoff_agent_work(
     State(state): State<AppState>,
     Json(payload): Json<HandoffRequest>,
 ) -> Result<Json<rushdino_agent::AgentMessage>> {
-    crate::routes::ensure_legacy_execution_allowed(&state)?;
     let engine = state.engine()?;
     let from = payload
         .from

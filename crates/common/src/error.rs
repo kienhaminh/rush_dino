@@ -16,17 +16,10 @@ pub enum AppError {
     Provider(String),
     #[error("agent error: {0}")]
     Agent(String),
-    #[error("delivery unavailable: {0}")]
-    DeliveryUnavailable(String),
     #[error("not found: {0}")]
     NotFound(String),
     #[error("validation error: {0}")]
     Validation(String),
-    #[error("pilot setup {code}: {message}")]
-    PilotSetup {
-        code: &'static str,
-        message: &'static str,
-    },
 }
 
 pub type Result<T> = std::result::Result<T, AppError>;
@@ -52,17 +45,13 @@ impl From<figment::Error> for AppError {
 #[derive(Debug, Serialize)]
 struct ErrorBody {
     error: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    code: Option<&'static str>,
 }
 
 impl IntoResponse for AppError {
     fn into_response(self) -> axum::response::Response {
         let status = match &self {
-            Self::DeliveryUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::Validation(_) => StatusCode::BAD_REQUEST,
-            Self::PilotSetup { .. } => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Config(_) | Self::Provider(_) | Self::Agent(_) => StatusCode::BAD_GATEWAY,
             Self::Db(_) | Self::Migrate(_) | Self::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
@@ -79,10 +68,6 @@ impl IntoResponse for AppError {
 
         let body = Json(ErrorBody {
             error: client_message,
-            code: match self {
-                Self::PilotSetup { code, .. } => Some(code),
-                _ => None,
-            },
         });
         (status, body).into_response()
     }

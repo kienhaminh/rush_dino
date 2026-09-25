@@ -53,7 +53,6 @@ impl ServerServices {
         pool: Arc<SqlitePool>,
         orchestration: Arc<crate::orchestration::OrchestrationService>,
     ) -> Self {
-        let legacy_blocked = orchestration.legacy_execution_blocked();
         let chat_broadcast = Arc::new(ChatBroadcastHub::new());
         let runtime_logs = Arc::new(RuntimeLogStore::new(
             pool.clone(),
@@ -70,7 +69,6 @@ impl ServerServices {
                 runtime.clone(),
                 secret_vault.clone(),
             )
-            .with_legacy_execution_blocked(legacy_blocked)
             .with_work(orchestration.clone()),
         ) as rushdino_agent::SharedSystemBroker;
         let runtime_state = Arc::new(RuntimeState::new(
@@ -132,26 +130,21 @@ impl ServerServices {
             pending_oauth,
             mcp_manager,
         } = self;
-        // Fail closed before any legacy worker can start.
+        // Fail closed before any worker can start.
         let hmac_auth = resolve_hmac_auth(&config, &credentials)?;
-        let legacy_blocked = orchestration.legacy_execution_blocked();
-        if !legacy_blocked {
-            // Reconcile stale runs in the background so it doesn't block server startup.
-            {
-                let runtime_bg = runtime_state.agent_runtime();
-                tokio::spawn(async move {
-                    if let Err(e) = runtime_bg.reconcile_incomplete_runs().await {
-                        tracing::warn!("background run reconciliation failed: {e}");
-                    }
-                });
+        // Reconcile stale runs in the background so it doesn't block server startup.
+        let runtime_bg = runtime_state.agent_runtime();
+        tokio::spawn(async move {
+            if let Err(e) = runtime_bg.reconcile_incomplete_runs().await {
+                tracing::warn!("background run reconciliation failed: {e}");
             }
-            spawn_cron_runtime(runtime_state.clone());
-        }
+        });
+        spawn_cron_runtime(runtime_state.clone());
 
         // Always enable rate limiting
         let rate_limiters = Some(Arc::new(EndpointLimiters::new()));
 
-        if !legacy_blocked && config.knowledge_graph.backfill_on_startup {
+        if config.knowledge_graph.backfill_on_startup {
             if let Some(kg) = runtime_state.knowledge_graph() {
                 tokio::spawn(async move {
                     if let Err(err) = kg.run_backfill().await {
@@ -184,19 +177,17 @@ impl ServerServices {
         }
 
         // Spawn non-critical startup work in the background.
-        if !legacy_blocked {
-            let runtime_state_bg = runtime_state.clone();
-            let mcp_manager_bg = mcp_manager.clone();
-            tokio::spawn(async move {
-                if let Some(engine) = runtime_state_bg.engine_opt() {
-                    let registry = engine.tool_registry.clone();
-                    mcp_manager_bg
-                        .reconcile_and_register(&servers_bg, registry)
-                        .await;
-                    engine.ensure_app_conversations().await.ok();
-                }
-            });
-        }
+        let runtime_state_bg = runtime_state.clone();
+        let mcp_manager_bg = mcp_manager.clone();
+        tokio::spawn(async move {
+            if let Some(engine) = runtime_state_bg.engine_opt() {
+                let registry = engine.tool_registry.clone();
+                mcp_manager_bg
+                    .reconcile_and_register(&servers_bg, registry)
+                    .await;
+                engine.ensure_app_conversations().await.ok();
+            }
+        });
 
         orchestration
             .start_graph_dispatch(Arc::downgrade(&runtime_state), chat_broadcast.sender())

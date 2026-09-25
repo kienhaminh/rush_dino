@@ -124,13 +124,8 @@ async fn transition(
 #[tokio::test]
 async fn fresh_migrations_create_graph_tables_and_create_replay_revision_is_immutable() {
     let (_home, pool, store) = setup().await;
-    assert!(store.coding_queue().await.unwrap().is_empty());
     let original_graph = graph();
     let (work, create, first) = create_graph(&store, original_graph.clone()).await;
-    assert!(
-        store.coding_queue().await.unwrap().is_empty(),
-        "pilot dispatcher must not claim a graph draft"
-    );
     assert_eq!(first["workVersion"], 1);
     assert_eq!(first["revisionId"].as_str().unwrap().len(), 36);
 
@@ -362,7 +357,7 @@ async fn crash_recovery_keeps_unknown_attempt_and_its_budget_hold() {
     .await
     .unwrap();
     let recovered = store.graph_get("owner-a", &work).await.unwrap();
-    let budget = store.get_work("owner-a", &work).await.unwrap().unwrap()["budget"].clone();
+    let budget = store.budget_summary("owner-a", &work).await.unwrap();
     assert_eq!(attempt_status, "unknown");
     assert_eq!(reservation_status, "unknown");
     assert_eq!(budget["tokensReserved"], NODE_TOKEN_LIMIT);
@@ -613,7 +608,7 @@ async fn operator_can_discard_unknown_content_result_without_erasing_usage() {
         .as_array()
         .unwrap()
         .contains(&json!("retry")));
-    let budget = store.get_work("owner-a", &work).await.unwrap().unwrap()["budget"].clone();
+    let budget = store.budget_summary("owner-a", &work).await.unwrap();
     assert_eq!(budget["tokensReserved"], NODE_TOKEN_LIMIT);
     assert_eq!(budget["tokensUnknown"], true);
     assert_eq!(budget["activeProcesses"], 0);

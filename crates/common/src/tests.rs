@@ -164,7 +164,7 @@ fn credentials_save_overwrites_existing_file() {
 }
 
 #[test]
-fn config_and_credentials_load_with_retired_channel_sections() {
+fn config_and_credentials_load_with_retired_sections() {
     let root = std::env::temp_dir().join(format!("rushdino-test-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&root).expect("temp dir should be created");
     let path = root.join("config.toml");
@@ -203,6 +203,11 @@ enabled = false
 
 [gateway.webchat]
 enabled = true
+
+[orchestration.pilot]
+version = 1
+enabled = true
+exclusive = true
 "#,
     )
     .expect("seed config");

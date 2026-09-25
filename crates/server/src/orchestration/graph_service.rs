@@ -167,7 +167,7 @@ impl OrchestrationService {
         .await?
         .ok_or_else(|| AppError::Validation("workflow requires a user conversation".into()))?;
         let source: String = row.get("source");
-        let local = matches!(source.as_str(), "desktop" | "mobile");
+        let local = source == "desktop";
         let action = args
             .get("action")
             .and_then(Value::as_str)
@@ -254,8 +254,7 @@ impl OrchestrationService {
             return Ok(());
         }
         self.store.graph_recover().await.map_err(store_error)?;
-        // Graph tasks must not retain the process-pilot dispatcher lock after the
-        // application drops. Retain only their own graph authority while active.
+        // Graph tasks must not keep the dispatcher lock after the application drops.
         let ownership = Arc::downgrade(self.graph_ownership.as_ref().expect("ownership checked"));
         let service = Arc::new(GraphDispatcher {
             store: self.store.clone(),

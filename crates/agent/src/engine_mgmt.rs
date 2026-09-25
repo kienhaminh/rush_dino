@@ -197,7 +197,6 @@ impl crate::engine::AgentEngine {
         &self,
         input: crate::team_ops::PersistTeammateInput,
     ) -> Result<AgentTemplate> {
-        crate::ensure_legacy_execution_allowed(self.config.legacy_execution_blocked)?;
         crate::team_ops::persist_teammate(&self.agent_manager, input)
     }
 
@@ -205,7 +204,6 @@ impl crate::engine::AgentEngine {
         &self,
         input: crate::team_ops::AssignWorkInput,
     ) -> Result<crate::team_ops::AssignmentRecord> {
-        crate::ensure_legacy_execution_allowed(self.config.legacy_execution_blocked)?;
         crate::team_ops::assign_work(
             &self.agent_manager,
             &self.message_store,
@@ -219,7 +217,6 @@ impl crate::engine::AgentEngine {
         &self,
         input: crate::team_ops::HandoffInput,
     ) -> Result<crate::agent_message_store::AgentMessage> {
-        crate::ensure_legacy_execution_allowed(self.config.legacy_execution_blocked)?;
         crate::team_ops::handoff(&self.agent_manager, &self.message_store, input).await
     }
 

@@ -4,7 +4,7 @@ use reqwest::{Client, Method};
 use rushdino_common::{AppConfig, AppError, CredentialsConfig, Result};
 use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
 use serde_json::Value;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub struct ApiClient {
     client: Client,
@@ -58,35 +58,6 @@ impl ApiClient {
 
     pub async fn delete(&self, path: &str) -> Result<Value> {
         self.request(Method::DELETE, path, None).await
-    }
-
-    pub async fn pilot_get(&self, path: &str) -> Result<Value> {
-        self.require_pilot_hmac()?;
-        tokio::time::timeout(Duration::from_secs(30), self.get(path))
-            .await
-            .map_err(|_| AppError::Agent("Pilot inspection timed out".into()))?
-    }
-
-    /// Send a retained pilot envelope byte-for-byte, with a fresh HMAC nonce.
-    pub async fn pilot_post_bytes(&self, path: &str, bytes: &[u8]) -> Result<Value> {
-        self.require_pilot_hmac()?;
-        tokio::time::timeout(
-            Duration::from_secs(30),
-            self.request_raw(Method::POST, path, Some(bytes.to_vec())),
-        )
-        .await
-        .map_err(|_| {
-            AppError::Agent("Pilot submission timed out; the server may have accepted it".into())
-        })?
-    }
-
-    fn require_pilot_hmac(&self) -> Result<()> {
-        if self.signing_secret.is_none() {
-            return Err(AppError::Validation(
-                "Pilot API requests require global HMAC and a configured api_secret".into(),
-            ));
-        }
-        Ok(())
     }
 
     async fn request(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
