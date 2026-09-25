@@ -6,6 +6,8 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .executable(name: "RushDino", targets: ["RushDinoMac"]),
+        // Linked by the Xcode app target (RushDino.xcodeproj).
+        .library(name: "RushDinoCore", targets: ["RushDinoCore"]),
     ],
     targets: [
         // Transport, auth, and data models: no UI, fully unit-testable.

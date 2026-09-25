@@ -49,11 +49,12 @@ cp "$SWIFT_BIN_DIR/$EXECUTABLE" "$APP_BINARY"
 cp "$SERVER_BINARY" "$APP_RESOURCES/rushdino-server"
 cp "$MACOS_DIR/Resources/Info.plist" "$APP_CONTENTS/Info.plist"
 
+APP_ICON_PNG="$MACOS_DIR/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
 ICONSET="$(mktemp -d)/AppIcon.iconset"
 mkdir -p "$ICONSET"
 for size in 16 32 128 256 512; do
-  sips -z "$size" "$size" "$MACOS_DIR/Resources/AppIcon.png" --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
-  sips -z $((size * 2)) $((size * 2)) "$MACOS_DIR/Resources/AppIcon.png" \
+  sips -z "$size" "$size" "$APP_ICON_PNG" --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
+  sips -z $((size * 2)) $((size * 2)) "$APP_ICON_PNG" \
     --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$ICONSET" -o "$APP_RESOURCES/AppIcon.icns"
