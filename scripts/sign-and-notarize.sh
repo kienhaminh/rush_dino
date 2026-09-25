@@ -2,7 +2,7 @@
 #
 # Sign + notarize + staple the RushDino macOS app (SwiftUI, `macos/`).
 #
-# Assumes `scripts/build-macos-app.sh` has produced `dist/RushDino.app`.
+# Assumes `scripts/build-and-run.sh release` has produced `dist/RushDino.app`.
 #
 # Required environment:
 #   APPLE_SIGNING_IDENTITY   e.g. "Developer ID Application: Your Name (TEAMID)"
@@ -28,7 +28,7 @@ APP_PATH="dist/${APP_NAME}.app"
 
 if [[ ! -d "${APP_PATH}" ]]; then
   echo "✗ app not found: ${APP_PATH}" >&2
-  echo "  run scripts/build-macos-app.sh first" >&2
+  echo "  run scripts/build-and-run.sh release first" >&2
   exit 1
 fi
 

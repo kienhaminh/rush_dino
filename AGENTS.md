@@ -30,7 +30,7 @@ RushDino is a local AI assistant platform: a Rust workspace with an Axum API ser
   ```
   Iterate with `-p <crate>` (e.g. `cargo test -p rushdino-server --test pilot_work`), then run the full gate.
 - Run `cargo fmt` on the files you touched (`cargo fmt -p <crate>` or `rustfmt <file>`), keeping unrelated uncommitted edits intact.
-- macOS app: `./script/build_and_run.sh [smoke]` (singular `script/`), unit tests `cd macos && swift test`; release/install scripts live in `scripts/` (`build-macos-app.sh`, `sign-and-notarize.sh`).
+- macOS app: `./scripts/build-and-run.sh [smoke|release]`, unit tests `cd macos && swift test`. All shell scripts live in `scripts/` (`release.sh`, `install.sh`, `sign-and-notarize.sh`, `xcode-bundle-server.sh`).
 
 ## Local runtime
 

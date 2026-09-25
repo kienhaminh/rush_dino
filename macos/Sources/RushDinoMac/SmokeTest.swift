@@ -2,7 +2,7 @@ import Foundation
 import RushDinoCore
 
 /// Headless `--smoke` check: boot the server, make a signed request, open
-/// the chat socket, and exit 0 on success. Used by `script/build_and_run.sh smoke`.
+/// the chat socket, and exit 0 on success. Used by `scripts/build-and-run.sh smoke`.
 enum SmokeTest {
     static func runAndExit() -> Never {
         let semaphore = DispatchSemaphore(value: 0)

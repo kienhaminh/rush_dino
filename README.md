@@ -35,7 +35,7 @@ After installing, run `rushdino init` then `rushdino start`.
    - `rushdino start`
 
 On macOS, build and run the native SwiftUI app (`macos/`) with
-`./script/build_and_run.sh`. The standalone server exposes APIs on port
+`./scripts/build-and-run.sh`. The standalone server exposes APIs on port
 `28847`; it no longer serves a browser UI.
 
 ## Release
