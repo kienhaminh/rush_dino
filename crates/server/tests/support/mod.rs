@@ -3,7 +3,7 @@ use rushdino_common::{config::ProviderProfile, db, init, AppConfig, CredentialsC
 use rushdino_server::build_app;
 use std::{path::Path, sync::Arc};
 
-// Each integration test is a separate crate; some use only build_test_app.
+// The CLI tests include this file and use only build_test_app.
 #[allow(dead_code)]
 pub async fn create_test_app(home: &Path, profiles: Vec<ProviderProfile>) -> axum::Router {
     init::ensure_rushdino_dir_at(home).expect("create rushdino home");

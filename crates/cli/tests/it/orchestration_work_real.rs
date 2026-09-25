@@ -1,5 +1,4 @@
-#[path = "support/orchestration_server.rs"]
-mod server_fixture;
+use crate::server_fixture;
 
 use serde_json::Value;
 use std::path::Path;

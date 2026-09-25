@@ -1,12 +1,4 @@
-#[path = "support/pilot_coding.rs"]
-mod coding;
-#[path = "support/pilot_work.rs"]
-mod fixture;
-#[path = "support/pilot_planning.rs"]
-mod planning;
-#[path = "support/pilot_probes.rs"]
-mod probes;
-mod support;
+use crate::{coding, fixture, planning, probes};
 
 use axum::http::StatusCode;
 use coding::*;

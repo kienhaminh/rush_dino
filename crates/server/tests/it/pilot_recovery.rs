@@ -1,8 +1,4 @@
-#[path = "support/pilot_work.rs"]
-mod fixture;
-#[path = "support/pilot_probes.rs"]
-mod probes;
-mod support;
+use crate::{fixture, planning, probes};
 
 use fixture::*;
 use probes::*;
@@ -13,8 +9,6 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
-
-static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn qualify(server: &ProbeServer, work_id: &str) {
     for class in PROBE_CLASSES {
@@ -392,7 +386,7 @@ async fn assert_archive_not_registered(orphan: &OrphanPlanningArchive) {
 
 #[tokio::test]
 async fn immutable_orphan_planner_archive_registers_the_exact_result_once() {
-    let _serial = SERIAL.lock().await;
+    let _serial = planning::serial().await;
     let orphan = create_orphan_planning_archive().await;
     let original_bytes = std::fs::read(&orphan.archive_path).unwrap();
     let invocation_id = orphan.archive["invocationId"].as_str().unwrap();
@@ -545,7 +539,7 @@ async fn immutable_orphan_planner_archive_registers_the_exact_result_once() {
 
 #[tokio::test]
 async fn corrupt_orphan_archive_is_quarantined_and_cannot_admit_its_plan() {
-    let _serial = SERIAL.lock().await;
+    let _serial = planning::serial().await;
     let orphan = create_orphan_planning_archive().await;
     let mut corrupt = orphan.archive.clone();
     let original_digest = corrupt["payloadDigest"].as_str().unwrap();
@@ -570,7 +564,7 @@ async fn corrupt_orphan_archive_is_quarantined_and_cannot_admit_its_plan() {
 
 #[tokio::test]
 async fn missing_orphan_archive_keeps_the_interrupted_invocation_unknown() {
-    let _serial = SERIAL.lock().await;
+    let _serial = planning::serial().await;
     let orphan = create_orphan_planning_archive().await;
     std::fs::remove_file(&orphan.archive_path).unwrap();
 
@@ -580,7 +574,7 @@ async fn missing_orphan_archive_keeps_the_interrupted_invocation_unknown() {
 
 #[tokio::test]
 async fn archive_with_conflicting_filesystem_identity_is_rejected() {
-    let _serial = SERIAL.lock().await;
+    let _serial = planning::serial().await;
     let orphan = create_orphan_planning_archive().await;
     // A well-formed, self-consistent envelope at this attempt's key must still
     // carry this attempt's identity; its digest alone is insufficient.
@@ -599,7 +593,7 @@ async fn archive_with_conflicting_filesystem_identity_is_rejected() {
 
 #[tokio::test]
 async fn crash_after_resume_receipt_recovers_once_and_replays_across_restart() {
-    let _serial = SERIAL.lock().await;
+    let _serial = planning::serial().await;
     let home = tempfile::tempdir().unwrap();
     let (mut server, config, fake, barriers, work_id) = setup(home.path(), "ready", true).await;
     qualify(&server, &work_id).await;
@@ -669,7 +663,7 @@ async fn crash_after_resume_receipt_recovers_once_and_replays_across_restart() {
 
 #[tokio::test]
 async fn unresolved_intent_holds_global_slot_and_reconcile_is_evidence_only_and_idempotent() {
-    let _serial = SERIAL.lock().await;
+    let _serial = planning::serial().await;
     let home = tempfile::tempdir().unwrap();
     let (server, config, fake, barriers, first_id) = setup(home.path(), "ready", true).await;
     qualify(&server, &first_id).await;
@@ -965,7 +959,7 @@ async fn unresolved_intent_holds_global_slot_and_reconcile_is_evidence_only_and_
 
 #[tokio::test]
 async fn restored_probe_archive_resolves_unknown_in_background_without_relaunch() {
-    let _serial = SERIAL.lock().await;
+    let _serial = planning::serial().await;
     let home = tempfile::tempdir().unwrap();
     let (mut server, config, fake, barriers, work_id) = setup(home.path(), "ready", true).await;
     let before = snapshot(&server, &work_id).await;
