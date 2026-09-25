@@ -6,7 +6,10 @@ public enum ChatSocketEvent: Sendable, Equatable {
     case chunk(delta: String, runId: String?)
     case completed(content: String?, runId: String?)
     case remoteUserMessage(channel: String?, content: String)
+    /// The live assistant reply restarted; drop the partial text.
     case reset
+    /// The server cleared every conversation (e.g. the default provider changed).
+    case sessionReset
     case tool(name: String, completed: Bool)
     case approval(PendingApproval)
     case approvalResolved(requestId: String)
@@ -133,8 +136,10 @@ public final class ChatSocket: @unchecked Sendable {
                 channel: payload["channel"]?.stringValue,
                 content: payload["content"]?.stringValue ?? ""
             )
-        case "assistant_reset", "session_reset":
+        case "assistant_reset":
             return .reset
+        case "session_reset":
+            return .sessionReset
         case "tool_start":
             return .tool(name: toolName, completed: false)
         case "tool_end":

@@ -46,12 +46,24 @@ final class AppStore {
     @ObservationIgnored private var historyStale = false
     /// When the current run started, for the live elapsed readout.
     var streamingStartedAt: Date?
+    /// Assistant turns the operator stopped mid-run, labeled in the transcript.
+    var stoppedMessageIDs: Set<String> = []
+    /// Drives the "New Chat" confirmation, from the toolbar or ⌘N.
+    var confirmingNewChat = false
+    var chatBusy = false
+    /// Server-wide pending approvals, shown in the Decisions panel.
+    var approvalQueue: [ApprovalQueueItem] = []
+    var decisionsVisible = true
+    @ObservationIgnored var decisionsPollingTask: Task<Void, Never>?
 
     var pendingApprovals: [PendingApproval] = []
     var pendingInputRequests: [InputRequest] = []
     /// Loaded JSON payloads keyed by destination.
     var resources: [Destination: JSONValue] = [:]
     var settings: SettingsData?
+    /// A settings mutation is in flight; controls are disabled meanwhile.
+    var settingsBusy = false
+    var settingsError: String?
 
     var workflows: [WorkflowSummary] = []
     var selectedWorkID: String?
@@ -61,9 +73,6 @@ final class AppStore {
     var workflowCommandPending = false
     var workflowError: String?
 
-    /// A settings mutation is in flight; controls are disabled meanwhile.
-    var settingsBusy = false
-    var settingsError: String?
     @ObservationIgnored private var workflowListRequestID = UUID()
     @ObservationIgnored private var workflowDetailRequestID = UUID()
 
@@ -94,6 +103,7 @@ final class AppStore {
             let socketRequestID = UUID()
             conversationSocketRequestID = socketRequestID
             await connectChatSocket(conversationID: selectedConversationID, requestID: socketRequestID)
+            startDecisionsPolling()
             conversationListPollingTask = Task { [weak self] in
                 while !Task.isCancelled {
                     do { try await Task.sleep(nanoseconds: 15_000_000_000) } catch { return }
@@ -108,6 +118,7 @@ final class AppStore {
 
     func shutdown() {
         conversationListPollingTask?.cancel()
+        decisionsPollingTask?.cancel()
         conversationSocketRequestID = UUID()
         workflowListRequestID = UUID()
         workflowDetailRequestID = UUID()
@@ -117,11 +128,12 @@ final class AppStore {
 
     // MARK: UI actions
 
-    func sendMessage() {
-        let text = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isSending, booted, let socket else { return }
+    /// Sends the composer text, or `text` when given (the composer is left alone).
+    func sendMessage(_ override: String? = nil) {
+        let text = (override ?? composerText).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !isSending, !chatBusy, booted, let socket else { return }
         let conversationID = selectedConversationID
-        composerText = ""
+        if override == nil { composerText = "" }
         error = nil
         messages.append(ChatMessage(role: .user, content: text))
         let streaming = ChatMessage(role: .assistant, content: "")
@@ -182,6 +194,7 @@ final class AppStore {
         error = nil
         pendingApprovals = []
         pendingInputRequests = []
+        stoppedMessageIDs = []
         messages = []
         Task {
             await reloadHistory(conversationID: id, requestID: requestID)
@@ -387,7 +400,7 @@ final class AppStore {
         }
     }
 
-    private func reloadHistory(conversationID: String? = nil, requestID: UUID? = nil) async {
+    func reloadHistory(conversationID: String? = nil, requestID: UUID? = nil) async {
         guard let api else { return }
         let conversationID = conversationID ?? selectedConversationID
         let requestID = requestID ?? conversationSocketRequestID
@@ -439,19 +452,31 @@ final class AppStore {
             remoteHistoryChanged()
         case .reset:
             removeStreaming()
+        case .sessionReset:
+            // History is gone server-side; any live run was reset with it.
+            removeStreaming()
+            messages = []
+            pendingApprovals = []
+            pendingInputRequests = []
+            stoppedMessageIDs = []
+            historyStale = false
+            Task { await reloadHistory() }
         case .tool(let name, let completed):
             messages.append(ChatMessage(role: .tool, content: "\(name) \(completed ? "completed" : "running")"))
         case .approval(let approval):
             if !pendingApprovals.contains(where: { $0.requestId == approval.requestId }) {
                 pendingApprovals.append(approval)
             }
+            Task { await loadDecisions() }
         case .approvalResolved(let requestId):
             pendingApprovals.removeAll { $0.requestId == requestId }
+            approvalQueue.removeAll { $0.requestId == requestId }
         case .inputRequest(let request):
             if !pendingInputRequests.contains(where: { $0.requestId == request.requestId }) {
                 pendingInputRequests.append(request)
             }
         case .conversationActivity(let conversationID, _, _):
+            Task { await loadDecisions() }
             if conversationID == selectedConversationID {
                 remoteHistoryChanged()
             } else {
@@ -466,7 +491,7 @@ final class AppStore {
         }
     }
 
-    private var streamingIndex: Int? {
+    var streamingIndex: Int? {
         guard let id = streamingMessageId else { return nil }
         return messages.firstIndex { $0.id == id }
     }
@@ -481,7 +506,7 @@ final class AppStore {
         }
     }
 
-    private func finishStreaming() {
+    func finishStreaming() {
         localRunId = nil
         streamingMessageId = nil
         streamingStartedAt = nil

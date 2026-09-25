@@ -24,7 +24,7 @@ final class ChatSocketParseTests: XCTestCase {
             parse(#"{"type":"user_message","channel":"telegram","content":"hey","conversation_id":"main"}"#),
             .remoteUserMessage(channel: "telegram", content: "hey")
         )
-        XCTAssertEqual(parse(#"{"type":"session_reset"}"#), .reset)
+        XCTAssertEqual(parse(#"{"type":"session_reset"}"#), .sessionReset)
         XCTAssertEqual(parse(#"{"type":"tool_end","tool_name":"shell"}"#), .tool(name: "shell", completed: true))
         XCTAssertEqual(parse(#"{"type":"error","message":"boom"}"#), .failure("boom"))
         XCTAssertNil(parse(#"{"type":"unknown"}"#))

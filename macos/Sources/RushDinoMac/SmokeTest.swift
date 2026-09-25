@@ -45,6 +45,7 @@ enum SmokeTest {
                 throw APIError(message: "socket closed after chat send")
             }
             print("smoke: chat send answered with \(reply)")
+            try await chatControlsRoundTrip(api)
             try await settingsRoundTrip(api)
             return 0
         } catch {
@@ -52,6 +53,57 @@ enum SmokeTest {
             return 1
         }
     }
+}
+
+/// Drives the chat screen's Stop and New Chat calls against a real run: a
+/// keyless Ollama profile pointed at a closed port gets a run accepted, the
+/// run is aborted (twice, a finished run must still accept it) and waited to
+/// a terminal state, then the desktop conversation resets to empty history.
+private func chatControlsRoundTrip(_ api: APIClient) async throws {
+    let desktop = ConversationSelection.desktopDefaultID
+    let profile = try await api.createProfile(ProfileDraft(
+        name: "Smoke chat", providerKind: .ollama, defaultModel: "smoke", baseURL: "http://127.0.0.1:9"
+    ))
+    guard let profileID = profile["id"]?.stringValue else { throw APIError(message: "chat: profile has no id") }
+    try await api.setDefaultProfile(id: profileID)
+
+    let socket = try ChatSocket(api: api, conversationID: desktop)
+    try await socket.connect(conversationID: desktop)
+    defer { socket.close() }
+    try await socket.sendChat("stop me")
+    let accepted = try await firstEvent(socket.events, timeout: .seconds(10)) {
+        if case .runAccepted = $0 { return true }
+        if case .failure = $0 { return true }
+        return false
+    }
+    guard case .runAccepted(let runID) = accepted else {
+        throw APIError(message: "chat: expected run_accepted, got \(accepted)")
+    }
+    let runPath = "/api/runs/\(APIClient.pathSegment(runID))"
+    for _ in 0..<2 {
+        let run = try await api.send("POST", "\(runPath)/abort")
+        guard run["id"]?.stringValue == runID else { throw APIError(message: "chat: abort returned \(run)") }
+    }
+    let finished = try await api.getJSON("\(runPath)/wait?timeout_ms=10000&require_terminal=true")
+    let state = finished["state"]?.stringValue ?? "?"
+    guard ["aborted", "failed", "completed"].contains(state) else {
+        throw APIError(message: "chat: run not terminal after abort (\(state))")
+    }
+    print("smoke: chat stop ok (run \(runID) \(state))")
+
+    guard try await !api.getConversation(desktop).messages.isEmpty else {
+        throw APIError(message: "chat: sent message missing from history before reset")
+    }
+    try await api.send("POST", "/api/sessions/\(APIClient.pathSegment(desktop))/reset")
+    let remaining = try await api.getConversation(desktop).messages.count
+    guard remaining == 0 else { throw APIError(message: "chat: new chat left \(remaining) messages") }
+    print("smoke: chat new-chat reset ok")
+
+    // The Decisions panel reads the server-wide approval queue.
+    let pending = try await api.getJSON("/api/approvals")["pending"] ?? .null
+    let queue = try JSONDecoder().decode([ApprovalQueueItem].self, from: JSONEncoder().encode(pending))
+    print("smoke: decisions queue ok (\(queue.count) pending)")
+    try await api.deleteProfile(id: profileID)
 }
 
 /// Drives the Settings screen's mutations against the live server and checks
@@ -124,11 +176,12 @@ private func settingsRoundTrip(_ api: APIClient) async throws {
 
 private func firstEvent(
     _ events: AsyncStream<ChatSocketEvent>,
-    timeout: Duration
+    timeout: Duration,
+    where matches: @escaping @Sendable (ChatSocketEvent) -> Bool = { _ in true }
 ) async throws -> ChatSocketEvent {
     try await withThrowingTaskGroup(of: ChatSocketEvent?.self) { group in
         group.addTask {
-            for await event in events { return event }
+            for await event in events where matches(event) { return event }
             return nil
         }
         group.addTask {

@@ -32,7 +32,6 @@ struct InputRequestCard: View {
         }
         .padding(16)
         .card(fill: Theme.muted)
-        .frame(maxWidth: 672, alignment: .leading)
         .onAppear(perform: seedDefaults)
     }
 
