@@ -155,11 +155,9 @@ struct SettingsView: View {
         SettingsGroup(title: "Security", loading: settings == nil, empty: security == nil,
                       emptyText: "Security config unavailable.") {
             SettingsRow(label: "Request signing (HMAC)", value: Self.onOff(security?["hmac_auth_enabled"]))
-            SettingsRow(label: "Dashboard login", value: Self.onOff(security?["dashboard_auth_enabled"]))
             SettingsRow(label: "TLS", value: security?["tls_mode"]?.stringValue?.capitalized ?? "—")
             SettingsRow(label: "Allowed origins", value: Self.list(security?["allowed_origins"], empty: "Localhost only"))
             SettingsRow(label: "Allowed external hosts", value: Self.list(security?["allowed_external_hosts"], empty: "None"))
-            SettingsRow(label: "Readable roots", value: Self.list(security?["allowed_read_roots"], empty: "Data directory"))
         }
     }
 
