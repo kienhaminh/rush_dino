@@ -1,8 +1,6 @@
 use std::{future::Future, time::Duration};
 
-use rushdino_common::orchestration::{
-    parse_probe_reply, FakeProbeConfig, ProbeClass, ProbeOutcome, ProbeTask,
-};
+use rushdino_common::orchestration::FakeProbeConfig;
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc,
@@ -13,54 +11,76 @@ use tokio::{io::AsyncWriteExt, time::Instant};
 use super::process::stop_child;
 #[cfg(unix)]
 use super::process::{ensure_group_stopped, stop_group_and_reap, ProcessGroupGuard};
-use super::process::{failed_after_spawn, probe_command};
+use super::process::{failed_after_spawn, fixture_command};
 use super::{
-    completed,
-    io::{
-        abort_and_join, make_input, model_matches, read_bounded, CapturedBytes, MAX_CAPTURE_BYTES,
-    },
-    no_launch, InvocationOutcome, OwnedProcessIdentity,
+    io::{abort_and_join, read_bounded, CapturedBytes, MAX_CAPTURE_BYTES},
+    OwnedProcessIdentity,
 };
 
-/// Run a configured fake probe after the caller has durably written launch intent.
+/// Process-level result shared by every bounded fixture protocol. `stdout` is
+/// present only after a clean, fully reaped exit 0; it is never persisted raw.
+pub(super) struct RawOutcome {
+    pub code: &'static str,
+    pub stdout: Option<Vec<u8>>,
+    pub identity: Option<OwnedProcessIdentity>,
+    pub process_stopped: bool,
+    pub effects_known: bool,
+}
+
+/// Neutral code emitted by [`run_bounded`] when the protocol reply may be parsed.
+pub(super) const EXITED_OK: &str = "exited_ok";
+
+pub(super) fn raw_no_launch(code: &'static str) -> RawOutcome {
+    RawOutcome {
+        code,
+        stdout: None,
+        identity: None,
+        process_stopped: true,
+        effects_known: true,
+    }
+}
+
+fn raw_completed(code: &'static str, identity: OwnedProcessIdentity, known: bool) -> RawOutcome {
+    RawOutcome {
+        code,
+        stdout: None,
+        identity: Some(identity),
+        process_stopped: true,
+        effects_known: known,
+    }
+}
+
+/// Run one configured fixture child after the caller has durably written launch intent.
 ///
 /// The callback receives the child identity immediately after spawn. Its failure is
 /// fail-closed: the process group is stopped where possible and the returned effects
 /// remain unknown because durable ownership could not be recorded.
-pub(in crate::orchestration) async fn invoke<F, Fut, E>(
+pub(super) async fn run_bounded<F, Fut, E>(
     config: &FakeProbeConfig,
-    class: ProbeClass,
-    task: ProbeTask,
-    requested_model: Option<&str>,
+    args: &[&str],
+    input: Vec<u8>,
     timeout: Duration,
     output_limit: usize,
     on_spawn: F,
-) -> InvocationOutcome
+) -> RawOutcome
 where
     F: FnOnce(OwnedProcessIdentity) -> Fut,
     Fut: Future<Output = Result<(), E>>,
 {
     let deadline = Instant::now() + timeout.min(Duration::from_millis(config.timeout_ms));
-    let input = match make_input(&task, requested_model) {
-        Some(input) => input,
-        None => return no_launch("invalid_probe_input"),
-    };
-    if config.version != "1" || !config.allowed_classes.contains(&class) {
-        return no_launch("probe_class_not_allowed");
-    }
-    let mut child = match tokio::time::timeout_at(deadline, probe_command(config, class)).await {
-        Ok(Ok(_)) if Instant::now() >= deadline => return no_launch("deadline_expired"),
+    let mut child = match tokio::time::timeout_at(deadline, fixture_command(config, args)).await {
+        Ok(Ok(_)) if Instant::now() >= deadline => return raw_no_launch("deadline_expired"),
         Ok(Ok(mut command)) => match command.spawn() {
             Ok(child) => child,
-            Err(_) => return no_launch("launch_failed"),
+            Err(_) => return raw_no_launch("launch_failed"),
         },
-        Ok(Err(code)) => return no_launch(code),
-        Err(_) => return no_launch("deadline_expired"),
+        Ok(Err(code)) => return raw_no_launch(code),
+        Err(_) => return raw_no_launch("deadline_expired"),
     };
     let Some(pid) = child.id() else {
-        return InvocationOutcome {
+        return RawOutcome {
             code: "process_identity_unavailable",
-            reply: None,
+            stdout: None,
             identity: None,
             process_stopped: false,
             effects_known: false,
@@ -135,9 +155,9 @@ where
         #[cfg(not(unix))]
         let stopped = stop_child(&mut child).await;
         abort_and_join(stdin_task, stdout_task, stderr_task).await;
-        return InvocationOutcome {
+        return RawOutcome {
             code: "launch_record_failed",
-            reply: None,
+            stdout: None,
             identity: Some(identity),
             process_stopped: stopped,
             effects_known: false,
@@ -169,9 +189,9 @@ where
             #[cfg(not(unix))]
             let stopped = stop_child(&mut child).await;
             abort_and_join(stdin_task, stdout_task, stderr_task).await;
-            return InvocationOutcome {
+            return RawOutcome {
                 code: "execution_timeout",
-                reply: None,
+                stdout: None,
                 identity: Some(identity),
                 process_stopped: stopped,
                 effects_known: false,
@@ -188,52 +208,37 @@ where
     let effects_known = process_stopped;
 
     if !process_stopped {
-        return InvocationOutcome {
+        return RawOutcome {
             code: "process_tree_unknown",
-            reply: None,
+            stdout: None,
             identity: Some(identity),
             process_stopped: false,
             effects_known: false,
         };
     }
     if forced_descendant_cleanup {
-        return completed(
-            "process_tree_not_clean",
-            None,
-            identity,
-            true,
-            effects_known,
-        );
+        return raw_completed("process_tree_not_clean", identity, effects_known);
     }
     if exceeded.load(Ordering::Relaxed) {
-        return completed("output_limit_exceeded", None, identity, true, effects_known);
+        return raw_completed("output_limit_exceeded", identity, effects_known);
     }
     if !capture_ok {
-        return completed("probe_io_failed", None, identity, true, effects_known);
+        return raw_completed("io_failed", identity, effects_known);
     }
     if !input_ok {
-        return completed("probe_input_failed", None, identity, true, effects_known);
+        return raw_completed("input_failed", identity, effects_known);
     }
     let Some(status) = status else {
-        return completed("probe_exit_unknown", None, identity, true, effects_known);
+        return raw_completed("exit_unknown", identity, effects_known);
     };
     if !status.success() {
-        return completed("probe_exit_failed", None, identity, true, effects_known);
+        return raw_completed("exit_failed", identity, effects_known);
     }
-
-    let reply = match parse_probe_reply(&stdout_bytes.bytes) {
-        Ok(reply) => reply,
-        Err(_) => return completed("invalid_probe_reply", None, identity, true, effects_known),
-    };
-    if requested_model.is_some_and(|requested| !model_matches(&reply, requested)) {
-        return completed("model_mismatch", Some(reply), identity, true, effects_known);
+    RawOutcome {
+        code: EXITED_OK,
+        stdout: Some(stdout_bytes.bytes),
+        identity: Some(identity),
+        process_stopped: true,
+        effects_known,
     }
-    let code = match reply.outcome {
-        ProbeOutcome::Supported => "probe_supported",
-        ProbeOutcome::Refuted => "probe_refuted",
-        ProbeOutcome::AuthRequired => "auth_required",
-        ProbeOutcome::Blocked => "probe_blocked",
-        ProbeOutcome::Unknown => "probe_unknown",
-    };
-    completed(code, Some(reply), identity, true, effects_known)
 }

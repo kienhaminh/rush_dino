@@ -1,20 +1,21 @@
 use std::time::Duration;
 
-use rushdino_common::orchestration::{FakeProbeConfig, ProbeClass};
+use rushdino_common::orchestration::FakeProbeConfig;
 use std::process::Stdio;
 use tokio::{
     process::{Child, Command},
     time::Instant,
 };
 
-use super::{InvocationOutcome, OwnedProcessIdentity};
+use super::{run::RawOutcome, OwnedProcessIdentity};
 
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(2);
 const GROUP_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
-pub(super) async fn probe_command(
+/// Build the fixture child with an explicitly reconstructed environment and fixed argv.
+pub(super) async fn fixture_command(
     config: &FakeProbeConfig,
-    class: ProbeClass,
+    args: &[&str],
 ) -> Result<Command, &'static str> {
     let executable = match tokio::fs::metadata(&config.executable).await {
         Ok(metadata) if metadata.is_file() => &config.executable,
@@ -27,8 +28,7 @@ pub(super) async fn probe_command(
     let path = std::env::join_paths(&config.path).map_err(|_| "invalid_probe_context")?;
     let mut command = Command::new(executable);
     command
-        .arg("--rushdino-probe-v1")
-        .arg(class.as_str())
+        .args(args)
         .current_dir(&config.home)
         .env_clear()
         .env("HOME", &config.home)
@@ -169,14 +169,14 @@ pub(super) async fn failed_after_spawn(
     child: &mut Child,
     #[cfg(unix)] group: &mut ProcessGroupGuard,
     identity: OwnedProcessIdentity,
-) -> InvocationOutcome {
+) -> RawOutcome {
     #[cfg(unix)]
     let stopped = stop_group_and_reap(child, group).await;
     #[cfg(not(unix))]
     let stopped = stop_child(child).await;
-    InvocationOutcome {
+    RawOutcome {
         code: "process_io_unavailable",
-        reply: None,
+        stdout: None,
         identity: Some(identity),
         process_stopped: stopped,
         effects_known: false,
