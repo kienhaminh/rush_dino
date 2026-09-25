@@ -154,6 +154,12 @@ pub async fn patch_credentials(
     updated.save_to_path(&state.credentials_path)?;
     if execution_runtime_reload_required_from_credentials(&current, &updated) {
         crate::refresh_engine_provider(&state).await?;
+        if let Some(engine) = state.engine_opt() {
+            let _ = engine.reset_all_sessions().await;
+        }
+        let _ = state.runtime.broadcast_tx().send(serde_json::json!({
+            "type": "session_reset",
+        }));
     }
 
     Ok(Json(mask_credentials_for_response(&updated)))
@@ -242,7 +248,9 @@ fn execution_runtime_reload_required_from_credentials(
     current: &CredentialsConfig,
     updated: &CredentialsConfig,
 ) -> bool {
-    current.profiles != updated.profiles
+    current.openai_api_key != updated.openai_api_key
+        || current.anthropic_api_key != updated.anthropic_api_key
+        || current.profiles != updated.profiles
         || current.brave_api_key != updated.brave_api_key
         || current.gemini_api_key != updated.gemini_api_key
 }

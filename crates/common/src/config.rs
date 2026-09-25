@@ -250,6 +250,7 @@ impl Default for AppConfig {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CredentialsConfig {
+    #[serde(default)]
     pub profiles: HashMap<String, ProfileSecrets>,
     pub openai_api_key: Option<String>,
     pub anthropic_api_key: Option<String>,
@@ -258,6 +259,90 @@ pub struct CredentialsConfig {
     pub gemini_api_key: Option<String>,
     /// HMAC-SHA256 API secret (hex-encoded 256-bit key).  Generated on `rushdino init`.
     pub api_secret: Option<String>,
+}
+
+impl CredentialsConfig {
+    pub fn effective_openai_key(&self) -> Option<&str> {
+        if let Some(key) = self
+            .openai_api_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+        {
+            return Some(key);
+        }
+        for secret in self.profiles.values() {
+            if let Some(key) = secret
+                .api_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|k| !k.is_empty())
+            {
+                if key.starts_with("sk-proj-")
+                    || (key.starts_with("sk-") && !key.starts_with("sk-ant-"))
+                {
+                    return Some(key);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn effective_anthropic_key(&self) -> Option<&str> {
+        if let Some(key) = self
+            .anthropic_api_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+        {
+            return Some(key);
+        }
+        for secret in self.profiles.values() {
+            if let Some(key) = secret
+                .api_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|k| !k.is_empty())
+            {
+                if key.starts_with("sk-ant-") {
+                    return Some(key);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn effective_openai_oauth(&self) -> Option<&str> {
+        for secret in self.profiles.values() {
+            if let Some(token) = secret
+                .access_token
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+            {
+                if token.split('.').count() == 3 {
+                    return Some(token);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn effective_anthropic_oauth(&self) -> Option<&str> {
+        for secret in self.profiles.values() {
+            if let Some(token) = secret
+                .access_token
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+            {
+                if token.starts_with("sk-ant-oat") {
+                    return Some(token);
+                }
+            }
+        }
+        None
+    }
 }
 
 impl AppConfig {

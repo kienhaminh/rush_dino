@@ -363,15 +363,18 @@ fn build_doctor_findings(
                 fixable: true,
             });
         }
-    } else if !config.profiles.is_empty() {
+    } else if config.profiles.is_empty()
+        && credentials.effective_openai_key().is_none()
+        && credentials.effective_openai_oauth().is_none()
+        && credentials.effective_anthropic_key().is_none()
+        && credentials.effective_anthropic_oauth().is_none()
+    {
         findings.push(DoctorFindingView {
-            code: "default_profile_unset".to_owned(),
-            severity: "info".to_owned(),
-            title: "Provider profiles exist without a default".to_owned(),
-            detail:
-                "RushDino has provider profiles configured, but no default_profile_id is selected."
-                    .to_owned(),
-            action: "Choose a default profile in Config so UI-managed runs have a stable baseline."
+            code: "ai_credentials_missing".to_owned(),
+            severity: "warn".to_owned(),
+            title: "No AI provider credentials configured".to_owned(),
+            detail: "No active OpenAI, Anthropic, or Ollama credentials were found.".to_owned(),
+            action: "Add an OpenAI or Anthropic API key in Settings to enable assistant runs."
                 .to_owned(),
             fixable: true,
         });

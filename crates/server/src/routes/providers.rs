@@ -74,7 +74,51 @@ fn profile_supports_oauth_connect(profile: &ProviderProfile) -> bool {
 
 pub async fn list_profiles(State(state): State<AppState>) -> Result<Json<Vec<ProviderProfile>>> {
     let config = AppConfig::load_from_path(&state.config_path)?;
-    Ok(Json(config.profiles.clone()))
+    if !config.profiles.is_empty() {
+        return Ok(Json(config.profiles.clone()));
+    }
+
+    let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
+    let mut profiles = Vec::new();
+
+    if credentials.effective_openai_key().is_some()
+        || credentials.effective_openai_oauth().is_some()
+    {
+        profiles.push(ProviderProfile {
+            id: "openai".to_owned(),
+            name: "OpenAI".to_owned(),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::ApiKey,
+            default_model: config.openai.model.clone(),
+            base_url: None,
+        });
+    }
+
+    if credentials.effective_anthropic_key().is_some()
+        || credentials.effective_anthropic_oauth().is_some()
+    {
+        profiles.push(ProviderProfile {
+            id: "anthropic".to_owned(),
+            name: "Anthropic".to_owned(),
+            provider_kind: Provider::Anthropic,
+            auth_method: AuthMethod::ApiKey,
+            default_model: config.anthropic.model.clone(),
+            base_url: None,
+        });
+    }
+
+    if !config.ollama.base_url.trim().is_empty() {
+        profiles.push(ProviderProfile {
+            id: "ollama".to_owned(),
+            name: "Ollama".to_owned(),
+            provider_kind: Provider::Ollama,
+            auth_method: AuthMethod::None,
+            default_model: config.ollama.model.clone(),
+            base_url: Some(config.ollama.base_url.clone()),
+        });
+    }
+
+    Ok(Json(profiles))
 }
 
 pub async fn create_profile(
@@ -375,6 +419,52 @@ fn load_profile_catalog(
     config: &AppConfig,
     profile_id: &str,
 ) -> Result<(ProviderProfile, Vec<ModelInfo>)> {
+    if profile_id.eq_ignore_ascii_case("openai") {
+        let profile = ProviderProfile {
+            id: "openai".to_owned(),
+            name: "OpenAI".to_owned(),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::ApiKey,
+            default_model: config.openai.model.clone(),
+            base_url: None,
+        };
+        let defaults = rushdino_providers::catalog::get_static_models_for_auth(
+            profile.provider_kind.clone(),
+            &profile.auth_method,
+        );
+        return Ok((profile, defaults));
+    }
+    if profile_id.eq_ignore_ascii_case("anthropic") {
+        let profile = ProviderProfile {
+            id: "anthropic".to_owned(),
+            name: "Anthropic".to_owned(),
+            provider_kind: Provider::Anthropic,
+            auth_method: AuthMethod::ApiKey,
+            default_model: config.anthropic.model.clone(),
+            base_url: None,
+        };
+        let defaults = rushdino_providers::catalog::get_static_models_for_auth(
+            profile.provider_kind.clone(),
+            &profile.auth_method,
+        );
+        return Ok((profile, defaults));
+    }
+    if profile_id.eq_ignore_ascii_case("ollama") {
+        let profile = ProviderProfile {
+            id: "ollama".to_owned(),
+            name: "Ollama".to_owned(),
+            provider_kind: Provider::Ollama,
+            auth_method: AuthMethod::None,
+            default_model: config.ollama.model.clone(),
+            base_url: Some(config.ollama.base_url.clone()),
+        };
+        let defaults = rushdino_providers::catalog::get_static_models_for_auth(
+            profile.provider_kind.clone(),
+            &profile.auth_method,
+        );
+        return Ok((profile, defaults));
+    }
+
     let profile = config
         .profiles
         .iter()
