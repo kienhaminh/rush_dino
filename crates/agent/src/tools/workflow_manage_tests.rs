@@ -134,7 +134,7 @@ async fn update_name_and_status() {
 }
 
 #[tokio::test]
-async fn update_rejects_invalid_status() {
+async fn rejects_invalid_workflow_inputs() {
     let (manager, tool) = setup().await;
     let id = seed_workflow(&manager).await;
 
@@ -146,18 +146,28 @@ async fn update_rejects_invalid_status() {
         }))
         .await
         .expect_err("bad status should be rejected");
-
     assert!(err.to_string().contains("invalid status"));
-}
 
-#[tokio::test]
-async fn update_rejects_missing_workflow_id() {
-    let (_manager, tool) = setup().await;
     let err = tool
         .execute(json!({"action": "update", "name": "x"}))
         .await
         .expect_err("must require workflow_id");
     assert!(err.to_string().contains("workflow_id"));
+
+    let err = tool
+        .execute(json!({"action": "delete"}))
+        .await
+        .expect_err("must require workflow_id");
+    assert!(err.to_string().contains("workflow_id"));
+
+    let err = tool
+        .execute(json!({"action": "purge"}))
+        .await
+        .expect_err("invalid action");
+    assert!(err.to_string().contains("invalid action"));
+
+    let err = tool.execute(json!({})).await.expect_err("missing action");
+    assert!(err.to_string().contains("action is required"));
 }
 
 // ── delete ──────────────────────────────────────────────────────
@@ -189,16 +199,6 @@ async fn delete_returns_not_found_for_missing_workflow() {
         .await
         .expect_err("should fail for unknown id");
     assert!(err.to_string().contains("not found"));
-}
-
-#[tokio::test]
-async fn delete_rejects_missing_workflow_id() {
-    let (_manager, tool) = setup().await;
-    let err = tool
-        .execute(json!({"action": "delete"}))
-        .await
-        .expect_err("must require workflow_id");
-    assert!(err.to_string().contains("workflow_id"));
 }
 
 // ── inspect ─────────────────────────────────────────────────────
@@ -242,23 +242,4 @@ async fn inspect_returns_no_workflows_when_empty() {
         .await
         .expect("empty list");
     assert!(result.contains("no workflows found"));
-}
-
-// ── action validation ───────────────────────────────────────────
-
-#[tokio::test]
-async fn rejects_invalid_action() {
-    let (_manager, tool) = setup().await;
-    let err = tool
-        .execute(json!({"action": "purge"}))
-        .await
-        .expect_err("invalid action");
-    assert!(err.to_string().contains("invalid action"));
-}
-
-#[tokio::test]
-async fn rejects_missing_action() {
-    let (_manager, tool) = setup().await;
-    let err = tool.execute(json!({})).await.expect_err("missing action");
-    assert!(err.to_string().contains("action is required"));
 }

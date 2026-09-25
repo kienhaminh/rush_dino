@@ -383,32 +383,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn extract_main_tag_preferred_over_body() {
+    fn extract_main_content_selection_cases() {
         let html = r#"<html><body><nav>Menu</nav><main><h1>Article</h1><p>Content</p></main><footer>Foot</footer></body></html>"#;
         let result = extract_main_content(html);
         assert!(result.contains("<h1>Article</h1>"));
         assert!(result.contains("<p>Content</p>"));
         assert!(!result.contains("Menu"), "nav should be excluded");
         assert!(!result.contains("Foot"), "footer should be excluded");
-    }
 
-    #[test]
-    fn extract_falls_back_to_body() {
         let html = r#"<html><body><h1>Title</h1><p>Body content</p></body></html>"#;
         let result = extract_main_content(html);
         assert!(result.contains("<h1>Title</h1>"));
         assert!(result.contains("Body content"));
-    }
 
-    #[test]
-    fn extract_returns_full_html_when_no_tags() {
         let html = "<h1>No body or main</h1><p>Just fragments</p>";
         let result = extract_main_content(html);
         assert_eq!(result, html);
-    }
 
-    #[test]
-    fn extract_main_case_insensitive() {
         let html = r#"<HTML><BODY><MAIN class="content"><p>Hello</p></MAIN></BODY></HTML>"#;
         let result = extract_main_content(html);
         assert!(result.contains("<p>Hello</p>"));

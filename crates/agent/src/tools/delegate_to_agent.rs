@@ -542,34 +542,31 @@ mod tests {
     }
 
     #[test]
-    fn parse_tool_list_none_returns_empty() {
-        let result = parse_tool_list(&None);
-        assert!(result.is_empty(), "None tools should mean unrestricted");
-    }
+    fn parse_tool_list_contract() {
+        let none_result = parse_tool_list(&None);
+        assert!(
+            none_result.is_empty(),
+            "None tools should mean unrestricted"
+        );
 
-    #[test]
-    fn parse_tool_list_parses_csv() {
-        let result = parse_tool_list(&Some("read, write, bash".to_owned()));
-        assert!(result.contains(&"read".to_owned()));
-        assert!(result.contains(&"write".to_owned()));
-        assert!(result.contains(&"bash".to_owned()));
-    }
+        let csv_result = parse_tool_list(&Some("read, write, bash".to_owned()));
+        assert!(csv_result.contains(&"read".to_owned()));
+        assert!(csv_result.contains(&"write".to_owned()));
+        assert!(csv_result.contains(&"bash".to_owned()));
 
-    #[test]
-    fn parse_tool_list_includes_base_tools() {
-        let result = parse_tool_list(&Some("read".to_owned()));
+        let base_tools_result = parse_tool_list(&Some("read".to_owned()));
         for base in AGENT_BASE_TOOLS {
             assert!(
-                result.contains(&base.to_string()),
+                base_tools_result.contains(&base.to_string()),
                 "base tool {base} should always be included"
             );
         }
-    }
 
-    #[test]
-    fn parse_tool_list_no_duplicates_when_base_already_present() {
-        let result = parse_tool_list(&Some("delegate, read".to_owned()));
-        let delegate_count = result.iter().filter(|n| n.as_str() == "delegate").count();
+        let no_duplicates_result = parse_tool_list(&Some("delegate, read".to_owned()));
+        let delegate_count = no_duplicates_result
+            .iter()
+            .filter(|n| n.as_str() == "delegate")
+            .count();
         assert_eq!(delegate_count, 1, "delegate should not be duplicated");
     }
 }

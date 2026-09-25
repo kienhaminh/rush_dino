@@ -100,7 +100,7 @@ fn delete_removes_template_and_workspace() {
 }
 
 #[test]
-fn markdown_round_trip() {
+fn markdown_parse_save_and_get_round_trips() {
     let content =
         "---\nname: test-agent\ndescription: A test\nicon: 🤖\n---\n\nYou are a test agent.";
     let template = parse_agent_markdown(content).expect("should parse");
@@ -108,52 +108,36 @@ fn markdown_round_trip() {
     assert_eq!(template.description, "A test");
     assert_eq!(template.icon.as_deref(), Some("🤖"));
     assert_eq!(template.system_prompt, "You are a test agent.");
-}
 
-#[test]
-fn markdown_model_round_trip() {
     let content =
         "---\nname: ml-agent\ndescription: ML specialist\nmodel: gpt-4o\n---\n\nYou are an ML agent.";
     let template = parse_agent_markdown(content).expect("should parse");
     assert_eq!(template.model.as_deref(), Some("gpt-4o"));
-
-    // Save and reload
     let dir = temp_dir();
     let manager = AgentManager::new(dir.clone());
     manager.save(&template).expect("save should succeed");
     let loaded = manager.get("ml-agent").expect("should load");
     assert_eq!(loaded.model.as_deref(), Some("gpt-4o"));
     let _ = fs::remove_dir_all(&dir);
-}
 
-#[test]
-fn markdown_without_model_parses_none() {
     let content = "---\nname: basic\ndescription: Basic agent\n---\n\nHello.";
     let template = parse_agent_markdown(content).expect("should parse");
     assert!(template.model.is_none());
-}
 
-#[test]
-fn markdown_skills_round_trip() {
     let content = "---\nname: planner\ndescription: Plans work\ntools: read, agent_inbox\nskills: skill-creator\n---\n\nPlan carefully.";
     let template = parse_agent_markdown(content).expect("should parse");
     assert_eq!(template.skills.as_deref(), Some("skill-creator"));
-
     let dir = temp_dir();
     let manager = AgentManager::new(dir.clone());
     manager.save(&template).expect("save should succeed");
     let loaded = manager.get("planner").expect("should load");
     assert_eq!(loaded.skills.as_deref(), Some("skill-creator"));
     let _ = fs::remove_dir_all(&dir);
-}
 
-#[test]
-fn markdown_inbox_enabled_round_trip() {
     let content =
         "---\nname: writer\ndescription: Writer\ninbox_enabled: true\n---\n\nReply briefly.";
     let template = parse_agent_markdown(content).expect("should parse");
     assert!(template.inbox_enabled);
-
     let dir = temp_dir();
     let manager = AgentManager::new(dir.clone());
     manager.save(&template).expect("save should succeed");

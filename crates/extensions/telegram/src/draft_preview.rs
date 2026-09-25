@@ -331,7 +331,7 @@ mod tests {
     use teloxide::types::ChatId;
     use tokio::sync::Mutex;
 
-    use super::{PreviewTransport, TelegramPreviewBackend, TelegramPreviewManager};
+    use super::{TelegramPreviewBackend, TelegramPreviewManager};
     use rushdino_common::{AppError, Result};
 
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -520,15 +520,6 @@ mod tests {
                 },
                 Action::DeletePreview { message_id: 100 },
             ]
-        );
-    }
-
-    #[test]
-    fn preview_transport_debug_names_remain_stable() {
-        assert_eq!(format!("{:?}", PreviewTransport::Draft), "Draft");
-        assert_eq!(
-            format!("{:?}", PreviewTransport::MessagePreview),
-            "MessagePreview"
         );
     }
 }

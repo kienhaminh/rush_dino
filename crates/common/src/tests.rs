@@ -227,23 +227,22 @@ enabled = true
 // ---------------------------------------------------------------------------
 
 #[test]
-fn env_fallback_picks_up_brave_api_key_when_field_is_none() {
-    with_env_var("BRAVE_API_KEY", "brave-env-key", || {
-        let creds = CredentialsConfig::default().with_env_fallbacks();
-        assert_eq!(creds.brave_api_key.as_deref(), Some("brave-env-key"));
-    });
-}
+fn env_fallback_contracts() {
+    for (name, value, field) in [
+        ("BRAVE_API_KEY", "brave-env-key", "brave"),
+        ("OPENAI_API_KEY", "sk-env-openai", "openai"),
+    ] {
+        with_env_var(name, value, || {
+            let creds = CredentialsConfig::default().with_env_fallbacks();
+            let actual = match field {
+                "brave" => creds.brave_api_key.as_deref(),
+                "openai" => creds.openai_api_key.as_deref(),
+                _ => unreachable!(),
+            };
+            assert_eq!(actual, Some(value), "fallback for {name}");
+        });
+    }
 
-#[test]
-fn env_fallback_picks_up_openai_api_key_when_field_is_none() {
-    with_env_var("OPENAI_API_KEY", "sk-env-openai", || {
-        let creds = CredentialsConfig::default().with_env_fallbacks();
-        assert_eq!(creds.openai_api_key.as_deref(), Some("sk-env-openai"));
-    });
-}
-
-#[test]
-fn env_fallback_picks_up_anthropic_and_gemini_keys() {
     with_env_var("ANTHROPIC_API_KEY", "anth-env", || {
         with_env_var("GEMINI_API_KEY", "gemini-env", || {
             let creds = CredentialsConfig::default().with_env_fallbacks();
@@ -251,10 +250,7 @@ fn env_fallback_picks_up_anthropic_and_gemini_keys() {
             assert_eq!(creds.gemini_api_key.as_deref(), Some("gemini-env"));
         });
     });
-}
 
-#[test]
-fn env_fallback_does_not_override_file_value() {
     // A key that is already set in the file must not be replaced by an env var.
     with_env_var("BRAVE_API_KEY", "env-override-attempt", || {
         let creds = CredentialsConfig {
@@ -268,10 +264,7 @@ fn env_fallback_does_not_override_file_value() {
             "file value must win over env var"
         );
     });
-}
 
-#[test]
-fn env_fallback_ignores_empty_env_var() {
     with_env_var("BRAVE_API_KEY", "", || {
         let creds = CredentialsConfig::default().with_env_fallbacks();
         assert!(

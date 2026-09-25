@@ -235,7 +235,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn credentials_toml_denied_absolute() {
+    async fn sensitive_files_are_denied_for_absolute_and_relative_paths() {
         let home_dir = tempfile::tempdir().unwrap();
         // Create the file so the path exists (denial should happen before open).
         let creds_path = home_dir.path().join("credentials.toml");
@@ -248,10 +248,7 @@ mod tests {
 
         assert!(result.is_err(), "credentials.toml must be denied");
         assert!(result.unwrap_err().to_string().contains("Access denied"));
-    }
 
-    #[tokio::test]
-    async fn credentials_toml_denied_relative() {
         let home_dir = tempfile::tempdir().unwrap();
         fs::write(home_dir.path().join("credentials.toml"), "secret = \"x\"").unwrap();
 
@@ -263,10 +260,7 @@ mod tests {
             "credentials.toml must be denied via relative path"
         );
         assert!(result.unwrap_err().to_string().contains("Access denied"));
-    }
 
-    #[tokio::test]
-    async fn env_file_denied_absolute() {
         let home_dir = tempfile::tempdir().unwrap();
         let env_path = home_dir.path().join(".env");
         fs::write(&env_path, "SECRET=value").unwrap();

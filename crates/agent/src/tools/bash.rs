@@ -265,18 +265,4 @@ mod tests {
         assert!(!is_dangerous_command("echo hello"));
         assert!(!is_dangerous_command("ls -la"));
     }
-
-    #[test]
-    fn default_delegation_depth_is_zero() {
-        let ctx = ToolExecutionContext {
-            session_id: None,
-            conversation_id: None,
-            run_id: None,
-            delegation_depth: 0,
-            workspace_override: None,
-            parent_context: None,
-            ws_event_tx: None,
-        };
-        assert_eq!(ctx.delegation_depth, 0);
-    }
 }
