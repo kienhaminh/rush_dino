@@ -9,12 +9,20 @@ final class ChatSocketParseTests: XCTestCase {
 
     func testStreamingFrames() {
         XCTAssertEqual(
-            parse(#"{"type":"chat_chunk","delta":"hi","conversation_id":"c1"}"#),
-            .chunk(delta: "hi", conversationId: "c1")
+            parse(#"{"type":"run_accepted","run_id":"r1","conversation_id":"main"}"#),
+            .runAccepted(runId: "r1")
+        )
+        XCTAssertEqual(
+            parse(#"{"type":"chat_chunk","delta":"hi","run_id":"r1","conversation_id":"main"}"#),
+            .chunk(delta: "hi", runId: "r1")
         )
         XCTAssertEqual(
             parse(#"{"type":"assistant_message","content":"done"}"#),
-            .completed(content: "done", conversationId: nil)
+            .completed(content: "done", runId: nil)
+        )
+        XCTAssertEqual(
+            parse(#"{"type":"user_message","channel":"telegram","content":"hey","conversation_id":"main"}"#),
+            .remoteUserMessage(channel: "telegram", content: "hey")
         )
         XCTAssertEqual(parse(#"{"type":"session_reset"}"#), .reset)
         XCTAssertEqual(parse(#"{"type":"tool_end","tool_name":"shell"}"#), .tool(name: "shell", completed: true))
@@ -45,5 +53,16 @@ final class ChatSocketParseTests: XCTestCase {
         XCTAssertEqual(request.spec.fields.map(\.name), ["token", "env"])
         XCTAssertTrue(request.spec.fields[0].secret)
         XCTAssertEqual(request.spec.fields[1].options.first?.value, "prod")
+    }
+
+    func testConversationDetailDecodesCamelCasePendingInputRequests() throws {
+        let json = #"""
+        {"id":"main","messages":[],
+         "pendingInputRequests":[{"requestId":"q2","conversationId":"main","sessionId":"s",
+           "createdAt":"now","payload":{"spec":{"kind":"question","title":"Name?","fields":[]}}}]}
+        """#
+        let detail = try JSONDecoder().decode(ConversationDetail.self, from: Data(json.utf8))
+        XCTAssertEqual(detail.pendingInputRequests?.map(\.requestId), ["q2"])
+        XCTAssertEqual(detail.pendingInputRequests?.first?.conversationId, "main")
     }
 }

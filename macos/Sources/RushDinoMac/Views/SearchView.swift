@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Search screen: filter conversations by title and jump to one.
+/// Search screen: filter the chat history and jump back to the chat.
 struct SearchView: View {
     @Bindable var store: AppStore
     @State private var query = ""
@@ -10,25 +10,29 @@ struct SearchView: View {
     }
 
     var body: some View {
-        let matches = store.conversations.filter {
-            needle.isEmpty || $0.title.lowercased().contains(needle)
+        let matches = needle.isEmpty ? [] : store.messages.filter {
+            $0.role != .system && $0.content.lowercased().contains(needle)
         }
         VStack(alignment: .leading, spacing: 12) {
             PageTitle(text: "Search")
-            TextField("Search conversations", text: $query)
+            TextField("Search messages", text: $query)
                 .textFieldStyle(.roundedBorder)
                 .frame(maxWidth: 480)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     if matches.isEmpty {
-                        Text(needle.isEmpty ? "No conversations yet." : "Nothing matches “\(needle)”.")
+                        Text(needle.isEmpty ? "Type to search the chat." : "Nothing matches “\(needle)”.")
                             .font(.system(size: Theme.secondary))
                             .foregroundStyle(Theme.ash)
                     }
-                    ForEach(matches) { conversation in
-                        Button(conversation.title) { store.selectConversation(conversation.id) }
-                            .buttonStyle(.borderless)
-                            .padding(.vertical, 4)
+                    ForEach(matches) { message in
+                        Button { store.loadDestination(.chat) } label: {
+                            Text(message.content)
+                                .lineLimit(2)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.borderless)
+                        .padding(.vertical, 4)
                     }
                 }
                 .padding(.top, 8)

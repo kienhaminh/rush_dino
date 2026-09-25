@@ -38,7 +38,7 @@ enum SmokeTest {
             print("smoke: chat socket ok")
             // Send a real chat frame; any server-authored reply (an `error`
             // frame without a provider) proves the payload shape is accepted.
-            try await socket.sendChat("ping", conversationId: nil)
+            try await socket.sendChat("ping")
             let reply = try await firstEvent(socket.events, timeout: .seconds(10))
             socket.close()
             if case .failure(let message) = reply, message == "Chat connection closed" {

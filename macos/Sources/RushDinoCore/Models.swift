@@ -1,10 +1,5 @@
 import Foundation
 
-public struct ConversationSummary: Codable, Identifiable, Hashable, Sendable {
-    public let id: String
-    public let title: String
-}
-
 public enum ChatRole: String, Codable, Sendable {
     case system, user, assistant, tool
 }
@@ -41,10 +36,9 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
 public struct ConversationDetail: Decodable, Sendable {
     public let id: String
     public let messages: [ChatMessage]
-}
-
-public struct ListResponse<T: Decodable & Sendable>: Decodable, Sendable {
-    public let items: [T]
+    /// Input requests still waiting on an answer, e.g. after the socket that
+    /// first received them closed.
+    public let pendingInputRequests: [InputRequest]?
 }
 
 public struct HealthResponse: Decodable, Sendable {
@@ -115,9 +109,12 @@ public struct InputRequest: Decodable, Identifiable, Hashable, Sendable {
     public let spec: InputRequestSpec
     public var id: String { requestId }
 
+    /// Socket frames use snake_case; REST payloads use camelCase.
     enum CodingKeys: String, CodingKey {
         case requestId = "request_id"
         case conversationId = "conversation_id"
+        case requestIdCamel = "requestId"
+        case conversationIdCamel = "conversationId"
         case payload
     }
 
@@ -125,8 +122,10 @@ public struct InputRequest: Decodable, Identifiable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        requestId = try container.decode(String.self, forKey: .requestId)
+        requestId = try container.decodeIfPresent(String.self, forKey: .requestId)
+            ?? container.decode(String.self, forKey: .requestIdCamel)
         conversationId = try container.decodeIfPresent(String.self, forKey: .conversationId)
+            ?? container.decodeIfPresent(String.self, forKey: .conversationIdCamel)
         spec = try container.decode(Payload.self, forKey: .payload).spec
     }
 }
@@ -144,12 +143,12 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
 
     public var title: String {
         switch self {
-        case .chat: "New chat"
+        case .chat: "Chat"
         case .search: "Search"
         case .automations: "Automations"
         case .kanban: "Kanban"
         case .agents: "Agents"
-        case .sessions: "Sessions"
+        case .sessions: "Agent Sessions"
         case .workflows: "Workflows"
         case .knowledgeGraph: "Knowledge Graph"
         case .approvals: "Approvals"
@@ -160,7 +159,7 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
     /// SF Symbol shown in the sidebar.
     public var symbol: String {
         switch self {
-        case .chat: "square.and.pencil"
+        case .chat: "bubble.left.and.bubble.right"
         case .search: "magnifyingglass"
         case .automations: "calendar.badge.clock"
         case .kanban: "rectangle.split.3x1"
@@ -177,7 +176,7 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
     public var apiPath: String? {
         switch self {
         case .agents: "/api/agents"
-        case .sessions: "/api/sessions"
+        case .sessions: "/api/agent-sessions"
         case .workflows: "/api/workflows"
         case .knowledgeGraph: "/api/graph/facts"
         case .approvals: "/api/approvals"

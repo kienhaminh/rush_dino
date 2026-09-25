@@ -1,9 +1,13 @@
 import Foundation
 
 /// Events forwarded from the chat socket to the UI.
+/// Every run shares the main conversation, so events carry the run id and the
+/// store tells its own run apart from turns arriving from other channels.
 public enum ChatSocketEvent: Sendable, Equatable {
-    case chunk(delta: String, conversationId: String?)
-    case completed(content: String?, conversationId: String?)
+    case runAccepted(runId: String)
+    case chunk(delta: String, runId: String?)
+    case completed(content: String?, runId: String?)
+    case remoteUserMessage(channel: String?, content: String)
     case reset
     case tool(name: String, completed: Bool)
     case approval(PendingApproval)
@@ -50,10 +54,9 @@ public final class ChatSocket: @unchecked Sendable {
         }
     }
 
-    public func sendChat(_ message: String, conversationId: String?, thinkingMode: String = "medium") async throws {
+    public func sendChat(_ message: String, thinkingMode: String = "medium") async throws {
         try await send([
             "message": .string(message),
-            "conversation_id": conversationId.map(JSONValue.string) ?? .null,
             "profile_id": .null,
             "thinking_mode": .string(thinkingMode),
         ])
@@ -95,15 +98,22 @@ public final class ChatSocket: @unchecked Sendable {
     public static func parse(_ data: Data) -> ChatSocketEvent? {
         let payload = JSONValue.parse(data)
         guard let kind = payload["type"]?.stringValue else { return nil }
-        let conversationId = payload["conversation_id"]?.stringValue
+        let runId = payload["run_id"]?.stringValue
         let requestId = payload["request_id"]?.stringValue ?? ""
         let toolName = payload["tool_name"]?.stringValue ?? "Tool"
 
         switch kind {
+        case "run_accepted":
+            return runId.map(ChatSocketEvent.runAccepted)
         case "chat_chunk":
-            return .chunk(delta: payload["delta"]?.stringValue ?? "", conversationId: conversationId)
+            return .chunk(delta: payload["delta"]?.stringValue ?? "", runId: runId)
         case "assistant_message":
-            return .completed(content: payload["content"]?.stringValue, conversationId: conversationId)
+            return .completed(content: payload["content"]?.stringValue, runId: runId)
+        case "user_message":
+            return .remoteUserMessage(
+                channel: payload["channel"]?.stringValue,
+                content: payload["content"]?.stringValue ?? ""
+            )
         case "assistant_reset", "session_reset":
             return .reset
         case "tool_start":
