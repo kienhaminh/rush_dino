@@ -84,7 +84,7 @@ pub async fn persist_agent(
         claim_tags: payload.claim_tags,
     })?;
     let workspace = agent_workspace(&config.data_dir.join("agents"), &template.name);
-    Ok(Json(agent_to_list_item(template, workspace, false)))
+    Ok(Json(agent_to_list_item(template, workspace)))
 }
 
 /// POST /api/agents/:id/assign — persist work targeted at a named teammate.
