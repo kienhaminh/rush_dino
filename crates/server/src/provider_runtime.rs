@@ -357,7 +357,7 @@ async fn try_resolve_openai(
         let model = if !config.openai.model.trim().is_empty() {
             config.openai.model.clone()
         } else {
-            "gpt-5.2".to_owned()
+            "gpt-5.6-terra".to_owned()
         };
         return Ok(Some(ResolvedRuntimeProvider {
             profile_id: "openai".to_owned(),
@@ -421,7 +421,7 @@ async fn try_resolve_anthropic(
         let model = if !config.anthropic.model.trim().is_empty() {
             config.anthropic.model.clone()
         } else {
-            "claude-3-5-sonnet-latest".to_owned()
+            "claude-sonnet-5".to_owned()
         };
         return Ok(Some(ResolvedRuntimeProvider {
             profile_id: "anthropic".to_owned(),

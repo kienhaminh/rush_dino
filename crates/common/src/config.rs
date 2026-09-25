@@ -233,10 +233,10 @@ impl Default for AppConfig {
                 model: "llama3.2:latest".to_owned(),
             },
             openai: ProviderModelConfig {
-                model: "gpt-4.1-mini".to_owned(),
+                model: "gpt-5.6-terra".to_owned(),
             },
             anthropic: ProviderModelConfig {
-                model: "claude-3-5-sonnet-latest".to_owned(),
+                model: "claude-sonnet-5".to_owned(),
             },
             security: SecurityConfig::default(),
             execution: ExecutionConfig::default(),

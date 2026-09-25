@@ -60,7 +60,7 @@ struct SettingsView: View {
         let active = store.provider?.lowercased()
         SettingsGroup(title: "AI Providers", loading: settings == nil) {
             let openAISet = Self.isSet(settings?.credentials, .openaiAPIKey)
-            SettingsRow(label: "OpenAI", detail: "Priority 1 · Default model gpt-5.2") {
+            SettingsRow(label: "OpenAI", detail: "Priority 1 · Default model gpt-5.6-terra") {
                 HStack(spacing: 8) {
                     if active == "openai" {
                         Badge(text: "Active")
@@ -78,7 +78,7 @@ struct SettingsView: View {
             }
 
             let anthropicSet = Self.isSet(settings?.credentials, .anthropicAPIKey)
-            SettingsRow(label: "Anthropic", detail: "Priority 2 · Default model claude-3-5-sonnet") {
+            SettingsRow(label: "Anthropic", detail: "Priority 2 · Default model claude-sonnet-5") {
                 HStack(spacing: 8) {
                     if active == "anthropic" {
                         Badge(text: "Active")
