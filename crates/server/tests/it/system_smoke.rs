@@ -321,8 +321,8 @@ async fn offline_app_smoke_covers_core_routes() {
         session_ids
             .into_iter()
             .collect::<std::collections::BTreeSet<_>>(),
-        std::collections::BTreeSet::from(["desktop", "main"]),
-        "desktop stays separate from the historical main conversation"
+        std::collections::BTreeSet::from(["desktop"]),
+        "a fresh database has only the desktop conversation"
     );
 
     let response = app

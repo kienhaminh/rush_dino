@@ -16,9 +16,9 @@ pub(super) async fn append_tx<T: Serialize>(
     let payload =
         serde_json::to_string(payload).map_err(|_| StoreError::invalid("invalid_event"))?;
     sqlx::query(
-        "INSERT INTO orchestration_events \
-         (owner_id, work_id, cursor, event_type, schema_version, payload_json, created_at) \
-         VALUES (?, ?, ?, ?, 1, ?, ?)",
+        "INSERT INTO work_events \
+         (owner_id, work_id, cursor, event_type, payload_json, created_at) \
+         VALUES (?, ?, ?, ?, ?, ?)",
     )
     .bind(owner)
     .bind(work_id)
@@ -40,7 +40,7 @@ pub(super) async fn bump_work(
     at: &str,
 ) -> Result<u64, StoreError> {
     let changed = sqlx::query(
-        "UPDATE orchestration_works SET work_version = work_version + 1, \
+        "UPDATE works SET work_version = work_version + 1, \
             event_cursor = event_cursor + 1, updated_at = ? \
          WHERE owner_id = ? AND work_id = ?",
     )
@@ -52,13 +52,12 @@ pub(super) async fn bump_work(
     if changed.rows_affected() != 1 {
         return Err(StoreError::NotFound);
     }
-    let cursor: i64 = sqlx::query_scalar(
-        "SELECT event_cursor FROM orchestration_works WHERE owner_id = ? AND work_id = ?",
-    )
-    .bind(owner)
-    .bind(work_id)
-    .fetch_one(&mut **tx)
-    .await?;
+    let cursor: i64 =
+        sqlx::query_scalar("SELECT event_cursor FROM works WHERE owner_id = ? AND work_id = ?")
+            .bind(owner)
+            .bind(work_id)
+            .fetch_one(&mut **tx)
+            .await?;
     let cursor = u64::try_from(cursor).map_err(|_| StoreError::Corrupt("event cursor"))?;
     append_tx(tx, owner, work_id, cursor, event_type, payload, at).await?;
     Ok(cursor)

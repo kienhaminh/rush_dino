@@ -222,6 +222,35 @@ impl OrchestrationService {
             if action == "get" {
                 return Ok(detail);
             }
+            if action == "nodes" {
+                return self
+                    .store
+                    .graph_nodes(owner, &work)
+                    .await
+                    .map_err(store_error);
+            }
+            if action == "node_attempts" {
+                let node = args
+                    .get("nodeId")
+                    .and_then(Value::as_str)
+                    .filter(|node| !node.trim().is_empty())
+                    .ok_or_else(|| AppError::Validation("nodeId required".into()))?;
+                let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(20);
+                return self
+                    .store
+                    .graph_node_attempts(owner, &work, node, limit)
+                    .await
+                    .map_err(store_error);
+            }
+            if action == "events" {
+                let after = args.get("cursor").and_then(Value::as_u64).unwrap_or(0);
+                let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(50);
+                return self
+                    .store
+                    .graph_events(owner, &work, after, limit)
+                    .await
+                    .map_err(store_error);
+            }
         }
         let object = args
             .as_object_mut()
@@ -374,5 +403,5 @@ pub(super) fn store_error(error: super::work_store::StoreError) -> AppError {
 }
 
 #[cfg(test)]
-#[path = "graph_service_tests.rs"]
+#[path = "workflow_service_tests.rs"]
 mod tests;

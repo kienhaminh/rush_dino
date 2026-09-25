@@ -87,7 +87,6 @@ extension AppStore {
         case 400: "The server rejected these values. Check the fields and try again."
         case 404: "That item no longer exists. The list has been refreshed."
         case 409: "This change needs a server restart. Quit and reopen RushDino, then try again."
-        case 422: "This setting is locked while orchestration pilot mode is active."
         case 401, 403: "The server refused the request."
         default: "The change could not be saved. Try again."
         }

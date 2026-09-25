@@ -56,8 +56,8 @@ impl Tool for WorkTool {
             "action".to_owned(),
             json!({
                 "type": "string",
-                "enum": ["create", "get", "list", "start", "revise", "pause", "resume", "cancel", "retry"],
-                "description": "Operation to perform. create requires graph; get requires workId; list accepts limit; start/pause/resume/cancel/retry require workId and expectedVersion; revise also requires graph."
+                "enum": ["create", "get", "list", "nodes", "node_attempts", "events", "start", "revise", "pause", "resume", "cancel", "retry"],
+                "description": "Operation to perform. create requires graph; get and nodes require workId; list accepts limit; node_attempts requires workId and nodeId and accepts limit; events requires workId and accepts cursor and limit; start/pause/resume/cancel/retry require workId and expectedVersion; revise also requires graph."
             }),
         );
         properties.insert(
@@ -71,6 +71,14 @@ impl Tool for WorkTool {
         properties.insert(
             "limit".to_owned(),
             json!({"type": "integer", "minimum": 1, "maximum": 100}),
+        );
+        properties.insert(
+            "nodeId".to_owned(),
+            json!({"type": "string", "minLength": 1}),
+        );
+        properties.insert(
+            "cursor".to_owned(),
+            json!({"type": "integer", "minimum": 0}),
         );
         properties.insert("graph".to_owned(), workflow_graph_schema());
 
@@ -131,6 +139,9 @@ fn validate_arguments(args: &Value) -> Result<()> {
         "create" => &["action", "graph"],
         "get" => &["action", "workId"],
         "list" => &["action", "limit"],
+        "nodes" => &["action", "workId"],
+        "node_attempts" => &["action", "workId", "nodeId", "limit"],
+        "events" => &["action", "workId", "cursor", "limit"],
         "start" | "pause" | "resume" | "cancel" | "retry" => {
             &["action", "workId", "expectedVersion"]
         }
@@ -147,16 +158,24 @@ fn validate_arguments(args: &Value) -> Result<()> {
         "create" => require_graph(object),
         "get" => require_work_id(object),
         "list" => {
-            if let Some(limit) = object.get("limit") {
-                let limit = limit.as_u64().ok_or_else(|| {
-                    AppError::Validation("work limit must be a positive integer".to_owned())
+            check_limit(object)?;
+            Ok(())
+        }
+        "nodes" => require_work_id(object),
+        "node_attempts" => {
+            require_work_id(object)?;
+            require_node_id(object)?;
+            check_limit(object)?;
+            Ok(())
+        }
+        "events" => {
+            require_work_id(object)?;
+            if let Some(cursor) = object.get("cursor") {
+                cursor.as_u64().ok_or_else(|| {
+                    AppError::Validation("work cursor must be a non-negative integer".to_owned())
                 })?;
-                if !(1..=100).contains(&limit) {
-                    return Err(AppError::Validation(
-                        "work limit must be between 1 and 100".to_owned(),
-                    ));
-                }
             }
+            check_limit(object)?;
             Ok(())
         }
         "start" | "pause" | "resume" | "cancel" | "retry" => {
@@ -182,6 +201,27 @@ fn reject_unknown_fields(object: &Map<String, Value>, allowed: &[&str]) -> Resul
         )));
     }
     Ok(())
+}
+
+fn check_limit(object: &Map<String, Value>) -> Result<()> {
+    if let Some(limit) = object.get("limit") {
+        let limit = limit.as_u64().ok_or_else(|| {
+            AppError::Validation("work limit must be a positive integer".to_owned())
+        })?;
+        if !(1..=100).contains(&limit) {
+            return Err(AppError::Validation(
+                "work limit must be between 1 and 100".to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn require_node_id(object: &Map<String, Value>) -> Result<()> {
+    match object.get("nodeId").and_then(Value::as_str) {
+        Some(node_id) if !node_id.trim().is_empty() => Ok(()),
+        _ => Err(AppError::Validation("nodeId is required".to_owned())),
+    }
 }
 
 fn require_work_id(object: &Map<String, Value>) -> Result<()> {

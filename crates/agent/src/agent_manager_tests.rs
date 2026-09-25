@@ -236,18 +236,18 @@ fn bundled_agent_templates_enable_agent_inbox() {
 }
 
 #[test]
-fn save_rejects_names_colliding_with_main_conversation() {
+fn save_rejects_names_colliding_with_desktop_conversation() {
     let dir = temp_dir();
     fs::create_dir_all(&dir).unwrap();
     let manager = AgentManager::new(dir.clone());
 
-    for name in ["main", "Main"] {
+    for name in ["desktop", "Desktop"] {
         assert!(
             manager.save(&sample_template(name)).is_err(),
             "{name} must be rejected"
         );
     }
-    assert!(manager.save(&sample_template("main helper")).is_ok());
+    assert!(manager.save(&sample_template("desktop helper")).is_ok());
 
     let _ = fs::remove_dir_all(&dir);
 }

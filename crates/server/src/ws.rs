@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use rushdino_agent::engine::{AssistantRunOverrides, WsStreamEvent};
 use rushdino_common::{
-    models::{DEFAULT_DESKTOP_CONVERSATION_ID, LOCAL_CONVERSATION_OWNER_ID},
+    models::{DESKTOP_CONVERSATION_ID, LOCAL_CONVERSATION_OWNER_ID},
     CredentialsConfig,
 };
 use rushdino_providers::{types::ThinkingLevel, ProviderService};
@@ -56,7 +56,7 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
         }
     }
     let allowed_for_send = allowed_conversations.clone();
-    let selected_conversation = Arc::new(RwLock::new(DEFAULT_DESKTOP_CONVERSATION_ID.to_owned()));
+    let selected_conversation = Arc::new(RwLock::new(DESKTOP_CONVERSATION_ID.to_owned()));
     let selected_for_send = selected_conversation.clone();
     let (mut ws_sink, mut ws_recv) = socket.split();
 

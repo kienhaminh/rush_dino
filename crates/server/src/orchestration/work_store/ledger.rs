@@ -18,7 +18,7 @@ pub(super) async fn reserve_tx(
         .transpose()?;
     validate_request(request, request_cost)?;
     let work = sqlx::query(
-        "SELECT budget_limits_json, deadline_at, state FROM orchestration_works \
+        "SELECT budget_limits_json, deadline_at, state FROM works \
          WHERE owner_id = ? AND work_id = ?",
     )
     .bind(owner)
@@ -113,7 +113,7 @@ pub(super) async fn reserve_tx(
     let created_at = stamp(now());
     let deadline_at = stamp(reservation_deadline);
     sqlx::query(
-        "INSERT INTO orchestration_budget_ledger \
+        "INSERT INTO work_budget_ledger \
          (owner_id, work_id, reservation_id, kind, planning, tokens_reserved, \
           estimated_cost_micro_usd, process_slots, deadline_at, status, launched, created_at, updated_at) \
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', NULL, ?, ?)",

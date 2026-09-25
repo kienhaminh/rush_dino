@@ -90,7 +90,7 @@ async def check():
   if finals:break
   await asyncio.sleep(.1)
  assert len(finals)==1,finals
- assert not get('/api/conversations/main')['messages']
+ assert [c['id'] for c in get('/api/conversations')['items']]==['desktop']
  assert len(detail['attempts'])==3,detail
  result={'status':'passed','workId':work,'state':detail['state'],'attempts':len(detail['attempts']),'chat_responsive':responsive,'source_isolation':True,'one_persisted_result':True,'provider_requests':len(requests_seen),'runtime_home':str(home)}
  (home/'result.json').write_text(json.dumps(result,indent=2));print(json.dumps(result))

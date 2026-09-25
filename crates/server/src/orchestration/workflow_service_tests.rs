@@ -121,3 +121,55 @@ async fn external_work_tool_cannot_inspect_another_conversation() {
         .await;
     assert!(matches!(result, Err(AppError::NotFound(_))));
 }
+
+#[tokio::test]
+async fn work_tool_read_actions_return_nodes_history_and_events() {
+    let (_home, service) = setup().await;
+    create(&service, "desktop-work", "Desktop notes").await;
+    sqlx::query("INSERT INTO conversations (id,title,kind,owner_id,source,created_at,updated_at) VALUES ('desktop-chat','Desktop','user','local','desktop','now','now')")
+        .execute(service.store.pool())
+        .await
+        .unwrap();
+    let context = || WorkToolContext {
+        conversation_id: "desktop-chat".into(),
+        run_id: "run".into(),
+        tool_call_id: "tool".into(),
+    };
+
+    let nodes = service
+        .graph_tool(context(), json!({"action":"nodes","workId":"desktop-work"}))
+        .await
+        .unwrap();
+    let items = nodes["nodes"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["nodeId"], "summary");
+    assert_eq!(items[0]["status"], "pending");
+
+    let history = service
+        .graph_tool(
+            context(),
+            json!({"action":"node_attempts","workId":"desktop-work","nodeId":"summary"}),
+        )
+        .await
+        .unwrap();
+    assert!(history["attempts"].as_array().unwrap().is_empty());
+
+    let events = service
+        .graph_tool(
+            context(),
+            json!({"action":"events","workId":"desktop-work","cursor":0}),
+        )
+        .await
+        .unwrap();
+    let listed = events["events"].as_array().unwrap();
+    assert!(!listed.is_empty());
+    assert_eq!(listed[0]["eventType"], "workflow_created");
+
+    let missing_node = service
+        .graph_tool(
+            context(),
+            json!({"action":"node_attempts","workId":"desktop-work"}),
+        )
+        .await;
+    assert!(matches!(missing_node, Err(AppError::Validation(_))));
+}

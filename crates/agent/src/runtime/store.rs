@@ -19,7 +19,6 @@ pub struct NewRunRecord {
     pub origin: RunOriginMetadata,
     pub session_id: Option<String>,
     pub conversation_id: Option<String>,
-    pub workflow_id: Option<String>,
     pub title: String,
     pub input_text: Option<String>,
     pub provider: String,
@@ -119,17 +118,15 @@ impl RunStore {
         sqlx::query(
             r#"
             INSERT INTO runtime_runs (
-              id, kind, state, source, channel_id, sender_id, gateway_session_id,
-              session_id, conversation_id, workflow_id, title, input_text,
+              id, kind, state, source, session_id, conversation_id, title, input_text,
               output_text, provider, model, fallback_profile_id, queue_position, active_tool,
               policy_decision, approval_state, sandbox_state, effective_scope, reason, error,
               abort_requested, trace_id, created_at, started_at, completed_at, updated_at
             ) VALUES (
-              ?1, ?2, ?3, ?4, ?5, ?6, ?7,
-              ?8, ?9, ?10, ?11, ?12,
-              NULL, ?13, ?14, ?15, ?16, NULL,
-              ?17, ?18, ?19, ?20, ?21, NULL,
-              0, ?22, ?23, NULL, NULL, ?23
+              ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+              NULL, ?9, ?10, ?11, ?12, NULL,
+              ?13, ?14, ?15, ?16, ?17, NULL,
+              0, ?18, ?19, NULL, NULL, ?19
             )
             "#,
         )
@@ -137,12 +134,8 @@ impl RunStore {
         .bind(new_run.kind.as_str())
         .bind(new_run.state.as_str())
         .bind(&new_run.origin.source)
-        .bind(&new_run.origin.channel_id)
-        .bind(&new_run.origin.sender_id)
-        .bind(&new_run.origin.gateway_session_id)
         .bind(&new_run.session_id)
         .bind(&new_run.conversation_id)
-        .bind(&new_run.workflow_id)
         .bind(&new_run.title)
         .bind(&new_run.input_text)
         .bind(&new_run.provider)
@@ -176,8 +169,7 @@ impl RunStore {
         let row = sqlx::query(
             r#"
             SELECT
-              id, kind, state, source, channel_id, sender_id, gateway_session_id,
-              session_id, conversation_id, workflow_id, title, input_text,
+              id, kind, state, source, session_id, conversation_id, title, input_text,
               output_text, provider, model, fallback_profile_id, queue_position, active_tool,
               policy_decision, approval_state, sandbox_state, effective_scope, reason, error,
               abort_requested, trace_id, created_at, started_at, completed_at, updated_at
@@ -196,8 +188,7 @@ impl RunStore {
         let rows = sqlx::query(
             r#"
             SELECT
-              id, kind, state, source, channel_id, sender_id, gateway_session_id,
-              session_id, conversation_id, workflow_id, title, input_text,
+              id, kind, state, source, session_id, conversation_id, title, input_text,
               output_text, provider, model, fallback_profile_id, queue_position, active_tool,
               policy_decision, approval_state, sandbox_state, effective_scope, reason, error,
               abort_requested, trace_id, created_at, started_at, completed_at, updated_at
@@ -205,19 +196,15 @@ impl RunStore {
             WHERE (?1 IS NULL OR kind = ?1)
               AND (?2 IS NULL OR state = ?2)
               AND (?3 IS NULL OR source = ?3)
-              AND (?4 IS NULL OR channel_id = ?4)
-              AND (?5 IS NULL OR gateway_session_id = ?5)
-              AND (?6 IS NULL OR session_id = ?6)
-              AND (?7 IS NULL OR conversation_id = ?7)
+              AND (?4 IS NULL OR session_id = ?4)
+              AND (?5 IS NULL OR conversation_id = ?5)
             ORDER BY created_at DESC
-            LIMIT ?8
+            LIMIT ?6
             "#,
         )
         .bind(filter.kind.map(|kind| kind.as_str()))
         .bind(filter.state.map(|state| state.as_str()))
         .bind(filter.source)
-        .bind(filter.channel_id)
-        .bind(filter.gateway_session_id)
         .bind(filter.session_id)
         .bind(filter.conversation_id)
         .bind(filter.limit.max(1))
@@ -402,12 +389,8 @@ fn map_run_row(row: sqlx::sqlite::SqliteRow) -> Result<RunSnapshot> {
         kind: RunKind::parse(row.get::<String, _>("kind").as_str())?,
         state: RunState::parse(row.get::<String, _>("state").as_str())?,
         source: row.get("source"),
-        channel_id: row.get("channel_id"),
-        sender_id: row.get("sender_id"),
-        gateway_session_id: row.get("gateway_session_id"),
         session_id: row.get("session_id"),
         conversation_id: row.get("conversation_id"),
-        workflow_id: row.get("workflow_id"),
         title: row.get("title"),
         input_text: row.get("input_text"),
         output_text: row.get("output_text"),
@@ -454,7 +437,6 @@ mod tests {
             origin: RunOriginMetadata::default(),
             session_id: Some("session-test".to_owned()),
             conversation_id: Some("conv-test".to_owned()),
-            workflow_id: None,
             title: "Test Run".to_owned(),
             input_text: Some("test input".to_owned()),
             provider: "openai".to_owned(),

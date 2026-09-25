@@ -186,11 +186,11 @@ pub async fn build_app(
             "/api/agents/:id/files/:filename",
             patch(routes::agents::update_agent_file),
         )
-        .route("/api/workflows", get(orchestration::graph_api::list))
-        .route("/api/workflows/:id", get(orchestration::graph_api::get))
+        .route("/api/workflows", get(orchestration::workflows_api::list))
+        .route("/api/workflows/:id", get(orchestration::workflows_api::get))
         .route(
             "/api/workflows/:id/commands",
-            post(orchestration::graph_api::command),
+            post(orchestration::workflows_api::command),
         )
         .route(
             "/api/conversations/:id",
@@ -299,8 +299,7 @@ pub async fn run_server() -> Result<()> {
     let config = Arc::new(AppConfig::load_and_reconcile()?);
     let credentials = Arc::new(CredentialsConfig::load()?);
 
-    let pool = Arc::new(db::init_pool(&config.db_path).await?);
-    db::run_migrations(pool.as_ref()).await?;
+    let pool = Arc::new(db::open_and_migrate(&config.db_path).await?);
 
     let app = build_app(
         config.clone(),
