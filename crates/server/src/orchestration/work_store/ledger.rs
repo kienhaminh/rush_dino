@@ -1,24 +1,10 @@
 //! Admit idempotent reservations against the Work's immutable limits.
-pub(super) use super::budget_accounting::summary_tx;
-pub(super) use super::budget_settlement::settle;
 use super::{
     budget_accounting::*, events, now, stamp, BudgetReservation, ReservationRequest, StoreError,
 };
 use rushdino_common::PilotBudget;
 use serde_json::json;
-use sqlx::{Row, Sqlite, SqlitePool, Transaction};
-
-pub(super) async fn reserve(
-    pool: &SqlitePool,
-    owner: &str,
-    work_id: &str,
-    request: &ReservationRequest,
-) -> Result<BudgetReservation, StoreError> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let result = reserve_tx(&mut tx, owner, work_id, request).await?;
-    tx.commit().await?;
-    Ok(result)
-}
+use sqlx::{Row, Sqlite, Transaction};
 
 pub(super) async fn reserve_tx(
     tx: &mut Transaction<'_, Sqlite>,

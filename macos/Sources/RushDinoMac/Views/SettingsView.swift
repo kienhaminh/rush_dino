@@ -1,8 +1,8 @@
 import RushDinoCore
 import SwiftUI
 
-/// Settings screen: runtime status, model profiles, channel adapters, API
-/// keys, and read-only security config. Data is fetched from the server each
+/// Settings screen: runtime status, model profiles, API keys, and read-only
+/// security config. Data is fetched from the server each
 /// time the screen opens and after every change.
 struct SettingsView: View {
     @Bindable var store: AppStore
@@ -24,7 +24,6 @@ struct SettingsView: View {
                 }
                 general
                 models(settings)
-                channels(settings)
                 apiKeys(settings)
                 security(settings)
             }
@@ -130,56 +129,6 @@ struct SettingsView: View {
         }
     }
 
-    @ViewBuilder private func channels(_ settings: SettingsData?) -> some View {
-        let adapters = settings?.channels?["items"]?.arrayValue ?? []
-        SettingsGroup(title: "Channels", loading: settings == nil) {
-            ForEach(SettingsChannel.allCases) { channel in
-                let enabled = settings?.config?["gateway"]?[channel.rawValue]?["enabled"]?.boolValue ?? false
-                let adapter = adapters.first { $0["channelId"]?.stringValue == channel.rawValue }
-                let missing = channel.credentials.filter { !Self.isSet(settings?.credentials, $0) }
-                SettingsRow(
-                    label: channel.title,
-                    detail: channelDetail(enabled: enabled, adapter: adapter, missing: missing),
-                    detailColor: adapter?["lastError"]?.stringValue != nil || (enabled && !missing.isEmpty)
-                        ? Theme.brick : Theme.ash
-                ) {
-                    HStack(spacing: 8) {
-                        if enabled, let status = adapter?["status"]?.stringValue {
-                            StatusText(text: status.capitalized, color: Self.statusColor(status))
-                        }
-                        Menu {
-                            ForEach(channel.credentials) { key in
-                                Button("\(Self.isSet(settings?.credentials, key) ? "Replace" : "Set") \(key.title)…") {
-                                    secret = SecretTarget(key: key, context: "\(channel.title) channel")
-                                }
-                            }
-                            if enabled {
-                                Divider()
-                                Button("Restart Adapter") { store.restartChannel(channel) }
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis")
-                        }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .help("Tokens and restart")
-                        Toggle(
-                            "",
-                            isOn: Binding(
-                                get: { enabled },
-                                set: { store.setChannelEnabled(channel, enabled: $0) }
-                            )
-                        )
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .labelsHidden()
-                    }
-                }
-            }
-        }
-    }
-
     @ViewBuilder private func apiKeys(_ settings: SettingsData?) -> some View {
         SettingsGroup(title: "API Keys", loading: settings == nil) {
             ForEach(CredentialKey.serviceKeys) { key in
@@ -230,12 +179,6 @@ struct SettingsView: View {
         .card(fill: Theme.errorSurface)
     }
 
-    private func channelDetail(enabled: Bool, adapter: JSONValue?, missing: [CredentialKey]) -> String? {
-        if !enabled { return "Off" }
-        if !missing.isEmpty { return "Missing \(missing.map(\.title).joined(separator: ", ").lowercased())" }
-        return adapter?["lastError"]?.stringValue
-    }
-
     // MARK: Formatting
 
     private static let columnWidth: CGFloat = 880
@@ -244,15 +187,6 @@ struct SettingsView: View {
     private static func isSet(_ credentials: JSONValue?, _ key: CredentialKey) -> Bool {
         guard let value = credentials?[key.rawValue]?.stringValue else { return false }
         return !value.isEmpty
-    }
-
-    private static func statusColor(_ status: String) -> Color {
-        switch status {
-        case "connected": Theme.moss
-        case "starting", "degraded": Theme.amber
-        case "disconnected": Theme.brick
-        default: Theme.ash
-        }
     }
 
     private static func onOff(_ value: JSONValue?) -> String {

@@ -289,8 +289,7 @@ private struct WorkflowDetailView: View {
                 if let selectedNode {
                     WorkflowNodeInspector(
                         node: selectedNode,
-                        attempts: workflow.currentRevisionAttempts,
-                        deliveries: workflow.deliveries
+                        attempts: workflow.currentRevisionAttempts
                     )
                         .frame(width: 330)
                 }
@@ -470,7 +469,6 @@ private struct WorkflowNodeRow: View {
 private struct WorkflowNodeInspector: View {
     let node: WorkflowNode
     let attempts: [WorkflowAttempt]
-    let deliveries: [WorkflowDelivery]?
 
     private var nodeAttempts: [WorkflowAttempt] { attempts.filter { $0.nodeId == node.id } }
 
@@ -499,19 +497,6 @@ private struct WorkflowNodeInspector: View {
                     }
                 }
 
-                Rectangle().fill(Theme.ridge).frame(height: 1).padding(.vertical, 2)
-                Eyebrow(text: "Result delivery")
-                if let deliveries {
-                    if deliveries.isEmpty {
-                        Meta(text: "No result deliveries reported.")
-                    } else {
-                        ForEach(deliveries) { delivery in
-                            deliveryCard(delivery)
-                        }
-                    }
-                } else {
-                    Meta(text: "Delivery status not reported.")
-                }
             }
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -552,26 +537,6 @@ private struct WorkflowNodeInspector: View {
         .card(fill: Theme.ink)
     }
 
-    private func deliveryCard(_ delivery: WorkflowDelivery) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Text(delivery.channel?.capitalized ?? "Unknown channel")
-                    .font(.system(size: Theme.micro, weight: .medium))
-                WorkflowStatus(state: delivery.status)
-                Spacer(minLength: 4)
-                if let createdAt = delivery.createdAt { Meta(text: shortTime(createdAt)) }
-            }
-            if let error = delivery.error, !error.isEmpty {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.system(size: Theme.micro))
-                    .foregroundStyle(Theme.brick)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card(fill: Theme.ink)
-    }
 }
 
 private struct WorkflowStatus: View {

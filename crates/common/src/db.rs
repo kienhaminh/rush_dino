@@ -187,14 +187,17 @@ mod tests {
         for expected in [
             ("desktop", "user"),
             ("main", "user"),
-            ("mobile", "user"),
             ("sub-agent", "agent"),
         ] {
             assert!(ids.contains(&(expected.0.to_owned(), expected.1.to_owned())));
         }
+        assert!(
+            !ids.iter().any(|(id, _)| id == "mobile"),
+            "the empty seeded mobile conversation is retired"
+        );
         assert_eq!(
             ids.len(),
-            5,
+            4,
             "one empty conversation is created per old session"
         );
         let orphan_messages: i64 = sqlx::query_scalar(
@@ -229,6 +232,41 @@ mod tests {
                 .await
                 .expect("gateway conversation source");
         assert_eq!(gateway_source, "telegram");
+    }
+
+    #[tokio::test]
+    async fn migration_026_keeps_mobile_conversation_with_history() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("in-memory db");
+        let mut before = sqlx::migrate!("./migrations");
+        before.migrations = std::borrow::Cow::Owned(
+            before
+                .migrations
+                .iter()
+                .filter(|m| m.version < 26)
+                .cloned()
+                .collect(),
+        );
+        before.run(&pool).await.expect("migrations up to 025");
+        sqlx::query(
+            "INSERT INTO messages (id, conversation_id, role, content, created_at) \
+             VALUES ('m1', 'mobile', 'user', 'hi', '2026-01-01T00:00:00Z')",
+        )
+        .execute(&pool)
+        .await
+        .expect("seed mobile message");
+
+        run_migrations(&pool).await.expect("apply 026");
+
+        let kept: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM conversations WHERE id = 'mobile'")
+                .fetch_one(&pool)
+                .await
+                .expect("count mobile conversation");
+        assert_eq!(kept, 1, "mobile history stays readable");
     }
 
     async fn legacy_kanban_pool(statuses: &[(&str, &str)]) -> SqlitePool {

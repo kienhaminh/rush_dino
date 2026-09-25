@@ -20,7 +20,6 @@ pub struct LocalSystemBroker {
     input_request_gate: Arc<InputRequestGate>,
     runtime: Arc<AgentRuntime>,
     secret_vault: SharedSecretVault,
-    legacy_execution_blocked: bool,
     work: Option<Arc<crate::orchestration::OrchestrationService>>,
 }
 
@@ -36,16 +35,8 @@ impl LocalSystemBroker {
             input_request_gate,
             runtime,
             secret_vault,
-            legacy_execution_blocked: false,
             work: None,
         }
-    }
-
-    /// Block shell commands at the broker boundary for exclusive pilot servers.
-    /// The default remains permissive to preserve the existing constructor's behavior.
-    pub fn with_legacy_execution_blocked(mut self, blocked: bool) -> Self {
-        self.legacy_execution_blocked = blocked;
-        self
     }
 
     pub(crate) fn with_work(
@@ -173,8 +164,6 @@ impl SystemBroker for LocalSystemBroker {
             .await
     }
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult> {
-        rushdino_agent::ensure_legacy_execution_allowed(self.legacy_execution_blocked)?;
-
         let cwd = resolve_cwd(request.host_cwd.as_deref())?;
         // Approval check uses the original command (tokens visible, not raw secrets).
         self.ensure_approval(&request, &cwd).await?;
@@ -314,46 +303,5 @@ mod tests {
             .await
             .expect("approval task should complete")
             .is_ok());
-    }
-
-    #[tokio::test]
-    async fn pilot_policy_blocks_shell_before_creating_files() {
-        let gate = ApprovalGate::with_timeout(Duration::from_secs(1));
-        let input_gate = InputRequestGate::with_timeout(Duration::from_secs(1));
-        let pool = Arc::new(
-            SqlitePool::connect("sqlite::memory:")
-                .await
-                .expect("in-memory sqlite should connect"),
-        );
-        let runtime = Arc::new(AgentRuntime::new(pool));
-        let vault = crate::secret_vault::SecretVault::new();
-        let broker = LocalSystemBroker::new(gate, input_gate, runtime, vault)
-            .with_legacy_execution_blocked(true);
-        let directory = tempfile::tempdir().expect("temporary directory should exist");
-        let sentinel = directory.path().join("must-not-exist");
-
-        let error = broker
-            .execute_shell(ShellExecRequest {
-                command: "touch must-not-exist".to_owned(),
-                host_cwd: Some(directory.path().to_path_buf()),
-                timeout_secs: 5,
-                session_id: None,
-                conversation_id: None,
-                run_id: None,
-            })
-            .await
-            .expect_err("exclusive pilot policy should reject shell execution");
-
-        assert!(matches!(
-            error,
-            AppError::PilotSetup {
-                code: "unsupported_in_pilot",
-                ..
-            }
-        ));
-        assert!(
-            !sentinel.exists(),
-            "blocked command must not create the file"
-        );
     }
 }

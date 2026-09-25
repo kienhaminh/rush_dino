@@ -378,29 +378,12 @@ impl CronManager {
         limit: i64,
         now: DateTime<Utc>,
     ) -> Result<Vec<CronJobRecord>> {
-        self.claim_due_jobs_filtered(limit, now, false).await
-    }
-
-    pub(crate) async fn claim_due_work_jobs(
-        &self,
-        limit: i64,
-        now: DateTime<Utc>,
-    ) -> Result<Vec<CronJobRecord>> {
-        self.claim_due_jobs_filtered(limit, now, true).await
-    }
-
-    async fn claim_due_jobs_filtered(
-        &self,
-        limit: i64,
-        now: DateTime<Utc>,
-        work_only: bool,
-    ) -> Result<Vec<CronJobRecord>> {
         let rows = sqlx::query(
             r#"
             SELECT id, name, description, schedule_kind, schedule_payload, timezone, target_kind, target_payload,
                    enabled, reentrant, state, last_run_at, next_run_at, last_error, created_at, updated_at
             FROM cron_jobs
-            WHERE enabled = 1 AND target_kind != 'workflow_run' AND (?3 = 0 OR target_kind = 'work_run')
+            WHERE enabled = 1 AND target_kind != 'workflow_run'
               AND next_run_at IS NOT NULL AND next_run_at <= ?1 AND state != 'running'
               AND (reentrant != 0 OR NOT EXISTS (SELECT 1 FROM cron_job_runs r WHERE r.job_id=cron_jobs.id AND r.completed_at IS NULL))
             ORDER BY next_run_at ASC
@@ -409,7 +392,6 @@ impl CronManager {
         )
         .bind(now.to_rfc3339())
         .bind(limit)
-        .bind(i64::from(work_only))
         .fetch_all(self.pool.as_ref())
         .await?;
 

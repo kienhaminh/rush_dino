@@ -20,46 +20,21 @@ public enum ProviderKind: String, CaseIterable, Identifiable, Sendable {
     public var requiresAPIKey: Bool { self != .ollama }
 }
 
-/// Chat channels whose adapters can be toggled from Settings.
-public enum SettingsChannel: String, CaseIterable, Identifiable, Sendable {
-    case telegram, discord, slack
-
-    public var id: String { rawValue }
-    public var title: String { rawValue.capitalized }
-
-    /// Credential fields the adapter needs to connect.
-    public var credentials: [CredentialKey] {
-        switch self {
-        case .telegram: [.telegramBotToken]
-        case .discord: [.discordBotToken]
-        case .slack: [.slackBotToken, .slackAppToken]
-        }
-    }
-}
-
 /// Top-level secret fields in `credentials.toml`.
 public enum CredentialKey: String, CaseIterable, Identifiable, Sendable {
     case braveAPIKey = "brave_api_key"
     case geminiAPIKey = "gemini_api_key"
-    case telegramBotToken = "telegram_bot_token"
-    case discordBotToken = "discord_bot_token"
-    case slackBotToken = "slack_bot_token"
-    case slackAppToken = "slack_app_token"
 
     public var id: String { rawValue }
 
-    /// Service keys shown in the API keys group; channel tokens live with their channel.
-    /// Model provider keys are stored per profile, not here.
+    /// Service keys shown in the API keys group. Model provider keys are
+    /// stored per profile, not here.
     public static let serviceKeys: [CredentialKey] = [.braveAPIKey, .geminiAPIKey]
 
     public var title: String {
         switch self {
         case .braveAPIKey: "Brave Search API key"
         case .geminiAPIKey: "Gemini API key (images)"
-        case .telegramBotToken: "Bot token"
-        case .discordBotToken: "Bot token"
-        case .slackBotToken: "Bot token (xoxb-…)"
-        case .slackAppToken: "App token (xapp-…)"
         }
     }
 }
@@ -159,17 +134,6 @@ extension APIClient {
     public func profileModels(id: String) async throws -> [String] {
         let models = try await getJSON("/api/providers/\(Self.pathSegment(id))/models").arrayValue ?? []
         return models.compactMap { $0["id"]?.stringValue }
-    }
-
-    public func setChannelEnabled(_ channel: SettingsChannel, enabled: Bool) async throws {
-        let patch: JSONValue = .object([
-            "gateway": .object([channel.rawValue: .object(["enabled": .bool(enabled)])]),
-        ])
-        try await send("PATCH", "/api/config", body: patch)
-    }
-
-    public func restartChannel(_ channel: SettingsChannel) async throws {
-        try await send("POST", "/api/gateway/adapters/\(channel.rawValue)/restart")
     }
 
     /// Store a secret, or clear it with `nil`.

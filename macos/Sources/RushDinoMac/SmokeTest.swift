@@ -154,12 +154,6 @@ private func settingsRoundTrip(_ api: APIClient) async throws {
     try check(try await api.credentials()["brave_api_key"]?.stringValue == nil, "credential not cleared")
     print("smoke: settings credential set/clear ok")
 
-    try await api.setChannelEnabled(.discord, enabled: true)
-    try check(try await api.getJSON("/api/config")["gateway"]?["discord"]?["enabled"]?.boolValue == true, "channel not enabled")
-    try await api.setChannelEnabled(.discord, enabled: false)
-    try check(try await api.getJSON("/api/config")["gateway"]?["discord"]?["enabled"]?.boolValue == false, "channel not disabled")
-    print("smoke: settings channel toggle ok")
-
     if let home = ProcessInfo.processInfo.environment["RUSHDINO_HOME"] {
         let path = URL(fileURLWithPath: home).appendingPathComponent("credentials.toml").path
         let mode = (try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? NSNumber)?.intValue

@@ -1,54 +1,56 @@
-#[path = "orchestration/cancel.rs"]
-mod cancel;
-#[path = "orchestration/coder.rs"]
-mod coder;
+//! Workflow graph contracts, canonical command identity and Work budget limits.
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
 #[path = "orchestration/graph.rs"]
 mod graph;
-#[path = "orchestration/plan.rs"]
-mod plan;
-#[path = "orchestration/plan_validation.rs"]
-mod plan_validation;
-#[path = "orchestration/probe.rs"]
-mod probe;
-#[path = "orchestration/reconcile.rs"]
-mod reconcile;
-#[path = "orchestration/types.rs"]
-mod types;
-#[path = "orchestration/validation/mod.rs"]
-mod validation;
-
-#[cfg(test)]
-#[path = "orchestration/tests.rs"]
-mod tests;
-
-#[cfg(test)]
-#[path = "orchestration/plan_tests.rs"]
-mod plan_tests;
 
 #[cfg(test)]
 #[path = "orchestration/graph_tests.rs"]
 mod graph_tests;
 
-pub use cancel::{command_operation, parse_cancel, CancelCommand, CancelOperation, CancelPayload};
-pub use coder::{parse_coder_reply, CoderOutcomeKind, CoderReply};
 pub use graph::{
     parse_workflow_graph, ready_workflow_node_ids, validate_workflow_graph, workflow_graph_digest,
     workflow_graph_schema, WorkflowGraph, WorkflowGraphCapability, WorkflowGraphDiagnostic,
     WorkflowGraphNode, WorkflowNode, MAX_WORKFLOW_GRAPH_BYTES, MAX_WORKFLOW_GRAPH_CONCURRENCY,
     MAX_WORKFLOW_GRAPH_NODES,
 };
-pub use plan::{
-    parse_plan, parse_planner_reply, plan_digest, CompletionPolicy, PlanDiagnostic, PlanEffort,
-    PlanLimits, PlanNode, PlanRole, PlanV1, PlannerReply, TaskRequirements, MAX_PLAN_DIAGNOSTICS,
-};
-pub use plan_validation::{validate_plan, PlanContext, FIXTURE_MODEL};
-pub use probe::{
-    command_digest, parse_probe, parse_probe_reply, parse_resume, FixtureModel, ProbeCapability,
-    ProbeCommand, ProbeOutcome, ProbeReply, ResumeCommand, ResumeOperation, ResumePayload,
-};
-pub use reconcile::{parse_reconcile, ReconcileCommand, ReconcileOperation, ReconcilePayload};
-pub use types::*;
 
-#[path = "orchestration/work.rs"]
-mod work;
-pub use work::{canonical_digest, parse_create_work, CreateWorkCommand};
+/// Hash a typed, field-ordered command under an operation-specific domain.
+/// Struct field order and serde materialized defaults define its identity.
+pub fn command_digest<T: Serialize + ?Sized>(
+    operation: &str,
+    command: &T,
+) -> Result<String, serde_json::Error> {
+    let mut hash = Sha256::new();
+    hash.update(b"rushdino:canonical:v1:");
+    hash.update(operation.as_bytes());
+    hash.update(b"\0");
+    hash.update(serde_json::to_vec(command)?);
+    Ok(hex::encode(hash.finalize()))
+}
+
+/// Resource ceilings snapshotted into each Work when it is admitted.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PilotBudget {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub max_attempts: u32,
+    #[serde(default)]
+    pub max_tokens: u64,
+    #[serde(default)]
+    pub max_wall_time_seconds: u64,
+    #[serde(default)]
+    pub max_planning_attempts: u32,
+    #[serde(default)]
+    pub max_active_processes: u32,
+    #[serde(default)]
+    pub max_plan_nodes: u32,
+    #[serde(default)]
+    pub max_output_bytes: u64,
+    #[serde(default)]
+    pub max_artifact_bytes: u64,
+    pub max_cost_usd: Option<f64>,
+}

@@ -43,7 +43,6 @@ impl crate::engine::AgentEngine {
             CronTargetInput::AgentTurn {
                 conversation_id, ..
             } => {
-                crate::ensure_legacy_execution_allowed(self.config.legacy_execution_blocked)?;
                 if let Some(conversation_id) = conversation_id {
                     self.validate_agent_turn_conversation(conversation_id)
                         .await?;
@@ -91,13 +90,7 @@ impl crate::engine::AgentEngine {
 
     pub async fn claim_due_cron_jobs(&self, limit: i64) -> Result<Vec<CronJobRecord>> {
         self.reconcile_scheduled_work_runs().await?;
-        if self.config.legacy_execution_blocked {
-            self.cron_manager
-                .claim_due_work_jobs(limit, Utc::now())
-                .await
-        } else {
-            self.cron_manager.claim_due_jobs(limit, Utc::now()).await
-        }
+        self.cron_manager.claim_due_jobs(limit, Utc::now()).await
     }
 
     async fn reconcile_scheduled_work_runs(&self) -> Result<()> {
@@ -188,7 +181,6 @@ impl crate::engine::AgentEngine {
             CronTargetInput::AgentTurn {
                 conversation_id, ..
             } => {
-                crate::ensure_legacy_execution_allowed(self.config.legacy_execution_blocked)?;
                 if let Some(id) = conversation_id {
                     self.validate_agent_turn_conversation(id).await?;
                 }

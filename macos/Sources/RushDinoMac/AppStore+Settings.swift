@@ -13,12 +13,10 @@ extension AppStore {
     func reloadSettings() async {
         guard let api else { return }
         async let profiles = try? api.getJSON("/api/profiles")
-        async let channels = try? api.getJSON("/api/gateway/adapters")
         async let config = try? api.getJSON("/api/config")
         async let credentials = try? api.credentials()
         settings = SettingsData(
             profiles: await profiles,
-            channels: await channels,
             config: await config,
             credentials: await credentials
         )
@@ -55,15 +53,6 @@ extension AppStore {
         return (try? await api.profileModels(id: id)) ?? []
     }
 
-    func setChannelEnabled(_ channel: SettingsChannel, enabled: Bool) {
-        mutateSettings { api in try await api.setChannelEnabled(channel, enabled: enabled) }
-    }
-
-    func restartChannel(_ channel: SettingsChannel) {
-        mutateSettings { api in try await api.restartChannel(channel) }
-    }
-
-    /// Stores a secret, or clears it with `nil`. Returns whether it saved.
     func setCredential(_ key: CredentialKey, value: String?) async -> Bool {
         await runSettingsMutation { api in try await api.setCredential(key, value: value) }
     }

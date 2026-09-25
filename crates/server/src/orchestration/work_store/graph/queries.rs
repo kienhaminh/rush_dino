@@ -4,10 +4,6 @@ use serde_json::json;
 use sqlx::Row;
 
 impl WorkStore {
-    pub(crate) async fn is_graph_work(&self, owner: &str, work: &str) -> Result<bool, StoreError> {
-        Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM orchestration_graph_revisions WHERE owner_id=? AND work_id=?)").bind(owner).bind(work).fetch_one(&self.pool).await?)
-    }
-
     pub(crate) async fn graph_list(
         &self,
         owner: &str,
@@ -82,8 +78,7 @@ impl WorkStore {
             _ => {}
         }
         let attempts:Vec<Value>=rows.iter().map(|r|json!({"attemptId":r.get::<String,_>("attempt_id"),"revisionId":r.get::<String,_>("revision_id"),"nodeId":r.get::<String,_>("node_id"),"ordinal":r.get::<i64,_>("ordinal"),"status":r.get::<String,_>("status"),"output":r.get::<Option<String>,_>("output"),"error":r.get::<Option<String>,_>("error"),"outputDigest":r.get::<Option<String>,_>("output_digest"),"startedAt":r.get::<String,_>("started_at"),"completedAt":r.get::<Option<String>,_>("completed_at")})).collect();
-        let deliveries:Vec<Value>=sqlx::query("SELECT message_id,channel_id,status,error,created_at FROM orchestration_graph_deliveries WHERE work_id=? ORDER BY event_cursor").bind(work).fetch_all(&mut *tx).await?.iter().map(|r|json!({"messageId":r.get::<String,_>("message_id"),"channel":r.get::<Option<String>,_>("channel_id"),"status":r.get::<String,_>("status"),"error":r.get::<Option<String>,_>("error"),"createdAt":r.get::<String,_>("created_at")})).collect();
-        let result = json!({"workId":work,"objective":graph.objective,"state":state,"reason":reason,"workVersion":row.get::<i64,_>("work_version"),"eventCursor":row.get::<i64,_>("event_cursor"),"revisionId":revision,"conversationId":row.get::<Option<String>,_>("conversation_id"),"createdAt":row.get::<String,_>("created_at"),"updatedAt":row.get::<String,_>("updated_at"),"graph":graph,"verificationMethod":"model_assessed_with_source_quotes","deliveries":deliveries,"attempts":attempts,"availableActions":actions,"uiTarget":format!("rushdino://workflows/{work}")});
+        let result = json!({"workId":work,"objective":graph.objective,"state":state,"reason":reason,"workVersion":row.get::<i64,_>("work_version"),"eventCursor":row.get::<i64,_>("event_cursor"),"revisionId":revision,"conversationId":row.get::<Option<String>,_>("conversation_id"),"createdAt":row.get::<String,_>("created_at"),"updatedAt":row.get::<String,_>("updated_at"),"graph":graph,"verificationMethod":"model_assessed_with_source_quotes","attempts":attempts,"availableActions":actions,"uiTarget":format!("rushdino://workflows/{work}")});
         tx.commit().await?;
         Ok(result)
     }

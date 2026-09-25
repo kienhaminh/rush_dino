@@ -52,15 +52,6 @@ default_model = "fixture-model"
 base_url = "http://127.0.0.1:{provider.server_port}/v1"
 [security]
 hmac_auth_enabled = true
-dashboard_auth_enabled = false
-[gateway.telegram]
-enabled = false
-[gateway.discord]
-enabled = false
-[gateway.slack]
-enabled = false
-[gateway.mobile]
-enabled = false
 ''');(home/'credentials.toml').write_text('api_secret = "'+secret.hex()+'"\n')
 env={k:v for k,v in os.environ.items() if not k.startswith(('RUSHDINO_','RUSH_DINO_'))};env.update(RUSHDINO_HOME=str(home),RUSHDINO_BACKGROUND='1')
 log=open(home/'server.log','wb');process=subprocess.Popen([str(pathlib.Path(__file__).resolve().parents[1]/'target/debug/rushdino-server')],env=env,stdout=log,stderr=log)
@@ -99,7 +90,7 @@ async def check():
   if finals:break
   await asyncio.sleep(.1)
  assert len(finals)==1,finals
- assert not get('/api/conversations/mobile')['messages']
+ assert not get('/api/conversations/main')['messages']
  assert len(detail['attempts'])==3,detail
  result={'status':'passed','workId':work,'state':detail['state'],'attempts':len(detail['attempts']),'chat_responsive':responsive,'source_isolation':True,'one_persisted_result':True,'provider_requests':len(requests_seen),'runtime_home':str(home)}
  (home/'result.json').write_text(json.dumps(result,indent=2));print(json.dumps(result))

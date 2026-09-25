@@ -26,7 +26,6 @@ public final class BackendProcess: @unchecked Sendable {
         var environment = ProcessInfo.processInfo.environment
         environment["RUSHDINO_HOST"] = "127.0.0.1"
         environment["RUSHDINO_PORT"] = String(port)
-        environment["RUSHDINO_SECURITY__DASHBOARD_AUTH_ENABLED"] = "false"
         environment["RUSHDINO_SECURITY__HMAC_AUTH_ENABLED"] = "true"
         environment["RUSH_DINO_API_SECRET"] = secretHex
         environment["RUSH_DINO_TRANSIENT_CONFIG"] = "1"

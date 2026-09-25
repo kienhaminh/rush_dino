@@ -103,10 +103,7 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
         message_notify.clone(),
     ));
 
-    let agent_manager = Arc::new(AgentManager::new_with_legacy_execution_blocked(
-        home_dir.join("agents"),
-        config.legacy_execution_blocked,
-    ));
+    let agent_manager = Arc::new(AgentManager::new(home_dir.join("agents")));
 
     // ConversationManager is constructed before the cyclic closure because
     // DelegateToAgentTool needs it to create isolated sub-conversations.
@@ -121,7 +118,6 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
     let system_broker_c = system_broker.clone();
     let graph_c = knowledge_graph.clone();
     let tool_timeout = config.tool_timeout_secs;
-    let legacy_execution_blocked = config.legacy_execution_blocked;
 
     // First Arc::new_cyclic builds the ToolRegistry. DelegateToAgentTool is
     // NOT registered here because it also needs Weak<SessionToolContext>, which
@@ -130,7 +126,7 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
     let registry = Arc::new_cyclic(|_weak_registry| {
         let shell_exec = ShellExecTool::new(tool_timeout, system_broker_c.clone());
 
-        let r = ToolRegistry::new_with_legacy_execution_blocked(legacy_execution_blocked);
+        let r = ToolRegistry::new();
         // Build WebSearchTool.
         let web_search = WebSearchTool::new(
             "https://api.search.brave.com/res/v1/web/search".to_owned(),

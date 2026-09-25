@@ -2,7 +2,6 @@ pub mod agents;
 pub mod asset_sync;
 pub mod cleanup_manifests;
 pub mod config;
-pub mod dashboard_auth;
 pub mod db;
 pub mod error;
 pub mod init;
@@ -14,18 +13,11 @@ pub mod skills;
 pub mod templates;
 
 pub use config::{
-    AppConfig, ChannelAccessConfig, CredentialsConfig, DmPolicy, ExecutionConfig, McpServerConfig,
-    Provider, ShellExecSandboxConfig,
+    AppConfig, CredentialsConfig, ExecutionConfig, McpServerConfig, Provider,
+    ShellExecSandboxConfig,
 };
 pub use error::{AppError, Result};
-pub use orchestration::{
-    command_digest, parse_probe, parse_probe_reply, parse_resume, CreateWorkCommand,
-    FakeProbeConfig, FixtureModel, OrchestrationConfig, PilotApprovedTest, PilotBudget,
-    PilotCliAuthMode, PilotCliVersionPolicy, PilotConfig, PilotConnectionProfile,
-    PilotNetworkPolicy, PilotScope, PilotSetupError, PilotSetupErrorCode, PilotWorkspace,
-    ProbeCapability, ProbeClass, ProbeCommand, ProbeOutcome, ProbeReply, ProbeTask, ResumeCommand,
-    ResumeOperation, ResumePayload,
-};
+pub use orchestration::{command_digest, PilotBudget};
 pub use rich_content::{LinkTarget, RichContent, RichContentBlock, TextFormat};
 
 #[cfg(test)]

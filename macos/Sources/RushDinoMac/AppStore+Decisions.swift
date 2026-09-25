@@ -45,7 +45,7 @@ extension AppStore {
         approvalQueue = (try? JSONDecoder().decode([ApprovalQueueItem].self, from: data)) ?? approvalQueue
     }
 
-    /// Approvals from other channels raise no event on this socket, so poll.
+    /// Approvals from other conversations raise no event on this socket, so poll.
     func startDecisionsPolling() {
         decisionsPollingTask?.cancel()
         decisionsPollingTask = Task { [weak self] in

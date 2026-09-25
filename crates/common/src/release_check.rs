@@ -129,9 +129,7 @@ fn check_for_update_inner(skipped_versions: &[String]) -> Result<VersionCheckRes
                 has_update: false,
                 is_critical: false,
                 release_notes: None,
-                release_url: format!(
-                    "https://github.com/{REPO_OWNER}/{REPO_NAME}/releases"
-                ),
+                release_url: format!("https://github.com/{REPO_OWNER}/{REPO_NAME}/releases"),
                 skipped: false,
             });
         }
@@ -203,9 +201,7 @@ pub fn resolve_latest_beta(releases: &[Release]) -> Result<ResolvedRelease> {
         })
         .max_by(|l, r| compare_releases(l, r))
         .cloned()
-        .ok_or_else(|| {
-            AppError::NotFound("no beta release found for this platform".to_string())
-        })?;
+        .ok_or_else(|| AppError::NotFound("no beta release found for this platform".to_string()))?;
 
     Ok(ResolvedRelease {
         tag: tag_for_release(&release),

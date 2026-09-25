@@ -12,7 +12,6 @@ enum Selection: Hashable {
 /// Settings-screen payload fetched from the server on demand.
 struct SettingsData {
     var profiles: JSONValue?
-    var channels: JSONValue?
     var config: JSONValue?
     var credentials: JSONValue?
 }
@@ -448,8 +447,6 @@ final class AppStore {
                 historyStale = false
                 Task { await reloadHistory() }
             }
-        case .remoteUserMessage:
-            remoteHistoryChanged()
         case .reset:
             removeStreaming()
         case .sessionReset:

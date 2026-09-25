@@ -1,34 +1,6 @@
 use clap::Parser;
 
-use super::{Cli, Command, DashboardAction};
-
-#[test]
-fn dashboard_issue_code_subcommand_parses() {
-    let cli = Cli::try_parse_from(["rushdino", "dashboard", "issue-code"])
-        .expect("dashboard issue-code should parse");
-
-    match cli.command {
-        Command::Dashboard { action, no_open } => {
-            assert!(matches!(action, Some(DashboardAction::IssueCode)));
-            assert!(!no_open);
-        }
-        other => panic!("expected dashboard command, got {other:?}"),
-    }
-}
-
-#[test]
-fn dashboard_no_open_still_parses_without_subcommand() {
-    let cli = Cli::try_parse_from(["rushdino", "dashboard", "--no-open"])
-        .expect("dashboard --no-open should parse");
-
-    match cli.command {
-        Command::Dashboard { action, no_open } => {
-            assert!(action.is_none());
-            assert!(no_open);
-        }
-        other => panic!("expected dashboard command, got {other:?}"),
-    }
-}
+use super::{Cli, Command};
 
 #[test]
 fn upgrade_subcommand_parses_with_defaults() {

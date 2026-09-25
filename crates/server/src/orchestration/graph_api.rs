@@ -15,7 +15,7 @@ pub(crate) async fn list(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
 ) -> Result<Json<Value>, PilotApiError> {
-    let owner = super::probe_api::owner(&state.orchestration, principal)?;
+    let owner = state.orchestration.owner(principal)?;
     Ok(Json(
         state.orchestration.store.graph_list(&owner, None).await?,
     ))
@@ -26,7 +26,7 @@ pub(crate) async fn get(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
 ) -> Result<Json<Value>, PilotApiError> {
-    let owner = super::probe_api::owner(&state.orchestration, principal)?;
+    let owner = state.orchestration.owner(principal)?;
     Ok(Json(
         state.orchestration.store.graph_get(&owner, &id).await?,
     ))
@@ -38,7 +38,7 @@ pub(crate) async fn command(
     principal: Option<Extension<AuthenticatedOperator>>,
     Json(command): Json<GraphCommand>,
 ) -> Result<Json<Value>, PilotApiError> {
-    let owner = super::probe_api::owner(&state.orchestration, principal)?;
+    let owner = state.orchestration.owner(principal)?;
     if command.action == GraphAction::Create {
         return Err(PilotApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
