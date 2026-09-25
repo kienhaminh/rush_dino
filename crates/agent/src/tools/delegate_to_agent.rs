@@ -262,7 +262,7 @@ impl Tool for DelegateToAgentTool {
         let conv_id_str = agent_name.to_lowercase().replace(' ', "-");
         let conv_title = format!("{agent_name}: {}", title_from(task));
         self.conversation
-            .create_agent_conversation(&conv_id_str, &conv_title)
+            .create_conversation_with_id(&conv_id_str, &conv_title)
             .await?;
 
         // Build the initial message list: target system prompt followed by the task.

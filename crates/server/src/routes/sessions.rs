@@ -3,9 +3,9 @@ use axum::{
     Json,
 };
 use chrono::{Duration, Utc};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-use rushdino_common::{AppError, Result};
+use rushdino_common::Result;
 use rushdino_providers::catalog::context_window_for_model;
 
 use crate::state::AppState;
@@ -55,18 +55,6 @@ pub struct SessionsResponse {
     pub items: Vec<SessionSummary>,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreateSessionRequest {
-    pub title: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionMessageRequest {
-    pub message: String,
-}
-
 pub async fn list_sessions(State(state): State<AppState>) -> Result<Json<SessionsResponse>> {
     let engine = state.engine()?;
     let conversations = engine.list_conversations().await?;
@@ -75,19 +63,6 @@ pub async fn list_sessions(State(state): State<AppState>) -> Result<Json<Session
         items.push(build_session_summary(state.clone(), &conversation.id).await?);
     }
     Ok(Json(SessionsResponse { items }))
-}
-
-pub async fn create_session(
-    State(state): State<AppState>,
-    Json(payload): Json<CreateSessionRequest>,
-) -> Result<Json<SessionSummary>> {
-    let engine = state.engine()?;
-    let title = payload.title.trim();
-    if title.is_empty() {
-        return Err(AppError::Validation("title is required".to_owned()));
-    }
-    let session = engine.create_session(title).await?;
-    Ok(Json(build_session_summary(state, &session.id).await?))
 }
 
 pub async fn get_session(
@@ -100,19 +75,6 @@ pub async fn get_session(
     Ok(Json(SessionDetail { session, messages }))
 }
 
-pub async fn send_session_message(
-    Path(id): Path<String>,
-    State(state): State<AppState>,
-    Json(payload): Json<SessionMessageRequest>,
-) -> Result<Json<serde_json::Value>> {
-    let engine = state.engine()?;
-    let response = engine.chat(&id, payload.message.trim()).await?;
-    Ok(Json(serde_json::json!({
-        "sessionId": id,
-        "reply": response.content,
-    })))
-}
-
 pub async fn reset_session(
     Path(id): Path<String>,
     State(state): State<AppState>,
@@ -120,35 +82,6 @@ pub async fn reset_session(
     let engine = state.engine()?;
     engine.reset_session(&id).await?;
     Ok(Json(build_session_summary(state, &id).await?))
-}
-
-pub async fn archive_session(
-    Path(id): Path<String>,
-    State(state): State<AppState>,
-) -> Result<Json<SessionSummary>> {
-    let engine = state.engine()?;
-    engine.archive_session(&id).await?;
-    Ok(Json(build_session_summary(state, &id).await?))
-}
-
-pub async fn delete_session(
-    Path(id): Path<String>,
-    State(state): State<AppState>,
-) -> Result<Json<serde_json::Value>> {
-    let engine = state.engine()?;
-    let summary = build_session_summary(state.clone(), &id).await?;
-    if summary.active_run_count > 0 {
-        return Err(AppError::Validation(
-            "cannot delete session with active runs".to_owned(),
-        ));
-    }
-    if summary.pending_approval_count > 0 {
-        return Err(AppError::Validation(
-            "cannot delete session with pending approvals".to_owned(),
-        ));
-    }
-    engine.delete_conversation(&id).await?;
-    Ok(Json(serde_json::json!({ "deleted": true })))
 }
 
 async fn build_session_summary(state: AppState, conversation_id: &str) -> Result<SessionSummary> {

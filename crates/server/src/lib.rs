@@ -167,29 +167,15 @@ pub async fn build_app(
             "/api/conversations",
             get(routes::conversations::list_conversations),
         )
-        .route(
-            "/api/sessions",
-            get(routes::sessions::list_sessions).post(routes::sessions::create_session),
-        )
+        .route("/api/sessions", get(routes::sessions::list_sessions))
         .route(
             "/api/agent-sessions",
             get(routes::sessions::list_agent_sessions),
         )
-        .route(
-            "/api/sessions/:id",
-            get(routes::sessions::get_session).delete(routes::sessions::delete_session),
-        )
-        .route(
-            "/api/sessions/:id/messages",
-            post(routes::sessions::send_session_message),
-        )
+        .route("/api/sessions/:id", get(routes::sessions::get_session))
         .route(
             "/api/sessions/:id/reset",
             post(routes::sessions::reset_session),
-        )
-        .route(
-            "/api/sessions/:id/archive",
-            post(routes::sessions::archive_session),
         )
         .route(
             "/api/sessions/:id/runs",
@@ -340,8 +326,7 @@ pub async fn build_app(
         )
         .route(
             "/api/conversations/:id",
-            get(routes::conversations::get_conversation)
-                .delete(routes::conversations::delete_conversation),
+            get(routes::conversations::get_conversation),
         )
         .route(
             "/api/documents/ingest",

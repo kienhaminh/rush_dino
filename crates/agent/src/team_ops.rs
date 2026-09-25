@@ -203,7 +203,7 @@ pub async fn assign_work(
     let conversation_id = agent_id.clone();
     let title = format!("{agent_id}: {}", title_from(message));
     conversations
-        .create_agent_conversation(&conversation_id, &title)
+        .create_conversation_with_id(&conversation_id, &title)
         .await?;
     conversations
         .save_message(

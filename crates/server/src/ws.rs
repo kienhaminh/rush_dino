@@ -9,7 +9,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use rushdino_agent::engine::{AssistantRunOverrides, WsStreamEvent};
-use rushdino_common::CredentialsConfig;
+use rushdino_common::{models::MAIN_CONVERSATION_ID, CredentialsConfig};
 use rushdino_providers::{types::ThinkingLevel, ProviderService};
 
 use crate::{
@@ -19,7 +19,6 @@ use crate::{
 
 #[derive(Debug, Deserialize)]
 struct WsChatRequest {
-    conversation_id: Option<String>,
     message: String,
     profile_id: Option<String>,
     thinking_mode: Option<ThinkingLevel>,
@@ -93,8 +92,6 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
     let state_for_overrides = state.clone();
     let session_id_clone = session_id.clone();
     let mut recv_task = tokio::spawn(async move {
-        let mut active_conversation: Option<String> = None;
-
         while let Some(Ok(message)) = ws_recv.next().await {
             let Message::Text(text) = message else {
                 continue;
@@ -140,24 +137,12 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                 continue;
             }
 
-            let request = parse_chat_payload(&text, &active_conversation);
-            let conversation_id = request.conversation_id;
-            let user_text = request.message;
-            let Some(user_text) = user_text else {
+            let request = parse_chat_payload(&text);
+            let Some(user_text) = request.message else {
                 continue;
             };
-            let conversation_id = conversation_id.unwrap_or_else(|| Uuid::new_v4().to_string());
 
             let (event_tx, mut event_rx) = mpsc::channel::<WsStreamEvent>(128);
-            let outbound_tx_clone = outbound_tx.clone();
-            tokio::spawn(async move {
-                while let Some(event) = event_rx.recv().await {
-                    let payload = serialize_ws_event(event);
-                    if outbound_tx_clone.send(payload).await.is_err() {
-                        break;
-                    }
-                }
-            });
 
             let engine = match runtime.engine() {
                 Ok(engine) => engine,
@@ -191,17 +176,31 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
             };
 
             match engine
-                .submit_ws_run(
-                    &session_id_clone,
-                    Some(conversation_id.clone()),
-                    &user_text,
-                    overrides,
-                    event_tx,
-                )
+                .submit_ws_run(&session_id_clone, &user_text, overrides, event_tx)
                 .await
             {
                 Ok(run) => {
-                    active_conversation = run.conversation_id.or(Some(conversation_id));
+                    // Lets the client tell its own run apart from turns other
+                    // channels add to the shared main conversation.
+                    let _ = outbound_tx
+                        .send(serde_json::json!({
+                            "type": "run_accepted",
+                            "run_id": run.id,
+                            "conversation_id": MAIN_CONVERSATION_ID,
+                            "state": run.state,
+                        }))
+                        .await;
+                    // Start forwarding only now so `run_accepted` always
+                    // precedes the run's own events; they buffer until then.
+                    let outbound_tx_clone = outbound_tx.clone();
+                    tokio::spawn(async move {
+                        while let Some(event) = event_rx.recv().await {
+                            let payload = serialize_ws_event(event);
+                            if outbound_tx_clone.send(payload).await.is_err() {
+                                break;
+                            }
+                        }
+                    });
                 }
                 Err(err) => {
                     let _ = outbound_tx
@@ -213,7 +212,7 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                     let _ = outbound_tx
                         .send(serde_json::json!({
                             "type": "chat_chunk",
-                            "conversation_id": conversation_id,
+                            "conversation_id": MAIN_CONVERSATION_ID,
                             "delta": format!("Error: {err}"),
                             "tool_calls": [],
                             "done": true,
@@ -338,25 +337,20 @@ fn serialize_ws_event(event: WsStreamEvent) -> serde_json::Value {
 
 #[derive(Default)]
 struct ParsedChatPayload {
-    conversation_id: Option<String>,
     message: Option<String>,
     profile_id: Option<String>,
     thinking_mode: Option<ThinkingLevel>,
 }
 
-fn parse_chat_payload(text: &str, active_conversation: &Option<String>) -> ParsedChatPayload {
+fn parse_chat_payload(text: &str) -> ParsedChatPayload {
     if let Ok(request) = serde_json::from_str::<WsChatRequest>(text) {
         return ParsedChatPayload {
-            conversation_id: request
-                .conversation_id
-                .or_else(|| active_conversation.clone()),
             message: Some(request.message),
             profile_id: request.profile_id,
             thinking_mode: request.thinking_mode,
         };
     }
     ParsedChatPayload {
-        conversation_id: active_conversation.clone(),
         message: Some(text.to_owned()),
         profile_id: None,
         thinking_mode: None,
@@ -447,20 +441,17 @@ mod tests {
     fn parse_chat_payload_reads_profile_and_thinking_mode() {
         let payload = parse_chat_payload(
             r#"{"conversation_id":"conv-1","message":"hello","profile_id":"primary","thinking_mode":"high"}"#,
-            &None,
         );
 
-        assert_eq!(payload.conversation_id.as_deref(), Some("conv-1"));
         assert_eq!(payload.message.as_deref(), Some("hello"));
         assert_eq!(payload.profile_id.as_deref(), Some("primary"));
         assert_eq!(payload.thinking_mode, Some(ThinkingLevel::High));
     }
 
     #[test]
-    fn parse_chat_payload_uses_active_conversation_for_plain_text() {
-        let payload = parse_chat_payload("hello", &Some("active-conv".to_owned()));
+    fn parse_chat_payload_accepts_plain_text() {
+        let payload = parse_chat_payload("hello");
 
-        assert_eq!(payload.conversation_id.as_deref(), Some("active-conv"));
         assert_eq!(payload.message.as_deref(), Some("hello"));
         assert_eq!(payload.profile_id, None);
         assert_eq!(payload.thinking_mode, None);

@@ -5,7 +5,10 @@ use chrono::Utc;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use rushdino_common::{models::Message, models::Role, AppError, Result};
+use rushdino_common::{
+    models::{Message, Role, MAIN_CONVERSATION_ID},
+    AppError, Result,
+};
 use rushdino_providers::Provider;
 
 use crate::{
@@ -42,6 +45,11 @@ pub struct AgentTurnCtx {
 }
 
 async fn run_agent_turn(ctx: AgentTurnCtx, conversation_id: &str, input: &str) -> Result<String> {
+    if conversation_id == MAIN_CONVERSATION_ID {
+        return Err(AppError::Validation(
+            "scheduled agent turns cannot target the main conversation".to_owned(),
+        ));
+    }
     let registry = ctx
         .registry
         .upgrade()
@@ -329,7 +337,10 @@ pub fn cron_manage_tool(
                                     existing_id
                                 } else {
                                     ctx.conversation
-                                        .create_conversation(title.as_deref().unwrap_or("Scheduled task"))
+                                        .create_conversation_with_id(
+                                            &Uuid::new_v4().to_string(),
+                                            title.as_deref().unwrap_or("Scheduled task"),
+                                        )
                                         .await?
                                         .id
                                 };

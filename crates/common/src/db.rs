@@ -65,7 +65,9 @@ mod tests {
     #[tokio::test]
     async fn migration_002_applies_cleanly() {
         let pool = SqlitePool::connect(":memory:").await.expect("in-memory db");
-        run_migrations(&pool).await.expect("migrations should apply");
+        run_migrations(&pool)
+            .await
+            .expect("migrations should apply");
 
         // Verify new columns exist by inserting a row that uses them.
         sqlx::query(
@@ -118,5 +120,88 @@ mod tests {
         .execute(&pool)
         .await
         .expect("usage_metrics should accept ttft_ms and total_ms columns");
+    }
+
+    #[tokio::test]
+    async fn migration_020_collapses_user_conversations_into_main() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("in-memory db");
+        let mut before = sqlx::migrate!("./migrations");
+        before.migrations = std::borrow::Cow::Owned(
+            before
+                .migrations
+                .iter()
+                .filter(|m| m.version < 20)
+                .cloned()
+                .collect(),
+        );
+        before.run(&pool).await.expect("migrations up to 019");
+
+        let ts = "2026-01-01T00:00:00Z";
+        for (id, kind) in [
+            ("old-chat", "user"),
+            ("tg-42", "user"),
+            ("sub-agent", "agent"),
+        ] {
+            sqlx::query(
+                "INSERT INTO conversations (id, title, kind, created_at, updated_at) \
+                 VALUES (?1, ?1, ?2, ?3, ?3)",
+            )
+            .bind(id)
+            .bind(kind)
+            .bind(ts)
+            .execute(&pool)
+            .await
+            .expect("seed conversation");
+            sqlx::query(
+                "INSERT INTO messages (id, conversation_id, role, content, created_at) \
+                 VALUES (?1, ?2, 'user', 'hi', ?3)",
+            )
+            .bind(format!("m-{id}"))
+            .bind(id)
+            .bind(ts)
+            .execute(&pool)
+            .await
+            .expect("seed message");
+        }
+        sqlx::query(
+            "INSERT INTO gateway_sessions (id, channel_id, sender_id, conversation_id, last_active) \
+             VALUES ('gs1', 'telegram', '42', 'main::telegram', ?1)",
+        )
+        .bind(ts)
+        .execute(&pool)
+        .await
+        .expect("seed gateway session");
+
+        run_migrations(&pool).await.expect("apply 020");
+
+        let ids: Vec<(String, String)> =
+            sqlx::query_as("SELECT id, kind FROM conversations ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .expect("list conversations");
+        assert_eq!(
+            ids,
+            vec![
+                ("main".to_owned(), "user".to_owned()),
+                ("sub-agent".to_owned(), "agent".to_owned()),
+            ]
+        );
+        let orphan_messages: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM messages WHERE conversation_id IN ('old-chat', 'tg-42')",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("count messages");
+        assert_eq!(orphan_messages, 0);
+        let gateway_conversation: String =
+            sqlx::query_scalar("SELECT conversation_id FROM gateway_sessions WHERE id = 'gs1'")
+                .fetch_one(&pool)
+                .await
+                .expect("gateway session");
+        assert_eq!(gateway_conversation, "main");
     }
 }

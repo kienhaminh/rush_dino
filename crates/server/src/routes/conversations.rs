@@ -102,12 +102,3 @@ async fn build_latest_metrics(
         measured_at: usage.created_at,
     }))
 }
-
-pub async fn delete_conversation(
-    Path(id): Path<String>,
-    State(state): State<AppState>,
-) -> Result<Json<serde_json::Value>> {
-    let engine = state.engine()?;
-    engine.delete_conversation(&id).await?;
-    Ok(Json(serde_json::json!({"deleted": true})))
-}

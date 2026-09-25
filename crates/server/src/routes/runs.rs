@@ -16,7 +16,6 @@ use crate::state::AppState;
 #[serde(rename_all = "camelCase")]
 pub struct CreateRunRequest {
     pub message: String,
-    pub conversation_id: Option<String>,
     pub session_id: Option<String>,
 }
 
@@ -49,7 +48,7 @@ pub async fn create_run(
         .session_id
         .unwrap_or_else(|| format!("ui-run-{}", Uuid::new_v4()));
     let (run, _result_rx) = engine
-        .submit_http_run(&session_id, payload.conversation_id, &payload.message)
+        .submit_http_run(&session_id, &payload.message)
         .await?;
     Ok(Json(run))
 }

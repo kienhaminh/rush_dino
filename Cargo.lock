@@ -3646,7 +3646,6 @@ dependencies = [
  "chrono",
  "pulldown-cmark",
  "reqwest 0.12.28",
- "rushdino-agent",
  "rushdino-common",
  "rushdino-gateway",
  "serde_json",

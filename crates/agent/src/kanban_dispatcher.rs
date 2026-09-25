@@ -208,7 +208,7 @@ impl KanbanDispatcher {
         let conv_id = agent_name.to_lowercase().replace(' ', "-");
         let conv_title = format!("{agent_name}: {}", title_from(&task.title));
         self.conversation
-            .create_agent_conversation(&conv_id, &conv_title)
+            .create_conversation_with_id(&conv_id, &conv_title)
             .await?;
 
         // Record the conversation ID against the task so it is traceable in the UI.

@@ -218,7 +218,7 @@ async fn mark_running_transitions_queued_to_running_and_clears_queue_position() 
 }
 
 #[tokio::test]
-async fn enqueue_lanes_independent_across_sessions() {
+async fn enqueue_lanes_independent_across_conversations() {
     let runtime = create_runtime().await;
 
     let (run_a1, started_a1) = runtime
@@ -238,16 +238,47 @@ async fn enqueue_lanes_independent_across_sessions() {
         .await
         .expect("submit B2");
 
-    assert!(started_a1, "first run in session A starts immediately");
-    assert!(started_b1, "first run in session B starts immediately");
-    assert!(!started_a2, "second run in session A is queued");
-    assert!(!started_b2, "second run in session B is queued");
+    assert!(started_a1, "first run in conversation A starts immediately");
+    assert!(started_b1, "first run in conversation B starts immediately");
+    assert!(!started_a2, "second run in conversation A is queued");
+    assert!(!started_b2, "second run in conversation B is queued");
     assert_eq!(run_a1.state, RunState::Running);
     assert_eq!(run_b1.state, RunState::Running);
     assert_eq!(run_a2.state, RunState::Queued);
     assert_eq!(run_a2.queue_position, Some(1));
     assert_eq!(run_b2.state, RunState::Queued);
     assert_eq!(run_b2.queue_position, Some(1));
+}
+
+#[tokio::test]
+async fn runs_from_different_sessions_on_one_conversation_are_serialized() {
+    let runtime = create_runtime().await;
+
+    let (desktop, desktop_started) = runtime
+        .submit_assistant_run("ws-desktop", "main", "Desktop", "hi", "openai", "gpt-5")
+        .await
+        .expect("submit desktop run");
+    let (telegram, telegram_started) = runtime
+        .submit_assistant_run("gw-telegram", "main", "Telegram", "yo", "openai", "gpt-5")
+        .await
+        .expect("submit telegram run");
+
+    assert!(desktop_started);
+    assert!(!telegram_started, "second session on main waits its turn");
+    assert_eq!(telegram.state, RunState::Queued);
+    assert_eq!(telegram.queue_position, Some(1));
+
+    runtime
+        .mark_completed(&desktop.id, "desktop finished")
+        .await
+        .expect("complete desktop run");
+    let next = runtime
+        .finish_assistant_run(&desktop.id)
+        .await
+        .expect("advance lane");
+    assert_eq!(next.as_deref(), Some(telegram.id.as_str()));
+    let telegram = runtime.get_run(&telegram.id).await.expect("reload");
+    assert_eq!(telegram.state, RunState::Running);
 }
 
 #[tokio::test]

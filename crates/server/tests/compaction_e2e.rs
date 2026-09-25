@@ -237,23 +237,8 @@ async fn compaction_marker_appears_after_context_overflow() {
 
     let (app, pool) = create_live_app(&home, &live_provider).await;
 
-    // 1. Create a session.
-    let (status, created_session) = send_json(
-        &app,
-        Method::POST,
-        "/api/sessions",
-        json!({ "title": "Compaction E2E" }),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "create session failed: {created_session}"
-    );
-    let session_id = created_session["id"]
-        .as_str()
-        .expect("session id")
-        .to_owned();
+    // 1. All chat runs land in the single main conversation.
+    let session_id = "main".to_owned();
 
     // 2. Seed 20 messages with 400 chars each.
     //    Estimated tokens: 20 * (400/4) = 2 000, which exceeds the 75 % threshold
@@ -265,14 +250,14 @@ async fn compaction_marker_appears_after_context_overflow() {
     let (status, response) = send_json(
         &app,
         Method::POST,
-        &format!("/api/sessions/{session_id}/messages"),
+        "/api/chat",
         json!({ "message": "What is 2 + 2? Reply with just the number." }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "chat request failed: {response}");
 
     // The agent should answer the question (not re-initialise).
-    let reply = response["reply"].as_str().unwrap_or("").trim().to_owned();
+    let reply = response["content"].as_str().unwrap_or("").trim().to_owned();
     assert!(
         !reply.is_empty(),
         "expected a non-empty reply from the agent"

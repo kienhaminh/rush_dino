@@ -63,6 +63,10 @@ impl Message {
     }
 }
 
+/// The single operator conversation. Every user-facing surface (desktop app,
+/// channels, mobile) reads and writes this history.
+pub const MAIN_CONVERSATION_ID: &str = "main";
+
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct Conversation {
     pub id: String,

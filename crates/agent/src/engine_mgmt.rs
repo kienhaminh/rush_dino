@@ -86,22 +86,11 @@ impl crate::engine::AgentEngine {
         self.conversation.get_messages(id).await
     }
 
-    pub async fn delete_conversation(&self, id: &str) -> Result<()> {
-        self.conversation.delete_conversation(id).await
-    }
-
-    pub async fn create_session(
-        &self,
-        title: &str,
-    ) -> Result<rushdino_common::models::Conversation> {
-        self.conversation.create_conversation(title).await
-    }
-
     /// Creates the main workspace session with the fixed ID `"main"` if it does
     /// not yet exist. Safe to call on every startup (uses INSERT OR IGNORE).
     pub async fn ensure_main_session(&self) -> Result<rushdino_common::models::Conversation> {
         self.conversation
-            .create_conversation_with_id("main", "Main")
+            .create_conversation_with_id(rushdino_common::models::MAIN_CONVERSATION_ID, "Main")
             .await
     }
 
@@ -110,13 +99,6 @@ impl crate::engine::AgentEngine {
         id: &str,
     ) -> Result<crate::conversation::ConversationRecord> {
         self.conversation.get_conversation_record(id).await
-    }
-
-    pub async fn archive_session(
-        &self,
-        id: &str,
-    ) -> Result<crate::conversation::ConversationRecord> {
-        self.conversation.archive_conversation(id).await
     }
 
     pub async fn reset_session(&self, id: &str) -> Result<()> {

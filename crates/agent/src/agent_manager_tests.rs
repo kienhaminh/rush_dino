@@ -225,3 +225,20 @@ fn bundled_agent_templates_enable_agent_inbox() {
         );
     }
 }
+
+#[test]
+fn save_rejects_names_colliding_with_main_conversation() {
+    let dir = temp_dir();
+    fs::create_dir_all(&dir).unwrap();
+    let manager = AgentManager::new(dir.clone());
+
+    for name in ["main", "Main"] {
+        assert!(
+            manager.save(&sample_template(name)).is_err(),
+            "{name} must be rejected"
+        );
+    }
+    assert!(manager.save(&sample_template("main helper")).is_ok());
+
+    let _ = fs::remove_dir_all(&dir);
+}
