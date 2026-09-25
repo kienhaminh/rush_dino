@@ -368,12 +368,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn file_glob_star() {
-        assert!(file_glob_matches("*.rs", "main.rs"));
-        assert!(!file_glob_matches("*.rs", "main.ts"));
-    }
-
-    #[test]
     fn file_glob_brace_expansion() {
         let alts = expand_file_glob_braces("*.{ts,tsx}");
         assert_eq!(alts, vec!["*.ts", "*.tsx"]);

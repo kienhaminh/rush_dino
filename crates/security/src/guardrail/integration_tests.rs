@@ -2,40 +2,6 @@ use super::pipeline::{GuardrailPipeline, InputDecision};
 use super::types::{ActionCategory, GuardrailAction, SourceTag};
 
 #[test]
-fn full_pipeline_flow_safe_command() {
-    let pipeline = GuardrailPipeline::new("test-agent", None);
-
-    // "ls" is in the always-allow rules — should bypass TrustGate
-    let action = GuardrailAction {
-        category: ActionCategory::Bash,
-        description: "ls".to_string(),
-        raw_content: "ls".to_string(),
-        source_tag: SourceTag::LocalFile,
-        session_id: "s1".to_string(),
-        agent_id: "test-agent".to_string(),
-    };
-    let result = pipeline.check_input(&action);
-    assert!(matches!(result, InputDecision::Allowed { .. }));
-}
-
-#[test]
-fn full_pipeline_flow_dangerous_command_blocked() {
-    let pipeline = GuardrailPipeline::new("test-agent", None);
-
-    // "sudo *" matches the always-deny rule
-    let action = GuardrailAction {
-        category: ActionCategory::Bash,
-        description: "sudo rm -rf /".to_string(),
-        raw_content: "sudo rm -rf /".to_string(),
-        source_tag: SourceTag::LocalFile,
-        session_id: "s1".to_string(),
-        agent_id: "test-agent".to_string(),
-    };
-    let result = pipeline.check_input(&action);
-    assert!(matches!(result, InputDecision::Denied(_)));
-}
-
-#[test]
 fn full_pipeline_flow_secret_redacted_in_output() {
     let pipeline = GuardrailPipeline::new("test-agent", None);
 

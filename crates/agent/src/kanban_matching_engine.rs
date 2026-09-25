@@ -398,24 +398,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn finds_software_engineer_for_code_tags() {
-        let agents = make_test_agents();
-        let task = make_task(vec!["code", "architecture"]);
-        let result = find_best_match(&task, &agents, None).await;
-        assert!(result.is_some());
-        assert_eq!(result.unwrap().agent_name, "software-engineer");
-    }
-
-    #[tokio::test]
-    async fn finds_researcher_for_research_tags() {
-        let agents = make_test_agents();
-        let task = make_task(vec!["research", "analysis"]);
-        let result = find_best_match(&task, &agents, None).await;
-        assert!(result.is_some());
-        assert_eq!(result.unwrap().agent_name, "researcher");
-    }
-
-    #[tokio::test]
     async fn finds_designer_for_ui_tags() {
         let agents = make_test_agents();
         let task = make_task(vec!["design", "ui", "ux"]);

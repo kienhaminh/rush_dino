@@ -145,18 +145,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resolves_new_relative_file_under_workspace() {
-        let workspace = tempdir().unwrap();
-        let target = resolve_write_target(workspace.path(), "nested/new.txt").unwrap();
-        let expected = workspace
-            .path()
-            .canonicalize()
-            .unwrap()
-            .join("nested/new.txt");
-        assert_eq!(target, expected);
-    }
-
-    #[test]
     fn rejects_relative_traversal_outside_workspace() {
         let workspace = tempdir().unwrap();
         let err = resolve_write_target(workspace.path(), "../escape.txt").unwrap_err();

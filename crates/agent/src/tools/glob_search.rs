@@ -260,43 +260,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn basic_star_pattern() {
-        assert!(glob_matches("*.rs", "main.rs"));
-        assert!(!glob_matches("*.rs", "src/main.rs"));
-    }
+    fn glob_syntax_patterns() {
+        let cases = [
+            ("*.rs", "main.rs", true),
+            ("*.rs", "src/main.rs", false),
+            ("**/*.rs", "main.rs", true),
+            ("**/*.rs", "src/main.rs", true),
+            ("**/*.rs", "a/b/c/main.rs", true),
+            ("**/*.rs", "main.ts", false),
+            ("*.{ts,tsx}", "app.ts", true),
+            ("*.{ts,tsx}", "app.tsx", true),
+            ("*.{ts,tsx}", "app.js", false),
+            ("[abc].txt", "a.txt", true),
+            ("[abc].txt", "d.txt", false),
+            ("?.txt", "a.txt", true),
+            ("?.txt", "ab.txt", false),
+            ("src/**/*.ts", "src/app.ts", true),
+            ("src/**/*.ts", "src/components/App.ts", true),
+            ("src/**/*.ts", "lib/app.ts", false),
+        ];
 
-    #[test]
-    fn double_star_pattern() {
-        assert!(glob_matches("**/*.rs", "main.rs"));
-        assert!(glob_matches("**/*.rs", "src/main.rs"));
-        assert!(glob_matches("**/*.rs", "a/b/c/main.rs"));
-        assert!(!glob_matches("**/*.rs", "main.ts"));
-    }
-
-    #[test]
-    fn brace_expansion() {
-        assert!(glob_matches("*.{ts,tsx}", "app.ts"));
-        assert!(glob_matches("*.{ts,tsx}", "app.tsx"));
-        assert!(!glob_matches("*.{ts,tsx}", "app.js"));
-    }
-
-    #[test]
-    fn character_class() {
-        assert!(glob_matches("[abc].txt", "a.txt"));
-        assert!(!glob_matches("[abc].txt", "d.txt"));
-    }
-
-    #[test]
-    fn question_mark() {
-        assert!(glob_matches("?.txt", "a.txt"));
-        assert!(!glob_matches("?.txt", "ab.txt"));
-    }
-
-    #[test]
-    fn prefix_path_pattern() {
-        assert!(glob_matches("src/**/*.ts", "src/app.ts"));
-        assert!(glob_matches("src/**/*.ts", "src/components/App.ts"));
-        assert!(!glob_matches("src/**/*.ts", "lib/app.ts"));
+        for (pattern, path, expected) in cases {
+            assert_eq!(
+                glob_matches(pattern, path),
+                expected,
+                "pattern {pattern:?}, path {path:?}"
+            );
+        }
     }
 
     #[tokio::test]

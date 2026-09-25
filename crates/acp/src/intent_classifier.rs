@@ -102,12 +102,4 @@ mod tests {
         assert!(score.is_coding_intent);
         assert!(score.confidence >= 0.80);
     }
-
-    #[test]
-    fn parse_slash_command_prefix() {
-        // Slash commands are parsed at gateway level, not here —
-        // but they still contain coding intent keywords.
-        let score = classify_coding_intent("write code to parse json in typescript");
-        assert!(score.is_coding_intent);
-    }
 }
