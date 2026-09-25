@@ -10,10 +10,11 @@ use super::{
     io::{make_input, model_matches},
     no_launch,
     run::{run_bounded, RawOutcome, EXITED_OK},
-    InvocationOutcome, OwnedProcessIdentity,
+    InvocationOutcome, OwnedProcessIdentity, StopSignal,
 };
 
 /// Run a configured fake probe after the caller has durably written launch intent.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::orchestration) async fn invoke<F, Fut, E>(
     config: &FakeProbeConfig,
     class: ProbeClass,
@@ -21,6 +22,7 @@ pub(in crate::orchestration) async fn invoke<F, Fut, E>(
     requested_model: Option<&str>,
     timeout: Duration,
     output_limit: usize,
+    stop: StopSignal,
     on_spawn: F,
 ) -> InvocationOutcome
 where
@@ -40,6 +42,7 @@ where
         input,
         timeout,
         output_limit,
+        stop,
         on_spawn,
     )
     .await;

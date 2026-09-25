@@ -23,6 +23,8 @@ pub(in crate::orchestration) enum PlanningVerdict {
     },
     /// A child may have run or still own effects; holds stay and nothing retries.
     Unknown { code: &'static str },
+    /// The owner stopped and reaped the whole tree for a fence; usage stays unknown and held.
+    Stopped { code: &'static str },
     /// Known completed attempt without an admissible plan. Counts and may be repaired.
     Rejected {
         code: &'static str,
@@ -64,6 +66,14 @@ impl WorkStore {
                 true,
             ),
             PlanningVerdict::Unknown { .. } => (ReservationSettlement::Unknown, false, false),
+            PlanningVerdict::Stopped { .. } => (
+                ReservationSettlement::Finished {
+                    actual_tokens: None,
+                    actual_cost_usd: None,
+                },
+                true,
+                false,
+            ),
             PlanningVerdict::Rejected { usage, .. } | PlanningVerdict::Valid { usage, .. } => (
                 ReservationSettlement::Finished {
                     actual_tokens: usage.tokens,
@@ -78,6 +88,20 @@ impl WorkStore {
         let next = match verdict {
             PlanningVerdict::Unknown { code } => {
                 set_attempt(&mut tx, attempt_id, "unknown", code, None, None, None, None).await?;
+                None
+            }
+            PlanningVerdict::Stopped { .. } => {
+                set_attempt(
+                    &mut tx,
+                    attempt_id,
+                    "failed",
+                    "work_cancelled",
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .await?;
                 None
             }
             PlanningVerdict::NoLaunch { code, .. } => {

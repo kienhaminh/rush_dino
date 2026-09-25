@@ -77,7 +77,9 @@ pub(super) async fn get_work(
     };
     let budget: PilotBudget = super::decode(row.try_get("budget_limits_json")?, "budget snapshot")?;
     let budget_summary = ledger::summary_tx(&mut tx, owner, work_id, &budget).await?;
-    let snapshot = snapshot(row, budget_summary)?;
+    let mut snapshot = snapshot(row, budget_summary)?;
+    snapshot["cancellation"] =
+        super::cancellation::cancellation_tx(&mut tx, owner, work_id).await?;
     tx.commit().await?;
     Ok(Some(snapshot))
 }

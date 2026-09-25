@@ -1,8 +1,9 @@
 //! Planner dispatch driven by durable state: the oldest queued Work without a revision
 //! launches one fixture planning attempt on exactly the binding its resume validated.
 use super::{
+    cancel_service::barrier,
     connection_context as context,
-    invocation::{self, PlannerOutcome},
+    invocation::{self, PlannerOutcome, StopSignal},
     launch_window::LaunchWindow,
     work_store::{PlannerUsage, PlanningLaunch, PlanningVerdict, StoreError},
     NoLaunchProof, OrchestrationService, PilotApiError,
@@ -25,6 +26,7 @@ struct PlanningPolicy {
 }
 
 struct Dispatch {
+    work: String,
     launch: PlanningLaunch,
     config: FakeProbeConfig,
     policy: PlanningPolicy,
@@ -50,8 +52,9 @@ impl OrchestrationService {
                     return;
                 }
             };
+            let stop = self.register_launch(&dispatch.launch.attempt_id, &dispatch.work);
             window.close();
-            self.run_planning(dispatch).await;
+            self.run_planning(dispatch, stop).await;
         }
     }
 
@@ -117,6 +120,7 @@ impl OrchestrationService {
             {
                 Ok(launch) => {
                     return Ok(Some(Dispatch {
+                        work: work.clone(),
                         launch,
                         config,
                         policy,
@@ -140,17 +144,26 @@ impl OrchestrationService {
         Ok(None)
     }
 
-    async fn run_planning(&self, dispatch: Dispatch) {
+    async fn run_planning(&self, dispatch: Dispatch, mut stop: StopSignal) {
         let Dispatch {
+            work,
             mut launch,
             config,
             policy,
         } = dispatch;
+        let barriers = self.barrier_dir();
         let output_limit =
             usize::try_from(config.max_output_bytes.min(policy.budget.max_output_bytes))
                 .unwrap_or(usize::MAX);
         loop {
+            barrier(barriers.as_deref(), "planning-before-launch").await;
             let window = LaunchWindow::open(&self.launch_gate).await;
+            // The durable fence is read inside the window: a committed cancel is never launched.
+            let fenced = self
+                .store
+                .invocation_fenced(&launch.attempt_id)
+                .await
+                .unwrap_or(true);
             // Recheck binary/context after committed intent; a change is positive no-launch evidence.
             let unchanged = match self.connection(&launch.connection_id) {
                 Ok(profile) => context::inspect(profile)
@@ -161,8 +174,10 @@ impl OrchestrationService {
             let timeout = (launch.deadline - Utc::now())
                 .to_std()
                 .unwrap_or(Duration::ZERO);
-            let (result, verdict) = if !unchanged || timeout.is_zero() {
-                let code = if unchanged {
+            let (result, verdict) = if fenced || !unchanged || timeout.is_zero() {
+                let code = if fenced {
+                    "work_cancelled"
+                } else if unchanged {
                     "deadline_expired"
                 } else {
                     "connection_context_changed"
@@ -178,14 +193,22 @@ impl OrchestrationService {
                 let record_id = launch.attempt_id.clone();
                 let store = self.store.clone();
                 let recorded = window.clone();
+                let hold = barriers.clone();
                 let outcome = invocation::invoke_planner(
                     &config,
                     launch.input.clone(),
                     timeout,
                     output_limit,
+                    stop.clone(),
                     move |identity| async move {
+                        barrier(hold.as_deref(), "planning-after-spawn").await;
                         store
-                            .record_process(&record_id, identity.pid, &identity.invocation_token)
+                            .record_process(
+                                &record_id,
+                                identity.pid,
+                                &identity.invocation_token,
+                                identity.start_marker.as_deref(),
+                            )
                             .await?;
                         recorded.close();
                         Ok::<_, StoreError>(())
@@ -201,12 +224,17 @@ impl OrchestrationService {
             } else {
                 LaunchWindow::open(&self.launch_gate).await
             };
-            match self
+            let finished = self
                 .store
                 .finish_planning(&launch.attempt_id, &result, verdict, config.timeout_ms)
-                .await
-            {
-                Ok(Some(next)) => launch = next,
+                .await;
+            self.release_launch(&launch.attempt_id);
+            match finished {
+                Ok(Some(next)) => {
+                    // Registered inside the window that admitted the repair intent.
+                    stop = self.register_launch(&next.attempt_id, &work);
+                    launch = next;
+                }
                 Ok(None) => return,
                 Err(_) => {
                     tracing::error!(
@@ -248,7 +276,9 @@ fn evaluate(
     let effective_model = reply
         .and_then(|r| r.effective_model)
         .map(|_| rushdino_common::orchestration::FIXTURE_MODEL.to_owned());
-    let verdict = if !known {
+    let verdict = if outcome.code == invocation::STOP_REQUESTED && outcome.process_stopped {
+        PlanningVerdict::Stopped { code: outcome.code }
+    } else if !known {
         PlanningVerdict::Unknown { code: outcome.code }
     } else if outcome.identity.is_none() {
         PlanningVerdict::NoLaunch {
@@ -268,6 +298,7 @@ fn evaluate(
     let code = match &verdict {
         PlanningVerdict::NoLaunch { code, .. }
         | PlanningVerdict::Unknown { code }
+        | PlanningVerdict::Stopped { code }
         | PlanningVerdict::Rejected { code, .. } => *code,
         PlanningVerdict::Valid { .. } => "plan_valid",
     };

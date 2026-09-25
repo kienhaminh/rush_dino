@@ -11,7 +11,7 @@ use axum::{
     http::StatusCode,
     Extension, Json,
 };
-use rushdino_common::orchestration::{command_digest, parse_resume};
+use rushdino_common::orchestration::{command_digest, command_operation, parse_resume};
 use serde_json::Value;
 pub async fn work_command(
     State(state): State<AppState>,
@@ -21,11 +21,15 @@ pub async fn work_command(
 ) -> Result<(StatusCode, Json<Value>), PilotApiError> {
     let service = &state.orchestration;
     let owner = owner(service, principal)?;
+    if command_operation(&body).as_deref() == Some("cancel") {
+        let (status, v) = service.submit_cancel(&owner, &work, &body).await?;
+        return Ok((status, Json(v)));
+    }
     let c = parse_resume(&body).map_err(|_| {
         PilotApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "invalid_work_command",
-            "Only a valid resume command is implemented in this slice.",
+            "Only valid resume and cancel commands are implemented in this slice.",
         )
     })?;
     let digest =
@@ -67,6 +71,10 @@ pub async fn work_command(
     // budget stays waiting and is rejected below with its specific limit code.
     if snapshot["state"] == "failed" && snapshot["reason"] == "budget_exhausted" {
         return Err(error("deadline_expired"));
+    }
+    // Resume cannot clear a cancel fence; no new command ID bypasses it.
+    if !snapshot["cancellation"].is_null() {
+        return Err(error("work_cancelled"));
     }
     let report = service
         .connection_report(&owner, Some(&work), c.payload.task)

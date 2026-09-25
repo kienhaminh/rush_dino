@@ -32,6 +32,10 @@ pub struct PilotConfig {
     pub budgets: Vec<PilotBudget>,
     #[serde(default)]
     pub connection_profiles: Vec<PilotConnectionProfile>,
+    /// Test-mode only: directory of named barrier/fault files the server honors at
+    /// fixed launch and cancel points, so integration tests can force exact interleavings.
+    #[serde(default)]
+    pub test_barrier_dir: Option<PathBuf>,
 }
 
 /// A canonical local repository and its approved bounds.
@@ -282,6 +286,7 @@ pub enum PilotSetupErrorCode {
     InvalidConnectionProfile,
     UnknownProviderProfile,
     FakeRequiresTestMode,
+    TestBarrierRequiresTestMode,
 }
 
 /// A sanitized validation error; fields and messages never include config values.

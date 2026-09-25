@@ -22,6 +22,7 @@ struct RetainedEnvelope {
 enum Target {
     Probe { connection_id: String },
     Resume { work_id: String },
+    Cancel { work_id: String },
 }
 
 pub(super) async fn persist_probe(
@@ -64,6 +65,27 @@ pub(super) async fn read_resume(path: &Path, work_id: &str) -> Result<(PathBuf, 
     read(
         path,
         Target::Resume {
+            work_id: work_id.to_owned(),
+        },
+    )
+    .await
+}
+
+pub(super) async fn persist_cancel(path: &Path, work_id: &str, bytes: &[u8]) -> Result<PathBuf> {
+    persist(
+        path,
+        Target::Cancel {
+            work_id: work_id.to_owned(),
+        },
+        bytes,
+    )
+    .await
+}
+
+pub(super) async fn read_cancel(path: &Path, work_id: &str) -> Result<(PathBuf, Vec<u8>)> {
+    read(
+        path,
+        Target::Cancel {
             work_id: work_id.to_owned(),
         },
     )

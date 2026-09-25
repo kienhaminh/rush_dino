@@ -59,6 +59,25 @@ if args == ["--rushdino-plan-v1"]:
     if not clean_env or request.get("protocolVersion") != 1:
         sys.exit(3)
     first_repairable = mode in ("plan-repair", "plan-repair-hold") and request.get("repair") is None
+    if mode in ("plan-tree", "plan-escape"):
+        # A worker with one descendant; plan-escape's descendant leaves the process group.
+        (home / "worker.pid").write_text(str(os.getpid()), encoding="utf-8")
+        child = os.fork()
+        if child == 0:
+            if mode == "plan-escape":
+                os.setsid()
+            quiet = os.open(os.devnull, os.O_RDWR)
+            for fd in (0, 1, 2):
+                os.dup2(quiet, fd)
+            (home / "descendant.pid").write_text(str(os.getpid()), encoding="utf-8")
+            time.sleep(8)
+            os._exit(0)
+        while not (home / "descendant.pid").exists():
+            time.sleep(0.01)
+        (home / "plan-started").write_text("started", encoding="utf-8")
+        deadline = time.monotonic() + 8
+        while not (home / "plan-release").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
     if mode == "plan-hold" or (mode == "plan-repair-hold" and first_repairable):
         (home / "plan-started").write_text("started", encoding="utf-8")
         deadline = time.monotonic() + 4
@@ -577,6 +596,29 @@ impl ProbeServer {
         let body = serde_json::from_slice(&bytes)
             .unwrap_or_else(|_| json!({"raw": String::from_utf8_lossy(&bytes)}));
         (status, body)
+    }
+
+    /// Send a signed request whose connection may be lost (e.g. an injected crash).
+    pub async fn try_request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Value,
+        secret: &str,
+    ) -> Option<u16> {
+        let bytes = serde_json::to_vec(&body).unwrap();
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap()
+            .request(method.parse().unwrap(), format!("{}{path}", self.url))
+            .header("content-type", "application/json")
+            .header("authorization", fixture::auth(method, path, &bytes, secret))
+            .body(bytes)
+            .send()
+            .await
+            .ok()
+            .map(|response| response.status().as_u16())
     }
 
     pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {

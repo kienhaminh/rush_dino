@@ -6,7 +6,7 @@ use rushdino_common::orchestration::{parse_planner_reply, FakeProbeConfig, Plann
 
 use super::{
     run::{raw_no_launch, run_bounded, RawOutcome, EXITED_OK},
-    OwnedProcessIdentity,
+    OwnedProcessIdentity, StopSignal,
 };
 
 /// Sanitized planner result. It carries the parsed envelope, never raw stdout/stderr.
@@ -23,6 +23,7 @@ pub(in crate::orchestration) async fn invoke_planner<F, Fut, E>(
     input: Vec<u8>,
     timeout: Duration,
     output_limit: usize,
+    stop: StopSignal,
     on_spawn: F,
 ) -> PlannerOutcome
 where
@@ -38,6 +39,7 @@ where
             input,
             timeout,
             output_limit,
+            stop,
             on_spawn,
         )
         .await

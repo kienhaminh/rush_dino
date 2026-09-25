@@ -10,11 +10,11 @@ use tokio::{io::AsyncWriteExt, time::Instant};
 #[cfg(not(unix))]
 use super::process::stop_child;
 #[cfg(unix)]
-use super::process::{ensure_group_stopped, stop_group_and_reap, ProcessGroupGuard};
+use super::process::{ensure_group_stopped, stop_tree, ProcessGroupGuard};
 use super::process::{failed_after_spawn, fixture_command};
 use super::{
     io::{abort_and_join, read_bounded, CapturedBytes, MAX_CAPTURE_BYTES},
-    OwnedProcessIdentity,
+    OwnedProcessIdentity, StopSignal,
 };
 
 /// Process-level result shared by every bounded fixture protocol. `stdout` is
@@ -29,6 +29,14 @@ pub(super) struct RawOutcome {
 
 /// Neutral code emitted by [`run_bounded`] when the protocol reply may be parsed.
 pub(super) const EXITED_OK: &str = "exited_ok";
+/// The owner stopped the child because its Work was fenced; usage stays unknown.
+pub(in crate::orchestration) const STOP_REQUESTED: &str = "stop_requested";
+
+enum Ended<T> {
+    Exited(T),
+    TimedOut,
+    StopRequested,
+}
 
 pub(super) fn raw_no_launch(code: &'static str) -> RawOutcome {
     RawOutcome {
@@ -54,13 +62,16 @@ fn raw_completed(code: &'static str, identity: OwnedProcessIdentity, known: bool
 ///
 /// The callback receives the child identity immediately after spawn. Its failure is
 /// fail-closed: the process group is stopped where possible and the returned effects
-/// remain unknown because durable ownership could not be recorded.
+/// remain unknown because durable ownership could not be recorded. A raised `stop`
+/// signal never spawns, and stops a running child through the same path as timeout.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn run_bounded<F, Fut, E>(
     config: &FakeProbeConfig,
     args: &[&str],
     input: Vec<u8>,
     timeout: Duration,
     output_limit: usize,
+    mut stop: StopSignal,
     on_spawn: F,
 ) -> RawOutcome
 where
@@ -68,6 +79,9 @@ where
     Fut: Future<Output = Result<(), E>>,
 {
     let deadline = Instant::now() + timeout.min(Duration::from_millis(config.timeout_ms));
+    if *stop.borrow() {
+        return raw_no_launch("work_cancelled");
+    }
     let mut child = match tokio::time::timeout_at(deadline, fixture_command(config, args)).await {
         Ok(Ok(_)) if Instant::now() >= deadline => return raw_no_launch("deadline_expired"),
         Ok(Ok(mut command)) => match command.spawn() {
@@ -86,9 +100,15 @@ where
             effects_known: false,
         };
     };
+    // Captured before the child can exit and be reaped, so the marker names this child.
+    #[cfg(unix)]
+    let start_marker = super::proc_table::start_marker(pid);
+    #[cfg(not(unix))]
+    let start_marker = None;
     let identity = OwnedProcessIdentity {
         pid,
         invocation_token: uuid::Uuid::new_v4().to_string(),
+        start_marker,
     };
     #[cfg(unix)]
     let mut group = ProcessGroupGuard::new(pid);
@@ -151,7 +171,7 @@ where
     let callback = tokio::time::timeout_at(deadline, on_spawn(identity.clone())).await;
     if !matches!(callback, Ok(Ok(()))) {
         #[cfg(unix)]
-        let stopped = stop_group_and_reap(&mut child, &mut group).await;
+        let stopped = stop_tree(&mut child, &mut group).await;
         #[cfg(not(unix))]
         let stopped = stop_child(&mut child).await;
         abort_and_join(stdin_task, stdout_task, stderr_task).await;
@@ -164,17 +184,31 @@ where
         };
     }
 
-    let run = async {
-        tokio::join!(
-            child.wait(),
-            &mut stdin_task,
-            &mut stdout_task,
-            &mut stderr_task,
-        )
+    let ended = {
+        let run = async {
+            tokio::join!(
+                child.wait(),
+                &mut stdin_task,
+                &mut stdout_task,
+                &mut stderr_task,
+            )
+        };
+        let stop_requested = async {
+            // A dropped sender means no owner can request a stop any more.
+            if stop.wait_for(|requested| *requested).await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::select! {
+            result = tokio::time::timeout_at(deadline, run) => match result {
+                Ok(result) => Ended::Exited(result),
+                Err(_) => Ended::TimedOut,
+            },
+            () = stop_requested => Ended::StopRequested,
+        }
     };
-    let run_result = tokio::time::timeout_at(deadline, run).await;
-    let (status, input_ok, stdout_bytes, capture_ok) = match run_result {
-        Ok((status, input_result, stdout_result, stderr_result)) => {
+    let (status, input_ok, stdout_bytes, capture_ok) = match ended {
+        Ended::Exited((status, input_result, stdout_result, stderr_result)) => {
             let input_ok = matches!(input_result, Ok(Ok(())));
             let (stdout, stdout_ok) = match stdout_result {
                 Ok(Ok(stdout)) => (stdout, true),
@@ -183,14 +217,18 @@ where
             let stderr_ok = matches!(stderr_result, Ok(Ok(_)));
             (status.ok(), input_ok, stdout, stdout_ok && stderr_ok)
         }
-        Err(_) => {
+        ended => {
             #[cfg(unix)]
-            let stopped = stop_group_and_reap(&mut child, &mut group).await;
+            let stopped = stop_tree(&mut child, &mut group).await;
             #[cfg(not(unix))]
             let stopped = stop_child(&mut child).await;
             abort_and_join(stdin_task, stdout_task, stderr_task).await;
             return RawOutcome {
-                code: "execution_timeout",
+                code: if matches!(ended, Ended::StopRequested) {
+                    STOP_REQUESTED
+                } else {
+                    "execution_timeout"
+                },
                 stdout: None,
                 identity: Some(identity),
                 process_stopped: stopped,

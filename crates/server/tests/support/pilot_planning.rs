@@ -22,11 +22,21 @@ pub struct Planned {
 
 /// Admit a Work and observe all six planner probe classes on a fixture in `mode`.
 pub async fn qualified_work(home: &std::path::Path, mode: &str) -> Planned {
+    qualified_work_with(home, mode, |_| {}).await
+}
+
+/// As [`qualified_work`], with a final adjustment to the server config.
+pub async fn qualified_work_with(
+    home: &std::path::Path,
+    mode: &str,
+    adjust: impl FnOnce(&mut rushdino_common::AppConfig),
+) -> Planned {
     let executable = probes::write_probe_executable(home, &format!("fixture-{mode}"));
     let fake = probes::fake_probe_config(home, &executable, mode, 5_000);
     let mut config = fixture::config(home);
     probes::setup_fake_profile(&mut config, "fake", fake.clone());
     probes::set_budget_limits(&mut config, 30, 100, 300);
+    adjust(&mut config);
     let app =
         crate::support::build_test_app(home, config, fixture::credentials(fixture::SECRET)).await;
     let work = fixture::envelope();
@@ -99,6 +109,87 @@ pub async fn wait_for_planning(app: axum::Router, work_id: &str) -> Value {
         assert!(Instant::now() < deadline, "planning did not settle: {work}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+pub fn cancel_body() -> Value {
+    serde_json::json!({
+        "schemaVersion": 1,
+        "commandId": uuid::Uuid::new_v4().to_string(),
+        "operation": "cancel",
+    })
+}
+
+/// Poll the public snapshot until `done` holds (bounded).
+pub async fn wait_for_work(
+    app: axum::Router,
+    work_id: &str,
+    done: impl Fn(&Value) -> bool,
+) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let work = snapshot(app.clone(), work_id).await;
+        if done(&work) {
+            return work;
+        }
+        assert!(Instant::now() < deadline, "Work did not settle: {work}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Wait for a file the fixture or a server barrier writes.
+pub async fn wait_for_file(path: &std::path::Path) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !path.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "{} never appeared",
+            path.display()
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// PID the fixture recorded under its HOME.
+pub async fn fixture_pid(fake: &FakeProbeConfig, name: &str) -> i32 {
+    let path = fake.home.join(name);
+    wait_for_file(&path).await;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(pid) = std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .trim()
+            .parse()
+        {
+            return pid;
+        }
+        assert!(Instant::now() < deadline, "{} has no pid", path.display());
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// Liveness of a real process, not an API snapshot. Zombies awaiting reap count as gone.
+pub fn alive(pid: i32) -> bool {
+    if unsafe { libc::kill(pid, 0) } != 0 {
+        return false;
+    }
+    let state = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .unwrap_or_default();
+    !state.is_empty() && !state.starts_with('Z')
+}
+
+/// Poll until the process is gone (bounded), for kills delivered asynchronously.
+pub async fn wait_gone(pid: i32) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while alive(pid) {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    true
 }
 
 pub async fn events(app: axum::Router, work_id: &str) -> Vec<Value> {

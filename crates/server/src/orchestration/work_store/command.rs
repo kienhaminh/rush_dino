@@ -28,6 +28,10 @@ pub(super) async fn check_work(
     revision: &Option<String>,
 ) -> Result<(), StoreError> {
     let row=sqlx::query("SELECT work_version,revision_id,state,deadline_at FROM orchestration_works WHERE owner_id=? AND work_id=?").bind(owner).bind(work).fetch_optional(&mut **tx).await?.ok_or(StoreError::NotFound)?;
+    // No new command ID can bypass a committed cancel fence.
+    if super::cancellation::fenced_tx(tx, owner, work).await? {
+        return Err(StoreError::conflict("work_cancelled"));
+    }
     if row.try_get::<i64, _>("work_version")? as u64 != version
         || row.try_get::<Option<String>, _>("revision_id")? != *revision
     {

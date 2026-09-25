@@ -1,12 +1,19 @@
 //! Persist process identities and sanitized results without treating receipt replay as launch authority.
 use super::{
-    budget_settlement, decode, events, now, stamp, ReservationSettlement, StoreError, WorkStore,
+    budget_settlement, cancellation, decode, events, now, stamp, ReservationSettlement, StoreError,
+    WorkStore,
 };
 use serde_json::{json, Value};
 use sqlx::{Row, Sqlite, Transaction};
 impl WorkStore {
-    pub async fn record_process(&self, id: &str, pid: u32, token: &str) -> Result<(), StoreError> {
-        let n=sqlx::query("UPDATE orchestration_invocations SET state='running',process_id=?,process_token=? WHERE invocation_id=? AND state='launch_intent'").bind(i64::from(pid)).bind(token).bind(id).execute(&self.pool).await?.rows_affected();
+    pub async fn record_process(
+        &self,
+        id: &str,
+        pid: u32,
+        token: &str,
+        start_marker: Option<&str>,
+    ) -> Result<(), StoreError> {
+        let n=sqlx::query("UPDATE orchestration_invocations SET state='running',process_id=?,process_token=?,process_start_marker=? WHERE invocation_id=? AND state='launch_intent'").bind(i64::from(pid)).bind(token).bind(start_marker).bind(id).execute(&self.pool).await?.rows_affected();
         if n != 1 {
             return Err(StoreError::conflict("invocation_state_changed"));
         }
@@ -128,5 +135,9 @@ pub(super) async fn record_result_tx(
         &stamp(now()),
     )
     .await?;
+    if result["code"] == "execution_timeout" {
+        cancellation::fence_expired_tx(tx, &owner, &work).await?;
+    }
+    cancellation::settle_fence_tx(tx, &owner, &work).await?;
     Ok((owner, work))
 }

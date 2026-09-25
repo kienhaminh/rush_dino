@@ -62,6 +62,7 @@ fn valid_pilot(root: &std::path::Path) -> PilotConfig {
             home,
             config_dir: None,
         }],
+        test_barrier_dir: None,
     }
 }
 
@@ -274,6 +275,17 @@ fn linked_worktree_roots_validate_through_git_commondir() {
 
     let pilot = valid_pilot(&root.canonicalize().expect("canonical worktree root"));
     assert!(pilot.validate(&[]).is_empty());
+}
+
+#[test]
+fn test_barriers_require_test_mode() {
+    let temp = repository();
+    let mut pilot = valid_pilot(&repo_root(&temp));
+    pilot.test_barrier_dir = Some(repo_root(&temp));
+    let code = PilotSetupErrorCode::TestBarrierRequiresTestMode;
+    assert!(has_code(&pilot.validate(&[]), code));
+    pilot.test_mode = true;
+    assert!(!has_code(&pilot.validate(&[]), code));
 }
 
 #[test]

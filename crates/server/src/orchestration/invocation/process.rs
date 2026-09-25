@@ -7,6 +7,8 @@ use tokio::{
     time::Instant,
 };
 
+#[cfg(unix)]
+use super::proc_table;
 use super::{run::RawOutcome, OwnedProcessIdentity};
 
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(2);
@@ -97,6 +99,69 @@ pub(super) async fn stop_group_and_reap(child: &mut Child, group: &mut ProcessGr
     }
 }
 
+/// Stop a running owned child and everything it started. Descendants are snapshotted
+/// before signaling: once the leader dies, a descendant that left the process group is
+/// reparented and can no longer be attributed. Any such survivor keeps the tree unknown;
+/// it is reported, never signaled by PID.
+#[cfg(unix)]
+pub(super) async fn stop_tree(child: &mut Child, group: &mut ProcessGroupGuard) -> bool {
+    let pgid = group.pgid;
+    let escaped_candidates: Vec<_> = proc_table::descendants(pgid)
+        .into_iter()
+        .filter(|process| process.pgid != pgid)
+        .collect();
+    let stopped = stop_group_and_reap(child, group).await;
+    let escaped = escaped_candidates.iter().any(proc_table::still_running);
+    stopped && !escaped
+}
+
+/// Stop a recorded child this process no longer owns (e.g. after restart). Only a group
+/// whose leader still carries the recorded start marker is signaled. A live group
+/// without that leader may belong to a process that reused the PID during the gap,
+/// so it is reported, never signaled; only a fully gone tree counts as stopped.
+#[cfg(unix)]
+pub(in crate::orchestration) async fn stop_recorded_group(
+    pgid: u32,
+    marker: Option<&str>,
+) -> Result<(), &'static str> {
+    match proc_table::info(pgid) {
+        Some(leader) if Some(leader.start.as_str()) == marker && leader.pgid == pgid => {}
+        Some(_) => return Err("process_ownership_unverifiable"),
+        None if pid_exists(pgid) || group_exists(pgid) => {
+            return Err("process_ownership_unverifiable")
+        }
+        None => return Ok(()),
+    }
+    let escaped_candidates: Vec<_> = proc_table::descendants(pgid)
+        .into_iter()
+        .filter(|process| process.pgid != pgid)
+        .collect();
+    if !(signal_group(pgid, libc::SIGKILL) && wait_group_gone(pgid, CLEANUP_TIMEOUT).await)
+        || escaped_candidates.iter().any(proc_table::still_running)
+    {
+        return Err("process_tree_unknown");
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub(in crate::orchestration) async fn stop_recorded_group(
+    _pgid: u32,
+    _marker: Option<&str>,
+) -> Result<(), &'static str> {
+    Err("process_ownership_unverifiable")
+}
+
+#[cfg(unix)]
+fn pid_exists(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return true;
+    };
+    // SAFETY: signal zero only checks whether the PID exists.
+    let result = unsafe { libc::kill(pid, 0) };
+    result == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+}
+
 #[cfg(unix)]
 pub(super) async fn ensure_group_stopped(
     child: &mut Child,
@@ -171,7 +236,7 @@ pub(super) async fn failed_after_spawn(
     identity: OwnedProcessIdentity,
 ) -> RawOutcome {
     #[cfg(unix)]
-    let stopped = stop_group_and_reap(child, group).await;
+    let stopped = stop_tree(child, group).await;
     #[cfg(not(unix))]
     let stopped = stop_child(child).await;
     RawOutcome {

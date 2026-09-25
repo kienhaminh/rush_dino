@@ -39,6 +39,14 @@ impl PilotConfig {
             ));
         }
 
+        if self.test_barrier_dir.is_some() && !self.test_mode {
+            errors.push(error(
+                PilotSetupErrorCode::TestBarrierRequiresTestMode,
+                "test_barrier_dir",
+                "Test barriers require test mode.",
+            ));
+        }
+
         require_items(&self.workspaces, "workspaces", &mut errors);
         require_items(&self.scopes, "scopes", &mut errors);
         require_items(&self.budgets, "budgets", &mut errors);
