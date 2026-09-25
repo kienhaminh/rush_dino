@@ -212,8 +212,13 @@ fn desktop_agents_surface_is_team_hq_not_raw_json_inspector() {
     let rows = std::fs::read_to_string(src.join("RushDinoMac/Views/ResourceListView.swift"))
         .expect("ResourceListView.swift");
 
+    let sections = models
+        .split_once("public static let sections: [Destination] = [")
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .map(|(list, _)| list)
+        .expect("Destination.sections");
     assert!(
-        models.contains("public static let workspace: [Destination] = [\n        .agents,"),
+        sections.contains(".agents,"),
         "Agents must be a first-class sidebar destination"
     );
     assert!(

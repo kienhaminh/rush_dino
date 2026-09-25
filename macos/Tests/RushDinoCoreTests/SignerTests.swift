@@ -3,7 +3,8 @@ import XCTest
 @testable import RushDinoCore
 
 final class SignerTests: XCTestCase {
-    /// Vector computed independently with Python's `hmac`/`hashlib`.
+    /// Vector computed independently with Python's `hmac`/`hashlib` over the
+    /// path without its query, which the server does not sign.
     func testMatchesServerCanonicalForm() {
         let header = Signer.authorization(
             secret: Signer.decodeHex("00112233445566778899aabbccddeeff"),
@@ -13,7 +14,7 @@ final class SignerTests: XCTestCase {
             timestamp: 1_700_000_000,
             nonce: "abc123"
         )
-        XCTAssertEqual(header, "HMAC-SHA256 1700000000.abc123.ePTfTBFENbwVt90-Hpmn1nJfOXPC_TuSPioHACdGLmY")
+        XCTAssertEqual(header, "HMAC-SHA256 1700000000.abc123.Ezz66uMYZQ5gsEeF4r_I9cPVuzAUsQgpaMCmNNaDu9A")
     }
 
     func testDefaultNonceIs32LowercaseHex() {

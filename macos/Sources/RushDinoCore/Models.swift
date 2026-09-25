@@ -106,6 +106,18 @@ public struct HealthResponse: Decodable, Sendable {
     public let provider: String?
 }
 
+/// A pending approval from `GET /api/approvals`, across every conversation
+/// and channel. Resolved through `POST /api/approval/:id` with its session.
+public struct ApprovalQueueItem: Decodable, Identifiable, Hashable, Sendable {
+    public let requestId: String
+    public let sessionId: String
+    public let conversationId: String
+    public let runId: String?
+    public let tool: String
+    public let args: JSONValue?
+    public var id: String { requestId }
+}
+
 /// A pending tool approval requested by the agent.
 public struct PendingApproval: Identifiable, Hashable, Sendable {
     public let requestId: String
@@ -196,9 +208,9 @@ public struct InputRequest: Decodable, Identifiable, Hashable, Sendable {
 public enum Destination: String, CaseIterable, Hashable, Sendable {
     case chat, search, automations, agents, sessions, workflows, knowledgeGraph, approvals, logs
 
-    public static let quick: [Destination] = [.search, .automations]
-    public static let workspace: [Destination] = [
-        .agents, .sessions, .workflows, .knowledgeGraph, .approvals, .logs,
+    /// Sections listed under the chat row, in sidebar order.
+    public static let sections: [Destination] = [
+        .workflows, .automations, .agents, .approvals, .search, .sessions, .knowledgeGraph, .logs,
     ]
 
     public var title: String {

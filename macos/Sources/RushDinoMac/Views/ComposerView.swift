@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Composer: the console field where the operator talks to the agent.
-/// Return inserts a newline; ⌘↩ sends.
+/// Return inserts a newline; ⌘↩ sends. While a run is live the send button
+/// becomes Stop (⌘.).
 struct ComposerView: View {
     @Bindable var store: AppStore
     var focused: FocusState<Bool>.Binding
@@ -30,30 +31,53 @@ struct ComposerView: View {
                 }
                 .font(.system(size: Theme.body))
 
-                Button {
-                    store.sendMessage()
-                    focused.wrappedValue = true
-                } label: {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 12, weight: .bold))
-                        .frame(width: 24, height: 24)
-                        .background(canSend ? Theme.moss : Theme.ridge, in: RoundedRectangle(cornerRadius: 6))
-                        .foregroundStyle(canSend ? Theme.ink : Theme.ash)
+                if store.isSending {
+                    // Separate button so ⌘↩ can never abort a run.
+                    Button(action: store.stopRun) {
+                        ComposerButtonFace(symbol: "stop.fill", fill: Theme.bone, enabled: store.canStopRun)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!store.canStopRun)
+                    .keyboardShortcut(".", modifiers: .command)
+                    .help("Stop (⌘.)")
+                } else {
+                    Button {
+                        store.sendMessage()
+                        focused.wrappedValue = true
+                    } label: {
+                        ComposerButtonFace(symbol: "arrow.up", fill: Theme.moss, enabled: canSend)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canSend)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .help("Send (⌘↩)")
                 }
-                .buttonStyle(.plain)
-                .disabled(!canSend)
-                .keyboardShortcut(.return, modifiers: .command)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Theme.muted, in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.ridge))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Theme.muted, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.ridge))
 
-            Meta(text: "⌘↩ send").opacity(canSend ? 1 : 0)
+            Meta(text: store.isSending ? "⌘. stop" : "⌘↩ send")
+                .opacity(canSend || store.canStopRun ? 1 : 0)
                 .padding(.trailing, 4)
         }
         .frame(maxWidth: Theme.column)
         .frame(maxWidth: .infinity)
         .onAppear { focused.wrappedValue = true }
+    }
+}
+
+private struct ComposerButtonFace: View {
+    let symbol: String
+    let fill: Color
+    let enabled: Bool
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 12, weight: .bold))
+            .frame(width: 26, height: 26)
+            .background(enabled ? fill : Theme.ridge, in: RoundedRectangle(cornerRadius: 7))
+            .foregroundStyle(enabled ? Theme.ink : Theme.ash)
     }
 }

@@ -38,6 +38,13 @@ public final class APIClient: Sendable {
         return JSONValue.parse(try await request("POST", path, body: data))
     }
 
+    /// Signed JSON request for mutations (`PATCH`, `PUT`, `DELETE`, ...).
+    @discardableResult
+    public func send(_ method: String, _ path: String, body: JSONValue? = nil) async throws -> JSONValue {
+        let data = try body.map { try JSONEncoder().encode($0) }
+        return JSONValue.parse(try await request(method, path, body: data))
+    }
+
     public func get<T: Decodable>(_ path: String, as type: T.Type = T.self) async throws -> T {
         try JSONDecoder().decode(T.self, from: try await request("GET", path, body: nil))
     }
@@ -63,7 +70,7 @@ public final class APIClient: Sendable {
         _ = try await request("POST", "/api/workflows/\(Self.pathSegment(workID))/commands", body: body)
     }
 
-    private static func pathSegment(_ value: String) -> String {
+    public static func pathSegment(_ value: String) -> String {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
         return value.addingPercentEncoding(withAllowedCharacters: allowed)
@@ -80,7 +87,7 @@ public final class APIClient: Sendable {
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        // Sign over the exact path + query and the exact body bytes sent.
+        // Sign over the path and the exact body bytes sent.
         request.setValue(
             authorization(method: method, path: path, body: body ?? Data()),
             forHTTPHeaderField: "Authorization"

@@ -3,7 +3,8 @@ import Foundation
 
 /// HMAC-SHA256 request signer, mirroring the server's auth scheme.
 ///
-/// Canonical string: `{timestamp}:{nonce}:{METHOD}:{path?query}:{sha256_hex(body)}`.
+/// Canonical string: `{timestamp}:{nonce}:{METHOD}:{path}:{sha256_hex(body)}`.
+/// The server verifies against the URI path only, so any query is dropped.
 /// Header value: `HMAC-SHA256 {timestamp}.{nonce}.{base64url_nopad(signature)}`.
 public enum Signer {
     public static func authorization(
@@ -15,6 +16,7 @@ public enum Signer {
         nonce: String = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     ) -> String {
         let bodyHash = SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined()
+        let path = path.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? path
         let canonical = "\(timestamp):\(nonce):\(method):\(path):\(bodyHash)"
         let mac = HMAC<SHA256>.authenticationCode(
             for: Data(canonical.utf8),
