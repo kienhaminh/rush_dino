@@ -15,8 +15,9 @@ struct RootView: View {
     private static let widthRange: ClosedRange<CGFloat> = 200...320
     /// Height of the title-bar band; traffic lights sit inside it.
     static let titleBarHeight: CGFloat = 52
-    /// Leading space the traffic lights occupy when the sidebar is hidden.
-    private static let trafficLightsInset: CGFloat = 78
+    /// Leading space the traffic lights and the toolbar sidebar toggle occupy
+    /// when the sidebar is hidden.
+    private static let collapsedTitleInset: CGFloat = 134
 
     var body: some View {
         HStack(spacing: 0) {
@@ -41,7 +42,18 @@ struct RootView: View {
         .background(WindowConfigurator())
         // An empty unified toolbar gives the 52pt title band (traffic lights
         // centered); its material is hidden so the content shows through.
-        .toolbar { placeholderToolbarItem }
+        .toolbar {
+            placeholderToolbarItem
+            // A real toolbar item, not a header button: clicks in the title
+            // band outside toolbar items start a window drag instead.
+            if !store.sidebarVisible {
+                ToolbarItem(placement: .navigation) { SidebarToggle(store: store) }
+                    .sharedBackgroundVisibility(.hidden)
+            }
+        }
+        // The header draws its own title; the window title would render
+        // underneath it once the sidebar is hidden.
+        .toolbar(removing: .title)
         .toolbarBackground(.hidden, for: .windowToolbar)
         .tint(Theme.moss)
         .foregroundStyle(Theme.bone)
@@ -56,15 +68,12 @@ struct RootView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            if !store.sidebarVisible {
-                SidebarToggle(store: store)
-            }
             Text(store.detailTitle)
                 .font(.system(size: 13, weight: .semibold))
                 .lineLimit(1)
             Spacer()
         }
-        .padding(.leading, store.sidebarVisible ? 20 : Self.trafficLightsInset)
+        .padding(.leading, store.sidebarVisible ? 20 : Self.collapsedTitleInset)
         .frame(height: Self.titleBarHeight)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.ridge).frame(height: 1) }
     }
@@ -130,18 +139,20 @@ struct SidebarToggle: View {
 /// underneath, so the sidebar runs flush to the top edge and the traffic
 /// lights sit centered in the header band.
 private struct WindowConfigurator: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async {
-            guard let window = view.window else { return }
-            window.titlebarAppearsTransparent = true
-            window.titleVisibility = .hidden
-            window.isMovableByWindowBackground = true
-        }
-        return view
-    }
+    func makeNSView(context: Context) -> NSView { ConfiguringView() }
 
     func updateNSView(_ nsView: NSView, context: Context) {}
+
+    /// Configures the window once the view is attached, so setup never
+    /// races window creation.
+    private final class ConfiguringView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            window.titlebarAppearsTransparent = true
+            window.isMovableByWindowBackground = true
+        }
+    }
 }
 
 struct ErrorBanner: View {
@@ -162,6 +173,7 @@ struct ErrorBanner: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(.vertical, 8)
-        .background(Theme.errorSurface)
+        // Stay out of the title-bar band; the default would paint over the header.
+        .background(Theme.errorSurface, ignoresSafeAreaEdges: [])
     }
 }
