@@ -64,6 +64,16 @@ final class AppStore {
     var settingsBusy = false
     var settingsError: String?
 
+    /// Model profiles for the chat picker, loaded at boot and after every
+    /// settings mutation (credentials decide which profiles exist).
+    var profiles: [ProviderProfileSummary] = []
+    var defaultProfileID: String?
+    /// Available models per profile id, for the chat picker menu.
+    var availableModels: [String: [AvailableModel]] = [:]
+    var profilesLoading = false
+    /// A profile switch is in flight; the picker is disabled meanwhile.
+    var profileSwitchPending = false
+
     var workflows: [WorkflowSummary] = []
     var selectedWorkID: String?
     var workflowDetail: WorkflowDetail?
@@ -97,6 +107,7 @@ final class AppStore {
             provider = (try? await api.get("/healthz", as: HealthResponse.self))?.provider
             booted = true
             await reloadConversations()
+            await loadProfiles()
             await reloadHistory()
 
             let socketRequestID = UUID()

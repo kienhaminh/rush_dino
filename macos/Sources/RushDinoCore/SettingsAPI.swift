@@ -94,9 +94,47 @@ public struct ProfileDraft: Sendable, Equatable {
     }
 }
 
+// MARK: - Profiles
+
+/// A model profile from `GET /api/profiles` (snake_case). Extra fields the
+/// UI does not need are ignored on decode.
+public struct ProviderProfileSummary: Decodable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public let providerKind: String
+    public let defaultModel: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, name
+        case providerKind = "provider_kind"
+        case defaultModel = "default_model"
+    }
+
+    public var providerTitle: String {
+        ProviderKind(rawValue: providerKind)?.title ?? providerKind.capitalized
+    }
+}
+
+/// One entry of a profile's model catalog (`GET /api/providers/:id/models`).
+public struct AvailableModel: Decodable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let name: String?
+
+    public init(id: String, name: String?) {
+        self.id = id
+        self.name = name
+    }
+
+    public var displayName: String { name?.isEmpty == false ? name! : id }
+}
+
 // MARK: - Requests
 
 extension APIClient {
+    public func getProfiles() async throws -> [ProviderProfileSummary] {
+        try await get("/api/profiles")
+    }
+
     /// Masked credentials: set fields read `"***"`, unset fields are null.
     public func credentials() async throws -> JSONValue {
         try await getJSON("/api/credentials")
@@ -136,10 +174,31 @@ extension APIClient {
         try await send("PATCH", "/api/config", body: .object(["default_profile_id": .string(id)]))
     }
 
+    /// Changes only a profile's default model, keeping its name, auth
+    /// method, and base URL untouched.
+    public func setProfileModel(id: String, model: String) async throws {
+        let list = try await getJSON("/api/profiles")
+        guard let raw = list.arrayValue?.first(where: { $0["id"]?.stringValue == id }) else {
+            throw APIError(message: "Profile no longer exists.")
+
+        }
+        let body: [String: JSONValue] = [
+            "name": raw["name"] ?? .string(""),
+            "auth_method": raw["auth_method"] ?? .string("apikey"),
+            "default_model": .string(model),
+            "base_url": raw["base_url"] ?? .null,
+        ]
+        try await send("PUT", "/api/profiles/\(Self.pathSegment(id))", body: .object(body))
+    }
+
     /// Model catalog for a saved profile.
     public func profileModels(id: String) async throws -> [String] {
-        let models = try await getJSON("/api/providers/\(Self.pathSegment(id))/models").arrayValue ?? []
-        return models.compactMap { $0["id"]?.stringValue }
+        try await profileModelInfos(id: id).map(\.id)
+    }
+
+    /// Model catalog entries (id + display name) for a saved profile.
+    public func profileModelInfos(id: String) async throws -> [AvailableModel] {
+        try await get("/api/providers/\(Self.pathSegment(id))/models")
     }
 
     /// Store a secret, or clear it with `nil`.

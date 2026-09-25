@@ -1,8 +1,9 @@
 import RushDinoCore
 import SwiftUI
 
-/// Settings screen: runtime status, model profiles, API keys, and read-only
-/// security config. Data is fetched from the server each
+/// Settings screen: runtime status, credentials, and read-only security
+/// config. The AI model is picked in the chat window; this screen only shows
+/// which provider is active. Data is fetched from the server each
 /// time the screen opens and after every change.
 struct SettingsView: View {
     @Bindable var store: AppStore
@@ -52,7 +53,6 @@ struct SettingsView: View {
                 StatusText(text: live ? "Connected" : "Starting", color: live ? Theme.moss : Theme.amber)
             }
             SettingsRow(label: "Active provider", value: store.provider?.capitalized ?? "Unavailable")
-            SettingsRow(label: "Provider selection", value: "Automatic (OpenAI → Anthropic → Ollama)")
         }
     }
 
