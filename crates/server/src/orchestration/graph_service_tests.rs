@@ -107,12 +107,12 @@ async fn scheduled_recovery_starts_original_draft_without_reading_template() {
 async fn external_work_tool_cannot_inspect_another_conversation() {
     let (_home, service) = setup().await;
     create(&service, "desktop-work", "Desktop notes").await;
-    sqlx::query("UPDATE conversations SET source='telegram' WHERE id='mobile'")
+    sqlx::query("INSERT INTO conversations (id,title,kind,owner_id,source,created_at,updated_at) VALUES ('telegram-chat','Telegram','user','local','telegram','now','now')")
         .execute(service.store.pool())
         .await
         .unwrap();
     let context = WorkToolContext {
-        conversation_id: "mobile".into(),
+        conversation_id: "telegram-chat".into(),
         run_id: "run".into(),
         tool_call_id: "tool".into(),
     };

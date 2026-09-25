@@ -12,7 +12,7 @@ pub async fn run(foreground: bool) -> Result<()> {
     let home = init::default_home_dir();
     let log_path = home.join("logs/rushdino.log");
 
-    println!("\n🦕 Starting RushDino Gateway");
+    println!("\n🦕 Starting RushDino Server");
     println!("🌐 API Endpoint: http://{}:{}", config.host, config.port);
     println!("🧠 Provider: {:?}", config.active_provider);
 

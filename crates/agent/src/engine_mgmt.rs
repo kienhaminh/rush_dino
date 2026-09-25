@@ -109,11 +109,8 @@ impl crate::engine::AgentEngine {
         self.conversation.get_messages(id).await
     }
 
-    /// Ensure the app sources exist independently of transport reconnects.
+    /// Ensure the desktop conversation exists.
     pub async fn ensure_app_conversations(&self) -> Result<rushdino_common::models::Conversation> {
-        self.conversation
-            .create_user_conversation_with_id("mobile", "Mobile", "local", "mobile")
-            .await?;
         self.conversation
             .create_user_conversation_with_id("desktop", "Desktop", "local", "desktop")
             .await
@@ -200,7 +197,6 @@ impl crate::engine::AgentEngine {
         &self,
         input: crate::team_ops::PersistTeammateInput,
     ) -> Result<AgentTemplate> {
-        crate::ensure_legacy_execution_allowed(self.config.legacy_execution_blocked)?;
         crate::team_ops::persist_teammate(&self.agent_manager, input)
     }
 
@@ -208,7 +204,6 @@ impl crate::engine::AgentEngine {
         &self,
         input: crate::team_ops::AssignWorkInput,
     ) -> Result<crate::team_ops::AssignmentRecord> {
-        crate::ensure_legacy_execution_allowed(self.config.legacy_execution_blocked)?;
         crate::team_ops::assign_work(
             &self.agent_manager,
             &self.message_store,
@@ -222,7 +217,6 @@ impl crate::engine::AgentEngine {
         &self,
         input: crate::team_ops::HandoffInput,
     ) -> Result<crate::agent_message_store::AgentMessage> {
-        crate::ensure_legacy_execution_allowed(self.config.legacy_execution_blocked)?;
         crate::team_ops::handoff(&self.agent_manager, &self.message_store, input).await
     }
 

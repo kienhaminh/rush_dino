@@ -67,7 +67,6 @@ impl Message {
 /// New user-facing surfaces must use their own conversation IDs.
 pub const MAIN_CONVERSATION_ID: &str = "main";
 pub const DEFAULT_DESKTOP_CONVERSATION_ID: &str = "desktop";
-pub const DEFAULT_MOBILE_CONVERSATION_ID: &str = "mobile";
 
 pub const LOCAL_CONVERSATION_OWNER_ID: &str = "local";
 

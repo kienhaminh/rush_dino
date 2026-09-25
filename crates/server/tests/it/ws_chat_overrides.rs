@@ -71,7 +71,7 @@ async fn websocket_chat_persists_override_metadata_in_run_snapshot() {
     let (base_url, server) = spawn_test_server(home.path()).await;
     let ws_url = base_url.replacen("http://", "ws://", 1) + "/api/ws/chat";
     // A selected, persisted user conversation owns its run and provider override.
-    let requested_conversation_id = "mobile";
+    let requested_conversation_id = "desktop";
 
     let (mut socket, _response) = connect_async(&ws_url).await.expect("connect websocket");
 

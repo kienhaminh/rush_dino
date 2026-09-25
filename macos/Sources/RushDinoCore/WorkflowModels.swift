@@ -98,22 +98,6 @@ public struct WorkflowAttempt: Decodable, Identifiable, Hashable, Sendable {
     }
 }
 
-/// Delivery status for a workflow result message. The server retries pending
-/// sends separately; the desktop only reports observed status and errors.
-public struct WorkflowDelivery: Decodable, Identifiable, Hashable, Sendable {
-    public let messageId: String
-    public let channel: String?
-    public let status: String
-    public let error: String?
-    public let createdAt: String?
-
-    public var id: String { "\(messageId):\(channel ?? "unknown"):\(createdAt ?? "")" }
-
-    enum CodingKeys: String, CodingKey {
-        case messageId, channel, status, error, createdAt
-    }
-}
-
 public struct WorkflowDetail: Decodable, Identifiable, Sendable {
     public let workId: String
     public let objective: String
@@ -126,7 +110,6 @@ public struct WorkflowDetail: Decodable, Identifiable, Sendable {
     public let updatedAt: String?
     public let graph: WorkflowGraph
     public let attempts: [WorkflowAttempt]
-    public let deliveries: [WorkflowDelivery]?
     public let availableActions: [String]
     public let verificationMethod: String?
 
@@ -134,7 +117,7 @@ public struct WorkflowDetail: Decodable, Identifiable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case workId, objective, state, reason, workVersion, revisionId, conversationId, createdAt, updatedAt
-        case graph, attempts, deliveries, availableActions, verificationMethod
+        case graph, attempts, availableActions, verificationMethod
     }
 
     /// The server returns the full attempt history; only attempts attached to

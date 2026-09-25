@@ -293,7 +293,10 @@ mod tests {
             let lines = build_truncation_warning_lines(&files);
             assert_eq!(
                 lines[0],
-                format!("SOUL.md: 0 raw -> {} injected (~0% removed).", content.len())
+                format!(
+                    "SOUL.md: 0 raw -> {} injected (~0% removed).",
+                    content.len()
+                )
             );
         }
     }

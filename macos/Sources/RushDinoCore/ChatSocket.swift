@@ -5,7 +5,6 @@ public enum ChatSocketEvent: Sendable, Equatable {
     case runAccepted(runId: String)
     case chunk(delta: String, runId: String?)
     case completed(content: String?, runId: String?)
-    case remoteUserMessage(channel: String?, content: String)
     case reset
     case tool(name: String, completed: Bool)
     case approval(PendingApproval)
@@ -128,11 +127,6 @@ public final class ChatSocket: @unchecked Sendable {
             return .chunk(delta: payload["delta"]?.stringValue ?? "", runId: runId)
         case "assistant_message":
             return .completed(content: payload["content"]?.stringValue, runId: runId)
-        case "user_message":
-            return .remoteUserMessage(
-                channel: payload["channel"]?.stringValue,
-                content: payload["content"]?.stringValue ?? ""
-            )
         case "assistant_reset", "session_reset":
             return .reset
         case "tool_start":

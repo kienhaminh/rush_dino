@@ -20,10 +20,6 @@ final class ChatSocketParseTests: XCTestCase {
             parse(#"{"type":"assistant_message","content":"done"}"#),
             .completed(content: "done", runId: nil)
         )
-        XCTAssertEqual(
-            parse(#"{"type":"user_message","channel":"telegram","content":"hey","conversation_id":"main"}"#),
-            .remoteUserMessage(channel: "telegram", content: "hey")
-        )
         XCTAssertEqual(parse(#"{"type":"session_reset"}"#), .reset)
         XCTAssertEqual(parse(#"{"type":"tool_end","tool_name":"shell"}"#), .tool(name: "shell", completed: true))
         XCTAssertEqual(parse(#"{"type":"error","message":"boom"}"#), .failure("boom"))
@@ -56,21 +52,21 @@ final class ChatSocketParseTests: XCTestCase {
     }
 
     func testConversationActivityContainsMetadataOnlyAndOtherConversationFramesAreDropped() {
-        let activity = #"{"type":"conversation_activity","conversation_id":"telegram-1","source":"telegram","activity":"user_message"}"#
+        let activity = #"{"type":"conversation_activity","conversation_id":"desktop-2","source":"desktop","activity":"user_message"}"#
         XCTAssertEqual(
             parse(activity, expectedConversationID: "desktop"),
-            .conversationActivity(conversationID: "telegram-1", source: "telegram", activity: "user_message")
+            .conversationActivity(conversationID: "desktop-2", source: "desktop", activity: "user_message")
         )
         XCTAssertNil(parse(
-            #"{"type":"assistant_message","conversation_id":"telegram-1","content":"private"}"#,
+            #"{"type":"assistant_message","conversation_id":"desktop-2","content":"private"}"#,
             expectedConversationID: "desktop"
         ))
         XCTAssertEqual(
             parse(
-                #"{"type":"conversation_activity","conversation_id":"telegram-1","source":"telegram","activity":"user_message","content":"private"}"#,
+                #"{"type":"conversation_activity","conversation_id":"desktop-2","source":"desktop","activity":"user_message","content":"private"}"#,
                 expectedConversationID: "desktop"
             ),
-            .conversationActivity(conversationID: "telegram-1", source: "telegram", activity: "user_message")
+            .conversationActivity(conversationID: "desktop-2", source: "desktop", activity: "user_message")
         )
     }
 

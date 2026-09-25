@@ -5,9 +5,7 @@ use std::{
 
 use tokio::sync::{mpsc, oneshot, Mutex};
 
-use rushdino_common::{
-    config::AuthMethod, models::Message, models::Role, AppError, Result, RichContent,
-};
+use rushdino_common::{config::AuthMethod, models::Message, models::Role, Result, RichContent};
 use rushdino_providers::{types::ChatChunk, types::ChatResponse, types::ThinkingLevel, Provider};
 use serde_json::Value;
 use uuid::Uuid;
@@ -19,8 +17,7 @@ use crate::{
     engine_deps::build_engine_deps,
     knowledge_graph::KnowledgeGraphAccess,
     memory::MemoryManager,
-    react_loop::StreamingEvent,
-    runtime::{AgentRuntime, RunSnapshot},
+    runtime::AgentRuntime,
     system_broker::SharedSystemBroker,
     tool_registry::{SessionToolContext, ToolRegistry},
     usage_metrics_store::UsageMetricsStore,
@@ -42,9 +39,6 @@ pub struct AgentConfig {
     /// Delay in milliseconds between react loop iterations (after tool execution,
     /// before the next LLM call). Prevents rapid-fire tool cycling.
     pub turn_delay_ms: u64,
-    /// Blocks legacy execution surfaces when an exclusive orchestration pilot owns execution.
-    /// This is fixed at startup and is not changed by provider reloads.
-    pub legacy_execution_blocked: bool,
 }
 
 impl Default for AgentConfig {
@@ -59,24 +53,7 @@ impl Default for AgentConfig {
             bootstrap_max_chars: crate::memory_bootstrap::DEFAULT_BOOTSTRAP_MAX_CHARS,
             bootstrap_total_max_chars: crate::memory_bootstrap::DEFAULT_BOOTSTRAP_TOTAL_MAX_CHARS,
             turn_delay_ms: 500,
-            legacy_execution_blocked: false,
         }
-    }
-}
-
-/// Stable error returned when a legacy execution surface is unavailable during a pilot.
-pub const PILOT_LEGACY_EXECUTION_BLOCKED_MESSAGE: &str =
-    "Legacy execution is disabled while the exclusive orchestration pilot is active.";
-
-/// Rejects legacy execution when the immutable startup policy blocks it.
-pub fn ensure_legacy_execution_allowed(blocked: bool) -> Result<()> {
-    if blocked {
-        Err(AppError::PilotSetup {
-            code: "unsupported_in_pilot",
-            message: PILOT_LEGACY_EXECUTION_BLOCKED_MESSAGE,
-        })
-    } else {
-        Ok(())
     }
 }
 
@@ -158,7 +135,6 @@ pub(crate) struct AssistantRunJob {
     pub(crate) model: String,
     pub(crate) thinking_level_override: Option<ThinkingLevel>,
     pub(crate) ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
-    pub(crate) gateway_event_tx: Option<mpsc::Sender<StreamingEvent>>,
     pub(crate) completion_tx: Option<oneshot::Sender<std::result::Result<ChatResponse, String>>>,
 }
 
@@ -171,18 +147,9 @@ pub struct AssistantRunOverrides {
     pub thinking_level: Option<ThinkingLevel>,
 }
 
-pub struct GatewayRunHandle {
-    pub snapshot: RunSnapshot,
-    pub result_rx: oneshot::Receiver<std::result::Result<ChatResponse, String>>,
-    pub stream_rx: Option<mpsc::Receiver<StreamingEvent>>,
-}
-
 #[cfg(test)]
 mod config_tests {
-    use super::{
-        ensure_legacy_execution_allowed, AgentConfig, PILOT_LEGACY_EXECUTION_BLOCKED_MESSAGE,
-    };
-    use rushdino_common::AppError;
+    use super::AgentConfig;
     use rushdino_providers::types::ThinkingLevel;
     use std::sync::{Arc, RwLock};
 
@@ -196,22 +163,6 @@ mod config_tests {
     fn default_context_budget_is_large_enough_for_longer_conversations() {
         let config = AgentConfig::default();
         assert_eq!(config.max_context_tokens, 200_000);
-    }
-
-    #[test]
-    fn legacy_execution_policy_defaults_to_unblocked_and_returns_stable_pilot_error() {
-        let config = AgentConfig::default();
-        assert!(!config.legacy_execution_blocked);
-        assert!(ensure_legacy_execution_allowed(config.legacy_execution_blocked).is_ok());
-
-        let error = ensure_legacy_execution_allowed(true).expect_err("blocked policy");
-        assert!(matches!(
-            error,
-            AppError::PilotSetup {
-                code: "unsupported_in_pilot",
-                message: PILOT_LEGACY_EXECUTION_BLOCKED_MESSAGE,
-            }
-        ));
     }
 
     // Note: constructing AgentEngine in a unit test requires the full dependency graph
@@ -264,21 +215,19 @@ impl AgentEngine {
 
         let usage_metrics = Arc::new(UsageMetricsStore::new(deps.pool.clone()));
 
-        if !config.legacy_execution_blocked {
-            let inbox_dispatcher = Arc::new(crate::inbox_dispatcher::InboxDispatcher::new(
-                deps.message_store.clone(),
-                deps.agent_manager.clone(),
-                provider.clone(),
-                config.clone(),
-                Arc::downgrade(&deps.tool_registry),
-                Arc::downgrade(&deps.session_ctx),
-                deps.conversation.clone(),
-                deps.task_memory.clone(),
-                deps.home_dir.clone(),
-                deps.message_notify.clone(),
-            ));
-            inbox_dispatcher.start();
-        }
+        let inbox_dispatcher = Arc::new(crate::inbox_dispatcher::InboxDispatcher::new(
+            deps.message_store.clone(),
+            deps.agent_manager.clone(),
+            provider.clone(),
+            config.clone(),
+            Arc::downgrade(&deps.tool_registry),
+            Arc::downgrade(&deps.session_ctx),
+            deps.conversation.clone(),
+            deps.task_memory.clone(),
+            deps.home_dir.clone(),
+            deps.message_notify.clone(),
+        ));
+        inbox_dispatcher.start();
 
         Ok(Self {
             provider,

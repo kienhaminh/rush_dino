@@ -8,7 +8,7 @@ use sqlx::SqlitePool;
 
 use rushdino_agent::{AgentEngine, AgentRuntime, SharedSystemBroker};
 use rushdino_common::{config::Provider, AppConfig, AppError, Result};
-use rushdino_knowledge_graph::KgGateway;
+use rushdino_knowledge_graph::KnowledgeGraphService;
 use rushdino_providers::types::ThinkingLevel;
 #[derive(Debug, Clone, Default)]
 pub struct RuntimeStatus {
@@ -27,7 +27,7 @@ pub struct RuntimeState {
     orchestration: Arc<crate::orchestration::OrchestrationService>,
     engine: Arc<ArcSwapOption<AgentEngine>>,
     config: Arc<ArcSwap<AppConfig>>,
-    knowledge_graph: Arc<ArcSwapOption<KgGateway>>,
+    knowledge_graph: Arc<ArcSwapOption<KnowledgeGraphService>>,
     status: Arc<ArcSwap<RuntimeStatus>>,
     pool: Arc<SqlitePool>,
     runtime: Arc<AgentRuntime>,
@@ -70,10 +70,6 @@ impl RuntimeState {
         }
     }
 
-    pub fn legacy_execution_blocked(&self) -> bool {
-        self.orchestration.legacy_execution_blocked()
-    }
-
     pub fn config(&self) -> Arc<AppConfig> {
         self.config.load_full()
     }
@@ -91,7 +87,7 @@ impl RuntimeState {
         self.engine.load_full()
     }
 
-    pub fn knowledge_graph(&self) -> Option<Arc<KgGateway>> {
+    pub fn knowledge_graph(&self) -> Option<Arc<KnowledgeGraphService>> {
         self.knowledge_graph.load_full()
     }
 
@@ -131,7 +127,7 @@ impl RuntimeState {
         &self,
         config: Arc<AppConfig>,
         engine: Arc<AgentEngine>,
-        knowledge_graph: Option<Arc<KgGateway>>,
+        knowledge_graph: Option<Arc<KnowledgeGraphService>>,
         status: RuntimeStatus,
     ) {
         self.config.store(config);

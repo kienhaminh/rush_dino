@@ -9,7 +9,7 @@ use rushdino_common::{
 };
 use rushdino_providers::catalog::context_window_for_model;
 
-use crate::{routes::usage_metrics::compute_usage_costs, state::AppState};
+use crate::{state::AppState, usage_pricing::compute_usage_costs};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

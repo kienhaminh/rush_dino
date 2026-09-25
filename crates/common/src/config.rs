@@ -6,7 +6,6 @@ use figment::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::orchestration::OrchestrationConfig;
 use crate::{error::Result, init};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -86,14 +85,8 @@ pub struct SecurityConfig {
     /// Whether HMAC-SHA256 authentication is required on all API requests.
     /// Defaults to `false` so existing installs keep working until they opt in.
     pub hmac_auth_enabled: bool,
-    /// Whether the browser dashboard requires a login-code-issued session.
-    /// Defaults to `false` so existing installs keep working until they opt in.
-    pub dashboard_auth_enabled: bool,
     /// SSRF: hosts explicitly allowed even if their IPs are in private ranges.
     pub allowed_external_hosts: Vec<String>,
-    /// Allowed root paths for document/file operations (path traversal guard).
-    /// Defaults to the `data_dir` configured in `AppConfig`.
-    pub allowed_read_roots: Vec<PathBuf>,
     /// CIDR ranges of trusted reverse proxies whose X-Forwarded-For header is
     /// honored for rate limiting. Empty list (default) means X-Forwarded-For
     /// is never trusted — the raw TCP peer address is always used.
@@ -112,106 +105,8 @@ impl Default for SecurityConfig {
                 "http://localhost:28847".to_owned(),
             ],
             hmac_auth_enabled: false,
-            dashboard_auth_enabled: false,
             allowed_external_hosts: Vec::new(),
-            allowed_read_roots: Vec::new(),
             trusted_proxies: Vec::new(),
-        }
-    }
-}
-
-/// Per-channel enable/disable flag.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum DmPolicy {
-    #[default]
-    Open,
-    Pairing,
-    Allowlist,
-    Disabled,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ChannelAccessConfig {
-    #[serde(default)]
-    pub dm_policy: DmPolicy,
-    #[serde(default)]
-    pub allow_from: Vec<String>,
-}
-
-/// Per-channel enable/disable flag.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ChannelConfig {
-    pub enabled: bool,
-    #[serde(default)]
-    pub access: ChannelAccessConfig,
-    /// If non-empty, only messages from these user IDs are forwarded to the agent.
-    /// Empty list means all non-bot users are allowed.
-    /// For Discord: use numeric user IDs as strings (e.g. "123456789012345678").
-    /// For Slack: use Slack user IDs (e.g. "U01234ABCDE").
-    #[serde(default)]
-    pub allowed_user_ids: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct TelegramChannelConfig {
-    pub enabled: bool,
-    #[serde(default)]
-    pub access: ChannelAccessConfig,
-    #[serde(default)]
-    pub native_streaming: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct MobileGatewayConfig {
-    pub enabled: bool,
-    #[serde(default)]
-    pub publish_host: String,
-}
-
-/// Gateway configuration: controls which channels are active.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GatewayConfig {
-    pub telegram: TelegramChannelConfig,
-    pub discord: ChannelConfig,
-    pub slack: ChannelConfig,
-    pub webchat: ChannelConfig,
-    pub mobile: MobileGatewayConfig,
-}
-
-impl Default for GatewayConfig {
-    fn default() -> Self {
-        Self {
-            telegram: TelegramChannelConfig {
-                enabled: true,
-                access: ChannelAccessConfig {
-                    dm_policy: DmPolicy::Pairing,
-                    allow_from: Vec::new(),
-                },
-                native_streaming: false,
-            },
-            discord: ChannelConfig {
-                enabled: false,
-                access: ChannelAccessConfig {
-                    dm_policy: DmPolicy::Pairing,
-                    allow_from: Vec::new(),
-                },
-                allowed_user_ids: Vec::new(),
-            },
-            slack: ChannelConfig {
-                enabled: false,
-                access: ChannelAccessConfig::default(),
-                allowed_user_ids: Vec::new(),
-            },
-            webchat: ChannelConfig {
-                enabled: true,
-                access: ChannelAccessConfig::default(),
-                allowed_user_ids: Vec::new(),
-            },
-            mobile: MobileGatewayConfig {
-                enabled: false,
-                publish_host: String::new(),
-            },
         }
     }
 }
@@ -269,51 +164,23 @@ pub struct BootstrapConfig {
     pub max_total_chars: Option<usize>,
 }
 
-/// Credentials for connecting to an external knowledge graph endpoint.
-/// Stored in `credentials.toml` under `[knowledge_graph]`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct KgCredentials {
-    /// Username for Bolt/Cypher (Neo4j, Memgraph) or HTTP Basic auth.
-    pub username: Option<String>,
-    /// Password for Bolt/Cypher or HTTP Basic auth.
-    pub password: Option<String>,
-    /// Bearer token for SPARQL endpoints that use API-key auth.
-    pub api_key: Option<String>,
-}
-
-/// External knowledge graph gateway settings.
-///
-/// Set `enabled = true` and provide a `uri` to connect to an external KG.
-/// The protocol adapter is inferred from the URI scheme:
-/// - `bolt://`, `neo4j://`, `neo4j+s://` → Bolt/Cypher (Neo4j, Memgraph, …)
-/// - `http://`, `https://`               → SPARQL 1.1 HTTP
+/// Local knowledge graph settings. Facts are extracted by the active provider
+/// and stored in the application database.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KnowledgeGraphConfig {
     pub enabled: bool,
-    /// Connection URI for the external knowledge graph endpoint.
-    /// The URI scheme selects the protocol adapter automatically.
-    pub uri: Option<String>,
     pub auto_context: bool,
     pub max_context_facts: u32,
     pub max_extraction_chars: u32,
-    pub backfill_on_startup: bool,
-    pub extract_from_conversations: bool,
-    pub extract_from_memory: bool,
-    pub extract_from_documents: bool,
 }
 
 impl Default for KnowledgeGraphConfig {
     fn default() -> Self {
         Self {
             enabled: false,
-            uri: None,
             auto_context: true,
             max_context_facts: 12,
             max_extraction_chars: 4_000,
-            backfill_on_startup: true,
-            extract_from_conversations: true,
-            extract_from_memory: true,
-            extract_from_documents: true,
         }
     }
 }
@@ -331,11 +198,9 @@ pub struct AppConfig {
     pub data_dir: PathBuf,
     pub db_path: PathBuf,
     pub brave_search_endpoint: String,
-    pub allowed_chat_ids: Vec<i64>,
     pub ollama: OllamaConfig,
     pub openai: ProviderModelConfig,
     pub anthropic: ProviderModelConfig,
-    pub gateway: GatewayConfig,
     pub security: SecurityConfig,
     pub execution: ExecutionConfig,
     pub knowledge_graph: KnowledgeGraphConfig,
@@ -347,9 +212,6 @@ pub struct AppConfig {
     /// Tools discovered from these servers are available to all agents automatically.
     #[serde(default)]
     pub mcp_servers: Vec<McpServerConfig>,
-    /// Opt-in, read-only orchestration setup and policy configuration.
-    #[serde(default)]
-    pub orchestration: OrchestrationConfig,
 }
 
 impl Default for AppConfig {
@@ -366,7 +228,6 @@ impl Default for AppConfig {
             db_path: home.join("data.db"),
             data_dir: home,
             brave_search_endpoint: "https://api.search.brave.com/res/v1/web/search".to_owned(),
-            allowed_chat_ids: Vec::new(),
             ollama: OllamaConfig {
                 base_url: "http://localhost:11434/v1".to_owned(),
                 model: "llama3.2:latest".to_owned(),
@@ -377,14 +238,12 @@ impl Default for AppConfig {
             anthropic: ProviderModelConfig {
                 model: "claude-3-5-sonnet-latest".to_owned(),
             },
-            gateway: GatewayConfig::default(),
             security: SecurityConfig::default(),
             execution: ExecutionConfig::default(),
             knowledge_graph: KnowledgeGraphConfig::default(),
             bootstrap: BootstrapConfig::default(),
             agent: AgentSection::default(),
             mcp_servers: Vec::new(),
-            orchestration: OrchestrationConfig::default(),
         }
     }
 }
@@ -397,16 +256,8 @@ pub struct CredentialsConfig {
     pub brave_api_key: Option<String>,
     /// Gemini API key for image generation.
     pub gemini_api_key: Option<String>,
-    pub telegram_bot_token: Option<String>,
-    pub discord_bot_token: Option<String>,
-    pub slack_bot_token: Option<String>,
-    /// Slack Socket Mode app-level token (xapp-...)
-    pub slack_app_token: Option<String>,
     /// HMAC-SHA256 API secret (hex-encoded 256-bit key).  Generated on `rushdino init`.
     pub api_secret: Option<String>,
-    /// Credentials for the external knowledge graph endpoint.
-    #[serde(default)]
-    pub knowledge_graph: KgCredentials,
 }
 
 impl AppConfig {

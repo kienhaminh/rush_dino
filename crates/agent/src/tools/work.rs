@@ -46,10 +46,6 @@ impl Tool for WorkTool {
         "work"
     }
 
-    fn available_during_pilot(&self) -> bool {
-        true
-    }
-
     fn description(&self) -> &str {
         "Create, inspect, and control durable multi-step Work through the orchestration system. Use the workflow-orchestration skill for planning and graph examples."
     }

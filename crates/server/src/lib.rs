@@ -1,5 +1,4 @@
 pub mod approval_gate;
-pub mod channel_pairing;
 mod chat_broadcast;
 mod cron_runtime;
 pub mod guardrail_broker;
@@ -7,7 +6,6 @@ pub mod input_request_gate;
 mod knowledge_graph_bridge;
 pub mod mcp_manager;
 pub mod middleware;
-pub mod mobile_gateway;
 pub mod orchestration;
 mod provider_runtime;
 pub mod routes;
@@ -17,7 +15,7 @@ pub mod secret_vault;
 mod startup;
 pub mod state;
 mod system_broker;
-pub mod webchat;
+mod usage_pricing;
 pub mod ws;
 
 use std::sync::Arc;
@@ -34,13 +32,9 @@ use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 
 use rushdino_common::{asset_sync, db, init, AppConfig, AppError, CredentialsConfig, Result};
-use rushdino_gateway::{GatewayAdapterCapabilities, GatewayRichDeliveryMode};
 
 use crate::{
-    middleware::{
-        cors_layer, dashboard_auth_middleware, hmac_auth_middleware, rate_limit_middleware,
-        HmacAuthState,
-    },
+    middleware::{cors_layer, hmac_auth_middleware, rate_limit_middleware, HmacAuthState},
     provider_runtime::refresh_runtime_from_disk,
     runtime_log_store::RuntimeLogStore,
 };
@@ -79,12 +73,7 @@ pub async fn build_app(
     credentials_path: std::path::PathBuf,
     pool: Arc<SqlitePool>,
 ) -> Result<Router> {
-    orchestration::validate_startup(&config, &credentials)?;
     let orchestration = Arc::new(orchestration::OrchestrationService::new(&config, &pool).await?);
-    // Recovery ran inside `new`; only then may durable queued Work be dispatched.
-    orchestration.start_planning_dispatch();
-    orchestration.start_coding_dispatch();
-    orchestration.start_recovery();
     let services = startup::ServerServices::new(
         config.clone(),
         credentials,
@@ -96,73 +85,8 @@ pub async fn build_app(
     let state = services.start().await?;
     let app = Router::new()
         .route("/healthz", get(routes::health::healthz))
-        .route("/api/orchestration/profiles", get(orchestration::profiles))
-        .route("/api/orchestration/status", get(orchestration::status))
-        .route(
-            "/api/orchestration/connections",
-            get(orchestration::get_connections),
-        )
-        .route(
-            "/api/orchestration/connections/:id/probes",
-            post(orchestration::probe_connection),
-        )
-        .route(
-            "/api/orchestration/works/:work_id/commands",
-            post(orchestration::work_command),
-        )
-        .route("/api/orchestration/works", post(orchestration::create_work))
-        .route(
-            "/api/orchestration/works/:work_id",
-            get(orchestration::get_work),
-        )
-        .route(
-            "/api/orchestration/works/:work_id/events",
-            get(orchestration::work_events),
-        )
-        .route(
-            "/api/orchestration/works/:work_id/artifacts/:artifact_id",
-            get(orchestration::work_artifact),
-        )
-        .route(
-            "/api/orchestration/works/:work_id/plan",
-            get(orchestration::work_plan),
-        )
-        .route(
-            "/api/orchestration/works/:work_id/commands/:command_id",
-            get(orchestration::work_receipt),
-        )
-        .route(
-            "/api/dashboard-auth/status",
-            get(routes::dashboard_auth::get_status),
-        )
-        .route(
-            "/api/dashboard-auth/exchange",
-            post(routes::dashboard_auth::exchange),
-        )
-        .route(
-            "/api/dashboard-auth/logout",
-            post(routes::dashboard_auth::logout),
-        )
         .route("/api/chat", post(routes::chat::chat))
         .route("/api/ws/chat", get(ws::ws_chat))
-        .route("/api/ag-ui/run", post(routes::ag_ui::run_stream))
-        .route(
-            "/api/channels/mobile/keys",
-            get(routes::mobile_gateway::list_mobile_gateway_keys)
-                .post(routes::mobile_gateway::issue_mobile_gateway_key),
-        )
-        .route(
-            "/api/channels/mobile/keys/:id",
-            axum::routing::delete(routes::mobile_gateway::revoke_mobile_gateway_key),
-        )
-        .route(
-            "/api/channels/mobile/connect",
-            get(routes::mobile_gateway::connect_mobile_gateway),
-        )
-        .route(
-            "/api/channels/mobile/ws",
-            get(routes::mobile_gateway::ws_mobile_gateway),
-        )
         .route(
             "/api/conversations",
             get(routes::conversations::list_conversations)
@@ -203,39 +127,6 @@ pub async fn build_app(
             post(routes::input_requests::resolve_input_request),
         )
         .route(
-            "/api/channels/:channel/pairing",
-            get(routes::channel_pairing::get_channel_pairing),
-        )
-        .route(
-            "/api/channels/:channel/pairing/:request_id/decision",
-            post(routes::channel_pairing::resolve_channel_pairing_request),
-        )
-        .route(
-            "/api/channels/:channel/pairing/paired/:sender_id",
-            axum::routing::delete(routes::channel_pairing::revoke_paired_sender),
-        )
-        .route(
-            "/api/gateway/summary",
-            get(routes::gateway::get_gateway_summary),
-        )
-        .route(
-            "/api/gateway/adapters",
-            get(routes::gateway::list_gateway_adapters),
-        )
-        .route(
-            "/api/gateway/sessions",
-            get(routes::gateway::list_gateway_sessions),
-        )
-        .route(
-            "/api/gateway/adapters/:channel/restart",
-            post(routes::gateway::restart_gateway_adapter),
-        )
-        .route(
-            "/api/gateway/sessions/:id/reset",
-            post(routes::gateway::reset_gateway_session),
-        )
-        .route("/api/files", post(routes::files::mutate_file))
-        .route(
             "/api/runs",
             get(routes::runs::list_runs).post(routes::runs::create_run),
         )
@@ -266,10 +157,6 @@ pub async fn build_app(
         .route(
             "/api/system/tools",
             get(routes::soul_memory::get_registered_tools),
-        )
-        .route(
-            "/api/usage/metrics",
-            get(routes::usage_metrics::get_usage_metrics),
         )
         .route(
             "/api/agents",
@@ -309,16 +196,7 @@ pub async fn build_app(
             "/api/conversations/:id",
             get(routes::conversations::get_conversation),
         )
-        .route(
-            "/api/documents/ingest",
-            post(routes::documents::ingest_documents),
-        )
-        .route("/api/messages", get(routes::messages::list_messages))
-        .route("/api/graph/search", get(routes::graph::search))
         .route("/api/graph/facts", get(routes::graph::facts))
-        .route("/api/graph/node/:id", get(routes::graph::node))
-        .route("/api/graph/stats", get(routes::graph::stats))
-        .route("/api/graph/backfill", post(routes::graph::backfill))
         .route(
             "/api/approval/:request_id",
             get(routes::approval::get_approval_status),
@@ -403,10 +281,6 @@ pub async fn build_app(
         ))
         .layer(axum_middleware::from_fn_with_state(
             state.clone(),
-            dashboard_auth_middleware,
-        ))
-        .layer(axum_middleware::from_fn_with_state(
-            state.clone(),
             hmac_auth_middleware,
         ))
         .layer(cors_layer(&config))
@@ -442,13 +316,11 @@ pub async fn run_server() -> Result<()> {
     tracing::info!("rushdino server listening on http://{addr}");
 
     let asset_home = init::default_home_dir();
-    if !orchestration::legacy_execution_blocked(&config) {
-        tokio::spawn(async move {
-            if let Err(e) = asset_sync::sync_bundled_assets(&asset_home).await {
-                tracing::warn!("asset_sync failed: {e}");
-            }
-        });
-    }
+    tokio::spawn(async move {
+        if let Err(e) = asset_sync::sync_bundled_assets(&asset_home).await {
+            tracing::warn!("asset_sync failed: {e}");
+        }
+    });
 
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
@@ -466,72 +338,8 @@ async fn log_runtime(
     store.insert(level, target, message, fields).await
 }
 
-fn gateway_adapter_capabilities(channel_id: &str) -> GatewayAdapterCapabilities {
-    match channel_id {
-        "telegram" | "discord" | "slack" => GatewayAdapterCapabilities {
-            plain_text: true,
-            markdown: true,
-            code_blocks: true,
-            images: GatewayRichDeliveryMode::Native,
-            link_buttons: GatewayRichDeliveryMode::Native,
-        },
-        "webchat" | "mobile" => GatewayAdapterCapabilities {
-            plain_text: true,
-            markdown: true,
-            code_blocks: true,
-            images: GatewayRichDeliveryMode::Degraded,
-            link_buttons: GatewayRichDeliveryMode::Degraded,
-        },
-        _ => GatewayAdapterCapabilities::plain_text_only(),
-    }
-}
-
-fn should_register_gateway_adapter(
-    channel_id: &str,
-    config: &AppConfig,
-    credentials: &CredentialsConfig,
-) -> bool {
-    match channel_id {
-        "telegram" => {
-            config.gateway.telegram.enabled
-                && credentials
-                    .telegram_bot_token
-                    .as_deref()
-                    .is_some_and(|token| !token.trim().is_empty())
-        }
-        "discord" => {
-            config.gateway.discord.enabled
-                && credentials
-                    .discord_bot_token
-                    .as_deref()
-                    .is_some_and(|token| !token.trim().is_empty())
-        }
-        "slack" => {
-            config.gateway.slack.enabled
-                && credentials
-                    .slack_bot_token
-                    .as_deref()
-                    .is_some_and(|token| !token.trim().is_empty())
-                && credentials
-                    .slack_app_token
-                    .as_deref()
-                    .is_some_and(|token| !token.trim().is_empty())
-        }
-        "webchat" => config.gateway.webchat.enabled,
-        "mobile" => config.gateway.mobile.enabled,
-        _ => false,
-    }
-}
-
 pub async fn refresh_engine_provider(state: &AppState) -> Result<()> {
-    // init_optional_services=true: user explicitly triggered a config update,
-    // so KgGateway and MCP are connected/reconciled if enabled.
-    refresh_runtime_from_disk(
-        state.runtime.as_ref(),
-        Some(state.mcp_manager.as_ref()),
-        true,
-    )
-    .await
+    refresh_runtime_from_disk(state.runtime.as_ref(), Some(state.mcp_manager.as_ref())).await
 }
 
 async fn shutdown_signal() {
@@ -558,45 +366,7 @@ async fn shutdown_signal() {
 
 #[cfg(test)]
 mod tests {
-    use rushdino_common::CredentialsConfig;
-
-    use super::{resolve_hmac_auth, should_register_gateway_adapter};
-
-    #[test]
-    fn telegram_adapter_registration_requires_token_at_startup() {
-        let mut config = rushdino_common::AppConfig::default();
-        config.gateway.telegram.enabled = true;
-
-        assert!(!should_register_gateway_adapter(
-            "telegram",
-            &config,
-            &CredentialsConfig::default(),
-        ));
-
-        assert!(should_register_gateway_adapter(
-            "telegram",
-            &config,
-            &CredentialsConfig {
-                telegram_bot_token: Some("123456:abc".to_owned()),
-                ..CredentialsConfig::default()
-            },
-        ));
-    }
-
-    #[test]
-    fn telegram_adapter_registration_rejects_blank_token() {
-        let mut config = rushdino_common::AppConfig::default();
-        config.gateway.telegram.enabled = true;
-
-        assert!(!should_register_gateway_adapter(
-            "telegram",
-            &config,
-            &CredentialsConfig {
-                telegram_bot_token: Some("   ".to_owned()),
-                ..CredentialsConfig::default()
-            },
-        ));
-    }
+    use super::resolve_hmac_auth;
 
     #[test]
     fn hmac_auth_enabled_without_secret_returns_err() {

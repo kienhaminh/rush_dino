@@ -354,7 +354,6 @@ impl WorkStore {
 
     pub(crate) async fn graph_recover(&self) -> Result<(), StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        sqlx::query("UPDATE orchestration_graph_deliveries SET status='unknown',error='server restarted before delivery acknowledgement' WHERE status='sending'").execute(&mut *tx).await?;
         let rows=sqlx::query("SELECT owner_id,work_id,attempt_id FROM orchestration_graph_attempts WHERE status='running'").fetch_all(&mut *tx).await?;
         for row in rows {
             let owner: String = row.get("owner_id");

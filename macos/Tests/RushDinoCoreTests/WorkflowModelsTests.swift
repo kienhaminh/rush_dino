@@ -26,10 +26,6 @@ final class WorkflowModelsTests: XCTestCase {
            "status":"succeeded","output":"old result","error":null,"startedAt":"then","completedAt":"then"},
           {"attemptId":"a1","revisionId":"rev_2","ordinal":1,"nodeId":"build","status":"succeeded","output":"done",
            "error":null,"startedAt":"2026-09-25T09:00:01Z","completedAt":"2026-09-25T09:00:02Z"}],
-        "deliveries":[{"messageId":"msg-1","channel":"telegram","status":"delivered",
-          "error":null,"createdAt":"2026-09-25T09:02:00Z"},
-          {"messageId":"msg-2","channel":null,"status":"unknown",
-           "error":"No acknowledgement received","createdAt":"2026-09-25T09:03:00Z"}],
          "availableActions":["retry"]}
         """#
         let detail = try JSONDecoder().decode(WorkflowDetail.self, from: Data(detailJSON.utf8))
@@ -41,23 +37,8 @@ final class WorkflowModelsTests: XCTestCase {
         XCTAssertEqual(detail.currentRevisionAttempts.map(\.attemptId), ["a1"])
         XCTAssertEqual(detail.currentRevisionAttempts.first?.output, "done")
         XCTAssertEqual(detail.verificationMethod, "model_assessed_with_source_quotes")
-        XCTAssertEqual(detail.deliveries?.map(\.status), ["delivered", "unknown"])
-        XCTAssertNil(detail.deliveries?.last?.channel)
-        XCTAssertEqual(detail.deliveries?.last?.error, "No acknowledgement received")
         XCTAssertEqual(detail.availableActions, ["retry"])
         XCTAssertEqual(detail.summary.workVersion, 4)
-    }
-
-    func testWorkflowDetailDecodesWhenDeliveriesAreNotReported() throws {
-        let json = #"""
-        {"workId":"work_2","objective":"Ship feature","state":"queued","workVersion":1,
-         "graph":{"schemaVersion":2,"objective":"Ship feature","criteria":["Tests pass"],
-          "nodes":[{"id":"build","instructions":"Build it","capability":"agent","dependsOn":[],
-           "inputs":[],"outputs":[],"timeoutSeconds":30,"maxAttempts":1}],"maxConcurrency":1},
-         "attempts":[],"availableActions":["start"]}
-        """#
-        let detail = try JSONDecoder().decode(WorkflowDetail.self, from: Data(json.utf8))
-        XCTAssertNil(detail.deliveries)
     }
 
     func testWorkflowCommandEncodesExpectedVersionAndGraph() throws {

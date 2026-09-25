@@ -108,10 +108,6 @@ struct SidebarView: View {
     private static func symbol(for source: String) -> String {
         switch source.lowercased() {
         case "desktop": "macbook"
-        case "mobile": "iphone"
-        case "telegram": "paperplane"
-        case "discord": "bubble.left.and.bubble.right"
-        case "slack": "number"
         case "legacy": "archivebox"
         default: "bubble.left"
         }

@@ -8,12 +8,12 @@ pub async fn run() -> Result<()> {
     let manager = crate::service::detect()?;
 
     if !manager.is_running() {
-        println!("{} {}", "✖".red(), "Gateway is not running.".bold());
+        println!("{} {}", "✖".red(), "Server is not running.".bold());
         return Ok(());
     }
 
     println!(
-        "{} Fetching health from the running gateway...",
+        "{} Fetching health from the running server...",
         "⏳".yellow()
     );
 
@@ -27,7 +27,7 @@ pub async fn run() -> Result<()> {
         Ok(response) => {
             if response.status().is_success() {
                 let body: Value = response.json().await.unwrap_or_default();
-                println!("\n{} {}", "✔".green(), "Gateway is healthy!".bold().green());
+                println!("\n{} {}", "✔".green(), "Server is healthy!".bold().green());
                 println!("  {} {}", "Uptime (secs):".bold(), body["uptime_secs"]);
                 println!(
                     "  {} {}",
@@ -38,14 +38,14 @@ pub async fn run() -> Result<()> {
                 println!(
                     "{} {} {}",
                     "✖".red(),
-                    "Gateway returned error status:".bold(),
+                    "Server returned error status:".bold(),
                     response.status()
                 );
             }
         }
         Err(e) => {
-            println!("{} {} {}", "✖".red(), "Failed to reach gateway:".bold(), e);
-            return Err(AppError::Agent(format!("Gateway health check failed: {e}")));
+            println!("{} {} {}", "✖".red(), "Failed to reach server:".bold(), e);
+            return Err(AppError::Agent(format!("Server health check failed: {e}")));
         }
     }
 

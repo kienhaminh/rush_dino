@@ -167,7 +167,7 @@ impl OrchestrationService {
         .await?
         .ok_or_else(|| AppError::Validation("workflow requires a user conversation".into()))?;
         let source: String = row.get("source");
-        let local = matches!(source.as_str(), "desktop" | "mobile");
+        let local = source == "desktop";
         let action = args
             .get("action")
             .and_then(Value::as_str)
@@ -248,20 +248,17 @@ impl OrchestrationService {
     pub(crate) async fn start_graph_dispatch(
         self: &Arc<Self>,
         runtime: Weak<crate::runtime_state::RuntimeState>,
-        gateway: rushdino_gateway::GatewayControl,
         broadcast: tokio::sync::broadcast::Sender<Value>,
     ) -> Result<()> {
         if self.graph_ownership.is_none() {
             return Ok(());
         }
         self.store.graph_recover().await.map_err(store_error)?;
-        // Graph tasks must not retain the process-pilot dispatcher lock after the
-        // application drops. Retain only their own graph authority while active.
+        // Graph tasks must not keep the dispatcher lock after the application drops.
         let ownership = Arc::downgrade(self.graph_ownership.as_ref().expect("ownership checked"));
         let service = Arc::new(GraphDispatcher {
             store: self.store.clone(),
         });
-        let gateway = gateway.downgrade();
         tokio::spawn(async move {
             let semaphore = Arc::new(tokio::sync::Semaphore::new(4));
             loop {
@@ -281,90 +278,6 @@ impl OrchestrationService {
                         }
                     }
                     Err(error) => tracing::warn!("workflow transcript delivery: {error}"),
-                }
-                match service.store.graph_claim_delivery().await {
-                    Ok(Some(delivery)) => {
-                        let service = service.clone();
-                        let gateway = gateway.clone();
-                        let delivery_guard = dispatch_guard.clone();
-                        tokio::spawn(async move {
-                            let _ownership = delivery_guard;
-                            let Some(gateway) = gateway.upgrade() else {
-                                if let Err(error) = service
-                                    .store
-                                    .graph_retry_delivery(
-                                        delivery["messageId"].as_str().unwrap_or_default(),
-                                        "gateway stopped before delivery began",
-                                    )
-                                    .await
-                                {
-                                    tracing::warn!("workflow deferred delivery: {error}");
-                                }
-                                return;
-                            };
-                            let result = tokio::time::timeout(
-                                std::time::Duration::from_secs(30),
-                                gateway.deliver_workflow(
-                                    delivery["channel"].as_str().unwrap_or_default(),
-                                    delivery["recipient"].as_str().unwrap_or_default(),
-                                    rushdino_gateway::DeliveryContext {
-                                        run_id: delivery["workId"]
-                                            .as_str()
-                                            .unwrap_or_default()
-                                            .into(),
-                                        message_id: delivery["messageId"]
-                                            .as_str()
-                                            .map(str::to_owned),
-                                        conversation_id: delivery["conversationId"]
-                                            .as_str()
-                                            .map(str::to_owned),
-                                        source: delivery["channel"]
-                                            .as_str()
-                                            .unwrap_or_default()
-                                            .into(),
-                                        external_thread_id: delivery["threadId"]
-                                            .as_str()
-                                            .filter(|s| !s.is_empty())
-                                            .map(str::to_owned),
-                                    },
-                                    rushdino_gateway::rich_message::markdown_message(
-                                        delivery["content"].as_str().unwrap_or_default(),
-                                    ),
-                                ),
-                            )
-                            .await;
-                            if let Ok(Err(AppError::DeliveryUnavailable(error))) = &result {
-                                if let Err(error) = service
-                                    .store
-                                    .graph_retry_delivery(
-                                        delivery["messageId"].as_str().unwrap_or_default(),
-                                        error,
-                                    )
-                                    .await
-                                {
-                                    tracing::warn!("workflow deferred delivery: {error}");
-                                }
-                                return;
-                            }
-                            let error = match result {
-                                Ok(Ok(_)) => None,
-                                Ok(Err(error)) => Some(error.to_string()),
-                                Err(_) => Some("delivery acknowledgement timed out".into()),
-                            };
-                            if let Err(error) = service
-                                .store
-                                .graph_finish_delivery(
-                                    delivery["messageId"].as_str().unwrap_or_default(),
-                                    error.as_deref(),
-                                )
-                                .await
-                            {
-                                tracing::warn!("workflow delivery settlement: {error}");
-                            }
-                        });
-                    }
-                    Ok(None) => {}
-                    Err(error) => tracing::warn!("workflow outbox: {error}"),
                 }
                 let Some(runtime) = runtime.upgrade() else {
                     break;

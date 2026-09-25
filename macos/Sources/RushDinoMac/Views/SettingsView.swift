@@ -1,8 +1,7 @@
 import RushDinoCore
 import SwiftUI
 
-/// Settings screen: runtime status plus JSON panes for models, channels,
-/// and privacy. Data is fetched from the server each time the screen opens.
+/// Settings screen: runtime status plus JSON panes for models and privacy. Data is fetched from the server each time the screen opens.
 struct SettingsView: View {
     @Bindable var store: AppStore
 
@@ -17,7 +16,6 @@ struct SettingsView: View {
                         row("Provider", store.provider ?? "Unavailable")
                     }
                     section("Models") { pane(settings?.profiles) }
-                    section("Channels") { pane(settings?.channels) }
                     section("Privacy") { pane(settings?.config?["security"]) }
                 }
                 .frame(maxWidth: 720, alignment: .leading)
