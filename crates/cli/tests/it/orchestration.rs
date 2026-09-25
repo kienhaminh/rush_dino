@@ -43,7 +43,6 @@ fn config(home: &Path) -> AppConfig {
     let mut config = AppConfig::default();
     config.host = "127.0.0.1".into();
     config.security.hmac_auth_enabled = true;
-    config.gateway.telegram.enabled = false;
     config.knowledge_graph.enabled = false;
     config.orchestration = serde_json::from_value(json!({"pilot": {
         "version": 1, "enabled": false, "exclusive": false, "test_mode": true,

@@ -12,9 +12,7 @@ use rushdino_common::{models::Message, Result};
 use rushdino_providers::{types::ChatResponse, Provider};
 
 use crate::{
-    engine::{
-        AgentConfig, AssistantRunJob, AssistantRunOverrides, GatewayRunHandle, WsStreamEvent,
-    },
+    engine::{AgentConfig, AssistantRunJob, AssistantRunOverrides, WsStreamEvent},
     engine_bootstrap::{
         resolve_skills_for_prompt, session_title_from_id, system_message, title_from, user_message,
     },
@@ -64,7 +62,6 @@ impl crate::engine::AgentEngine {
                 model: self.provider.model().to_owned(),
                 thinking_level_override: None,
                 ws_event_tx: None,
-                gateway_event_tx: None,
                 completion_tx: Some(result_tx),
             },
         );
@@ -84,80 +81,6 @@ impl crate::engine::AgentEngine {
         }
 
         Ok((snapshot, result_rx))
-    }
-
-    pub async fn submit_gateway_run(
-        self: &Arc<Self>,
-        gateway_session_id: &str,
-        conversation_id: &str,
-        channel_id: &str,
-        sender_id: &str,
-        user_input: &str,
-        stream_events: bool,
-    ) -> Result<GatewayRunHandle> {
-        let (snapshot, start_now) = self
-            .runtime
-            .submit_assistant_run_with_origin(AssistantRunParams {
-                session_id: gateway_session_id,
-                conversation_id,
-                title: session_title_from_id(conversation_id)
-                    .as_deref()
-                    .unwrap_or_else(|| title_from(user_input)),
-                input_text: user_input,
-                provider: &self.provider_name,
-                model: self.provider.model(),
-                fallback_profile_id: None,
-                origin: RunOriginMetadata {
-                    source: Some("gateway".to_owned()),
-                    channel_id: Some(channel_id.to_owned()),
-                    sender_id: Some(sender_id.to_owned()),
-                    gateway_session_id: Some(gateway_session_id.to_owned()),
-                },
-            })
-            .await?;
-
-        let (result_tx, result_rx) = oneshot::channel();
-        let (gateway_event_tx, stream_rx) = if stream_events {
-            let (tx, rx) = mpsc::channel(128);
-            (Some(tx), Some(rx))
-        } else {
-            (None, None)
-        };
-        self.pending_assistant_runs.lock().await.insert(
-            snapshot.id.clone(),
-            AssistantRunJob {
-                run_id: snapshot.id.clone(),
-                session_id: gateway_session_id.to_owned(),
-                conversation_id: conversation_id.to_owned(),
-                user_input: user_input.to_owned(),
-                provider_override: None,
-                model: self.provider.model().to_owned(),
-                thinking_level_override: None,
-                ws_event_tx: None,
-                gateway_event_tx,
-                completion_tx: Some(result_tx),
-            },
-        );
-
-        if start_now {
-            if let Some(job) = self
-                .pending_assistant_runs
-                .lock()
-                .await
-                .remove(&snapshot.id)
-            {
-                let engine = self.clone();
-                tokio::spawn(async move {
-                    engine.execute_assistant_run(job).await;
-                });
-            }
-        }
-
-        Ok(GatewayRunHandle {
-            snapshot,
-            result_rx,
-            stream_rx,
-        })
     }
 
     pub async fn submit_ws_run(
@@ -203,7 +126,6 @@ impl crate::engine::AgentEngine {
                 model,
                 thinking_level_override: overrides.thinking_level,
                 ws_event_tx: Some(event_tx),
-                gateway_event_tx: None,
                 completion_tx: None,
             },
         );
@@ -302,7 +224,6 @@ impl crate::engine::AgentEngine {
             let model = job.model.clone();
             let thinking_level_override = job.thinking_level_override.clone();
             let ws_event_tx = job.ws_event_tx.clone();
-            let gateway_event_tx = job.gateway_event_tx.clone();
             let result = self
                 .execute_assistant_with_runtime(
                     &run_id,
@@ -313,7 +234,6 @@ impl crate::engine::AgentEngine {
                     &model,
                     thinking_level_override,
                     ws_event_tx.clone(),
-                    gateway_event_tx,
                 )
                 .await;
             let completion_tx = job.completion_tx.take();
@@ -427,7 +347,6 @@ impl crate::engine::AgentEngine {
         model: &str,
         thinking_level_override: Option<rushdino_providers::types::ThinkingLevel>,
         ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
-        gateway_event_tx: Option<mpsc::Sender<StreamingEvent>>,
     ) -> Result<ChatResponse> {
         let (messages, persist_offset) = self
             .prepare_assistant_turn(conversation_id, user_input)
@@ -440,7 +359,6 @@ impl crate::engine::AgentEngine {
         let run_id_for_events = run_id.clone();
         let conversation_id_for_events = conversation_id.clone();
         let ws_event_tx_clone = ws_event_tx.clone();
-        let gateway_event_tx_clone = gateway_event_tx.clone();
         let forwarder = tokio::spawn(async move {
             forward_runtime_events(
                 runtime,
@@ -448,7 +366,6 @@ impl crate::engine::AgentEngine {
                 conversation_id_for_events,
                 internal_rx,
                 ws_event_tx_clone,
-                gateway_event_tx_clone,
             )
             .await;
         });
@@ -470,7 +387,7 @@ impl crate::engine::AgentEngine {
             ..self.config.clone()
         };
         let provider = provider_override.unwrap_or_else(|| self.provider.clone());
-        let result = if ws_event_tx.is_some() || gateway_event_tx.is_some() {
+        let result = if ws_event_tx.is_some() {
             with_tool_execution_context(
                 tool_context,
                 run_react_loop_streaming(
@@ -582,13 +499,9 @@ async fn forward_runtime_events(
     conversation_id: String,
     mut internal_rx: mpsc::Receiver<StreamingEvent>,
     ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
-    gateway_event_tx: Option<mpsc::Sender<StreamingEvent>>,
 ) {
     let mut streamed_output = String::new();
     while let Some(event) = internal_rx.recv().await {
-        if let Some(gateway_event_tx) = gateway_event_tx.as_ref() {
-            let _ = gateway_event_tx.send(event.clone()).await;
-        }
         match event {
             StreamingEvent::ChatChunk(chunk) => {
                 if !chunk.delta.is_empty() {

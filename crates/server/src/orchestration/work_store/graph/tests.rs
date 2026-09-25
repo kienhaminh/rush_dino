@@ -487,7 +487,6 @@ async fn historical_feedback_keeps_original_revision_and_is_persisted_once() {
             .await
             .unwrap();
     assert_eq!(count, 1);
-    assert!(store.graph_claim_delivery().await.unwrap().is_none());
 }
 
 #[tokio::test]
@@ -618,58 +617,4 @@ async fn operator_can_discard_unknown_content_result_without_erasing_usage() {
     assert_eq!(budget["tokensReserved"], NODE_TOKEN_LIMIT);
     assert_eq!(budget["tokensUnknown"], true);
     assert_eq!(budget["activeProcesses"], 0);
-}
-
-#[tokio::test]
-async fn outbox_preserves_thread_and_retries_only_proven_no_send() {
-    let (_home, pool, store) = setup().await;
-    sqlx::query("INSERT INTO conversations (id,title,kind,owner_id,source,created_at,updated_at) VALUES ('conversation-a','Telegram','user','local','telegram','now','now')").execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO gateway_sessions (id,owner_id,channel_id,sender_id,external_thread_id,conversation_id,last_active) VALUES ('session','local','telegram','chat-9','topic-7','conversation-a','now')").execute(&pool).await.unwrap();
-    let (work, _, created) = create_graph(&store, graph()).await;
-    transition(
-        &store,
-        "owner-a",
-        &work,
-        GraphAction::Cancel,
-        created["workVersion"].as_u64().unwrap(),
-    )
-    .await
-    .unwrap();
-    store.graph_publish().await.unwrap();
-    let delivery = store.graph_claim_delivery().await.unwrap().unwrap();
-    assert_eq!(delivery["workId"], work);
-    assert_eq!(delivery["conversationId"], "conversation-a");
-    assert_eq!(delivery["recipient"], "chat-9");
-    assert_eq!(delivery["threadId"], "topic-7");
-    let id = delivery["messageId"].as_str().unwrap();
-    store
-        .graph_retry_delivery(id, "adapter unavailable; no send attempted")
-        .await
-        .unwrap();
-    assert!(
-        store.graph_claim_delivery().await.unwrap().is_none(),
-        "retry must back off"
-    );
-    sqlx::query(
-        "UPDATE orchestration_graph_deliveries SET next_attempt_at=NULL WHERE message_id=?",
-    )
-    .bind(id)
-    .execute(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        store.graph_claim_delivery().await.unwrap().unwrap()["messageId"],
-        id
-    );
-    store
-        .graph_finish_delivery(id, Some("transport acknowledgement lost"))
-        .await
-        .unwrap();
-    assert!(
-        store.graph_claim_delivery().await.unwrap().is_none(),
-        "unknown send must not be duplicated"
-    );
-    assert!(store.graph_publish().await.unwrap().is_empty());
-    let detail = store.graph_get("owner-a", &work).await.unwrap();
-    assert_eq!(detail["deliveries"][0]["status"], "unknown");
 }

@@ -14,7 +14,6 @@ mod support;
 
 mod agent_team;
 mod compaction_e2e;
-mod mobile_channel_http;
 mod orchestration_profiles;
 mod pilot_activation;
 mod pilot_cancel;

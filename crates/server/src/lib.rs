@@ -1,5 +1,4 @@
 pub mod approval_gate;
-pub mod channel_pairing;
 mod chat_broadcast;
 mod cron_runtime;
 pub mod guardrail_broker;
@@ -7,7 +6,6 @@ pub mod input_request_gate;
 mod knowledge_graph_bridge;
 pub mod mcp_manager;
 pub mod middleware;
-pub mod mobile_gateway;
 pub mod orchestration;
 mod provider_runtime;
 pub mod routes;
@@ -17,7 +15,6 @@ pub mod secret_vault;
 mod startup;
 pub mod state;
 mod system_broker;
-pub mod webchat;
 pub mod ws;
 
 use std::sync::Arc;
@@ -34,7 +31,6 @@ use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 
 use rushdino_common::{asset_sync, db, init, AppConfig, AppError, CredentialsConfig, Result};
-use rushdino_gateway::{GatewayAdapterCapabilities, GatewayRichDeliveryMode};
 
 use crate::{
     middleware::{
@@ -147,23 +143,6 @@ pub async fn build_app(
         .route("/api/ws/chat", get(ws::ws_chat))
         .route("/api/ag-ui/run", post(routes::ag_ui::run_stream))
         .route(
-            "/api/channels/mobile/keys",
-            get(routes::mobile_gateway::list_mobile_gateway_keys)
-                .post(routes::mobile_gateway::issue_mobile_gateway_key),
-        )
-        .route(
-            "/api/channels/mobile/keys/:id",
-            axum::routing::delete(routes::mobile_gateway::revoke_mobile_gateway_key),
-        )
-        .route(
-            "/api/channels/mobile/connect",
-            get(routes::mobile_gateway::connect_mobile_gateway),
-        )
-        .route(
-            "/api/channels/mobile/ws",
-            get(routes::mobile_gateway::ws_mobile_gateway),
-        )
-        .route(
             "/api/conversations",
             get(routes::conversations::list_conversations)
                 .post(routes::conversations::create_conversation),
@@ -201,38 +180,6 @@ pub async fn build_app(
         .route(
             "/api/input-requests/:request_id",
             post(routes::input_requests::resolve_input_request),
-        )
-        .route(
-            "/api/channels/:channel/pairing",
-            get(routes::channel_pairing::get_channel_pairing),
-        )
-        .route(
-            "/api/channels/:channel/pairing/:request_id/decision",
-            post(routes::channel_pairing::resolve_channel_pairing_request),
-        )
-        .route(
-            "/api/channels/:channel/pairing/paired/:sender_id",
-            axum::routing::delete(routes::channel_pairing::revoke_paired_sender),
-        )
-        .route(
-            "/api/gateway/summary",
-            get(routes::gateway::get_gateway_summary),
-        )
-        .route(
-            "/api/gateway/adapters",
-            get(routes::gateway::list_gateway_adapters),
-        )
-        .route(
-            "/api/gateway/sessions",
-            get(routes::gateway::list_gateway_sessions),
-        )
-        .route(
-            "/api/gateway/adapters/:channel/restart",
-            post(routes::gateway::restart_gateway_adapter),
-        )
-        .route(
-            "/api/gateway/sessions/:id/reset",
-            post(routes::gateway::reset_gateway_session),
         )
         .route("/api/files", post(routes::files::mutate_file))
         .route(
@@ -466,63 +413,6 @@ async fn log_runtime(
     store.insert(level, target, message, fields).await
 }
 
-fn gateway_adapter_capabilities(channel_id: &str) -> GatewayAdapterCapabilities {
-    match channel_id {
-        "telegram" | "discord" | "slack" => GatewayAdapterCapabilities {
-            plain_text: true,
-            markdown: true,
-            code_blocks: true,
-            images: GatewayRichDeliveryMode::Native,
-            link_buttons: GatewayRichDeliveryMode::Native,
-        },
-        "webchat" | "mobile" => GatewayAdapterCapabilities {
-            plain_text: true,
-            markdown: true,
-            code_blocks: true,
-            images: GatewayRichDeliveryMode::Degraded,
-            link_buttons: GatewayRichDeliveryMode::Degraded,
-        },
-        _ => GatewayAdapterCapabilities::plain_text_only(),
-    }
-}
-
-fn should_register_gateway_adapter(
-    channel_id: &str,
-    config: &AppConfig,
-    credentials: &CredentialsConfig,
-) -> bool {
-    match channel_id {
-        "telegram" => {
-            config.gateway.telegram.enabled
-                && credentials
-                    .telegram_bot_token
-                    .as_deref()
-                    .is_some_and(|token| !token.trim().is_empty())
-        }
-        "discord" => {
-            config.gateway.discord.enabled
-                && credentials
-                    .discord_bot_token
-                    .as_deref()
-                    .is_some_and(|token| !token.trim().is_empty())
-        }
-        "slack" => {
-            config.gateway.slack.enabled
-                && credentials
-                    .slack_bot_token
-                    .as_deref()
-                    .is_some_and(|token| !token.trim().is_empty())
-                && credentials
-                    .slack_app_token
-                    .as_deref()
-                    .is_some_and(|token| !token.trim().is_empty())
-        }
-        "webchat" => config.gateway.webchat.enabled,
-        "mobile" => config.gateway.mobile.enabled,
-        _ => false,
-    }
-}
-
 pub async fn refresh_engine_provider(state: &AppState) -> Result<()> {
     // init_optional_services=true: user explicitly triggered a config update,
     // so KgGateway and MCP are connected/reconciled if enabled.
@@ -558,45 +448,7 @@ async fn shutdown_signal() {
 
 #[cfg(test)]
 mod tests {
-    use rushdino_common::CredentialsConfig;
-
-    use super::{resolve_hmac_auth, should_register_gateway_adapter};
-
-    #[test]
-    fn telegram_adapter_registration_requires_token_at_startup() {
-        let mut config = rushdino_common::AppConfig::default();
-        config.gateway.telegram.enabled = true;
-
-        assert!(!should_register_gateway_adapter(
-            "telegram",
-            &config,
-            &CredentialsConfig::default(),
-        ));
-
-        assert!(should_register_gateway_adapter(
-            "telegram",
-            &config,
-            &CredentialsConfig {
-                telegram_bot_token: Some("123456:abc".to_owned()),
-                ..CredentialsConfig::default()
-            },
-        ));
-    }
-
-    #[test]
-    fn telegram_adapter_registration_rejects_blank_token() {
-        let mut config = rushdino_common::AppConfig::default();
-        config.gateway.telegram.enabled = true;
-
-        assert!(!should_register_gateway_adapter(
-            "telegram",
-            &config,
-            &CredentialsConfig {
-                telegram_bot_token: Some("   ".to_owned()),
-                ..CredentialsConfig::default()
-            },
-        ));
-    }
+    use super::resolve_hmac_auth;
 
     #[test]
     fn hmac_auth_enabled_without_secret_returns_err() {

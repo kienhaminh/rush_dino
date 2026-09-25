@@ -14,8 +14,8 @@ pub mod skills;
 pub mod templates;
 
 pub use config::{
-    AppConfig, ChannelAccessConfig, CredentialsConfig, DmPolicy, ExecutionConfig, McpServerConfig,
-    Provider, ShellExecSandboxConfig,
+    AppConfig, CredentialsConfig, ExecutionConfig, McpServerConfig, Provider,
+    ShellExecSandboxConfig,
 };
 pub use error::{AppError, Result};
 pub use orchestration::{

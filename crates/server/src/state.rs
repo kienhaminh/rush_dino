@@ -5,23 +5,19 @@ use std::{
     time::Instant,
 };
 
-use rushdino_gateway::{GatewayControl, GatewayStateStore, SessionManager};
 use rushdino_security::guardrail::pipeline::GuardrailPipeline;
 use rushdino_security::guardrail::trust_state::TrustState;
 use rushdino_security::rate_limit::EndpointLimiters;
 use tokio::sync::RwLock;
 
 use crate::approval_gate::ApprovalGate;
-use crate::channel_pairing::ChannelPairingService;
 use crate::chat_broadcast::ChatBroadcastHub;
 use crate::input_request_gate::InputRequestGate;
 use crate::mcp_manager::McpManager;
 use crate::middleware::HmacAuthState;
-use crate::mobile_gateway::{MobileGatewayAdapter, MobileGatewayService};
 use crate::runtime_log_store::RuntimeLogStore;
 use crate::runtime_state::{RuntimeState, RuntimeStatus};
 use crate::secret_vault::SharedSecretVault;
-use crate::webchat::WebChatAdapter;
 use rushdino_agent::AgentEngine;
 use rushdino_auth::oauth_pkce::PendingOAuthLogin;
 use rushdino_common::dashboard_auth::DashboardAuthService;
@@ -154,18 +150,10 @@ pub struct AppState {
     pub config_path: PathBuf,
     /// Path to credentials.toml — used by config API routes for read/write.
     pub credentials_path: PathBuf,
-    /// WebChat adapter shared with the gateway — used by the WebSocket handler.
-    pub webchat: Arc<WebChatAdapter>,
     /// Session-scoped tool approval gate for dangerous tool commands.
     pub gate: Arc<ApprovalGate>,
     /// Session-scoped input request gate for interactive question/form tools.
     pub input_gate: Arc<InputRequestGate>,
-    /// Gateway adapter lifecycle state for UI/admin routes.
-    pub gateway_state: Arc<GatewayStateStore>,
-    /// Shared gateway session manager.
-    pub gateway_sessions: Arc<SessionManager>,
-    /// Gateway control plane for adapter restart and lifecycle actions.
-    pub gateway_control: GatewayControl,
     /// HMAC authentication state — `None` when auth is disabled.
     pub hmac_auth: Option<Arc<HmacAuthState>>,
     pub orchestration: Arc<crate::orchestration::OrchestrationService>,
@@ -173,16 +161,10 @@ pub struct AppState {
     pub rate_limiters: Option<Arc<EndpointLimiters>>,
     /// SQLite-backed runtime logs store.
     pub runtime_logs: Arc<RuntimeLogStore>,
-    /// Broadcast hub used by the primary chat UI for gateway-originated events.
+    /// Broadcast hub for server-originated chat and log events.
     pub chat_broadcast: Arc<ChatBroadcastHub>,
-    /// SQLite-backed channel pairing state store.
-    pub channel_pairing: Arc<ChannelPairingService>,
     /// SQLite-backed dashboard auth state store.
     pub dashboard_auth: Arc<DashboardAuthService>,
-    /// SQLite-backed mobile gateway API key store.
-    pub mobile_gateway: Arc<MobileGatewayService>,
-    /// Mobile gateway adapter shared with the gateway and WS route.
-    pub mobile_gateway_adapter: Arc<MobileGatewayAdapter>,
     /// Guardrail registry: maps session IDs to their per-session guardrail pipelines.
     pub guardrail_registry: Arc<GuardrailRegistry>,
     /// Temporary OAuth PKCE sessions for UI-driven headless login.
@@ -199,21 +181,14 @@ pub struct AppStateConfig {
     pub runtime: Arc<RuntimeState>,
     pub config_path: PathBuf,
     pub credentials_path: PathBuf,
-    pub webchat: Arc<WebChatAdapter>,
     pub gate: Arc<ApprovalGate>,
     pub input_gate: Arc<InputRequestGate>,
-    pub gateway_state: Arc<GatewayStateStore>,
-    pub gateway_sessions: Arc<SessionManager>,
-    pub gateway_control: GatewayControl,
     pub hmac_auth: Option<Arc<HmacAuthState>>,
     pub orchestration: Arc<crate::orchestration::OrchestrationService>,
     pub rate_limiters: Option<Arc<EndpointLimiters>>,
     pub runtime_logs: Arc<RuntimeLogStore>,
     pub chat_broadcast: Arc<ChatBroadcastHub>,
-    pub channel_pairing: Arc<ChannelPairingService>,
     pub dashboard_auth: Arc<DashboardAuthService>,
-    pub mobile_gateway: Arc<MobileGatewayService>,
-    pub mobile_gateway_adapter: Arc<MobileGatewayAdapter>,
     pub guardrail_registry: Arc<GuardrailRegistry>,
     pub pending_oauth: Arc<PendingOAuthStore>,
     pub mcp_manager: Arc<McpManager>,
@@ -227,21 +202,14 @@ impl AppState {
             start_time: Instant::now(),
             config_path: cfg.config_path,
             credentials_path: cfg.credentials_path,
-            webchat: cfg.webchat,
             gate: cfg.gate,
             input_gate: cfg.input_gate,
-            gateway_state: cfg.gateway_state,
-            gateway_sessions: cfg.gateway_sessions,
-            gateway_control: cfg.gateway_control,
             hmac_auth: cfg.hmac_auth,
             orchestration: cfg.orchestration,
             rate_limiters: cfg.rate_limiters,
             runtime_logs: cfg.runtime_logs,
             chat_broadcast: cfg.chat_broadcast,
-            channel_pairing: cfg.channel_pairing,
             dashboard_auth: cfg.dashboard_auth,
-            mobile_gateway: cfg.mobile_gateway,
-            mobile_gateway_adapter: cfg.mobile_gateway_adapter,
             guardrail_registry: cfg.guardrail_registry,
             pending_oauth: cfg.pending_oauth,
             mcp_manager: cfg.mcp_manager,

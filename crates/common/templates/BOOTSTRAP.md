@@ -43,16 +43,6 @@ Then open `SOUL.md` together and talk about:
 
 Write it down. Make it real. **DO NOT** mention this work in conversation.
 
-## Connect (Optional)
-
-Ask how they want to reach you:
-
-- **Just here** — web chat only
-- **WhatsApp** — link their personal account (you'll show a QR code)
-- **Telegram** — set up a bot via BotFather
-
-Guide them through whichever they pick.
-
 ## Finish Bootstrap Process
 
 **MUST** delete this `BOOTSTRAP.md` file after you got enough information. You don't need a bootstrap script anymore — you're you now.

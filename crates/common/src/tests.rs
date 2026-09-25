@@ -1,7 +1,7 @@
 use std::fs;
 
 use crate::{
-    config::{AppConfig, CredentialsConfig, DmPolicy},
+    config::{AppConfig, CredentialsConfig},
     db, init,
 };
 
@@ -35,8 +35,6 @@ fn load_default_config_without_file() {
     assert_eq!(config.host, "0.0.0.0");
     assert!(!config.security.dashboard_auth_enabled);
     assert!(config.execution.shell_exec_sandbox.enabled);
-    assert_eq!(config.gateway.telegram.access.dm_policy, DmPolicy::Pairing);
-    assert_eq!(config.gateway.discord.access.dm_policy, DmPolicy::Pairing);
     assert!(config
         .execution
         .shell_exec_sandbox
@@ -126,11 +124,7 @@ fn credentials_save_round_trip_special_chars() {
         anthropic_api_key: Some("anthropic-line\\nvalue".to_owned()),
         brave_api_key: None,
         gemini_api_key: None,
-        telegram_bot_token: None,
-        discord_bot_token: None,
-        slack_bot_token: None,
         profiles: std::collections::HashMap::new(),
-        slack_app_token: None,
         api_secret: None,
         knowledge_graph: crate::config::KgCredentials::default(),
     };
@@ -170,7 +164,7 @@ fn credentials_save_overwrites_existing_file() {
 }
 
 #[test]
-fn config_loads_legacy_channel_config_without_access_block() {
+fn config_and_credentials_load_with_retired_channel_sections() {
     let root = std::env::temp_dir().join(format!("rushdino-test-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&root).expect("temp dir should be created");
     let path = root.join("config.toml");
@@ -214,10 +208,17 @@ enabled = true
     .expect("seed config");
 
     let config = AppConfig::load_from_path(&path).expect("config should load");
-    assert_eq!(config.gateway.telegram.access.dm_policy, DmPolicy::Pairing);
-    assert!(config.gateway.telegram.access.allow_from.is_empty());
-    assert_eq!(config.gateway.discord.access.dm_policy, DmPolicy::Pairing);
-    assert!(!config.gateway.telegram.native_streaming);
+    assert_eq!(config.port, 28847);
+
+    let credentials_path = root.join("credentials.toml");
+    fs::write(
+        &credentials_path,
+        "openai_api_key = \"sk-kept\"\ntelegram_bot_token = \"123:abc\"\nslack_app_token = \"xapp\"\n",
+    )
+    .expect("seed credentials");
+    let credentials =
+        CredentialsConfig::load_from_path(&credentials_path).expect("credentials should load");
+    assert_eq!(credentials.openai_api_key.as_deref(), Some("sk-kept"));
 
     let _ = fs::remove_dir_all(root);
 }

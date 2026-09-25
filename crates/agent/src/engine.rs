@@ -19,8 +19,7 @@ use crate::{
     engine_deps::build_engine_deps,
     knowledge_graph::KnowledgeGraphAccess,
     memory::MemoryManager,
-    react_loop::StreamingEvent,
-    runtime::{AgentRuntime, RunSnapshot},
+    runtime::AgentRuntime,
     system_broker::SharedSystemBroker,
     tool_registry::{SessionToolContext, ToolRegistry},
     usage_metrics_store::UsageMetricsStore,
@@ -158,7 +157,6 @@ pub(crate) struct AssistantRunJob {
     pub(crate) model: String,
     pub(crate) thinking_level_override: Option<ThinkingLevel>,
     pub(crate) ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
-    pub(crate) gateway_event_tx: Option<mpsc::Sender<StreamingEvent>>,
     pub(crate) completion_tx: Option<oneshot::Sender<std::result::Result<ChatResponse, String>>>,
 }
 
@@ -169,12 +167,6 @@ pub struct AssistantRunOverrides {
     pub model: Option<String>,
     pub profile_id: Option<String>,
     pub thinking_level: Option<ThinkingLevel>,
-}
-
-pub struct GatewayRunHandle {
-    pub snapshot: RunSnapshot,
-    pub result_rx: oneshot::Receiver<std::result::Result<ChatResponse, String>>,
-    pub stream_rx: Option<mpsc::Receiver<StreamingEvent>>,
 }
 
 #[cfg(test)]

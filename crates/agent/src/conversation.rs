@@ -121,75 +121,6 @@ impl ConversationManager {
         Ok(conversation)
     }
 
-    /// Resolve or create a user conversation from a trusted transport identity.
-    /// The caller derives these fields from its authenticated adapter, never
-    /// from an arbitrary client-provided conversation ID.
-    pub async fn get_or_create_channel_conversation(
-        &self,
-        owner_id: &str,
-        source: &str,
-        external_chat_id: &str,
-        external_thread_id: Option<&str>,
-        title: &str,
-    ) -> Result<Conversation> {
-        if owner_id.trim().is_empty()
-            || source.trim().is_empty()
-            || external_chat_id.trim().is_empty()
-        {
-            return Err(AppError::Validation(
-                "conversation owner, source, and external chat ID are required".to_owned(),
-            ));
-        }
-        let thread_id = external_thread_id.unwrap_or_default();
-        let row = sqlx::query(
-            "SELECT id FROM conversations \
-             WHERE owner_id = ?1 AND source = ?2 AND external_chat_id = ?3 \
-               AND external_thread_id = ?4 AND kind = 'user'",
-        )
-        .bind(owner_id)
-        .bind(source)
-        .bind(external_chat_id)
-        .bind(thread_id)
-        .fetch_optional(self.pool.as_ref())
-        .await?;
-        if let Some(row) = row {
-            let id: String = row.try_get("id")?;
-            return self.get_conversation(&id).await;
-        }
-
-        let id = Uuid::new_v4().to_string();
-        let now = Utc::now().to_rfc3339();
-        sqlx::query(
-            "INSERT OR IGNORE INTO conversations \
-             (id, title, created_at, updated_at, archived_at, kind, owner_id, source, \
-              external_chat_id, external_thread_id) \
-             VALUES (?1, ?2, ?3, ?3, NULL, 'user', ?4, ?5, ?6, ?7)",
-        )
-        .bind(&id)
-        .bind(title)
-        .bind(now)
-        .bind(owner_id)
-        .bind(source)
-        .bind(external_chat_id)
-        .bind(thread_id)
-        .execute(self.pool.as_ref())
-        .await?;
-
-        let row = sqlx::query(
-            "SELECT id FROM conversations \
-             WHERE owner_id = ?1 AND source = ?2 AND external_chat_id = ?3 \
-               AND external_thread_id = ?4 AND kind = 'user'",
-        )
-        .bind(owner_id)
-        .bind(source)
-        .bind(external_chat_id)
-        .bind(thread_id)
-        .fetch_one(self.pool.as_ref())
-        .await?;
-        let id: String = row.try_get("id")?;
-        self.get_conversation(&id).await
-    }
-
     pub async fn create_owned_conversation(
         &self,
         owner_id: &str,
@@ -525,9 +456,8 @@ mod tests {
         let user_ids: Vec<&str> = user.iter().map(|c| c.id.as_str()).collect();
         assert!(user_ids.contains(&"main"));
         assert!(user_ids.contains(&"desktop"));
-        assert!(user_ids.contains(&"mobile"));
         assert!(user_ids.contains(&"desktop-extra"));
-        assert_eq!(user.len(), 4);
+        assert_eq!(user.len(), 3);
         let agent = manager
             .list_agent_conversations()
             .await
@@ -536,49 +466,6 @@ mod tests {
             agent.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
             vec!["cron-job-1"]
         );
-    }
-
-    #[tokio::test]
-    async fn channel_identity_reuses_conversation_but_separates_source_chat_thread_and_owner() {
-        let manager = setup_manager().await;
-        let telegram = manager
-            .get_or_create_channel_conversation("local", "telegram", "chat-42", None, "Telegram")
-            .await
-            .expect("telegram conversation");
-        let reconnect = manager
-            .get_or_create_channel_conversation("local", "telegram", "chat-42", None, "Telegram")
-            .await
-            .expect("telegram reconnect");
-        let topic = manager
-            .get_or_create_channel_conversation(
-                "local",
-                "telegram",
-                "chat-42",
-                Some("topic-8"),
-                "Telegram topic",
-            )
-            .await
-            .expect("telegram topic");
-        let discord = manager
-            .get_or_create_channel_conversation("local", "discord", "chat-42", None, "Discord")
-            .await
-            .expect("discord conversation");
-        let other_owner = manager
-            .get_or_create_channel_conversation("other", "telegram", "chat-42", None, "Telegram")
-            .await
-            .expect("other owner conversation");
-
-        assert_eq!(telegram.id, reconnect.id);
-        assert_ne!(telegram.id, topic.id);
-        assert_ne!(telegram.id, discord.id);
-        assert_ne!(telegram.id, other_owner.id);
-        assert_eq!(telegram.source, "telegram");
-        assert_eq!(telegram.external_chat_id.as_deref(), Some("chat-42"));
-        assert_eq!(topic.external_thread_id.as_deref(), Some("topic-8"));
-        assert!(manager
-            .get_owned_conversation("other", &telegram.id)
-            .await
-            .is_err());
     }
 
     #[tokio::test]

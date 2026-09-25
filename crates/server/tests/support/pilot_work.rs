@@ -45,7 +45,6 @@ pub fn config(home: &Path) -> AppConfig {
     c.data_dir = home.to_path_buf();
     c.db_path = home.join("data.db");
     c.security.hmac_auth_enabled = true;
-    c.gateway.telegram.enabled = false;
     c.orchestration=serde_json::from_value(json!({"pilot":{
       "version":1,"enabled":true,"exclusive":true,"test_mode":true,
       "workspaces":[{"id":"fixture","root":repo.canonicalize().unwrap(),"allowed_base_refs":["dev"],"editable_paths":["src"],"tests":[{"id":"unit","argv":["never-launch"],"cwd":".","allowed_env_names":[]}],"scope_id":"local","budget_id":"small","connection_profile_ids":["fake"]}],

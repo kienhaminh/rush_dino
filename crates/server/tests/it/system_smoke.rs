@@ -275,17 +275,18 @@ async fn offline_app_smoke_covers_core_routes() {
 
     let (status, config_before) = send_empty(&app, Method::GET, "/api/config").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(config_before["gateway"]["webchat"]["enabled"], true);
+    assert_eq!(config_before["log_level"], "info");
+    assert!(config_before.get("gateway").is_none());
 
     let (status, config_after) = send_json(
         &app,
         Method::PATCH,
         "/api/config",
-        json!({ "gateway": { "webchat": { "enabled": false } } }),
+        json!({ "log_level": "debug" }),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(config_after["gateway"]["webchat"]["enabled"], false);
+    assert_eq!(config_after["log_level"], "debug");
 
     let (status, created_skill) = send_json(
         &app,
@@ -327,8 +328,8 @@ async fn offline_app_smoke_covers_core_routes() {
         session_ids
             .into_iter()
             .collect::<std::collections::BTreeSet<_>>(),
-        std::collections::BTreeSet::from(["desktop", "mobile", "main"]),
-        "desktop and mobile stay separate from the historical main conversation"
+        std::collections::BTreeSet::from(["desktop", "main"]),
+        "desktop stays separate from the historical main conversation"
     );
 
     let response = app
@@ -372,8 +373,6 @@ async fn offline_app_smoke_covers_core_routes() {
     for route in [
         "/api/runs",
         "/api/cron",
-        "/api/gateway/summary",
-        "/api/gateway/adapters",
         "/api/approvals",
         "/api/system/summary",
         "/api/system/soul-memory",

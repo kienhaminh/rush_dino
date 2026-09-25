@@ -32,24 +32,12 @@ pub struct SystemSummaryResponse {
     pub runtime_unavailable_error: Option<String>,
     pub profiles_count: usize,
     pub fallback_profile_ids: Vec<String>,
-    pub channels: Vec<ChannelStatusView>,
     pub approvals: ApprovalSummaryView,
     pub runs: RunSummaryView,
     pub conversations: ConversationSummaryView,
     pub security: SecuritySummaryView,
     pub incidents: Vec<IncidentView>,
     pub agent_config: Option<AgentConfigView>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChannelStatusView {
-    pub id: String,
-    pub label: String,
-    pub enabled: bool,
-    pub configured: bool,
-    pub status: String,
-    pub issue: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -141,7 +129,6 @@ pub async fn get_system_summary(
     State(state): State<AppState>,
 ) -> Result<Json<SystemSummaryResponse>> {
     let config = state.config();
-    let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
     let runtime = state.runtime_status();
     let (conversations, run_counts, recent_runs) = if let Some(engine) = state.engine_opt() {
         let conversations = engine.list_conversations().await?;
@@ -191,11 +178,7 @@ pub async fn get_system_summary(
         })
         .collect::<Vec<_>>();
 
-    let channels = build_channel_statuses(&config, &credentials);
-    let degraded = channels
-        .iter()
-        .any(|channel| channel.status == "needs_attention")
-        || runtime.unavailable_error.is_some()
+    let degraded = runtime.unavailable_error.is_some()
         || !pending.is_empty()
         || run_counts.blocked > 0
         || run_counts.failed > 0
@@ -222,7 +205,6 @@ pub async fn get_system_summary(
         runtime_unavailable_error: runtime.unavailable_error.clone(),
         profiles_count: config.profiles.len(),
         fallback_profile_ids: config.fallback_profile_ids.clone(),
-        channels,
         approvals: ApprovalSummaryView {
             pending_count: pending.len(),
             pending: pending
@@ -312,80 +294,6 @@ pub async fn get_doctor_report(
     }))
 }
 
-fn build_channel_statuses(
-    config: &AppConfig,
-    credentials: &CredentialsConfig,
-) -> Vec<ChannelStatusView> {
-    [
-        (
-            "telegram",
-            "Telegram",
-            config.gateway.telegram.enabled,
-            credentials
-                .telegram_bot_token
-                .as_deref()
-                .is_some_and(|token| !token.is_empty()),
-            Some("Telegram bot token missing".to_owned()),
-        ),
-        (
-            "discord",
-            "Discord",
-            config.gateway.discord.enabled,
-            credentials
-                .discord_bot_token
-                .as_deref()
-                .is_some_and(|token| !token.is_empty()),
-            Some("Discord bot token missing".to_owned()),
-        ),
-        (
-            "slack",
-            "Slack",
-            config.gateway.slack.enabled,
-            credentials
-                .slack_bot_token
-                .as_deref()
-                .is_some_and(|token| !token.is_empty())
-                && credentials
-                    .slack_app_token
-                    .as_deref()
-                    .is_some_and(|token| !token.is_empty()),
-            Some("Slack bot/app tokens missing".to_owned()),
-        ),
-        (
-            "webchat",
-            "WebChat",
-            config.gateway.webchat.enabled,
-            true,
-            None,
-        ),
-        (
-            "mobile",
-            "Mobile Gateway",
-            config.gateway.mobile.enabled,
-            !config.gateway.mobile.publish_host.trim().is_empty(),
-            Some("Mobile gateway publish host missing".to_owned()),
-        ),
-    ]
-    .into_iter()
-    .map(
-        |(id, label, enabled, configured, issue)| ChannelStatusView {
-            id: id.to_owned(),
-            label: label.to_owned(),
-            enabled,
-            configured,
-            status: if !enabled {
-                "disabled".to_owned()
-            } else if configured {
-                "healthy".to_owned()
-            } else {
-                "needs_attention".to_owned()
-            },
-            issue: if enabled && !configured { issue } else { None },
-        },
-    )
-    .collect()
-}
-
 fn build_doctor_findings(
     config: &AppConfig,
     credentials: &CredentialsConfig,
@@ -434,25 +342,6 @@ fn build_doctor_findings(
             title: "Shell sandbox allows network egress".to_owned(),
             detail: "Network-enabled shell execution increases risk for prompt-influenced tool runs.".to_owned(),
             action: "Set execution.shell_exec_sandbox.allow_network = false for the default operator posture.".to_owned(),
-            fixable: true,
-        });
-    }
-
-    for channel in build_channel_statuses(config, credentials)
-        .into_iter()
-        .filter(|channel| channel.enabled && !channel.configured)
-    {
-        findings.push(DoctorFindingView {
-            code: format!("{}_credentials_missing", channel.id),
-            severity: "warn".to_owned(),
-            title: format!("{} is enabled but not configured", channel.label),
-            detail: channel
-                .issue
-                .unwrap_or_else(|| "Required channel credentials are missing.".to_owned()),
-            action: format!(
-                "Update {} credentials in the web control UI config screens.",
-                channel.label
-            ),
             fixable: true,
         });
     }

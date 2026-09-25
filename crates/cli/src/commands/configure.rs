@@ -32,14 +32,6 @@ pub struct ConfigureArgs {
     /// Google Gemini API key (non-interactive)
     #[arg(long)]
     pub gemini_key: Option<String>,
-
-    /// Telegram bot token (non-interactive)
-    #[arg(long)]
-    pub telegram_token: Option<String>,
-
-    /// Discord bot token (non-interactive)
-    #[arg(long)]
-    pub discord_token: Option<String>,
 }
 
 pub async fn run(args: ConfigureArgs) -> Result<()> {
@@ -50,9 +42,7 @@ pub async fn run(args: ConfigureArgs) -> Result<()> {
     let has_flags = args.openai_key.is_some()
         || args.anthropic_key.is_some()
         || args.brave_api_key.is_some()
-        || args.gemini_key.is_some()
-        || args.telegram_token.is_some()
-        || args.discord_token.is_some();
+        || args.gemini_key.is_some();
 
     if has_flags {
         let mut credentials = fs::read_to_string(&creds_path).unwrap_or_default();
@@ -68,12 +58,6 @@ pub async fn run(args: ConfigureArgs) -> Result<()> {
         }
         if let Some(key) = &args.gemini_key {
             credentials = upsert_value(credentials, "gemini_api_key", key);
-        }
-        if let Some(token) = &args.telegram_token {
-            credentials = upsert_value(credentials, "telegram_token", token);
-        }
-        if let Some(token) = &args.discord_token {
-            credentials = upsert_value(credentials, "discord_token", token);
         }
 
         fs::write(&creds_path, credentials)?;

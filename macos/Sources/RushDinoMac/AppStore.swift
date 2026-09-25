@@ -12,7 +12,6 @@ enum Selection: Hashable {
 /// Settings-screen payload fetched from the server on demand.
 struct SettingsData {
     var profiles: JSONValue?
-    var channels: JSONValue?
     var config: JSONValue?
 }
 
@@ -298,9 +297,8 @@ final class AppStore {
         guard let api else { return }
         Task {
             async let profiles = try? api.getJSON("/api/profiles")
-            async let channels = try? api.getJSON("/api/gateway/adapters")
             async let config = try? api.getJSON("/api/config")
-            settings = SettingsData(profiles: await profiles, channels: await channels, config: await config)
+            settings = SettingsData(profiles: await profiles, config: await config)
         }
     }
 
@@ -447,8 +445,6 @@ final class AppStore {
                 historyStale = false
                 Task { await reloadHistory() }
             }
-        case .remoteUserMessage:
-            remoteHistoryChanged()
         case .reset:
             removeStreaming()
         case .tool(let name, let completed):

@@ -29,7 +29,6 @@ fn config(home: &Path) -> AppConfig {
     config.data_dir = home.to_path_buf();
     config.db_path = home.join("data.db");
     config.security.hmac_auth_enabled = true;
-    config.gateway.telegram.enabled = false;
     config.orchestration = serde_json::from_value(json!({"pilot": {
         "version": 1, "enabled": true, "exclusive": true, "test_mode": true,
         "workspaces": [{"id": "fixture", "root": repo.canonicalize().unwrap(),

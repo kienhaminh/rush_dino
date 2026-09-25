@@ -109,11 +109,8 @@ impl crate::engine::AgentEngine {
         self.conversation.get_messages(id).await
     }
 
-    /// Ensure the app sources exist independently of transport reconnects.
+    /// Ensure the desktop conversation exists.
     pub async fn ensure_app_conversations(&self) -> Result<rushdino_common::models::Conversation> {
-        self.conversation
-            .create_user_conversation_with_id("mobile", "Mobile", "local", "mobile")
-            .await?;
         self.conversation
             .create_user_conversation_with_id("desktop", "Desktop", "local", "desktop")
             .await

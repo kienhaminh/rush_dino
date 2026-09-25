@@ -474,7 +474,7 @@ mod tests {
                 .iter()
                 .map(|c| c.id.as_str())
                 .collect::<std::collections::BTreeSet<_>>(),
-            std::collections::BTreeSet::from(["desktop", "mobile", MAIN_CONVERSATION_ID]),
+            std::collections::BTreeSet::from(["desktop", MAIN_CONVERSATION_ID]),
             "agent sessions must not leak into the user session list"
         );
 

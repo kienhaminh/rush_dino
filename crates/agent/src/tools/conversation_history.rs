@@ -88,7 +88,7 @@ impl Tool for ConversationHistoryTool {
         .await?;
         let current_source = current_source
             .ok_or_else(|| AppError::Validation("user conversation required".into()))?;
-        let cross = matches!(current_source.as_str(), "desktop" | "mobile");
+        let cross = current_source == "desktop";
         if !cross
             && query
                 .conversation_id

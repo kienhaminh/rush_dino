@@ -120,102 +120,6 @@ impl Default for SecurityConfig {
     }
 }
 
-/// Per-channel enable/disable flag.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum DmPolicy {
-    #[default]
-    Open,
-    Pairing,
-    Allowlist,
-    Disabled,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ChannelAccessConfig {
-    #[serde(default)]
-    pub dm_policy: DmPolicy,
-    #[serde(default)]
-    pub allow_from: Vec<String>,
-}
-
-/// Per-channel enable/disable flag.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ChannelConfig {
-    pub enabled: bool,
-    #[serde(default)]
-    pub access: ChannelAccessConfig,
-    /// If non-empty, only messages from these user IDs are forwarded to the agent.
-    /// Empty list means all non-bot users are allowed.
-    /// For Discord: use numeric user IDs as strings (e.g. "123456789012345678").
-    /// For Slack: use Slack user IDs (e.g. "U01234ABCDE").
-    #[serde(default)]
-    pub allowed_user_ids: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct TelegramChannelConfig {
-    pub enabled: bool,
-    #[serde(default)]
-    pub access: ChannelAccessConfig,
-    #[serde(default)]
-    pub native_streaming: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct MobileGatewayConfig {
-    pub enabled: bool,
-    #[serde(default)]
-    pub publish_host: String,
-}
-
-/// Gateway configuration: controls which channels are active.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GatewayConfig {
-    pub telegram: TelegramChannelConfig,
-    pub discord: ChannelConfig,
-    pub slack: ChannelConfig,
-    pub webchat: ChannelConfig,
-    pub mobile: MobileGatewayConfig,
-}
-
-impl Default for GatewayConfig {
-    fn default() -> Self {
-        Self {
-            telegram: TelegramChannelConfig {
-                enabled: true,
-                access: ChannelAccessConfig {
-                    dm_policy: DmPolicy::Pairing,
-                    allow_from: Vec::new(),
-                },
-                native_streaming: false,
-            },
-            discord: ChannelConfig {
-                enabled: false,
-                access: ChannelAccessConfig {
-                    dm_policy: DmPolicy::Pairing,
-                    allow_from: Vec::new(),
-                },
-                allowed_user_ids: Vec::new(),
-            },
-            slack: ChannelConfig {
-                enabled: false,
-                access: ChannelAccessConfig::default(),
-                allowed_user_ids: Vec::new(),
-            },
-            webchat: ChannelConfig {
-                enabled: true,
-                access: ChannelAccessConfig::default(),
-                allowed_user_ids: Vec::new(),
-            },
-            mobile: MobileGatewayConfig {
-                enabled: false,
-                publish_host: String::new(),
-            },
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ShellExecSandboxConfig {
     pub enabled: bool,
@@ -331,11 +235,9 @@ pub struct AppConfig {
     pub data_dir: PathBuf,
     pub db_path: PathBuf,
     pub brave_search_endpoint: String,
-    pub allowed_chat_ids: Vec<i64>,
     pub ollama: OllamaConfig,
     pub openai: ProviderModelConfig,
     pub anthropic: ProviderModelConfig,
-    pub gateway: GatewayConfig,
     pub security: SecurityConfig,
     pub execution: ExecutionConfig,
     pub knowledge_graph: KnowledgeGraphConfig,
@@ -366,7 +268,6 @@ impl Default for AppConfig {
             db_path: home.join("data.db"),
             data_dir: home,
             brave_search_endpoint: "https://api.search.brave.com/res/v1/web/search".to_owned(),
-            allowed_chat_ids: Vec::new(),
             ollama: OllamaConfig {
                 base_url: "http://localhost:11434/v1".to_owned(),
                 model: "llama3.2:latest".to_owned(),
@@ -377,7 +278,6 @@ impl Default for AppConfig {
             anthropic: ProviderModelConfig {
                 model: "claude-3-5-sonnet-latest".to_owned(),
             },
-            gateway: GatewayConfig::default(),
             security: SecurityConfig::default(),
             execution: ExecutionConfig::default(),
             knowledge_graph: KnowledgeGraphConfig::default(),
@@ -397,11 +297,6 @@ pub struct CredentialsConfig {
     pub brave_api_key: Option<String>,
     /// Gemini API key for image generation.
     pub gemini_api_key: Option<String>,
-    pub telegram_bot_token: Option<String>,
-    pub discord_bot_token: Option<String>,
-    pub slack_bot_token: Option<String>,
-    /// Slack Socket Mode app-level token (xapp-...)
-    pub slack_app_token: Option<String>,
     /// HMAC-SHA256 API secret (hex-encoded 256-bit key).  Generated on `rushdino init`.
     pub api_secret: Option<String>,
     /// Credentials for the external knowledge graph endpoint.
