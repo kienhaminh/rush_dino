@@ -27,3 +27,7 @@ Seatbelt denial demonstrates that the kernel enforced the experimental profile o
 this host; it does not make deprecated `sandbox-exec` a supported production backend.
 The probe must report the exact unmet gate and require callers to fail closed with
 `sandbox_unavailable` until a supported backend meets it.
+
+Review cleanup scenarios: failure while building the temporary bundle or creating a
+listener must still remove the run directory. A keychain deletion error/timeout must
+be recorded while directory removal and final evidence serialization are attempted.

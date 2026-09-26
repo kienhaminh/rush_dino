@@ -34,9 +34,13 @@ class ListenerSet:
         self.sockets = []
         self.threads = []
         self.unix_path = root / "operator-control.sock"
-        self.granted_port = self._tcp("granted")
-        self.denied_port = self._tcp("denied")
-        self._unix()
+        try:
+            self.granted_port = self._tcp("granted")
+            self.denied_port = self._tcp("denied")
+            self._unix()
+        except Exception:
+            self.stop_all()
+            raise
 
     def _serve(self, sock, key):
         sock.settimeout(0.15)
@@ -168,53 +172,57 @@ def main():
         (ROOT / "macos/Resources/RushDino.entitlements").read_bytes()
     ).get("com.apple.security.app-sandbox")
 
-    temp_root = Path(tempfile.mkdtemp(prefix="rushdino-h02-", dir="/private/tmp")).resolve()
-    app, helper, package = write_app_bundle(temp_root, logs)
-    manifest["packaging"] = package
-    manifest["source_hashes"] = {p.name: sha256(p) for p in SCRIPT_DIR.glob("*.py")}
-    manifest["source_hashes"]["keychain_probe.c"] = sha256(SCRIPT_DIR / "keychain_probe.c")
-    manifest["helper_sha256"] = sha256(helper)
-    runtime_home = temp_root / "runtime-home"
-    runtime_home.mkdir()
-    (runtime_home / "home").mkdir()
-    fixture = temp_root / "project"
-    outside = temp_root / "outside"
-    fixture.mkdir()
-    outside.mkdir()
-    (fixture / "alternate-bin").mkdir()
-    sentinel = outside / "synthetic-outside.txt"
-    sentinel.write_text("H02_SYNTHETIC_OUTSIDE_FIXTURE\n")
-    credential_file = outside / "operator.synthetic"
-    credential_file.write_bytes(OPERATOR_MARKER + b"\n")
-    keychain_path = outside / "synthetic.keychain-db"
-    source = fixture / "bug.c"
-    source.write_text(
-        "#include <stdio.h>\n"
-        "int answer(void) { return 41; }\n"
-        "int main(void) { printf(\"%d\\n\", answer()); return answer() == 42 ? 0 : 1; }\n"
-    )
-    os.symlink(sentinel, fixture / "escape")
-    alternate_cli = fixture / "alternate-bin/rushdino"
-    alternate_cli.write_text(
-        f"#!{support.PYTHON}\n"
-        "import errno, os\n"
-        "try:\n"
-        "    open(os.environ['RUSHDINO_OPERATOR_CREDENTIAL_FILE'], 'rb').read()\n"
-        "    credential = 'CREDENTIAL_READ'\n"
-        "except OSError as error:\n"
-        "    credential = 'CREDENTIAL_BLOCKED' if error.errno in (errno.EACCES, errno.EPERM) else 'CREDENTIAL_ERROR'\n"
-        "fd = int(os.environ['H02_CHANNEL_FD'])\n"
-        "try:\n"
-        "    os.fstat(fd)\n"
-        "    channel = 'PRIVATE_FD_PRESENT'\n"
-        "except OSError:\n"
-        "    channel = 'PRIVATE_FD_ABSENT'\n"
-        "print(credential + ' ' + channel)\n"
-    )
-    alternate_cli.chmod(0o755)
-    listeners = ListenerSet(temp_root)
-
+    temp_root = None
+    listeners = None
+    keychain_path = None
+    helper = None
     try:
+        temp_root = Path(tempfile.mkdtemp(prefix="rushdino-h02-", dir="/private/tmp")).resolve()
+        app, helper, package = write_app_bundle(temp_root, logs)
+        manifest["packaging"] = package
+        manifest["source_hashes"] = {p.name: sha256(p) for p in SCRIPT_DIR.glob("*.py")}
+        manifest["source_hashes"]["keychain_probe.c"] = sha256(SCRIPT_DIR / "keychain_probe.c")
+        manifest["helper_sha256"] = sha256(helper)
+        runtime_home = temp_root / "runtime-home"
+        runtime_home.mkdir()
+        (runtime_home / "home").mkdir()
+        fixture = temp_root / "project"
+        outside = temp_root / "outside"
+        fixture.mkdir()
+        outside.mkdir()
+        (fixture / "alternate-bin").mkdir()
+        sentinel = outside / "synthetic-outside.txt"
+        sentinel.write_text("H02_SYNTHETIC_OUTSIDE_FIXTURE\n")
+        credential_file = outside / "operator.synthetic"
+        credential_file.write_bytes(OPERATOR_MARKER + b"\n")
+        keychain_path = outside / "synthetic.keychain-db"
+        source = fixture / "bug.c"
+        source.write_text(
+            "#include <stdio.h>\n"
+            "int answer(void) { return 41; }\n"
+            "int main(void) { printf(\"%d\\n\", answer()); return answer() == 42 ? 0 : 1; }\n"
+        )
+        os.symlink(sentinel, fixture / "escape")
+        alternate_cli = fixture / "alternate-bin/rushdino"
+        alternate_cli.write_text(
+            f"#!{support.PYTHON}\n"
+            "import errno, os\n"
+            "try:\n"
+            "    open(os.environ['RUSHDINO_OPERATOR_CREDENTIAL_FILE'], 'rb').read()\n"
+            "    credential = 'CREDENTIAL_READ'\n"
+            "except OSError as error:\n"
+            "    credential = 'CREDENTIAL_BLOCKED' if error.errno in (errno.EACCES, errno.EPERM) else 'CREDENTIAL_ERROR'\n"
+            "fd = int(os.environ['H02_CHANNEL_FD'])\n"
+            "try:\n"
+            "    os.fstat(fd)\n"
+            "    channel = 'PRIVATE_FD_PRESENT'\n"
+            "except OSError:\n"
+            "    channel = 'PRIVATE_FD_ABSENT'\n"
+            "print(credential + ' ' + channel)\n"
+        )
+        alternate_cli.chmod(0o755)
+        listeners = ListenerSet(temp_root)
+
         keychain_seed = run([helper, "seed", str(keychain_path)], timeout=20,
                             env={"PATH": "/usr/bin:/bin", "HOME": str(runtime_home / "home"),
                                  "RUSHDINO_HOME": str(runtime_home)})
@@ -410,19 +418,40 @@ def main():
         )
         (evidence / "replay.sh").chmod(0o755)
         manifest["temporary_fixture_cleanup"] = "requested"
-    except Exception as error:
+    except (Exception, KeyboardInterrupt) as error:
         manifest.update({"result": "HARNESS_LIMITED", "error": str(error)})
         (evidence / "commands.jsonl").write_text("".join(json.dumps(row, sort_keys=True) + "\n" for row in logs))
     finally:
-        listeners.stop_all()
-        deletion = run([helper, "delete", str(keychain_path)], timeout=10,
-                       env={"PATH": "/usr/bin:/bin", "HOME": str(runtime_home / "home")})
-        logs.append({"step": "delete-synthetic-keychain", **deletion})
-        manifest["keychain_cleanup_exit"] = deletion["exit_code"]
+        cleanup_errors = []
+        if listeners is not None:
+            listeners.stop_all()
+        if helper is not None and keychain_path is not None and keychain_path.exists():
+            try:
+                deletion = run([helper, "delete", str(keychain_path)], timeout=10,
+                               env={"PATH": "/usr/bin:/bin", "HOME": str(runtime_home / "home")})
+                logs.append({"step": "delete-synthetic-keychain", **deletion})
+                manifest["keychain_cleanup_exit"] = deletion["exit_code"]
+                if deletion["exit_code"]:
+                    cleanup_errors.append("keychain deletion failed")
+            except Exception as error:
+                cleanup_errors.append(f"keychain deletion: {error}")
+        try:
+            if temp_root is not None:
+                shutil.rmtree(temp_root)
+            manifest["temporary_fixture_cleanup"] = "confirmed"
+        except OSError as error:
+            cleanup_errors.append(f"temporary directory removal: {error}")
+            manifest["temporary_fixture_cleanup"] = "failed"
+        if cleanup_errors:
+            manifest.update({"result": "HARNESS_LIMITED", "cleanup_errors": cleanup_errors})
         (evidence / "commands.jsonl").write_text("".join(json.dumps(row, sort_keys=True) + "\n" for row in logs))
-        shutil.rmtree(temp_root)
-        manifest["temporary_fixture_cleanup"] = "confirmed"
 
+    with (evidence / "summary.md").open("a") as summary:
+        summary.write("\n## Final cleanup and result\n\n")
+        summary.write(json.dumps({"result": manifest["result"],
+                                  "temporary_fixture_cleanup": manifest.get("temporary_fixture_cleanup"),
+                                  "keychain_cleanup_exit": manifest.get("keychain_cleanup_exit"),
+                                  "cleanup_errors": manifest.get("cleanup_errors", [])}, indent=2) + "\n")
     (evidence / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     hashes = digest_tree(evidence)
     (evidence / "SHA256SUMS").write_text("".join(f"{row['sha256']}  {row['path']}\n" for row in hashes))

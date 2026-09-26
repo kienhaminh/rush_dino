@@ -61,3 +61,12 @@ python3 scripts/headless-confinement/probe.py
 Expect exit 1 and a `NO-GO` manifest with R6/R8 failures on the recorded candidate.
 A `HARNESS_LIMITED` result is not confirmation of those failures. The original run
 remains immutable; a replay writes a fresh timestamped evidence directory.
+
+## Replay after harness cleanup correction
+
+The final [replay manifest](evidence/20260926T055024Z/manifest.json) and
+[checksums](evidence/20260926T055024Z/SHA256SUMS) confirm the same R6/R8 NO-GO
+with all seven other measured requirements passing. This revision owns temporary
+resources before setup and records deletion failures without skipping final cleanup
+or evidence. Keychain deletion returned 0; temporary directory removal was confirmed.
+The table above preserves the original run's marker counts.
