@@ -70,3 +70,10 @@ with all seven other measured requirements passing. This revision owns temporary
 resources before setup and records deletion failures without skipping final cleanup
 or evidence. Keychain deletion returned 0; temporary directory removal was confirmed.
 The table above preserves the original run's marker counts.
+
+## PR #122 final source replay
+
+After whitespace-only source cleanup and integration of dev `60b7aef`, the
+[20260926T074041Z replay](evidence/20260926T074041Z/manifest.json) again produced
+NO-GO for R6/R8 with confirmed fixture cleanup. Its source hashes match the merge
+candidate. Earlier evidence remains immutable.

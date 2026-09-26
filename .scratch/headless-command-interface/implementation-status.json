@@ -384,7 +384,7 @@
   ],
   "pullRequest": "https://github.com/kienhaminh/rush_dino/pull/122",
   "productionEnabled": false,
-  "h02LatestManifest": "validation/h02/evidence/20260926T055351Z/manifest.json",
+  "h02LatestManifest": "validation/h02/evidence/20260926T074041Z/manifest.json",
   "verification": {
     "workspaceTestsPassed": 403,
     "h01CasesPassed": 30,
@@ -398,7 +398,7 @@
   },
   "lifetimeFollowup": {
     "decision": "validation/lifetime/decision.md",
-    "manifest": "validation/lifetime/evidence/20260926T064543915626Z/manifest.json",
+    "manifest": "validation/lifetime/evidence/20260926T074044780612Z/manifest.json",
     "outcome": "NO-GO",
     "measuredCases": 5,
     "productionEnabled": false,
@@ -438,6 +438,7 @@
       88
     ],
     "localDev": "6721079",
-    "featureWorktreeIntegrationVerified": false
+    "featureWorktreeIntegrationVerified": false,
+    "integratedDev": "60b7aef006bec25671fec54d62426fd84cd94dac"
   }
 }

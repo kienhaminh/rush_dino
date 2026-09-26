@@ -227,5 +227,3 @@ def run_worker(*, app, helper, fixture, outside, credential_file, keychain,
             parent_channel.close()
         except OSError:
             pass
-
-

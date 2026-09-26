@@ -187,5 +187,3 @@ def test_supervisor(*, mode, app, helper, profile, fixture, runtime_home, logs, 
         }
     logs.append({"step": f"supervisor-{label}", "result": outcome})
     return outcome
-
-

@@ -191,4 +191,3 @@ int executable_path(char path[PATH_MAX])
     }
     return 0;
 }
-

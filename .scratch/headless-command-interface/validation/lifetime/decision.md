@@ -127,3 +127,12 @@ turn the rejected backend into a production implementation.
 
 No VM architecture change has been authorized. The user requested an explanation
 of that option; the proposal remains separate from the implemented probe.
+
+## PR #122 final source replay
+
+After whitespace-only source cleanup and integration of dev `60b7aef`, the
+[20260926T074044780612Z replay](evidence/20260926T074044780612Z/manifest.json) again
+produced five NO-GO cases with cleanup confirmed. Its source hashes match the merge
+candidate. The native Seatbelt/separate-Supervisor direction is now specified in
+[the implementation spec](../../../seatbelt-supervisor/spec.md); the historical VM
+proposal above is not the selected delivery direction.

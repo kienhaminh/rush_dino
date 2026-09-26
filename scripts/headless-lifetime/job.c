@@ -281,4 +281,3 @@ int job_mode(const char *directory, const char *mode)
     }
     return wait_job_child(child, root_deadline) == 0 ? 0 : 1;
 }
-

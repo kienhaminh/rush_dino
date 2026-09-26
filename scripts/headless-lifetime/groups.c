@@ -140,4 +140,3 @@ int identity_mode(const char *method)
     }
     return identity_line(method, 0, 0) == 0 ? 0 : 1;
 }
-

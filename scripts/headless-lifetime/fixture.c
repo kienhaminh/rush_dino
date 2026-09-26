@@ -66,4 +66,3 @@ int main(int argc, char **argv)
             "usage: fixture groups | identity METHOD | job DIR MODE | signal TOKEN_CSV SIGNUM | observe TOKEN_CSV\n");
     return 2;
 }
-
