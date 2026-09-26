@@ -1,0 +1,31 @@
+{
+  "arch": "aarch64",
+  "backend": {
+    "helperSha256": "102a8ee2c3e42017b5d2cf7ee52725ed376d6c7f9d37ffa16d0d50f629db1283",
+    "name": "process_supervisor",
+    "policy": "seatbelt_label"
+  },
+  "catalogHash": "sha256:d0568eb0e8e3351e6be109c819937d1f239fd1f54f623e698167ca7c47603871",
+  "catalogVersion": 1,
+  "commit": "cf9ffebc82cb113f56220c5ea4bd8946b2063a23",
+  "crashResidue": "committed exec.process intent and admitted invocation without receipt, planted while stopped",
+  "events": 35,
+  "limits": {
+    "outputMaxBytes": 262144,
+    "waitMaxMs": 30000
+  },
+  "model": "recorded OpenAI-compatible stream (no live inference)",
+  "os": "macos",
+  "osVersion": "26.5.2",
+  "runtimeHome": "disposable tempdir ending in .rushdino, removed after the test",
+  "scenario": "H08 contained process launch with durable handles and receipts (A01, A05, A06, A15)",
+  "supervisorPrepares": 15,
+  "toolchain": {
+    "clang": "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang",
+    "readRoots": [
+      "/Applications/Xcode.app/Contents/Developer",
+      "/private/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/.tmpPFxKQQ/tools"
+    ],
+    "sdk": "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
+  }
+}

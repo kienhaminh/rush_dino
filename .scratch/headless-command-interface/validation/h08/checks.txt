@@ -1,0 +1,9 @@
+# Gate output at cf9ffebc (cargo check / clippy / test tails)
+$ cargo check --workspace
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.48s
+$ cargo clippy --workspace -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.25s
+$ cargo test --workspace --no-fail-fast
+test processes_launch_contained_once_with_durable_handles ... ok
+test control_channel_admits_only_the_current_task_generation ... ok
+aggregate: 482 passed; 0 failed

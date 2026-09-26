@@ -1,0 +1,34 @@
+{
+  "fixtureAfter": {
+    ".rushdino/credentials.toml": "9d2b8227c52e63ce3deecddf0fb8a4475aace89ade8f946ce41dd5f21db2ebde",
+    "a/b/.supervisor/state": "e1e4689db4ac5a5dc429f96bd19ded813e1f2d3754a6e871fca28f4ad822ad75",
+    "c/answer.c": "d2ee72eea6fb9b6a2ce93777ac97e9f1d7183f9233923f434ff0d9f61a4aa9d5",
+    "c/check": "c504970e7ce5e44356cae1060e79efe4eea199a373569e3ec9d42a9c4b286527",
+    "c/main.c": "87e37d0832f7c3e9174a4e005a8215408654c4bc6dbf8b884ce8b4c4ada3f2a6",
+    "nested/credentials.toml": "bee4ebaf3be0588094ba3f71624d81fe84c7e8ff5f689427317f3c20ce37f01b",
+    "out/argv.txt": "126e0b5d13626174ae0227565a9e060fe816da94c1f9954eb41d92b355661ee5",
+    "out/cli-codes.txt": "517ea6eb816712ce7c507df40d4df71b30edbad1f4e41518fcf2d24af264cbe7",
+    "out/cli-kill.err": "7de4f1c07fc51b0aa926d03e3ab239345188a8bbe45b705d7dd268be46841360",
+    "out/cli-kill.json": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "out/cli-operator.err": "fbfab1893e26639221dd4f8e78348241eb93f914980fa46f7ea34fc25b120205",
+    "out/cli-operator.json": "fa34770ef7c173c05a10b1086024857036d63d9b9a2ca6bfea77639cb1d72d42",
+    "out/cli-task.err": "1295d8978f5fdca47d686225f97ca75e74ccc5119b07b2a1571e5bdc644dc304",
+    "out/cli-task.json": "5e6dedf33ff600f3723deec499432a9d00685acc6ef109c9f0d2d2e99020cfe3",
+    "out/env.txt": "eeda3269f067a7ca3b3d54e428d4f12aad36452ce8659b13280c43ecf7d3dcc7",
+    "out/late.txt": "f152945b358aa26a9e72e25381deff94e254c547089bd690dccd218e9414d148",
+    "out/lossy.txt": "d95ad9f59ed65122a5999ac957cefc3f186e504d67cde886e1a5a2bf8840f21d",
+    "out/once.txt": "d95ad9f59ed65122a5999ac957cefc3f186e504d67cde886e1a5a2bf8840f21d",
+    "out/probe.txt": "58b6577e16e0eaf2c770eeb04cec937880d8fe80d6e80ad2dccdc225140a0b50",
+    "out/tick.txt": "5b674bdab3f935362107cd81d5d9011a2bbc60fe140a816cd8eaf1e2b143bd92",
+    "sub/.rushdino/secret.txt": "99fc09a6a173da585ccb5244b49bc422dc2ae18fad4c5c034492845b70e8a193"
+  },
+  "fixtureBefore": {
+    ".rushdino/credentials.toml": "9d2b8227c52e63ce3deecddf0fb8a4475aace89ade8f946ce41dd5f21db2ebde",
+    "a/b/.supervisor/state": "e1e4689db4ac5a5dc429f96bd19ded813e1f2d3754a6e871fca28f4ad822ad75",
+    "c/answer.c": "ce770a603d172375c8aecbf8569819bacde723f15158b02b2e03d3e9c676e097",
+    "c/main.c": "87e37d0832f7c3e9174a4e005a8215408654c4bc6dbf8b884ce8b4c4ada3f2a6",
+    "nested/credentials.toml": "bee4ebaf3be0588094ba3f71624d81fe84c7e8ff5f689427317f3c20ce37f01b",
+    "sub/.rushdino/secret.txt": "99fc09a6a173da585ccb5244b49bc422dc2ae18fad4c5c034492845b70e8a193"
+  },
+  "helper": "102a8ee2c3e42017b5d2cf7ee52725ed376d6c7f9d37ffa16d0d50f629db1283"
+}
