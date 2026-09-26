@@ -303,7 +303,7 @@ async fn prompt_caching_e2e_full_verification() {
 
     let initial_requests_count = recorded_anthropic.lock().unwrap().len();
     let (exec_reply, exec_usage) = engine
-        .execute_prepared_plan_node(plan_req)
+        .execute_prepared_plan_node(plan_req, None)
         .await
         .expect("execute_prepared_plan_node should succeed");
     assert!(

@@ -76,7 +76,7 @@ pub async fn run_react_loop(
     config: &AgentConfig,
     event_tx: Option<mpsc::Sender<StreamingEvent>>,
     trace_id: Option<&str>,
-    trace: Option<&crate::tracing::TraceContext>,
+    trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
 ) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
     let mut last = None;
     let mut total_usage: Option<Usage> = None;
@@ -234,7 +234,7 @@ pub async fn run_react_loop_streaming(
     config: &AgentConfig,
     event_tx: mpsc::Sender<StreamingEvent>,
     trace_id: Option<&str>,
-    trace: Option<&crate::tracing::TraceContext>,
+    trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
 ) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
     let mut last = None;
     let mut total_usage: Option<Usage> = None;
@@ -664,7 +664,7 @@ async fn append_tool_outputs(
     base_taint: TaintLevel,
     event_tx: Option<&mpsc::Sender<StreamingEvent>>,
     call_counts: &mut HashMap<String, usize>,
-    trace: Option<&crate::tracing::TraceContext>,
+    trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
 ) -> (Option<RichContent>, Vec<ToolTimingRecord>) {
     // Pre-check rate limits and split calls into allowed vs rate-limited.
     let mut rate_limited: Vec<(ToolCall, String)> = Vec::new();
@@ -854,7 +854,9 @@ async fn append_tool_outputs(
     }
 
     // Append normally executed tool results.
-    for (call, output, is_error, duration_ms) in join_all(futures).await {
+    for (call, output, is_error, duration_ms) in
+        crate::tracing::scope::within(trace, join_all(futures)).await
+    {
         if !is_error && call.name == "message" {
             if let Ok(rich_content) = RichContent::from_tool_value(&call.arguments) {
                 presented_content = Some(rich_content);

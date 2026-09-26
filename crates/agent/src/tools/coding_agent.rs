@@ -86,6 +86,16 @@ impl Tool for CodingAgentTool {
             .unwrap_or(DEFAULT_TIMEOUT_SECS)
             .clamp(1, MAX_TIMEOUT_SECS);
         let context = current_tool_execution_context();
+        let trace = crate::tracing::scope::current().map(|parent| {
+            parent.child(crate::tracing::SpanStart {
+                input_excerpt: Some(prompt),
+                attributes: Some(serde_json::json!({
+                    "agent": agent,
+                    "cwd": cwd.display().to_string(),
+                })),
+                ..crate::tracing::SpanStart::new(crate::tracing::SpanKind::CodingAgentRun, agent)
+            })
+        });
 
         let outcome = self
             .broker
@@ -101,7 +111,15 @@ impl Tool for CodingAgentTool {
                 conversation_id: context.as_ref().and_then(|ctx| ctx.conversation_id.clone()),
                 run_id: context.and_then(|ctx| ctx.run_id),
             })
-            .await?;
+            .await;
+        if let Some(trace) = &trace {
+            match &outcome {
+                Ok(outcome) if !outcome.is_error => trace.finish_ok(Some(&outcome.result)),
+                Ok(outcome) => trace.finish_error(Some(&outcome.result)),
+                Err(err) => trace.finish_error(Some(&err.to_string())),
+            }
+        }
+        let outcome = outcome?;
 
         let activity = if outcome.activity.is_empty() {
             "(none)".to_owned()

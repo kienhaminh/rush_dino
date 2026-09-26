@@ -5,7 +5,7 @@ use rushdino_providers::types::ChatResponse;
 use super::{context::TraceContext, types::SpanStatus};
 
 pub fn note_llm_call<E: std::fmt::Display>(
-    trace: Option<&TraceContext>,
+    trace: Option<&std::sync::Arc<TraceContext>>,
     request_excerpt: &str,
     result: &std::result::Result<ChatResponse, E>,
     started: Instant,
@@ -17,7 +17,7 @@ pub fn note_llm_call<E: std::fmt::Display>(
 }
 
 pub fn note_llm_ok(
-    trace: Option<&TraceContext>,
+    trace: Option<&std::sync::Arc<TraceContext>>,
     request_excerpt: &str,
     response: &ChatResponse,
     started: Instant,
@@ -35,7 +35,7 @@ pub fn note_llm_ok(
 }
 
 pub fn note_llm_err(
-    trace: Option<&TraceContext>,
+    trace: Option<&std::sync::Arc<TraceContext>>,
     request_excerpt: &str,
     err: &str,
     started: Instant,
@@ -52,7 +52,7 @@ pub fn note_llm_err(
 }
 
 pub fn note_tool_call(
-    trace: Option<&TraceContext>,
+    trace: Option<&std::sync::Arc<TraceContext>>,
     tool_name: &str,
     args: &serde_json::Value,
     result: &str,
