@@ -30,5 +30,6 @@ pub mod skills;
 pub mod soul_memory;
 pub mod system;
 pub mod traces;
+pub mod trial_results;
 pub mod trials;
 pub mod version;

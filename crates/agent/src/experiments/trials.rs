@@ -6,6 +6,7 @@ use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 
 use rushdino_common::{AppError, Result};
 
+const INPUT_COLUMNS: &str = "id, experiment_id, input, project_id, fixtures_json, created_at";
 const TRIAL_COLUMNS: &str = "id, experiment_id, input_id, variant_id, repeat_index, conversation_id, trace_id, workspace_path, status, output, error, created_at, started_at, finished_at";
 
 #[derive(Debug, Clone, Serialize)]
@@ -75,23 +76,25 @@ impl TrialStore {
     }
 
     pub async fn input(&self, experiment_id: &str, id: &str) -> Result<TrialInput> {
-        let row = sqlx::query(
-            "SELECT id, experiment_id, input, project_id, fixtures_json, created_at FROM experiment_inputs WHERE experiment_id = ?1 AND id = ?2",
-        )
+        let row = sqlx::query(&format!(
+            "SELECT {INPUT_COLUMNS} FROM experiment_inputs WHERE experiment_id = ?1 AND id = ?2"
+        ))
         .bind(experiment_id)
         .bind(id)
         .fetch_optional(self.pool.as_ref())
         .await?
         .ok_or_else(|| AppError::NotFound(format!("input {id} in experiment {experiment_id}")))?;
-        Ok(TrialInput {
-            id: row.try_get("id")?,
-            experiment_id: row.try_get("experiment_id")?,
-            input: row.try_get("input")?,
-            project_id: row.try_get("project_id")?,
-            fixtures: serde_json::from_str(&row.try_get::<String, _>("fixtures_json")?)
-                .map_err(|e| AppError::Agent(format!("fixtures decode: {e}")))?,
-            created_at: row.try_get("created_at")?,
-        })
+        map_input(&row)
+    }
+
+    pub async fn inputs(&self, experiment_id: &str) -> Result<Vec<TrialInput>> {
+        let rows = sqlx::query(&format!(
+            "SELECT {INPUT_COLUMNS} FROM experiment_inputs WHERE experiment_id = ?1 ORDER BY created_at, id"
+        ))
+        .bind(experiment_id)
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        rows.iter().map(map_input).collect()
     }
 
     pub async fn create_trial(
@@ -252,6 +255,18 @@ impl TrialStore {
         .await?;
         Ok(())
     }
+}
+
+fn map_input(row: &SqliteRow) -> Result<TrialInput> {
+    Ok(TrialInput {
+        id: row.try_get("id")?,
+        experiment_id: row.try_get("experiment_id")?,
+        input: row.try_get("input")?,
+        project_id: row.try_get("project_id")?,
+        fixtures: serde_json::from_str(&row.try_get::<String, _>("fixtures_json")?)
+            .map_err(|e| AppError::Agent(format!("fixtures decode: {e}")))?,
+        created_at: row.try_get("created_at")?,
+    })
 }
 
 fn map_trial(row: &SqliteRow) -> Result<Trial> {

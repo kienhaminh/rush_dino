@@ -23,6 +23,15 @@ pub struct ApplyReport {
 /// Three-way applies `diff` to `target`: a path is written only while it
 /// still matches the base, so applying twice changes nothing. Blocking.
 pub fn apply(target: &Path, diff: &Diff, blobs: &Path) -> Result<ApplyReport> {
+    three_way(target, diff, Some(blobs))
+}
+
+/// What `apply` would do to `target` now, without writing. Blocking.
+pub fn preview(target: &Path, diff: &Diff) -> Result<ApplyReport> {
+    three_way(target, diff, None)
+}
+
+fn three_way(target: &Path, diff: &Diff, blobs: Option<&Path>) -> Result<ApplyReport> {
     let target = target.canonicalize()?;
     let mut report = ApplyReport::default();
     for change in &diff.changes {
@@ -38,7 +47,9 @@ pub fn apply(target: &Path, diff: &Diff, blobs: &Path) -> Result<ApplyReport> {
         if unchanged(&change.result) {
             report.unchanged.push(change.path.clone());
         } else if unchanged(&change.base) {
-            write(&path, change, blobs)?;
+            if let Some(blobs) = blobs {
+                write(&path, change, blobs)?;
+            }
             report.applied.push(change.path.clone());
         } else {
             report.conflicts.push(change.path.clone());

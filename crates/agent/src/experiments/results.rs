@@ -1,0 +1,190 @@
+//! Per-Variant and per-Trial figures of an Experiment, with the spread over repeats.
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+
+use super::{Judgement, Trial, TrialInput, VariantModel, Verdict};
+use crate::{
+    tracing::cohort::CohortFigures,
+    workspace_fork::{ApplyReport, ChangeKind, Diff},
+};
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExperimentResults {
+    pub experiment_id: String,
+    pub variants: Vec<VariantResults>,
+    pub inputs: Vec<InputResults>,
+}
+
+/// Figures over every Trial the Variant ran in the Experiment.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VariantResults {
+    pub variant_id: String,
+    pub name: String,
+    pub model: VariantModel,
+    pub trials: usize,
+    pub figures: CohortFigures,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InputResults {
+    pub input: TrialInput,
+    pub verdict: Option<Verdict>,
+    /// Advisory only; never a verdict.
+    pub judgements: Vec<Judgement>,
+    pub variants: Vec<InputVariantResults>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InputVariantResults {
+    pub variant_id: String,
+    pub name: String,
+    pub status_counts: BTreeMap<String, usize>,
+    /// Over completed Trials, per figure.
+    pub spread: BTreeMap<&'static str, Spread>,
+    pub trials: Vec<TrialResult>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrialResult {
+    #[serde(flatten)]
+    pub trial: Trial,
+    pub figures: CohortFigures,
+    pub duration_ms: Option<i64>,
+    /// `None` while the Trial has no diff artifact.
+    pub diff: Option<DiffSummary>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileChange {
+    pub path: String,
+    pub kind: ChangeKind,
+    pub binary: bool,
+    pub lines_added: Option<u64>,
+    pub lines_removed: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffSummary {
+    pub files_changed: usize,
+    /// Summed over files with known line counts.
+    pub lines_added: u64,
+    pub lines_removed: u64,
+    pub files: Vec<FileChange>,
+    pub excluded_changed: Vec<String>,
+    /// What applying it to the input's Project folder would do now; `None`
+    /// without a Project folder.
+    pub apply_preview: Option<ApplyReport>,
+}
+
+impl DiffSummary {
+    pub fn of(diff: &Diff, apply_preview: Option<ApplyReport>) -> Self {
+        let files: Vec<FileChange> = diff
+            .changes
+            .iter()
+            .map(|change| FileChange {
+                path: change.path.clone(),
+                kind: change.kind,
+                binary: change.binary,
+                lines_added: change.lines.map(|l| l.added),
+                lines_removed: change.lines.map(|l| l.removed),
+            })
+            .collect();
+        Self {
+            files_changed: files.len(),
+            lines_added: files.iter().filter_map(|f| f.lines_added).sum(),
+            lines_removed: files.iter().filter_map(|f| f.lines_removed).sum(),
+            files,
+            excluded_changed: diff.excluded_changed.clone(),
+            apply_preview,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Spread {
+    pub n: usize,
+    pub mean: f64,
+    pub min: f64,
+    pub max: f64,
+    /// Population standard deviation.
+    pub stddev: f64,
+}
+
+impl Spread {
+    pub fn of(values: &[f64]) -> Option<Self> {
+        if values.is_empty() {
+            return None;
+        }
+        let n = values.len();
+        let mean = values.iter().sum::<f64>() / n as f64;
+        let variance = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n as f64;
+        Some(Self {
+            n,
+            mean,
+            min: values.iter().copied().fold(f64::INFINITY, f64::min),
+            max: values.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+            stddev: variance.sqrt(),
+        })
+    }
+}
+
+type Pick = fn(&TrialResult) -> Option<f64>;
+
+const FIGURES: [(&str, Pick); 15] = [
+    ("promptTokens", |t| Some(t.figures.tokens.prompt as f64)),
+    ("completionTokens", |t| {
+        Some(t.figures.tokens.completion as f64)
+    }),
+    ("cacheReadTokens", |t| {
+        Some(t.figures.tokens.cache_read as f64)
+    }),
+    ("cacheWriteTokens", |t| {
+        Some(t.figures.tokens.cache_write as f64)
+    }),
+    ("costMicroUsd", |t| Some(t.figures.cost_micro_usd as f64)),
+    ("cacheHitRate", |t| t.figures.cache_hit_rate),
+    ("latencyP50Ms", |t| t.figures.latency_p50_ms),
+    ("latencyP95Ms", |t| t.figures.latency_p95_ms),
+    ("llmCalls", |t| Some(t.figures.calls as f64)),
+    ("toolCalls", |t| Some(t.figures.tool_calls as f64)),
+    ("failures", |t| Some(t.figures.failures as f64)),
+    ("durationMs", |t| t.duration_ms.map(|ms| ms as f64)),
+    ("filesChanged", |t| {
+        t.diff.as_ref().map(|d| d.files_changed as f64)
+    }),
+    ("linesAdded", |t| {
+        t.diff.as_ref().map(|d| d.lines_added as f64)
+    }),
+    ("linesRemoved", |t| {
+        t.diff.as_ref().map(|d| d.lines_removed as f64)
+    }),
+];
+
+/// Mean and spread per figure over the completed Trials in `trials`.
+pub fn spread(trials: &[TrialResult]) -> BTreeMap<&'static str, Spread> {
+    let completed: Vec<&TrialResult> = trials
+        .iter()
+        .filter(|t| t.trial.status == "completed")
+        .collect();
+    FIGURES
+        .iter()
+        .filter_map(|(name, pick)| {
+            let values: Vec<f64> = completed.iter().filter_map(|t| pick(t)).collect();
+            Some((*name, Spread::of(&values)?))
+        })
+        .collect()
+}
+
+pub fn duration_ms(trial: &Trial) -> Option<i64> {
+    let parse = |at: &Option<String>| chrono::DateTime::parse_from_rfc3339(at.as_deref()?).ok();
+    Some((parse(&trial.finished_at)? - parse(&trial.started_at)?).num_milliseconds())
+}
