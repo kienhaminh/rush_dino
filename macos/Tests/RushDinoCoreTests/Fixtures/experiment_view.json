@@ -1,0 +1,242 @@
+{
+ "archivedAt": null,
+ "createdAt": "2026-09-26T17:15:43.811484+00:00",
+ "description": "Does beta-research pay for itself?",
+ "id": "exp_c81edd1725004944819217425fa15f08",
+ "name": "Skill subset",
+ "variants": [
+  {
+   "archivedAt": "2026-09-26T17:15:43.869213+00:00",
+   "createdAt": "2026-09-26T17:15:43.827393+00:00",
+   "digest": "9e5e9127deea70621d1a74e9cf31b04c421e2c0328fbff330895bf297328bcb9",
+   "epochId": "epoch_3f74f1d6bdf94f809fdedc807b4b4972",
+   "id": "var_9e5e9127deea70621d1a74e9",
+   "name": "B",
+   "snapshotDigest": "fc99ff503399d750f113085df5a1cce14de5a0786182582aee00be710c889aab",
+   "spec": {
+    "agents": [
+     "software-engineer"
+    ],
+    "compaction": {
+     "keepRecent": 0.4,
+     "maxContextTokens": 200000,
+     "threshold": 0.75
+    },
+    "model": {
+     "model": "llama3.2",
+     "profileId": "offline-ollama"
+    },
+    "prompt": {
+     "agentPrompt": null,
+     "userPreferences": null
+    },
+    "skills": [
+     "alpha-notes",
+     "beta-research"
+    ],
+    "tools": [
+     "agent_inbox",
+     "bash",
+     "conversation_history",
+     "cron_list",
+     "cron_manage",
+     "delegate",
+     "edit",
+     "glob",
+     "grep",
+     "memory_search",
+     "memory_write",
+     "message",
+     "plan",
+     "read",
+     "session_manage",
+     "session_send",
+     "spawn_agents",
+     "web_fetch",
+     "web_search",
+     "write"
+    ]
+   },
+   "tokens": {
+    "agentIndex": 41,
+    "l1Static": 3582,
+    "l2Slow": 173,
+    "l3Fast": 194,
+    "skillIndex": 78,
+    "toolDefinitions": 3541,
+    "total": 7490
+   },
+   "toolDigest": "dd7da1bc371cc6fbbbe3df6b3c650d4c1f02fe7dbf129d006d8c45a86b1ca898",
+   "usedAt": null
+  },
+  {
+   "archivedAt": null,
+   "createdAt": "2026-09-26T17:15:43.835660+00:00",
+   "digest": "103ed550d319902bc3cbeb54e1f26b187c86f53b5440bf0445ffdfa23625a898",
+   "epochId": "epoch_36c2516fff914a26811a35402f05c91c",
+   "id": "var_103ed550d319902bc3cbeb54",
+   "name": "A narrow",
+   "snapshotDigest": "58907359712b1078dbdf4d46fd5acc1e7f9ab01e13396a527f349355f752d40e",
+   "spec": {
+    "agents": [
+     "software-engineer"
+    ],
+    "compaction": {
+     "keepRecent": 0.4,
+     "maxContextTokens": 200000,
+     "threshold": 0.75
+    },
+    "model": {
+     "model": "llama3.2",
+     "profileId": "offline-ollama"
+    },
+    "prompt": {
+     "agentPrompt": null,
+     "userPreferences": null
+    },
+    "skills": [
+     "alpha-notes"
+    ],
+    "tools": [
+     "web_search",
+     "write"
+    ]
+   },
+   "tokens": {
+    "agentIndex": 41,
+    "l1Static": 558,
+    "l2Slow": 141,
+    "l3Fast": 194,
+    "skillIndex": 47,
+    "toolDefinitions": 260,
+    "total": 1153
+   },
+   "toolDigest": "0e463085c05cfbad63d2987f2fb87d8eef689faa61b52919da17980077042358",
+   "usedAt": null
+  },
+  {
+   "archivedAt": null,
+   "createdAt": "2026-09-26T17:15:43.857666+00:00",
+   "digest": "be80f1696c56429cb1b3c2268890b818aa12f68cd751e9b063cf52d46f0373e3",
+   "epochId": "epoch_7a2fbd4566c644059bbf213dfe50f477",
+   "id": "var_be80f1696c56429cb1b3c226",
+   "name": "A after skill edit",
+   "snapshotDigest": "fd8e45c34caa09e168cd2d70ec1c5fec725e2483883b6c31a5d15f000d76cfaa",
+   "spec": {
+    "agents": [
+     "software-engineer"
+    ],
+    "compaction": {
+     "keepRecent": 0.4,
+     "maxContextTokens": 200000,
+     "threshold": 0.75
+    },
+    "model": {
+     "model": "llama3.2",
+     "profileId": "offline-ollama"
+    },
+    "prompt": {
+     "agentPrompt": null,
+     "userPreferences": null
+    },
+    "skills": [
+     "alpha-notes"
+    ],
+    "tools": [
+     "agent_inbox",
+     "bash",
+     "conversation_history",
+     "cron_list",
+     "cron_manage",
+     "delegate",
+     "edit",
+     "glob",
+     "grep",
+     "memory_search",
+     "memory_write",
+     "message",
+     "plan",
+     "read",
+     "session_manage",
+     "session_send",
+     "spawn_agents",
+     "web_fetch",
+     "web_search",
+     "write"
+    ]
+   },
+   "tokens": {
+    "agentIndex": 41,
+    "l1Static": 3582,
+    "l2Slow": 143,
+    "l3Fast": 194,
+    "skillIndex": 49,
+    "toolDefinitions": 3541,
+    "total": 7460
+   },
+   "toolDigest": "dd7da1bc371cc6fbbbe3df6b3c650d4c1f02fe7dbf129d006d8c45a86b1ca898",
+   "usedAt": null
+  },
+  {
+   "archivedAt": null,
+   "createdAt": "2026-09-26T17:15:43.864676+00:00",
+   "digest": "ee2905962a41f45d6b696d1ac977f52fb47e30d77a4c78a8f089962fa3645890",
+   "epochId": "epoch_b17bbe3de9ae452faab46f61da1d1d26",
+   "id": "var_ee2905962a41f45d6b696d1a",
+   "name": "A",
+   "snapshotDigest": "296a52acc87b453d298244033803cc9bcae8ac450c4aa6e694f3790f6ecd0078",
+   "spec": {
+    "agents": [
+     "software-engineer"
+    ],
+    "compaction": {
+     "keepRecent": 0.4,
+     "maxContextTokens": 200000,
+     "threshold": 0.75
+    },
+    "model": {
+     "model": "llama3.2",
+     "profileId": "offline-ollama"
+    },
+    "prompt": {
+     "agentPrompt": null,
+     "userPreferences": null
+    },
+    "skills": [],
+    "tools": [
+     "agent_inbox",
+     "bash",
+     "conversation_history",
+     "cron_list",
+     "cron_manage",
+     "delegate",
+     "edit",
+     "glob",
+     "grep",
+     "memory_search",
+     "memory_write",
+     "message",
+     "plan",
+     "read",
+     "session_manage",
+     "session_send",
+     "spawn_agents",
+     "web_fetch",
+     "web_search",
+     "write"
+    ]
+   },
+   "tokens": {
+    "agentIndex": 41,
+    "l1Static": 3582,
+    "l2Slow": 94,
+    "l3Fast": 194,
+    "skillIndex": 0,
+    "toolDefinitions": 3541,
+    "total": 7411
+   },
+   "toolDigest": "dd7da1bc371cc6fbbbe3df6b3c650d4c1f02fe7dbf129d006d8c45a86b1ca898",
+   "usedAt": "2026-09-26T17:15:43.868406+00:00"
+  }
+ ]
+}
