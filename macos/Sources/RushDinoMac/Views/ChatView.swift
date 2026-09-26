@@ -69,6 +69,12 @@ struct ChatView: View {
                 userScrolling: $userScrolling,
                 slack: Self.followSlack
             ))
+            .task {
+                for delay in [0, 80, 250] {
+                    try? await Task.sleep(for: .milliseconds(delay))
+                    pin(proxy)
+                }
+            }
             .onChange(of: store.messages) { pin(proxy) }
             .onChange(of: store.pendingApprovals.count) { pin(proxy) }
             .onChange(of: store.pendingInputRequests.count) { pin(proxy) }
