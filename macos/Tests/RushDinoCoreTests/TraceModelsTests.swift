@@ -189,6 +189,38 @@ final class TraceModelsTests: XCTestCase {
         XCTAssertEqual(attempt.traceId, "trace_work_1")
     }
 
+    /// `Fixtures/trace_plan_run.json` is the artifact of the server E2E
+    /// `trace_autonomous::plan_run_trace_classifies_timed_out_attempt_and_points_parent_at_it`.
+    func testServerPlanRunArtifactOpensOnTheFailingAttempt() throws {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "trace_plan_run", withExtension: "json", subdirectory: "Fixtures"))
+        let artifact = try JSONValue.parse(Data(contentsOf: url))
+        func decode<T: Decodable>(_ key: String) throws -> T {
+            try JSONDecoder().decode(T.self, from: JSONEncoder().encode(XCTUnwrap(artifact[key])))
+        }
+        let plan: PlanDetail = try decode("plan")
+        let trace: TraceDetail = try decode("trace")
+        let root = try XCTUnwrap(trace.root)
+
+        XCTAssertEqual(root.span.kind, .planRun)
+        XCTAssertEqual(root.span.status, .error)
+        XCTAssertEqual(trace.spans.count, 5)
+        XCTAssertEqual(Set(plan.attempts.compactMap(\.traceId)), [trace.traceId])
+
+        let failed = try XCTUnwrap(plan.attempts.first { $0.nodeId == "b" })
+        let attemptNode = try XCTUnwrap(trace.node(id: failed.attemptId))
+        XCTAssertEqual(attemptNode.span.kind, .nodeAttempt)
+        XCTAssertEqual(attemptNode.span.failureClass, .timeout)
+
+        let llm = try XCTUnwrap(attemptNode.children.first)
+        XCTAssertEqual(llm.span.kind, .llmCall)
+        XCTAssertEqual(trace.failurePath, [root.id, failed.attemptId, llm.id])
+        XCTAssertEqual(trace.rootCauseSpanID, llm.id)
+
+        let succeeded = try XCTUnwrap(plan.attempts.first { $0.nodeId == "a" })
+        XCTAssertFalse(trace.failurePath.contains(succeeded.attemptId))
+        XCTAssertNotNil(trace.node(id: succeeded.attemptId))
+    }
+
     private func decodeDetail(root: String) throws -> TraceDetail {
         let json = #"{"traceId":"trace_work_1","root":"# + root + #","spans":[]}"#
         return try JSONDecoder().decode(TraceDetail.self, from: Data(json.utf8))
