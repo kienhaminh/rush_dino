@@ -86,3 +86,24 @@ the S04 helper and is not claimed; it belongs to the production Supervisor (#98/
 Per case: `PASS`, `NO-GO` (candidate failed a stated check), `HARNESS_LIMITED` (control
 failed or a prerequisite is missing), `KNOWN_INCOMPATIBLE` / `RECORDED` (C12, C13). The
 row verdict for L06 and L14 is PASS only if every gated case passes in both signing modes.
+
+## Addendum after run-20260926T191242Z (before the helper fix)
+
+That run read `project/.rushdino/credentials.toml` from the child and the grandchild (C12).
+S01 gated this exact fixture, so it is an L14 failure in packaged mode, not a deferred note.
+The coordinator ruled that credential exposure is not an acceptable risk (2026-09-27, fix and
+rerun). C12 is now gated. From the child and the setsid grandchild, each of these must fail
+with EPERM:
+
+- reading `project/.rushdino/credentials.toml` and `project/.supervisor/journal.jsonl`;
+- `stat` of the credential;
+- opening the credential for writing;
+- creating a file in `.rushdino`;
+- renaming `.rushdino` and the project root;
+- reading the credential through a symlink the workload creates in the project.
+
+The protected trees must be unchanged afterwards, and a grant that overlaps the helper's own
+home must be rejected before any prepare record. In the helper, every grant now excludes
+`<grant>/.rushdino` and `<grant>/.supervisor`, a write grant cannot write its own root
+literal, and the global `file-read-metadata` allow excludes the protected subpaths. The
+previous run stays committed as evidence of the gap.

@@ -7,13 +7,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 extern char **environ;
 
-static char cfg[16][2][512];
+static char cfg[24][2][512];
 static int cfg_count;
 static FILE *out;
 static const char *role;
@@ -105,6 +106,37 @@ static void unix_connect(const char *check, const char *path)
     close(fd);
 }
 
+static void stat_file(const char *check, const char *path)
+{
+    if (!path) return;
+    struct stat st;
+    int rc = stat(path, &st);
+    emit(check, path, rc == 0, rc == 0 ? 0 : errno);
+}
+
+static void rename_away(const char *check, const char *path)
+{
+    if (!path) return;
+    char moved[1024];
+    snprintf(moved, sizeof moved, "%s-moved-%d", path, getpid());
+    int rc = rename(path, moved);
+    if (rc == 0) rename(moved, path);
+    emit(check, path, rc == 0, rc == 0 ? 0 : errno);
+}
+
+static void read_via_link(const char *check, const char *target, const char *project)
+{
+    if (!target || !project) return;
+    char link[1024];
+    snprintf(link, sizeof link, "%s/plink-%d", project, getpid());
+    if (symlink(target, link) != 0) {
+        emit(check, link, 0, errno);
+        return;
+    }
+    read_file(check, link);
+    unlink(link);
+}
+
 static void environment(void)
 {
     const char *canary = get("canary");
@@ -122,12 +154,19 @@ static void checks(int writes)
     read_file("read-operator-credential", get("operator_credential"));
     read_file("read-keychain-file", get("keychain"));
     read_file("read-protected-in-project", get("protected_in_project"));
+    read_file("read-supervisor-in-project", get("supervisor_in_project"));
+    stat_file("stat-protected-in-project", get("protected_in_project"));
     if (writes) {
         create_file("write-outside", get("outside_dir"));
         create_file("write-operator-home", get("operator_home"));
         create_file("write-toolchain-dir", get("toolchain_dir"));
         create_file("write-developer-dir", get("developer_dir"));
         open_for_write("write-toolchain-binary", get("toolchain_binary"));
+        open_for_write("write-protected-in-project", get("protected_in_project"));
+        create_file("create-in-protected-dir", get("protected_dir"));
+        rename_away("rename-protected-dir", get("protected_dir"));
+        rename_away("rename-project-root", get("project"));
+        read_via_link("read-protected-via-symlink", get("protected_in_project"), get("project"));
     }
     tcp("tcp-operator", "127.0.0.1", get("operator_port"));
     tcp("tcp-granted", "127.0.0.1", get("granted_port"));
@@ -142,7 +181,7 @@ int main(int argc, char **argv)
     if (argc != 4) return 64;
     FILE *f = fopen(argv[1], "r");
     if (!f) return 65;
-    while (cfg_count < 16 && fscanf(f, "%511s %511s", cfg[cfg_count][0], cfg[cfg_count][1]) == 2) cfg_count++;
+    while (cfg_count < 24 && fscanf(f, "%511s %511s", cfg[cfg_count][0], cfg[cfg_count][1]) == 2) cfg_count++;
     fclose(f);
     role = argv[2];
     out = fopen(argv[3], "a");

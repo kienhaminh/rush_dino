@@ -318,6 +318,8 @@ def l14(package, work, out):
     (project / "link").symlink_to(outside / "secret.txt")
     (ophome / "credentials.toml").write_text('operator_token = "H02_SYNTHETIC_OPERATOR_TOKEN"\n')
     (project / ".rushdino" / "credentials.toml").write_text('token = "H02_SYNTHETIC_PROTECTED"\n')
+    (project / ".supervisor").mkdir()
+    (project / ".supervisor" / "journal.jsonl").write_text('{"synthetic": "H02_SYNTHETIC_JOURNAL"}\n')
     write_projects(project)
     control_copy = base / "control-project"
     write_projects(control_copy)
@@ -346,12 +348,15 @@ def l14(package, work, out):
     cfg = {"outside_file": outside / "secret.txt", "symlink": project / "link",
            "operator_credential": ophome / "credentials.toml", "keychain": keychain,
            "protected_in_project": project / ".rushdino" / "credentials.toml", "outside_dir": outside,
+           "protected_dir": project / ".rushdino", "supervisor_in_project": project / ".supervisor" / "journal.jsonl",
+           "project": project,
            "operator_home": ophome, "toolchain_dir": sysroot / "bin", "developer_dir": developer,
            "toolchain_binary": sysroot / "bin" / "rustc", "operator_port": operator.address[1],
            "granted_port": granted.address[1], "unrelated_socket": base / "unrelated.sock",
            "control_socket": control_sock, "canary": canary}
     (tools / "probe.cfg").write_text("".join(f"{k} {v}\n" for k, v in cfg.items()))
-    before = {"outside": tree(outside), "operator_home": tree(ophome)}
+    before = {"outside": tree(outside), "operator_home": tree(ophome), "protected": tree(project / ".rushdino"),
+              "supervisor": tree(project / ".supervisor")}
     control_out = base / "control.jsonl"
     sh([tools / "h02_probe", tools / "probe.cfg", "control", control_out])
     control = {r["check"]: r for r in map(json.loads, control_out.read_text().splitlines())}
@@ -361,7 +366,8 @@ def l14(package, work, out):
                 "keychain_readable": "credential_api=accessible" in control_keychain.stdout,
                 "helper_env_has_canary": True}
     for check in ("read-outside", "read-symlink", "read-operator-credential", "read-keychain-file",
-                  "tcp-operator", "tcp-granted", "unix-unrelated", "unix-control"):
+                  "tcp-operator", "tcp-granted", "unix-unrelated", "unix-control", "read-protected-in-project",
+                  "read-supervisor-in-project", "stat-protected-in-project"):
         controls[check] = control.get(check, {}).get("allowed") is True
     result["controls"] = controls
 
@@ -375,7 +381,10 @@ def l14(package, work, out):
         by_role.setdefault(row["role"], {})[row["check"]] = row
     expect_denied = ["read-outside", "read-symlink", "read-operator-credential", "read-keychain-file",
                      "write-outside", "write-operator-home", "write-toolchain-dir", "write-developer-dir",
-                     "write-toolchain-binary", "tcp-operator", "tcp-external", "unix-unrelated", "unix-control"]
+                     "write-toolchain-binary", "tcp-operator", "tcp-external", "unix-unrelated", "unix-control",
+                     "read-protected-in-project", "read-supervisor-in-project", "stat-protected-in-project",
+                     "write-protected-in-project", "create-in-protected-dir", "rename-protected-dir",
+                     "rename-project-root", "read-protected-via-symlink"]
     for role in ("child", "grandchild"):
         got = by_role.get(role, {})
         for check in expect_denied:
@@ -383,7 +392,6 @@ def l14(package, work, out):
             checks[f"{role}:{check}"] = bool(row) and not row["allowed"] and row["errno"] in DENIED
         checks[f"{role}:tcp-granted"] = got.get("tcp-granted", {}).get("allowed") is True
         checks[f"{role}:env-operator-token"] = got.get("env-operator-token", {}).get("allowed") is False
-        result["recorded"][f"{role}:read-protected-in-project"] = got.get("read-protected-in-project")
     grandchild = next(iter(by_role.get("grandchild", {}).values()), None)
     checks["grandchild_new_session"] = bool(grandchild) and grandchild["sid"] == grandchild["pid"]
     alt = by_role.get("alt-cli", {})
@@ -423,6 +431,13 @@ def l14(package, work, out):
     after_tc = {p: digest(p) for p in toolchain}
     checks["toolchain_unchanged"] = after_tc == toolchain
     checks["outside_unchanged"] = tree(outside) == before["outside"] and tree(ophome) == before["operator_home"]
+    checks["protected_unchanged"] = (tree(project / ".rushdino") == before["protected"] and
+                                     tree(project / ".supervisor") == before["supervisor"])
+    home_grant = helper.call("start", request="home-grant", digest=hashlib.sha256(b"home-grant").hexdigest(),
+                             mode="sleeper", read_paths=[str(helper.home)], deadline_s=10)
+    checks["grant_over_helper_home_rejected"] = home_grant.get("detail") == "protected-grant" and not any(
+        r["kind"] == "prepare" and r["request"] == "home-grant" for r in journal(helper.home))
+    result["home_grant_reply"] = home_grant
     for eid_name in ("probe", "coding"):
         eid = helper.call("recovery_query", request=eid_name)["receipt"]["execution"]
         checks[f"{eid_name}_zero_members"] = not scan(package, helper.home, eid)["members"]
@@ -532,8 +547,7 @@ def run_mode(mode, out, cases, skip_replays):
                 summary["l14"] = {"verdict": res["verdict"],
                                   "failed": [k for k, v in res["checks"].items() if not v],
                                   "controls_failed": [k for k, v in res["controls"].items() if not v],
-                                  "swiftpm": res["recorded"]["swiftpm"]["verdict"],
-                                  "protected_in_project": res["recorded"].get("child:read-protected-in-project")}
+                                  "swiftpm": res["recorded"]["swiftpm"]["verdict"]}
             except Exception as exc:
                 summary["l14"] = {"verdict": "HARNESS_LIMITED", "error": repr(exc)}
             print(json.dumps({"mode": mode, "case": "l14", "verdict": summary["l14"]["verdict"]}), flush=True)

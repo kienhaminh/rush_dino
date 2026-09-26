@@ -21,6 +21,7 @@ const OUTPUT_CHUNK: u64 = 16384;
 const ACTIVE: [&str; 4] = ["prepared", "launched", "running", "stopping"];
 const TERMINAL: [&str; 3] = ["stopped", "exited", "unknown"];
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+const PROTECTED: [&str; 2] = [".rushdino", ".supervisor"];
 
 struct Config {
     home: PathBuf,
@@ -130,12 +131,30 @@ fn profile(
     writes: &[String],
     ports: &[u16],
 ) -> String {
+    let protected: Vec<String> = reads
+        .iter()
+        .chain(writes)
+        .flat_map(|path| PROTECTED.map(|name| quote(&format!("{path}/{name}"))))
+        .collect();
+    let metadata = if protected.is_empty() {
+        "(allow file-read-metadata)".to_string()
+    } else {
+        let excluded: Vec<String> = protected
+            .iter()
+            .map(|p| format!("(require-not (subpath {p}))"))
+            .collect();
+        format!(
+            "(allow file-read-metadata (require-all {}))",
+            excluded.join(" ")
+        )
+    };
     let mut text = format!(
         "(version 1)\n(deny default)\n(allow process-fork)\n(allow process-exec*)\n(allow sysctl-read)\n\
-(allow signal (target self))\n(allow file-read-metadata)\n(allow file-read-data (literal \"/\"))\n\
+(allow signal (target self))\n{}\n(allow file-read-data (literal \"/\"))\n\
 (allow file-read* file-map-executable\n  (subpath \"/System\") (subpath \"/usr\") (subpath \"/bin\") (subpath \"/sbin\")\n  \
 (subpath \"/dev\") (subpath \"/private/var/select\")\n  (literal {}) (subpath {}))\n\
 (allow file-write* (subpath {}) (literal \"/dev/null\"))\n(allow mach-lookup (global-name {}))\n",
+        metadata,
         quote(&binary.display().to_string()),
         quote(&directory.display().to_string()),
         quote(&directory.display().to_string()),
@@ -158,7 +177,22 @@ fn profile(
             "(allow network-outbound (remote ip \"localhost:{port}\"))\n"
         ));
     }
+    for path in &protected {
+        text.push_str(&format!(
+            "(deny file-read* file-write* file-map-executable (subpath {path}))\n"
+        ));
+    }
+    for path in writes {
+        text.push_str(&format!("(deny file-write* (literal {}))\n", quote(path)));
+    }
     text
+}
+
+fn overlaps(grant: &str, home: &Path) -> bool {
+    let home = home.display().to_string();
+    let within =
+        |a: &str, b: &str| a == b || a.starts_with(&format!("{}/", b.trim_end_matches('/')));
+    within(grant, &home) || within(&home, grant)
 }
 
 fn port_list(msg: &Value) -> Option<Vec<u16>> {
@@ -559,6 +593,13 @@ impl Sup {
         let Some(ports) = port_list(msg) else {
             return json!({"error": "invalid-ports"});
         };
+        if reads
+            .iter()
+            .chain(&writes)
+            .any(|grant| overlaps(grant, &self.cfg.home))
+        {
+            return json!({"error": "invalid-paths", "detail": "protected-grant"});
+        }
         let mode = msg["mode"].as_str().unwrap_or_default().to_string();
         let home = &self.cfg.home;
         let nonce = nonce();

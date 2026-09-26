@@ -157,9 +157,11 @@ execution stays owned after the root is gone, then stops it by cancel, deadline,
 Supervisor SIGKILL + restart (adoption); `drain` lets descendants finish and checks
 `exited` is recorded only after their last write. L14: from inside one packaged domain, the
 `h02_probe.c` child and a setsid grandchild repeat the H02 file/symlink/credential/keychain,
-TCP, Unix socket, environment and alternate-CLI denials with unconfined controls, and a
+TCP, Unix socket, environment and alternate-CLI denials plus the S01 protected-path (`.rushdino`,
+`.supervisor`) read/stat/write/rename/symlink denials, with unconfined controls, and a
 Rust (`cargo test` red → edit → green, doctests) plus C edit/build/check runs with the
-toolchain read-only. The helper's optional `loopback_ports` grant covers the explicit
+toolchain read-only. Every helper grant excludes `<grant>/.rushdino` and `<grant>/.supervisor`, and a grant
+overlapping the helper home is rejected. The optional `loopback_ports` grant covers the explicit
 network fixture. SwiftPM is recorded as known incompatible. Without `--skip-replays` the S03
 suite and S04 identity cases are replayed against each package. Evidence goes to
 `.scratch/seatbelt-supervisor/validation/h02/`; see `failure-inventory.md` there.
