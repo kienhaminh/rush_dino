@@ -31,6 +31,7 @@ use crate::{
     },
     tracing::{Attribution, ModelIdentity, SpanKind, SpanStart, TraceContext, TrialIds},
     workspace_fork::{self, Limits, Snapshot},
+    TRIAL_STOPPED,
 };
 
 /// A queued Trial with the Variant it runs and the provider for its model.
@@ -62,19 +63,31 @@ impl crate::engine::AgentEngine {
     }
 
     /// Runs the queued Trials, up to `max_parallel` at once. Once a cap or the
-    /// kill switch stops one, the rest stop before they start.
+    /// kill switch stops one, the rest stop before they start; `stop` ends
+    /// running ones too.
     pub async fn run_trials(
         &self,
         input: TrialInput,
         workspace: Option<PathBuf>,
         runs: Vec<TrialRun>,
         settings: ExperimentsConfig,
+        stop: tokio::sync::watch::Receiver<bool>,
     ) {
         let cache = Arc::new(WebCache::new(self.trials.clone(), input.id.clone()));
         let stopped: Mutex<Option<&'static str>> = Mutex::new(None);
         let limits = workspace_limits(&settings);
         futures::stream::iter(runs)
-            .map(|run| self.run_trial(&input, workspace.as_deref(), limits, run, &cache, &stopped))
+            .map(|run| {
+                self.run_trial(
+                    &input,
+                    workspace.as_deref(),
+                    limits,
+                    run,
+                    &cache,
+                    &stopped,
+                    stop.clone(),
+                )
+            })
             .buffer_unordered(settings.max_parallel.max(1))
             .for_each(|_| async {})
             .await;
@@ -88,6 +101,7 @@ impl crate::engine::AgentEngine {
         run: TrialRun,
         cache: &Arc<WebCache>,
         stopped: &Mutex<Option<&'static str>>,
+        mut stop: tokio::sync::watch::Receiver<bool>,
     ) {
         let trace = TraceContext::root(
             self.tracer.clone(),
@@ -118,22 +132,31 @@ impl crate::engine::AgentEngine {
             },
         );
         let prior = *stopped.lock().unwrap_or_else(|e| e.into_inner());
+        let halted = *stop.borrow();
         let outcome = match prior {
             Some(reason) => Err(Stop(reason)),
+            None if halted => Err(Stop(TRIAL_STOPPED)),
             None => match self.stop_reason(&run.provider).await {
                 Some(reason) => Err(Stop(reason)),
-                None => match self
-                    .execute_trial(input, workspace, limits, &run, cache, &trace)
-                    .await
-                {
-                    Ok(output) => Ok(output),
-                    Err(AppError::BudgetExceeded(_) | AppError::Halted(..)) => Err(Stop(
-                        self.stop_reason(&run.provider)
-                            .await
-                            .unwrap_or(crate::spend::BUDGET_EXCEEDED),
-                    )),
-                    Err(error) => Err(Fail(error.to_string())),
-                },
+                None => {
+                    let result = tokio::select! {
+                        result = self.execute_trial(input, workspace, limits, &run, cache, &trace) => Some(result),
+                        Ok(_) = stop.wait_for(|stopped| *stopped) => None,
+                    };
+                    match result {
+                        None => {
+                            TrialDir::new(&self.trials_dir, &run.trial.id).remove_scratch();
+                            Err(Stop(TRIAL_STOPPED))
+                        }
+                        Some(Ok(output)) => Ok(output),
+                        Some(Err(AppError::BudgetExceeded(_) | AppError::Halted(..))) => Err(Stop(
+                            self.stop_reason(&run.provider)
+                                .await
+                                .unwrap_or(crate::spend::BUDGET_EXCEEDED),
+                        )),
+                        Some(Err(error)) => Err(Fail(error.to_string())),
+                    }
+                }
             },
         };
         let (status, output, error) = match outcome {

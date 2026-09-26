@@ -342,6 +342,7 @@ impl SpendLedger {
         )
         .fetch_all(&mut *tx)
         .await?;
+        let experiment = origin_totals(&mut tx, Origin::Experiment).await?;
         tx.commit().await?;
 
         let mut caps = vec![cap_entry(
@@ -365,6 +366,11 @@ impl SpendLedger {
                 &totals,
             ));
         }
+        caps.push(cap_entry(
+            json!({"scope": "experiment"}),
+            &self.experiment_caps(),
+            &experiment,
+        ));
 
         let now = Local::now();
         let midnight = now

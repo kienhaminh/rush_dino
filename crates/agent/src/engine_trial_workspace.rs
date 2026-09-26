@@ -16,6 +16,7 @@ use crate::{
 
 pub const TRIAL_INTERRUPTED: &str = "interrupted";
 pub const TRIAL_DISCARDED: &str = "discarded";
+pub const TRIAL_STOPPED: &str = "operator_stopped";
 
 impl AgentEngine {
     /// Runs the Trials in the background, tracked so a discard can stop them.
@@ -28,10 +29,22 @@ impl AgentEngine {
     ) {
         let engine = self.clone();
         let experiment_id = input.experiment_id.clone();
+        let (stop, signal) = tokio::sync::watch::channel(false);
         let task = tokio::spawn(async move {
-            engine.run_trials(input, workspace, runs, settings).await;
+            engine
+                .run_trials(input, workspace, runs, settings, signal)
+                .await;
         });
-        self.runtime.track_trials(&experiment_id, task);
+        self.runtime
+            .track_trials(&experiment_id, crate::runtime::TrialBatch { task, stop });
+    }
+
+    /// Stops the Experiment's running and queued Trials and waits until they end.
+    pub async fn stop_trials(&self, experiment_id: &str) {
+        for batch in self.runtime.take_trials(experiment_id) {
+            let _ = batch.stop.send(true);
+            let _ = batch.task.await;
+        }
     }
 
     pub async fn trial_diff(&self, experiment_id: &str, trial_id: &str) -> Result<Diff> {
@@ -63,10 +76,7 @@ impl AgentEngine {
         experiment_id: &str,
     ) -> Result<crate::experiments::Experiment> {
         let experiment = self.experiments.archive_experiment(experiment_id).await?;
-        for task in self.runtime.take_trials(experiment_id) {
-            task.abort();
-            let _ = task.await;
-        }
+        self.stop_trials(experiment_id).await;
         self.trials
             .end_unfinished(Some(experiment_id), "stopped", TRIAL_DISCARDED)
             .await?;

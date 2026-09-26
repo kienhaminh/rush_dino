@@ -12,6 +12,7 @@ mod coding_agent_runs;
 mod coding_agents;
 mod compaction_e2e;
 mod epoch_diff;
+mod experiment_stop;
 mod experiment_trials;
 mod experiment_variants;
 mod jev_memory;
