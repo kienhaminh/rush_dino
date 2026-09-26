@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     sync::{Arc, RwLock},
 };
 
@@ -25,13 +25,42 @@ pub trait Tool: Send + Sync {
 
 pub struct ToolRegistry {
     tools: RwLock<HashMap<String, Arc<dyn Tool>>>,
+    /// Tools discovered at runtime (MCP servers), keyed by source.
+    external: RwLock<BTreeMap<String, Vec<Arc<dyn Tool>>>>,
 }
 
 impl ToolRegistry {
     pub fn new() -> Self {
         Self {
             tools: RwLock::new(HashMap::new()),
+            external: RwLock::new(BTreeMap::new()),
         }
+    }
+
+    /// Replaces the tools `source` provides.
+    pub fn set_external(&self, source: &str, tools: Vec<Arc<dyn Tool>>) {
+        self.external
+            .write()
+            .expect("tool registry lock poisoned")
+            .insert(source.to_owned(), tools);
+    }
+
+    /// Drops the tools of every source not in `sources`.
+    pub fn retain_external(&self, sources: &[&str]) {
+        self.external
+            .write()
+            .expect("tool registry lock poisoned")
+            .retain(|source, _| sources.contains(&source.as_str()));
+    }
+
+    pub fn external_tools(&self) -> Vec<Arc<dyn Tool>> {
+        self.external
+            .read()
+            .expect("tool registry lock poisoned")
+            .values()
+            .flatten()
+            .cloned()
+            .collect()
     }
 
     pub fn register<T: Tool + 'static>(&self, tool: T) {
@@ -43,11 +72,17 @@ impl ToolRegistry {
     }
 
     pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
-        self.tools
+        let builtin = self
+            .tools
             .read()
             .expect("tool registry lock poisoned")
             .get(name)
-            .cloned()
+            .cloned();
+        builtin.or_else(|| {
+            self.external_tools()
+                .into_iter()
+                .find(|tool| tool.name() == name)
+        })
     }
 
     pub fn definitions(&self) -> Vec<ToolDefinition> {
@@ -93,11 +128,23 @@ impl Default for ToolRegistry {
 /// For delegate agents, `scoped` creates a filtered view over the full pool.
 pub struct SessionToolContext {
     tools: Vec<Arc<dyn Tool>>,
+    external: Option<Arc<ToolRegistry>>,
 }
 
 impl SessionToolContext {
     pub fn new(tools: Vec<Arc<dyn Tool>>) -> Self {
-        Self { tools }
+        Self {
+            tools,
+            external: None,
+        }
+    }
+
+    /// A context that also offers the registry's current external tools.
+    pub fn with_external(tools: Vec<Arc<dyn Tool>>, registry: Arc<ToolRegistry>) -> Self {
+        Self {
+            tools,
+            external: Some(registry),
+        }
     }
 
     /// Create a scoped context that only includes tools whose names are in `allowed`.
@@ -111,7 +158,10 @@ impl SessionToolContext {
                 .cloned()
                 .collect()
         };
-        Self { tools }
+        Self {
+            tools,
+            external: None,
+        }
     }
 
     /// Returns the tools available in this context.
@@ -121,9 +171,15 @@ impl SessionToolContext {
 
     /// Definitions for all tools, sorted by name.
     pub fn active_definitions(&self) -> Vec<ToolDefinition> {
+        let external = self
+            .external
+            .as_ref()
+            .map(|registry| registry.external_tools())
+            .unwrap_or_default();
         let mut defs: Vec<ToolDefinition> = self
             .tools
             .iter()
+            .chain(&external)
             .map(|t| ToolDefinition {
                 name: t.name().to_owned(),
                 description: t.description().to_owned(),

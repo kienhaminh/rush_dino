@@ -226,7 +226,7 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
             system_broker.clone(),
         ));
         let pool = registry.all_tools();
-        SessionToolContext::new(pool)
+        SessionToolContext::with_external(pool, registry.clone())
     });
 
     Ok(EngineDeps {
