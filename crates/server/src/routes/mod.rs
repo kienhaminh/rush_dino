@@ -8,6 +8,7 @@ pub mod config;
 pub mod conversations;
 pub mod cron;
 pub mod graph;
+pub mod epochs;
 pub mod guardrail;
 pub mod health;
 pub mod input_requests;

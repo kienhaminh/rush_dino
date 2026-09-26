@@ -247,6 +247,8 @@ pub async fn build_app_with_state(
             "/api/conversations/:id/epoch/refresh",
             post(routes::conversations::refresh_epoch),
         )
+        .route("/api/epochs", get(routes::epochs::list_epochs))
+        .route("/api/epochs/:a/diff/:b", get(routes::epochs::diff_epochs))
         .route("/api/traces", get(routes::traces::list_traces))
         .route("/api/traces/:trace_id", get(routes::traces::get_trace))
         .route("/api/graph/facts", get(routes::graph::facts))
