@@ -35,6 +35,9 @@ struct RootView: View {
             }
             VStack(spacing: 0) {
                 header
+                if store.killSwitchEngaged {
+                    KillSwitchBanner(store: store)
+                }
                 if let error = store.error {
                     ErrorBanner(message: error) { store.dismissError() }
                 }
@@ -85,6 +88,13 @@ struct RootView: View {
                 HStack(spacing: 14) {
                     SidebarToggle(store: store)
                     SearchToggle(store: store)
+                }
+            }
+            .sharedBackgroundVisibility(.hidden)
+            ToolbarItem(placement: .primaryAction) {
+                HStack(spacing: 14) {
+                    SpendIndicator(store: store)
+                    KillSwitchButton(store: store)
                 }
             }
             .sharedBackgroundVisibility(.hidden)
@@ -162,6 +172,8 @@ struct RootView: View {
             MetricsView(store: store)
         case .workspace(.brain):
             BrainView(store: store, section: $brainSection)
+        case .workspace(.automations):
+            AutomationsView(store: store)
         case .workspace(let destination) where destination.apiPath != nil:
             ResourceListView(destination: destination, value: store.resources[destination])
         default:

@@ -3,11 +3,22 @@ import Foundation
 public struct APIError: LocalizedError, Sendable {
     public let message: String
     public let statusCode: Int?
+    /// Machine code from the body's `error`, e.g. `kill_switch_engaged`.
+    public let code: String?
     public var errorDescription: String? { message }
 
-    public init(message: String, statusCode: Int? = nil) {
+    public init(message: String, statusCode: Int? = nil, code: String? = nil) {
         self.message = message
         self.statusCode = statusCode
+        self.code = code
+    }
+
+    /// The part of `{"error": "<code>: <detail>"}` before the colon.
+    static func code(from body: Data) -> String? {
+        guard let error = JSONValue.parse(body)["error"]?.stringValue else { return nil }
+        let code = error.split(separator: ":", maxSplits: 1).first.map(String.init) ?? error
+        let trimmed = code.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty || trimmed.contains(" ") ? nil : trimmed
     }
 }
 
@@ -205,6 +216,50 @@ public final class APIClient: Sendable {
         ]))
     }
 
+    public func getKillSwitch() async throws -> KillSwitchState {
+        try await get("/api/system/kill-switch")
+    }
+
+    public func setKillSwitch(engaged: Bool) async throws -> KillSwitchState {
+        let body: JSONValue = .object(["engaged": .bool(engaged), "source": .string("desktop")])
+        let data = try await request("POST", "/api/system/kill-switch", body: try JSONEncoder().encode(body))
+        return try JSONDecoder().decode(KillSwitchState.self, from: data)
+    }
+
+    public func getLimitsToday() async throws -> LimitsToday {
+        try await get("/api/limits/today")
+    }
+
+    public func getCronJobs() async throws -> CronJobListResponse {
+        try await get("/api/cron")
+    }
+
+    public func resumeCronJob(_ id: String) async throws -> CronJob {
+        let data = try await request("POST", "/api/cron/\(Self.pathSegment(id))/resume", body: nil)
+        return try JSONDecoder().decode(CronJob.self, from: data)
+    }
+
+    public func resumeAgent(_ id: String) async throws -> AgentSummary {
+        let data = try await request("POST", "/api/agents/\(Self.pathSegment(id))/resume", body: nil)
+        return try JSONDecoder().decode(AgentSummary.self, from: data)
+    }
+
+    /// Sets or clears (`nil`) both per-Project cap overrides.
+    public func setProjectCaps(_ id: String, dailyUsdCap: Double?, dailyTokensCap: Int?) async throws -> ProjectSummary {
+        let body: JSONValue = .object([
+            "dailyUsdCap": dailyUsdCap.map { .number($0) } ?? .null,
+            "dailyTokensCap": dailyTokensCap.map { .number(Double($0)) } ?? .null,
+        ])
+        let data = try await request("PATCH", "/api/projects/\(Self.pathSegment(id))", body: try JSONEncoder().encode(body))
+        return try JSONDecoder().decode(ProjectSummary.self, from: data)
+    }
+
+    public func refreshEpoch(conversationID: String) async throws -> EpochRefresh {
+        let path = "/api/conversations/\(Self.pathSegment(conversationID))/epoch/refresh"
+        let data = try await request("POST", path, body: Data("{}".utf8))
+        return try JSONDecoder().decode(EpochRefresh.self, from: data)
+    }
+
     public static func pathSegment(_ value: String) -> String {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
@@ -231,7 +286,7 @@ public final class APIClient: Sendable {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             // Response bodies can contain provider, workspace, or user data.
-            throw APIError(message: "Server returned HTTP \(status)", statusCode: status)
+            throw APIError(message: "Server returned HTTP \(status)", statusCode: status, code: APIError.code(from: data))
         }
         return data
     }

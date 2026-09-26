@@ -117,6 +117,7 @@ struct PlansView: View {
                                 )
                             }
                             .buttonStyle(.plain)
+                            .overlay(alignment: .bottomTrailing) { resumeButton(plan).padding(8) }
                         }
                     }
                     .padding(.horizontal, 8)
@@ -153,6 +154,23 @@ struct PlansView: View {
                     .foregroundStyle(Theme.ash)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// One-click recovery for a system-paused plan, right in the list.
+    @ViewBuilder private func resumeButton(_ plan: PlanSummary) -> some View {
+        if plan.state == "waiting_for_input", plan.reason != PauseReason.paused, PauseReason.label(plan.reason) != nil {
+            if store.killSwitchEngaged && plan.reason == PauseReason.killSwitch {
+                Button("Release") { Task { await store.setKillSwitch(engaged: false) } }
+                    .controlSize(.mini)
+                    .disabled(store.killSwitchPending)
+                    .help("Release the kill switch; it resumes the plans it paused")
+            } else {
+                Button("Resume") { Task { await store.resumePlan(plan) } }
+                    .controlSize(.mini)
+                    .disabled(store.planCommandPending || store.killSwitchEngaged)
+                    .help(store.killSwitchEngaged ? "Release the kill switch first" : "Resume this plan")
+            }
         }
     }
 
@@ -237,6 +255,9 @@ private struct PlanListRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 6) {
                 PlanStatus(state: plan.state)
+                if let label = PauseReason.label(plan.reason) {
+                    PauseBadge(text: label, tint: plan.reason == PauseReason.paused ? Theme.ash : Theme.brick)
+                }
                 Meta(text: "· \(source.capitalized)").lineLimit(1)
             }
         }
@@ -267,7 +288,7 @@ private struct PlanDetailView: View {
         VStack(spacing: 0) {
             header
             if let reason = plan.reason, !reason.isEmpty {
-                Label(reason, systemImage: "info.circle")
+                Label(PauseReason.explanation(reason) ?? reason, systemImage: "info.circle")
                     .font(.system(size: Theme.secondary))
                     .foregroundStyle(Theme.amber)
                     .frame(maxWidth: .infinity, alignment: .leading)

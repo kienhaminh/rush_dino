@@ -46,6 +46,11 @@ struct RushDinoApp: App {
                     .keyboardShortcut(",")
             }
         }
+        MenuBarExtra {
+            MenuBarContent(store: appDelegate.store)
+        } label: {
+            Image(systemName: appDelegate.store.killSwitchEngaged ? "stop.circle.fill" : "stop.circle")
+        }
     }
 }
 

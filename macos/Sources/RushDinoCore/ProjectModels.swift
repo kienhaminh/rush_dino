@@ -59,6 +59,9 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
     public let folders: [ProjectFolder]?
     public let createdAt: String
     public let updatedAt: String
+    /// Per-Project overrides; nil falls back to the `[limits]` default.
+    public let dailyUsdCap: Double?
+    public let dailyTokensCap: Int?
 
     public init(
         id: String,
@@ -68,7 +71,9 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
         planCount: Int,
         folders: [ProjectFolder]? = nil,
         createdAt: String,
-        updatedAt: String
+        updatedAt: String,
+        dailyUsdCap: Double? = nil,
+        dailyTokensCap: Int? = nil
     ) {
         self.id = id
         self.name = name
@@ -78,10 +83,12 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
         self.folders = folders
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.dailyUsdCap = dailyUsdCap
+        self.dailyTokensCap = dailyTokensCap
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, description, path, planCount, folders, createdAt, updatedAt
+        case id, name, description, path, planCount, folders, createdAt, updatedAt, dailyUsdCap, dailyTokensCap
     }
 }
 

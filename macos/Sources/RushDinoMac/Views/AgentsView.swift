@@ -85,6 +85,14 @@ struct AgentsView: View {
                             AgentListRow(agent: agent, selected: store.selectedAgentID == agent.id) {
                                 store.openAgent(agent.id)
                             }
+                            .overlay(alignment: .trailing) {
+                                if agent.health.autoPaused {
+                                    Button("Resume") { Task { await store.resumeAgent(agent.id) } }
+                                        .controlSize(.mini)
+                                        .disabled(store.resumingItemID != nil)
+                                        .padding(.trailing, 8)
+                                }
+                            }
                             .contextMenu {
                                 Button("Edit") {
                                     store.openAgent(agent.id)
@@ -190,6 +198,9 @@ private struct AgentListRow: View {
                     Text(agent.name)
                         .font(.system(size: Theme.secondary, weight: .medium))
                         .lineLimit(1)
+                    if agent.health.autoPaused {
+                        PauseBadge(text: "Auto-paused: \(agent.health.consecutiveFailures) failures", tint: Theme.brick)
+                    }
                     Text(agent.description.isEmpty ? "No description" : agent.description)
                         .font(.system(size: Theme.micro))
                         .foregroundStyle(Theme.ash)
@@ -207,7 +218,9 @@ private struct AgentListRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(agent.description)
+        .help(agent.health.autoPaused
+            ? "Failing runs: \(agent.health.failingRunIds.joined(separator: ", "))"
+            : agent.description)
     }
 }
 

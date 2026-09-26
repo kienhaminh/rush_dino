@@ -130,6 +130,19 @@ final class AppStore {
     var projectError: String?
     var showingNewProjectSheet = false
 
+    var killSwitch: KillSwitchState?
+    var killSwitchPending = false
+    var limitsToday: LimitsToday?
+    var cronJobs: [CronJob] = []
+    /// Cron job or Agent id with a resume in flight.
+    var resumingItemID: String?
+    var conversationEpochID: String?
+    var conversationPendingChanges = false
+    var epochRefreshPending = false
+    @ObservationIgnored var autonomySnapshot: AutonomySnapshot?
+    @ObservationIgnored var autonomyPollingTask: Task<Void, Never>?
+    @ObservationIgnored let notifier = AutonomyNotifier()
+
     @ObservationIgnored private var planListRequestID = UUID()
     @ObservationIgnored private var planDetailRequestID = UUID()
     @ObservationIgnored var agentListRequestID = UUID()
@@ -168,6 +181,7 @@ final class AppStore {
             conversationSocketRequestID = socketRequestID
             await connectChatSocket(conversationID: selectedConversationID, requestID: socketRequestID)
             startDecisionsPolling()
+            startAutonomyPolling()
             conversationListPollingTask = Task { [weak self] in
                 while !Task.isCancelled {
                     do { try await Task.sleep(nanoseconds: 15_000_000_000) } catch { return }
@@ -183,6 +197,7 @@ final class AppStore {
     func shutdown() {
         conversationListPollingTask?.cancel()
         decisionsPollingTask?.cancel()
+        autonomyPollingTask?.cancel()
         conversationSocketRequestID = UUID()
         planListRequestID = UUID()
         planDetailRequestID = UUID()
@@ -240,6 +255,7 @@ final class AppStore {
             Task { await loadMetricsReport() }
             return
         }
+        if destination == .automations { return }
         if destination == .chat {
             if !isSending { Task { await reloadHistory() } }
             return
@@ -278,6 +294,8 @@ final class AppStore {
         stoppedMessageIDs = []
         messages = []
         latestMetrics = nil
+        conversationEpochID = nil
+        conversationPendingChanges = false
         Task {
             await reloadHistory(conversationID: id, requestID: requestID)
             guard selectedConversationID == id, conversationSocketRequestID == requestID else { return }
@@ -372,7 +390,9 @@ final class AppStore {
             return true
         } catch {
             planCommandPending = false
-            if let error = error as? APIError, error.statusCode == 409 {
+            if let error = error as? APIError, error.code == "kill_switch_engaged" {
+                planError = "The kill switch is engaged. Release it before starting or resuming plans."
+            } else if let error = error as? APIError, error.statusCode == 409 {
                 planError = "This plan changed while you were viewing it. Reload before trying again."
             } else if let error = error as? APIError, error.statusCode == 400 || error.statusCode == 422 {
                 planError = "The server rejected this plan change. Review the graph and try again."
@@ -495,6 +515,7 @@ final class AppStore {
                   conversationSocketRequestID == requestID else { return }
             messages = detail.messages
             latestMetrics = detail.latestMetrics
+            applyEpoch(detail)
             for request in detail.pendingInputRequests ?? []
             where !pendingInputRequests.contains(where: { $0.requestId == request.requestId }) {
                 pendingInputRequests.append(request)
@@ -513,6 +534,7 @@ final class AppStore {
         guard let detail = try? await api.getConversation(conversationID),
               selectedConversationID == conversationID else { return }
         latestMetrics = detail.latestMetrics
+        applyEpoch(detail)
     }
 
     /// True when a run-scoped event belongs to another channel's turn.
