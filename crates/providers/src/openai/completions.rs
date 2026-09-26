@@ -567,7 +567,10 @@ impl CompletionsProvider {
                 Err(e) => {
                     let _ = tx
                         .send(ChatChunk::failed(
-                            rushdino_common::ProviderFailure::request(&e),
+                            rushdino_common::ProviderFailure::request(
+                                &e,
+                                std::time::Duration::from_secs(300),
+                            ),
                         ))
                         .await;
                     return;

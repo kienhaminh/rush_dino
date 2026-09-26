@@ -82,7 +82,12 @@ impl AnthropicProvider {
             .timeout(std::time::Duration::from_secs(60))
             .send()
             .await
-            .map_err(|e| AppError::ProviderFailed(ProviderFailure::request(&e)))?;
+            .map_err(|e| {
+                AppError::ProviderFailed(ProviderFailure::request(
+                    &e,
+                    std::time::Duration::from_secs(60),
+                ))
+            })?;
 
         if !response.status().is_success() {
             let status = response.status();
@@ -155,7 +160,12 @@ impl AnthropicProvider {
             .timeout(std::time::Duration::from_secs(60))
             .send()
             .await
-            .map_err(|e| AppError::ProviderFailed(ProviderFailure::request(&e)))?;
+            .map_err(|e| {
+                AppError::ProviderFailed(ProviderFailure::request(
+                    &e,
+                    std::time::Duration::from_secs(60),
+                ))
+            })?;
 
         if !response.status().is_success() {
             let status = response.status();

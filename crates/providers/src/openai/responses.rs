@@ -341,7 +341,7 @@ impl ResponsesProvider {
                 Err(e) => {
                     let _ = tx
                         .send(ChatChunk::failed(
-                            rushdino_common::ProviderFailure::request(&e),
+                            rushdino_common::ProviderFailure::request(&e, Duration::from_secs(300)),
                         ))
                         .await;
                     return;

@@ -58,18 +58,44 @@ impl ProviderFailure {
         }
     }
 
-    pub fn request(error: &reqwest::Error) -> Self {
-        let kind = if error.is_timeout() {
-            ProviderErrorKind::Timeout
-        } else if error.is_connect() {
-            ProviderErrorKind::ConnectFailed
+    /// Names what failed, where, and the underlying cause.
+    pub fn request(error: &reqwest::Error, timeout: std::time::Duration) -> Self {
+        let url = error.url().map(|url| url.as_str().to_owned());
+        let host = error
+            .url()
+            .and_then(|url| {
+                url.host_str()
+                    .map(|host| match url.port_or_known_default() {
+                        Some(port) => format!("{host}:{port}"),
+                        None => host.to_owned(),
+                    })
+            })
+            .unwrap_or_else(|| "the provider".to_owned());
+        let url = url.unwrap_or_else(|| "the provider".to_owned());
+        let cause = causes(error);
+        let (kind, message) = if error.is_connect() {
+            (
+                ProviderErrorKind::ConnectFailed,
+                format!("could not connect to {host}: {cause}"),
+            )
+        } else if error.is_timeout() {
+            (
+                ProviderErrorKind::Timeout,
+                format!(
+                    "no response from {url} within {}s: {cause}",
+                    timeout.as_secs()
+                ),
+            )
         } else {
-            ProviderErrorKind::StreamError
+            (
+                ProviderErrorKind::StreamError,
+                format!("request to {url} failed: {cause}"),
+            )
         };
         Self {
             kind,
             http_status: None,
-            message: format!("request failed: {error}"),
+            message,
         }
     }
 
@@ -79,5 +105,23 @@ impl ProviderFailure {
             http_status: None,
             message: message.into(),
         }
+    }
+}
+
+/// Every distinct `source()` below the error, or its own text when it has none.
+fn causes(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut current = error.source();
+    while let Some(cause) = current {
+        let text = cause.to_string();
+        if !text.is_empty() && !parts.iter().any(|part| part.contains(&text)) {
+            parts.push(text);
+        }
+        current = cause.source();
+    }
+    if parts.is_empty() {
+        error.to_string()
+    } else {
+        parts.join(": ")
     }
 }

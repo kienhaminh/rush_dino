@@ -249,6 +249,14 @@ async fn plan_node_provider_errors_fail_or_stay_unknown_by_kind() {
             "{mode}: error text must not become node output: {detail}"
         );
         assert_failure_tree(&tree, kind, status);
+        if mode == "refused" {
+            let error = attempts[0]["error"].as_str().unwrap_or_default();
+            assert!(
+                error.contains("could not connect to 127.0.0.1:")
+                    && error.to_lowercase().contains("connection refused"),
+                "the error names the host and the cause: {error}"
+            );
+        }
 
         let leaked: Vec<Value> = requests
             .lock()
