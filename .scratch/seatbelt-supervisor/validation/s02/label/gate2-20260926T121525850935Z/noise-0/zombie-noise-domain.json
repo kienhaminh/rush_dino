@@ -1,0 +1,17 @@
+{
+  "name": "zombie-noise",
+  "nonce": "cb8c20ea54c2010512b8d388",
+  "label": "org.rushdino.validation.label.cb8c20ea54c2010512b8d388",
+  "control": "org.rushdino.validation.control.cb8c20ea54c2010512b8d388",
+  "t0": 1790424970,
+  "directory": "/private/tmp/rushdino-label-gate2-6hj8ggdf/noise-0/zombie-noise",
+  "mode": "zombie",
+  "confined": false,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-label-lifetime/.scratch/seatbelt-supervisor/validation/s02/label/gate2-20260926T121525850935Z/noise-0/zombie-noise.sb",
+  "profile_sha256": "ea191a540cd762173ce4096b40096145bb10e234b1214338d78daf9256beb6de",
+  "argv": [
+    "/private/tmp/rushdino-label-gate2-6hj8ggdf/noise-0/label_workload",
+    "zombie",
+    "/private/tmp/rushdino-label-gate2-6hj8ggdf/noise-0/zombie-noise"
+  ]
+}

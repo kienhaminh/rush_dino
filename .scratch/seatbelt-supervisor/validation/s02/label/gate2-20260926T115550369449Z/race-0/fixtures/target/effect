@@ -1,7 +1,0 @@
-{"event":"memory-touched","pid":31722,"role":"busy","sequence":0,"touched_bytes":134217728,"resident_size":135610368}
-{"event":"detached-start","pid":31724,"role":"detached-writer","sequence":0,"touched_bytes":134217728,"resident_size":917504}
-{"event":"tick","pid":31724,"role":"detached-writer","sequence":1,"touched_bytes":134217728,"resident_size":917504}
-{"event":"fork-child","pid":31725,"role":"busy-fork","sequence":0,"touched_bytes":134217728,"resident_size":999424}
-{"event":"fork-child","pid":31728,"role":"busy-fork","sequence":0,"touched_bytes":134217728,"resident_size":1015808}
-{"event":"fork-child","pid":31729,"role":"busy-fork","sequence":0,"touched_bytes":134217728,"resident_size":1015808}
-{"event":"fork-child","pid":31730,"role":"busy-fork","sequence":0,"touched_bytes":134217728,"resident_size":999424}

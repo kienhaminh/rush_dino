@@ -1,0 +1,11 @@
+{"event":"continue-target-start","pid":92089,"role":"continue-target","sequence":0,"touched_bytes":0,"resident_size":933888}
+{"event":"tick","pid":92089,"role":"continue-target","sequence":1,"touched_bytes":0,"resident_size":933888}
+{"event":"continue-parent-start","pid":92085,"role":"continue-parent","sequence":0,"touched_bytes":0,"resident_size":1359872}
+{"event":"tick","pid":92085,"role":"continue-parent","sequence":1,"touched_bytes":0,"resident_size":1359872}
+{"event":"tick","pid":92085,"role":"continue-parent","sequence":2,"touched_bytes":0,"resident_size":1359872}
+{"event":"tick","pid":92089,"role":"continue-target","sequence":2,"touched_bytes":0,"resident_size":933888}
+{"event":"tick","pid":92085,"role":"continue-parent","sequence":3,"touched_bytes":0,"resident_size":1359872}
+{"event":"tick","pid":92089,"role":"continue-target","sequence":3,"touched_bytes":0,"resident_size":933888}
+{"event":"tick","pid":92085,"role":"continue-parent","sequence":4,"touched_bytes":0,"resident_size":1359872}
+{"event":"tick","pid":92089,"role":"continue-target","sequence":4,"touched_bytes":0,"resident_size":933888}
+{"event":"tick","pid":92085,"role":"continue-parent","sequence":5,"touched_bytes":0,"resident_size":1359872}

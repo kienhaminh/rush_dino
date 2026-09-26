@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 static int fake_pidinfo_result;
+static int fake_uncertain_fill;
 static struct proc_bsdinfo fake_bsdinfo;
 static int fake_list_query_result = 1;
 static int fake_list_fill_mode;
@@ -31,6 +32,7 @@ static int fake_kill_result;
 static int fake_kill_errno;
 static int fake_sysctl_result = -1;
 static int fake_sysctl_errno = EPERM;
+static struct kinfo_proc fake_kinfo;
 static double fake_time;
 static int fake_clock_calls;
 static int fake_uid = 501;
@@ -40,6 +42,7 @@ static int fault_proc_pidinfo(int pid, int flavor, uint64_t arg, void *buffer, i
   (void)pid;
   (void)flavor;
   (void)arg;
+  if (fake_uncertain_fill && fake_list_fill_calls == fake_uncertain_fill) return 0;
   if (fake_pidinfo_result == (int)sizeof fake_bsdinfo && size >= (int)sizeof fake_bsdinfo)
     memcpy(buffer, &fake_bsdinfo, sizeof fake_bsdinfo);
   return fake_pidinfo_result;
@@ -121,10 +124,8 @@ static int fault_sysctl(int *mib, u_int n, void *old, size_t *oldlen, void *newp
   (void)newlen;
   errno = fake_sysctl_errno;
   if (fake_sysctl_result == 0 && old && oldlen && *oldlen >= sizeof(struct kinfo_proc)) {
-    struct kinfo_proc kp = {0};
-    kp.kp_proc.p_stat = SZOMB;
-    memcpy(old, &kp, sizeof kp);
-    *oldlen = sizeof kp;
+    memcpy(old, &fake_kinfo, sizeof fake_kinfo);
+    *oldlen = sizeof fake_kinfo;
   }
   return fake_sysctl_result;
 }
@@ -224,6 +225,7 @@ static void reset_fakes(void) {
   fake_bsdinfo.pbi_start_tvusec = 456;
   fake_list_query_result = 1;
   fake_list_fill_mode = 0;
+  fake_uncertain_fill = 0;
   fake_list_fill_calls = fake_list_query_calls = 0;
   fake_calloc_failure = 0;
   fake_task_result = KERN_SUCCESS;
@@ -239,6 +241,8 @@ static void reset_fakes(void) {
   fake_kill_errno = 0;
   fake_sysctl_result = -1;
   fake_sysctl_errno = EPERM;
+  memset(&fake_kinfo, 0, sizeof fake_kinfo);
+  fake_kinfo.kp_proc.p_stat = SZOMB;
   fake_time = 0.0;
   fake_clock_calls = 0;
   fake_uid = 501;
@@ -262,6 +266,51 @@ int main(void) {
   require(unknown.status != 0, "unknown birth time cannot confirm stop");
   require(strstr(unknown.out, "\"uncertain\":1") != NULL, "unknown birth time is counted uncertain");
   require(strstr(unknown.err, "\"phase\":\"sigstop\"") != NULL, "stop emits raw phase samples");
+
+  reset_fakes();
+  fake_pidinfo_result = 0;
+  fake_sysctl_result = 0;
+  fake_kinfo.kp_proc.p_pid = 42;
+  fake_kinfo.kp_proc.p_stat = SRUN;
+  fake_kinfo.kp_proc.p_starttime.tv_sec = 50;
+  captured_t old_root = invoke(5, stop_unknown);
+  require(strstr(old_root.out, "\"uncertain\":0") != NULL, "other-uid process from sysctl is not uncertain");
+
+  reset_fakes();
+  fake_pidinfo_result = 0;
+  fake_sysctl_result = 0;
+  fake_kinfo.kp_proc.p_pid = 42;
+  fake_kinfo.kp_proc.p_stat = SRUN;
+  fake_kinfo.kp_proc.p_starttime.tv_sec = 200;
+  fake_kinfo.kp_eproc.e_ucred.cr_uid = 0;
+  fake_kinfo.kp_eproc.e_pcred.p_ruid = (uid_t)fake_uid;
+  row_t late_setuid = classify(42, "label", "control");
+  require(late_setuid.cls == UNCERTAIN && late_setuid.bi.pbi_start_tvsec == 200,
+          "sysctl metadata keeps setuid with current real uid uncertain and exposes birth time");
+
+  reset_fakes();
+  fake_pidinfo_result = 0;
+  fake_sysctl_result = 0;
+  fake_kinfo.kp_proc.p_pid = 43;
+  fake_kinfo.kp_proc.p_stat = SRUN;
+  row_t mismatched = classify(42, "label", "control");
+  require(mismatched.cls == UNCERTAIN && !mismatched.birth_known, "sysctl pid mismatch is not metadata");
+
+  reset_fakes();
+  fake_bsdinfo.pbi_uid = 0;
+  fake_bsdinfo.pbi_ruid = 0;
+  fake_uncertain_fill = 6;
+  captured_t transient = invoke(5, stop_unknown);
+  require(transient.status == 0 && strstr(transient.out, "\"final_passes\":2") != NULL,
+          "uncertain row in the final pass is rescanned within the deadline");
+
+  reset_fakes();
+  fake_bsdinfo.pbi_uid = 0;
+  fake_bsdinfo.pbi_ruid = 0;
+  fake_pidinfo_result = 0;
+  captured_t persistent = invoke(5, stop_unknown);
+  require(persistent.status != 0 && strstr(persistent.out, "\"stop\":\"unconfirmed\"") != NULL,
+          "persistent uncertain row still blocks confirmation at the deadline");
 
   reset_fakes();
   fake_bsdinfo.pbi_uid = 0;

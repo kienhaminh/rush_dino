@@ -86,3 +86,23 @@ Mach grant; an issued/consumed extension must not turn its denied control name i
 allow. API availability and this one extension class remain bounded host observations.
 The outside setuid fixture uses `su -Z` with `/dev/null` stdin, never a login attempt;
 if no live changed-uid process is sampled, the report must preserve that coverage gap.
+
+## Scanner corrections after the first Gate 2 run
+
+Prepared before changing the scanner, from the first full run (all native stop cases
+`unconfirmed` with 166–168 root-owned rows) and a later single-case failure.
+
+- `PROC_PIDTBSDINFO` returns EPERM for other-uid processes, so boot-time root daemons had
+  no birth time and were counted in scope. Metadata must fall back to
+  `sysctl KERN_PROC_PID` (uid, real uid, ppid, status, start time). A sysctl row whose pid
+  differs from the query is not metadata; the process stays uncertain.
+- A process born before T0 cannot carry the label, which is attached at fork. The
+  fallback must not change that a live process with unknown birth, or a current-real-uid
+  setuid process born at or after T0, stays uncertain.
+- An unrelated short-lived setuid tool (for example `/bin/ps` run by another app) seen
+  only in the single final pass turned a clean stop into `unconfirmed`. The final pass must
+  be retried within the five-second bound; confirmation still requires a fully clean final
+  pass. A persistent uncertain row must still block confirmation at the deadline.
+- A live setuid process outside the domain with the current real uid that outlives the
+  bound (for example `sudo` in a terminal) still returns `unconfirmed`. This is a false
+  negative, not a miss, and remains open.

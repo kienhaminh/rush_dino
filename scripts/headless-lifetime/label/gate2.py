@@ -222,7 +222,12 @@ def compatibility(run, args):
                "--config-path", str(run.work / "swift-config"), "--security-path", str(run.work / "swift-security"), "describe"]
     prof = Path(domain["profile"])
     prof.write_text(profile_for_swift(run, domain, swift.stdout.strip()))
-    result = run.command(["/usr/bin/sandbox-exec", "-f", prof, *command], timeout=15)
+    private = {name: run.work / name for name in ("swift-home", "swift-tmp", "swift-module-cache")}
+    for path in private.values():
+        path.mkdir()
+    result = run.command(["/usr/bin/env", f"HOME={private['swift-home']}", f"TMPDIR={private['swift-tmp']}",
+                          f"CLANG_MODULE_CACHE_PATH={private['swift-module-cache']}",
+                          "/usr/bin/sandbox-exec", "-f", prof, *command], timeout=60)
     nested_denial = "sandbox_apply: Operation not permitted" in result.stderr
     return {"verdict": "PASS" if result.returncode != 0 and nested_denial else "UNRESOLVED",
             "scope": "compatibility observation, not membership or lifetime qualification",
@@ -234,7 +239,9 @@ def profile_for_swift(run, domain, swift):
     toolchain = next((p for p in Path(swift).parents if p.suffix == ".app"), Path(swift).parents[2])
     return profile(swift, run.work, domain["label"]) + (
         f"(allow file-read* file-map-executable (subpath {json.dumps(str(toolchain))}) "
-        '(subpath "/Library/Developer"))\n')
+        '(subpath "/Library/Developer") (subpath "/Library/Apple"))\n'
+        '(allow file-read* (literal "/Library/Preferences/com.apple.dt.Xcode.plist") '
+        '(literal "/private/var/db/xcode_select_link"))\n')
 
 
 def execute_case(out, work, case, args, iteration=0, fault=None):

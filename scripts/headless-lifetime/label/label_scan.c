@@ -111,9 +111,26 @@ static int read_audit_token(pid_t pid, audit_token_t *token, const char **reason
   return 1;
 }
 
+static int kinfo_bsdinfo(pid_t pid, struct proc_bsdinfo *bi) {
+  struct kinfo_proc kp;
+  size_t len = sizeof kp;
+  int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
+  if (sysctl(mib, 4, &kp, &len, NULL, 0) != 0 || len != sizeof kp || kp.kp_proc.p_pid != pid) return 0;
+  memset(bi, 0, sizeof *bi);
+  bi->pbi_pid = (uint32_t)pid;
+  bi->pbi_ppid = (uint32_t)kp.kp_eproc.e_ppid;
+  bi->pbi_uid = kp.kp_eproc.e_ucred.cr_uid;
+  bi->pbi_ruid = kp.kp_eproc.e_pcred.p_ruid;
+  bi->pbi_status = (uint32_t)kp.kp_proc.p_stat;
+  bi->pbi_start_tvsec = (uint64_t)kp.kp_proc.p_starttime.tv_sec;
+  bi->pbi_start_tvusec = (uint64_t)kp.kp_proc.p_starttime.tv_usec;
+  return 1;
+}
+
 static row_t classify(pid_t pid, const char *label, const char *control) {
   row_t r = {.pid = pid, .cls = UNCERTAIN, .reason = "unclassified"};
   int info = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &r.bi, sizeof r.bi);
+  if (info != sizeof r.bi && kinfo_bsdinfo(pid, &r.bi)) info = sizeof r.bi;
   if (info != sizeof r.bi) {
     const char *token_reason = "";
     int token_status = read_audit_token(pid, &r.token, &token_reason);
@@ -405,44 +422,51 @@ static int stop(const char *label, const char *control, long t0, double bound) {
     }
   }
 
-  quiet = 0;
-  int force_rounds = 0;
-  while (now() < deadline && force_rounds < MAX_STOP_PASSES) {
-    pass_result_t p = pass(label, control, SIGKILL, t0, "sigkill", started, stderr, NULL, 0, 0);
-    killed += p.acted;
-    total_scan_errors += p.enumeration_error;
-    total_signal_errors += p.signal_errors;
-    seen_phase = "seen_alive";
-    seen_started = started;
-    int seen_count_alive = seen_alive();
-    if (!p.enumeration_error && !p.uncertain && !p.signal_errors && p.members == 0 &&
-        seen_count_alive == 0 && seen_uncertain == 0) {
-      quiet++;
-      if (quiet >= 3) break;
-    } else {
-      quiet = 0;
+  int force_rounds = 0, final_passes = 0;
+  pass_result_t final = {0};
+  for (;;) {
+    quiet = 0;
+    while (now() < deadline && force_rounds < MAX_STOP_PASSES) {
+      pass_result_t p = pass(label, control, SIGKILL, t0, "sigkill", started, stderr, NULL, 0, 0);
+      killed += p.acted;
+      total_scan_errors += p.enumeration_error;
+      total_signal_errors += p.signal_errors;
+      seen_phase = "seen_alive";
+      seen_started = started;
+      int seen_count_alive = seen_alive();
+      if (!p.enumeration_error && !p.uncertain && !p.signal_errors && p.members == 0 &&
+          seen_count_alive == 0 && seen_uncertain == 0) {
+        quiet++;
+        if (quiet >= 3) break;
+      } else {
+        quiet = 0;
+      }
+      force_rounds++;
+      usleep(20000);
     }
-    force_rounds++;
-    usleep(20000);
-  }
 
-  pass_result_t final = pass(label, control, 0, t0, "final", started, stderr, stdout, 0, 1);
+    final = pass(label, control, 0, t0, "final", started, stderr, stdout, 0, 1);
+    final_passes++;
+    total_scan_errors += final.enumeration_error;
+    seen_phase = "seen_alive_final";
+    seen_started = started;
+    alive = seen_alive();
+    int clean = quiet >= 3 && !final.enumeration_error && final.members == 0 && final.uncertain == 0 &&
+                alive == 0 && seen_uncertain == 0;
+    if (clean || now() >= deadline || force_rounds >= MAX_STOP_PASSES) break;
+  }
   members = final.members;
   final_uncertain = final.uncertain;
   final_enum_error = final.enumeration_error;
-  total_scan_errors += final.enumeration_error;
-  seen_phase = "seen_alive_final";
-  seen_started = started;
-  alive = seen_alive();
   int uncertain_total = final_uncertain + seen_uncertain;
   if (uncertain_total == 0 && total_scan_errors > 0) uncertain_total = total_scan_errors;
   int confirmed = quiet >= 3 && !final_enum_error && members == 0 && uncertain_total == 0 && alive == 0 &&
                   seen_uncertain == 0 && !seen_overflow && total_scan_errors == 0 && total_signal_errors == 0 &&
                   timing_errors == 0 && now() <= deadline;
   printf("{\"stop\":\"%s\",\"elapsed_ms\":%.0f,\"stop_rounds\":%d,\"kill_signals\":%d,\"seen\":%d,"
-         "\"members_left\":%d,\"seen_alive\":%d,\"uncertain\":%d}\n",
+         "\"members_left\":%d,\"seen_alive\":%d,\"uncertain\":%d,\"final_passes\":%d}\n",
          confirmed ? "confirmed_stopped" : "unconfirmed", (now() - started) * 1000, rounds, killed, seen_count,
-         members, alive, uncertain_total);
+         members, alive, uncertain_total, final_passes);
   return confirmed ? 0 : 1;
 }
 

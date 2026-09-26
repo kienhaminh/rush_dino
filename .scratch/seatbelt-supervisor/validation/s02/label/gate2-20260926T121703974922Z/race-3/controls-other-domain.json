@@ -1,0 +1,20 @@
+{
+  "name": "controls-other",
+  "nonce": "5a00dc51d9d2cc640cbd5e56",
+  "label": "org.rushdino.validation.label.5a00dc51d9d2cc640cbd5e56",
+  "control": "org.rushdino.validation.control.5a00dc51d9d2cc640cbd5e56",
+  "t0": 1790425046,
+  "directory": "/private/tmp/rushdino-label-gate2-4f2s7fbo/race-3/controls-other",
+  "mode": "sleeper",
+  "confined": true,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-label-lifetime/.scratch/seatbelt-supervisor/validation/s02/label/gate2-20260926T121703974922Z/race-3/controls-other.sb",
+  "profile_sha256": "336a92fabf63ddf8bbb04599f4d9a2f009fd4615c87cac4f4f45a5538c20aee9",
+  "argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-label-lifetime/.scratch/seatbelt-supervisor/validation/s02/label/gate2-20260926T121703974922Z/race-3/controls-other.sb",
+    "/private/tmp/rushdino-label-gate2-4f2s7fbo/race-3/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-label-gate2-4f2s7fbo/race-3/controls-other"
+  ]
+}

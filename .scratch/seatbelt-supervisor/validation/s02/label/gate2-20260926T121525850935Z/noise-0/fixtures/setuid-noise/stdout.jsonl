@@ -1,0 +1,2 @@
+{"event":"setuid-noise","spawn_error":0,"child_pid":84159,"returncode":1,"timed_out":false,"output":"su-output.log","euid_change_exercised":false}
+{"event":"ready","pid":84158,"role":"setuid-noise","touched_bytes":0,"resident_size":1425408}
