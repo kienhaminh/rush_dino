@@ -38,9 +38,16 @@ impl crate::AgentEngine {
                 "plan node context exceeds limit".into(),
             ));
         }
+        let mut sys_msg = Message::new(
+            uuid::Uuid::new_v4().to_string(),
+            Role::System,
+            instruction.clone(),
+        );
+        sys_msg.cache_breakpoint = Some(true);
+        sys_msg.system_layers = Some(vec![instruction.clone()]);
         Ok(ChatRequest {
             messages: vec![
-                Message::new(uuid::Uuid::new_v4().to_string(), Role::System, instruction),
+                sys_msg,
                 Message::new(uuid::Uuid::new_v4().to_string(), Role::User, content),
             ],
             tools: None,
@@ -48,6 +55,8 @@ impl crate::AgentEngine {
             max_tokens: Some(8192),
             model: Some(self.provider.model().into()),
             thinking_level: Some(self.effective_thinking_level()),
+            prompt_cache_key: None,
+            system_layers: Some(vec![instruction]),
         })
     }
 

@@ -155,6 +155,24 @@ pub struct McpServerConfig {
     pub auth_header: Option<String>,
 }
 
+/// Local span store and trace API settings (P1-A1).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TracingConfig {
+    pub enabled: bool,
+    pub max_excerpt_bytes: usize,
+    pub channel_capacity: usize,
+}
+
+impl Default for TracingConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_excerpt_bytes: 4096,
+            channel_capacity: 1024,
+        }
+    }
+}
+
 /// Local coding-agent CLIs (Claude Code, Codex, ...).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CodingAgentsConfig {
@@ -231,6 +249,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub coding_agents: CodingAgentsConfig,
     #[serde(default)]
+    pub tracing: TracingConfig,
+    #[serde(default)]
     pub limits: LimitsConfig,
 }
 
@@ -265,6 +285,7 @@ impl Default for AppConfig {
             agent: AgentSection::default(),
             mcp_servers: Vec::new(),
             coding_agents: CodingAgentsConfig::default(),
+            tracing: TracingConfig::default(),
             limits: LimitsConfig::default(),
         }
     }

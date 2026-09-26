@@ -62,6 +62,10 @@ pub struct EngineBuildInput {
     // TODO(Task 10): wire guardrail pipeline to web tools for network policy enforcement.
     pub guardrail_pipeline: Option<Arc<GuardrailPipeline>>,
     pub broadcast_tx: tokio::sync::broadcast::Sender<serde_json::Value>,
+    #[allow(dead_code)]
+    pub tracing_config: rushdino_common::config::TracingConfig,
+    #[allow(dead_code)]
+    pub trace_secrets: Vec<String>,
     pub spend: Arc<crate::spend::SpendLedger>,
 }
 
@@ -96,6 +100,8 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
         jev,
         guardrail_pipeline: _guardrail_pipeline,
         broadcast_tx,
+        tracing_config: _tracing_config,
+        trace_secrets: _trace_secrets,
         spend: _,
     } = input;
     let memory = Arc::new(MemoryManager::new(home_dir.clone()));

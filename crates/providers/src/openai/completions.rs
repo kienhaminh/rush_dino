@@ -443,12 +443,18 @@ impl CompletionsProvider {
             .or_else(|| self.api_key.clone())
             .unwrap_or_default();
 
-        // Extract system prompt from messages
+        // Extract system prompt from system_layers or messages
         let system_prompt: Option<String> = request
-            .messages
-            .iter()
-            .find(|m| m.role == rushdino_common::models::Role::System)
-            .map(|m| m.content.clone());
+            .system_layers
+            .as_ref()
+            .map(|layers| layers.join("\n\n"))
+            .or_else(|| {
+                request
+                    .messages
+                    .iter()
+                    .find(|m| m.role == rushdino_common::models::Role::System)
+                    .map(|m| m.content.clone())
+            });
 
         // Filter system messages out — they're sent as the "system" param
         let conversation: Vec<rushdino_common::models::Message> = request
@@ -517,6 +523,15 @@ impl CompletionsProvider {
             } else if compat.supports_reasoning_effort {
                 body["reasoning_effort"] = json!(mapped);
             }
+        }
+
+        // Prompt cache key (session affinity)
+        if let Some(cache_key) = request
+            .prompt_cache_key
+            .as_ref()
+            .or(stream_opts.session_id.as_ref())
+        {
+            body["prompt_cache_key"] = json!(cache_key);
         }
 
         let client = self.client.clone();
@@ -805,6 +820,8 @@ mod tests {
             max_tokens: None,
             model: None,
             thinking_level: None,
+            prompt_cache_key: None,
+            system_layers: None,
         }
     }
 

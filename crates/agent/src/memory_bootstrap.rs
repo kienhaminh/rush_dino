@@ -15,6 +15,7 @@ pub struct BootstrapFile {
 }
 
 /// A bootstrap file ready for injection into the system prompt.
+#[derive(Clone)]
 pub struct BootstrapContextFile {
     /// Markdown heading label, e.g. "SOUL.md" or "Daily note (2024-01-15)".
     pub label: String,

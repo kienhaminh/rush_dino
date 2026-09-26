@@ -1,6 +1,9 @@
 use std::collections::HashSet;
 
-use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, Result};
+use rushdino_common::{
+    models::{Message, Role, DESKTOP_CONVERSATION_ID},
+    AppError, Result,
+};
 use rushdino_providers::types::ChatResponse;
 
 use crate::{
@@ -43,10 +46,15 @@ impl crate::engine::AgentEngine {
             .ensure_conversation(conversation_id, &title)
             .await?;
 
+        // 1 rolling breakpoint on the last persisted history message.
+        if let Some(last) = messages.last_mut() {
+            last.cache_breakpoint = Some(true);
+        }
+
         // Always prepend the system message at position 0. It is never stored in
         // the DB (dynamic memory/soul files can change between turns), so it must
         // be reconstructed and injected fresh on every request.
-        let skills = resolve_skills_for_prompt(self.skill_manager.as_ref(), user_input).await;
+        let skills = resolve_skills_for_prompt(self.skill_manager.as_ref()).await;
         messages.insert(
             0,
             system_message(
@@ -64,6 +72,34 @@ impl crate::engine::AgentEngine {
         let sys_prompt_id = messages[0].id.clone();
         let persisted_ids: HashSet<String> = messages[1..].iter().map(|m| m.id.clone()).collect();
 
+        let (graph_context, memory_context) = tokio::join!(
+            self.build_graph_context_message(user_input, Some(conversation_id)),
+            self.build_memory_context_message(user_input)
+        );
+
+        let mut ephemeral_parts = Vec::new();
+        if let Some(graph_message) = graph_context {
+            if !graph_message.content.trim().is_empty() {
+                ephemeral_parts.push(graph_message.content);
+            }
+        }
+        if let Some(memory_message) = memory_context {
+            if !memory_message.content.trim().is_empty() {
+                ephemeral_parts.push(memory_message.content);
+            }
+        }
+        let mut ephemeral_id = None;
+        if !ephemeral_parts.is_empty() {
+            let mut ephem_msg = Message::new(
+                uuid::Uuid::new_v4().to_string(),
+                Role::User,
+                ephemeral_parts.join("\n\n"),
+            );
+            ephem_msg.is_ephemeral = Some(true);
+            ephemeral_id = Some(ephem_msg.id.clone());
+            messages.push(ephem_msg);
+        }
+
         let user_msg = user_message(user_input);
         self.conversation
             .save_message(conversation_id, &user_msg)
@@ -76,20 +112,6 @@ impl crate::engine::AgentEngine {
         // Collect all IDs the DB knows about before the react loop.
         let mut all_pre_loop_db_ids = persisted_ids;
         all_pre_loop_db_ids.insert(user_msg_id);
-
-        let (graph_context, memory_context) = tokio::join!(
-            self.build_graph_context_message(user_input, Some(conversation_id)),
-            self.build_memory_context_message(user_input)
-        );
-        if let Some(graph_message) = graph_context {
-            messages[0].content.push_str("\n\n");
-            messages[0].content.push_str(&graph_message.content);
-        }
-
-        if let Some(memory_message) = memory_context {
-            messages[0].content.push_str("\n\n");
-            messages[0].content.push_str(&memory_message.content);
-        }
 
         let context = ToolExecutionContext {
             session_id: None,
@@ -105,7 +127,21 @@ impl crate::engine::AgentEngine {
             thinking_level: self.effective_thinking_level(),
             ..self.config.clone()
         };
-        let (response, all_messages, timing_records) = crate::spend::ensure(
+        let auth_method_db = match self.auth_method {
+            rushdino_common::config::AuthMethod::ApiKey => "apikey",
+            rushdino_common::config::AuthMethod::OAuth => "oauth",
+            rushdino_common::config::AuthMethod::None => "none",
+        };
+        let trace = crate::tracing::TraceContext::new(
+            self.tracer.clone(),
+            uuid::Uuid::new_v4().to_string(),
+            Some(conversation_id.to_owned()),
+            self.provider_name.clone(),
+            self.provider.model().to_owned(),
+            auth_method_db,
+            Some(user_input),
+        );
+        let loop_result = crate::spend::ensure(
             &self.spend,
             crate::spend::Origin::Background,
             Some(conversation_id.to_owned()),
@@ -119,10 +155,16 @@ impl crate::engine::AgentEngine {
                     &effective_config,
                     None,
                     None,
+                    Some(trace.as_ref()),
                 ),
             ),
         )
-        .await?;
+        .await;
+        match &loop_result {
+            Ok((response, _, _)) => trace.finish_ok(Some(&response.content)),
+            Err(err) => trace.finish_error(Some(&err.to_string())),
+        }
+        let (response, all_messages, timing_records) = loop_result?;
 
         // Delete BOOTSTRAP.md once onboarding is complete, indicated by the presence
         // of IDENTITY.md (written by the agent during the onboarding ritual).
@@ -149,13 +191,20 @@ impl crate::engine::AgentEngine {
 
         // Save every message that is not already in the DB and not an ephemeral
         // message (system prompt or graph context).
-        let is_ephemeral = |id: &str| -> bool { id == sys_prompt_id };
+        let is_ephemeral =
+            |id: &str| -> bool { id == sys_prompt_id || ephemeral_id.as_deref() == Some(id) };
         for message in &all_messages {
-            if !all_pre_loop_db_ids.contains(&message.id) && !is_ephemeral(&message.id) {
+            if !all_pre_loop_db_ids.contains(&message.id)
+                && !is_ephemeral(&message.id)
+                && message.is_ephemeral != Some(true)
+            {
                 self.conversation
                     .save_message(conversation_id, message)
                     .await?;
                 self.maybe_ingest_message("conversation_message", message)
+                    .await;
+                self.tracer
+                    .link_message(&trace.trace_id, &message.id, conversation_id)
                     .await;
             }
         }
