@@ -77,6 +77,7 @@ pub struct DelegateToAgentTool {
     pub conversation: Arc<ConversationManager>,
     /// Home directory (~/.rushdino) used to create per-agent workspace dirs.
     pub home_dir: PathBuf,
+    pub safety: Option<Arc<crate::safety::Safety>>,
 }
 
 impl DelegateToAgentTool {
@@ -100,6 +101,7 @@ impl DelegateToAgentTool {
             task_memory,
             conversation,
             home_dir,
+            safety: None,
         }
     }
 }
@@ -167,6 +169,19 @@ impl Tool for DelegateToAgentTool {
             .agent_manager
             .get(agent_name)
             .ok_or_else(|| AppError::Agent(format!("unknown agent: {agent_name}")))?;
+
+        if let Some(safety) = &self.safety {
+            if safety.kill_switch.engaged() {
+                return Err(crate::safety::halted());
+            }
+            if safety
+                .auto_pause
+                .is_paused(crate::safety::ItemKind::Agent, agent_name)
+                .await?
+            {
+                return Err(crate::safety::agent_paused(agent_name));
+            }
+        }
 
         // Upgrade the Weak<ToolRegistry> — the registry must still be alive.
         let registry = self
@@ -368,7 +383,7 @@ impl Tool for DelegateToAgentTool {
                 ..crate::tracing::SpanStart::new(crate::tracing::SpanKind::Delegation, agent_name)
             })
         });
-        let result = crate::spend::rescope(
+        let delegation = crate::spend::rescope(
             crate::spend::Origin::Delegation,
             Some(conv_id_str.clone()),
             with_tool_execution_context(
@@ -384,8 +399,17 @@ impl Tool for DelegateToAgentTool {
                     trace.as_ref(),
                 ),
             ),
-        )
-        .await;
+        );
+        let result = match &self.safety {
+            Some(safety) => {
+                let outcome = safety.kill_switch.guard(delegation).await;
+                safety
+                    .record_agent_outcome(agent_name, &conv_id_str, &outcome)
+                    .await;
+                outcome
+            }
+            None => delegation.await,
+        };
         if let Some(trace) = &trace {
             match &result {
                 Ok((response, _, _)) => trace.finish_ok(Some(&response.content)),
@@ -477,6 +501,7 @@ mod tests {
             task_memory: Arc::new(AgentTaskMemory::new(dir.to_owned())),
             conversation: make_test_conversation().await,
             home_dir: dir.to_owned(),
+            safety: None,
         }
     }
 
@@ -531,6 +556,7 @@ mod tests {
             task_memory: Arc::new(crate::agent_task_memory::AgentTaskMemory::new(dir.clone())),
             conversation: make_test_conversation().await,
             home_dir: dir.clone(),
+            safety: None,
         };
 
         // Set the context to the maximum depth already reached.

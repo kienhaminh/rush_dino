@@ -8,12 +8,14 @@ use rushdino_providers::{
 use tokio::sync::mpsc;
 
 use super::{budget_exceeded, Decision, Origin, Settlement, SpendLedger, SpendRequest};
+use crate::safety::KillSwitch;
 
 const DEFAULT_COMPLETION_ESTIMATE: u64 = 4_096;
 
 struct Reservation {
     ledger: Arc<SpendLedger>,
     id: String,
+    kill: Option<Arc<KillSwitch>>,
 }
 
 impl Reservation {
@@ -51,6 +53,14 @@ async fn admit(provider: &Provider, request: &ChatRequest) -> Result<Option<Rese
         tracing::warn!(model = provider.model(), "LLM call outside a spend scope");
         return Ok(None);
     };
+    let kill = scope
+        .ledger
+        .kill_switch()
+        .filter(|_| scope.origin != Origin::Interactive)
+        .cloned();
+    if kill.as_ref().is_some_and(|kill| kill.engaged()) {
+        return Err(crate::safety::halted());
+    }
     let prompt_tokens = request
         .messages
         .iter()
@@ -80,6 +90,7 @@ async fn admit(provider: &Provider, request: &ChatRequest) -> Result<Option<Rese
             Ok(Some(Reservation {
                 ledger: scope.ledger,
                 id: spend.reservation_id,
+                kill,
             }))
         }
     }
@@ -91,7 +102,10 @@ fn usage_of(usage: Option<&Usage>) -> Option<(u64, u64)> {
 
 pub async fn chat(provider: &Provider, request: ChatRequest) -> Result<ChatResponse> {
     let reservation = admit(provider, &request).await?;
-    let result = provider.chat(request).await;
+    let result = match reservation.as_ref().and_then(|r| r.kill.clone()) {
+        Some(kill) => kill.guard(provider.chat(request)).await,
+        None => provider.chat(request).await,
+    };
     if let Some(reservation) = reservation {
         reservation
             .settle(match &result {
@@ -125,10 +139,24 @@ pub async fn stream_chat(
         return Ok(upstream);
     };
     let (tx, rx) = mpsc::channel(64);
+    let killed = reservation.kill.as_ref().map(|kill| kill.until_engaged());
     tokio::spawn(async move {
         let mut reservation = Some(reservation);
         let mut usage = None;
-        while let Some(chunk) = upstream.recv().await {
+        let killed = async move {
+            match killed {
+                Some(killed) => killed.await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::pin!(killed);
+        loop {
+            let chunk = tokio::select! {
+                biased;
+                () = &mut killed => break,
+                chunk = upstream.recv() => chunk,
+            };
+            let Some(chunk) = chunk else { break };
             usage = usage_of(chunk.usage.as_ref()).or(usage);
             if chunk.done {
                 if let Some(reservation) = reservation.take() {

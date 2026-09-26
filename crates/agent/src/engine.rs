@@ -89,6 +89,7 @@ pub struct AgentEngine {
     pub(crate) pending_assistant_runs: Arc<Mutex<HashMap<String, AssistantRunJob>>>,
     pub(crate) tracer: Arc<crate::tracing::TraceStore>,
     pub(crate) spend: Arc<crate::spend::SpendLedger>,
+    pub(crate) safety: Arc<crate::safety::Safety>,
     pub(crate) epochs: Arc<crate::epoch::EpochStore>,
 }
 
@@ -175,6 +176,7 @@ impl AgentEngine {
         let config = input.config.clone();
         let runtime = input.runtime.clone();
         let spend = input.spend.clone();
+        let safety = input.safety.clone();
         let deps = build_engine_deps(
             input,
             crate::tracing::ModelIdentity {
@@ -205,7 +207,8 @@ impl AgentEngine {
                 deps.message_notify.clone(),
                 deps.spans.clone(),
             )
-            .with_spend(spend.clone()),
+            .with_spend(spend.clone())
+            .with_safety(safety.clone()),
         );
         inbox_dispatcher.start();
 
@@ -231,6 +234,7 @@ impl AgentEngine {
             pending_assistant_runs: Arc::new(Mutex::new(HashMap::new())),
             tracer: deps.tracer,
             spend,
+            safety,
             epochs: deps.epochs,
         })
     }

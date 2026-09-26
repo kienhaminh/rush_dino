@@ -152,3 +152,16 @@ impl ProviderService {
         Ok(())
     }
 }
+
+/// Runs a stream reader until it ends or the caller drops the receiver.
+pub(crate) fn spawn_stream<F>(caller: mpsc::Sender<ChatChunk>, reader: F)
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    tokio::spawn(async move {
+        tokio::select! {
+            () = caller.closed() => {}
+            () = reader => {}
+        }
+    });
+}

@@ -26,6 +26,7 @@ pub struct AuthenticatedOperator {
 pub struct OrchestrationService {
     store: plan_store::PlanStore,
     pub(crate) spend: Arc<rushdino_agent::spend::SpendLedger>,
+    pub(crate) safety: Arc<rushdino_agent::safety::Safety>,
     operator_id: Option<String>,
     graph_ownership: Option<Arc<activation::DispatchOwnership>>,
     graph_profile: std::sync::RwLock<Option<(String, String)>>,
@@ -53,14 +54,25 @@ impl OrchestrationService {
         )
         .ok()
         .map(Arc::new);
-        let spend = Arc::new(rushdino_agent::spend::SpendLedger::new(
-            pool.clone(),
-            config.limits.clone(),
-            crate::usage_pricing::usage_cost_usd,
-        ));
+        let safety = Arc::new(rushdino_agent::safety::Safety {
+            kill_switch: Arc::new(rushdino_agent::safety::KillSwitch::load(pool.clone()).await?),
+            auto_pause: Arc::new(rushdino_agent::safety::AutoPause::new(
+                pool.clone(),
+                config.limits.consecutive_failures_before_pause,
+            )),
+        });
+        let spend = Arc::new(
+            rushdino_agent::spend::SpendLedger::new(
+                pool.clone(),
+                config.limits.clone(),
+                crate::usage_pricing::usage_cost_usd,
+            )
+            .with_kill_switch(safety.kill_switch.clone()),
+        );
         Ok(Self {
             store: plan_store::PlanStore::new(pool.clone()).with_spend(spend.clone()),
             spend,
+            safety,
             operator_id,
             graph_ownership,
             graph_profile: std::sync::RwLock::new(None),

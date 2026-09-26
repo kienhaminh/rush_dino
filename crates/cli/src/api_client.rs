@@ -48,6 +48,16 @@ impl ApiClient {
         })
     }
 
+    /// True when a server answers on the configured address, whatever the status.
+    pub async fn reachable(&self) -> bool {
+        self.client
+            .get(format!("{}/healthz", self.base_url))
+            .timeout(std::time::Duration::from_secs(2))
+            .send()
+            .await
+            .is_ok()
+    }
+
     pub async fn get(&self, path: &str) -> Result<Value> {
         self.request(Method::GET, path, None).await
     }

@@ -170,7 +170,7 @@ impl CodexResponsesProvider {
         let client = self.client.clone();
         let access_token = self.access_token.clone();
 
-        tokio::spawn(async move {
+        crate::spawn_stream(tx.clone(), async move {
             let response = match client
                 .post(CODEX_URL)
                 .bearer_auth(&access_token)

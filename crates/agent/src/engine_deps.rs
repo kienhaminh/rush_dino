@@ -67,6 +67,7 @@ pub struct EngineBuildInput {
     pub tracing_config: rushdino_common::config::TracingConfig,
     pub trace_secrets: Vec<String>,
     pub spend: Arc<crate::spend::SpendLedger>,
+    pub safety: Arc<crate::safety::Safety>,
     pub prompt_config: rushdino_common::config::PromptConfig,
 }
 
@@ -110,6 +111,7 @@ pub fn build_engine_deps(
         tracing_config,
         trace_secrets,
         spend: _,
+        safety,
         prompt_config,
     } = input;
     let epochs = Arc::new(crate::epoch::EpochStore::new(
@@ -231,6 +233,7 @@ pub fn build_engine_deps(
             task_memory: task_memory.clone(),
             conversation: conversation.clone(),
             home_dir: home_dir.clone(),
+            safety: Some(safety.clone()),
         });
         registry.register(cron_manage_tool(
             cron_manager.clone(),

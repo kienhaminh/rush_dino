@@ -281,7 +281,11 @@ impl SystemBroker for LocalSystemBroker {
             conversation_id: task.conversation_id.clone(),
             run_id: task.run_id.clone(),
         });
-        coding_agents::run(&self.coding_agents, &task, permissions).await
+        let run = coding_agents::run(&self.coding_agents, &task, permissions);
+        match &self.work {
+            Some(work) => work.safety.kill_switch.guard(run).await,
+            None => run.await,
+        }
     }
 
     async fn resolve_secrets(&self, input: String) -> String {

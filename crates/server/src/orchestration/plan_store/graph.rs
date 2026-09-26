@@ -2,6 +2,7 @@
 mod commands;
 mod delivery;
 mod dispatch;
+mod kill_switch;
 mod queries;
 
 use rushdino_common::orchestration::PlanGraph;
@@ -36,8 +37,8 @@ impl PauseReason {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::BudgetExhausted => "budget_exhausted",
-            Self::KillSwitch => "kill_switch",
-            Self::AutoPausedFailures => "auto_paused_failures",
+            Self::KillSwitch => rushdino_agent::safety::KILL_SWITCH,
+            Self::AutoPausedFailures => rushdino_agent::safety::AUTO_PAUSED_FAILURES,
         }
     }
 }

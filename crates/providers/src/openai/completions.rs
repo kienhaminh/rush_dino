@@ -548,7 +548,7 @@ impl CompletionsProvider {
         }
 
         let call_start = std::time::Instant::now();
-        tokio::spawn(async move {
+        crate::spawn_stream(tx.clone(), async move {
             let mut req = client
                 .post(&url)
                 .headers(headers)
