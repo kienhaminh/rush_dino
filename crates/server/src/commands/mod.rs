@@ -5,6 +5,8 @@ mod artifact_store;
 mod catalog_commands;
 mod files;
 pub(crate) mod http;
+pub mod process;
+mod process_commands;
 mod redaction;
 mod system_commands;
 mod task_commands;
@@ -99,7 +101,18 @@ pub struct Backends {
 }
 
 impl Backends {
-    /// No process or script backend has passed its qualification gate.
+    /// Only backends that passed their qualification gate on this host.
+    pub fn qualified(process: &process::Backend) -> Self {
+        Self {
+            available: process
+                .available()
+                .then(|| "process_supervisor".to_owned())
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    #[cfg(test)]
     pub fn unqualified() -> Self {
         Self::default()
     }
@@ -150,8 +163,11 @@ pub struct Invocation<'a> {
     pub runtime: &'a RuntimeFacts,
     pub tasks: &'a TaskStore,
     pub artifacts: &'a ArtifactStore,
+    pub processes: &'a Arc<process::ProcessService>,
     /// The recorded invocation, once a task admitted it.
     pub invocation_id: Option<&'a str>,
+    /// The request ID and payload digest a task admitted.
+    pub request: Option<(&'a str, &'a str)>,
 }
 
 impl Invocation<'_> {
@@ -202,6 +218,11 @@ pub trait CommandHandler: Send + Sync {
     /// Artifact references the result lists for `data`.
     fn artifacts(&self, _data: &Value) -> Vec<Value> {
         Vec::new()
+    }
+
+    /// The execution a result starts; such results are `accepted`.
+    fn execution_id(&self, _data: &Value) -> Option<String> {
+        None
     }
 }
 
@@ -323,6 +344,7 @@ pub struct CommandService {
     runtime: RuntimeFacts,
     tasks: TaskStore,
     artifacts: ArtifactStore,
+    processes: Arc<process::ProcessService>,
 }
 
 impl CommandService {
@@ -330,6 +352,7 @@ impl CommandService {
         runtime: RuntimeFacts,
         pool: Arc<sqlx::SqlitePool>,
         artifacts: ArtifactStore,
+        processes: process::ProcessService,
     ) -> rushdino_common::Result<Self> {
         let handlers: Vec<Arc<dyn CommandHandler>> = vec![
             Arc::new(catalog_commands::List),
@@ -348,11 +371,14 @@ impl CommandService {
             Arc::new(workspace_commands::Status),
             Arc::new(workspace_commands::Diff),
             Arc::new(workspace_isolate::Isolate),
+            Arc::new(process_commands::Launch),
+            Arc::new(process_commands::Get),
+            Arc::new(process_commands::Wait),
         ];
         let registry = Registry::build(
             Arc::new(Catalog::compiled().clone()),
             handlers,
-            Backends::unqualified(),
+            Backends::qualified(&processes.backend),
         )
         .map_err(rushdino_common::AppError::Agent)?;
         Ok(Self {
@@ -360,11 +386,30 @@ impl CommandService {
             runtime,
             tasks: TaskStore::new(pool),
             artifacts,
+            processes: Arc::new(processes),
         })
     }
 
     pub fn tasks(&self) -> &TaskStore {
         &self.tasks
+    }
+
+    /// Settles executions a previous server left unacknowledged before any
+    /// new launch is admitted.
+    pub async fn recover_executions(&self) {
+        self.processes.recover().await;
+    }
+
+    /// A run bound to a command task reaches processes only through
+    /// `exec.process`.
+    pub async fn run_is_command_task(&self, run_id: &str) -> rushdino_common::Result<bool> {
+        Ok(
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM command_tasks WHERE run_id = ?")
+                .bind(run_id)
+                .fetch_one(self.tasks.pool())
+                .await?
+                > 0,
+        )
     }
 
     /// Sweeps artifact residue before the server serves, then keeps
@@ -465,7 +510,9 @@ impl CommandService {
             runtime: &self.runtime,
             tasks: &self.tasks,
             artifacts: &self.artifacts,
+            processes: &self.processes,
             invocation_id: None,
+            request: None,
         };
         let mut result = match self.admit(&call, &parsed).await {
             Ok(result) => result,
@@ -638,6 +685,7 @@ impl CommandService {
         };
         let call = Invocation {
             invocation_id: Some(&invocation),
+            request: Some((&request.request_id, digest.as_deref().unwrap_or_default())),
             ..*call
         };
         let mut result = match handler.run(&call, request.arguments.clone()).await {
@@ -675,6 +723,10 @@ impl CommandService {
     ) -> CommandResult {
         let mut result = CommandResult::succeeded(request, Value::Null);
         result.artifacts = handler.artifacts(&data);
+        if let Some(execution) = handler.execution_id(&data) {
+            result.status = rushdino_common::commands::CommandStatus::Accepted;
+            result.execution_id = Some(execution);
+        }
         result.truncated = data["truncated"] == Value::Bool(true);
         let size = data.to_string().len();
         if contract.scope == "artifact" || size <= self.artifacts.inline_max() {

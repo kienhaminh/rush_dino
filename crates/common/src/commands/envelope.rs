@@ -90,6 +90,7 @@ pub enum ErrorCode {
     InvalidEncoding,
     OutputLimit,
     UnsupportedSnapshot,
+    Halted,
 }
 
 impl ErrorCode {
@@ -112,7 +113,8 @@ impl ErrorCode {
             | Self::TaskActive
             | Self::RequestConflict
             | Self::LimitExceeded
-            | Self::BudgetExceeded => 409,
+            | Self::BudgetExceeded
+            | Self::Halted => 409,
             Self::PayloadTooLarge => 413,
             Self::ExecutionFailed => 500,
             Self::TransportUnavailable => 502,
@@ -144,7 +146,8 @@ impl ErrorCode {
             | Self::NotFound
             | Self::Expired
             | Self::LimitExceeded
-            | Self::BudgetExceeded => 4,
+            | Self::BudgetExceeded
+            | Self::Halted => 4,
             Self::ExecutionFailed => 5,
             Self::SandboxUnavailable | Self::TransportUnavailable => 7,
             Self::PathDenied => 3,
@@ -174,7 +177,7 @@ impl ErrorCode {
             Self::TaskActive => Recovery::ReturnToReasoning,
             Self::TaskInactive | Self::LimitExceeded | Self::BudgetExceeded => Recovery::Stop,
             Self::CommandUnavailable | Self::SandboxUnavailable => Recovery::ReturnToReasoning,
-            Self::TransportUnavailable => Recovery::Wait,
+            Self::TransportUnavailable | Self::Halted => Recovery::Wait,
             Self::PathDenied => Recovery::RequestPermission,
             Self::ContentConflict | Self::UnsupportedSnapshot => Recovery::InspectState,
             Self::AmbiguousMatch | Self::InvalidEncoding | Self::OutputLimit => {

@@ -186,6 +186,7 @@ pub struct CommandsConfig {
     pub task_artifact_max_bytes: u64,
     /// Larger result data is stored as a task artifact.
     pub inline_result_max_bytes: usize,
+    pub process: ProcessConfig,
 }
 
 impl Default for CommandsConfig {
@@ -194,6 +195,34 @@ impl Default for CommandsConfig {
             artifact_max_bytes: 20 << 20,
             task_artifact_max_bytes: 200 << 20,
             inline_result_max_bytes: 32 << 10,
+            process: ProcessConfig::default(),
+        }
+    }
+}
+
+/// The confined `exec.process` backend. Off unless enabled on a qualified
+/// host with a verified Supervisor.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ProcessConfig {
+    pub enabled: bool,
+    /// Defaults to `rushdino-supervisor` next to the server executable.
+    pub supervisor_path: Option<PathBuf>,
+    /// Read-only roots (toolchains, SDKs) every domain may read and execute.
+    pub read_roots: Vec<PathBuf>,
+    /// stdout and stderr bytes kept per execution; more stops it.
+    pub output_max_bytes: u64,
+    pub supervisor_idle_exit_secs: u64,
+}
+
+impl Default for ProcessConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            supervisor_path: None,
+            read_roots: Vec::new(),
+            output_max_bytes: 8 << 20,
+            supervisor_idle_exit_secs: 60,
         }
     }
 }

@@ -3110,6 +3110,7 @@ dependencies = [
  "rushdino-knowledge-graph",
  "rushdino-providers",
  "rushdino-security",
+ "rushdino-supervisor",
  "self_update",
  "semver",
  "serde",
