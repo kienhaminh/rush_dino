@@ -627,6 +627,14 @@ static int mode_setuid_noise(void)
     return 0;
 }
 
+static int mode_exec(int argc, char **argv)
+{
+    if (argc < 4 || argv[3][0] != '/') return 2;
+    if (identity_record("exec", NULL) != 0 || write_effect("exec-start", 0) != 0) return 1;
+    execv(argv[3], argv + 3);
+    return 127;
+}
+
 static int mode_chatty(void)
 {
     if (identity_record("chatty", NULL) != 0 || write_effect("chatty-start", 0) != 0 || emit_ready() != 0) {
@@ -971,6 +979,8 @@ int main(int argc, char **argv)
         result = mode_setuid_noise();
     } else if (strcmp(argv[1], "probe") == 0) {
         result = mode_probe(argc, argv);
+    } else if (strcmp(argv[1], "exec") == 0) {
+        result = mode_exec(argc, argv);
     } else if (strcmp(argv[1], "chatty") == 0) {
         result = mode_chatty();
     } else if (strcmp(argv[1], "flood") == 0) {

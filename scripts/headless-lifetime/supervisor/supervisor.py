@@ -336,7 +336,7 @@ class Supervisor:
                     return {"error": "stale-generation"}
                 self.safe_record("server", server_gen=msg["server_gen"])
                 self.last_heartbeat, self.absent = continuous(), False
-                return {"sup_gen": self.generation, "boot": self.boot,
+                return {"sup_gen": self.generation, "boot": self.boot, "protocol": 1, "helper": "python",
                         "executions": [self.receipt(ex) for ex in self.executions.values()]}
             if msg.get("server_gen") != self.server_gen:
                 return {"error": "stale-generation"}

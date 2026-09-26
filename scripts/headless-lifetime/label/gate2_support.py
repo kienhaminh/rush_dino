@@ -95,6 +95,10 @@ class Run:
         return result
 
     def build(self):
+        prebuilt = os.environ.get("LABEL_PREBUILT_SCAN"), os.environ.get("LABEL_PREBUILT_ACTOR")
+        if all(prebuilt):
+            self.scan, self.actor = Path(prebuilt[0]), Path(prebuilt[1])
+            return {p.name: digest(p) for p in (self.scan, self.actor)}
         for source, binary in [("label_scan.c", self.scan), ("label_workload.c", self.actor)]:
             result = self.command(["cc", "-O1", "-Wall", "-Wextra", "-o", binary, HERE / source, "-lbsm"])
             if result.returncode:
