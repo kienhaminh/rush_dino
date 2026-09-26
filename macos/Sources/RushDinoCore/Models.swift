@@ -34,13 +34,20 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
         case toolCalls = "tool_calls"
     }
 
+    private enum ServerKeys: String, CodingKey {
+        case richContent = "rich_content"
+    }
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         // Server-loaded messages may arrive without ids; views key off them.
         let id = try container.decodeIfPresent(String.self, forKey: .id) ?? ""
         self.id = id.isEmpty ? UUID().uuidString : id
         role = try container.decode(ChatRole.self, forKey: .role)
-        content = try container.decodeIfPresent(String.self, forKey: .content) ?? ""
+        let server = try decoder.container(keyedBy: ServerKeys.self)
+        let rich = try? server.decodeIfPresent(JSONValue.self, forKey: .richContent)
+        content = try RichContent.markdown(of: rich ?? nil)
+            ?? container.decodeIfPresent(String.self, forKey: .content) ?? ""
         createdAt = try container.decodeIfPresent(String.self, forKey: .createdAt)
         toolCalls = try? container.decodeIfPresent([ToolCallInfo].self, forKey: .toolCalls)
     }
