@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
@@ -16,6 +17,20 @@ pub struct CommandRequest {
     pub arguments: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_id: Option<String>,
+}
+
+impl CommandRequest {
+    /// SHA-256 over the canonical command identity, version, task and
+    /// arguments; the request ID is excluded.
+    pub fn payload_digest(&self) -> String {
+        let canonical = json!({
+            "commandId": self.command_id,
+            "contractVersion": self.contract_version,
+            "taskId": self.task_id,
+            "arguments": self.arguments,
+        });
+        format!("{:x}", Sha256::digest(canonical.to_string().as_bytes()))
+    }
 }
 
 fn empty_object() -> Value {
@@ -57,6 +72,13 @@ pub enum ErrorCode {
     CapabilityDenied,
     CursorExpired,
     TaskNotFound,
+    TaskInactive,
+    TaskActive,
+    ProjectMismatch,
+    RequestConflict,
+    ReceiptNotFound,
+    LimitExceeded,
+    BudgetExceeded,
     ExecutionFailed,
     SandboxUnavailable,
     TransportUnavailable,
@@ -69,12 +91,18 @@ impl ErrorCode {
             | Self::UnsupportedProtocolVersion
             | Self::UnsupportedContractVersion => 400,
             Self::Unauthenticated => 401,
-            Self::CapabilityDenied => 403,
+            Self::CapabilityDenied | Self::ProjectMismatch => 403,
             Self::UnknownCommand
             | Self::UnknownScope
             | Self::CommandUnavailable
-            | Self::TaskNotFound => 404,
-            Self::CursorExpired => 409,
+            | Self::TaskNotFound
+            | Self::ReceiptNotFound => 404,
+            Self::CursorExpired
+            | Self::TaskInactive
+            | Self::TaskActive
+            | Self::RequestConflict
+            | Self::LimitExceeded
+            | Self::BudgetExceeded => 409,
             Self::PayloadTooLarge => 413,
             Self::ExecutionFailed => 500,
             Self::TransportUnavailable => 502,
@@ -91,8 +119,15 @@ impl ErrorCode {
             | Self::UnknownScope
             | Self::CommandUnavailable
             | Self::PayloadTooLarge => 2,
-            Self::Unauthenticated | Self::CapabilityDenied => 3,
-            Self::CursorExpired | Self::TaskNotFound => 4,
+            Self::Unauthenticated | Self::CapabilityDenied | Self::ProjectMismatch => 3,
+            Self::CursorExpired
+            | Self::TaskNotFound
+            | Self::TaskInactive
+            | Self::TaskActive
+            | Self::RequestConflict
+            | Self::ReceiptNotFound
+            | Self::LimitExceeded
+            | Self::BudgetExceeded => 4,
             Self::ExecutionFailed => 5,
             Self::SandboxUnavailable | Self::TransportUnavailable => 7,
         }
@@ -106,10 +141,16 @@ impl ErrorCode {
             | Self::UnknownCommand
             | Self::UnknownScope
             | Self::PayloadTooLarge => Recovery::CorrectInput,
-            Self::Unauthenticated | Self::CapabilityDenied => Recovery::RequestPermission,
-            Self::CursorExpired | Self::TaskNotFound | Self::ExecutionFailed => {
-                Recovery::InspectState
+            Self::Unauthenticated | Self::CapabilityDenied | Self::ProjectMismatch => {
+                Recovery::RequestPermission
             }
+            Self::CursorExpired
+            | Self::TaskNotFound
+            | Self::RequestConflict
+            | Self::ReceiptNotFound
+            | Self::ExecutionFailed => Recovery::InspectState,
+            Self::TaskActive => Recovery::ReturnToReasoning,
+            Self::TaskInactive | Self::LimitExceeded | Self::BudgetExceeded => Recovery::Stop,
             Self::CommandUnavailable | Self::SandboxUnavailable => Recovery::ReturnToReasoning,
             Self::TransportUnavailable => Recovery::Wait,
         }

@@ -170,7 +170,9 @@ pub async fn start_server(home: &Path, config: AppConfig) -> Server {
             app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
         )
         .with_graceful_shutdown(async {
-            let _ = stopped.await;
+            if stopped.await.is_err() {
+                std::future::pending::<()>().await;
+            }
         })
         .await
         .expect("serve")

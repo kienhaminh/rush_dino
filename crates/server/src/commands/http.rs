@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use axum::{
     body::Bytes,
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Extension, Json,
 };
@@ -19,17 +19,40 @@ fn respond(result: CommandResult) -> Response {
     (status, Json(result)).into_response()
 }
 
-/// Command routes require the signed operator even when HMAC is disabled
-/// for the legacy API.
+/// Carries a task credential; accepted only on command routes.
+pub const TASK_TOKEN_HEADER: &str = "x-rushdino-task-token";
+
+/// The signed operator. Command routes require it even when HMAC is
+/// disabled for the legacy API.
 fn operator(
     state: &AppState,
-    principal: Option<Extension<AuthenticatedOperator>>,
-) -> Option<Caller> {
+    principal: &Option<Extension<AuthenticatedOperator>>,
+) -> Option<String> {
     match (state.orchestration.principal(), principal) {
         (Some(expected), Some(Extension(actual))) if expected.id == actual.id => {
-            Some(Caller::Operator)
+            Some(format!("operator:{}", actual.id))
         }
         _ => None,
+    }
+}
+
+/// A task credential or the signed operator; a failing task credential
+/// never falls back to operator authority.
+async fn caller(
+    state: &AppState,
+    principal: &Option<Extension<AuthenticatedOperator>>,
+    headers: &HeaderMap,
+) -> Result<Caller, Response> {
+    if let Some(token) = headers.get(TASK_TOKEN_HEADER) {
+        let token = token.to_str().unwrap_or_default();
+        return match state.commands.tasks().by_token(token).await {
+            Ok(binding) => Ok(Caller::Task(binding)),
+            Err(error) => Err(rejected(error)),
+        };
+    }
+    match operator(state, principal) {
+        Some(_) => Ok(Caller::Operator),
+        None => Err(unauthenticated()),
     }
 }
 
@@ -82,11 +105,12 @@ async fn invoke_get(
 pub async fn list(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
+    headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    match operator(&state, principal) {
-        Some(caller) => invoke_get(&state, caller, "catalog.list", query, Map::new()).await,
-        None => unauthenticated(),
+    match caller(&state, &principal, &headers).await {
+        Ok(caller) => invoke_get(&state, caller, "catalog.list", query, Map::new()).await,
+        Err(response) => response,
     }
 }
 
@@ -94,33 +118,135 @@ pub async fn list(
 pub async fn describe(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
+    headers: HeaderMap,
     Path(command_id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    let Some(caller) = operator(&state, principal) else {
-        return unauthenticated();
+    let caller = match caller(&state, &principal, &headers).await {
+        Ok(caller) => caller,
+        Err(response) => return response,
     };
     let mut arguments = Map::new();
     arguments.insert("commandId".to_owned(), Value::String(command_id));
     invoke_get(&state, caller, "catalog.describe", query, arguments).await
 }
 
-/// `POST /api/commands/v1/invoke` — any command by envelope.
+fn body_json(body: &Bytes) -> Result<Value, CommandError> {
+    serde_json::from_slice::<Value>(body)
+        .map_err(|error| CommandError::invalid(format!("request body is not JSON: {error}")))
+}
+
+fn rejected(error: CommandError) -> Response {
+    respond(CommandResult::failed(None, None, None, error))
+}
+
+/// `POST /api/commands/v1/invoke` — any command by envelope. An operator
+/// `exec.task` without a task ID is initial admission.
 pub async fn invoke(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let Some(caller) = operator(&state, principal) else {
+    let caller = match caller(&state, &principal, &headers).await {
+        Ok(caller) => caller,
+        Err(response) => return response,
+    };
+    let request = match body_json(&body) {
+        Ok(request) => request,
+        Err(error) => return rejected(error),
+    };
+    if matches!(caller, Caller::Operator)
+        && request["commandId"] == "exec.task"
+        && request.get("taskId").is_none_or(Value::is_null)
+    {
+        return admit(&state, &principal, request).await;
+    }
+    respond(state.commands.invoke(&caller, request).await)
+}
+
+/// `POST /api/commands/v1/tasks` — initial task admission by the signed
+/// operator; task credentials are refused.
+pub async fn tasks(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    match caller(&state, &principal, &headers).await {
+        Ok(Caller::Operator) => {}
+        Ok(_) => {
+            return respond(CommandResult::failed(
+                Some("exec.task".to_owned()),
+                Some(1),
+                None,
+                CommandError::new(
+                    ErrorCode::CapabilityDenied,
+                    "task credentials cannot admit tasks",
+                ),
+            ))
+        }
+        Err(response) => return response,
+    }
+    match body_json(&body) {
+        Ok(request) => admit(&state, &principal, request).await,
+        Err(error) => rejected(error),
+    }
+}
+
+async fn admit(
+    state: &AppState,
+    principal: &Option<Extension<AuthenticatedOperator>>,
+    request: Value,
+) -> Response {
+    let Some(principal) = operator(state, principal) else {
         return unauthenticated();
     };
-    match serde_json::from_slice::<Value>(&body) {
-        Ok(request) => respond(state.commands.invoke(&caller, request).await),
-        Err(error) => respond(CommandResult::failed(
-            None,
-            None,
-            None,
-            CommandError::invalid(format!("request body is not JSON: {error}")),
-        )),
+    let engine = match state.engine() {
+        Ok(engine) => engine,
+        Err(error) => {
+            return respond(CommandResult::failed(
+                Some("exec.task".to_owned()),
+                Some(1),
+                None,
+                CommandError::new(ErrorCode::ExecutionFailed, error.to_string()),
+            ))
+        }
+    };
+    respond(
+        state
+            .commands
+            .admit_task(&engine, &principal, request)
+            .await,
+    )
+}
+
+/// `GET /api/commands/v1/receipts/:request_id` — response-loss recovery.
+/// A task reads its own invocation receipts; the operator reads a named
+/// task's, or without `taskId` only its own initial admissions.
+pub async fn receipt(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    headers: HeaderMap,
+    Path(request_id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let caller = match caller(&state, &principal, &headers).await {
+        Ok(caller) => caller,
+        Err(response) => return response,
+    };
+    let task_id = query.get("taskId").map(String::as_str);
+    let outcome = state
+        .commands
+        .receipt(
+            &caller,
+            operator(&state, &principal).as_deref(),
+            &request_id,
+            task_id,
+        )
+        .await;
+    match outcome {
+        Ok(result) => respond(result),
+        Err(error) => respond(CommandResult::failed(None, None, Some(request_id), error)),
     }
 }

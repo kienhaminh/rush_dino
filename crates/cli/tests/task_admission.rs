@@ -80,7 +80,10 @@ async fn recorded_llm(State(llm): State<Llm>, Json(body): Json<Value>) -> String
     if objective == "HOLD" {
         llm.hold.notified().await;
     }
-    let done = messages[user..].iter().filter(|m| m["role"] == "tool").count();
+    let done = messages[user..]
+        .iter()
+        .filter(|m| m["role"] == "tool")
+        .count();
     let calls: Vec<Value> = serde_json::from_str(&objective).unwrap_or_default();
     let usage = json!({"prompt_tokens": 40, "completion_tokens": 2, "total_tokens": 42});
     let chunk = match calls.get(done) {
@@ -137,7 +140,8 @@ fn redact(text: &str) -> String {
     while let Some(at) = rest.find("rdtask_") {
         out.push_str(&rest[..at]);
         out.push_str("rdtask_<redacted>");
-        rest = rest[at + 7..].trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        rest = rest[at + 7..]
+            .trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     }
     out.push_str(rest);
     out
@@ -288,8 +292,16 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     let dead_dir = tempfile::tempdir().expect("dead home");
     write_home(dead_dir.path(), free_port(), true, SECRET, None);
     let args = [
-        "exec", "task", "--project-id", &p1, "--conversation-id", &c1, "--objective", "idle",
-        "--mode", "reasoning",
+        "exec",
+        "task",
+        "--project-id",
+        &p1,
+        "--conversation-id",
+        &c1,
+        "--objective",
+        "idle",
+        "--mode",
+        "reasoning",
     ];
     let dead = cli(dead_dir.path(), &args).await;
     ev.cli("A15.unreachable", &args, &dead);
@@ -321,12 +333,24 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     ])
     .to_string();
     let args = [
-        "exec", "task", "--project-id", &p1, "--conversation-id", &c1, "--objective", &calls,
-        "--mode", "reasoning",
+        "exec",
+        "task",
+        "--project-id",
+        &p1,
+        "--conversation-id",
+        &c1,
+        "--objective",
+        &calls,
+        "--mode",
+        "reasoning",
     ];
     let lost_reply = cli(client, &args).await;
     ev.cli("A28.lost-reply", &args, &lost_reply);
-    assert_eq!(lost_reply.code, 7, "{}\n{}", lost_reply.stdout, lost_reply.stderr);
+    assert_eq!(
+        lost_reply.code, 7,
+        "{}\n{}",
+        lost_reply.stdout, lost_reply.stderr
+    );
     assert_eq!(lost.load(Ordering::SeqCst), 1, "the server answered");
     let lost_env = lost_reply.envelope();
     assert_eq!(lost_env["status"], "unknown");
@@ -342,15 +366,30 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     assert_eq!(client_journal[0]["requestId"], x);
     assert_eq!(runs_in(c1.clone()).await, 1, "the lost admission ran once");
     assert_eq!(
-        count(&db, "SELECT COUNT(*) FROM command_task_admissions WHERE request_id = ?", &x).await,
+        count(
+            &db,
+            "SELECT COUNT(*) FROM command_task_admissions WHERE request_id = ?",
+            &x
+        )
+        .await,
         1
     );
 
     // Network is back: a changed payload under the journaled ID never leaves.
     write_home(client, port, true, SECRET, None);
     let changed = [
-        "exec", "task", "--project-id", &p1, "--conversation-id", &c1, "--objective", "other",
-        "--mode", "reasoning", "--request-id", &x,
+        "exec",
+        "task",
+        "--project-id",
+        &p1,
+        "--conversation-id",
+        &c1,
+        "--objective",
+        "other",
+        "--mode",
+        "reasoning",
+        "--request-id",
+        &x,
     ];
     let conflict = cli(client, &changed).await;
     ev.cli("A06.local-conflict", &changed, &conflict);
@@ -367,7 +406,10 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     assert_eq!(retried["status"], "accepted");
     assert_eq!(retried["replayed"], true);
     assert_eq!(retried["requestId"], x);
-    assert_eq!(retried["data"]["payloadDigest"], client_journal[0]["payloadDigest"]);
+    assert_eq!(
+        retried["data"]["payloadDigest"],
+        client_journal[0]["payloadDigest"]
+    );
     let t1 = retried["data"]["taskId"].as_str().unwrap().to_owned();
     let run1 = retried["data"]["runId"].as_str().unwrap().to_owned();
     assert_eq!(retried["data"]["projectId"], p1);
@@ -380,7 +422,11 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
 
     // Receipt lookup: same binding, rotated credential.
     let (status, receipt) = http.get(&format!("/api/commands/v1/receipts/{x}")).await;
-    ev.record("A28.receipt", "http", json!({"status": status, "body": redact(&receipt.to_string())}));
+    ev.record(
+        "A28.receipt",
+        "http",
+        json!({"status": status, "body": redact(&receipt.to_string())}),
+    );
     assert_eq!(status, 202, "{receipt}");
     assert_eq!(receipt["replayed"], true);
     assert_eq!(receipt["data"]["taskId"], t1);
@@ -409,14 +455,23 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     assert_eq!(results[1]["status"], "succeeded", "{}", results[1]);
     assert_eq!(results[1]["data"]["taskId"], t1);
     assert_eq!(results[1]["data"]["runId"], run1);
-    assert!(results[1]["data"].get("credential").is_none(), "{}", results[1]);
+    assert!(
+        results[1]["data"].get("credential").is_none(),
+        "{}",
+        results[1]
+    );
     assert_error(&results[2], "invalid_arguments");
     assert_error(&results[3], "task_active");
     assert_error(&results[4], "invalid_arguments");
     assert_error(&results[5], "command_unavailable");
     assert_eq!(runs_in(c1.clone()).await, 1, "no duplicate chat loop");
     assert_eq!(
-        count(&db, "SELECT COUNT(*) FROM command_tasks WHERE run_id = ?", &run1).await,
+        count(
+            &db,
+            "SELECT COUNT(*) FROM command_tasks WHERE run_id = ?",
+            &run1
+        )
+        .await,
         1
     );
 
@@ -443,7 +498,11 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     assert_eq!(joined["trace"]["principal"], "operator");
     assert_eq!(stable(&task_list), stable(&joined));
     assert_eq!(stable(&task_list), stable(tool_list));
-    assert_eq!(journal(task_home.path()).len(), 1, "task journal is private");
+    assert_eq!(
+        journal(task_home.path()).len(),
+        1,
+        "task journal is private"
+    );
     let args = ["exec", "task", "--task-id", &t1, "--mode", "reasoning"];
     let rejoin = cli_env(home, &task_env, &args).await;
     ev.cli("A28.task-join", &args, &rejoin);
@@ -457,8 +516,16 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     // Task credentials never reach admission, legacy routes or other tasks,
     // and a failing credential never falls back to the operator secret.
     let args = [
-        "exec", "task", "--project-id", &p1, "--conversation-id", &c1, "--objective", "idle",
-        "--mode", "reasoning",
+        "exec",
+        "task",
+        "--project-id",
+        &p1,
+        "--conversation-id",
+        &c1,
+        "--objective",
+        "idle",
+        "--mode",
+        "reasoning",
     ];
     let escalate = cli_env(home, &task_env, &args).await;
     ev.cli("A28.task-admits", &args, &escalate);
@@ -481,7 +548,11 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     ] {
         let body = (method == "POST").then(|| br#"{"message":"x"}"#.to_vec());
         let (status, body) = t1_http.send(method, path, body).await;
-        ev.record("A28.legacy", "http", json!({"path": path, "status": status, "body": body}));
+        ev.record(
+            "A28.legacy",
+            "http",
+            json!({"path": path, "status": status, "body": body}),
+        );
         assert_eq!(status, 403, "{path}: {body}");
     }
     let mut both = reqwest::Client::new()
@@ -492,14 +563,18 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
 
     // A06: concurrent duplicate admission, then a changed payload.
     let y = uuid::Uuid::new_v4().to_string();
-    let quiet = json!({"projectId": p1, "conversationId": c1, "objective": "idle", "mode": "reasoning"});
+    let quiet =
+        json!({"projectId": p1, "conversationId": c1, "objective": "idle", "mode": "reasoning"});
     let replies = futures::future::join_all((0..8).map(|_| {
         let http = Http::new(port, Some(SECRET));
         let body = admission(&y, quiet.clone());
         async move { http.post("/api/commands/v1/tasks", &body).await }
     }))
     .await;
-    let fresh = replies.iter().filter(|(_, b)| b["replayed"] == false).count();
+    let fresh = replies
+        .iter()
+        .filter(|(_, b)| b["replayed"] == false)
+        .count();
     ev.record("A06.admission", "http", json!(replies.iter().map(|(s, b)| json!({"status": s, "taskId": b["data"]["taskId"], "replayed": b["replayed"]})).collect::<Vec<_>>()));
     assert_eq!(fresh, 1, "{replies:?}");
     let t_dup = replies[0].1["data"]["taskId"].clone();
@@ -510,13 +585,24 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     }
     assert_eq!(runs_in(c1.clone()).await, 2);
     assert_eq!(
-        count(&db, "SELECT COUNT(*) FROM command_task_admissions WHERE request_id = ?", &y).await,
+        count(
+            &db,
+            "SELECT COUNT(*) FROM command_task_admissions WHERE request_id = ?",
+            &y
+        )
+        .await,
         1
     );
     let mut changed = quiet.clone();
     changed["objective"] = json!("something else");
-    let (status, conflict) = http.post("/api/commands/v1/tasks", &admission(&y, changed)).await;
-    ev.record("A06.admission-conflict", "http", json!({"status": status, "body": conflict}));
+    let (status, conflict) = http
+        .post("/api/commands/v1/tasks", &admission(&y, changed))
+        .await;
+    ev.record(
+        "A06.admission-conflict",
+        "http",
+        json!({"status": status, "body": conflict}),
+    );
     assert_eq!(status, 409, "{conflict}");
     assert_error(&conflict, "request_conflict");
 
@@ -525,7 +611,10 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         let mut arguments = quiet.clone();
         arguments[extra] = json!("forged");
         let (status, rejected) = http
-            .post("/api/commands/v1/tasks", &admission(&uuid::Uuid::new_v4().to_string(), arguments))
+            .post(
+                "/api/commands/v1/tasks",
+                &admission(&uuid::Uuid::new_v4().to_string(), arguments),
+            )
             .await;
         assert_eq!(status, 400, "{extra}: {rejected}");
         assert_error(&rejected, "invalid_arguments");
@@ -551,7 +640,11 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
                 ),
             )
             .await;
-        ev.record("A27.binding", "http", json!({"status": status, "body": rejected}));
+        ev.record(
+            "A27.binding",
+            "http",
+            json!({"status": status, "body": rejected}),
+        );
         assert_error(&rejected, code);
         assert!(status == 403 || status == 404, "{rejected}");
     }
@@ -565,23 +658,47 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         async move { http.post("/api/commands/v1/invoke", &body).await }
     }))
     .await;
-    assert_eq!(replies.iter().filter(|(_, b)| b["replayed"] == false).count(), 1, "{replies:?}");
-    let invocation = replies[0].1["invocationId"].clone();
-    assert!(replies.iter().all(|(s, b)| *s == 200 && b["invocationId"] == invocation), "{replies:?}");
     assert_eq!(
-        count(&db, "SELECT COUNT(*) FROM command_invocations WHERE request_id = ?", &z).await,
+        replies
+            .iter()
+            .filter(|(_, b)| b["replayed"] == false)
+            .count(),
+        1,
+        "{replies:?}"
+    );
+    let invocation = replies[0].1["invocationId"].clone();
+    assert!(
+        replies
+            .iter()
+            .all(|(s, b)| *s == 200 && b["invocationId"] == invocation),
+        "{replies:?}"
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM command_invocations WHERE request_id = ?",
+            &z
+        )
+        .await,
         1
     );
     for (command, version) in [("system.health", 1), ("catalog.list", 2)] {
         let mut body = envelope(command, &z, json!({}));
         body["contractVersion"] = json!(version);
         let (status, rejected) = t1_http.post("/api/commands/v1/invoke", &body).await;
-        ev.record("A06.invoke-conflict", "http", json!({"status": status, "body": rejected}));
+        ev.record(
+            "A06.invoke-conflict",
+            "http",
+            json!({"status": status, "body": rejected}),
+        );
         assert_eq!(status, 409, "{rejected}");
         assert_error(&rejected, "request_conflict");
     }
     let (status, changed) = t1_http
-        .post("/api/commands/v1/invoke", &envelope("catalog.list", &z, json!({"scope": "exec"})))
+        .post(
+            "/api/commands/v1/invoke",
+            &envelope("catalog.list", &z, json!({"scope": "exec"})),
+        )
         .await;
     assert_eq!(status, 409, "{changed}");
     let (status, own) = t1_http.get(&format!("/api/commands/v1/receipts/{z}")).await;
@@ -594,17 +711,25 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     assert_eq!(status, 200, "{via_operator}");
     assert_eq!(via_operator["invocationId"], invocation);
     let (status, not_own) = http.get(&format!("/api/commands/v1/receipts/{z}")).await;
-    assert_eq!(status, 404, "operator without taskId sees only its admissions: {not_own}");
+    assert_eq!(
+        status, 404,
+        "operator without taskId sees only its admissions: {not_own}"
+    );
 
     // Epoch pin (#83): the task keeps its Epoch across a refresh.
     let pinned = receipt["data"]["pinned"].clone();
     assert!(pinned["epochId"].is_string(), "{pinned}");
     assert!(pinned["catalogHash"].is_string(), "{pinned}");
     let (status, refreshed) = http
-        .post(&format!("/api/conversations/{c1}/epoch/refresh"), &json!({}))
+        .post(
+            &format!("/api/conversations/{c1}/epoch/refresh"),
+            &json!({}),
+        )
         .await;
     assert_eq!(status, 200, "{refreshed}");
-    let (_, after) = t1_http.invoke("exec.task", 1, json!({"mode": "reasoning"})).await;
+    let (_, after) = t1_http
+        .invoke("exec.task", 1, json!({"mode": "reasoning"}))
+        .await;
     assert_eq!(after["data"]["pinned"], pinned, "{after}");
     let (_, next) = http
         .post(
@@ -612,8 +737,15 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
             &admission(&uuid::Uuid::new_v4().to_string(), quiet.clone()),
         )
         .await;
-    assert_eq!(next["data"]["pinned"]["epochId"], refreshed["epochId"], "{next}");
-    ev.record("A28.epoch", "http", json!({"pinned": pinned, "refreshed": refreshed, "next": next["data"]["pinned"]}));
+    assert_eq!(
+        next["data"]["pinned"]["epochId"], refreshed["epochId"],
+        "{next}"
+    );
+    ev.record(
+        "A28.epoch",
+        "http",
+        json!({"pinned": pinned, "refreshed": refreshed, "next": next["data"]["pinned"]}),
+    );
 
     // Atomic admission limit.
     let (status, limited) = http
@@ -635,7 +767,14 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     }))
     .await;
     let admitted = replies.iter().filter(|(s, _)| *s == 200).count();
-    ev.record("A06.limit", "http", json!(replies.iter().map(|(s, b)| json!({"status": s, "code": b["error"]["code"]})).collect::<Vec<_>>()));
+    ev.record(
+        "A06.limit",
+        "http",
+        json!(replies
+            .iter()
+            .map(|(s, b)| json!({"status": s, "code": b["error"]["code"]}))
+            .collect::<Vec<_>>()),
+    );
     assert_eq!(admitted, 4, "{replies:?}");
     for (status, body) in replies.iter().filter(|(s, _)| *s != 200) {
         assert_eq!(*status, 409);
@@ -665,7 +804,11 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     let (status, expired) = Http::task(port, &short_token)
         .invoke("system.health", 1, json!({}))
         .await;
-    ev.record("A28.expired", "http", json!({"status": status, "body": expired}));
+    ev.record(
+        "A28.expired",
+        "http",
+        json!({"status": status, "body": expired}),
+    );
     assert_error(&expired, "task_inactive");
     assert_eq!(expired["error"]["details"]["state"], "expired");
     let (_, held) = http
@@ -686,7 +829,9 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let (status, aborted) = http.post(&format!("/api/runs/{held_run}/abort"), &json!({})).await;
+    let (status, aborted) = http
+        .post(&format!("/api/runs/{held_run}/abort"), &json!({}))
+        .await;
     assert_eq!(status, 200, "{aborted}");
     llm.hold.notify_waiters();
     let (_, cancelled) = Http::task(port, &held_token)
@@ -706,7 +851,8 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         )
         .await;
     assert_eq!(status, 200, "{capped}");
-    let greedy = json!([{"commandId": "system.health", "contractVersion": 1, "arguments": {}}]).to_string();
+    let greedy =
+        json!([{"commandId": "system.health", "contractVersion": 1, "arguments": {}}]).to_string();
     let (_, t5) = http
         .post(
             "/api/commands/v1/tasks",
@@ -719,9 +865,17 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     let t5_id = t5["data"]["taskId"].as_str().unwrap().to_owned();
     let t5_run = wait_run(&http, t5["data"]["runId"].as_str().unwrap()).await;
     ev.record("A28.project-cap", "http", t5_run.clone());
-    assert_eq!(t5_run["state"], "failed", "second call is over the project cap: {t5_run}");
     assert_eq!(
-        count(&db, "SELECT COUNT(*) FROM spend_ledger WHERE origin = 'task' AND source_id = ?", &t5_id).await,
+        t5_run["state"], "failed",
+        "second call is over the project cap: {t5_run}"
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM spend_ledger WHERE origin = 'task' AND source_id = ?",
+            &t5_id
+        )
+        .await,
         1
     );
     let (status, over) = http
@@ -733,13 +887,20 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
             ),
         )
         .await;
-    ev.record("A28.project-cap", "http", json!({"status": status, "body": over}));
+    ev.record(
+        "A28.project-cap",
+        "http",
+        json!({"status": status, "body": over}),
+    );
     assert_eq!(status, 409, "{over}");
     assert_error(&over, "budget_exceeded");
 
     // Plain project Activity (no Plan, no task) is attributed too.
     let (status, plain) = http
-        .post("/api/runs", &json!({"message": "idle", "conversationId": c1, "projectId": p1}))
+        .post(
+            "/api/runs",
+            &json!({"message": "idle", "conversationId": c1, "projectId": p1}),
+        )
         .await;
     assert_eq!(status, 200, "{plain}");
     wait_run(&http, plain["id"].as_str().unwrap()).await;
@@ -762,31 +923,54 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         }
     }
     assert_eq!(
-        count(&db, "SELECT COUNT(*) FROM spend_ledger WHERE origin = 'task' AND source_id = ?", &t1).await,
+        count(
+            &db,
+            "SELECT COUNT(*) FROM spend_ledger WHERE origin = 'task' AND source_id = ?",
+            &t1
+        )
+        .await,
         7,
         "six tool turns and one answer, each charged once"
     );
     let (_, today) = http.get("/api/limits/today").await;
     let caps = today["caps"].as_array().unwrap();
-    let global = caps.iter().find(|c| c["scope"] == "global").unwrap()["usedTokens"].as_i64().unwrap();
+    let global = caps.iter().find(|c| c["scope"] == "global").unwrap()["usedTokens"]
+        .as_i64()
+        .unwrap();
     let projects: i64 = caps
         .iter()
         .filter(|c| c["scope"] == "project")
         .map(|c| c["usedTokens"].as_i64().unwrap())
         .sum();
-    ev.record("A28.ledger", "db", json!({"rows": ledger, "globalTokens": global, "projectTokens": projects}));
-    assert_eq!(global, projects, "every call belongs to one project, counted once");
+    ev.record(
+        "A28.ledger",
+        "db",
+        json!({"rows": ledger, "globalTokens": global, "projectTokens": projects}),
+    );
+    assert_eq!(
+        global, projects,
+        "every call belongs to one project, counted once"
+    );
     assert!(global > 0);
 
     // Restart on the same database with HMAC off.
-    let before_restart = count(&db, "SELECT COUNT(*) FROM runtime_runs WHERE conversation_id != ?", "").await;
+    let before_restart = count(
+        &db,
+        "SELECT COUNT(*) FROM runtime_runs WHERE conversation_id != ?",
+        "",
+    )
+    .await;
     server.stop().await;
     let open_config = write_home(home, port, false, SECRET, Some(&llm_base));
     let _server = start_server(home, open_config).await;
     let (status, survived) = Http::task(port, &t2_token)
         .invoke("system.health", 1, json!({}))
         .await;
-    ev.record("A28.restart", "http", json!({"status": status, "body": survived}));
+    ev.record(
+        "A28.restart",
+        "http",
+        json!({"status": status, "body": survived}),
+    );
     assert_eq!(status, 409, "{survived}");
     assert_error(&survived, "limit_exceeded");
     assert_eq!(survived["error"]["details"]["taskId"], t2);
@@ -795,7 +979,9 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     let (status, still) = t1_http.invoke("catalog.list", 1, json!({})).await;
     assert_eq!(status, 200, "{still}");
     assert_eq!(still["trace"]["taskId"], t1);
-    let (status, rejoined) = t1_http.invoke("exec.task", 1, json!({"mode": "reasoning"})).await;
+    let (status, rejoined) = t1_http
+        .invoke("exec.task", 1, json!({"mode": "reasoning"}))
+        .await;
     assert_eq!(status, 200, "{rejoined}");
     assert_eq!(rejoined["data"]["limits"], receipt["data"]["limits"]);
     assert!(
@@ -803,24 +989,44 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
             > after["data"]["consumed"]["admissions"].as_i64()
     );
     let (status, legacy) = t1_http.get("/api/config").await;
-    assert_eq!(status, 403, "task credential on a legacy route with HMAC off: {legacy}");
+    assert_eq!(
+        status, 403,
+        "task credential on a legacy route with HMAC off: {legacy}"
+    );
     let (status, admit) = t1_http
-        .post("/api/commands/v1/tasks", &admission(&uuid::Uuid::new_v4().to_string(), quiet.clone()))
+        .post(
+            "/api/commands/v1/tasks",
+            &admission(&uuid::Uuid::new_v4().to_string(), quiet.clone()),
+        )
         .await;
     assert_eq!(status, 403, "{admit}");
     assert_error(&admit, "capability_denied");
     let (status, anonymous) = Http::new(port, None)
-        .post("/api/commands/v1/tasks", &admission(&uuid::Uuid::new_v4().to_string(), quiet.clone()))
+        .post(
+            "/api/commands/v1/tasks",
+            &admission(&uuid::Uuid::new_v4().to_string(), quiet.clone()),
+        )
         .await;
     assert_eq!(status, 401, "{anonymous}");
-    let (status, _) = Http::task(port, &retry_token).invoke("catalog.list", 1, json!({})).await;
+    let (status, _) = Http::task(port, &retry_token)
+        .invoke("catalog.list", 1, json!({}))
+        .await;
     assert_eq!(status, 401);
     let open_bogus = cli_env(home, &bogus_env, &["system", "health"]).await;
-    ev.cli("A28.no-fallback-hmac-off", &["system", "health"], &open_bogus);
+    ev.cli(
+        "A28.no-fallback-hmac-off",
+        &["system", "health"],
+        &open_bogus,
+    );
     assert_eq!(open_bogus.code, 3, "{}", open_bogus.stdout);
     let open_task = cli_env(home, &task_env, &["system", "health"]).await;
     assert_eq!(open_task.code, 0, "{}", open_task.stderr);
-    let after_restart = count(&db, "SELECT COUNT(*) FROM runtime_runs WHERE conversation_id != ?", "").await;
+    let after_restart = count(
+        &db,
+        "SELECT COUNT(*) FROM runtime_runs WHERE conversation_id != ?",
+        "",
+    )
+    .await;
     assert_eq!(before_restart, after_restart, "recovery created no run");
 
     // Redaction: no credential appears anywhere in the evidence.
@@ -828,9 +1034,15 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     for canary in [SECRET, PROVIDER_KEY, &t1_token, &retry_token, &t2_token] {
         assert!(!transcript.contains(canary), "credential leaked");
     }
-    for entry in journal(client).iter().chain(journal(task_home.path()).iter()) {
+    for entry in journal(client)
+        .iter()
+        .chain(journal(task_home.path()).iter())
+    {
         let text = entry.to_string();
-        assert!(!text.contains("rdtask_") && !text.contains(SECRET), "{text}");
+        assert!(
+            !text.contains("rdtask_") && !text.contains(SECRET),
+            "{text}"
+        );
     }
     let events: Vec<Value> = ev
         .events
@@ -857,7 +1069,10 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         &manifest,
         &events,
         "cargo test -p rushdino-cli --test task_admission -- --nocapture\n",
-        &[("journals.json", serde_json::to_string_pretty(&journals).unwrap() + "\n")],
+        &[(
+            "journals.json",
+            serde_json::to_string_pretty(&journals).unwrap() + "\n",
+        )],
     );
     eprintln!("evidence: {}", dir.display());
 }

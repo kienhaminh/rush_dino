@@ -54,6 +54,7 @@ fn shipped_handlers() -> Vec<Arc<dyn CommandHandler>> {
         "catalog.describe",
         "system.health",
         "system.status",
+        "exec.task",
     ]
     .into_iter()
     .map(|id| Arc::new(Fake(id, 1)) as Arc<dyn CommandHandler>)

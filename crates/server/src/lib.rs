@@ -95,6 +95,11 @@ pub async fn build_app_with_state(
             get(commands::http::describe),
         )
         .route("/api/commands/v1/invoke", post(commands::http::invoke))
+        .route("/api/commands/v1/tasks", post(commands::http::tasks))
+        .route(
+            "/api/commands/v1/receipts/:request_id",
+            get(commands::http::receipt),
+        )
         .route("/api/chat", post(routes::chat::chat))
         .route("/api/ws/chat", get(ws::ws_chat))
         .route(

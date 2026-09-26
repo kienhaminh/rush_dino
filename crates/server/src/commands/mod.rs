@@ -1,7 +1,10 @@
 //! Command admission shared by the HTTP routes, the CLI and the agent tool.
+mod admission;
 mod catalog_commands;
 pub(crate) mod http;
 mod system_commands;
+mod task_commands;
+pub mod tasks;
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -14,11 +17,17 @@ use rushdino_common::commands::{
     ErrorCode, PROTOCOL_VERSION,
 };
 use serde_json::{json, Value};
+pub use tasks::{TaskBinding, TaskStore};
 
 const MAX_ARGUMENT_BYTES: usize = 64 * 1024;
 const MAX_REQUEST_ID_LEN: usize = 128;
-const AGENT_CAPABILITIES: [&str; 4] =
-    ["catalog.read", "system.read", "exec.process", "exec.script"];
+pub(crate) const AGENT_CAPABILITIES: [&str; 5] = [
+    "catalog.read",
+    "system.read",
+    "exec.process",
+    "exec.script",
+    "exec.task",
+];
 const DELEGATED_CAPABILITIES: [&str; 2] = ["catalog.read", "system.read"];
 
 /// The authenticated principal behind an invocation, derived from the
@@ -31,13 +40,15 @@ pub enum Caller {
         tool_call_id: String,
         delegated: bool,
         project_id: Option<String>,
+        task: Option<TaskBinding>,
     },
+    Task(TaskBinding),
 }
 
 impl Caller {
     fn holds(&self, capability: &str) -> bool {
         match self {
-            Self::Operator => true,
+            Self::Operator | Self::Task(_) => true,
             Self::AgentRun {
                 delegated: false, ..
             } => AGENT_CAPABILITIES.contains(&capability),
@@ -47,30 +58,20 @@ impl Caller {
         }
     }
 
-    fn sees(&self, contract: &CommandContract) -> bool {
-        let audience = matches!(self, Self::Operator) || contract.audience == Audience::Task;
-        audience
-            && contract
-                .required_capabilities
-                .iter()
-                .all(|capability| self.holds(capability))
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Operator => "operator",
+            Self::AgentRun { .. } => "agent",
+            Self::Task(_) => "task",
+        }
     }
 
-    fn is_operator(&self) -> bool {
-        matches!(self, Self::Operator)
-    }
-
-    fn trace(&self) -> Option<Value> {
+    /// The task the caller itself is bound to, if any.
+    pub(crate) fn own_task(&self) -> Option<&TaskBinding> {
         match self {
             Self::Operator => None,
-            Self::AgentRun {
-                run_id,
-                tool_call_id,
-                project_id,
-                ..
-            } => {
-                Some(json!({"runId": run_id, "toolCallId": tool_call_id, "projectId": project_id}))
-            }
+            Self::AgentRun { task, .. } => task.as_ref(),
+            Self::Task(binding) => Some(binding),
         }
     }
 }
@@ -126,8 +127,49 @@ impl Availability {
 
 pub struct Invocation<'a> {
     pub caller: &'a Caller,
+    pub task: Option<&'a TaskBinding>,
     pub registry: &'a Registry,
     pub runtime: &'a RuntimeFacts,
+    pub tasks: &'a TaskStore,
+}
+
+impl Invocation<'_> {
+    /// Capabilities are the caller's, narrowed by the task grant it runs under.
+    fn holds(&self, capability: &str) -> bool {
+        self.caller.holds(capability) && self.task.is_none_or(|task| task.grant.holds(capability))
+    }
+
+    fn sees(&self, contract: &CommandContract) -> bool {
+        (self.is_administrator() || contract.audience == Audience::Task)
+            && contract
+                .required_capabilities
+                .iter()
+                .all(|capability| self.holds(capability))
+    }
+
+    /// The operator acting outside any task.
+    pub(crate) fn is_administrator(&self) -> bool {
+        matches!(self.caller, Caller::Operator) && self.task.is_none()
+    }
+
+    fn trace(&self) -> Option<Value> {
+        let mut trace = match self.caller {
+            Caller::AgentRun {
+                run_id,
+                tool_call_id,
+                project_id,
+                ..
+            } => json!({"runId": run_id, "toolCallId": tool_call_id, "projectId": project_id}),
+            _ if self.task.is_none() => return None,
+            _ => json!({}),
+        };
+        if let Some(task) = self.task {
+            trace["taskId"] = json!(task.task_id);
+            trace["projectId"] = json!(task.project_id);
+        }
+        trace["principal"] = json!(self.caller.label());
+        Some(trace)
+    }
 }
 
 #[async_trait]
@@ -207,18 +249,14 @@ impl Registry {
         }
     }
 
-    pub fn visible<'a>(&'a self, caller: &Caller) -> impl Iterator<Item = &'a CommandContract> {
-        let caller = caller.clone();
+    pub fn visible<'a>(
+        &'a self,
+        call: &'a Invocation<'_>,
+    ) -> impl Iterator<Item = &'a CommandContract> + 'a {
         self.catalog
             .commands
             .iter()
-            .filter(move |contract| caller.sees(contract))
-    }
-
-    fn visible_command(&self, caller: &Caller, id: &str) -> Option<&CommandContract> {
-        self.catalog
-            .command(id)
-            .filter(|contract| caller.sees(contract))
+            .filter(move |contract| call.sees(contract))
     }
 
     /// Named backends and whether each can run commands now.
@@ -253,7 +291,7 @@ pub struct RuntimeFacts {
 pub struct CommandService {
     registry: Registry,
     runtime: RuntimeFacts,
-    pool: Arc<sqlx::SqlitePool>,
+    tasks: TaskStore,
 }
 
 impl CommandService {
@@ -266,6 +304,7 @@ impl CommandService {
             Arc::new(catalog_commands::Describe),
             Arc::new(system_commands::Health),
             Arc::new(system_commands::Status),
+            Arc::new(task_commands::Task),
         ];
         let registry = Registry::build(
             Arc::new(Catalog::compiled().clone()),
@@ -276,30 +315,53 @@ impl CommandService {
         Ok(Self {
             registry,
             runtime,
-            pool,
+            tasks: TaskStore::new(pool),
         })
     }
 
-    /// The agent principal, attributed to its conversation's persisted project.
+    pub fn tasks(&self) -> &TaskStore {
+        &self.tasks
+    }
+
+    /// The agent principal, attributed to its conversation's persisted
+    /// project; a run in a project conversation is bound to one task.
     pub async fn agent_caller(
         &self,
         context: rushdino_agent::CommandCallContext,
     ) -> rushdino_common::Result<Caller> {
-        let project_id = match &context.conversation_id {
+        let project_id: Option<String> = match &context.conversation_id {
             Some(conversation) => {
                 sqlx::query_scalar("SELECT project_id FROM conversations WHERE id = ?")
                     .bind(conversation)
-                    .fetch_optional(self.pool.as_ref())
+                    .fetch_optional(self.tasks.pool())
                     .await?
                     .flatten()
             }
             None => None,
+        };
+        let task = match (&project_id, &context.conversation_id, context.delegated) {
+            (Some(project), Some(conversation), false) => {
+                let catalog = self.registry.catalog();
+                Some(
+                    self.tasks
+                        .for_run(
+                            &context.run_id,
+                            conversation,
+                            project,
+                            &AGENT_CAPABILITIES,
+                            (catalog.catalog_version, catalog.hash()),
+                        )
+                        .await?,
+                )
+            }
+            _ => None,
         };
         Ok(Caller::AgentRun {
             run_id: context.run_id,
             tool_call_id: context.tool_call_id,
             delegated: context.delegated,
             project_id,
+            task,
         })
     }
 
@@ -321,94 +383,206 @@ impl CommandService {
                 )
             }
         };
-        let mut result = match self.admit(caller, &parsed).await {
-            Ok(data) => CommandResult::succeeded(&parsed, data),
-            Err(error) => CommandResult::failed(
+        let fail = |error| {
+            CommandResult::failed(
                 Some(parsed.command_id.clone()),
                 Some(parsed.contract_version),
                 Some(parsed.request_id.clone()),
                 error,
-            ),
+            )
         };
-        result.invocation_id = Some(uuid::Uuid::new_v4().to_string());
-        result.trace = caller.trace();
+        let task = match self.bind_task(caller, parsed.task_id.as_deref()).await {
+            Ok(task) => task,
+            Err(error) => return fail(error),
+        };
+        let call = Invocation {
+            caller,
+            task: task.as_ref(),
+            registry: &self.registry,
+            runtime: &self.runtime,
+            tasks: &self.tasks,
+        };
+        let mut result = match self.admit(&call, &parsed).await {
+            Ok(result) => result,
+            Err(error) => {
+                let mut result = fail(error);
+                result.invocation_id = Some(uuid::Uuid::new_v4().to_string());
+                result
+            }
+        };
+        if result.trace.is_none() {
+            result.trace = call.trace();
+        }
         result
     }
 
-    async fn admit(
+    /// The task a request runs under: the caller's own, or one the operator
+    /// names. A model or task can never name another task.
+    pub(crate) async fn bind_task(
         &self,
         caller: &Caller,
+        requested: Option<&str>,
+    ) -> Result<Option<TaskBinding>, CommandError> {
+        let binding = match (caller.own_task(), requested) {
+            (Some(own), Some(requested)) if own.task_id != requested => {
+                return Err(tasks::task_not_found(requested))
+            }
+            (Some(own), _) => Some(own.clone()),
+            (None, Some(requested)) if matches!(caller, Caller::Operator) => {
+                Some(self.tasks.for_operator(requested).await?)
+            }
+            (None, Some(requested)) => return Err(tasks::task_not_found(requested)),
+            (None, None) => None,
+        };
+        if let Some(binding) = &binding {
+            self.tasks.check_live(binding).await?;
+            if binding.catalog_hash != self.registry.catalog().hash() {
+                return Err(CommandError::new(
+                    ErrorCode::UnsupportedContractVersion,
+                    "the task was admitted under another command catalog",
+                )
+                .with_details(json!({
+                    "pinnedCatalogHash": binding.catalog_hash,
+                    "runtimeCatalogHash": self.registry.catalog().hash(),
+                })));
+            }
+        }
+        Ok(binding)
+    }
+
+    /// Envelope checks shared by invocation and initial admission.
+    fn validate_envelope(
+        &self,
+        contract: &CommandContract,
         request: &CommandRequest,
-    ) -> Result<Value, CommandError> {
-        if request.protocol_version != PROTOCOL_VERSION {
-            return Err(CommandError::new(
-                ErrorCode::UnsupportedProtocolVersion,
+    ) -> Result<(), CommandError> {
+        validate_request(request)?;
+        self.validate_contract(contract, request)
+    }
+
+    fn validate_contract(
+        &self,
+        contract: &CommandContract,
+        request: &CommandRequest,
+    ) -> Result<(), CommandError> {
+        if contract.contract_version != request.contract_version {
+            return Err(unsupported_version(contract, request.contract_version));
+        }
+        match self.registry.availability(contract) {
+            Availability::Available => Ok(()),
+            Availability::Reserved => Err(CommandError::new(
+                ErrorCode::CommandUnavailable,
+                format!("{} is reserved and not executable", contract.id),
+            )),
+            Availability::BackendUnavailable => Err(CommandError::new(
+                ErrorCode::SandboxUnavailable,
                 format!(
-                    "protocol version {} is not supported",
-                    request.protocol_version
+                    "{} needs a confinement backend that is not qualified",
+                    contract.id
                 ),
             )
-            .with_details(json!({"supported": [PROTOCOL_VERSION]})));
+            .with_details(json!({"backend": contract.backend}))),
         }
-        if request.request_id.trim().is_empty() || request.request_id.len() > MAX_REQUEST_ID_LEN {
-            return Err(CommandError::invalid("requestId must be 1-128 characters"));
+    }
+}
+
+fn validate_request(request: &CommandRequest) -> Result<(), CommandError> {
+    if request.protocol_version != PROTOCOL_VERSION {
+        return Err(CommandError::new(
+            ErrorCode::UnsupportedProtocolVersion,
+            format!(
+                "protocol version {} is not supported",
+                request.protocol_version
+            ),
+        )
+        .with_details(json!({"supported": [PROTOCOL_VERSION]})));
+    }
+    if request.request_id.trim().is_empty() || request.request_id.len() > MAX_REQUEST_ID_LEN {
+        return Err(CommandError::invalid("requestId must be 1-128 characters"));
+    }
+    if !request.arguments.is_object() {
+        return Err(CommandError::invalid("arguments must be a JSON object"));
+    }
+    if request.arguments.to_string().len() > MAX_ARGUMENT_BYTES {
+        return Err(CommandError::new(
+            ErrorCode::PayloadTooLarge,
+            format!("arguments exceed {MAX_ARGUMENT_BYTES} bytes"),
+        ));
+    }
+    Ok(())
+}
+
+impl CommandService {
+    async fn admit(
+        &self,
+        call: &Invocation<'_>,
+        request: &CommandRequest,
+    ) -> Result<CommandResult, CommandError> {
+        let digest = call.task.map(|task| {
+            let mut scoped = request.clone();
+            scoped.task_id = Some(task.task_id.clone());
+            scoped.payload_digest()
+        });
+        if let (Some(task), Some(digest)) = (call.task, &digest) {
+            if let Some(replay) = self
+                .tasks
+                .prior_invocation(&task.task_id, &request.request_id, digest)
+                .await?
+            {
+                return Ok(replay);
+            }
         }
-        if let Some(task_id) = &request.task_id {
-            return Err(CommandError::new(
-                ErrorCode::TaskNotFound,
-                "no task with this id is visible to the caller",
-            )
-            .with_details(json!({"taskId": task_id})));
-        }
-        if !request.arguments.is_object() {
-            return Err(CommandError::invalid("arguments must be a JSON object"));
-        }
-        if request.arguments.to_string().len() > MAX_ARGUMENT_BYTES {
-            return Err(CommandError::new(
-                ErrorCode::PayloadTooLarge,
-                format!("arguments exceed {MAX_ARGUMENT_BYTES} bytes"),
-            ));
-        }
+        validate_request(request)?;
         let contract = self
             .registry
-            .visible_command(caller, &request.command_id)
+            .catalog()
+            .command(&request.command_id)
+            .filter(|contract| call.sees(contract))
             .ok_or_else(|| {
                 CommandError::new(
                     ErrorCode::UnknownCommand,
                     format!("unknown command {}", request.command_id),
                 )
             })?;
-        if contract.contract_version != request.contract_version {
-            return Err(unsupported_version(contract, request.contract_version));
-        }
-        match self.registry.availability(contract) {
-            Availability::Available => {}
-            Availability::Reserved => {
-                return Err(CommandError::new(
-                    ErrorCode::CommandUnavailable,
-                    format!("{} is reserved and not executable", contract.id),
-                ))
-            }
-            Availability::BackendUnavailable => {
-                return Err(CommandError::new(
-                    ErrorCode::SandboxUnavailable,
-                    format!(
-                        "{} needs a confinement backend that is not qualified",
-                        contract.id
-                    ),
-                )
-                .with_details(json!({"backend": contract.backend})))
-            }
-        }
+        self.validate_contract(contract, request)?;
         let handler = self.registry.handlers.get(&contract.id).ok_or_else(|| {
             CommandError::new(ErrorCode::ExecutionFailed, "command handler is missing")
         })?;
-        let call = Invocation {
-            caller,
-            registry: &self.registry,
-            runtime: &self.runtime,
+        let Some(task) = call.task else {
+            let data = handler.run(call, request.arguments.clone()).await?;
+            let mut result = CommandResult::succeeded(request, data);
+            result.invocation_id = Some(uuid::Uuid::new_v4().to_string());
+            return Ok(result);
         };
-        handler.run(&call, request.arguments.clone()).await
+        let invocation = match self
+            .tasks
+            .begin_invocation(
+                &task.task_id,
+                &request.request_id,
+                (&contract.id, contract.contract_version),
+                digest.as_deref().unwrap_or_default(),
+                call.caller.label(),
+            )
+            .await?
+        {
+            tasks::Begin::Replay(result) => return Ok(*result),
+            tasks::Begin::Fresh(invocation) => invocation,
+        };
+        let mut result = match handler.run(call, request.arguments.clone()).await {
+            Ok(data) => CommandResult::succeeded(request, data),
+            Err(error) => CommandResult::failed(
+                Some(request.command_id.clone()),
+                Some(request.contract_version),
+                Some(request.request_id.clone()),
+                error,
+            ),
+        };
+        result.invocation_id = Some(invocation);
+        result.trace = call.trace();
+        self.tasks
+            .settle_invocation(&task.task_id, &request.request_id, &result)
+            .await;
+        Ok(result)
     }
 }
 

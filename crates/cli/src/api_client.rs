@@ -6,15 +6,28 @@ use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
 use serde_json::Value;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub const TASK_TOKEN_ENV: &str = "RUSHDINO_TASK_TOKEN";
+const TASK_TOKEN_HEADER: &str = "x-rushdino-task-token";
+
 pub struct ApiClient {
     client: Client,
     base_url: String,
     signing_secret: Option<Vec<u8>>,
+    task_token: Option<String>,
 }
 
 impl ApiClient {
-    pub fn try_new() -> Result<Self> {
+    /// Task mode: authenticates with the task credential only and never
+    /// reads the operator secret.
+    pub fn for_task(token: String) -> Result<Self> {
         let config = AppConfig::load()?;
+        Ok(Self {
+            task_token: Some(token),
+            ..Self::unsigned(&config)?
+        })
+    }
+
+    fn unsigned(config: &AppConfig) -> Result<Self> {
         let host = match config.host.as_str() {
             "0.0.0.0" => "127.0.0.1",
             "::" => "[::1]",
@@ -24,7 +37,19 @@ impl ApiClient {
             Ok(std::net::IpAddr::V6(ip)) => format!("[{ip}]"),
             _ => host.to_owned(),
         };
-        let base_url = format!("http://{}:{}", host, config.port);
+        Ok(Self {
+            client: Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|_| AppError::Agent("Cannot initialize HTTP client".into()))?,
+            base_url: format!("http://{}:{}", host, config.port),
+            signing_secret: None,
+            task_token: None,
+        })
+    }
+
+    pub fn try_new() -> Result<Self> {
+        let config = AppConfig::load()?;
         let signing_secret = if config.security.hmac_auth_enabled {
             let credentials = CredentialsConfig::load()?;
             let secret = credentials
@@ -39,12 +64,8 @@ impl ApiClient {
             None
         };
         Ok(Self {
-            client: Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .map_err(|_| AppError::Agent("Cannot initialize HTTP client".into()))?,
-            base_url,
             signing_secret,
+            ..Self::unsigned(&config)?
         })
     }
 
@@ -113,6 +134,9 @@ impl ApiClient {
         let url = format!("{}{}", self.base_url, path);
         let bytes = body.as_deref().unwrap_or_default();
         let mut request = self.client.request(method.clone(), &url);
+        if let Some(token) = &self.task_token {
+            request = request.header(TASK_TOKEN_HEADER, token);
+        }
         if let Some(secret) = &self.signing_secret {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)

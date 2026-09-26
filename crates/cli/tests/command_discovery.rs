@@ -34,8 +34,8 @@ use axum::{
 };
 use serde_json::{json, Value};
 use support::{
-    assert_error, cli, free_port, head_commit, ids, serve, start_server, write_home,
-    Evidence, Http, PROVIDER_KEY,
+    assert_error, cli, free_port, head_commit, ids, serve, start_server, write_home, Evidence,
+    Http, PROVIDER_KEY,
 };
 
 const SECRET: &str = "canary-operator-secret-5f1c9b";
@@ -345,14 +345,26 @@ async fn documented_commands_are_discoverable_through_cli_http_and_agent_tool() 
         );
     }
     let (_, default_scopes) = http.get("/api/commands/v1/catalog").await;
-    assert_eq!(ids(&default_scopes["data"]["items"]), ["catalog", "system"]);
+    assert_eq!(
+        ids(&default_scopes["data"]["items"]),
+        ["catalog", "exec", "system"]
+    );
     let (_, exec_default) = http.get("/api/commands/v1/catalog?scope=exec").await;
-    assert_eq!(exec_default["data"]["items"], json!([]), "{exec_default}");
+    assert_eq!(
+        ids(&exec_default["data"]["items"]),
+        ["exec.task"],
+        "{exec_default}"
+    );
     let (_, exec_all) = http
         .get("/api/commands/v1/catalog?scope=exec&availableOnly=false")
         .await;
     evidence.record("A02.exec", "http", exec_all.clone());
-    for command in exec_all["data"]["items"].as_array().unwrap() {
+    for command in exec_all["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|command| command["id"] != "exec.task")
+    {
         assert_eq!(command["availability"], "backend_unavailable", "{command}");
         assert_eq!(
             command["unavailableReason"], "sandbox_unavailable",

@@ -1323,6 +1323,192 @@
           }
         }
       ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "catalog.list",
+        "system.status"
+      ],
+      "id": "exec.task",
+      "scope": "exec",
+      "purpose": "Admit or join a bounded command task that owns the grant, limits and pinned Epoch for coding work in one project conversation.",
+      "fits": [
+        "The operator assigns a coding objective to a project conversation and wants one queued assistant run with task credentials.",
+        "An agent run or task credential needs its current task handle, limits and consumption."
+      ],
+      "doesNotFit": [
+        "You want to run a program or script now; use exec.process or exec.script inside the task.",
+        "You want a larger budget or another project; ask the operator, re-activation never widens a task."
+      ],
+      "effects": [
+        "orchestration_mutation"
+      ],
+      "requiredCapabilities": [
+        "exec.task"
+      ],
+      "resources": [
+        {
+          "resource": "project conversation",
+          "selector": "operator initial admission names projectId and a conversationId already bound to it"
+        },
+        {
+          "resource": "task",
+          "selector": "the caller's own task, or taskId validated against the operator"
+        }
+      ],
+      "preconditions": [
+        "initial admission comes from the signed operator, never from a task credential",
+        "the conversation's persisted project binding matches projectId",
+        "mode is reasoning; observe and auto need a validated JEV policy",
+        "the project and global spend caps are not exhausted"
+      ],
+      "approval": "operator initial admission is itself the decision; joining needs no approval",
+      "idempotency": "same principal, requestId and payload return the single admission receipt with a rotated credential; a changed payload returns request_conflict",
+      "recovery": "After a lost reply, retry with the same requestId and payload or read the receipt; never admit again under a new requestId.",
+      "completionSignals": [
+        "status accepted with taskId and runId for an initial admission",
+        "status succeeded with the existing task handle when joining"
+      ],
+      "artifactPolicy": "The admission receipt is stored without the credential; only a token digest is persisted.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "objective": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "reasoning",
+              "observe",
+              "auto"
+            ]
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "conversationId": {
+            "type": "string"
+          },
+          "checks": {
+            "type": "array"
+          },
+          "candidates": {
+            "type": "array"
+          },
+          "limits": {
+            "type": "object",
+            "properties": {
+              "maxAdmissions": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 64
+              },
+              "deadlineMs": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 1800000
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "conversationId": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "payloadDigest": {
+            "type": "string"
+          },
+          "limits": {
+            "type": "object"
+          },
+          "consumed": {
+            "type": "object"
+          },
+          "grant": {
+            "type": "object"
+          },
+          "pinned": {
+            "type": "object"
+          },
+          "credential": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "project_mismatch",
+          "when": "the conversation is not bound to projectId"
+        },
+        {
+          "code": "capability_denied",
+          "when": "a task credential attempts initial admission"
+        },
+        {
+          "code": "request_conflict",
+          "when": "the requestId was used with another payload"
+        },
+        {
+          "code": "task_active",
+          "when": "re-activation requests new limits for an existing task"
+        },
+        {
+          "code": "budget_exceeded",
+          "when": "the project or global spend cap is exhausted"
+        },
+        {
+          "code": "command_unavailable",
+          "when": "mode observe or auto without a validated JEV policy"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Operator admits a reasoning task",
+          "arguments": {
+            "projectId": "proj_1",
+            "conversationId": "conv_1",
+            "objective": "Fix the failing parser test",
+            "mode": "reasoning"
+          },
+          "cli": "rushdino exec task --project-id proj_1 --conversation-id conv_1 --objective 'Fix the failing parser test' --mode reasoning"
+        },
+        {
+          "description": "Join the current task",
+          "arguments": {
+            "mode": "reasoning"
+          },
+          "cli": "rushdino exec task --task-id task_1 --mode reasoning"
+        }
+      ]
     }
   ]
 }

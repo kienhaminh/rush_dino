@@ -1,5 +1,6 @@
 mod api_client;
 mod commands;
+mod journal;
 mod service;
 
 use clap::{Parser, Subcommand};
