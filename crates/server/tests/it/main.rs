@@ -12,6 +12,7 @@ mod compaction_e2e;
 mod jev_memory;
 mod metrics;
 mod model_switch_context;
+mod project_caps;
 mod projects;
 mod prompt_caching_e2e;
 mod prompt_epochs;
