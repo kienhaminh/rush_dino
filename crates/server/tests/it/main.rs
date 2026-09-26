@@ -17,6 +17,7 @@ mod loop_stall;
 mod mcp_rediscovery;
 mod mcp_tools_epoch;
 mod metrics;
+mod metrics_compare;
 mod model_switch_context;
 mod pause_deadline;
 mod plan_run_admission_epoch;

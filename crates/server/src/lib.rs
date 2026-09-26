@@ -126,6 +126,10 @@ pub async fn build_app_with_state(
         .route("/api/logs", get(routes::logs::get_logs))
         .route("/api/metrics", get(routes::metrics::get_metrics))
         .route(
+            "/api/metrics/compare",
+            get(routes::metrics_compare::compare),
+        )
+        .route(
             "/api/coding-agents",
             get(routes::coding_agents::list_coding_agents),
         )

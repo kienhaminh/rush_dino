@@ -1,6 +1,7 @@
 pub mod breakdown;
 pub mod context;
 pub mod control;
+pub mod cohort;
 pub mod cost;
 pub mod failure;
 pub mod hooks;

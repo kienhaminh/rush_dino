@@ -18,6 +18,7 @@ pub mod logs;
 pub mod mcp;
 pub mod metrics;
 pub mod metrics_cache;
+pub mod metrics_compare;
 pub mod project_limits;
 pub mod projects;
 pub mod providers;

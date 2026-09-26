@@ -108,6 +108,11 @@ impl Signed {
 
     /// One chat turn over WebSocket; returns the final assistant message.
     pub async fn turn(&self, conversation: &str, message: &str) -> Value {
+        self.turn_with(conversation, message, json!({})).await
+    }
+
+    /// A chat turn whose payload also carries `extra` fields, e.g. `profile_id`.
+    pub async fn turn_with(&self, conversation: &str, message: &str, extra: Value) -> Value {
         let ws_url = self.base.replacen("http://", "ws://", 1) + "/api/ws/chat";
         let mut request = ws_url.into_client_request().expect("websocket request");
         request.headers_mut().insert(
@@ -117,10 +122,12 @@ impl Signed {
                 .unwrap(),
         );
         let (mut socket, _) = connect_async(request).await.expect("connect websocket");
+        let mut payload = json!({"conversation_id": conversation, "message": message});
+        for (key, value) in extra.as_object().into_iter().flatten() {
+            payload[key] = value.clone();
+        }
         socket
-            .send(Message::Text(
-                json!({"conversation_id": conversation, "message": message}).to_string(),
-            ))
+            .send(Message::Text(payload.to_string()))
             .await
             .expect("send chat");
         let reply = tokio::time::timeout(Duration::from_secs(20), async {
