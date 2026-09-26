@@ -31,9 +31,19 @@ extension AppStore {
     func adoptLatestTraceID(from serverMessages: [ChatMessage]) {
         guard case .agent(let turn)? = ChatTranscript.turns(serverMessages).last,
               let traceID = turn.traceId,
+              serverMessages.count(where: { $0.role == .user }) == messages.count(where: { $0.role == .user }),
               let lastUser = messages.lastIndex(where: { $0.role == .user }) else { return }
         for index in messages.indices where index > lastUser && messages[index].traceId == nil {
             messages[index].traceId = traceID
+        }
+    }
+
+    /// Polls until the stopped turn's trace id is persisted, for up to 3 s.
+    func adoptStoppedTurnTraceID() async {
+        for _ in 0..<10 {
+            guard let last = messages.last, last.role != .user, last.traceId == nil else { return }
+            await reloadMetrics()
+            try? await Task.sleep(for: .milliseconds(300))
         }
     }
 }
