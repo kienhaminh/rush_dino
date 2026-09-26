@@ -35,4 +35,6 @@ rushdino-security = { path = "../security" }
 
 
 [dev-dependencies]
+futures.workspace = true
+sqlx.workspace = true
 tempfile = "3"

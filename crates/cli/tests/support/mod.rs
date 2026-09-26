@@ -1,0 +1,371 @@
+//! Shared harness for CLI E2E tests: disposable runtime homes, the production
+//! server on a real listener, the real `rushdino` binary and signed HTTP.
+#![allow(dead_code)]
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    sync::Arc,
+    time::Duration,
+};
+
+use axum::Router;
+use rushdino_common::{
+    config::{AuthMethod, Provider, ProviderProfile},
+    db, init, AppConfig, CredentialsConfig,
+};
+use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+pub const PROVIDER_KEY: &str = "sk-canary-provider-key-8d2e";
+pub const TASK_HEADER: &str = "x-rushdino-task-token";
+
+pub struct Cli {
+    pub code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl Cli {
+    pub fn envelope(&self) -> Value {
+        let lines: Vec<&str> = self.stdout.lines().filter(|l| !l.is_empty()).collect();
+        assert_eq!(lines.len(), 1, "one JSON line on stdout: {}", self.stdout);
+        serde_json::from_str(lines[0]).expect("stdout is one JSON envelope")
+    }
+}
+
+pub fn run_cli_env(home: &Path, env: &[(&str, &str)], args: &[&str]) -> Cli {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rushdino"));
+    command
+        .env("RUSHDINO_HOME", home)
+        .env_remove("RUSHDINO_TASK_TOKEN")
+        .env_remove("RUSHDINO_TASK_STATE_DIR");
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    let output = command.args(args).output().expect("run rushdino");
+    Cli {
+        code: output.status.code().expect("exit code"),
+        stdout: String::from_utf8(output.stdout).expect("utf8 stdout"),
+        stderr: String::from_utf8(output.stderr).expect("utf8 stderr"),
+    }
+}
+
+pub async fn cli_env(home: &Path, env: &[(&str, &str)], args: &[&str]) -> Cli {
+    let home = home.to_path_buf();
+    let env: Vec<(String, String)> = env
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect();
+    let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+    tokio::task::spawn_blocking(move || {
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        run_cli_env(&home, &env, &args)
+    })
+    .await
+    .expect("cli task")
+}
+
+pub async fn cli(home: &Path, args: &[&str]) -> Cli {
+    cli_env(home, &[], args).await
+}
+
+pub fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("free port")
+        .local_addr()
+        .expect("addr")
+        .port()
+}
+
+pub fn write_home(
+    home: &Path,
+    port: u16,
+    hmac: bool,
+    secret: &str,
+    llm: Option<&str>,
+) -> AppConfig {
+    init::ensure_rushdino_dir_at(home).expect("create home");
+    let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
+    config.host = "127.0.0.1".to_owned();
+    config.port = port;
+    config.data_dir = home.to_path_buf();
+    config.db_path = home.join("data.db");
+    config.security.hmac_auth_enabled = hmac;
+    if let Some(base) = llm {
+        config.profiles = vec![ProviderProfile {
+            id: "recorded".to_owned(),
+            name: "recorded".to_owned(),
+            provider_kind: Provider::Ollama,
+            auth_method: AuthMethod::None,
+            default_model: "recorded".to_owned(),
+            base_url: Some(base.to_owned()),
+        }];
+        config.default_profile_id = Some("recorded".to_owned());
+    }
+    config
+        .save_to_path(&home.join("config.toml"))
+        .expect("save config");
+    CredentialsConfig {
+        api_secret: Some(secret.to_owned()),
+        openai_api_key: Some(PROVIDER_KEY.to_owned()),
+        ..Default::default()
+    }
+    .save_to_path(&home.join("credentials.toml"))
+    .expect("save credentials");
+    config
+}
+
+/// A production server on a real listener; `stop` shuts it down so another
+/// can start on the same home and database.
+pub struct Server {
+    shutdown: tokio::sync::oneshot::Sender<()>,
+    join: tokio::task::JoinHandle<()>,
+}
+
+impl Server {
+    pub async fn stop(self) {
+        let _ = self.shutdown.send(());
+        let abort = self.join.abort_handle();
+        if tokio::time::timeout(Duration::from_secs(10), self.join)
+            .await
+            .is_err()
+        {
+            abort.abort();
+        }
+    }
+}
+
+pub async fn start_server(home: &Path, config: AppConfig) -> Server {
+    std::fs::write(
+        home.join("agents").join("software-engineer.md"),
+        "---\nname: software-engineer\ndescription: Offline agent\n---\n\nOffline agent.\n",
+    )
+    .expect("seed agent");
+    let credentials = CredentialsConfig::load_from_path(&home.join("credentials.toml"))
+        .expect("load credentials");
+    let pool = Arc::new(
+        db::open_and_migrate(&config.db_path)
+            .await
+            .expect("open db"),
+    );
+    let port = config.port;
+    let (app, _state) = rushdino_server::build_app_with_state(
+        Arc::new(config),
+        Arc::new(credentials),
+        home.join("config.toml"),
+        home.join("credentials.toml"),
+        pool,
+    )
+    .await
+    .expect("build server");
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+        .await
+        .expect("bind server port");
+    let (shutdown, stopped) = tokio::sync::oneshot::channel::<()>();
+    let join = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .with_graceful_shutdown(async {
+            let _ = stopped.await;
+        })
+        .await
+        .expect("serve")
+    });
+    Server { shutdown, join }
+}
+
+pub async fn serve(app: Router) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+    format!("http://{addr}")
+}
+
+pub struct Http {
+    base: String,
+    secret: Option<String>,
+    task_token: Option<String>,
+    client: reqwest::Client,
+}
+
+impl Http {
+    pub fn new(port: u16, secret: Option<&str>) -> Self {
+        Self {
+            base: format!("http://127.0.0.1:{port}"),
+            secret: secret.map(str::to_owned),
+            task_token: None,
+            client: reqwest::Client::new(),
+        }
+    }
+
+    /// Presents a task credential instead of the operator signature.
+    pub fn task(port: u16, token: &str) -> Self {
+        Self {
+            task_token: Some(token.to_owned()),
+            ..Self::new(port, None)
+        }
+    }
+
+    pub async fn send(
+        &self,
+        method: &str,
+        path_and_query: &str,
+        body: Option<Vec<u8>>,
+    ) -> (u16, Value) {
+        let path = path_and_query.split('?').next().unwrap();
+        let bytes = body.clone().unwrap_or_default();
+        let mut request = self.client.request(
+            method.parse().expect("method"),
+            format!("{}{path_and_query}", self.base),
+        );
+        if let Some(secret) = &self.secret {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            let nonce = uuid::Uuid::new_v4().simple().to_string();
+            let signature = compute_hmac(
+                secret.as_bytes(),
+                &canonical_message(now, &nonce, method, path, &bytes),
+            );
+            request = request.header(
+                "authorization",
+                format!("HMAC-SHA256 {now}.{nonce}.{signature}"),
+            );
+        }
+        if let Some(token) = &self.task_token {
+            request = request.header(TASK_HEADER, token);
+        }
+        if let Some(body) = body {
+            request = request
+                .header("content-type", "application/json")
+                .body(body);
+        }
+        let response = request.send().await.expect("http send");
+        let status = response.status().as_u16();
+        let text = response.text().await.expect("body");
+        (
+            status,
+            serde_json::from_str(&text).unwrap_or(Value::String(text)),
+        )
+    }
+
+    pub async fn get(&self, path: &str) -> (u16, Value) {
+        self.send("GET", path, None).await
+    }
+
+    pub async fn post(&self, path: &str, body: &Value) -> (u16, Value) {
+        self.send("POST", path, Some(body.to_string().into_bytes()))
+            .await
+    }
+
+    pub async fn invoke(&self, command: &str, version: u32, arguments: Value) -> (u16, Value) {
+        self.post(
+            "/api/commands/v1/invoke",
+            &json!({
+                "protocolVersion": 1,
+                "commandId": command,
+                "contractVersion": version,
+                "requestId": uuid::Uuid::new_v4().to_string(),
+                "arguments": arguments,
+            }),
+        )
+        .await
+    }
+}
+
+pub fn stable(envelope: &Value, volatile: &[&str]) -> Value {
+    let mut envelope = envelope.clone();
+    for key in volatile {
+        envelope.as_object_mut().expect("envelope").remove(*key);
+    }
+    envelope
+}
+
+pub fn ids(items: &Value) -> Vec<String> {
+    items
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["id"].as_str().expect("id").to_owned())
+        .collect()
+}
+
+pub fn assert_error(envelope: &Value, code: &str) {
+    assert_eq!(envelope["status"], "failed", "{envelope}");
+    assert_eq!(envelope["error"]["code"], code, "{envelope}");
+    assert!(envelope["error"]["recovery"].is_string(), "{envelope}");
+    assert_eq!(envelope["protocolVersion"], 1, "{envelope}");
+}
+
+#[derive(Default)]
+pub struct Evidence {
+    pub events: Vec<Value>,
+}
+
+impl Evidence {
+    pub fn record(&mut self, case: &str, adapter: &str, detail: Value) {
+        self.events
+            .push(json!({"seq": self.events.len() + 1, "case": case, "adapter": adapter, "detail": detail}));
+    }
+
+    pub fn cli(&mut self, case: &str, args: &[&str], out: &Cli) {
+        self.record(
+            case,
+            "cli",
+            json!({"args": args, "exit": out.code, "stdout": out.stdout, "stderr": out.stderr}),
+        );
+    }
+
+    pub fn transcript(&self) -> String {
+        serde_json::to_string(&self.events).unwrap()
+    }
+}
+
+pub fn head_commit() -> String {
+    Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .unwrap_or_default()
+}
+
+/// Writes manifest, events, replay instruction, extra files and SHA-256 sums
+/// to `$CARGO_TARGET_TMPDIR/<name>/`, outside the disposable homes.
+pub fn write_evidence(
+    name: &str,
+    manifest: &Value,
+    events: &[Value],
+    replay: &str,
+    extra: &[(&str, String)],
+) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("evidence dir");
+    let events: String = events.iter().map(|event| format!("{event}\n")).collect();
+    let mut files = vec![
+        (
+            "manifest.json",
+            serde_json::to_string_pretty(manifest).unwrap() + "\n",
+        ),
+        ("events.jsonl", events),
+        ("REPLAY.txt", replay.to_owned()),
+    ];
+    files.extend(extra.iter().cloned());
+    let mut sums = String::new();
+    for (file, content) in &files {
+        std::fs::write(dir.join(file), content).expect("write evidence");
+        sums.push_str(&format!(
+            "{:x}  {file}\n",
+            Sha256::digest(content.as_bytes())
+        ));
+    }
+    std::fs::write(dir.join("SHA256SUMS"), sums).expect("write sums");
+    dir
+}
