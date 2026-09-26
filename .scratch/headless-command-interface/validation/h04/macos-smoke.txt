@@ -1,0 +1,1 @@
+smoke: project conversation ok (run 24a67210-0fb5-4370-923e-8c8c38ac0043 in proj_f29d5aae63984ad8, other project refused)
