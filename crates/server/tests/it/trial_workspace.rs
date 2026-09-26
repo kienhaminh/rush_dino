@@ -3,7 +3,9 @@
 //!   byte-identical to its base, and each diff artifact holds only its own change;
 //! - a Git-ignored `.env` the Trial changes is listed as a changed excluded
 //!   path and is never applied;
-//! - `bash` writes inside the copy but is denied in `$HOME` and `/tmp`;
+//! - on macOS the fork is an APFS clone and `bash` writes inside the copy but
+//!   is denied in `$HOME` and `/tmp`; elsewhere the fork is a Git worktree
+//!   and `bash` is blocked;
 //!   `memory_write` lands in the Trial home, where `memory_search` finds it;
 //! - applying Trial B writes exactly B's changes; a file the operator edited
 //!   during the Trial is a conflict and keeps the operator's content; a second
@@ -53,6 +55,8 @@ use support::{
 };
 use walkdir::WalkDir;
 
+/// Seatbelt runs `bash`; elsewhere it is blocked and the fork falls back to a Git worktree.
+const CONFINED: bool = cfg!(target_os = "macos");
 const MODEL_A: &str = "gpt-6-astra";
 const MODEL_B: &str = "gpt-6-sol";
 
@@ -117,10 +121,11 @@ async fn completions(State(mock): State<Shared>, Json(body): Json<Value>) -> Str
     sse(calls, &format!("done by {model}"))
 }
 
-/// Every file under `root` with its bytes.
+/// Every file under `root` outside `.git` with its bytes.
 fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
     WalkDir::new(root)
         .into_iter()
+        .filter_entry(|e| e.file_name() != ".git")
         .flatten()
         .filter(|e| e.file_type().is_file())
         .map(|e| {
@@ -346,14 +351,11 @@ async fn trials_fork_capture_apply_and_clean_up() {
 
     let diff_a = diff(&app, &exp, id_a).await;
     let diff_b = diff(&app, &exp, id_b).await;
-    assert_eq!(
-        changed_paths(&diff_a),
-        [
-            ("app.txt".into(), "modified".into()),
-            ("inside.txt".into(), "added".into())
-        ],
-        "{diff_a}"
-    );
+    let mut expected_a = vec![("app.txt".to_owned(), "modified".to_owned())];
+    if CONFINED {
+        expected_a.push(("inside.txt".into(), "added".into()));
+    }
+    assert_eq!(changed_paths(&diff_a), expected_a, "{diff_a}");
     assert_eq!(diff_a["excludedChanged"], json!([]), "{diff_a}");
     assert_eq!(
         changed_paths(&diff_b),
@@ -365,18 +367,27 @@ async fn trials_fork_capture_apply_and_clean_up() {
     );
     assert_eq!(diff_b["excludedChanged"], json!([".env"]), "{diff_b}");
 
-    // bash: confined to the copy; memory: in the Trial home.
+    // bash: confined to the copy, or blocked without Seatbelt; memory: in the Trial home.
     let results_a = tool_results(&pool, trial_a["conversationId"].as_str().unwrap()).await;
-    let shell = results_a
-        .iter()
-        .find(|r| r.starts_with("status:"))
-        .expect("bash result");
-    assert!(shell.contains("inside=0"), "{shell}");
-    assert!(
-        !shell.contains("home=0") && !shell.contains("tmp=0"),
-        "{shell}"
-    );
-    assert!(shell.contains("Operation not permitted"), "{shell}");
+    if CONFINED {
+        let shell = results_a
+            .iter()
+            .find(|r| r.starts_with("status:"))
+            .expect("bash result");
+        assert!(shell.contains("inside=0"), "{shell}");
+        assert!(
+            !shell.contains("home=0") && !shell.contains("tmp=0"),
+            "{shell}"
+        );
+        assert!(shell.contains("Operation not permitted"), "{shell}");
+    } else {
+        assert!(
+            results_a
+                .iter()
+                .any(|r| r == "bash: not available in a trial"),
+            "{results_a:?}"
+        );
+    }
     let escaped = (home_probe.exists(), tmp_probe.exists());
     let _ = std::fs::remove_file(&home_probe);
     let _ = std::fs::remove_file(&tmp_probe);

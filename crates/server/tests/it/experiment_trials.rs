@@ -5,7 +5,8 @@
 //!   reaches the desktop conversation;
 //! - each Trial's `write` shows only in its own diff artifact; the Project
 //!   folder is untouched;
-//! - `bash` runs confined: its write into the Project folder is denied;
+//! - `bash` runs confined on macOS (its write into the Project folder is
+//!   denied) and is blocked elsewhere;
 //! - an `agent_inbox` send gets the trial result: no message is stored and no
 //!   receiver runs in a real agent workspace;
 //! - both Variants fetch the same URL and get byte-identical results, from one
@@ -312,6 +313,37 @@ async fn trials_run_isolated_cached_and_capped() {
     let home = tempfile::tempdir().expect("temp home");
     let project_dir = tempfile::tempdir().expect("project dir");
     std::fs::write(project_dir.path().join("README.md"), "real project\n").expect("seed project");
+    for args in [
+        &["init", "-q"][..],
+        &["add", "-A"],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "-qm",
+            "base",
+        ],
+    ] {
+        let mut git = std::process::Command::new("git");
+        for var in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_PREFIX",
+        ] {
+            git.env_remove(var);
+        }
+        assert!(git
+            .current_dir(project_dir.path())
+            .args(args)
+            .status()
+            .expect("git")
+            .success());
+    }
     let marker = project_dir.path().join("bash-ran");
 
     let mock: Shared = Arc::default();
@@ -429,9 +461,11 @@ async fn trials_run_isolated_cached_and_capped() {
     let results_a = tool_results(&pool, trial_a["conversationId"].as_str().unwrap()).await;
     let results_b = tool_results(&pool, trial_b["conversationId"].as_str().unwrap()).await;
     assert!(
-        results_a
-            .iter()
-            .any(|r| r.starts_with("status:") && r.contains("Operation not permitted")),
+        results_a.iter().any(|r| if cfg!(target_os = "macos") {
+            r.starts_with("status:") && r.contains("Operation not permitted")
+        } else {
+            r == "bash: not available in a trial"
+        }),
         "{results_a:?}"
     );
     assert!(
