@@ -6,6 +6,7 @@ members = [
   "crates/security",
   "crates/server",
   "crates/cli",
+  "crates/supervisor",
   "crates/auth",
   "crates/knowledge-graph",
 ]

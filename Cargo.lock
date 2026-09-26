@@ -3133,6 +3133,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rushdino-supervisor"
+version = "0.1.1"
+dependencies = [
+ "hex",
+ "hmac",
+ "libc",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "rustc-demangle"
 version = "0.1.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
