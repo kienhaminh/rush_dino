@@ -75,19 +75,80 @@ async fn resolves_valid_default_openai_profile_from_profile_secrets() {
 }
 
 #[test]
-fn rejects_missing_default_profile_without_legacy_fallback() {
+fn rejects_missing_default_profile_when_no_credentials() {
     let config = AppConfig {
         active_provider: Provider::OpenAI,
+        ollama: rushdino_common::config::OllamaConfig {
+            base_url: "".to_owned(),
+            model: "".to_owned(),
+        },
         ..AppConfig::default()
     };
-    let credentials = CredentialsConfig {
-        openai_api_key: Some("sk-legacy".to_owned()),
-        ..CredentialsConfig::default()
-    };
+    let credentials = CredentialsConfig::default();
 
     let err = validate_default_profile_execution(&config, &credentials)
-        .expect_err("missing default profile must fail");
+        .expect_err("missing credentials and default profile must fail");
     assert!(err.to_string().contains("default_profile_id is not set"));
+}
+
+#[tokio::test]
+async fn auto_selects_openai_from_api_key() {
+    let config = AppConfig::default();
+
+    let mut credentials = CredentialsConfig {
+        openai_api_key: Some("sk-direct-openai".to_owned()),
+        ..CredentialsConfig::default()
+    };
+    let temp_path = temp_credentials_path();
+
+    let resolved = resolve_default_profile_provider(&config, &mut credentials, temp_path.as_path())
+        .await
+        .expect("should auto-select openai");
+
+    assert_eq!(resolved.profile_id, "openai");
+    assert_eq!(resolved.provider_kind, Provider::OpenAI);
+
+    let _ = fs::remove_file(temp_path);
+}
+
+#[tokio::test]
+async fn auto_selects_anthropic_when_only_anthropic_present() {
+    let config = AppConfig::default();
+
+    let mut credentials = CredentialsConfig {
+        anthropic_api_key: Some("sk-ant-direct".to_owned()),
+        ..CredentialsConfig::default()
+    };
+    let temp_path = temp_credentials_path();
+
+    let resolved = resolve_default_profile_provider(&config, &mut credentials, temp_path.as_path())
+        .await
+        .expect("should auto-select anthropic");
+
+    assert_eq!(resolved.profile_id, "anthropic");
+    assert_eq!(resolved.provider_kind, Provider::Anthropic);
+
+    let _ = fs::remove_file(temp_path);
+}
+
+#[tokio::test]
+async fn prioritizes_openai_over_anthropic_when_both_present() {
+    let config = AppConfig::default();
+
+    let mut credentials = CredentialsConfig {
+        openai_api_key: Some("sk-openai".to_owned()),
+        anthropic_api_key: Some("sk-ant".to_owned()),
+        ..CredentialsConfig::default()
+    };
+    let temp_path = temp_credentials_path();
+
+    let resolved = resolve_default_profile_provider(&config, &mut credentials, temp_path.as_path())
+        .await
+        .expect("should prioritize openai");
+
+    assert_eq!(resolved.provider_kind, Provider::OpenAI);
+
+    let _ = fs::remove_file(temp_path);
 }
 
 #[tokio::test]

@@ -47,8 +47,8 @@ async fn scheduler_claim_blocks_manual_nonreentrant_run_before_receipt_insert() 
             schedule: CronScheduleInput::Every {
                 interval_seconds: 300,
             },
-            target: CronTargetInput::WorkRun {
-                work_id: "template-work".to_owned(),
+            target: CronTargetInput::PlanRun {
+                plan_id: "template-work".to_owned(),
                 input: None,
             },
             enabled: Some(true),

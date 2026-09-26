@@ -34,9 +34,12 @@ pub struct PersistTeammateInput {
     pub skills: Option<String>,
     pub inbox_enabled: Option<bool>,
     pub data_capable: bool,
+    pub claim_tags: Option<String>,
+    /// Create only: fail instead of overwriting an agent with the same id.
+    pub create: bool,
 }
 
-/// Work the operator (or another agent) wants a named teammate to take.
+/// Plan the operator (or another agent) wants a named teammate to take.
 #[derive(Debug, Clone)]
 pub struct AssignWorkInput {
     pub agent_id: String,
@@ -106,6 +109,11 @@ pub fn persist_teammate(
     }
 
     let existing = manager.get(&name);
+    if input.create && existing.is_some() {
+        return Err(AppError::Conflict(format!(
+            "an agent with id {name:?} already exists"
+        )));
+    }
     let system_prompt = if input.system_prompt.trim().is_empty() {
         existing
             .as_ref()
@@ -141,6 +149,9 @@ pub fn persist_teammate(
         inbox_enabled: input
             .inbox_enabled
             .unwrap_or_else(|| existing.as_ref().map(|t| t.inbox_enabled).unwrap_or(true)),
+        claim_tags: input
+            .claim_tags
+            .or_else(|| existing.as_ref().and_then(|t| t.claim_tags.clone())),
         sandbox_policy: existing.as_ref().and_then(|t| t.sandbox_policy.clone()),
     };
 

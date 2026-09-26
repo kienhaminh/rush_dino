@@ -26,6 +26,9 @@ pub struct UsageMetricSnapshot {
     pub prompt_tokens: i64,
     pub completion_tokens: i64,
     pub total_tokens: i64,
+    pub cache_read_tokens: Option<i64>,
+    pub cache_write_tokens: Option<i64>,
+    pub context_tokens: Option<i64>,
     pub created_at: String,
 }
 
@@ -53,8 +56,9 @@ impl UsageMetricsStore {
         let now = Utc::now().to_rfc3339();
         sqlx::query(
             "INSERT INTO usage_metrics \
-             (id, conversation_id, provider, model, auth_method, prompt_tokens, completion_tokens, total_tokens, created_at, ttft_ms, total_ms) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+             (id, conversation_id, provider, model, auth_method, prompt_tokens, completion_tokens, total_tokens, created_at, ttft_ms, total_ms, \
+              cache_read_tokens, cache_write_tokens, context_tokens) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         )
         .bind(id)
         .bind(conversation_id)
@@ -67,6 +71,9 @@ impl UsageMetricsStore {
         .bind(now)
         .bind(ttft_ms)
         .bind(total_ms)
+        .bind(usage.cache_read_tokens.map(i64::from))
+        .bind(usage.cache_write_tokens.map(i64::from))
+        .bind(usage.context_tokens.map(i64::from))
         .execute(self.pool.as_ref())
         .await?;
         Ok(())
@@ -122,7 +129,8 @@ impl UsageMetricsStore {
         conversation_id: &str,
     ) -> Result<Option<UsageMetricSnapshot>> {
         let row = sqlx::query(
-            "SELECT provider, model, prompt_tokens, completion_tokens, total_tokens, created_at \
+            "SELECT provider, model, prompt_tokens, completion_tokens, total_tokens, \
+                    cache_read_tokens, cache_write_tokens, context_tokens, created_at \
              FROM usage_metrics \
              WHERE conversation_id = ?1 \
              ORDER BY created_at DESC \
@@ -138,6 +146,9 @@ impl UsageMetricsStore {
             prompt_tokens: row.get("prompt_tokens"),
             completion_tokens: row.get("completion_tokens"),
             total_tokens: row.get("total_tokens"),
+            cache_read_tokens: row.get("cache_read_tokens"),
+            cache_write_tokens: row.get("cache_write_tokens"),
+            context_tokens: row.get("context_tokens"),
             created_at: row.get("created_at"),
         }))
     }
@@ -181,6 +192,7 @@ mod tests {
             prompt_tokens: 10,
             completion_tokens: 5,
             total_tokens: 15,
+            ..Default::default()
         };
         store
             .insert_usage(
@@ -201,6 +213,7 @@ mod tests {
             prompt_tokens: 20,
             completion_tokens: 10,
             total_tokens: 30,
+            ..Default::default()
         };
         store
             .insert_usage(
@@ -266,6 +279,7 @@ mod tests {
             prompt_tokens: 50,
             completion_tokens: 20,
             total_tokens: 70,
+            ..Default::default()
         };
         store
             .insert_usage(

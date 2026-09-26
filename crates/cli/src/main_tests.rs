@@ -133,35 +133,31 @@ fn command_variants_parse_for_all_supported_argv() {
             ],
             "Agents",
         ),
+        ("plan_list_parses", &["rushdino", "plan", "list"], "Plan"),
         (
-            "workflow_list_parses",
-            &["rushdino", "workflow", "list"],
-            "Workflow",
+            "plan_get_parses_with_id",
+            &["rushdino", "plan", "get", "work-abc"],
+            "Plan",
         ),
         (
-            "workflow_get_parses_with_id",
-            &["rushdino", "workflow", "get", "work-abc"],
-            "Workflow",
+            "plan_pause_parses",
+            &["rushdino", "plan", "pause", "work-abc", "--json"],
+            "Plan",
         ),
         (
-            "workflow_pause_parses",
-            &["rushdino", "workflow", "pause", "work-abc", "--json"],
-            "Workflow",
+            "plan_resume_parses",
+            &["rushdino", "plan", "resume", "work-abc"],
+            "Plan",
         ),
         (
-            "workflow_resume_parses",
-            &["rushdino", "workflow", "resume", "work-abc"],
-            "Workflow",
+            "plan_cancel_parses",
+            &["rushdino", "plan", "cancel", "work-abc"],
+            "Plan",
         ),
         (
-            "workflow_cancel_parses",
-            &["rushdino", "workflow", "cancel", "work-abc"],
-            "Workflow",
-        ),
-        (
-            "workflow_retry_parses",
-            &["rushdino", "workflow", "retry", "work-abc", "--json"],
-            "Workflow",
+            "plan_retry_parses",
+            &["rushdino", "plan", "retry", "work-abc", "--json"],
+            "Plan",
         ),
         (
             "approvals_list_parses",
@@ -350,7 +346,7 @@ fn command_variants_parse_for_all_supported_argv() {
         let matches_expected = match expected {
             "Sessions" => matches!(&cli.command, Command::Sessions(_)),
             "Agents" => matches!(&cli.command, Command::Agents(_)),
-            "Workflow" => matches!(&cli.command, Command::Workflow(_)),
+            "Plan" => matches!(&cli.command, Command::Plan(_)),
             "Approvals" => matches!(&cli.command, Command::Approvals(_)),
             "Configure" => matches!(&cli.command, Command::Configure(_)),
             "Doctor" => matches!(&cli.command, Command::Doctor(_)),
@@ -442,7 +438,7 @@ fn retired_kanban_command_is_not_registered() {
 fn retired_workflow_execution_commands_are_not_registered() {
     for command in ["run", "create", "delete", "runs", "run-status"] {
         assert!(
-            Cli::try_parse_from(["rushdino", "workflow", command, "work-abc"]).is_err(),
+            Cli::try_parse_from(["rushdino", "plan", command, "work-abc"]).is_err(),
             "legacy workflow command {command} must not be registered"
         );
     }

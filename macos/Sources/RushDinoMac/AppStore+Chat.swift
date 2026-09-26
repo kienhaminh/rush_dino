@@ -7,7 +7,7 @@ extension AppStore {
     var showsChat: Bool {
         switch selection {
         case .conversation, .workspace(.chat), nil: true
-        case .workspace, .settings: false
+        case .workspace, .project, .settings: false
         }
     }
 
@@ -68,6 +68,7 @@ extension AppStore {
             pendingApprovals = []
             pendingInputRequests = []
             stoppedMessageIDs = []
+            latestMetrics = nil
             error = nil
             await reloadHistory()
         }
@@ -76,5 +77,27 @@ extension AppStore {
     /// Puts an earlier message back in the composer for editing.
     func editInComposer(_ text: String) {
         composerText = text
+    }
+
+    /// Switch the chat to another model: set the profile's default model and
+    /// make it the default profile. The conversation stays; the server sends
+    /// the new model only the recent exchanges.
+    func switchChatModel(profileID: String, model: String) {
+        guard let api, !profileSwitchPending else { return }
+        if profileID == defaultProfileID, currentProfile?.defaultModel == model { return }
+        profileSwitchPending = true
+        Task {
+            defer { profileSwitchPending = false }
+            do {
+                try await api.setProfileModel(id: profileID, model: model)
+                try await api.setDefaultProfile(id: profileID)
+            } catch {
+                self.error = "Could not switch model: \(error.localizedDescription)"
+                return
+            }
+            provider = (try? await api.get("/healthz", as: HealthResponse.self))?.provider
+            await loadProfiles()
+            error = nil
+        }
     }
 }

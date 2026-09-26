@@ -14,8 +14,8 @@ mod engine_chat;
 mod engine_cron;
 pub mod engine_deps;
 mod engine_mgmt;
+mod engine_plan_nodes;
 mod engine_progress;
-mod engine_work_nodes;
 pub mod inbox_dispatcher;
 pub mod knowledge_graph;
 pub mod memory;
@@ -48,9 +48,10 @@ pub use runtime::{
 };
 pub use skill_manager::{Skill, SkillManager};
 pub use system_broker::{
-    InputFieldOption, InputFieldSpec, InputFieldType, InputRequest, InputRequestKind,
-    InputRequestPayload, InputRequestResult, InputRequestSpec, InputRequestStatus,
-    SharedSystemBroker, ShellExecRequest, ShellExecResult, SystemBroker, WorkToolContext,
+    CodingAgentOutcome, CodingAgentTask, InputFieldOption, InputFieldSpec, InputFieldType,
+    InputRequest, InputRequestKind, InputRequestPayload, InputRequestResult, InputRequestSpec,
+    InputRequestStatus, PlanToolContext, SharedSystemBroker, ShellExecRequest, ShellExecResult,
+    SystemBroker,
 };
 pub use tool_registry::{Tool, ToolRegistry};
 pub use usage_metrics_store::{UsageMetricRow, UsageMetricSnapshot, UsageMetricsStore};

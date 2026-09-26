@@ -17,19 +17,19 @@ use crate::{
     memory::MemoryManager,
     skill_manager::SkillManager,
     system_broker::{
-        InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult, SystemBroker,
-        WorkToolContext,
+        InputRequest, InputRequestResult, PlanToolContext, ShellExecRequest, ShellExecResult,
+        SystemBroker,
     },
     tool_registry::{SessionToolContext, Tool, ToolRegistry},
     tools::{
         bash::{with_tool_execution_context, ToolExecutionContext},
-        work::with_tool_call_id,
+        plan::with_tool_call_id,
     },
 };
 
 #[derive(Default)]
 struct MockBroker {
-    work_calls: Mutex<Vec<(WorkToolContext, Value)>>,
+    plan_calls: Mutex<Vec<(PlanToolContext, Value)>>,
     starts: Mutex<Vec<(String, String, Option<String>)>>,
     reject_start: bool,
 }
@@ -44,18 +44,18 @@ impl SystemBroker for MockBroker {
         Err(AppError::Agent("unexpected input request".into()))
     }
 
-    async fn work(&self, context: WorkToolContext, args: Value) -> Result<Value> {
-        self.work_calls
+    async fn plan(&self, context: PlanToolContext, args: Value) -> Result<Value> {
+        self.plan_calls
             .lock()
             .unwrap()
             .push((context, args.clone()));
-        if args != json!({"action":"get", "workId":"template-work"}) {
-            return Err(AppError::Validation("unexpected Work lookup".into()));
+        if args != json!({"action":"get", "planId":"template-work"}) {
+            return Err(AppError::Validation("unexpected Plan lookup".into()));
         }
-        Ok(json!({"workId":"template-work", "state":"draft"}))
+        Ok(json!({"planId":"template-work", "state":"draft"}))
     }
 
-    async fn start_scheduled_work(
+    async fn start_scheduled_plan(
         &self,
         template_id: &str,
         cron_run_id: &str,
@@ -67,9 +67,9 @@ impl SystemBroker for MockBroker {
             input.map(str::to_owned),
         ));
         if self.reject_start {
-            return Err(AppError::Agent("scheduled Work broker unavailable".into()));
+            return Err(AppError::Agent("scheduled Plan broker unavailable".into()));
         }
-        Ok(json!({"workId":"launched-work", "state":"executing"}))
+        Ok(json!({"planId":"launched-work", "state":"executing"}))
     }
 
     async fn resolve_secrets(&self, input: String) -> String {
@@ -121,7 +121,7 @@ async fn setup() -> (Arc<CronManager>, Arc<sqlx::SqlitePool>, AgentTurnCtx) {
     (Arc::new(CronManager::new(pool.clone())), pool, ctx)
 }
 
-async fn add_work_job(manager: &CronManager) -> String {
+async fn add_plan_job(manager: &CronManager) -> String {
     manager
         .create_job(CreateCronJobInput {
             name: "scheduled-work".into(),
@@ -129,8 +129,8 @@ async fn add_work_job(manager: &CronManager) -> String {
             schedule: CronScheduleInput::Every {
                 interval_seconds: 3600,
             },
-            target: CronTargetInput::WorkRun {
-                work_id: "template-work".into(),
+            target: CronTargetInput::PlanRun {
+                plan_id: "template-work".into(),
                 input: Some("publish weekly summary".into()),
             },
             enabled: Some(true),
@@ -156,11 +156,11 @@ async fn invoke(
 }
 
 #[tokio::test]
-async fn manual_work_run_is_scoped_and_keeps_nonreentrant_receipt_open() {
+async fn manual_plan_run_is_scoped_and_keeps_nonreentrant_receipt_open() {
     let (manager, _, ctx) = setup().await;
     let broker = Arc::new(MockBroker::default());
     let tool = cron_manage_tool(manager.clone(), ctx, broker.clone());
-    let job_id = add_work_job(&manager).await;
+    let job_id = add_plan_job(&manager).await;
 
     let output = invoke(
         &tool,
@@ -171,18 +171,18 @@ async fn manual_work_run_is_scoped_and_keeps_nonreentrant_receipt_open() {
     .await
     .unwrap();
     assert_eq!(
-        serde_json::from_str::<Value>(&output).unwrap()["workId"],
+        serde_json::from_str::<Value>(&output).unwrap()["planId"],
         "launched-work"
     );
 
-    let lookups = broker.work_calls.lock().unwrap();
+    let lookups = broker.plan_calls.lock().unwrap();
     assert_eq!(lookups.len(), 1);
     assert_eq!(lookups[0].0.conversation_id, "external-chat");
     assert_eq!(lookups[0].0.run_id, "foreground-run");
     assert_eq!(lookups[0].0.tool_call_id, "provider-call-1");
     assert_eq!(
         lookups[0].1,
-        json!({"action":"get", "workId":"template-work"})
+        json!({"action":"get", "planId":"template-work"})
     );
     drop(lookups);
     let starts = broker.starts.lock().unwrap();
@@ -195,7 +195,7 @@ async fn manual_work_run_is_scoped_and_keeps_nonreentrant_receipt_open() {
     let runs = manager.list_runs(&job_id, 10).await.unwrap();
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].status, CronRunStatus::Running);
-    assert_eq!(runs[0].work_id.as_deref(), Some("launched-work"));
+    assert_eq!(runs[0].plan_id.as_deref(), Some("launched-work"));
     assert!(runs[0].completed_at.is_none());
     assert_eq!(
         manager.get_job(&job_id).await.unwrap().state,
@@ -222,7 +222,7 @@ async fn broker_rejection_settles_the_receipt() {
         ..Default::default()
     });
     let tool = cron_manage_tool(manager.clone(), ctx, broker);
-    let job_id = add_work_job(&manager).await;
+    let job_id = add_plan_job(&manager).await;
 
     let error = invoke(
         &tool,
@@ -234,11 +234,11 @@ async fn broker_rejection_settles_the_receipt() {
     .unwrap_err();
     assert!(error
         .to_string()
-        .contains("scheduled Work broker unavailable"));
+        .contains("scheduled Plan broker unavailable"));
     let runs = manager.list_runs(&job_id, 10).await.unwrap();
     assert_eq!(runs[0].status, CronRunStatus::Error);
     assert!(runs[0].completed_at.is_some());
-    assert!(runs[0].work_id.is_none());
+    assert!(runs[0].plan_id.is_none());
     assert_eq!(
         manager.get_job(&job_id).await.unwrap().state,
         CronJobState::Error

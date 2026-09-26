@@ -1,0 +1,374 @@
+use crate::support;
+
+use std::path::Path;
+
+use axum::{
+    body::{to_bytes, Body},
+    http::{Method, Request, StatusCode},
+};
+use rushdino_common::config::{AuthMethod, Provider, ProviderProfile};
+use serde_json::{json, Value};
+use tower::util::ServiceExt;
+
+async fn create_test_app(home: &Path) -> axum::Router {
+    let profile = ProviderProfile {
+        id: "offline-ollama".to_owned(),
+        name: "Offline Ollama".to_owned(),
+        provider_kind: Provider::Ollama,
+        auth_method: AuthMethod::None,
+        default_model: "llama3.2".to_owned(),
+        base_url: Some("http://127.0.0.1:11434".to_owned()),
+    };
+    support::create_test_app(home, vec![profile]).await
+}
+
+async fn send_json(
+    app: &axum::Router,
+    method: Method,
+    uri: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .expect("build request"),
+        )
+        .await
+        .expect("send request");
+    let status = response.status();
+    let payload = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("read response body");
+    (
+        status,
+        serde_json::from_slice(&payload).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn test_project_lifecycle_and_plan_management_e2e() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let app = create_test_app(dir.path()).await;
+
+    // 1. Initially projects list is empty
+    let (status, body) = send_json(&app, Method::GET, "/api/projects", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["items"].as_array().map(|a| a.len()), Some(0));
+
+    // 2. Reject project creation with empty name
+    let (status, err) = send_json(
+        &app,
+        Method::POST,
+        "/api/projects",
+        json!({ "name": "   ", "description": "Invalid" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(err["error"].as_str().unwrap_or("").contains("name"));
+
+    // 3. Create a valid project
+    let (status, created) = send_json(
+        &app,
+        Method::POST,
+        "/api/projects",
+        json!({
+            "name": "RushDino Mobile",
+            "description": "Native iOS/macOS client",
+            "path": "/workspace/mobile"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let project_id = created["id"].as_str().expect("project id must be string");
+    assert!(project_id.starts_with("proj_"));
+    assert_eq!(created["name"], "RushDino Mobile");
+    assert_eq!(created["description"], "Native iOS/macOS client");
+    assert_eq!(created["path"], "/workspace/mobile");
+    assert_eq!(created["planCount"], 0);
+
+    // 4. List projects shows the newly created project
+    let (status, list) = send_json(&app, Method::GET, "/api/projects", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let items = list["items"].as_array().expect("items array");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["id"], project_id);
+    assert_eq!(items[0]["name"], "RushDino Mobile");
+
+    // 5. Get project detail
+    let (status, detail) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/projects/{project_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["project"]["id"], project_id);
+    assert_eq!(detail["plans"].as_array().map(|a| a.len()), Some(0));
+
+    // 6. Update project
+    let (status, updated) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/projects/{project_id}"),
+        json!({
+            "name": "RushDino Desktop & Mobile",
+            "description": "Cross-platform clients"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["name"], "RushDino Desktop & Mobile");
+    assert_eq!(updated["description"], "Cross-platform clients");
+    assert_eq!(updated["path"], "/workspace/mobile");
+
+    // 7. Test linking a plan
+    // First, link nonexistent plan fails with 404
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/projects/{project_id}/plans"),
+        json!({ "planId": "nonexistent_work_id" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Insert a dummy plan directly into DB to test linking
+    let db_path = dir.path().join("data.db");
+    let pool = rushdino_common::db::init_pool(&db_path)
+        .await
+        .expect("pool");
+    let plan_id = "work_test_12345";
+    let rev_id = "rev_test_12345";
+    sqlx::query(
+        "INSERT INTO works (
+            work_id, owner_id, command_id, request, objective, criteria_json,
+            conversation_id, admission_json, budget_limits_json, deadline_at,
+            state, reason, work_version, event_cursor, revision_id, created_at, updated_at
+        ) VALUES (
+            ?, 'operator', 'cmd_1', 'request', 'Build release candidate', '[]',
+            'desktop', '{}', '{}', '2026-09-26T01:00:00Z',
+            'executing', 'running', 1, 1, ?,
+            '2026-09-26T00:00:00Z', '2026-09-26T00:00:00Z'
+        )",
+    )
+    .bind(plan_id)
+    .bind(rev_id)
+    .execute(&pool)
+    .await
+    .expect("insert work");
+
+    sqlx::query(
+        "INSERT INTO workflow_revisions (revision_id, owner_id, work_id, ordinal, graph_json, graph_digest, created_at)
+         VALUES (?, 'operator', ?, 1, ?, 'digest_1', '2026-09-26T00:00:00Z')",
+    )
+    .bind(rev_id)
+    .bind(plan_id)
+    .bind(
+        json!({
+            "schemaVersion": 1,
+            "objective": "Build release candidate",
+            "criteria": ["Compile binaries", "Pass all tests"],
+            "nodes": [],
+            "maxConcurrency": 2
+        })
+        .to_string(),
+    )
+    .execute(&pool)
+    .await
+    .expect("insert revision");
+
+    // Now link this plan to project
+    let (status, link_res) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/projects/{project_id}/plans"),
+        json!({ "planId": plan_id }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(link_res["ok"], true);
+
+    // Linking again is idempotent
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/projects/{project_id}/plans"),
+        json!({ "planId": plan_id }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // List project plans
+    let (status, project_plans) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/projects/{project_id}/plans"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let pw_items = project_plans["items"].as_array().expect("items array");
+    assert_eq!(pw_items.len(), 1);
+    assert_eq!(pw_items[0]["planId"], plan_id);
+    assert_eq!(pw_items[0]["objective"], "Build release candidate");
+
+    // Project summary shows updated planCount = 1
+    let (status, list) = send_json(&app, Method::GET, "/api/projects", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["items"][0]["planCount"], 1);
+
+    // 8. Unlink plan
+    let (status, unlink_res) = send_json(
+        &app,
+        Method::DELETE,
+        &format!("/api/projects/{project_id}/plans/{plan_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(unlink_res["ok"], true);
+
+    // Project plans list is now empty
+    let (status, project_plans) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/projects/{project_id}/plans"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(project_plans["items"].as_array().map(|a| a.len()), Some(0));
+
+    // But the plan itself still exists in works
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM works WHERE work_id=?)")
+        .bind(plan_id)
+        .fetch_one(&pool)
+        .await
+        .expect("query scalar");
+    assert!(exists, "underlying plan must not be deleted when unlinking");
+
+    // 9. Folder management for project
+    // 9a. Reject empty folder path
+    let (status, err) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/projects/{project_id}/folders"),
+        json!({ "path": "   " }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(err["error"].as_str().unwrap_or("").contains("path"));
+
+    // 9b. Add folder with explicit name
+    let (status, folder1) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/projects/{project_id}/folders"),
+        json!({
+            "path": "/workspace/src",
+            "name": "Source Code"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(folder1["path"], "/workspace/src");
+    assert_eq!(folder1["name"], "Source Code");
+    let folder1_id = folder1["id"].as_str().expect("folder id");
+
+    // 9c. Add folder without name (defaults to directory basename)
+    let (status, folder2) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/projects/{project_id}/folders"),
+        json!({
+            "path": "/workspace/documentation"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(folder2["path"], "/workspace/documentation");
+    assert_eq!(folder2["name"], "documentation");
+
+    // 9d. Adding duplicate folder returns existing folder (idempotent)
+    let (status, dup) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/projects/{project_id}/folders"),
+        json!({
+            "path": "/workspace/src"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(dup["id"], folder1["id"]);
+
+    // 9e. List project folders
+    let (status, folders_list) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/projects/{project_id}/folders"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(folders_list["items"].as_array().map(|a| a.len()), Some(3));
+
+    // 9f. Project detail includes folders
+    let (status, detail_with_folders) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/projects/{project_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        detail_with_folders["project"]["folders"]
+            .as_array()
+            .map(|a| a.len()),
+        Some(3)
+    );
+
+    // 9g. Remove folder
+    let (status, del_f_res) = send_json(
+        &app,
+        Method::DELETE,
+        &format!("/api/projects/{project_id}/folders/{folder1_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(del_f_res["ok"], true);
+
+    let (status, folders_after) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/projects/{project_id}/folders"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(folders_after["items"].as_array().map(|a| a.len()), Some(2));
+
+    // 10. Delete project
+    let (status, del_res) = send_json(
+        &app,
+        Method::DELETE,
+        &format!("/api/projects/{project_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(del_res["ok"], true);
+
+    // List is now empty
+    let (status, list) = send_json(&app, Method::GET, "/api/projects", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["items"].as_array().map(|a| a.len()), Some(0));
+}

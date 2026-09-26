@@ -1,5 +1,6 @@
 pub mod agent_inbox;
 pub mod bash;
+pub mod coding_agent;
 pub mod conversation_history;
 pub mod cron_tools;
 pub mod delegate_to_agent;
@@ -12,10 +13,10 @@ pub mod image;
 pub mod knowledge_graph;
 pub mod memory_search;
 pub mod memory_write;
+pub mod plan;
 pub mod present_message;
 pub mod request_user_input;
 pub mod session_tools;
 pub mod spawn_agent;
 pub mod web_fetch;
 pub mod web_search;
-pub mod work;

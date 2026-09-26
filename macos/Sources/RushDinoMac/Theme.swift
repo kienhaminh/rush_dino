@@ -16,6 +16,7 @@ enum Theme {
 
     /// Type scale (pt).
     static let title: CGFloat = 20
+    static let headline: CGFloat = 17
     static let body: CGFloat = 15
     static let secondary: CGFloat = 13
     static let micro: CGFloat = 11

@@ -19,6 +19,7 @@ fn sample_template(name: &str) -> AgentTemplate {
         color: None,
         model: None,
         inbox_enabled: false,
+        claim_tags: None,
         sandbox_policy: None,
     }
 }
@@ -145,11 +146,12 @@ fn markdown_parse_save_and_get_round_trips() {
 }
 
 #[test]
-fn markdown_with_retired_claim_metadata_remains_loadable() {
+fn markdown_with_claim_metadata_remains_loadable() {
     let content = "---\nname: legacy-agent\ndescription: Existing profile\nclaims_tasks: false\nclaim_tags: code, review\n---\n\nKeep this agent available.";
-    let template = parse_agent_markdown(content).expect("legacy front matter is ignored");
+    let template = parse_agent_markdown(content).expect("markdown agent should be parsed");
     assert_eq!(template.name, "legacy-agent");
     assert_eq!(template.system_prompt, "Keep this agent available.");
+    assert_eq!(template.claim_tags.as_deref(), Some("code, review"));
 }
 
 #[test]
@@ -198,7 +200,7 @@ fn bundled_agent_templates_define_expected_team_skills() {
     assert_eq!(planner.skills.as_deref(), Some("skill-creator"));
     assert_eq!(
         workflow_generator.skills.as_deref(),
-        Some("workflow-orchestration")
+        Some("plan-orchestration")
     );
     assert!(writer.skills.is_none());
 }

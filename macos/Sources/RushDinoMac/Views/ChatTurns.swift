@@ -37,30 +37,46 @@ struct UserTurn: View {
     }
 }
 
-/// Agent turn: meta line, moss rule, markdown body, then its tool lines.
-struct AssistantTurn: View {
-    let message: ChatMessage
-    let tools: [ChatMessage]
+/// Agent reply to one operator message: prose and folded tool steps in the
+/// order they happened, with hover actions underneath.
+struct AgentTurnView: View {
+    let turn: AgentTurn
     /// Non-nil while this turn is the live run.
     let streamingSince: Date?
     var stopped = false
     /// Set on the latest finished turn: sends the prompt that produced it again.
     var askAgain: (() -> Void)?
 
-    @State private var pulse = false
     @State private var hovering = false
 
-    private var hasContent: Bool {
-        !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    private var live: Bool { streamingSince != nil }
+
+    private var thinking: Bool {
+        live && !turn.endsWithText && !turn.steps.contains { $0.state == .running }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                label
-                if streamingSince == nil {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(turn.segments) { segment in
+                switch segment {
+                case .text(let message):
+                    MarkdownText(source: message.content)
+                        .frame(maxWidth: Theme.turnWidth, alignment: .leading)
+                case .steps(let steps):
+                    ToolStepsView(steps: steps, live: live)
+                }
+            }
+            if thinking { ThinkingIndicator() }
+            if !live {
+                HStack(spacing: 6) {
+                    if let repliedAt = turn.repliedAt { Meta(text: shortTime(repliedAt)) }
+                    if turn.segments.isEmpty {
+                        Meta(text: stopped ? "Stopped before replying." : "No reply.")
+                    } else if stopped {
+                        Meta(text: "· stopped")
+                    }
                     TurnActions(visible: hovering) {
-                        if hasContent { CopyButton(text: message.content) }
+                        if !turn.text.isEmpty { CopyButton(text: turn.text) }
                         if let askAgain {
                             TurnActionButton(
                                 symbol: "arrow.clockwise",
@@ -70,64 +86,22 @@ struct AssistantTurn: View {
                         }
                     }
                 }
-            }
-            HStack(alignment: .top, spacing: 12) {
-                Capsule()
-                    .fill(stopped ? Theme.ash : Theme.moss)
-                    .frame(width: 2)
-                    .opacity(streamingSince != nil ? (pulse ? 1 : 0.35) : 1)
-                    .animation(
-                        streamingSince != nil
-                            ? .easeInOut(duration: 0.8).repeatForever(autoreverses: true) : .default,
-                        value: pulse
-                    )
-                    .onAppear { pulse = streamingSince != nil }
-                    .onChange(of: streamingSince == nil) { pulse = streamingSince != nil }
-                if hasContent {
-                    MarkdownText(source: message.content)
-                        .frame(maxWidth: Theme.turnWidth, alignment: .leading)
-                } else {
-                    Color.clear.frame(height: 18)
-                }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            if !tools.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(tools) { ToolEventRow(message: $0) }
-                }
-                .padding(.top, 4)
+                .padding(.top, -6)
             }
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
     }
-
-    @ViewBuilder private var label: some View {
-        if let streamingSince {
-            TimelineView(.periodic(from: streamingSince, by: 1)) { context in
-                let seconds = max(0, Int(context.date.timeIntervalSince(streamingSince)))
-                Meta(text: String(format: "rushdino · %d:%02d", seconds / 60, seconds % 60))
-            }
-        } else {
-            let time = message.createdAt.map { " · \(shortTime($0))" } ?? ""
-            Meta(text: "rushdino\(time)\(stopped ? " · stopped" : "")")
-        }
-    }
 }
 
-/// Inline mono line for tool activity; the glyph encodes completion.
-struct ToolEventRow: View {
-    let message: ChatMessage
-
+private struct ThinkingIndicator: View {
     var body: some View {
-        let running = message.content.hasSuffix("running")
-        HStack(spacing: 8) {
-            Text(running ? "…" : "✓")
-                .font(.system(size: Theme.micro, weight: .semibold, design: .monospaced))
-                .foregroundStyle(running ? Theme.amber : Theme.moss)
-            Meta(text: message.content)
+        TimelineView(.periodic(from: .now, by: 0.4)) { context in
+            let phase = Int(context.date.timeIntervalSinceReferenceDate / 0.4) % 4
+            Text("Thinking" + String(repeating: ".", count: phase))
+                .font(.system(size: Theme.secondary))
+                .foregroundStyle(Theme.ash)
         }
-        .padding(.leading, 14)
     }
 }
 
@@ -180,8 +154,13 @@ private struct CopyButton: View {
     }
 }
 
-/// RFC3339-ish timestamps collapse to HH:MM; anything else passes through.
+/// RFC3339 timestamps become local HH:MM; other RFC3339-ish text keeps its
+/// own HH:MM; anything else passes through.
 func shortTime(_ timestamp: String) -> String {
+    let wholeSeconds = timestamp.replacingOccurrences(of: #"\.\d+"#, with: "", options: .regularExpression)
+    if let date = ISO8601DateFormatter().date(from: wholeSeconds) {
+        return date.formatted(date: .omitted, time: .shortened)
+    }
     let chars = Array(timestamp)
     if chars.count >= 16, chars[4] == "-", chars[7] == "-", chars[10] == "T" || chars[10] == " " {
         return String(chars[11..<16])

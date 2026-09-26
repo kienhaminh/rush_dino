@@ -21,6 +21,8 @@ ipnet = { workspace = true }
 sha2.workspace = true
 axum.workspace = true
 chrono.workspace = true
+dirs.workspace = true
+libc = "0.2"
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true

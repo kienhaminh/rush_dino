@@ -5,6 +5,7 @@ pub mod config;
 pub mod db;
 pub mod error;
 pub mod init;
+pub mod jev;
 pub mod models;
 pub mod orchestration;
 pub mod release_check;

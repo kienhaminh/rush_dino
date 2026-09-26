@@ -1,0 +1,110 @@
+//! A desktop turn over the WebSocket records the provider's reported prompt
+//! cache usage and the context size of the last call, and the conversation
+//! detail exposes both as `latestMetrics`. Writes the metrics to
+//! `$CARGO_TARGET_TMPDIR/usage_cache_metrics.json`.
+use crate::support;
+
+use std::{path::Path, time::Duration};
+
+use axum::{routing::post, Json, Router};
+use futures::{SinkExt, StreamExt};
+use rushdino_common::config::{AuthMethod, Provider, ProviderProfile};
+use serde_json::{json, Value};
+use tokio::net::TcpListener;
+use tokio_tungstenite::{connect_async, tungstenite::Message};
+
+async fn mock_completions(Json(_body): Json<Value>) -> String {
+    let text = json!({
+        "id": "x",
+        "object": "chat.completion.chunk",
+        "choices": [{"index": 0, "delta": {"content": "cached reply"}, "finish_reason": "stop"}],
+    });
+    let usage = json!({
+        "id": "x",
+        "object": "chat.completion.chunk",
+        "choices": [],
+        "usage": {
+            "prompt_tokens": 1200,
+            "completion_tokens": 30,
+            "total_tokens": 1230,
+            "prompt_tokens_details": {"cached_tokens": 1024},
+        },
+    });
+    format!("data: {text}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
+}
+
+async fn serve(app: Router) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+    format!("http://{addr}")
+}
+
+async fn chat_over_socket(base: &str, conversation_id: &str) {
+    let ws_url = base.replacen("http://", "ws://", 1) + "/api/ws/chat";
+    let (mut socket, _) = connect_async(&ws_url).await.expect("connect websocket");
+    socket
+        .send(Message::Text(
+            json!({"conversation_id": conversation_id, "message": "hello"}).to_string(),
+        ))
+        .await
+        .expect("send chat");
+    let finished = tokio::time::timeout(Duration::from_secs(20), async {
+        while let Some(Ok(frame)) = socket.next().await {
+            let Message::Text(text) = frame else { continue };
+            let payload: Value = serde_json::from_str(&text).unwrap_or_default();
+            match payload["type"].as_str() {
+                Some("assistant_message") => return,
+                Some("error") => panic!("chat failed: {payload}"),
+                _ => {}
+            }
+        }
+        panic!("socket closed before the reply");
+    })
+    .await;
+    finished.expect("reply within timeout");
+    let _ = socket.close(None).await;
+}
+
+async fn run(home: &Path) -> Value {
+    let mock = serve(Router::new().route("/v1/chat/completions", post(mock_completions))).await;
+    let app = support::create_test_app(
+        home,
+        vec![ProviderProfile {
+            id: "cache-mock".to_owned(),
+            name: "cache-mock".to_owned(),
+            provider_kind: Provider::Ollama,
+            auth_method: AuthMethod::None,
+            default_model: "gpt-5.4".to_owned(),
+            base_url: Some(mock),
+        }],
+    )
+    .await;
+    let base = serve(app).await;
+
+    chat_over_socket(&base, "desktop").await;
+
+    let detail: Value = reqwest::get(format!("{base}/api/conversations/desktop"))
+        .await
+        .expect("get conversation")
+        .json()
+        .await
+        .expect("conversation json");
+    let metrics = detail["latestMetrics"].clone();
+    assert_eq!(metrics["promptTokens"], 1200, "{metrics}");
+    assert_eq!(metrics["cacheReadTokens"], 1024, "{metrics}");
+    assert_eq!(metrics["contextTokens"], 1230, "{metrics}");
+    assert!(
+        metrics["limitTokens"].as_i64().unwrap_or(0) > 0,
+        "{metrics}"
+    );
+    metrics
+}
+
+#[tokio::test]
+async fn websocket_turn_reports_prompt_cache_and_context_usage() {
+    let home = tempfile::tempdir().expect("temp home");
+    let metrics = run(home.path()).await;
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("usage_cache_metrics.json");
+    std::fs::write(&path, serde_json::to_string_pretty(&metrics).unwrap()).expect("write artifact");
+}

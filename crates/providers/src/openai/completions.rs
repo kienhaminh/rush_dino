@@ -69,7 +69,7 @@ pub struct CompletionsStreamOptions {
 
 /// Streaming provider for the OpenAI `/chat/completions` endpoint.
 ///
-/// Works with any OpenAI-compatible backend (Mistral, Grok, Groq, OpenRouter,
+/// Plans with any OpenAI-compatible backend (Mistral, Grok, Groq, OpenRouter,
 /// Vercel AI Gateway, Z.ai, etc.) by auto-detecting compat settings from the
 /// configured `base_url` / `provider` hint.
 #[derive(Clone)]
@@ -638,6 +638,11 @@ impl CompletionsProvider {
                                 prompt_tokens: prompt,
                                 completion_tokens: completion,
                                 total_tokens: total,
+                                cache_read_tokens: u
+                                    .pointer("/prompt_tokens_details/cached_tokens")
+                                    .and_then(Value::as_u64)
+                                    .map(|v| v as u32),
+                                ..Usage::default()
                             });
                         }
                         continue;

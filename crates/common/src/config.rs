@@ -155,6 +155,14 @@ pub struct McpServerConfig {
     pub auth_header: Option<String>,
 }
 
+/// Local coding-agent CLIs (Claude Code, Codex, ...).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CodingAgentsConfig {
+    /// Searched before `PATH` and the usual install directories.
+    #[serde(default)]
+    pub bin_dirs: Vec<PathBuf>,
+}
+
 /// Bootstrap file injection limits for the system prompt.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BootstrapConfig {
@@ -212,6 +220,8 @@ pub struct AppConfig {
     /// Tools discovered from these servers are available to all agents automatically.
     #[serde(default)]
     pub mcp_servers: Vec<McpServerConfig>,
+    #[serde(default)]
+    pub coding_agents: CodingAgentsConfig,
 }
 
 impl Default for AppConfig {
@@ -233,10 +243,10 @@ impl Default for AppConfig {
                 model: "llama3.2:latest".to_owned(),
             },
             openai: ProviderModelConfig {
-                model: "gpt-4.1-mini".to_owned(),
+                model: "gpt-5.6-terra".to_owned(),
             },
             anthropic: ProviderModelConfig {
-                model: "claude-3-5-sonnet-latest".to_owned(),
+                model: "claude-sonnet-5".to_owned(),
             },
             security: SecurityConfig::default(),
             execution: ExecutionConfig::default(),
@@ -244,20 +254,107 @@ impl Default for AppConfig {
             bootstrap: BootstrapConfig::default(),
             agent: AgentSection::default(),
             mcp_servers: Vec::new(),
+            coding_agents: CodingAgentsConfig::default(),
         }
     }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CredentialsConfig {
+    #[serde(default)]
     pub profiles: HashMap<String, ProfileSecrets>,
     pub openai_api_key: Option<String>,
     pub anthropic_api_key: Option<String>,
     pub brave_api_key: Option<String>,
+    pub typesafe_api_key: Option<String>,
     /// Gemini API key for image generation.
     pub gemini_api_key: Option<String>,
     /// HMAC-SHA256 API secret (hex-encoded 256-bit key).  Generated on `rushdino init`.
     pub api_secret: Option<String>,
+}
+
+impl CredentialsConfig {
+    pub fn effective_openai_key(&self) -> Option<&str> {
+        if let Some(key) = self
+            .openai_api_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+        {
+            return Some(key);
+        }
+        for secret in self.profiles.values() {
+            if let Some(key) = secret
+                .api_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|k| !k.is_empty())
+            {
+                if key.starts_with("sk-proj-")
+                    || (key.starts_with("sk-") && !key.starts_with("sk-ant-"))
+                {
+                    return Some(key);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn effective_anthropic_key(&self) -> Option<&str> {
+        if let Some(key) = self
+            .anthropic_api_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+        {
+            return Some(key);
+        }
+        for secret in self.profiles.values() {
+            if let Some(key) = secret
+                .api_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|k| !k.is_empty())
+            {
+                if key.starts_with("sk-ant-") {
+                    return Some(key);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn effective_openai_oauth(&self) -> Option<&str> {
+        for secret in self.profiles.values() {
+            if let Some(token) = secret
+                .access_token
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+            {
+                if token.split('.').count() == 3 {
+                    return Some(token);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn effective_anthropic_oauth(&self) -> Option<&str> {
+        for secret in self.profiles.values() {
+            if let Some(token) = secret
+                .access_token
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+            {
+                if token.starts_with("sk-ant-oat") {
+                    return Some(token);
+                }
+            }
+        }
+        None
+    }
 }
 
 impl AppConfig {
@@ -420,6 +517,7 @@ impl CredentialsConfig {
             }
         };
         env_fallback(&mut self.brave_api_key, "BRAVE_API_KEY");
+        env_fallback(&mut self.typesafe_api_key, "TYPESAFE_API_KEY");
         env_fallback(&mut self.openai_api_key, "OPENAI_API_KEY");
         env_fallback(&mut self.anthropic_api_key, "ANTHROPIC_API_KEY");
         env_fallback(&mut self.gemini_api_key, "GEMINI_API_KEY");

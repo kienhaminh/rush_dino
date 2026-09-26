@@ -301,7 +301,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn offset_and_limit_work() {
+    async fn offset_and_limit_plans() {
         let mut tmp = NamedTempFile::new().expect("create temp file");
         write!(tmp, "a\nb\nc\nd\ne").unwrap();
 

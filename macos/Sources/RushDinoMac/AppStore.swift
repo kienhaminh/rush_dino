@@ -6,6 +6,7 @@ import RushDinoCore
 enum Selection: Hashable {
     case workspace(Destination)
     case conversation(String)
+    case project(String)
     case settings
 }
 
@@ -25,11 +26,24 @@ final class AppStore {
     var error: String?
     var booted = false
 
-    var selection: Selection? = .workspace(.chat)
+    var selection: Selection? = .workspace(.chat) {
+        didSet {
+            if case .project(let id) = selection {
+                if selectedProjectID != id {
+                    selectedProjectID = id
+                    projectDetail = nil
+                    projectPlans = []
+                }
+            } else if oldValue != selection {
+                selectedProjectID = nil
+            }
+        }
+    }
     var sidebarVisible = true
+    var searchVisible = false
     static let defaultDesktopConversationID = ConversationSelection.desktopDefaultID
     /// The desktop has one chat; other threads open only via deep links
-    /// (e.g. a workflow's source), so every launch starts on the desktop chat.
+    /// (e.g. a plan's source), so every launch starts on the desktop chat.
     private(set) var selectedConversationID = AppStore.defaultDesktopConversationID
     var conversations: [ConversationSummary] = []
     var conversationActivityCount: [String: Int] = [:]
@@ -57,23 +71,72 @@ final class AppStore {
 
     var pendingApprovals: [PendingApproval] = []
     var pendingInputRequests: [InputRequest] = []
+    var latestMetrics: ConversationMetrics?
     /// Loaded JSON payloads keyed by destination.
     var resources: [Destination: JSONValue] = [:]
+    /// Uncommitted Brain edits survive navigation between workspace sections.
+    var brainDrafts: [String: String] = [:]
     var settings: SettingsData?
     /// A settings mutation is in flight; controls are disabled meanwhile.
     var settingsBusy = false
     var settingsError: String?
+    /// Detected coding-agent CLIs; nil until the first detection finishes.
+    var codingAgents: [CodingAgent]?
 
-    var workflows: [WorkflowSummary] = []
-    var selectedWorkID: String?
-    var workflowDetail: WorkflowDetail?
-    var workflowListLoading = false
-    var workflowDetailLoading = false
-    var workflowCommandPending = false
-    var workflowError: String?
+    /// Model profiles for the chat picker, loaded at boot and after every
+    /// settings mutation (credentials decide which profiles exist).
+    var profiles: [ProviderProfileSummary] = []
+    var defaultProfileID: String?
+    /// Available models per profile id, for the chat picker menu.
+    var availableModels: [String: [AvailableModel]] = [:]
+    var profilesLoading = false
+    /// A profile switch is in flight; the picker is disabled meanwhile.
+    var profileSwitchPending = false
 
-    @ObservationIgnored private var workflowListRequestID = UUID()
-    @ObservationIgnored private var workflowDetailRequestID = UUID()
+    var plans: [PlanSummary] = []
+    var selectedPlanID: String?
+    var planDetail: PlanDetail?
+    var planListLoading = false
+    var planDetailLoading = false
+    var planCommandPending = false
+    var planError: String?
+
+    var agents: [AgentSummary] = []
+    var selectedAgentID: String?
+    var agentRuntime: AgentRuntime?
+    var registeredTools: [RegisteredToolItem] = []
+    var availableSkills: [AvailableSkill] = []
+    var agentListLoading = false
+    var agentDetailLoading = false
+    var agentCommandPending = false
+    var agentError: String?
+    /// Right-side main-agent chat panel on the Agents screen.
+    var agentChatVisible = true
+    /// The detail area shows the Agents screen.
+    var showsAgents: Bool { selection == .workspace(.agents) }
+
+    var metricsReport: MetricsResponse?
+    var metricsRange: MetricsRange = .week
+    var metricsLoading = false
+    var metricsError: String?
+
+    var projects: [ProjectSummary] = []
+    var selectedProjectID: String?
+    var projectDetail: ProjectDetail?
+    var projectPlans: [PlanSummary] = []
+    var projectLoading = false
+    var projectDetailLoading = false
+    var projectCommandPending = false
+    var projectError: String?
+    var showingNewProjectSheet = false
+
+    @ObservationIgnored private var planListRequestID = UUID()
+    @ObservationIgnored private var planDetailRequestID = UUID()
+    @ObservationIgnored var agentListRequestID = UUID()
+    @ObservationIgnored var agentDetailRequestID = UUID()
+    @ObservationIgnored var metricsRequestID = UUID()
+    @ObservationIgnored var projectListRequestID = UUID()
+    @ObservationIgnored var projectDetailRequestID = UUID()
 
     @ObservationIgnored private var backend: BackendProcess?
     @ObservationIgnored private(set) var api: APIClient?
@@ -97,6 +160,8 @@ final class AppStore {
             provider = (try? await api.get("/healthz", as: HealthResponse.self))?.provider
             booted = true
             await reloadConversations()
+            await loadProjects()
+            await loadProfiles()
             await reloadHistory()
 
             let socketRequestID = UUID()
@@ -119,8 +184,13 @@ final class AppStore {
         conversationListPollingTask?.cancel()
         decisionsPollingTask?.cancel()
         conversationSocketRequestID = UUID()
-        workflowListRequestID = UUID()
-        workflowDetailRequestID = UUID()
+        planListRequestID = UUID()
+        planDetailRequestID = UUID()
+        agentListRequestID = UUID()
+        agentDetailRequestID = UUID()
+        metricsRequestID = UUID()
+        projectListRequestID = UUID()
+        projectDetailRequestID = UUID()
         socket?.close()
         backend?.stop()
     }
@@ -134,7 +204,7 @@ final class AppStore {
         let conversationID = selectedConversationID
         if override == nil { composerText = "" }
         error = nil
-        messages.append(ChatMessage(role: .user, content: text))
+        messages.append(ChatMessage(role: .user, content: text, createdAt: Date().ISO8601Format()))
         let streaming = ChatMessage(role: .assistant, content: "")
         streamingMessageId = streaming.id
         messages.append(streaming)
@@ -153,9 +223,21 @@ final class AppStore {
     }
 
     func loadDestination(_ destination: Destination) {
+        if destination == .search {
+            searchVisible = true
+            return
+        }
         selection = .workspace(destination)
-        if destination == .workflows {
-            Task { await loadWorkflows() }
+        if destination == .plans {
+            Task { await loadPlans() }
+            return
+        }
+        if destination == .agents {
+            Task { await loadAgents() }
+            return
+        }
+        if destination == .metrics {
+            Task { await loadMetricsReport() }
             return
         }
         if destination == .chat {
@@ -195,6 +277,7 @@ final class AppStore {
         pendingInputRequests = []
         stoppedMessageIDs = []
         messages = []
+        latestMetrics = nil
         Task {
             await reloadHistory(conversationID: id, requestID: requestID)
             guard selectedConversationID == id, conversationSocketRequestID == requestID else { return }
@@ -202,106 +285,106 @@ final class AppStore {
         }
     }
 
-    func openWorkflow(_ workID: String) {
-        let alreadySelected = selectedWorkID == workID
-        selection = .workspace(.workflows)
-        selectedWorkID = workID
+    func openPlan(_ planID: String) {
+        let alreadySelected = selectedPlanID == planID
+        selection = .workspace(.plans)
+        selectedPlanID = planID
         if !alreadySelected {
-            workflowDetail = nil
+            planDetail = nil
         }
     }
 
-    func loadWorkflows() async {
+    func loadPlans() async {
         guard let api else { return }
         let requestID = UUID()
-        workflowListRequestID = requestID
-        workflowListLoading = workflows.isEmpty
+        planListRequestID = requestID
+        planListLoading = plans.isEmpty
         do {
-            let response = try await api.getWorkflows()
-            guard !Task.isCancelled, requestID == workflowListRequestID else { return }
-            workflows = response.items
-            workflowListLoading = false
-            workflowError = nil
+            let response = try await api.getPlans()
+            guard !Task.isCancelled, requestID == planListRequestID else { return }
+            plans = response.items
+            planListLoading = false
+            planError = nil
         } catch {
-            guard !Task.isCancelled, requestID == workflowListRequestID else { return }
-            workflowListLoading = false
-            workflowError = "Workflows could not be loaded. Check the connection and retry."
+            guard !Task.isCancelled, requestID == planListRequestID else { return }
+            planListLoading = false
+            planError = "Plans could not be loaded. Check the connection and retry."
         }
     }
 
-    func loadWorkflow(_ workID: String) async {
+    func loadPlan(_ planID: String) async {
         guard let api else { return }
         let requestID = UUID()
-        workflowDetailRequestID = requestID
-        workflowDetailLoading = true
+        planDetailRequestID = requestID
+        planDetailLoading = true
         do {
-            let detail = try await api.getWorkflow(workID)
+            let detail = try await api.getPlan(planID)
             guard !Task.isCancelled,
-                  requestID == workflowDetailRequestID,
-                  selectedWorkID == workID,
-                  selection == .workspace(.workflows) else { return }
-            workflowDetail = detail
-            workflowDetailLoading = false
-            workflowError = nil
-            if !workflows.contains(where: { $0.workId == detail.workId }) {
-                workflows.insert(detail.summary, at: 0)
+                  requestID == planDetailRequestID,
+                  selectedPlanID == planID,
+                  selection == .workspace(.plans) else { return }
+            planDetail = detail
+            planDetailLoading = false
+            planError = nil
+            if !plans.contains(where: { $0.planId == detail.planId }) {
+                plans.insert(detail.summary, at: 0)
             } else {
-                workflows = workflows.map { $0.workId == detail.workId ? detail.summary : $0 }
+                plans = plans.map { $0.planId == detail.planId ? detail.summary : $0 }
             }
         } catch {
             guard !Task.isCancelled,
-                  requestID == workflowDetailRequestID,
-                  selectedWorkID == workID,
-                  selection == .workspace(.workflows) else { return }
-            workflowDetailLoading = false
-            workflowError = "This workflow could not be loaded. Reload and try again."
+                  requestID == planDetailRequestID,
+                  selectedPlanID == planID,
+                  selection == .workspace(.plans) else { return }
+            planDetailLoading = false
+            planError = "This plan could not be loaded. Reload and try again."
         }
     }
 
     @discardableResult
-    func sendWorkflowAction(
+    func sendPlanAction(
         _ action: String,
-        workID: String? = nil,
+        planID: String? = nil,
         expectedVersion: Int? = nil,
-        graph: WorkflowGraph? = nil
+        graph: PlanGraph? = nil
     ) async -> Bool {
-        guard let api, let detail = workflowDetail,
-              detail.availableActions.contains(action), !workflowCommandPending else { return false }
-        let targetWorkID = workID ?? detail.workId
-        guard detail.workId == targetWorkID else { return false }
-        workflowCommandPending = true
-        workflowError = nil
+        guard let api, let detail = planDetail,
+              detail.availableActions.contains(action), !planCommandPending else { return false }
+        let targetPlanID = planID ?? detail.planId
+        guard detail.planId == targetPlanID else { return false }
+        planCommandPending = true
+        planError = nil
         do {
-            try await api.sendWorkflowCommand(
-                targetWorkID,
-                command: WorkflowCommandRequest(
+            try await api.sendPlanCommand(
+                targetPlanID,
+                command: PlanCommandRequest(
                     action: action,
-                    expectedVersion: expectedVersion ?? detail.workVersion,
+                    expectedVersion: expectedVersion ?? detail.planVersion,
                     graph: graph
                 )
             )
-            await loadWorkflows()
-            if case .workspace(.workflows) = selection,
-               let selectedWorkID {
-                await loadWorkflow(selectedWorkID)
+            await loadPlans()
+            if case .workspace(.plans) = selection,
+               let selectedPlanID {
+                await loadPlan(selectedPlanID)
             }
-            workflowCommandPending = false
+            planCommandPending = false
             return true
         } catch {
-            workflowCommandPending = false
+            planCommandPending = false
             if let error = error as? APIError, error.statusCode == 409 {
-                workflowError = "This workflow changed while you were viewing it. Reload before trying again."
+                planError = "This plan changed while you were viewing it. Reload before trying again."
             } else if let error = error as? APIError, error.statusCode == 400 || error.statusCode == 422 {
-                workflowError = "The server rejected this workflow change. Review the graph and try again."
+                planError = "The server rejected this plan change. Review the graph and try again."
             } else {
-                workflowError = "The workflow action could not be completed. Refresh and try again."
+                planError = "The plan action could not be completed. Refresh and try again."
             }
             return false
         }
     }
 
-    func dismissWorkflowError() {
-        workflowError = nil
+    func dismissPlanError() {
+        planError = nil
     }
 
     func decideApproval(_ requestId: String, approved: Bool) {
@@ -341,6 +424,8 @@ final class AppStore {
             destination.title
         case .conversation:
             selectedConversation?.displayTitle ?? "Chat"
+        case .project(let id):
+            projects.first(where: { $0.id == id })?.name ?? "Project Workspace"
         case .settings:
             "Settings"
         case nil:
@@ -409,6 +494,7 @@ final class AppStore {
                   selectedConversationID == conversationID,
                   conversationSocketRequestID == requestID else { return }
             messages = detail.messages
+            latestMetrics = detail.latestMetrics
             for request in detail.pendingInputRequests ?? []
             where !pendingInputRequests.contains(where: { $0.requestId == request.requestId }) {
                 pendingInputRequests.append(request)
@@ -419,6 +505,14 @@ final class AppStore {
                   conversationSocketRequestID == requestID else { return }
             self.error = error.localizedDescription
         }
+    }
+
+    func reloadMetrics() async {
+        guard let api else { return }
+        let conversationID = selectedConversationID
+        guard let detail = try? await api.getConversation(conversationID),
+              selectedConversationID == conversationID else { return }
+        latestMetrics = detail.latestMetrics
     }
 
     /// True when a run-scoped event belongs to another channel's turn.
@@ -446,20 +540,24 @@ final class AppStore {
             if historyStale {
                 historyStale = false
                 Task { await reloadHistory() }
+            } else {
+                Task { await reloadMetrics() }
             }
         case .reset:
             removeStreaming()
-        case .sessionReset:
-            // History is gone server-side; any live run was reset with it.
-            removeStreaming()
-            messages = []
-            pendingApprovals = []
-            pendingInputRequests = []
-            stoppedMessageIDs = []
-            historyStale = false
-            Task { await reloadHistory() }
-        case .tool(let name, let completed):
-            messages.append(ChatMessage(role: .tool, content: "\(name) \(completed ? "completed" : "running")"))
+        case .tool(let step, let runId):
+            guard !isRemote(runId) else { return }
+            let started = messages.lastIndex { message in
+                guard let live = message.liveStep, live.state == .running else { return false }
+                return step.id.isEmpty ? live.name == step.name : live.id == step.id
+            }
+            if step.state != .running, let index = started {
+                messages[index].liveStep?.result = step.result
+                messages[index].liveStep?.state = step.state
+            } else {
+                let message = ChatMessage(role: .tool, content: "", liveStep: step)
+                messages.insert(message, at: streamingIndex ?? messages.endIndex)
+            }
         case .approval(let approval):
             if !pendingApprovals.contains(where: { $0.requestId == approval.requestId }) {
                 pendingApprovals.append(approval)
@@ -504,6 +602,7 @@ final class AppStore {
     }
 
     func finishStreaming() {
+        if let index = streamingIndex { messages[index].createdAt = Date().ISO8601Format() }
         localRunId = nil
         streamingMessageId = nil
         streamingStartedAt = nil

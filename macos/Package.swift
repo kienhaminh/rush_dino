@@ -15,7 +15,13 @@ let package = Package(
         // Transport, auth, and data models: no UI, fully unit-testable.
         .target(name: "RushDinoCore"),
         // SwiftUI shell.
-        .executableTarget(name: "RushDinoMac", dependencies: ["RushDinoCore"]),
+        .executableTarget(
+            name: "RushDinoMac",
+            dependencies: ["RushDinoCore"],
+            linkerSettings: [
+                .unsafeFlags(["-Xlinker", "-interposable"], .when(configuration: .debug)),
+            ]
+        ),
         .testTarget(name: "RushDinoCoreTests", dependencies: ["RushDinoCore"]),
     ],
     swiftLanguageModes: [.v5]

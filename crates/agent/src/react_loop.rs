@@ -23,7 +23,7 @@ use crate::{
     context::estimate_tokens,
     engine::AgentConfig,
     tool_registry::{SessionToolContext, ToolRegistry},
-    tools::work::with_tool_call_id,
+    tools::plan::with_tool_call_id,
 };
 
 /// Timing data for a single tool execution, returned from the react loop for persistence.
@@ -232,6 +232,7 @@ pub async fn run_react_loop_streaming(
         // Timing captured from the done chunk.
         let mut stream_ttft_ms: Option<i64> = None;
         let mut stream_total_ms: Option<i64> = None;
+        let mut stream_usage: Option<Usage> = None;
 
         while let Some(chunk) = stream.recv().await {
             if !chunk.tool_calls.is_empty() {
@@ -278,11 +279,13 @@ pub async fn run_react_loop_streaming(
             if chunk.done {
                 stream_ttft_ms = chunk.ttft_ms;
                 stream_total_ms = chunk.total_ms;
+                stream_usage = chunk.usage;
                 break;
             }
         }
 
-        let iteration_usage = estimate_turn_usage(&messages, &content, &tool_calls);
+        let iteration_usage =
+            stream_usage.unwrap_or_else(|| estimate_turn_usage(&messages, &content, &tool_calls));
         accumulate_usage(&mut total_usage, &iteration_usage);
 
         if tool_calls.is_empty() {
@@ -390,6 +393,7 @@ pub async fn run_react_loop_streaming(
     let mut wrap_up_thinking = String::new();
     let mut wrap_up_ttft_ms: Option<i64> = None;
     let mut wrap_up_total_ms: Option<i64> = None;
+    let mut wrap_up_stream_usage: Option<Usage> = None;
 
     while let Some(chunk) = stream.recv().await {
         if let Some(thinking_delta) = chunk.thinking_delta {
@@ -423,11 +427,13 @@ pub async fn run_react_loop_streaming(
         if chunk.done {
             wrap_up_ttft_ms = chunk.ttft_ms;
             wrap_up_total_ms = chunk.total_ms;
+            wrap_up_stream_usage = chunk.usage;
             break;
         }
     }
 
-    let wrap_up_usage = estimate_turn_usage(&messages, &content, &[]);
+    let wrap_up_usage =
+        wrap_up_stream_usage.unwrap_or_else(|| estimate_turn_usage(&messages, &content, &[]));
     accumulate_usage(&mut total_usage, &wrap_up_usage);
 
     let mut final_response = ChatResponse {
@@ -498,6 +504,7 @@ fn build_chat_request(
 }
 
 fn accumulate_usage(total: &mut Option<Usage>, usage: &Usage) {
+    let context_tokens = Some(usage.prompt_tokens.saturating_add(usage.completion_tokens));
     match total {
         Some(current) => {
             current.prompt_tokens = current.prompt_tokens.saturating_add(usage.prompt_tokens);
@@ -505,10 +512,25 @@ fn accumulate_usage(total: &mut Option<Usage>, usage: &Usage) {
                 .completion_tokens
                 .saturating_add(usage.completion_tokens);
             current.total_tokens = current.total_tokens.saturating_add(usage.total_tokens);
+            current.cache_read_tokens =
+                add_reported(current.cache_read_tokens, usage.cache_read_tokens);
+            current.cache_write_tokens =
+                add_reported(current.cache_write_tokens, usage.cache_write_tokens);
+            current.context_tokens = context_tokens;
         }
         None => {
-            *total = Some(usage.clone());
+            *total = Some(Usage {
+                context_tokens,
+                ..usage.clone()
+            });
         }
+    }
+}
+
+fn add_reported(a: Option<u32>, b: Option<u32>) -> Option<u32> {
+    match (a, b) {
+        (None, None) => None,
+        _ => Some(a.unwrap_or(0).saturating_add(b.unwrap_or(0))),
     }
 }
 
@@ -527,6 +549,7 @@ fn estimate_turn_usage(messages: &[Message], content: &str, tool_calls: &[ToolCa
         prompt_tokens,
         completion_tokens,
         total_tokens: prompt_tokens.saturating_add(completion_tokens),
+        ..Usage::default()
     }
 }
 
@@ -590,6 +613,7 @@ mod tests {
                 prompt_tokens: 10,
                 completion_tokens: 5,
                 total_tokens: 15,
+                ..Usage::default()
             },
         );
         accumulate_usage(
@@ -598,6 +622,7 @@ mod tests {
                 prompt_tokens: 20,
                 completion_tokens: 8,
                 total_tokens: 28,
+                ..Usage::default()
             },
         );
 

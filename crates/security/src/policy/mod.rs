@@ -57,10 +57,7 @@ impl SandboxPolicy {
     /// Checks for `<agents_dir>/<agent_id>/sandbox.yaml`. Returns `Ok(None)`
     /// if the file does not exist (meaning no sandbox is configured for that
     /// agent).
-    pub fn load_for_agent(
-        agents_dir: &Path,
-        agent_id: &str,
-    ) -> Result<Option<Self>, PolicyError> {
+    pub fn load_for_agent(agents_dir: &Path, agent_id: &str) -> Result<Option<Self>, PolicyError> {
         let policy_path = agents_dir.join(agent_id).join("sandbox.yaml");
 
         if !policy_path.exists() {
@@ -81,8 +78,11 @@ impl SandboxPolicy {
 fn expand_tilde(path: &Path) -> Result<PathBuf, PolicyError> {
     let s = path.to_string_lossy();
     if s.starts_with('~') {
-        let home = std::env::var("HOME")
-            .map_err(|_| PolicyError::Policy("HOME environment variable not set; cannot expand '~' in policy paths".to_string()))?;
+        let home = std::env::var("HOME").map_err(|_| {
+            PolicyError::Policy(
+                "HOME environment variable not set; cannot expand '~' in policy paths".to_string(),
+            )
+        })?;
         let without_tilde = s.trim_start_matches('~');
         Ok(PathBuf::from(format!("{home}{without_tilde}")))
     } else {
@@ -201,24 +201,30 @@ providers:
     fn tilde_is_expanded_in_filesystem_paths() {
         let home = std::env::var("HOME").unwrap_or_else(|_| "/home/test".to_string());
 
-        let mut policy: SandboxPolicy =
-            serde_yaml::from_str(FULL_YAML).expect("YAML should parse");
+        let mut policy: SandboxPolicy = serde_yaml::from_str(FULL_YAML).expect("YAML should parse");
 
-        expand_tilde_in_policy(&mut policy).expect("tilde expansion should succeed when HOME is set");
+        expand_tilde_in_policy(&mut policy)
+            .expect("tilde expansion should succeed when HOME is set");
 
         let allow_path = policy.sandbox.filesystem.allow[0].path.to_string_lossy();
         assert!(
             allow_path.starts_with(&home),
             "allow path '{allow_path}' should start with home dir '{home}'"
         );
-        assert!(!allow_path.starts_with('~'), "allow path should not contain literal ~");
+        assert!(
+            !allow_path.starts_with('~'),
+            "allow path should not contain literal ~"
+        );
 
         let deny_path = policy.sandbox.filesystem.deny[0].to_string_lossy();
         assert!(
             deny_path.starts_with(&home),
             "deny path '{deny_path}' should start with home dir '{home}'"
         );
-        assert!(!deny_path.starts_with('~'), "deny path should not contain literal ~");
+        assert!(
+            !deny_path.starts_with('~'),
+            "deny path should not contain literal ~"
+        );
     }
 
     #[test]

@@ -121,7 +121,8 @@ async fn persist_then_list_returns_new_teammate_with_role() {
             "name": "csv wrangler",
             "description": role,
             "systemPrompt": "You clean CSVs on this machine.",
-            "dataCapable": true
+            "dataCapable": true,
+            "claimTags": "csv, tabular, clean"
         }),
     )
     .await;
@@ -129,6 +130,7 @@ async fn persist_then_list_returns_new_teammate_with_role() {
     assert_eq!(created["id"], "csv-wrangler");
     assert_eq!(created["description"], role);
     assert_eq!(created["dataCapable"], true);
+    assert_eq!(created["claimTags"], "csv, tabular, clean");
 
     let (status, listed) = send_json(&app, Method::GET, "/api/agents", json!({})).await;
     assert_eq!(status, StatusCode::OK);
@@ -139,6 +141,42 @@ async fn persist_then_list_returns_new_teammate_with_role() {
         .expect("persisted teammate should appear in GET /api/agents");
     assert_eq!(found["description"], role);
     assert_eq!(found["dataCapable"], true);
+    assert_eq!(found["claimTags"], "csv, tabular, clean");
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[tokio::test]
+async fn create_rejects_an_existing_agent_id() {
+    let home = std::env::temp_dir().join(format!("rushdino-team-dup-{}", uuid::Uuid::new_v4()));
+    let app = create_test_app(&home).await;
+    let before = std::fs::read_to_string(home.join("agents").join("writer.md")).unwrap();
+
+    // "Writer" normalizes to the seeded "writer" id.
+    let (status, body) = send_json(
+        &app,
+        Method::POST,
+        "/api/agents",
+        json!({ "name": "Writer", "description": "Impostor", "create": true }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(body["error"].as_str().unwrap().contains("writer"));
+    assert_eq!(
+        std::fs::read_to_string(home.join("agents").join("writer.md")).unwrap(),
+        before,
+        "a rejected create must leave the existing agent untouched"
+    );
+
+    let (status, updated) = send_json(
+        &app,
+        Method::POST,
+        "/api/agents",
+        json!({ "name": "writer", "description": "Edits prose" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["description"], "Edits prose");
 
     let _ = std::fs::remove_dir_all(&home);
 }

@@ -5,7 +5,15 @@
 mod support;
 
 mod agent_team;
+mod brain;
+mod coding_agent_runs;
+mod coding_agents;
 mod compaction_e2e;
+mod jev_memory;
+mod metrics;
+mod model_switch_context;
+mod projects;
 mod provider_routes;
 mod system_smoke;
+mod usage_cache_metrics;
 mod ws_chat_overrides;

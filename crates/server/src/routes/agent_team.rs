@@ -22,6 +22,10 @@ pub struct PersistTeammateRequest {
     pub inbox_enabled: Option<bool>,
     #[serde(default)]
     pub data_capable: bool,
+    pub claim_tags: Option<String>,
+    /// True when creating: an existing agent with the same id is a conflict.
+    #[serde(default)]
+    pub create: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -65,6 +69,7 @@ impl From<AssignmentRecord> for AssignmentResponse {
 }
 
 /// POST /api/agents — create or update a named teammate on this machine.
+/// With `create: true`, an existing id returns 409 instead of overwriting.
 pub async fn persist_agent(
     State(state): State<AppState>,
     Json(payload): Json<PersistTeammateRequest>,
@@ -80,9 +85,11 @@ pub async fn persist_agent(
         skills: payload.skills,
         inbox_enabled: payload.inbox_enabled,
         data_capable: payload.data_capable,
+        claim_tags: payload.claim_tags,
+        create: payload.create,
     })?;
     let workspace = agent_workspace(&config.data_dir.join("agents"), &template.name);
-    Ok(Json(agent_to_list_item(template, workspace, false)))
+    Ok(Json(agent_to_list_item(template, workspace)))
 }
 
 /// POST /api/agents/:id/assign — persist work targeted at a named teammate.

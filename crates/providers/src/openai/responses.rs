@@ -334,8 +334,8 @@ impl ResponsesProvider {
                             done: true,
                             usage: None,
                             thinking_delta: None,
-                        total_ms: None,
-                        ttft_ms: None,
+                            total_ms: None,
+                            ttft_ms: None,
                         })
                         .await;
                     return;
@@ -352,8 +352,8 @@ impl ResponsesProvider {
                         done: true,
                         usage: None,
                         thinking_delta: None,
-                    total_ms: None,
-                    ttft_ms: None,
+                        total_ms: None,
+                        ttft_ms: None,
                     })
                     .await;
                 return;
@@ -443,7 +443,10 @@ mod tests {
             let body: serde_json::Value =
                 serde_json::from_str(json_str).expect("request body must be valid JSON");
             let input = body["input"].as_array().expect("input must be an array");
-            assert!(!input.is_empty(), "input must not be empty — guard should inject a user turn");
+            assert!(
+                !input.is_empty(),
+                "input must not be empty — guard should inject a user turn"
+            );
             // The injected turn must be a user role with "Continue." text.
             let injected = &input[0];
             assert_eq!(injected["role"], "user");
@@ -508,7 +511,10 @@ mod tests {
                     .and_then(|b| b["text"].as_str())
                     == Some("Continue.")
             });
-            assert!(!has_continue, "real conversation must not contain synthetic Continue. turn");
+            assert!(
+                !has_continue,
+                "real conversation must not contain synthetic Continue. turn"
+            );
         }
     }
 }

@@ -124,7 +124,10 @@ pub async fn run() -> Result<OAuthTokens> {
     let client = Client::new();
 
     let code = if is_remote() {
-        println!("\nOpen this URL in your LOCAL browser:\n\n{}\n", pending.auth_url);
+        println!(
+            "\nOpen this URL in your LOCAL browser:\n\n{}\n",
+            pending.auth_url
+        );
         print!("Paste the redirect URL (or just the code): ");
         std::io::Write::flush(&mut std::io::stdout()).ok();
         let mut input = String::new();
@@ -156,7 +159,9 @@ mod tests {
 
         assert!(!login.verifier.is_empty());
         assert!(!login.state.is_empty());
-        assert!(login.auth_url.contains("https://auth.openai.com/oauth/authorize"));
+        assert!(login
+            .auth_url
+            .contains("https://auth.openai.com/oauth/authorize"));
         assert!(login.auth_url.contains("code_challenge="));
         assert!(login.auth_url.contains(&format!("state={}", login.state)));
     }

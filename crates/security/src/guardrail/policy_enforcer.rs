@@ -107,4 +107,3 @@ impl PolicyEnforcer {
         &self.allow_rules
     }
 }
-

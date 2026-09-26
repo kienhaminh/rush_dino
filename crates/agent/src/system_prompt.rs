@@ -128,11 +128,11 @@ pub fn build_system_prompt(params: SystemPromptParams) -> String {
     lines.extend(build_language_section());
     lines.extend(build_tooling_section(&params.tool_defs));
     lines.extend(build_safety_section());
-    if params.tool_defs.iter().any(|tool| tool.name == "work") {
-        // Core workflow guidance must remain usable before first-run assets are downloaded.
-        lines.push("## Built-in workflow guidance (already loaded)".to_owned());
-        lines.push("The workflow-orchestration skill below is already loaded. You do not need a file-read tool call to use it.".to_owned());
-        lines.push(rushdino_common::skills::WORKFLOW_ORCHESTRATION_SKILL.to_owned());
+    if params.tool_defs.iter().any(|tool| tool.name == "plan") {
+        // Core plan guidance must remain usable before first-run assets are downloaded.
+        lines.push("## Built-in plan guidance (already loaded)".to_owned());
+        lines.push("The plan-orchestration skill below is already loaded. You do not need a file-read tool call to use it.".to_owned());
+        lines.push(rushdino_common::skills::PLAN_ORCHESTRATION_SKILL.to_owned());
         lines.push(String::new());
     }
     if !params.skills.is_empty() {
@@ -184,15 +184,15 @@ mod tests {
     }
 
     #[test]
-    fn work_guidance_is_available_without_the_file_reader_or_downloaded_skills() {
+    fn plan_guidance_is_available_without_the_file_reader_or_downloaded_skills() {
         let mut params = make_params();
         params.tool_defs = vec![ToolDefinition {
-            name: "work".into(),
-            description: "Operate Work".into(),
+            name: "plan".into(),
+            description: "Operate Plans".into(),
             parameters: serde_json::Value::Null,
         }];
         let prompt = build_system_prompt(params);
-        assert!(prompt.contains("workflow-orchestration skill below is already loaded"));
+        assert!(prompt.contains("plan-orchestration skill below is already loaded"));
         assert!(prompt.contains(
             "Current graph agents make provider calls without file, shell, or web tools"
         ));
@@ -268,7 +268,7 @@ mod tests {
     }
 
     #[test]
-    fn agent_guidance_uses_work_for_durable_multistep_tasks() {
+    fn agent_guidance_uses_plans_for_durable_multistep_tasks() {
         let mut params = make_params();
         params.agents.push(AgentEntry {
             name: "researcher".to_owned(),

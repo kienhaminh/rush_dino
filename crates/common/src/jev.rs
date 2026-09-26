@@ -1,0 +1,147 @@
+use std::{collections::BTreeMap, time::Duration};
+
+use reqwest::StatusCode;
+use serde_json::{json, Value};
+
+use crate::{AppError, Result};
+
+const DEFAULT_ENDPOINT: &str = "https://api.typesafe.ai/v1/systemone";
+const MODEL: &str = "jev-latest";
+const MAX_QUESTIONS: usize = 32;
+
+#[derive(Clone)]
+pub struct JevClient {
+    http: reqwest::Client,
+    api_key: String,
+    endpoint: String,
+}
+
+impl JevClient {
+    pub fn new(api_key: impl Into<String>) -> Result<Self> {
+        let endpoint = std::env::var("TYPESAFE_ENDPOINT")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| DEFAULT_ENDPOINT.to_owned());
+        Self::with_endpoint(api_key, endpoint)
+    }
+
+    pub fn with_endpoint(api_key: impl Into<String>, endpoint: impl Into<String>) -> Result<Self> {
+        let api_key = api_key.into();
+        if api_key.trim().is_empty() {
+            return Err(AppError::Validation("TypeSafe API key is empty".to_owned()));
+        }
+        let endpoint = endpoint.into();
+        reqwest::Url::parse(&endpoint)
+            .map_err(|err| AppError::Validation(format!("invalid TypeSafe endpoint: {err}")))?;
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(12))
+            .build()
+            .map_err(|err| AppError::Provider(format!("TypeSafe client setup failed: {err}")))?;
+        Ok(Self {
+            http,
+            api_key,
+            endpoint,
+        })
+    }
+
+    pub async fn has_durable_fact(&self, text: &str) -> Result<bool> {
+        if text.trim().is_empty() {
+            return Ok(false);
+        }
+        let questions = BTreeMap::from([(
+            "durable".to_owned(),
+            json!({
+                "type": "noul",
+                "instructions": "Does `text` state a concrete, durable fact, preference, commitment, or decision worth recalling in a later conversation?",
+                "criteria": {
+                    "true": "A specific fact about a person, project, relationship, preference, or decision that remains useful later.",
+                    "false": "A greeting, question, command, fleeting status, speculation, or assistant-generated suggestion without a durable claim."
+                }
+            }),
+        )]);
+        let answers = self.evaluate(json!({"text": text}), &questions).await?;
+        Ok(answers["durable"] > 0.2)
+    }
+
+    pub async fn rank(&self, query: &str, candidates: &[String]) -> Result<Vec<f64>> {
+        let mut scores = Vec::with_capacity(candidates.len());
+        for batch in candidates.chunks(MAX_QUESTIONS) {
+            let questions: BTreeMap<_, _> = batch
+                .iter()
+                .enumerate()
+                .map(|(index, _)| {
+                    (
+                        format!("candidate_{index}"),
+                        json!({
+                            "type": "noul",
+                            "instructions": format!("Does `candidates[{index}]` contain information useful for answering `query`?"),
+                            "criteria": {
+                                "true": "The candidate directly answers the query or supplies a fact needed for a correct answer.",
+                                "false": "The candidate is unrelated, only shares a broad topic, or adds no useful information."
+                            }
+                        }),
+                    )
+                })
+                .collect();
+            let answers = self
+                .evaluate(json!({"query": query, "candidates": batch}), &questions)
+                .await?;
+            for index in 0..batch.len() {
+                scores.push(answers[&format!("candidate_{index}")]);
+            }
+        }
+        Ok(scores)
+    }
+
+    async fn evaluate(
+        &self,
+        state: Value,
+        questions: &BTreeMap<String, Value>,
+    ) -> Result<BTreeMap<String, f64>> {
+        let request = json!({"state": state, "model": MODEL, "questions": questions});
+        for attempt in 0..3 {
+            let response = self
+                .http
+                .post(&self.endpoint)
+                .bearer_auth(&self.api_key)
+                .json(&request)
+                .send()
+                .await
+                .map_err(|err| AppError::Provider(format!("TypeSafe request failed: {err}")))?;
+            let status = response.status();
+            if (status == StatusCode::TOO_MANY_REQUESTS || status.as_u16() == 529) && attempt < 2 {
+                tokio::time::sleep(Duration::from_millis(200 * (1 << attempt))).await;
+                continue;
+            }
+            if !status.is_success() {
+                return Err(AppError::Provider(format!(
+                    "TypeSafe returned HTTP {}",
+                    status.as_u16()
+                )));
+            }
+            let body: Value = response.json().await.map_err(|err| {
+                AppError::Provider(format!("TypeSafe returned invalid JSON: {err}"))
+            })?;
+            let answers = body["answers"]
+                .as_object()
+                .ok_or_else(|| AppError::Provider("TypeSafe response lacks answers".to_owned()))?;
+            let mut result = BTreeMap::new();
+            for key in questions.keys() {
+                let answer = answers.get(key).ok_or_else(|| {
+                    AppError::Provider(format!("TypeSafe response lacks answer for {key}"))
+                })?;
+                let probability = answer["noul"].as_f64().filter(|v| (0.0..=1.0).contains(v));
+                if answer["type"] != "noul" || probability.is_none() {
+                    return Err(AppError::Provider(format!(
+                        "TypeSafe response lacks valid Noul for {key}"
+                    )));
+                }
+                result.insert(key.clone(), probability.expect("validated probability"));
+            }
+            return Ok(result);
+        }
+        Err(AppError::Provider(
+            "TypeSafe retry limit reached".to_owned(),
+        ))
+    }
+}

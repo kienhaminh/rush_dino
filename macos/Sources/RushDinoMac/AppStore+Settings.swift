@@ -8,6 +8,7 @@ extension AppStore {
         selection = .settings
         settingsError = nil
         Task { await reloadSettings() }
+        Task { await refreshCodingAgents() }
     }
 
     func reloadSettings() async {
@@ -20,41 +21,56 @@ extension AppStore {
             config: await config,
             credentials: await credentials
         )
+        await loadProfiles()
     }
 
-    func setDefaultProfile(id: String) {
-        mutateSettings { api in
-            try await api.setDefaultProfile(id: id)
-            self.provider = (try? await api.get("/healthz", as: HealthResponse.self))?.provider
-        }
+    /// Typed profiles for the chat picker, plus the current default.
+    /// Reloaded at boot and after every settings mutation.
+    func loadProfiles() async {
+        guard let api else { return }
+        if profiles.isEmpty { profilesLoading = true }
+        async let fetched = try? api.getProfiles()
+        async let config = try? api.getJSON("/api/config")
+        profiles = await fetched ?? []
+        defaultProfileID = await config?["default_profile_id"]?.stringValue
+        await loadAvailableModels()
+        profilesLoading = false
     }
 
-    /// Creates the profile when `id` is nil. Returns whether it saved.
-    func saveProfile(id: String?, _ draft: ProfileDraft) async -> Bool {
-        await runSettingsMutation { api in
-            if let id {
-                try await api.updateProfile(id: id, draft)
-            } else {
-                try await api.createProfile(draft)
+    /// Fetches each profile's model catalog for the chat picker menu.
+    /// A profile keeps its single default-model row when its catalog
+    /// cannot be loaded, so the menu never breaks on a fetch failure.
+    func loadAvailableModels() async {
+        guard let api else { return }
+        var catalogs: [String: [AvailableModel]] = [:]
+        await withTaskGroup(of: (String, [AvailableModel]?).self) { group in
+            for profile in profiles {
+                group.addTask {
+                    (profile.id, try? await api.profileModelInfos(id: profile.id))
+                }
             }
-            self.provider = (try? await api.get("/healthz", as: HealthResponse.self))?.provider
+            for await (id, models) in group {
+                if let models, !models.isEmpty {
+                    catalogs[id] = models
+                }
+            }
         }
+        availableModels = catalogs
     }
 
-    func deleteProfile(id: String) {
-        mutateSettings { api in
-            try await api.deleteProfile(id: id)
-            self.provider = (try? await api.get("/healthz", as: HealthResponse.self))?.provider
-        }
-    }
-
-    func profileModels(id: String) async -> [String] {
-        guard let api else { return [] }
-        return (try? await api.profileModels(id: id)) ?? []
+    /// Profile the chat picker treats as active.
+    var currentProfile: ProviderProfileSummary? {
+        profiles.first(where: { $0.id == defaultProfileID }) ?? profiles.first
     }
 
     func setCredential(_ key: CredentialKey, value: String?) async -> Bool {
         await runSettingsMutation { api in try await api.setCredential(key, value: value) }
+    }
+
+    /// Runs each agent CLI's `--version`, so it is kept out of `reloadSettings`.
+    func refreshCodingAgents() async {
+        guard let api else { return }
+        codingAgents = (try? await api.codingAgents()) ?? []
     }
 
     func dismissSettingsError() {

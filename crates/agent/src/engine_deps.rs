@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Weak},
 };
 
-use rushdino_common::Result;
+use rushdino_common::{jev::JevClient, Result};
 use rushdino_providers::Provider;
 use rushdino_security::guardrail::pipeline::GuardrailPipeline;
 use sqlx::SqlitePool;
@@ -24,6 +24,7 @@ use crate::{
     tools::{
         agent_inbox::AgentInboxTool,
         bash::ShellExecTool,
+        coding_agent::CodingAgentTool,
         conversation_history::ConversationHistoryTool,
         cron_tools::{cron_list_tool, cron_manage_tool, AgentTurnCtx},
         delegate_to_agent::DelegateToAgentTool,
@@ -36,13 +37,13 @@ use crate::{
         knowledge_graph::KnowledgeGraphTool,
         memory_search::MemorySearchTool,
         memory_write::MemoryWriteTool,
+        plan::PlanTool,
         present_message::PresentMessageTool,
         request_user_input::RequestUserInputTool,
         session_tools::{SessionManageTool, SessionSendTool},
         spawn_agent::SpawnAgentTool,
         web_fetch::WebFetchTool,
         web_search::WebSearchTool,
-        work::WorkTool,
     },
 };
 
@@ -57,6 +58,7 @@ pub struct EngineBuildInput {
     pub runtime: Arc<AgentRuntime>,
     pub system_broker: SharedSystemBroker,
     pub knowledge_graph: Option<Arc<dyn KnowledgeGraphAccess>>,
+    pub jev: Option<Arc<JevClient>>,
     // TODO(Task 10): wire guardrail pipeline to web tools for network policy enforcement.
     pub guardrail_pipeline: Option<Arc<GuardrailPipeline>>,
     pub broadcast_tx: tokio::sync::broadcast::Sender<serde_json::Value>,
@@ -70,7 +72,7 @@ pub struct EngineDeps {
     pub skill_manager: Arc<SkillManager>,
     pub agent_manager: Arc<AgentManager>,
     pub cron_manager: Arc<CronManager>,
-    pub work_broker: SharedSystemBroker,
+    pub plan_broker: SharedSystemBroker,
     pub task_memory: Arc<AgentTaskMemory>,
     pub message_store: Arc<AgentMessageStore>,
     pub session_ctx: Arc<SessionToolContext>,
@@ -90,6 +92,7 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
         runtime: _,
         system_broker,
         knowledge_graph,
+        jev,
         guardrail_pipeline: _guardrail_pipeline,
         broadcast_tx,
     } = input;
@@ -117,6 +120,7 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
     let brave_c = brave_api_key.clone();
     let system_broker_c = system_broker.clone();
     let graph_c = knowledge_graph.clone();
+    let jev_c = jev.clone();
     let tool_timeout = config.tool_timeout_secs;
 
     // First Arc::new_cyclic builds the ToolRegistry. DelegateToAgentTool is
@@ -145,9 +149,10 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
         r.register(shell_exec);
         r.register(PresentMessageTool::new());
         r.register(RequestUserInputTool::new(system_broker_c.clone()));
-        r.register(MemorySearchTool::new(memory_c.clone()));
+        r.register(MemorySearchTool::new(memory_c.clone(), jev_c));
         r.register(MemoryWriteTool::new(memory_c, graph_c.clone()));
-        r.register(WorkTool::new(system_broker_c.clone()));
+        r.register(PlanTool::new(system_broker_c.clone()));
+        r.register(CodingAgentTool::new(system_broker_c.clone()));
         if let Some(graph) = graph_c {
             r.register(KnowledgeGraphTool::new(graph));
         }
@@ -223,7 +228,7 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
         agent_manager,
         message_store,
         cron_manager,
-        work_broker: system_broker,
+        plan_broker: system_broker,
         task_memory,
         session_ctx,
         home_dir,

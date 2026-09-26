@@ -1,7 +1,10 @@
 use std::{fs, path::Path};
 
-use axum::{extract::State, Json};
-use chrono::{DateTime, Utc};
+use axum::{
+    extract::{Path as AxumPath, State},
+    Json,
+};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
 use rushdino_agent::engine_bootstrap::system_message;
@@ -261,6 +264,38 @@ pub async fn patch_core_file(
     fs::write(&path, &req.content)?;
 
     let snapshot = read_file_snapshot(&path, &req.filename)?;
+    Ok(Json(snapshot))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PutDailyMemoryRequest {
+    pub content: String,
+}
+
+pub async fn put_daily_memory_file(
+    State(state): State<AppState>,
+    AxumPath(date): AxumPath<String>,
+    Json(req): Json<PutDailyMemoryRequest>,
+) -> Result<Json<SoulMemoryFile>> {
+    let parsed_date = NaiveDate::parse_from_str(&date, "%Y-%m-%d")
+        .map_err(|_| AppError::Validation("date must be a valid YYYY-MM-DD date".to_owned()))?;
+    let canonical_date = parsed_date.format("%Y-%m-%d").to_string();
+    if canonical_date != date {
+        return Err(AppError::Validation(
+            "date must be a valid YYYY-MM-DD date".to_owned(),
+        ));
+    }
+
+    let data_dir = state.config().data_dir.clone();
+    let daily_dir = data_dir.join("memory").join("daily");
+    fs::create_dir_all(&daily_dir)?;
+
+    let filename = format!("{canonical_date}.md");
+    let path = daily_dir.join(&filename);
+    fs::write(&path, &req.content)?;
+
+    let label = format!("memory/daily/{filename}");
+    let snapshot = read_file_snapshot(&path, &label)?;
     Ok(Json(snapshot))
 }
 

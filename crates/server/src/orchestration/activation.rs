@@ -1,4 +1,4 @@
-//! Process-held workflow dispatch ownership.
+//! Process-held plan dispatch ownership.
 use rushdino_common::{AppError, Result};
 use std::{
     fs::{File, OpenOptions, TryLockError},
@@ -37,7 +37,7 @@ impl DispatchOwnership {
                 Ok(()) => files.push(file),
                 Err(TryLockError::WouldBlock) => {
                     return Err(AppError::Validation(
-                        "workflow dispatcher is owned by another server".into(),
+                        "plan dispatcher is owned by another server".into(),
                     ))
                 }
                 Err(TryLockError::Error(error)) => return Err(error.into()),

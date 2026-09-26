@@ -17,8 +17,12 @@ pub struct AnthropicProvider {
 impl AnthropicProvider {
     pub fn new(model: String, auth: AnthropicAuth) -> Self {
         let auth = match auth {
-            AnthropicAuth::ApiKey { api_key } => AnthropicAuth::ApiKey { api_key: api_key.trim().to_owned() },
-            AnthropicAuth::OAuth { access_token } => AnthropicAuth::OAuth { access_token: access_token.trim().to_owned() },
+            AnthropicAuth::ApiKey { api_key } => AnthropicAuth::ApiKey {
+                api_key: api_key.trim().to_owned(),
+            },
+            AnthropicAuth::OAuth { access_token } => AnthropicAuth::OAuth {
+                access_token: access_token.trim().to_owned(),
+            },
         };
         Self {
             client: Client::new(),
@@ -155,6 +159,8 @@ impl AnthropicProvider {
             let mut pending_tools: Vec<ToolCall> = Vec::new();
             let mut input_tokens: u32 = 0;
             let mut output_tokens: u32 = 0;
+            let mut cache_read_tokens: Option<u32> = None;
+            let mut cache_write_tokens: Option<u32> = None;
             // Track time-to-first-token (ms from request sent to first text/tool delta received).
             let mut ttft_ms: Option<i64> = None;
 
@@ -183,9 +189,11 @@ impl AnthropicProvider {
 
                     match event_type {
                         "message_start" => {
-                            // Anthropic sends input_tokens in message_start.message.usage
                             if let Some(u) = value.pointer("/message/usage") {
-                                input_tokens += u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
+                                let (input, read, write) = anthropic_input_usage(u);
+                                input_tokens += input;
+                                cache_read_tokens = read;
+                                cache_write_tokens = write;
                             }
                         }
                         "content_block_start" => {
@@ -269,7 +277,9 @@ impl AnthropicProvider {
                         "message_delta" => {
                             // Anthropic sends output_tokens in message_delta.usage
                             if let Some(u) = value.get("usage") {
-                                output_tokens += u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
+                                output_tokens +=
+                                    u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0)
+                                        as u32;
                             }
                             // Emit accumulated tool calls once the message is finishing.
                             if !pending_tools.is_empty() {
@@ -312,6 +322,9 @@ impl AnthropicProvider {
                     prompt_tokens: input_tokens,
                     completion_tokens: output_tokens,
                     total_tokens: input_tokens + output_tokens,
+                    cache_read_tokens,
+                    cache_write_tokens,
+                    context_tokens: None,
                 })
             } else {
                 None
@@ -347,8 +360,7 @@ fn append_tool_partial(pending_tools: &mut [ToolCall], index: usize, partial: &s
     }
 }
 
-const CLAUDE_CODE_IDENTITY: &str =
-    "You are Claude Code, Anthropic's official CLI for Claude.";
+const CLAUDE_CODE_IDENTITY: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
 
 /// Strip unpaired Unicode surrogates that would cause Anthropic API errors.
 fn sanitize_surrogates(s: &str) -> String {
@@ -389,7 +401,11 @@ fn to_anthropic_body(request: ChatRequest, model: String, stream: bool, is_oauth
     // Merge consecutive same-role messages into a single message.
     let messages = {
         let mut merged: Vec<Value> = Vec::new();
-        for m in request.messages.into_iter().filter(|m| !matches!(m.role, rushdino_common::models::Role::System)) {
+        for m in request
+            .messages
+            .into_iter()
+            .filter(|m| !matches!(m.role, rushdino_common::models::Role::System))
+        {
             let role = if matches!(m.role, rushdino_common::models::Role::Assistant) {
                 "assistant"
             } else {
@@ -422,8 +438,7 @@ fn to_anthropic_body(request: ChatRequest, model: String, stream: bool, is_oauth
 
     // Opus 4.6 and Sonnet 4.6 use adaptive thinking (model decides when/how much).
     // Older models use budget-based thinking with an explicit token budget.
-    let is_adaptive_model =
-        model.contains("opus-4-6") || model.contains("sonnet-4-6");
+    let is_adaptive_model = model.contains("opus-4-6") || model.contains("sonnet-4-6");
 
     let thinking_level = request.thinking_level.as_ref();
     let thinking_budget = thinking_level.and_then(|l| l.anthropic_budget_tokens());
@@ -479,11 +494,19 @@ fn to_anthropic_body(request: ChatRequest, model: String, stream: bool, is_oauth
     body
 }
 
-/// Extract usage from an Anthropic non-streaming response payload.
-/// The response contains `usage.input_tokens` and `usage.output_tokens`.
+/// Anthropic's `input_tokens` excludes cache reads and writes; the returned
+/// total adds them back.
+fn anthropic_input_usage(u: &Value) -> (u32, Option<u32>, Option<u32>) {
+    let field = |name: &str| u.get(name).and_then(Value::as_u64).map(|v| v as u32);
+    let read = field("cache_read_input_tokens");
+    let write = field("cache_creation_input_tokens");
+    let input = field("input_tokens").unwrap_or(0) + read.unwrap_or(0) + write.unwrap_or(0);
+    (input, read, write)
+}
+
 fn parse_anthropic_usage(payload: &Value) -> Option<Usage> {
     let u = payload.get("usage")?;
-    let input = u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
+    let (input, cache_read_tokens, cache_write_tokens) = anthropic_input_usage(u);
     let output = u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
     if input == 0 && output == 0 {
         return None;
@@ -492,6 +515,9 @@ fn parse_anthropic_usage(payload: &Value) -> Option<Usage> {
         prompt_tokens: input,
         completion_tokens: output,
         total_tokens: input + output,
+        cache_read_tokens,
+        cache_write_tokens,
+        context_tokens: None,
     })
 }
 
@@ -505,8 +531,16 @@ mod tests {
     fn append_tool_partial_routes_by_index() {
         // Two pending tool calls
         let mut tools: Vec<ToolCall> = vec![
-            ToolCall { id: "t1".into(), name: "tool_a".into(), arguments: json!("") },
-            ToolCall { id: "t2".into(), name: "tool_b".into(), arguments: json!("") },
+            ToolCall {
+                id: "t1".into(),
+                name: "tool_a".into(),
+                arguments: json!(""),
+            },
+            ToolCall {
+                id: "t2".into(),
+                name: "tool_b".into(),
+                arguments: json!(""),
+            },
         ];
 
         // index=0 → tool_a gets partial `{"k`
@@ -520,5 +554,20 @@ mod tests {
 
         assert_eq!(tools[0].arguments.as_str().unwrap(), r#"{"k":1}"#);
         assert_eq!(tools[1].arguments.as_str().unwrap(), r#"{"x":2}"#);
+    }
+
+    #[test]
+    fn usage_counts_cached_input_as_prompt() {
+        let usage = parse_anthropic_usage(&json!({"usage": {
+            "input_tokens": 50,
+            "cache_read_input_tokens": 900,
+            "cache_creation_input_tokens": 100,
+            "output_tokens": 20,
+        }}))
+        .expect("usage");
+        assert_eq!(usage.prompt_tokens, 1050);
+        assert_eq!(usage.cache_read_tokens, Some(900));
+        assert_eq!(usage.cache_write_tokens, Some(100));
+        assert_eq!(usage.total_tokens, 1070);
     }
 }

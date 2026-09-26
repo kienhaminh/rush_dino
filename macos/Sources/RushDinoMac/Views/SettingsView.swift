@@ -1,15 +1,13 @@
 import RushDinoCore
 import SwiftUI
 
-/// Settings screen: runtime status, model profiles, API keys, and read-only
-/// security config. Data is fetched from the server each
+/// Settings screen: runtime status, credentials, and read-only security
+/// config. The AI model is picked in the chat window; this screen only shows
+/// which provider is active. Data is fetched from the server each
 /// time the screen opens and after every change.
 struct SettingsView: View {
     @Bindable var store: AppStore
-    @State private var editing: ProfileEditorTarget?
     @State private var secret: SecretTarget?
-    @State private var pendingDefault: JSONValue?
-    @State private var pendingDelete: JSONValue?
     @State private var pendingClear: CredentialKey?
 
     var body: some View {
@@ -19,11 +17,12 @@ struct SettingsView: View {
         // the content column is centered at a comfortable reading width.
         ScrollView {
             VStack(alignment: .leading, spacing: 32) {
-                if let error = store.settingsError, editing == nil, secret == nil {
+                if let error = store.settingsError, secret == nil {
                     errorBanner(error)
                 }
                 general
-                models(settings)
+                aiProviders(settings)
+                codingAgents
                 apiKeys(settings)
                 security(settings)
             }
@@ -34,30 +33,7 @@ struct SettingsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .disabled(store.settingsBusy)
-        .sheet(item: $editing) { ProfileEditorSheet(store: store, target: $0) }
         .sheet(item: $secret) { SecretEntrySheet(store: store, key: $0.key, context: $0.context) }
-        .confirmationDialog(
-            "Make \(pendingDefault?["name"]?.stringValue ?? "this profile") the default?",
-            isPresented: presented($pendingDefault),
-            presenting: pendingDefault
-        ) { profile in
-            Button("Make Default") {
-                if let id = profile["id"]?.stringValue { store.setDefaultProfile(id: id) }
-            }
-        } message: { _ in
-            Text("Switching the default model resets every chat session.")
-        }
-        .confirmationDialog(
-            "Delete \(pendingDelete?["name"]?.stringValue ?? "this profile")?",
-            isPresented: presented($pendingDelete),
-            presenting: pendingDelete
-        ) { profile in
-            Button("Delete", role: .destructive) {
-                if let id = profile["id"]?.stringValue { store.deleteProfile(id: id) }
-            }
-        } message: { _ in
-            Text("Its stored API key is removed too. If it is the default, the first remaining profile takes over.")
-        }
         .confirmationDialog(
             "Clear \(pendingClear?.title ?? "this key")?",
             isPresented: presented($pendingClear),
@@ -77,67 +53,84 @@ struct SettingsView: View {
             SettingsRow(label: "Server") {
                 StatusText(text: live ? "Connected" : "Starting", color: live ? Theme.moss : Theme.amber)
             }
-            SettingsRow(label: "Active provider", value: store.provider ?? "Unavailable")
+            SettingsRow(label: "Active provider", value: store.provider?.capitalized ?? "Unavailable")
         }
     }
 
-    @ViewBuilder private func models(_ settings: SettingsData?) -> some View {
-        let profiles = settings?.profiles?.arrayValue
-        let defaultID = settings?.config?["default_profile_id"]?.stringValue
-        SettingsGroup(
-            title: "Models",
-            loading: settings == nil,
-            empty: profiles?.isEmpty ?? true,
-            emptyText: "No model profiles yet. Add one to start chatting.",
-            action: GroupAction(title: "Add Profile", symbol: "plus") {
-                editing = ProfileEditorTarget(profileID: nil, draft: ProfileDraft())
-            }
-        ) {
-            ForEach(Array((profiles ?? []).enumerated()), id: \.offset) { _, profile in
-                let id = profile["id"]?.stringValue
-                let isDefault = id != nil && id == defaultID
-                SettingsRow(
-                    label: profile["name"]?.stringValue ?? "Profile",
-                    detail: [
-                        profile["provider_kind"]?.stringValue.flatMap(ProviderKind.init(rawValue:))?.title,
-                        profile["default_model"]?.stringValue,
-                    ].compactMap { $0 }.joined(separator: " · ")
-                ) {
-                    HStack(spacing: 8) {
-                        if isDefault {
-                            Badge(text: "Default")
-                        } else {
-                            Button("Make Default") { pendingDefault = profile }
-                                .controlSize(.small)
-                        }
-                        Menu {
-                            Button("Edit…") {
-                                if let id { editing = ProfileEditorTarget(profileID: id, draft: ProfileDraft(profile: profile)) }
-                            }
-                            Divider()
-                            Button("Delete…", role: .destructive) { pendingDelete = profile }
-                        } label: {
-                            Image(systemName: "ellipsis")
-                        }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .help("More actions")
+    @ViewBuilder private func aiProviders(_ settings: SettingsData?) -> some View {
+        let active = store.provider?.lowercased()
+        SettingsGroup(title: "AI Providers", loading: settings == nil) {
+            let openAISet = Self.isSet(settings?.credentials, .openaiAPIKey)
+            SettingsRow(label: "OpenAI", detail: "Priority 1 · Default model gpt-5.6-terra") {
+                HStack(spacing: 8) {
+                    if active == "openai" {
+                        Badge(text: "Active")
                     }
+                    StatusText(text: openAISet ? "Configured" : "Not set", color: openAISet ? Theme.moss : Theme.ash)
+                    Button(openAISet ? "Replace…" : "Set Key…") {
+                        secret = SecretTarget(key: .openaiAPIKey, context: "Enter your OpenAI API key (sk-...). Saved in credentials.toml.")
+                    }
+                    .controlSize(.small)
+                    if openAISet {
+                        Button("Clear") { pendingClear = .openaiAPIKey }
+                            .controlSize(.small)
+                    }
+                }
+            }
+
+            let anthropicSet = Self.isSet(settings?.credentials, .anthropicAPIKey)
+            SettingsRow(label: "Anthropic", detail: "Priority 2 · Default model claude-sonnet-5") {
+                HStack(spacing: 8) {
+                    if active == "anthropic" {
+                        Badge(text: "Active")
+                    }
+                    StatusText(text: anthropicSet ? "Configured" : "Not set", color: anthropicSet ? Theme.moss : Theme.ash)
+                    Button(anthropicSet ? "Replace…" : "Set Key…") {
+                        secret = SecretTarget(key: .anthropicAPIKey, context: "Enter your Anthropic API key (sk-ant-...). Saved in credentials.toml.")
+                    }
+                    .controlSize(.small)
+                    if anthropicSet {
+                        Button("Clear") { pendingClear = .anthropicAPIKey }
+                            .controlSize(.small)
+                    }
+                }
+            }
+
+            SettingsRow(label: "Ollama (Local)", detail: "Priority 3 · Runs at http://localhost:11434") {
+                HStack(spacing: 8) {
+                    if active == "ollama" {
+                        Badge(text: "Active")
+                    }
+                    StatusText(text: "No key required", color: Theme.ash)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var codingAgents: some View {
+        let agents = store.codingAgents ?? []
+        let refresh = GroupAction(title: "Refresh", symbol: "arrow.clockwise") {
+            Task { await store.refreshCodingAgents() }
+        }
+        SettingsGroup(title: "Coding Agents", loading: store.codingAgents == nil, empty: agents.isEmpty,
+                      emptyText: "Coding agent detection unavailable.", action: refresh) {
+            ForEach(agents) { agent in
+                SettingsRow(label: agent.name, detail: Self.agentDetail(agent)) {
+                    StatusText(text: Self.agentStatusText(agent.status), color: Self.agentStatusColor(agent.status))
                 }
             }
         }
     }
 
     @ViewBuilder private func apiKeys(_ settings: SettingsData?) -> some View {
-        SettingsGroup(title: "API Keys", loading: settings == nil) {
+        SettingsGroup(title: "Search & Tools", loading: settings == nil) {
             ForEach(CredentialKey.serviceKeys) { key in
                 let isSet = Self.isSet(settings?.credentials, key)
                 SettingsRow(label: key.title) {
                     HStack(spacing: 8) {
                         StatusText(text: isSet ? "Set" : "Not set", color: isSet ? Theme.moss : Theme.ash)
                         Button(isSet ? "Replace…" : "Set…") {
-                            secret = SecretTarget(key: key, context: "Stored in credentials.toml, never shown again.")
+                            secret = SecretTarget(key: key, context: key.settingsContext)
                         }
                         .controlSize(.small)
                         if isSet {
@@ -185,6 +178,27 @@ struct SettingsView: View {
     private static func isSet(_ credentials: JSONValue?, _ key: CredentialKey) -> Bool {
         guard let value = credentials?[key.rawValue]?.stringValue else { return false }
         return !value.isEmpty
+    }
+
+    private static func agentDetail(_ agent: CodingAgent) -> String? {
+        let parts = [agent.version, agent.path].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private static func agentStatusText(_ status: CodingAgent.Status) -> String {
+        switch status {
+        case .connected: "Connected"
+        case .signedOut: "Signed out"
+        case .notInstalled: "Not installed"
+        }
+    }
+
+    private static func agentStatusColor(_ status: CodingAgent.Status) -> Color {
+        switch status {
+        case .connected: Theme.moss
+        case .signedOut: Theme.amber
+        case .notInstalled: Theme.ash
+        }
     }
 
     private static func onOff(_ value: JSONValue?) -> String {

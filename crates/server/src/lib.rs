@@ -1,5 +1,6 @@
 pub mod approval_gate;
 mod chat_broadcast;
+pub mod coding_agents;
 mod cron_runtime;
 pub mod guardrail_broker;
 pub mod input_request_gate;
@@ -121,6 +122,11 @@ pub async fn build_app(
         .route("/api/cron/:id/run", post(routes::cron::run_cron_job))
         .route("/api/cron/:id/runs", get(routes::cron::list_cron_runs))
         .route("/api/logs", get(routes::logs::get_logs))
+        .route("/api/metrics", get(routes::metrics::get_metrics))
+        .route(
+            "/api/coding-agents",
+            get(routes::coding_agents::list_coding_agents),
+        )
         .route("/api/approvals", get(routes::approval::list_approvals))
         .route(
             "/api/input-requests/:request_id",
@@ -149,6 +155,10 @@ pub async fn build_app(
         .route(
             "/api/system/soul-memory/file",
             patch(routes::soul_memory::patch_core_file),
+        )
+        .route(
+            "/api/system/soul-memory/daily/:date",
+            axum::routing::put(routes::soul_memory::put_daily_memory_file),
         )
         .route(
             "/api/system/prompt",
@@ -186,17 +196,47 @@ pub async fn build_app(
             "/api/agents/:id/files/:filename",
             patch(routes::agents::update_agent_file),
         )
-        .route("/api/workflows", get(orchestration::workflows_api::list))
-        .route("/api/workflows/:id", get(orchestration::workflows_api::get))
         .route(
-            "/api/workflows/:id/commands",
-            post(orchestration::workflows_api::command),
+            "/api/projects",
+            get(routes::projects::list_projects).post(routes::projects::create_project),
+        )
+        .route(
+            "/api/projects/:id",
+            get(routes::projects::get_project)
+                .patch(routes::projects::update_project)
+                .delete(routes::projects::delete_project),
+        )
+        .route(
+            "/api/projects/:id/plans",
+            get(routes::projects::list_project_plans).post(routes::projects::link_project_plan),
+        )
+        .route(
+            "/api/projects/:id/plans/:plan_id",
+            axum::routing::delete(routes::projects::unlink_project_plan),
+        )
+        .route(
+            "/api/projects/:id/folders",
+            get(routes::projects::list_project_folders).post(routes::projects::add_project_folder),
+        )
+        .route(
+            "/api/projects/:id/folders/:folder_id",
+            axum::routing::delete(routes::projects::delete_project_folder),
+        )
+        .route("/api/plans", get(orchestration::plans_api::list))
+        .route("/api/plans/:id", get(orchestration::plans_api::get))
+        .route(
+            "/api/plans/:id/commands",
+            post(orchestration::plans_api::command),
         )
         .route(
             "/api/conversations/:id",
             get(routes::conversations::get_conversation),
         )
         .route("/api/graph/facts", get(routes::graph::facts))
+        .route(
+            "/api/graph/facts/:id",
+            axum::routing::delete(routes::graph::delete_fact),
+        )
         .route(
             "/api/approval/:request_id",
             get(routes::approval::get_approval_status),

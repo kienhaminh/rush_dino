@@ -3,6 +3,74 @@ use rushdino_common::config::{AuthMethod, Provider};
 
 fn openai_api_key_models() -> Vec<ModelInfo> {
     vec![
+        // --- GPT-6 family (current flagship) ---
+        ModelInfo {
+            id: "gpt-6-astra".into(),
+            name: Some("GPT-6 Astra".into()),
+            description: Some("Most capable model for complex reasoning and coding".into()),
+            context_window: Some(1_050_000),
+            is_reasoning: Some(true),
+        },
+        ModelInfo {
+            id: "gpt-6-sol".into(),
+            name: Some("GPT-6 Sol".into()),
+            description: Some("GPT-6 model for complex coding and agentic workflows".into()),
+            context_window: Some(1_050_000),
+            is_reasoning: Some(true),
+        },
+        ModelInfo {
+            id: "gpt-6-luna".into(),
+            name: Some("GPT-6 Luna".into()),
+            description: Some("Most efficient GPT-6 model for high-volume tasks".into()),
+            context_window: Some(1_050_000),
+            is_reasoning: Some(true),
+        },
+        // --- GPT-5.6 family ---
+        ModelInfo {
+            id: "gpt-5.6-sol".into(),
+            name: Some("GPT-5.6 Sol".into()),
+            description: Some("Flagship model for complex professional work".into()),
+            context_window: Some(1_050_000),
+            is_reasoning: Some(true),
+        },
+        ModelInfo {
+            id: "gpt-5.6-terra".into(),
+            name: Some("GPT-5.6 Terra".into()),
+            description: Some("Balanced intelligence and cost".into()),
+            context_window: Some(1_050_000),
+            is_reasoning: Some(true),
+        },
+        ModelInfo {
+            id: "gpt-5.6-luna".into(),
+            name: Some("GPT-5.6 Luna".into()),
+            description: Some("Cost-sensitive, high-volume workloads".into()),
+            context_window: Some(1_050_000),
+            is_reasoning: Some(true),
+        },
+        ModelInfo {
+            id: "gpt-5.6-cyber".into(),
+            name: Some("GPT-5.6 Cyber".into()),
+            description: Some(
+                "Advanced cybersecurity model for authorized vulnerability research".into(),
+            ),
+            context_window: Some(1_050_000),
+            is_reasoning: Some(true),
+        },
+        // --- GPT-5.5 family ---
+        ModelInfo {
+            id: "gpt-5.5".into(),
+            name: Some("GPT-5.5".into()),
+            description: Some("Flagship model for coding and professional work".into()),
+            context_window: Some(1_050_000),
+            is_reasoning: Some(true),
+        },
+        ModelInfo {
+            id: "gpt-5.5-pro".into(),
+            name: Some("GPT-5.5 Pro".into()),
+            description: Some("Professional model for coding and professional work".into()),
+            context_window: Some(1_050_000),
+            is_reasoning: Some(true),
+        },
         // --- GPT-5.4 family ---
         ModelInfo {
             id: "gpt-5.4-pro".into(),
@@ -37,6 +105,13 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             id: "gpt-5.2".into(),
             name: Some("GPT-5.2".into()),
             description: Some("Strong reasoning model".into()),
+            context_window: Some(400_000),
+            is_reasoning: Some(true),
+        },
+        ModelInfo {
+            id: "gpt-5.2-pro".into(),
+            name: Some("GPT-5.2 Pro".into()),
+            description: Some("Pro-tier reasoning model".into()),
             context_window: Some(400_000),
             is_reasoning: Some(true),
         },
@@ -172,7 +247,9 @@ fn openai_codex_only_models() -> Vec<ModelInfo> {
         ModelInfo {
             id: "gpt-5.3-codex-spark".into(),
             name: Some("GPT-5.3 Codex Spark".into()),
-            description: Some("Lightweight Codex model — requires Codex (OAuth) authentication".into()),
+            description: Some(
+                "Lightweight Codex model — requires Codex (OAuth) authentication".into(),
+            ),
             context_window: Some(128_000),
             is_reasoning: Some(true),
         },
@@ -184,16 +261,18 @@ fn openai_codex_only_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
         },
         ModelInfo {
-            id: "gpt-5.2-pro".into(),
-            name: Some("GPT-5.2 Pro".into()),
-            description: Some("Pro-tier Codex model — requires Codex (OAuth) authentication".into()),
+            id: "gpt-5.1-codex".into(),
+            name: Some("GPT-5.1 Codex".into()),
+            description: Some("Codex model — requires Codex (OAuth) authentication".into()),
             context_window: Some(400_000),
             is_reasoning: Some(true),
         },
         ModelInfo {
             id: "gpt-5.1-codex-max".into(),
             name: Some("GPT-5.1 Codex Max".into()),
-            description: Some("High-capacity Codex model — requires Codex (OAuth) authentication".into()),
+            description: Some(
+                "High-capacity Codex model — requires Codex (OAuth) authentication".into(),
+            ),
             context_window: Some(400_000),
             is_reasoning: Some(true),
         },
@@ -216,6 +295,28 @@ fn openai_codex_only_models() -> Vec<ModelInfo> {
 
 fn anthropic_models() -> Vec<ModelInfo> {
     vec![
+        // --- Current lineup (Sep 2026) ---
+        ModelInfo {
+            id: "claude-fable-5-1".into(),
+            name: Some("Claude Fable 5.1".into()),
+            description: Some("Demanding reasoning and long-horizon agentic work".into()),
+            context_window: Some(1_000_000),
+            is_reasoning: Some(true),
+        },
+        ModelInfo {
+            id: "claude-opus-5-5".into(),
+            name: Some("Claude Opus 5.5".into()),
+            description: Some("Long-running agentic coding and knowledge work".into()),
+            context_window: Some(1_000_000),
+            is_reasoning: Some(true),
+        },
+        ModelInfo {
+            id: "claude-sonnet-5".into(),
+            name: Some("Claude Sonnet 5".into()),
+            description: Some("Best combination of speed and intelligence".into()),
+            context_window: Some(1_000_000),
+            is_reasoning: Some(true),
+        },
         // --- Claude 4.6 family ---
         ModelInfo {
             id: "claude-opus-4-6".into(),

@@ -78,7 +78,9 @@ impl GuardrailPipeline {
             // An explicit allow rule bypasses the trust gate, but still redacts secrets.
             FilterDecision::Allow if self.is_explicitly_allowed(action) => {
                 let redacted = self.data_redactor.redact(&action.raw_content);
-                return InputDecision::Allowed { redacted_content: redacted };
+                return InputDecision::Allowed {
+                    redacted_content: redacted,
+                };
             }
             _ => {}
         }

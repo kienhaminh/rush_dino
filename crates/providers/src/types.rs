@@ -13,11 +13,20 @@ pub struct ToolDefinition {
     pub parameters: Value,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Usage {
+    /// All input tokens, cached ones included.
     pub prompt_tokens: u32,
     pub completion_tokens: u32,
     pub total_tokens: u32,
+    /// `None` when the provider does not report prompt caching.
+    #[serde(default)]
+    pub cache_read_tokens: Option<u32>,
+    #[serde(default)]
+    pub cache_write_tokens: Option<u32>,
+    /// Prompt plus completion of the last provider call in a turn.
+    #[serde(default)]
+    pub context_tokens: Option<u32>,
 }
 
 /// Unified thinking/reasoning level across all providers.

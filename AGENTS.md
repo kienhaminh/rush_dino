@@ -1,30 +1,37 @@
 # AGENTS.md
 
-RushDino is a local AI assistant platform: a Rust workspace with an Axum API server (port `28847`, no browser UI), a native macOS client (SwiftUI, `macos/`), and a recovery CLI. The macOS app is the only user surface. Current focus is **dynamic workflows** (the `work` tool, immutable DAG revisions, source-scoped conversations).
+RushDino is a local AI assistant platform: a Rust workspace with an Axum API server (port `28847`, no browser UI), a native macOS client (SwiftUI, `macos/`), and a recovery CLI. The macOS app is the only user surface. Current focus is **Plans** (the `plan` tool, immutable DAG revisions, source-scoped conversations); domain terms are in `CONTEXT.md`, decisions in `docs/adr/`.
 
 ## Rules
 - NEVER write unit tests after you write code.
 - Highly prefer E2E tests as the sole testing mechanism. Use them to verify complex features work. At the end of E2E tests, produce a verifiable and repeatable artifact.
 - If you must test a system in isolation, first write down all the ways it could fail, then write the code.
-- Do not write too much detail comments. Keep it simple and easy to understand.
+- Keep comments rare and short. Don't add comments that explain why the code was written this way, what it replaced, or workarounds (e.g. `// Custom disclosure: the system one floats at the far right on hover.`); the code and commit message carry that.
 
 ## Layout
 
-| Path                                            | Role                                                                                                                                           |
-| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `crates/common`                                 | Config (`config.rs`), SQLite pool + migrations (`db.rs`, `migrations/`), shared models, workflow graph types                                    |
-| `crates/server`                                 | Axum server binary `rushdino-server`: `routes/`, WebSocket chat, approval/guardrail gates, `orchestration/` (workflow dispatch, Work store)      |
-| `crates/agent`                                  | Agent engine (`engine_*.rs`), agent team, workflow node execution, cron, compaction                                                                             |
-| `crates/providers`                              | LLM providers (OpenAI-compatible, Anthropic) + model catalog                                                                                   |
-| `crates/security`                               | Policy, audit, HMAC auth, taint, guardrails, rate limits, validation                                                                                               |
-| `crates/cli`                                    | Binary `rushdino` (init/start/stop/upgrade, workflow repair commands)                                                                         |
-| `crates/auth`, `crates/knowledge-graph`         | OAuth PKCE, local SQLite knowledge graph                                                                                                       |
-| `macos/`                                        | Desktop client: SwiftUI Swift package, binary `RushDino`; bundles and launches `rushdino-server`                                               |
-| `landing/` (Next.js)                            | Separate npm project; commands in its `package.json`                                                                                           |
+| Path                                    | Role                                                                                                                                        |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `crates/common`                         | Config (`config.rs`), SQLite pool + migrations (`db.rs`, `migrations/`), shared models, Plan graph types                                    |
+| `crates/server`                         | Axum server binary `rushdino-server`: `routes/`, WebSocket chat, approval/guardrail gates, `orchestration/` (Plan dispatch, Plan store), `coding_agents/` (local coding-agent CLIs: detection, headless Claude Code runs behind the approval gate) |
+| `crates/agent`                          | Agent engine (`engine_*.rs`), agent team, Plan node execution, cron, compaction                                                             |
+| `crates/providers`                      | LLM providers (OpenAI-compatible, Anthropic) + model catalog                                                                                |
+| `crates/security`                       | Policy, audit, HMAC auth, taint, guardrails, rate limits, validation                                                                        |
+| `crates/cli`                            | Binary `rushdino` (init/start/stop/upgrade, Plan repair commands)                                                                           |
+| `crates/auth`, `crates/knowledge-graph` | OAuth PKCE, local SQLite knowledge graph                                                                                                    |
+| `macos/`                                | Desktop client: SwiftUI Swift package, binary `RushDino`; bundles and launches `rushdino-server`                                            |
+| `landing/` (Next.js)                    | Separate npm project; commands in its `package.json`                                                                                        |
 
 ## Build and verify
 
 - `.cargo/config.toml` (untracked, gitignored) uses `sccache` as `rustc-wrapper`; builds fail without sccache installed. Each checkout and `.worktrees/*` builds into its own `target/`; do not share a target dir between branches, since parallel builds overwrite workspace-crate artifacts.
+- Parallel work goes in a worktree under `.worktrees/`, created from the main checkout:
+  ```bash
+  git worktree add .worktrees/<topic> -b <type>/<topic> dev
+  mkdir -p .worktrees/<topic>/.cargo && cp .cargo/config.toml .worktrees/<topic>/.cargo/
+  cp -c -R target .worktrees/<topic>/target   # APFS clone: third-party crates are not rebuilt
+  ```
+  A worktree adds about 1.2 GB once built. Keep at most three at a time and run `git worktree remove .worktrees/<topic>` after the branch merges.
 - CI gate, all three must be green before calling work done:
   ```bash
   cargo check --workspace
@@ -74,7 +81,7 @@ Branch from an up-to-date `dev`; PRs target `dev` (`main` is release-only). Pick
 | CI workflows                    | `ci/<topic>`       | `ci: ...`                |
 | Deps, tooling, cleanup          | `chore/<topic>`    | `chore(<scope>): ...`    |
 
-- `<topic>`: short kebab-case, e.g. `feat/workflow-retries`, `fix/macos-sidebar-collapse`.
+- `<topic>`: short kebab-case, e.g. `feat/plan-retries`, `fix/macos-sidebar-collapse`.
 - `<scope>`: the crate or area touched, without the `rushdino-` prefix: `orchestration`, `server`, `agent`, `macos`, `providers`, `cli`, ...
 - Subject: imperative, lowercase, no trailing period, under ~72 chars. Body explains *why* when not obvious.
 - One logical change per commit; a branch that mixes a fix into a feature gets two commits, each with its own type.
