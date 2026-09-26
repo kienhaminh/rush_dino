@@ -34,7 +34,7 @@ impl crate::engine::AgentEngine {
         user_input: &str,
     ) -> Result<(
         RunSnapshot,
-        oneshot::Receiver<std::result::Result<ChatResponse, String>>,
+        oneshot::Receiver<std::result::Result<crate::engine::AssistantRunOutput, String>>,
     )> {
         let conversation_id = conversation_id.to_owned();
         self.conversation
@@ -228,8 +228,14 @@ impl crate::engine::AgentEngine {
             let model = job.model.clone();
             let thinking_level_override = job.thinking_level_override.clone();
             let ws_event_tx = job.ws_event_tx.clone();
-            let result = self
-                .execute_assistant_with_runtime(
+            let spend = crate::spend::SpendScope::new(
+                self.spend.clone(),
+                crate::spend::Origin::Interactive,
+                Some(conversation_id.clone()),
+            );
+            let result = crate::spend::scoped(
+                spend.clone(),
+                self.execute_assistant_with_runtime(
                     &run_id,
                     &session_id,
                     &conversation_id,
@@ -239,8 +245,9 @@ impl crate::engine::AgentEngine {
                     &model,
                     thinking_level_override,
                     ws_event_tx.clone(),
-                )
-                .await;
+                ),
+            )
+            .await;
             let completion_tx = job.completion_tx.take();
 
             match result {
@@ -264,13 +271,17 @@ impl crate::engine::AgentEngine {
                                     conversation_id: conversation_id.clone(),
                                     content: response.content.clone(),
                                     rich_content: response.rich_content.clone(),
+                                    budget_exceeded: spend.warned(),
                                 })
                                 .await;
                         }
                     }
                     if let Some(tx) = completion_tx {
                         let _ = tx.send(if snapshot.state == crate::runtime::RunState::Completed {
-                            Ok(response)
+                            Ok(crate::engine::AssistantRunOutput {
+                                response,
+                                budget_exceeded: spend.warned(),
+                            })
                         } else {
                             Err(snapshot
                                 .policy

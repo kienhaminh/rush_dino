@@ -100,9 +100,11 @@ pub async fn run_react_loop(
         // ----------------------------------------
         let llm_started = Instant::now();
         let request_excerpt = crate::tracing::excerpt_of_messages(&messages, 2000);
-        let response = provider
-            .chat(build_chat_request(messages.clone(), &session_ctx, config))
-            .await;
+        let response = crate::spend::chat(
+            &provider,
+            build_chat_request(messages.clone(), &session_ctx, config),
+        )
+        .await;
         match &response {
             Ok(ok) => crate::tracing::hooks::note_llm_ok(trace, &request_excerpt, ok, llm_started),
             Err(err) => crate::tracing::hooks::note_llm_err(
@@ -188,7 +190,7 @@ pub async fn run_react_loop(
     // ----------------------------------------
     let wrap_up_started = Instant::now();
     let wrap_up_excerpt = crate::tracing::excerpt_of_messages(&messages, 2000);
-    let wrap_up_result = provider.chat(wrap_up_request).await;
+    let wrap_up_result = crate::spend::chat(&provider, wrap_up_request).await;
     match &wrap_up_result {
         Ok(ok) => crate::tracing::hooks::note_llm_ok(trace, &wrap_up_excerpt, ok, wrap_up_started),
         Err(err) => crate::tracing::hooks::note_llm_err(
@@ -256,9 +258,11 @@ pub async fn run_react_loop_streaming(
         // ----------------------------------------
         let stream_started = Instant::now();
         let stream_excerpt = crate::tracing::excerpt_of_messages(&messages, 2000);
-        let mut stream = match provider
-            .stream_chat(build_chat_request(messages.clone(), &session_ctx, config))
-            .await
+        let mut stream = match crate::spend::stream_chat(
+            &provider,
+            build_chat_request(messages.clone(), &session_ctx, config),
+        )
+        .await
         {
             Ok(stream) => stream,
             Err(err) => {
@@ -460,7 +464,7 @@ pub async fn run_react_loop_streaming(
     // ----------------------------------------
     let wrap_up_stream_started = Instant::now();
     let wrap_up_stream_excerpt = crate::tracing::excerpt_of_messages(&messages, 2000);
-    let mut stream = provider.stream_chat(wrap_up_request).await?;
+    let mut stream = crate::spend::stream_chat(&provider, wrap_up_request).await?;
     let mut content = String::new();
     let mut wrap_up_thinking = String::new();
     let mut wrap_up_ttft_ms: Option<i64> = None;

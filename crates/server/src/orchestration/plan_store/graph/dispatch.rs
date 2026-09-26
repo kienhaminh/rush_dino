@@ -2,6 +2,7 @@ use super::super::{
     budget_settlement, ledger, PlanStore, ReservationRequest, ReservationSettlement,
 };
 use super::*;
+use rushdino_agent::spend::{Decision, Origin, Settlement, SpendRequest};
 use serde_json::json;
 use sqlx::Row;
 use std::collections::{HashMap, HashSet};
@@ -35,6 +36,11 @@ impl PlanStore {
                 },
             )
             .await?;
+            if let Some(spend) = &self.spend {
+                spend
+                    .settle_tx(&mut tx, &launch.attempt_id, Settlement::NoLaunch)
+                    .await?;
+            }
             let state: String = sqlx::query_scalar("SELECT state FROM works WHERE work_id=?")
                 .bind(&launch.plan_id)
                 .fetch_one(&mut *tx)
@@ -60,7 +66,10 @@ impl PlanStore {
     }
     /// Called only by the process holding plan dispatch ownership. Reservation
     /// and launch intent commit together; no external call happens before commit.
-    pub(crate) async fn graph_claim(&self) -> Result<Option<GraphLaunch>, StoreError> {
+    pub(crate) async fn graph_claim(
+        &self,
+        provider: &str,
+    ) -> Result<Option<GraphLaunch>, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let works=sqlx::query("SELECT w.* FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.state='executing' ORDER BY w.updated_at,w.work_id").fetch_all(&mut *tx).await?;
         for work in works {
@@ -146,6 +155,27 @@ impl PlanStore {
                 continue;
             }
             let attempt = uuid::Uuid::new_v4().to_string();
+            let policy: Value = serde_json::from_str(&work.get::<String, _>("admission_json"))
+                .map_err(|_| StoreError::Corrupt("graph policy"))?;
+            let model = policy["model"]
+                .as_str()
+                .ok_or(StoreError::Corrupt("model"))?
+                .to_owned();
+            if let Some(spend) = &self.spend {
+                let request = SpendRequest {
+                    reservation_id: attempt.clone(),
+                    origin: Origin::PlanNode,
+                    source_id: Some(id.clone()),
+                    provider: provider.to_owned(),
+                    model: model.clone(),
+                    prompt_tokens: NODE_TOKEN_LIMIT - NODE_COMPLETION_ESTIMATE,
+                    completion_tokens: NODE_COMPLETION_ESTIMATE,
+                };
+                if spend.reserve_tx(&mut tx, &request).await? == Decision::Deny {
+                    pause_for_budget(&mut tx, &owner, &id).await?;
+                    continue;
+                }
+            }
             let reservation = ReservationRequest {
                 reservation_id: attempt.clone(),
                 kind: "graph_node".into(),
@@ -158,6 +188,11 @@ impl PlanStore {
             match ledger::reserve_tx(&mut tx, &owner, &id, &reservation).await {
                 Ok(_) => {}
                 Err(StoreError::BudgetExceeded(code)) => {
+                    if let Some(spend) = &self.spend {
+                        spend
+                            .settle_tx(&mut tx, &attempt, Settlement::NoLaunch)
+                            .await?;
+                    }
                     set_state(&mut tx, &owner, &id, "failed", code).await?;
                     continue;
                 }
@@ -174,8 +209,6 @@ impl PlanStore {
                 &stamp(now()),
             )
             .await?;
-            let policy: Value = serde_json::from_str(&work.get::<String, _>("admission_json"))
-                .map_err(|_| StoreError::Corrupt("graph policy"))?;
             let launch = GraphLaunch {
                 owner,
                 plan_id: id,
@@ -189,10 +222,7 @@ impl PlanStore {
                     .as_str()
                     .ok_or(StoreError::Corrupt("profile"))?
                     .into(),
-                model: policy["model"]
-                    .as_str()
-                    .ok_or(StoreError::Corrupt("model"))?
-                    .into(),
+                model,
             };
             tx.commit().await?;
             return Ok(Some(launch));
@@ -204,7 +234,7 @@ impl PlanStore {
     pub(crate) async fn graph_finish(
         &self,
         launch: &GraphLaunch,
-        result: Result<(String, Option<u64>), String>,
+        result: Result<(String, Option<(u64, u64)>), String>,
         uncertain: bool,
     ) -> Result<(), StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -213,15 +243,15 @@ impl PlanStore {
             return Ok(());
         }
         let at = stamp(now());
-        let (mut status, output, mut error, tokens) = match result {
-            Ok((output, tokens)) if !output.trim().is_empty() && output.len() <= 65_536 => {
-                ("succeeded", Some(output), None, tokens)
+        let (mut status, output, mut error, usage) = match result {
+            Ok((output, usage)) if !output.trim().is_empty() && output.len() <= 65_536 => {
+                ("succeeded", Some(output), None, usage)
             }
-            Ok((_, tokens)) => (
+            Ok((_, usage)) => (
                 "failed",
                 None,
                 Some("empty or oversized node output".to_owned()),
-                tokens,
+                usage,
             ),
             Err(error) => (
                 if uncertain { "unknown" } else { "failed" },
@@ -239,6 +269,7 @@ impl PlanStore {
             status = "failed";
             error = Some("plan criteria were not verified".into());
         }
+        let tokens = usage.map(|(prompt, completion)| prompt.saturating_add(completion));
         if tokens.is_some_and(|used| used > NODE_TOKEN_LIMIT) {
             status = "failed";
             error = Some("provider token usage exceeded the attempt reservation".into());
@@ -265,6 +296,19 @@ impl PlanStore {
             },
         )
         .await?;
+        if let Some(spend) = &self.spend {
+            spend
+                .settle_tx(
+                    &mut tx,
+                    &launch.attempt_id,
+                    if uncertain {
+                        Settlement::Unknown
+                    } else {
+                        Settlement::Finished { usage }
+                    },
+                )
+                .await?;
+        }
         events::bump_plan(
             &mut tx,
             &launch.owner,
@@ -370,6 +414,11 @@ impl PlanStore {
                 ReservationSettlement::Unknown,
             )
             .await?;
+            if let Some(spend) = &self.spend {
+                spend
+                    .settle_tx(&mut tx, &attempt, Settlement::Unknown)
+                    .await?;
+            }
             let state: String = sqlx::query_scalar("SELECT state FROM works WHERE work_id=?")
                 .bind(&work)
                 .fetch_one(&mut *tx)
@@ -384,6 +433,32 @@ impl PlanStore {
         tx.commit().await?;
         Ok(())
     }
+}
+
+const NODE_COMPLETION_ESTIMATE: u64 = 8_192;
+
+/// Pauses through a receipted graph command so the pause is replay-safe and
+/// audited like an operator command.
+async fn pause_for_budget(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &str,
+    plan: &str,
+) -> Result<(), StoreError> {
+    let version: i64 =
+        sqlx::query_scalar("SELECT work_version FROM works WHERE owner_id=? AND work_id=?")
+            .bind(owner)
+            .bind(plan)
+            .fetch_one(&mut **tx)
+            .await?;
+    let command = GraphCommand {
+        action: GraphAction::Pause,
+        command_id: format!("system:budget_exhausted:{plan}:{version}"),
+        expected_version: version as u64,
+        graph: None,
+        reason: Some(PauseReason::BudgetExhausted),
+    };
+    commands::command_tx(tx, owner, plan, &command, None).await?;
+    Ok(())
 }
 
 // Semantic quality remains model-assessed. Every cited excerpt must nevertheless

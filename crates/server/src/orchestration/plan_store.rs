@@ -10,12 +10,15 @@ mod types;
 pub use error::StoreError;
 pub use types::{BudgetReservation, NoLaunchProof, ReservationRequest, ReservationSettlement};
 
+use rushdino_agent::spend::SpendLedger;
 use sqlx::SqlitePool;
+use std::sync::Arc;
 
 /// Persistence boundary for plan Plan. Every method takes the authenticated owner explicitly.
 #[derive(Clone)]
 pub struct PlanStore {
     pool: SqlitePool,
+    spend: Option<Arc<SpendLedger>>,
 }
 
 impl PlanStore {
@@ -23,7 +26,12 @@ impl PlanStore {
         &self.pool
     }
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self { pool, spend: None }
+    }
+
+    pub fn with_spend(mut self, spend: Arc<SpendLedger>) -> Self {
+        self.spend = Some(spend);
+        self
     }
 
     /// Conservative budget totals for a Plan, as persisted in its ledger.

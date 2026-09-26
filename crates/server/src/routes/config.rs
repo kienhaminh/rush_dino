@@ -38,6 +38,7 @@ pub async fn patch_config(
     let updated: AppConfig = serde_json::from_value(current_value)
         .map_err(|e| AppError::Validation(format!("invalid config: {e}")))?;
     updated.save_to_path(&state.config_path)?;
+    state.orchestration.spend.set_limits(updated.limits.clone());
     if execution_runtime_reload_required_from_config(&current, &updated) {
         crate::refresh_engine_provider(&state).await?;
     }

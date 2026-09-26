@@ -42,6 +42,10 @@ pub struct RuntimeState {
 }
 
 impl RuntimeState {
+    pub(crate) fn spend(&self) -> Arc<rushdino_agent::spend::SpendLedger> {
+        self.orchestration.spend.clone()
+    }
+
     pub(crate) fn set_graph_profile(&self, profile: Option<(String, String)>) {
         self.orchestration.set_graph_profile(profile);
     }

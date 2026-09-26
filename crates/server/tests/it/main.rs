@@ -15,6 +15,7 @@ mod model_switch_context;
 mod projects;
 mod prompt_caching_e2e;
 mod provider_routes;
+mod spend_cap;
 mod system_smoke;
 mod traces;
 mod usage_cache_metrics;

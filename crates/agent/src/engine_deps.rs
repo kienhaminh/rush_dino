@@ -66,6 +66,7 @@ pub struct EngineBuildInput {
     pub tracing_config: rushdino_common::config::TracingConfig,
     #[allow(dead_code)]
     pub trace_secrets: Vec<String>,
+    pub spend: Arc<crate::spend::SpendLedger>,
 }
 
 pub struct EngineDeps {
@@ -101,6 +102,7 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
         broadcast_tx,
         tracing_config: _tracing_config,
         trace_secrets: _trace_secrets,
+        spend: _,
     } = input;
     let memory = Arc::new(MemoryManager::new(home_dir.clone()));
     let skills = Arc::new(SkillManager::new(home_dir.join("skills")));

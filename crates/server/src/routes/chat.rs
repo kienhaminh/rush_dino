@@ -35,6 +35,8 @@ pub struct ChatResponse {
     /// Present when `status == "pending_approval"`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending_approval: Option<PendingApprovalInfo>,
+    #[serde(rename = "budgetExceeded")]
+    pub budget_exceeded: bool,
 }
 
 /// Information returned to the REST client so it can resolve a pending approval.
@@ -131,13 +133,15 @@ pub async fn chat(
                     session_id,
                     tool: approval_request.tool,
                 }),
+                budget_exceeded: false,
             }))
         }
         result = &mut result_rx => {
             gate.unregister_session(&session_id).await;
-            let response = result
+            let output = result
                 .map_err(|err| AppError::Agent(format!("run result channel dropped: {err}")))?
                 .map_err(AppError::Agent)?;
+            let response = output.response;
 
             Ok(Json(ChatResponse {
                 run_id: run.id,
@@ -150,6 +154,7 @@ pub async fn chat(
                 tool_calls: response.tool_calls,
                 status: "completed".to_owned(),
                 pending_approval: None,
+                budget_exceeded: output.budget_exceeded,
             }))
         }
     }

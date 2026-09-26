@@ -376,7 +376,7 @@ async fn extract_with_llm(provider: &Provider, url: &str, text: &str) -> Result<
         system_layers: None,
     };
 
-    let response = provider.chat(request).await?;
+    let response = crate::spend::chat(provider, request).await?;
     Ok(response.content)
 }
 

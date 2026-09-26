@@ -141,17 +141,22 @@ impl crate::engine::AgentEngine {
             auth_method_db,
             Some(user_input),
         );
-        let loop_result = with_tool_execution_context(
-            context,
-            run_react_loop(
-                self.provider.clone(),
-                self.tool_registry.clone(),
-                self.session_ctx.clone(),
-                messages,
-                &effective_config,
-                None,
-                None,
-                Some(trace.as_ref()),
+        let loop_result = crate::spend::ensure(
+            &self.spend,
+            crate::spend::Origin::Background,
+            Some(conversation_id.to_owned()),
+            with_tool_execution_context(
+                context,
+                run_react_loop(
+                    self.provider.clone(),
+                    self.tool_registry.clone(),
+                    self.session_ctx.clone(),
+                    messages,
+                    &effective_config,
+                    None,
+                    None,
+                    Some(trace.as_ref()),
+                ),
             ),
         )
         .await;
