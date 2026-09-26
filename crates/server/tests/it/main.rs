@@ -14,6 +14,7 @@ mod jev_memory;
 mod mcp_tools_epoch;
 mod metrics;
 mod model_switch_context;
+mod plan_run_admission_epoch;
 mod project_caps;
 mod projects;
 mod prompt_caching_e2e;
