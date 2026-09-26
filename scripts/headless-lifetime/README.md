@@ -44,3 +44,19 @@ python3 scripts/headless-lifetime/check_interrupt.py --phase cleanup
 
 The check returns 0 only when no later case starts and cleanup is confirmed. It
 retains the probe manifest and `interruption-check.json` with its own source hash.
+
+## Seatbelt-label candidate
+
+`label/` probes the #141 Seatbelt-label candidate: a unique `mach-lookup` rule in the
+deny-default profile marks every process of one execution, and `label_scan` classifies
+processes through `sandbox_check_by_audit_token` (private SPI). Gate 1 checks whether a
+member can lose the label:
+
+```sh
+python3 scripts/headless-lifetime/label/gate1.py
+```
+
+Evidence goes to `.scratch/seatbelt-supervisor/validation/s02/label/`. See
+`failure-inventory.md` and `decision.md` there. The gate starts no fork loops, samples for
+3 seconds per case and kills every tracked process afterwards; rescue kills never count
+as a pass.
