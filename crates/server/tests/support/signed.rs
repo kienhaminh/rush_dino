@@ -50,7 +50,10 @@ impl Signed {
         let response = self
             .client
             .get(format!("{}{path}", self.base))
-            .header("authorization", self.authorization("GET", path, b""))
+            .header(
+                "authorization",
+                self.authorization("GET", path.split('?').next().unwrap_or(path), b""),
+            )
             .send()
             .await
             .expect("GET");
