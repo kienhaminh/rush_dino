@@ -59,7 +59,8 @@ fn group_indices(messages: &[Message]) -> Vec<(usize, usize)> {
 /// Compact the oldest message groups into a summary exchange.
 ///
 /// - The system prompt group (index 0) is always kept verbatim.
-/// - The most-recent groups that fit within `KEEP_RECENT_BUDGET * max_tokens` are kept verbatim.
+/// - The most-recent groups that fit within `KEEP_RECENT_BUDGET * max_tokens` are kept verbatim,
+///   and always the latest group.
 /// - Groups in between are summarised into a synthetic `[User] Compacted history` /
 ///   `[Assistant] Understood` exchange.
 /// - Returns `messages` unchanged if there is nothing to compact or the LLM call fails.
@@ -83,7 +84,7 @@ pub async fn compact_messages(
             .iter()
             .map(|m| estimate_tokens(&m.content))
             .sum();
-        if used + cost > keep_budget {
+        if keep_count > 0 && used + cost > keep_budget {
             break;
         }
         used += cost;
