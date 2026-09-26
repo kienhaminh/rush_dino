@@ -117,6 +117,7 @@ async fn setup() -> (Arc<CronManager>, Arc<sqlx::SqlitePool>, AgentTurnCtx) {
         memory: Arc::new(MemoryManager::new(std::env::temp_dir())),
         skill_manager: Arc::new(SkillManager::new(std::env::temp_dir())),
         config: Default::default(),
+        epochs: Arc::new(crate::epoch::EpochStore::new(pool.clone(), None)),
     };
     (Arc::new(CronManager::new(pool.clone())), pool, ctx)
 }

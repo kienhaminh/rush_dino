@@ -4,6 +4,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod agent_conversation_epochs;
 mod agent_team;
 mod brain;
 mod coding_agent_runs;

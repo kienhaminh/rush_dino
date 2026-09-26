@@ -1,18 +1,15 @@
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, Result};
-use rushdino_providers::{types::ChatResponse, Provider};
+use rushdino_providers::types::ChatResponse;
 
 use crate::{
     conversation::ConversationManager,
-    engine::AgentConfig,
-    memory::MemoryManager,
-    skill_manager::SkillManager,
-    tool_registry::{SessionToolContext, Tool, ToolRegistry},
+    tool_registry::Tool,
     tools::agent_turn::{run_agent_turn, AgentTurnCtx},
 };
 
@@ -158,26 +155,8 @@ pub struct SessionSendTool {
 }
 
 impl SessionSendTool {
-    pub fn new(
-        conversation: Arc<ConversationManager>,
-        provider: Arc<Provider>,
-        registry: Weak<ToolRegistry>,
-        session_ctx: Weak<SessionToolContext>,
-        memory: Arc<MemoryManager>,
-        skill_manager: Arc<SkillManager>,
-        config: AgentConfig,
-    ) -> Self {
-        Self {
-            deps: AgentTurnCtx {
-                conversation,
-                provider,
-                registry,
-                session_ctx,
-                memory,
-                skill_manager,
-                config,
-            },
-        }
+    pub fn new(deps: AgentTurnCtx) -> Self {
+        Self { deps }
     }
 }
 

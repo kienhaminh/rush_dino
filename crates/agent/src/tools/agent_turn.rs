@@ -13,11 +13,10 @@ use rushdino_providers::{types::ChatResponse, Provider};
 use crate::{
     conversation::ConversationManager,
     engine::AgentConfig,
-    engine_bootstrap::system_message,
+    epoch::{history_ids, prompt_snapshot, EpochSnapshot, EpochStore, PromptVariant},
     memory::MemoryManager,
     react_loop::run_react_loop,
     skill_manager::SkillManager,
-    system_prompt::SkillEntry,
     tool_registry::{SessionToolContext, ToolRegistry},
     tools::bash::{
         current_tool_execution_context, with_tool_execution_context, ToolExecutionContext,
@@ -33,6 +32,7 @@ pub struct AgentTurnCtx {
     pub memory: Arc<MemoryManager>,
     pub skill_manager: Arc<SkillManager>,
     pub config: AgentConfig,
+    pub epochs: Arc<EpochStore>,
 }
 
 /// Runs `input` in an existing conversation and saves the turn.
@@ -55,28 +55,15 @@ pub(crate) async fn run_agent_turn(
         .get_messages(conversation_id)
         .await
         .unwrap_or_default();
-    let skills = ctx
-        .skill_manager
-        .list()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|s| SkillEntry {
-            name: s.name,
-            description: s.description,
-        })
-        .collect();
-    messages.insert(
-        0,
-        system_message(
-            &ctx.config,
-            ctx.memory.as_ref(),
-            skills,
-            session_ctx.as_ref(),
-            &[],
-        ),
-    );
-    let old_len = messages.len();
+    let fresh = snapshot(ctx, &session_ctx).await;
+    let epoch = ctx
+        .epochs
+        .conversation_epoch(conversation_id, PromptVariant::AgentTurn, fresh)
+        .await?;
+    messages.insert(0, epoch.system_message());
+    let persisted = history_ids(&messages);
     let user_message = Message::new(Uuid::new_v4().to_string(), Role::User, input.to_owned());
+    let user_message_id = user_message.id.clone();
     ctx.conversation
         .save_message(conversation_id, &user_message)
         .await?;
@@ -113,10 +100,40 @@ pub(crate) async fn run_agent_turn(
         ),
     )
     .await?;
-    for message in all_messages.iter().skip(old_len + 1) {
+    let dropped: Vec<String> = persisted
+        .into_iter()
+        .filter(|id| !all_messages.iter().any(|m| &m.id == id))
+        .collect();
+    if !dropped.is_empty() {
+        ctx.conversation
+            .delete_messages_by_ids(conversation_id, &dropped)
+            .await?;
+        if let Some(session_ctx) = ctx.session_ctx.upgrade() {
+            let fresh = snapshot(ctx, &session_ctx).await;
+            ctx.epochs
+                .rebind_conversation(conversation_id, PromptVariant::AgentTurn, fresh)
+                .await?;
+        }
+    }
+    let start = all_messages
+        .iter()
+        .position(|m| m.id == user_message_id)
+        .map_or(all_messages.len(), |i| i + 1);
+    for message in &all_messages[start..] {
         ctx.conversation
             .save_message(conversation_id, message)
             .await?;
     }
     Ok(response)
+}
+
+async fn snapshot(ctx: &AgentTurnCtx, session_ctx: &SessionToolContext) -> EpochSnapshot {
+    prompt_snapshot(
+        &ctx.config,
+        ctx.memory.as_ref(),
+        ctx.skill_manager.as_ref(),
+        session_ctx,
+        Vec::new(),
+    )
+    .await
 }

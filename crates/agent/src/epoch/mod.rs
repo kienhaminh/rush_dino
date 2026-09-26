@@ -7,9 +7,66 @@ use rushdino_providers::types::ToolDefinition;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::system_prompt::PromptLayers;
+use crate::{
+    agent_manager::AgentTemplate,
+    engine::AgentConfig,
+    engine_bootstrap::{resolve_skills_for_prompt, system_prompt_layers},
+    memory::MemoryManager,
+    skill_manager::SkillManager,
+    system_prompt::PromptLayers,
+    tool_registry::SessionToolContext,
+};
 
-pub use store::EpochStore;
+pub use store::{ConversationBinding, EpochStore};
+
+/// Which system prompt a conversation gets. Agent turns run from tools
+/// (`session_send`, `cron_manage`) leave out the agent index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptVariant {
+    Operator,
+    AgentTurn,
+}
+
+impl PromptVariant {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Operator => "operator",
+            Self::AgentTurn => "agent_turn",
+        }
+    }
+
+    fn parse(value: &str) -> Self {
+        match value {
+            "agent_turn" => Self::AgentTurn,
+            _ => Self::Operator,
+        }
+    }
+}
+
+/// The prompt a new Epoch would freeze now, with the agent index built from `agents`.
+pub(crate) async fn prompt_snapshot(
+    config: &AgentConfig,
+    memory: &MemoryManager,
+    skill_manager: &SkillManager,
+    session_ctx: &SessionToolContext,
+    agents: Vec<AgentTemplate>,
+) -> EpochSnapshot {
+    let skills = resolve_skills_for_prompt(skill_manager).await;
+    let layers = system_prompt_layers(config, memory, skills, session_ctx, &agents);
+    let mut agents: Vec<EpochAgent> = agents
+        .into_iter()
+        .map(|agent| EpochAgent {
+            name: agent.name,
+            system_prompt: agent.system_prompt,
+        })
+        .collect();
+    agents.sort_by(|a, b| a.name.cmp(&b.name));
+    EpochSnapshot {
+        layers,
+        agents,
+        tool_digest: tool_digest(&session_ctx.active_definitions()),
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EpochAgent {
@@ -86,8 +143,12 @@ pub fn tool_digest(defs: &[ToolDefinition]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+/// `HH:MM` or `HH:MM:SS`, local time.
 pub fn parse_window(window: &str) -> Option<NaiveTime> {
-    let parsed = NaiveTime::parse_from_str(window.trim(), "%H:%M").ok();
+    let window = window.trim();
+    let parsed = NaiveTime::parse_from_str(window, "%H:%M:%S")
+        .or_else(|_| NaiveTime::parse_from_str(window, "%H:%M"))
+        .ok();
     if parsed.is_none() {
         tracing::warn!(
             window,
