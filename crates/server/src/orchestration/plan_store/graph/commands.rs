@@ -211,6 +211,9 @@ pub(super) async fn command_tx(
                 _ => return Err(StoreError::conflict("invalid_plan_transition")),
             };
             set_state(tx, owner, work, next, reason).await?;
+            if command.action == GraphAction::Pause {
+                crate::orchestration::plan_trace::record_pause_tx(tx, work, reason).await?;
+            }
         }
         let row=sqlx::query("SELECT state,reason,work_version,event_cursor,revision_id FROM works WHERE work_id=? AND owner_id=?").bind(work).bind(owner).fetch_one(&mut **tx).await?;
         let receipt = uuid::Uuid::new_v4().to_string();

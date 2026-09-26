@@ -214,6 +214,11 @@ impl crate::engine::AgentEngine {
             == crate::spend::Decision::Deny
         {
             let reason = crate::spend::budget_exceeded().to_string();
+            trace.record_control(
+                "spend_cap_reached",
+                crate::spend::BUDGET_EXCEEDED,
+                serde_json::json!({"decision": "deny", "origin": "cron"}),
+            );
             trace.finish(
                 crate::tracing::SpanStatus::Error,
                 Some(crate::tracing::FailureClass::BudgetExceeded),

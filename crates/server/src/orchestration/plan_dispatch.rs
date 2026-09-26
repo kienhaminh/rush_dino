@@ -15,7 +15,7 @@ use super::{
     activation::DispatchOwnership,
     plan_service::store_error,
     plan_store::{graph::GraphLaunch, PlanStore},
-    plan_trace::{self, AttemptEnd, PendingCall},
+    plan_trace::{self, AttemptEnd},
     OrchestrationService,
 };
 use crate::runtime_state::RuntimeState;
@@ -196,14 +196,14 @@ impl GraphDispatcher {
                 .await;
             return;
         }
-        let request = match self.prepare(&engine, &launch).await {
+        let request = match self.prepare(&engine, &launch, &attempt).await {
             Ok(request) => request,
             Err(reason) => {
                 self.no_launch(&launch, &attempt, &reason).await;
                 return;
             }
         };
-        let call = PendingCall::new(&request);
+        let call = rushdino_agent::tracing::LlmCall::start(&request);
         let (result, uncertain, timed_out) =
             match self.execute(&engine, &launch, request, &attempt).await {
                 Execution::Killed => {
@@ -256,11 +256,13 @@ impl GraphDispatcher {
         &self,
         engine: &AgentEngine,
         launch: &GraphLaunch,
+        attempt: &rushdino_agent::tracing::TraceContext,
     ) -> std::result::Result<ChatRequest, String> {
         engine
             .plan_run_epoch(&launch.plan_id)
             .await
             .and_then(|epoch| {
+                attempt.bind_epoch(&epoch.id);
                 engine.prepare_plan_node(
                     &epoch,
                     &launch.node,

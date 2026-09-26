@@ -86,6 +86,7 @@ pub(crate) async fn run_agent_turn(
         ..parent_ctx
     };
     let trace = ctx.spans.nested(span);
+    trace.bind_epoch(&epoch.id);
     let result = crate::spend::rescope(
         origin,
         Some(conversation_id.to_owned()),

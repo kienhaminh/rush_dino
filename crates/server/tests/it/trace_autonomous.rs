@@ -503,6 +503,11 @@ async fn delegation_is_a_child_span_of_the_delegating_turn() {
     assert_eq!(calls.len(), 1, "{delegation}");
     assert_eq!(calls[0]["span"]["kind"], "llm_call");
     assert_eq!(calls[0]["span"]["agentId"], "scout");
+    assert!(root["span"]["epochId"].is_string(), "{root}");
+    assert!(
+        delegation["span"]["epochId"].is_null() && calls[0]["span"]["epochId"].is_null(),
+        "the delegate's prompt is not from the turn's Epoch: {delegation}"
+    );
     assert_eq!(calls[0]["span"]["outputExcerpt"], "scouted: three facts");
     assert!(
         children.iter().any(

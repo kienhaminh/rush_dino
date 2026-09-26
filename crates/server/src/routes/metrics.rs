@@ -103,6 +103,7 @@ pub struct MetricsResponse {
     pub plan_states: Vec<LabelCount>,
     pub cron_statuses: Vec<LabelCount>,
     pub log_levels: Vec<LabelCount>,
+    pub cache: super::metrics_cache::CacheMetrics,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -234,6 +235,7 @@ pub async fn get_metrics(
         .sum();
 
     let tools = top_tools(pool, &window).await?;
+    let cache = super::metrics_cache::collect(pool, &window.since).await?;
 
     let timeline = buckets
         .into_values()
@@ -257,6 +259,7 @@ pub async fn get_metrics(
         plan_states,
         cron_statuses,
         log_levels,
+        cache,
     }))
 }
 

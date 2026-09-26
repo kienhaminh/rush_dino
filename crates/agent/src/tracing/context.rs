@@ -9,6 +9,7 @@ use rushdino_providers::types::Usage;
 use super::{
     cost::estimate_cost_micro_usd,
     failure::classify,
+    hooks::LlmCall,
     store::{SpanFinish, TraceStore},
     types::{FailureClass, SpanKind, SpanRecord, SpanStatus},
 };
@@ -81,6 +82,7 @@ pub struct TraceContext {
     started: Instant,
     failed_child: Mutex<Option<(String, Option<FailureClass>)>>,
     attributes: Mutex<serde_json::Map<String, serde_json::Value>>,
+    epoch_id: Mutex<Option<String>>,
 }
 
 impl TraceContext {
@@ -145,11 +147,12 @@ impl TraceContext {
             provider: identity.provider,
             model: identity.model,
             auth_method: identity.auth_method,
-            attribution,
             parent: None,
             started: Instant::now(),
             failed_child: Mutex::new(None),
             attributes: Mutex::default(),
+            epoch_id: Mutex::new(attribution.epoch_id.clone()),
+            attribution,
         })
     }
 
@@ -162,6 +165,25 @@ impl TraceContext {
             self.attribution.clone(),
             start,
         )
+    }
+
+    /// The Epoch this span's prompts come from; its later LLM calls record it.
+    /// Child spans build their own prompts and bind their own Epoch.
+    pub fn bind_epoch(&self, epoch_id: &str) {
+        if let Ok(mut slot) = self.epoch_id.lock() {
+            *slot = Some(epoch_id.to_owned());
+        }
+    }
+
+    fn epoch(&self) -> Option<String> {
+        self.epoch_id.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    fn current_attribution(&self) -> Attribution {
+        Attribution {
+            epoch_id: self.epoch(),
+            ..self.attribution.clone()
+        }
     }
 
     fn identity(&self) -> ModelIdentity {
@@ -223,16 +245,18 @@ impl TraceContext {
             provider: identity.provider,
             model: identity.model,
             auth_method: identity.auth_method,
-            attribution,
             parent,
             started: Instant::now(),
             failed_child: Mutex::new(None),
             attributes: Mutex::default(),
+            epoch_id: Mutex::new(attribution.epoch_id.clone()),
+            attribution,
         })
     }
 
     fn leaf(&self, kind: SpanKind, name: &str, status: SpanStatus) -> SpanRecord {
         let now = Utc::now().to_rfc3339();
+        let attribution = self.current_attribution();
         SpanRecord {
             span_id: Uuid::new_v4().to_string(),
             trace_id: self.trace_id.clone(),
@@ -240,13 +264,13 @@ impl TraceContext {
             kind,
             name: name.to_owned(),
             status,
-            conversation_id: self.attribution.conversation_id.clone(),
-            plan_id: self.attribution.plan_id.clone(),
-            node_attempt_id: self.attribution.node_attempt_id.clone(),
-            cron_job_id: self.attribution.cron_job_id.clone(),
-            project_id: self.attribution.project_id.clone(),
-            agent_id: self.attribution.agent_id.clone(),
-            epoch_id: self.attribution.epoch_id.clone(),
+            conversation_id: attribution.conversation_id,
+            plan_id: attribution.plan_id,
+            node_attempt_id: attribution.node_attempt_id,
+            cron_job_id: attribution.cron_job_id,
+            project_id: attribution.project_id,
+            agent_id: attribution.agent_id,
+            epoch_id: attribution.epoch_id,
             failure_class: None,
             attributes_json: None,
             retention_pin: false,
@@ -293,7 +317,7 @@ impl TraceContext {
 
     pub fn record_llm_call(
         &self,
-        request_excerpt: &str,
+        call: &LlmCall,
         response_excerpt: &str,
         usage: &Usage,
         duration_ms: i64,
@@ -306,6 +330,7 @@ impl TraceContext {
             span.failure_class = class.map(|class| class.as_str().to_owned());
             self.note_child_failure(&span.span_id, class);
         }
+        span.attributes_json = Some(self.prefix_attributes(&span, call).to_string());
         span.provider = Some(self.provider.clone());
         span.model = Some(self.model.clone());
         span.auth_method = Some(self.auth_method.clone());
@@ -315,7 +340,7 @@ impl TraceContext {
         span.cache_write_tokens = usage.cache_write_tokens.map(i64::from);
         span.cost_micro_usd = Some(estimate_cost_micro_usd(&self.provider, &self.model, usage));
         span.duration_ms = Some(duration_ms);
-        span.input_excerpt = Some(request_excerpt.to_owned());
+        span.input_excerpt = Some(call.excerpt.clone());
         span.output_excerpt = Some(response_excerpt.to_owned());
         self.store.record(span);
     }
@@ -323,19 +348,17 @@ impl TraceContext {
     /// Records a failed LLM call; a provider failure also tags this span.
     pub fn record_llm_failure(
         &self,
-        request_excerpt: &str,
+        call: &LlmCall,
         error: &rushdino_common::AppError,
         duration_ms: i64,
     ) {
         let message = format!("llm error: {error}");
         let mut span = self.leaf(SpanKind::LlmCall, "llm_call", SpanStatus::Error);
+        let mut attributes = self.prefix_attributes(&span, call);
         let class = match error {
             rushdino_common::AppError::ProviderFailed(failure) => {
-                let attributes = serde_json::json!({
-                    "errorKind": failure.kind.as_str(),
-                    "httpStatus": failure.http_status,
-                });
-                span.attributes_json = Some(attributes.to_string());
+                attributes["errorKind"] = failure.kind.as_str().into();
+                attributes["httpStatus"] = failure.http_status.into();
                 self.set_attribute("errorKind", attributes["errorKind"].clone());
                 if let Some(status) = failure.http_status {
                     self.set_attribute("httpStatus", status.into());
@@ -347,14 +370,51 @@ impl TraceContext {
             }
             _ => classify(&message, Some(FailureClass::ProviderError)),
         };
+        span.attributes_json = Some(attributes.to_string());
         span.failure_class = class.map(|class| class.as_str().to_owned());
         self.note_child_failure(&span.span_id, class);
         span.provider = Some(self.provider.clone());
         span.model = Some(self.model.clone());
         span.auth_method = Some(self.auth_method.clone());
         span.duration_ms = Some(duration_ms);
-        span.input_excerpt = Some(request_excerpt.to_owned());
+        span.input_excerpt = Some(call.excerpt.clone());
         span.output_excerpt = Some(message);
+        self.store.record(span);
+    }
+
+    /// `prefixDigest`, plus `cache_prefix_changed` when the conversation's
+    /// prefix differs from its previous call in the same Epoch.
+    fn prefix_attributes(&self, span: &SpanRecord, call: &LlmCall) -> serde_json::Value {
+        let mut attributes = serde_json::json!({ "prefixDigest": call.prefix_digest });
+        let (Some(conversation), Some(epoch)) = (&span.conversation_id, &span.epoch_id) else {
+            return attributes;
+        };
+        if !call.compare_prefix {
+            return attributes;
+        }
+        if let Some(previous) = self
+            .store
+            .swap_prefix(conversation, epoch, &call.prefix_digest)
+        {
+            tracing::warn!(
+                conversation_id = %conversation,
+                epoch_id = %epoch,
+                "prompt prefix changed within an epoch"
+            );
+            attributes["cache_prefix_changed"] = true.into();
+            attributes["previousPrefixDigest"] = previous.into();
+        }
+        attributes
+    }
+
+    /// A `control` Span under this one: a pause, cap hit or kill-switch change.
+    pub fn record_control(&self, name: &str, reason: &str, attributes: serde_json::Value) {
+        let mut span = self.leaf(SpanKind::Control, name, SpanStatus::Ok);
+        let mut attributes = attributes;
+        attributes["reason"] = reason.into();
+        span.attributes_json = Some(attributes.to_string());
+        span.duration_ms = Some(0);
+        span.output_excerpt = Some(reason.to_owned());
         self.store.record(span);
     }
 
@@ -432,6 +492,7 @@ impl TraceContext {
             .map(|attributes| serde_json::Value::Object(attributes.clone()));
         self.store.finish(SpanFinish {
             span_id: self.span_id.clone(),
+            epoch_id: self.epoch(),
             status,
             failure_class,
             caused_by,

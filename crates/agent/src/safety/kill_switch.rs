@@ -58,8 +58,11 @@ impl KillSwitch {
         .await
     }
 
-    /// Writes the row only; a running server applies it through [`KillSwitch::set`].
+    /// Writes the row and, on a change, its `control` Span; a running server
+    /// applies it through [`KillSwitch::set`].
     pub async fn write(pool: &SqlitePool, engaged: bool, actor: &str) -> Result<KillSwitchState> {
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let was_engaged = Self::engaged_tx(&mut tx).await?;
         sqlx::query(
             "INSERT INTO kill_switch (singleton, engaged, changed_by, changed_at) VALUES (1, ?1, ?2, ?3) \
              ON CONFLICT(singleton) DO UPDATE SET engaged = ?1, changed_by = ?2, changed_at = ?3",
@@ -67,8 +70,27 @@ impl KillSwitch {
         .bind(i64::from(engaged))
         .bind(actor)
         .bind(Utc::now().to_rfc3339())
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
+        if was_engaged != engaged {
+            let name = if engaged {
+                "kill_switch_engaged"
+            } else {
+                "kill_switch_released"
+            };
+            crate::tracing::control::record(
+                &mut *tx,
+                crate::tracing::control::ControlSpan {
+                    name,
+                    reason: super::KILL_SWITCH,
+                    parent: None,
+                    attribution: Default::default(),
+                    attributes: serde_json::json!({ "engaged": engaged, "actor": actor }),
+                },
+            )
+            .await?;
+        }
+        tx.commit().await?;
         Self::read(pool).await
     }
 

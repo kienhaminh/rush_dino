@@ -1,5 +1,5 @@
 //! Epoch boundaries for conversations and Plan runs.
-use rushdino_common::{models::Message, Result};
+use rushdino_common::Result;
 
 use crate::epoch::{
     prompt_snapshot, Epoch, EpochRefresh, EpochSnapshot, EpochStatus, PromptVariant,
@@ -21,16 +21,11 @@ impl crate::engine::AgentEngine {
         .await
     }
 
-    pub(crate) async fn conversation_system_message(
-        &self,
-        conversation_id: &str,
-    ) -> Result<Message> {
+    pub(crate) async fn conversation_epoch(&self, conversation_id: &str) -> Result<Epoch> {
         let fresh = self.current_epoch_snapshot(PromptVariant::Operator).await;
-        Ok(self
-            .epochs
+        self.epochs
             .conversation_epoch(conversation_id, PromptVariant::Operator, fresh)
-            .await?
-            .system_message())
+            .await
     }
 
     /// Applies pending changes to a conversation now.

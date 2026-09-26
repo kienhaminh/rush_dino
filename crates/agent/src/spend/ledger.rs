@@ -158,6 +158,10 @@ impl SpendLedger {
         ))
     }
 
+    pub(crate) fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
     pub async fn reserve(&self, request: &SpendRequest) -> Result<Decision> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let decision = self.reserve_tx(&mut tx, request).await?;

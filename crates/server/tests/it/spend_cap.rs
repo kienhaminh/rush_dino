@@ -9,7 +9,8 @@
 //! Failure modes this guards:
 //! - an LLM path bypasses the ledger, so shown spend is below real spend;
 //! - estimated usage is settled as actual usage;
-//! - a denied Plan node fails the Plan instead of pausing it;
+//! - a denied Plan node fails the Plan instead of pausing it, or pauses it
+//!   without a `plan_paused` control Span under the Plan run;
 //! - Resume or availableActions only accept the operator `paused` reason;
 //! - the cap is read once at startup, so raising it does not unblock work;
 //! - cron still reaches the provider at the cap, or skips without a reason;
@@ -237,6 +238,24 @@ async fn run(home: &Path) -> Value {
             .contains(&json!("resume")),
         "{paused}"
     );
+    let plan_trace = api.get(&format!("/api/traces/trace_{plan}")).await;
+    let pause_span = plan_trace["spans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|span| span["kind"] == "control" && span["name"] == "plan_paused")
+        .cloned()
+        .unwrap_or_else(|| panic!("no plan_paused control span: {plan_trace}"));
+    assert_eq!(
+        pause_span["attributes"]["reason"], "budget_exhausted",
+        "{pause_span}"
+    );
+    assert_eq!(pause_span["planId"], plan.as_str(), "{pause_span}");
+    assert_eq!(
+        pause_span["parentSpanId"],
+        format!("plan_run_{plan}"),
+        "{pause_span}"
+    );
     let attempts = paused["attempts"].as_array().unwrap();
     assert_eq!(attempts.len(), 1, "node b must not start: {paused}");
     assert_eq!(attempts[0]["status"], "succeeded", "{paused}");
@@ -308,6 +327,7 @@ async fn run(home: &Path) -> Value {
     json!({
         "planId": plan,
         "pausedPlan": {"state": paused["state"], "reason": paused["reason"], "availableActions": paused["availableActions"]},
+        "pauseSpan": pause_span,
         "cronRun": cron_run,
         "interactiveWarning": {"websocket": warned["budgetExceeded"], "http": over_http["budgetExceeded"]},
         "limitsAtCap": at_cap,

@@ -1,6 +1,9 @@
-use std::sync::{
-    atomic::{AtomicU64, Ordering},
-    Arc,
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
 };
 
 use chrono::Utc;
@@ -24,6 +27,7 @@ enum QueuedOp {
 
 pub struct SpanFinish {
     pub span_id: String,
+    pub epoch_id: Option<String>,
     pub status: SpanStatus,
     pub failure_class: Option<FailureClass>,
     pub caused_by: Option<String>,
@@ -38,7 +42,10 @@ pub struct TraceStore {
     redactor: Arc<ExcerptRedactor>,
     pub dropped_excerpts: Arc<AtomicU64>,
     pub dropped_spans: Arc<AtomicU64>,
+    prefixes: Mutex<HashMap<(String, String), String>>,
 }
+
+const MAX_TRACKED_PREFIXES: usize = 4096;
 
 impl TraceStore {
     pub fn new(
@@ -55,6 +62,7 @@ impl TraceStore {
             redactor: Arc::new(ExcerptRedactor::new(secrets, max_excerpt_bytes)),
             dropped_excerpts: Arc::new(AtomicU64::new(0)),
             dropped_spans: Arc::new(AtomicU64::new(0)),
+            prefixes: Mutex::default(),
         });
         let worker = store.clone();
         tokio::spawn(async move {
@@ -73,6 +81,24 @@ impl TraceStore {
 
     pub fn redact_optional(&self, text: Option<&str>) -> Option<String> {
         self.redactor.redact_optional(text)
+    }
+
+    /// Remembers `digest` as the latest prompt prefix of the conversation in
+    /// `epoch`; returns the previous one when it differs.
+    pub fn swap_prefix(
+        &self,
+        conversation_id: &str,
+        epoch_id: &str,
+        digest: &str,
+    ) -> Option<String> {
+        let mut prefixes = self.prefixes.lock().ok()?;
+        let key = (conversation_id.to_owned(), epoch_id.to_owned());
+        if prefixes.len() >= MAX_TRACKED_PREFIXES && !prefixes.contains_key(&key) {
+            prefixes.clear();
+        }
+        prefixes
+            .insert(key, digest.to_owned())
+            .filter(|previous| previous != digest)
     }
 
     pub fn dropped_counts(&self) -> (u64, u64) {
@@ -226,7 +252,10 @@ pub fn cost_for(provider: &str, model: &str, usage: &rushdino_providers::types::
     estimate_cost_micro_usd(provider, model, usage)
 }
 
-async fn insert_span(pool: &SqlitePool, span: &SpanRecord) -> Result<()> {
+pub(crate) async fn insert_span<'e, E>(executor: E, span: &SpanRecord) -> Result<()>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
     let now = Utc::now().to_rfc3339();
     sqlx::query(
         "INSERT OR IGNORE INTO trace_spans \
@@ -267,7 +296,7 @@ async fn insert_span(pool: &SqlitePool, span: &SpanRecord) -> Result<()> {
     .bind(&span.started_at)
     .bind(&span.ended_at)
     .bind(now)
-    .execute(pool)
+    .execute(executor)
     .await?;
     Ok(())
 }
@@ -276,7 +305,7 @@ async fn finish_span(pool: &SqlitePool, finish: &SpanFinish, ended_at: &str) -> 
     sqlx::query(
         "UPDATE trace_spans SET status = ?1, output_excerpt = COALESCE(?2, output_excerpt), \
          ended_at = ?3, duration_ms = COALESCE(NULLIF(?4, 0), duration_ms), \
-         failure_class = COALESCE(?5, failure_class), \
+         failure_class = COALESCE(?5, failure_class), epoch_id = COALESCE(?9, epoch_id), \
          attributes_json = CASE WHEN ?6 IS NULL AND ?8 IS NULL THEN attributes_json \
            ELSE json_patch(json_patch(COALESCE(attributes_json, '{}'), COALESCE(?8, '{}')), \
              CASE WHEN ?6 IS NULL THEN '{}' ELSE json_object('causedBySpanId', ?6) END) END \
@@ -290,6 +319,7 @@ async fn finish_span(pool: &SqlitePool, finish: &SpanFinish, ended_at: &str) -> 
     .bind(&finish.caused_by)
     .bind(&finish.span_id)
     .bind(finish.attributes.as_ref().map(|a| a.to_string()))
+    .bind(&finish.epoch_id)
     .execute(pool)
     .await?;
     Ok(())
