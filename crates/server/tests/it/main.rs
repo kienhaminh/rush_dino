@@ -11,6 +11,7 @@ mod coding_agent_runs;
 mod coding_agents;
 mod compaction_e2e;
 mod jev_memory;
+mod mcp_rediscovery;
 mod mcp_tools_epoch;
 mod metrics;
 mod model_switch_context;

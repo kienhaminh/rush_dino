@@ -9,11 +9,13 @@
 //!   5. Wait for SSE response with id=1
 //!   6. POST JSON-RPC tools/list (id=2)
 //!   7. Wait for SSE response with id=2, parse tool list
+//!   8. Keep the stream open; `notifications/tools/list_changed` restarts at 1,
+//!      and a closed stream is retried with backoff
 
 use std::{
     collections::HashMap,
-    sync::{Arc, RwLock},
-    time::Instant,
+    sync::{Arc, Mutex, RwLock, Weak},
+    time::{Duration, Instant},
 };
 
 use async_trait::async_trait;
@@ -79,6 +81,9 @@ pub struct McpManager {
     /// Lazily initialised on first reconcile call so that creating a McpManager
     /// at startup is free when no MCP servers are configured.
     http: std::sync::OnceLock<reqwest::Client>,
+    /// Registry of the current engine; watchers publish discovered tools here.
+    registry: Arc<RwLock<Weak<ToolRegistry>>>,
+    watchers: Mutex<HashMap<String, tokio::task::JoinHandle<()>>>,
 }
 
 impl McpManager {
@@ -90,6 +95,8 @@ impl McpManager {
         Arc::new(Self {
             state: Arc::new(RwLock::new(HashMap::new())),
             http: std::sync::OnceLock::new(),
+            registry: Arc::new(RwLock::new(Weak::new())),
+            watchers: Mutex::new(HashMap::new()),
         })
     }
 
@@ -97,43 +104,46 @@ impl McpManager {
         self.http.get_or_init(reqwest::Client::new)
     }
 
-    /// Replace the server list and (re)connect to any changed or new servers.
-    /// Servers that were removed are dropped from the map.
+    /// Replace the server list and (re)connect to every configured server.
+    /// Servers that were removed are dropped.
     pub async fn reconcile(&self, servers: &[McpServerConfig]) {
-        self.reconcile_inner(servers, None).await;
+        self.reconcile_inner(servers, None);
     }
 
-    /// Like `reconcile`, but also registers each server's discovered tools into
-    /// `registry` as soon as discovery completes (inside the per-server task).
+    /// Like `reconcile`, and publishes discovered tools into `registry`.
     pub async fn reconcile_and_register(
         &self,
         servers: &[McpServerConfig],
         registry: Arc<ToolRegistry>,
     ) {
-        self.reconcile_inner(servers, Some(registry)).await;
+        self.reconcile_inner(servers, Some(registry));
     }
 
-    async fn reconcile_inner(
-        &self,
-        servers: &[McpServerConfig],
-        registry: Option<Arc<ToolRegistry>>,
-    ) {
+    fn reconcile_inner(&self, servers: &[McpServerConfig], registry: Option<Arc<ToolRegistry>>) {
+        if let Some(registry) = &registry {
+            *self.registry.write().expect("mcp registry lock poisoned") = Arc::downgrade(registry);
+        }
         let new_names: std::collections::HashSet<String> =
             servers.iter().map(|s| s.name.clone()).collect();
 
-        // Remove servers no longer in config
+        let mut watchers = self.watchers.lock().expect("mcp watchers lock poisoned");
+        watchers.retain(|name, watcher| {
+            let keep = new_names.contains(name);
+            if !keep {
+                watcher.abort();
+            }
+            keep
+        });
         {
             let mut map = self.state.write().expect("mcp state lock poisoned");
             map.retain(|k, _| new_names.contains(k));
         }
-        if let Some(registry) = &registry {
+        if let Some(registry) = self.current_registry() {
             let names: Vec<&str> = new_names.iter().map(String::as_str).collect();
             registry.retain_external(&names);
         }
 
-        // Connect to each server
         for cfg in servers {
-            // Mark as connecting for new servers; reset to connecting if config changed.
             {
                 let mut map = self.state.write().expect("mcp state lock poisoned");
                 let entry = map
@@ -144,55 +154,34 @@ impl McpManager {
                         tools: vec![],
                         last_seen_at: None,
                     });
-                // Reset status when url or auth_header has changed so stale status is not shown.
                 if entry.config != *cfg {
                     entry.status = McpConnectionStatus::Connecting;
                     entry.config = cfg.clone();
                 }
             }
-
-            let name = cfg.name.clone();
-            let cfg_clone = cfg.clone();
-            let http = self.http_client().clone();
-            let state = self.state.clone();
-            let registry = registry.clone();
-
-            tokio::spawn(async move {
-                info!(server = %name, "mcp: discovering tools");
-                match discover_tools(&http, &cfg_clone).await {
-                    Ok(tools) => {
-                        let count = tools.len();
-                        {
-                            let mut map = state.write().expect("mcp state lock poisoned");
-                            if let Some(entry) = map.get_mut(&name) {
-                                entry.status = McpConnectionStatus::Connected;
-                                entry.tools = tools.clone();
-                                entry.last_seen_at = Some(Instant::now());
-                                entry.config = cfg_clone.clone();
-                            }
-                        }
-                        if let Some(reg) = registry {
-                            reg.set_external(&name, mcp_tools(&name, &cfg_clone, &tools, &http));
-                        }
-                        info!(server = %name, tools = count, "mcp: tools discovered");
-                    }
-                    Err(err) => {
-                        error!(server = %name, error = %err, "mcp: discovery failed");
-                        let mut map = state.write().expect("mcp state lock poisoned");
-                        if let Some(entry) = map.get_mut(&name) {
-                            entry.status = McpConnectionStatus::Error {
-                                message: err.to_string(),
-                            };
-                        }
-                    }
-                }
-            });
+            let watcher = tokio::spawn(watch_server(
+                cfg.clone(),
+                self.http_client().clone(),
+                self.state.clone(),
+                self.registry.clone(),
+            ));
+            if let Some(previous) = watchers.insert(cfg.name.clone(), watcher) {
+                previous.abort();
+            }
         }
     }
 
-    /// Register all currently discovered tools into the given ToolRegistry.
-    /// Each tool is named `{server_name}__{tool_name}`.
-    pub fn register_into(&self, registry: &ToolRegistry) {
+    fn current_registry(&self) -> Option<Arc<ToolRegistry>> {
+        self.registry
+            .read()
+            .expect("mcp registry lock poisoned")
+            .upgrade()
+    }
+
+    /// Publishes every discovered tool into `registry` and keeps it as the
+    /// target for later discoveries. Each tool is named `{server_name}__{tool_name}`.
+    pub fn register_into(&self, registry: &Arc<ToolRegistry>) {
+        *self.registry.write().expect("mcp registry lock poisoned") = Arc::downgrade(registry);
         let map = self.state.read().expect("mcp state lock poisoned");
         for (server_name, server) in map.iter() {
             registry.set_external(
@@ -221,6 +210,90 @@ impl McpManager {
             .collect();
         result.sort_by(|a, b| a.name.cmp(&b.name));
         result
+    }
+}
+
+impl Drop for McpManager {
+    fn drop(&mut self) {
+        if let Ok(watchers) = self.watchers.lock() {
+            for watcher in watchers.values() {
+                watcher.abort();
+            }
+        }
+    }
+}
+
+const MIN_RETRY: Duration = Duration::from_secs(1);
+const MAX_RETRY: Duration = Duration::from_secs(30);
+
+/// Keeps one server's tool set current: discovers, then holds the session
+/// open and rediscovers on `notifications/tools/list_changed`. A lost or
+/// failed server keeps its last tool set and is retried with backoff.
+async fn watch_server(
+    cfg: McpServerConfig,
+    http: reqwest::Client,
+    state: Arc<RwLock<HashMap<String, McpServerState>>>,
+    registry: Arc<RwLock<Weak<ToolRegistry>>>,
+) {
+    let name = cfg.name.clone();
+    let mut retry = MIN_RETRY;
+    loop {
+        info!(server = %name, "mcp: discovering tools");
+        let outcome = match discover_tools(&http, &cfg).await {
+            Ok((tools, mut sse)) => {
+                retry = MIN_RETRY;
+                info!(server = %name, tools = tools.len(), "mcp: tools discovered");
+                if let Some(entry) = state
+                    .write()
+                    .expect("mcp state lock poisoned")
+                    .get_mut(&name)
+                {
+                    entry.status = McpConnectionStatus::Connected;
+                    entry.tools = tools.clone();
+                    entry.last_seen_at = Some(Instant::now());
+                }
+                if let Some(reg) = registry
+                    .read()
+                    .expect("mcp registry lock poisoned")
+                    .upgrade()
+                {
+                    reg.set_external(&name, mcp_tools(&name, &cfg, &tools, &http));
+                }
+                wait_for_list_change(&mut sse).await
+            }
+            Err(err) => Err(err),
+        };
+        match outcome {
+            Ok(()) => continue,
+            Err(err) => {
+                error!(server = %name, error = %err, "mcp: server unavailable");
+                if let Some(entry) = state
+                    .write()
+                    .expect("mcp state lock poisoned")
+                    .get_mut(&name)
+                {
+                    entry.status = McpConnectionStatus::Error {
+                        message: err.to_string(),
+                    };
+                }
+                tokio::time::sleep(retry).await;
+                retry = (retry * 2).min(MAX_RETRY);
+            }
+        }
+    }
+}
+
+/// Returns once the server reports a tool-set change; errors when the session ends.
+async fn wait_for_list_change(sse: &mut SseReader) -> anyhow::Result<()> {
+    loop {
+        let Some((_, data)) = sse.next_event().await? else {
+            return Err(anyhow::anyhow!("MCP session closed"));
+        };
+        let changed = serde_json::from_str::<Value>(&data)
+            .is_ok_and(|message| message["method"] == "notifications/tools/list_changed");
+        if changed {
+            return Ok(());
+        }
     }
 }
 
@@ -384,11 +457,12 @@ async fn post_jsonrpc(
     Ok(())
 }
 
-/// Connect to an MCP server and discover its tools.
+/// Connect to an MCP server and discover its tools. Returns the open session
+/// so the caller can wait for `notifications/tools/list_changed`.
 async fn discover_tools(
     client: &reqwest::Client,
     config: &McpServerConfig,
-) -> anyhow::Result<Vec<McpDiscoveredTool>> {
+) -> anyhow::Result<(Vec<McpDiscoveredTool>, SseReader)> {
     // 1. Open the SSE stream
     let mut req = client
         .get(&config.url)
@@ -481,7 +555,7 @@ async fn discover_tools(
         })
         .collect();
 
-    Ok(tools)
+    Ok((tools, sse))
 }
 
 /// Execute a single MCP tool call on a fresh SSE connection.
