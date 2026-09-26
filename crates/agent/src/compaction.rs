@@ -18,9 +18,9 @@ use rushdino_providers::{
 use crate::context::estimate_tokens;
 
 /// Trigger compaction when total estimated tokens exceed this fraction of `max_tokens`.
-const COMPACT_THRESHOLD: f64 = 0.75;
+pub const COMPACT_THRESHOLD: f64 = 0.75;
 /// Keep the most-recent groups that together fit within this fraction of `max_tokens` verbatim.
-const KEEP_RECENT_BUDGET: f64 = 0.40;
+pub const KEEP_RECENT_BUDGET: f64 = 0.40;
 /// Maximum output tokens for the compaction LLM call.
 const SUMMARY_MAX_TOKENS: u32 = 2048;
 

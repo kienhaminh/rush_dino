@@ -19,7 +19,7 @@ pub use config::{
     AppConfig, CredentialsConfig, ExecutionConfig, McpServerConfig, Provider,
     ShellExecSandboxConfig,
 };
-pub use error::{AppError, HaltReason, Result};
+pub use error::{AppError, HaltReason, RefusalKind, Result};
 pub use orchestration::{command_digest, PilotBudget};
 pub use provider_failure::{ProviderErrorKind, ProviderFailure};
 pub use rich_content::{LinkTarget, RichContent, RichContentBlock, TextFormat};

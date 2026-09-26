@@ -31,6 +31,13 @@ pub enum AppError {
     Halted(HaltReason, String),
     #[error("loop detected: {0}")]
     LoopStall(String),
+    /// A refusal clients can match on by `code`.
+    #[error("{code}: {message}")]
+    Refused {
+        kind: RefusalKind,
+        code: &'static str,
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +53,12 @@ impl HaltReason {
             Self::AgentPaused => "agent_paused",
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusalKind {
+    Invalid,
+    Conflict,
 }
 
 pub type Result<T> = std::result::Result<T, AppError>;
@@ -71,6 +84,8 @@ impl From<figment::Error> for AppError {
 #[derive(Debug, Serialize)]
 struct ErrorBody {
     error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
 }
 
 impl IntoResponse for AppError {
@@ -81,6 +96,14 @@ impl IntoResponse for AppError {
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::BudgetExceeded(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::Halted(..) => StatusCode::LOCKED,
+            Self::Refused {
+                kind: RefusalKind::Invalid,
+                ..
+            } => StatusCode::BAD_REQUEST,
+            Self::Refused {
+                kind: RefusalKind::Conflict,
+                ..
+            } => StatusCode::CONFLICT,
             Self::Config(_)
             | Self::Provider(_)
             | Self::ProviderFailed(_)
@@ -99,8 +122,13 @@ impl IntoResponse for AppError {
             other => other.to_string(),
         };
 
+        let code = match &self {
+            Self::Refused { code, .. } => Some(*code),
+            _ => None,
+        };
         let body = Json(ErrorBody {
             error: client_message,
+            code,
         });
         (status, body).into_response()
     }
