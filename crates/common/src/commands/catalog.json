@@ -2372,7 +2372,7 @@
         "status succeeded with data.digest",
         "data.truncated false once the last byte is returned"
       ],
-      "artifactPolicy": "At most 32768 bytes inline per call; continue from data.nextOffsetBytes.",
+      "artifactPolicy": "At most 24576 bytes inline per call; continue from data.nextOffsetBytes, or pass asArtifact to store the whole file as a task artifact (redacted like any artifact) and read it with artifact.get.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2392,13 +2392,17 @@
           "maxBytes": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 32768,
-            "description": "Bytes to return, default 32768"
+            "maximum": 24576,
+            "description": "Bytes to return, default 24576"
           },
           "expectedDigest": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$",
             "description": "SHA-256 hex of the file bytes"
+          },
+          "asArtifact": {
+            "type": "boolean",
+            "description": "true: store the whole file as a task artifact and return its reference instead of content"
           }
         },
         "additionalProperties": false,
@@ -2429,14 +2433,21 @@
             "type": "integer"
           },
           "encoding": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "enum": [
               "utf8",
-              "base64"
+              "base64",
+              null
             ]
           },
           "content": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "truncated": {
             "type": "boolean"
@@ -2446,6 +2457,16 @@
               "integer",
               "null"
             ]
+          },
+          "artifact": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Reference to the stored file when asArtifact is true"
+          },
+          "redacted": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false
@@ -2468,8 +2489,12 @@
           "when": "the file exceeds 16 MiB"
         },
         {
+          "code": "limit_exceeded",
+          "when": "asArtifact would exceed the task's artifact storage"
+        },
+        {
           "code": "invalid_arguments",
-          "when": "the range or digest is malformed"
+          "when": "the range or digest is malformed, or asArtifact is combined with a range"
         }
       ],
       "examples": [
@@ -2521,6 +2546,7 @@
       "preconditions": [
         "the task grant holds files.write",
         "the parent directory exists inside the workspace",
+        "exactly one of content or contentArtifactId",
         "exactly one of expectedDigest or createOnly"
       ],
       "approval": "none within the task grant; other paths are not grantable by this command",
@@ -2530,7 +2556,7 @@
         "status succeeded with data.newDigest",
         "data.created tells creation from replacement"
       ],
-      "artifactPolicy": "Content is inline, at most the 64 KiB argument bound.",
+      "artifactPolicy": "Content is inline within the 64 KiB argument bound, or taken from an artifact of this task (as stored, including any redaction) via contentArtifactId.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2554,6 +2580,10 @@
             ],
             "description": "Encoding of content, default utf8"
           },
+          "contentArtifactId": {
+            "type": "string",
+            "description": "An artifact of this task whose bytes become the file, instead of content"
+          },
           "expectedDigest": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$",
@@ -2567,8 +2597,7 @@
         "additionalProperties": false,
         "required": [
           "workspaceId",
-          "path",
-          "content"
+          "path"
         ]
       },
       "outputSchema": {
@@ -2594,6 +2623,13 @@
           },
           "bytesWritten": {
             "type": "integer"
+          },
+          "sourceArtifact": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "artifactId, sha256 and redacted of contentArtifactId"
           }
         },
         "additionalProperties": false
@@ -2616,8 +2652,12 @@
           "when": "base64 content does not decode"
         },
         {
+          "code": "expired",
+          "when": "contentArtifactId passed retention"
+        },
+        {
           "code": "invalid_arguments",
-          "when": "both or neither of expectedDigest and createOnly are given"
+          "when": "both or neither of content and contentArtifactId, or of expectedDigest and createOnly, are given"
         }
       ],
       "examples": [

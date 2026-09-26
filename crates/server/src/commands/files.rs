@@ -6,13 +6,14 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use rushdino_common::commands::{CommandError, ErrorCode};
 use rushdino_security::{
     glob::glob_matches,
-    workspace_fs::{Condition, Entry, EntryKind, FsError, Replaced, WorkspaceRoot},
+    workspace_fs::{Condition, Entry, EntryKind, FsError, Replaced, WorkspaceRoot, MAX_FILE_BYTES},
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use super::{
+    artifact_store::{reference, Encoding, NewArtifact},
     parse_arguments,
     tasks::{self, TaskBinding},
     CommandHandler, Invocation,
@@ -21,7 +22,6 @@ use super::{
 const DEFAULT_PAGE: usize = 50;
 const MAX_PAGE: usize = 100;
 const MAX_WALK: usize = 20_000;
-const MAX_INLINE: u64 = 32 * 1024;
 const MAX_SEARCH_FILE: u64 = 1024 * 1024;
 const MAX_MATCHES: usize = 10_000;
 const EXCERPT_CHARS: usize = 200;
@@ -61,18 +61,22 @@ fn workspace_not_found(id: &str) -> CommandError {
     .with_details(json!({"workspaceId": id}))
 }
 
+fn task_of<'a>(call: &Invocation<'a>) -> Result<&'a TaskBinding, CommandError> {
+    call.task.ok_or_else(|| {
+        CommandError::new(
+            ErrorCode::TaskNotFound,
+            "file commands run inside a task; pass --task-id or use a task credential",
+        )
+    })
+}
+
 /// The task and root a file command acts in; the folder is looked up on
 /// every call so removing it from the project ends access.
 async fn workspace(
     call: &Invocation<'_>,
     workspace_id: &str,
 ) -> Result<(TaskBinding, PathBuf), CommandError> {
-    let task = call.task.cloned().ok_or_else(|| {
-        CommandError::new(
-            ErrorCode::TaskNotFound,
-            "file commands run inside a task; pass --task-id or use a task credential",
-        )
-    })?;
+    let task = task_of(call)?.clone();
     let path: Option<String> =
         sqlx::query_scalar("SELECT path FROM project_folders WHERE id = ? AND project_id = ?")
             .bind(workspace_id)
@@ -333,6 +337,7 @@ struct ReadArguments {
     offset_bytes: Option<u64>,
     max_bytes: Option<u64>,
     expected_digest: Option<String>,
+    as_artifact: Option<bool>,
 }
 
 #[async_trait]
@@ -345,14 +350,27 @@ impl CommandHandler for Read {
         1
     }
 
+    fn artifacts(&self, data: &Value) -> Vec<Value> {
+        data["artifact"]
+            .is_object()
+            .then(|| data["artifact"].clone())
+            .into_iter()
+            .collect()
+    }
+
     async fn run(&self, call: &Invocation<'_>, arguments: Value) -> Result<Value, CommandError> {
         let arguments: ReadArguments = parse_arguments(arguments)?;
         check_digest(arguments.expected_digest.as_deref())?;
-        let max = arguments.max_bytes.unwrap_or(MAX_INLINE);
-        if !(1..=MAX_INLINE).contains(&max) {
-            return Err(CommandError::invalid(format!(
-                "maxBytes must be 1-{MAX_INLINE}"
-            )));
+        let as_artifact = arguments.as_artifact.unwrap_or(false);
+        if as_artifact && (arguments.offset_bytes.is_some() || arguments.max_bytes.is_some()) {
+            return Err(CommandError::invalid(
+                "asArtifact stores the whole file; offsetBytes and maxBytes do not apply",
+            ));
+        }
+        let page = call.artifacts.range_max() as u64;
+        let max = arguments.max_bytes.unwrap_or(page);
+        if !(1..=page).contains(&max) {
+            return Err(CommandError::invalid(format!("maxBytes must be 1-{page}")));
         }
         let offset = arguments.offset_bytes.unwrap_or(0);
         let (_, root) = workspace(call, &arguments.workspace_id).await?;
@@ -373,6 +391,45 @@ impl CommandHandler for Read {
             }
         }
         let size = read.bytes.len() as u64;
+        if as_artifact {
+            let task = task_of(call)?;
+            let invocation = call.invocation_id.ok_or_else(|| {
+                CommandError::new(ErrorCode::ExecutionFailed, "the read was not recorded")
+            })?;
+            let encoding = match std::str::from_utf8(&read.bytes) {
+                Ok(_) => Encoding::Utf8,
+                Err(_) => Encoding::Base64,
+            };
+            let stored = call
+                .artifacts
+                .put(NewArtifact {
+                    task,
+                    invocation_id: invocation,
+                    producer: "files.read",
+                    bytes: read.bytes,
+                    mime_type: match encoding {
+                        Encoding::Utf8 => "text/plain",
+                        Encoding::Base64 => "application/octet-stream",
+                    },
+                    encoding,
+                    display_name: Some(&path),
+                })
+                .await?;
+            return Ok(json!({
+                "workspaceId": arguments.workspace_id,
+                "path": path,
+                "digest": read.digest,
+                "size": size,
+                "offsetBytes": 0,
+                "length": size,
+                "encoding": null,
+                "content": null,
+                "truncated": false,
+                "nextOffsetBytes": null,
+                "artifact": reference(&stored.row),
+                "redacted": stored.row["redacted"],
+            }));
+        }
         if offset > size {
             return Err(CommandError::invalid(format!(
                 "offsetBytes is past the end of the {size}-byte file"
@@ -395,6 +452,8 @@ impl CommandHandler for Read {
             "content": content,
             "truncated": end < size,
             "nextOffsetBytes": (end < size).then_some(end),
+            "artifact": null,
+            "redacted": false,
         }))
     }
 }
@@ -488,8 +547,9 @@ async fn apply(
 struct WriteArguments {
     workspace_id: String,
     path: String,
-    content: String,
+    content: Option<String>,
     encoding: Option<String>,
+    content_artifact_id: Option<String>,
     expected_digest: Option<String>,
     create_only: Option<bool>,
 }
@@ -516,15 +576,32 @@ impl CommandHandler for Write {
                 ))
             }
         };
-        let bytes = match arguments.encoding.as_deref() {
-            None | Some("utf8") => arguments.content.into_bytes(),
-            Some("base64") => STANDARD.decode(arguments.content.as_bytes()).map_err(|_| {
-                CommandError::new(ErrorCode::InvalidEncoding, "content is not valid base64")
-            })?,
-            Some(other) => {
-                return Err(CommandError::invalid(format!(
-                    "encoding {other} is not utf8 or base64"
-                )))
+        let (bytes, source) = match (arguments.content, arguments.content_artifact_id) {
+            (Some(content), None) => (decode(content, arguments.encoding.as_deref())?, None),
+            (None, Some(id)) if arguments.encoding.is_none() => {
+                let task = task_of(call)?;
+                let stored = call.artifacts.owned(&task.task_id, &id).await?;
+                if stored.size > MAX_FILE_BYTES {
+                    return Err(CommandError::new(
+                        ErrorCode::PayloadTooLarge,
+                        format!("the artifact exceeds the {MAX_FILE_BYTES}-byte file limit"),
+                    ));
+                }
+                let bytes = call
+                    .artifacts
+                    .read_range(&stored, 0, stored.size as usize)
+                    .await?;
+                let source = json!({
+                    "artifactId": id,
+                    "sha256": stored.sha256,
+                    "redacted": stored.row["redacted"],
+                });
+                (bytes, Some(source))
+            }
+            _ => {
+                return Err(CommandError::invalid(
+                    "give exactly one of content or contentArtifactId; encoding applies to content only",
+                ))
             }
         };
         let applied = apply(
@@ -542,7 +619,20 @@ impl CommandHandler for Write {
             "oldDigest": applied.replaced.old_digest,
             "newDigest": applied.replaced.new_digest,
             "bytesWritten": applied.bytes,
+            "sourceArtifact": source,
         }))
+    }
+}
+
+fn decode(content: String, encoding: Option<&str>) -> Result<Vec<u8>, CommandError> {
+    match encoding {
+        None | Some("utf8") => Ok(content.into_bytes()),
+        Some("base64") => STANDARD.decode(content.as_bytes()).map_err(|_| {
+            CommandError::new(ErrorCode::InvalidEncoding, "content is not valid base64")
+        }),
+        Some(other) => Err(CommandError::invalid(format!(
+            "encoding {other} is not utf8 or base64"
+        ))),
     }
 }
 
