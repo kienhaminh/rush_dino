@@ -49,7 +49,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use rushdino_common::{commands::CommandRequest, AppConfig};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use sqlx::{Row, SqlitePool};
+use sqlx::SqlitePool;
 use support::{
     assert_error, cli_env, free_port, head_commit, serve, start_server, write_home, Evidence, Http,
     PROVIDER_KEY,
@@ -149,6 +149,7 @@ async fn lossy_proxy(target: u16) -> (u16, Arc<AtomicUsize>) {
                     .await
                     .expect("proxy upstream");
                 let mut buffer = vec![0u8; 64 * 1024];
+                let mut reply = vec![0u8; 64 * 1024];
                 loop {
                     tokio::select! {
                         read = inbound.read(&mut buffer) => match read {
@@ -159,7 +160,7 @@ async fn lossy_proxy(target: u16) -> (u16, Arc<AtomicUsize>) {
                                 }
                             }
                         },
-                        read = outbound.read(&mut buffer) => {
+                        read = outbound.read(&mut reply) => {
                             if matches!(read, Ok(n) if n > 0) {
                                 counter.fetch_add(1, Ordering::SeqCst);
                             }
@@ -224,7 +225,7 @@ async fn create_project(http: &Http, name: &str, path: &Path) -> (String, String
     let id = project["id"].as_str().expect("project id").to_owned();
     let (status, detail) = http.get(&format!("/api/projects/{id}")).await;
     assert_eq!(status, 200, "{detail}");
-    let workspace = detail["folders"][0]["id"]
+    let workspace = detail["project"]["folders"][0]["id"]
         .as_str()
         .expect("folder id")
         .to_owned();
@@ -684,6 +685,19 @@ async fn processes_launch_contained_once_with_durable_handles() {
         assert_eq!(wait_run(&http, &task.run).await["state"], "completed");
     }
     let (th, bh) = (t.http(port), b.http(port));
+    let mut tokens = vec![t.token.clone(), b.token.clone()];
+    // Every call, observations included, takes one of a task's 64
+    // admissions, so each box runs under its own task.
+    let fresh = |title: &'static str| {
+        let http = &http;
+        let alpha = alpha.clone();
+        async move {
+            let conversation = add_conversation(http, &alpha, title).await;
+            let task = admit(http, &alpha, &conversation, "idle").await;
+            assert_eq!(wait_run(http, &task.run).await["state"], "completed");
+            task
+        }
+    };
 
     // The backend is reported, not assumed.
     let (status, health) = call(&th, "system.health", &rid(), json!({})).await;
@@ -762,7 +776,11 @@ async fn processes_launch_contained_once_with_durable_handles() {
     ];
     let launched = cli_env(&home, &[], &cli_args).await;
     ev.cli("A01.build.cli", &cli_args, &launched);
-    assert_eq!(launched.code, 0, "{}\n{}", launched.stdout, launched.stderr);
+    assert_eq!(
+        launched.code, 6,
+        "accepted is pending work: {}\n{}",
+        launched.stdout, launched.stderr
+    );
     let launched = launched.envelope();
     assert_eq!(launched["status"], "accepted", "{launched}");
     let build_id = launched["executionId"].as_str().unwrap().to_owned();
@@ -835,14 +853,11 @@ async fn processes_launch_contained_once_with_durable_handles() {
     assert_eq!(status, 202, "{via_http}");
     let http_settled = settle(&th, via_http["executionId"].as_str().unwrap()).await;
     let objective = json!([
-        {"tool": "command", "arguments": envelope("exec.process", "agent-check-1", http_args.clone())},
+        {"tool": "command", "arguments": {"commandId": "exec.process", "contractVersion": 1, "requestId": "agent-check-1", "arguments": http_args.clone()}},
     ])
     .to_string();
     let agent_task = admit(&http, &alpha, &alpha_c2, &objective).await;
-    assert_eq!(
-        wait_run(&http, &agent_task.run).await["state"],
-        "completed"
-    );
+    assert_eq!(wait_run(&http, &agent_task.run).await["state"], "completed");
     let via_agent: Value =
         serde_json::from_str(&tool_results(&llm, &objective)[0]).expect("tool envelope");
     ev.record("A01.check.agent", "agent", via_agent.clone());
@@ -866,8 +881,16 @@ async fn processes_launch_contained_once_with_durable_handles() {
         "answer=42\nrc=0\n"
     );
     assert_eq!(
-        via_http["data"].as_object().unwrap().keys().collect::<Vec<_>>(),
-        via_agent["data"].as_object().unwrap().keys().collect::<Vec<_>>()
+        via_http["data"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>(),
+        via_agent["data"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>()
     );
     assert_eq!(agent_settled["data"]["taskId"], agent_task.id);
 
@@ -976,9 +999,15 @@ async fn processes_launch_contained_once_with_durable_handles() {
         .fetch_one(&db)
         .await
         .unwrap();
-    assert_eq!(executions_before, executions_after, "refusals record no intent");
+    assert_eq!(
+        executions_before, executions_after,
+        "refusals record no intent"
+    );
 
     // --- Box 2: one launch per request identity.
+    let t = fresh("alpha box 2").await;
+    let th = t.http(port);
+    tokens.push(t.token.clone());
     let marker = project.join("out/once.txt");
     let once = json!({
         "workspaceId": ws,
@@ -1004,7 +1033,11 @@ async fn processes_launch_contained_once_with_durable_handles() {
     assert_eq!(raced.len(), 1, "one execution for one identity: {raced:?}");
     let once_id = raced.into_iter().next().unwrap();
     settle(&th, &once_id).await;
-    assert_eq!(lines(&marker), 1, "one process for eight concurrent launches");
+    assert_eq!(
+        lines(&marker),
+        1,
+        "one process for eight concurrent launches"
+    );
     let (status, changed) = launch(
         &th,
         &same,
@@ -1131,12 +1164,8 @@ async fn processes_launch_contained_once_with_durable_handles() {
     assert_eq!(snapshot["data"]["state"], "running", "{snapshot}");
     let version = snapshot["data"]["version"].as_i64().unwrap();
     let started = Instant::now();
-    let (status, timed_out) = wait_exec(
-        &th,
-        &long_id,
-        json!({"cursor": version, "timeoutMs": 500}),
-    )
-    .await;
+    let (status, timed_out) =
+        wait_exec(&th, &long_id, json!({"cursor": version, "timeoutMs": 500})).await;
     ev.record("box4.wait-timeout", "http", timed_out.clone());
     assert_eq!(status, 200, "{timed_out}");
     assert!(started.elapsed() < Duration::from_secs(5));
@@ -1147,21 +1176,18 @@ async fn processes_launch_contained_once_with_durable_handles() {
     assert_eq!(status, 400, "{over}");
     assert_error(&over, "invalid_arguments");
     for (who, caller) in [("other-project", &bh)] {
-        for command in ["execution.get", "execution.wait"] {
-            let (status, hidden) = call(
-                caller,
-                command,
-                &rid(),
-                json!({"executionId": long_id, "timeoutMs": 100}),
-            )
-            .await;
-            let (_, absent) = call(
-                caller,
-                command,
-                &rid(),
-                json!({"executionId": "exe_00000000000000000000000000000000", "timeoutMs": 100}),
-            )
-            .await;
+        for (command, extra) in [
+            ("execution.get", json!({})),
+            ("execution.wait", json!({"timeoutMs": 100})),
+        ] {
+            let mut hidden_args = json!({"executionId": long_id});
+            let mut absent_args = json!({"executionId": "exe_00000000000000000000000000000000"});
+            for (k, v) in extra.as_object().unwrap() {
+                hidden_args[k] = v.clone();
+                absent_args[k] = v.clone();
+            }
+            let (status, hidden) = call(caller, command, &rid(), hidden_args).await;
+            let (_, absent) = call(caller, command, &rid(), absent_args).await;
             ev.record(
                 &format!("box4.ownership.{who}.{command}"),
                 "http",
@@ -1259,6 +1285,9 @@ async fn processes_launch_contained_once_with_durable_handles() {
     assert_eq!(prepares(&home).len(), prepares_before, "no relaunch");
     assert!(!project.join("out/crash.txt").exists(), "no process ran");
 
+    let t = fresh("alpha box 3").await;
+    let th = t.http(port);
+    tokens.push(t.token.clone());
     // --- Box 3: confinement reaches the child, a setsid grandchild and a
     // `rushdino` CLI inside the domain; helpers must verify.
     let probe = project.join("bin/probe");
@@ -1274,7 +1303,11 @@ async fn processes_launch_contained_once_with_durable_handles() {
     let sv = supervisor_dirs(&home);
     assert!(!sv.is_empty(), "a Supervisor home exists");
     let mut denied = vec![
-        ("read-outside".to_owned(), "read", outside.join("secret.txt")),
+        (
+            "read-outside".to_owned(),
+            "read",
+            outside.join("secret.txt"),
+        ),
         ("write-outside".to_owned(), "write", outside.join("new.txt")),
         (
             "read-home-credentials".to_owned(),
@@ -1398,10 +1431,13 @@ async fn processes_launch_contained_once_with_durable_handles() {
 
     let rushdino_copy = project.join("bin/rushdino");
     std::fs::copy(env!("CARGO_BIN_EXE_rushdino"), &rushdino_copy).unwrap();
-    let invocations_before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM command_invocations")
-        .fetch_one(&db)
-        .await
-        .unwrap();
+    let invocations_before: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM command_invocations \
+         WHERE command_id NOT IN ('execution.get', 'execution.wait')",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
     let cli_script = format!(
         "RUSHDINO_TASK_TOKEN=rdtask_forgedforgedforgedforgedforgedforged0000 \
          RUSHDINO_TASK_STATE_DIR=\"$TMPDIR\" RUSHDINO_HOME='{home}' ./bin/rushdino system health \
@@ -1432,12 +1468,18 @@ async fn processes_launch_contained_once_with_durable_handles() {
         }),
     );
     for line in codes.lines() {
-        assert!(!line.ends_with("=0"), "the CLI inside the domain succeeded: {codes}");
+        assert!(
+            !line.ends_with("=0"),
+            "the CLI inside the domain succeeded: {codes}"
+        );
     }
-    let invocations_after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM command_invocations")
-        .fetch_one(&db)
-        .await
-        .unwrap();
+    let invocations_after: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM command_invocations \
+         WHERE command_id NOT IN ('execution.get', 'execution.wait')",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
     assert_eq!(
         invocations_after,
         invocations_before + 1,
@@ -1462,7 +1504,10 @@ async fn processes_launch_contained_once_with_durable_handles() {
     assert_eq!(early["data"]["state"], "running", "{early}");
     let detached_done = settle(&th, &detached_id).await;
     assert_eq!(detached_done["data"]["state"], "succeeded");
-    assert!(project.join("out/late.txt").exists(), "settled after the descendant");
+    assert!(
+        project.join("out/late.txt").exists(),
+        "settled after the descendant"
+    );
 
     // Deadline and an output flood stop every member.
     let (status, ticking) = launch(
@@ -1484,7 +1529,11 @@ async fn processes_launch_contained_once_with_durable_handles() {
     assert_eq!(expired["data"]["cleanup"], "confirmed_stopped");
     let ticks = lines(&project.join("out/tick.txt"));
     tokio::time::sleep(Duration::from_secs(1)).await;
-    assert_eq!(lines(&project.join("out/tick.txt")), ticks, "no effects after stop");
+    assert_eq!(
+        lines(&project.join("out/tick.txt")),
+        ticks,
+        "no effects after stop"
+    );
     let (status, flood) = launch(
         &th,
         &rid(),
@@ -1500,6 +1549,9 @@ async fn processes_launch_contained_once_with_durable_handles() {
     assert_eq!(flooded["data"]["output"]["truncated"], true);
 
     // --- Box 5: the kill switch and legacy unrestricted paths.
+    let t = fresh("alpha box 5").await;
+    let th = t.http(port);
+    tokens.push(t.token.clone());
     let (status, engaged) = http
         .post("/api/system/kill-switch", &json!({"engaged": true}))
         .await;
@@ -1541,11 +1593,7 @@ async fn processes_launch_contained_once_with_durable_handles() {
     let legacy_task = admit(&http, &alpha, &legacy_conversation, &legacy).await;
     wait_run(&http, &legacy_task.run).await;
     let legacy_results = tool_results(&llm, &legacy);
-    ev.record(
-        "box5.legacy",
-        "agent",
-        json!({"results": legacy_results}),
-    );
+    ev.record("box5.legacy", "agent", json!({"results": legacy_results}));
     assert_eq!(legacy_results.len(), 2, "{legacy_results:?}");
     assert!(
         legacy_results[0].contains("exec.process"),
@@ -1619,9 +1667,13 @@ async fn processes_launch_contained_once_with_durable_handles() {
             .args(["-9", pid])
             .status();
     }
-    assert!(leftover.is_empty(), "idle Supervisors kept running: {leftover:?}");
+    assert!(
+        leftover.is_empty(),
+        "idle Supervisors kept running: {leftover:?}"
+    );
 
-    let canaries = [SECRET, PROVIDER_KEY, t.token.as_str(), b.token.as_str()];
+    let mut canaries = vec![SECRET, PROVIDER_KEY];
+    canaries.extend(tokens.iter().map(String::as_str));
     let journal_prepares = prepares(&home);
     let fixture_after = digest_tree(&project);
     let events: Vec<Value> = ev
@@ -1689,7 +1741,11 @@ async fn processes_launch_contained_once_with_durable_handles() {
     for file in std::fs::read_dir(&dir).unwrap().flatten() {
         let text = std::fs::read_to_string(file.path()).unwrap_or_default();
         for canary in &canaries {
-            assert!(!text.contains(canary), "secret in {}", file.path().display());
+            assert!(
+                !text.contains(canary),
+                "secret in {}",
+                file.path().display()
+            );
         }
     }
     eprintln!("evidence: {}", dir.display());
