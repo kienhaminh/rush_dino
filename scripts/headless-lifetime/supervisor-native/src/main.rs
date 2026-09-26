@@ -128,6 +128,7 @@ fn profile(
     label: &str,
     reads: &[String],
     writes: &[String],
+    ports: &[u16],
 ) -> String {
     let mut text = format!(
         "(version 1)\n(deny default)\n(allow process-fork)\n(allow process-exec*)\n(allow sysctl-read)\n\
@@ -152,7 +153,27 @@ fn profile(
             quote(path)
         ));
     }
+    for port in ports {
+        text.push_str(&format!(
+            "(allow network-outbound (remote ip \"localhost:{port}\"))\n"
+        ));
+    }
     text
+}
+
+fn port_list(msg: &Value) -> Option<Vec<u16>> {
+    match msg.get("loopback_ports") {
+        None => Some(vec![]),
+        Some(Value::Array(items)) if items.len() <= 4 => items
+            .iter()
+            .map(|item| {
+                item.as_u64()
+                    .filter(|p| (1024..=65535).contains(p))
+                    .map(|p| p as u16)
+            })
+            .collect(),
+        _ => None,
+    }
 }
 
 fn path_list(msg: &Value, key: &str) -> Option<Vec<String>> {
@@ -535,6 +556,9 @@ impl Sup {
         else {
             return json!({"error": "invalid-paths"});
         };
+        let Some(ports) = port_list(msg) else {
+            return json!({"error": "invalid-ports"});
+        };
         let mode = msg["mode"].as_str().unwrap_or_default().to_string();
         let home = &self.cfg.home;
         let nonce = nonce();
@@ -547,7 +571,7 @@ impl Sup {
         let prof = home.join("profiles").join(format!("{nonce}.sb"));
         let label = format!("org.rushdino.validation.label.{nonce}");
         let control = format!("org.rushdino.validation.control.{nonce}");
-        let mut text = profile(&st.actor, &directory, &label, &reads, &writes);
+        let mut text = profile(&st.actor, &directory, &label, &reads, &writes, &ports);
         if home.join("faults/supervisor-bad-profile").exists() {
             text.push_str("(allow this-is-not-an-operation)\n");
         }
@@ -571,7 +595,7 @@ impl Sup {
             "deadline_wall": wall_now + deadline_s, "boot": self.cfg.boot, "directory": directory.display().to_string(),
             "mode": mode, "profile": prof.display().to_string(),
             "profile_sha256": hex::encode(Sha256::digest(text.as_bytes())), "read_paths": reads,
-            "write_paths": writes})) {
+            "write_paths": writes, "loopback_ports": ports})) {
             return json!({"error": "journal_unavailable", "detail": e.0});
         }
         fault(home, "supervisor-after-prepare");

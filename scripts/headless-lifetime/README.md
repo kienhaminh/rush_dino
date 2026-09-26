@@ -142,3 +142,24 @@ measurements (`s04.py`), the S03 suite against the native helper, and S02 Gate 2
 bundled scanner; then the S01 probe once on the host. Evidence goes to
 `.scratch/seatbelt-supervisor/validation/s04/`. Developer ID/notarized mode needs a
 Developer ID Application certificate and a notary profile and is not run.
+
+## H02 L06/L14 in packaged mode
+
+`supervisor-native/h02.py` drives the S04 bundle, per signing mode, through two #92 rows:
+
+```sh
+python3 scripts/headless-lifetime/supervisor-native/h02.py [--mode adhoc development] [--case l06 l14]
+```
+
+L06: a `/bin/sh` root starts a `label_workload steady` tree (setsid, double fork, reparented
+writer) and a TERM/HUP-ignoring loop, prints `$!` and exits 0. The runner checks the
+execution stays owned after the root is gone, then stops it by cancel, deadline, or
+Supervisor SIGKILL + restart (adoption); `drain` lets descendants finish and checks
+`exited` is recorded only after their last write. L14: from inside one packaged domain, the
+`h02_probe.c` child and a setsid grandchild repeat the H02 file/symlink/credential/keychain,
+TCP, Unix socket, environment and alternate-CLI denials with unconfined controls, and a
+Rust (`cargo test` red → edit → green, doctests) plus C edit/build/check runs with the
+toolchain read-only. The helper's optional `loopback_ports` grant covers the explicit
+network fixture. SwiftPM is recorded as known incompatible. Without `--skip-replays` the S03
+suite and S04 identity cases are replayed against each package. Evidence goes to
+`.scratch/seatbelt-supervisor/validation/h02/`; see `failure-inventory.md` there.
