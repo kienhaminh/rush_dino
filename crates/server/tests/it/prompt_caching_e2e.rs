@@ -270,8 +270,13 @@ async fn prompt_caching_e2e_full_verification() {
         timeout_seconds: 60,
         max_attempts: 1,
     };
+    let epoch = engine
+        .plan_run_epoch("plan_cache_e2e")
+        .await
+        .expect("plan run epoch");
     let plan_req = engine
         .prepare_plan_node(
+            &epoch,
             &node,
             "execute plan objective",
             &["step completed".to_string()],
@@ -345,6 +350,7 @@ async fn prompt_caching_e2e_full_verification() {
     };
     let engineer_req = engine
         .prepare_plan_node(
+            &epoch,
             &engineer_node,
             "implement feature",
             &["feature works".to_string()],

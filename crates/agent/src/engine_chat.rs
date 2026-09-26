@@ -8,9 +8,7 @@ use rushdino_providers::types::ChatResponse;
 
 use crate::{
     engine::AgentConfig,
-    engine_bootstrap::{
-        resolve_skills_for_prompt, session_title_from_id, system_message, title_from, user_message,
-    },
+    engine_bootstrap::{session_title_from_id, title_from, user_message},
     react_loop::run_react_loop,
     tools::bash::{with_tool_execution_context, ToolExecutionContext},
 };
@@ -51,20 +49,7 @@ impl crate::engine::AgentEngine {
             last.cache_breakpoint = Some(true);
         }
 
-        // Always prepend the system message at position 0. It is never stored in
-        // the DB (dynamic memory/soul files can change between turns), so it must
-        // be reconstructed and injected fresh on every request.
-        let skills = resolve_skills_for_prompt(self.skill_manager.as_ref()).await;
-        messages.insert(
-            0,
-            system_message(
-                &self.config,
-                self.memory.as_ref(),
-                skills,
-                self.session_ctx.as_ref(),
-                &self.agent_manager.list(),
-            ),
-        );
+        messages.insert(0, self.conversation_system_message(conversation_id).await?);
 
         // Track which message IDs are already persisted in the DB so we can detect
         // compaction (messages that disappear) and new messages (messages to save).
@@ -187,6 +172,7 @@ impl crate::engine::AgentEngine {
             self.conversation
                 .delete_messages_by_ids(conversation_id, &dropped)
                 .await?;
+            self.refresh_epoch_after_compaction(conversation_id).await;
         }
 
         // Save every message that is not already in the DB and not an ephemeral
