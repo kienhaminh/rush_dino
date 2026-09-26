@@ -87,9 +87,9 @@ impl crate::engine::AgentEngine {
         })
     }
 
-    pub(crate) async fn refresh_epoch_after_compaction(&self, conversation_id: &str) {
+    pub(crate) async fn rebind_epoch(&self, conversation_id: &str) {
         if let Err(error) = self.refresh_conversation_epoch(conversation_id).await {
-            tracing::warn!(conversation_id, "epoch refresh after compaction: {error}");
+            tracing::warn!(conversation_id, "epoch rebind: {error}");
         }
     }
 

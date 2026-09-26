@@ -465,7 +465,7 @@ impl crate::engine::AgentEngine {
         let (response, all_messages, _timing) = result?;
         let _ = forwarder.await;
         if crate::epoch::history_compacted(&history_ids, &all_messages) {
-            self.refresh_epoch_after_compaction(&conversation_id).await;
+            self.rebind_epoch(&conversation_id).await;
         }
         self.persist_assistant_turn(
             conversation_id.as_str(),

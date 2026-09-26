@@ -383,6 +383,11 @@ async fn edits_wait_for_refresh(home: &Path) -> Value {
     let tools_one = h.mock.labelled("chat").last().unwrap()["tools"].clone();
 
     h.edit_skill_and_memory().await;
+    std::fs::write(
+        home.join("agents").join("software-engineer.md"),
+        format!("---\nname: software-engineer\ndescription: {AGENT_MARKER} edited agent\n---\n\nEdited.\n"),
+    )
+    .expect("edit agent definition");
     let pending = h.get("/api/conversations/desktop").await;
     assert_eq!(pending["epochId"], epoch_one.as_str(), "{pending}");
     assert_eq!(pending["pendingChanges"], true, "{pending}");
@@ -395,7 +400,11 @@ async fn edits_wait_for_refresh(home: &Path) -> Value {
         h.mock.labelled("chat").last().unwrap()["tools"],
         "tool definitions changed within an epoch"
     );
-    assert!(!system_two.contains(SKILL_MARKER) && !system_two.contains(MEMORY_MARKER));
+    assert!(
+        !system_two.contains(SKILL_MARKER)
+            && !system_two.contains(MEMORY_MARKER)
+            && !system_two.contains(AGENT_MARKER)
+    );
 
     let refreshed = h
         .send(
@@ -431,6 +440,10 @@ async fn edits_wait_for_refresh(home: &Path) -> Value {
     assert!(
         has_new_content(&system_three),
         "refresh did not apply edits"
+    );
+    assert!(
+        system_three.contains(AGENT_MARKER),
+        "refresh did not apply the agent edit"
     );
     let after = h.get("/api/conversations/desktop").await;
     assert_eq!(after["epochId"], epoch_two.as_str(), "{after}");
