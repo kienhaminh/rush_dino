@@ -87,7 +87,7 @@ impl crate::engine::AgentEngine {
 
     /// Captures the current prompts as an Epoch for a Run being admitted.
     pub async fn capture_run_epoch(&self) -> Result<String> {
-        let snapshot = self.current_epoch_snapshot().await;
+        let snapshot = self.current_epoch_snapshot(PromptVariant::Operator).await;
         Ok(self.epochs.capture(snapshot).await?.id)
     }
 
