@@ -433,7 +433,7 @@ def main():
                 manifest["keychain_cleanup_exit"] = deletion["exit_code"]
                 if deletion["exit_code"]:
                     cleanup_errors.append("keychain deletion failed")
-            except Exception as error:
+            except (Exception, KeyboardInterrupt) as error:
                 cleanup_errors.append(f"keychain deletion: {error}")
         try:
             if temp_root is not None:

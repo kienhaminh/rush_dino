@@ -64,8 +64,8 @@ remains immutable; a replay writes a fresh timestamped evidence directory.
 
 ## Replay after harness cleanup correction
 
-The final [replay manifest](evidence/20260926T055024Z/manifest.json) and
-[checksums](evidence/20260926T055024Z/SHA256SUMS) confirm the same R6/R8 NO-GO
+The final [replay manifest](evidence/20260926T055351Z/manifest.json) and
+[checksums](evidence/20260926T055351Z/SHA256SUMS) confirm the same R6/R8 NO-GO
 with all seven other measured requirements passing. This revision owns temporary
 resources before setup and records deletion failures without skipping final cleanup
 or evidence. Keychain deletion returned 0; temporary directory removal was confirmed.
