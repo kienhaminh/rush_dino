@@ -345,7 +345,7 @@ async fn collect_usage(
     totals.avg_latency_ms = overall.total();
 
     let mut models: Vec<_> = models.into_values().collect();
-    models.sort_by(|a, b| b.total_tokens.cmp(&a.total_tokens));
+    models.sort_by_key(|a| std::cmp::Reverse(a.total_tokens));
     Ok(models)
 }
 
