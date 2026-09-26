@@ -143,3 +143,17 @@ impl ProviderService {
         Ok(())
     }
 }
+
+/// Runs a stream reader until it ends or the caller drops the receiver, so an
+/// abandoned call closes its HTTP connection instead of reading to the end.
+pub(crate) fn spawn_stream<F>(caller: mpsc::Sender<ChatChunk>, reader: F)
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    tokio::spawn(async move {
+        tokio::select! {
+            () = caller.closed() => {}
+            () = reader => {}
+        }
+    });
+}
