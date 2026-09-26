@@ -29,10 +29,7 @@ impl crate::AgentEngine {
         inputs: &serde_json::Value,
     ) -> Result<ChatRequest> {
         let role = if let Some(id) = &node.agent_id {
-            epoch
-                .agent_prompt(id)
-                .ok_or_else(|| AppError::Validation(format!("agent_not_in_epoch: {id}")))?
-                .to_owned()
+            epoch.require_agent_prompt(id)?.to_owned()
         } else {
             "You are a RushDino plan agent.".into()
         };

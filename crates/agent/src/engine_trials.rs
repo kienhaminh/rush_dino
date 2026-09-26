@@ -359,6 +359,7 @@ impl crate::engine::AgentEngine {
         provider: &Arc<Provider>,
     ) -> HashMap<String, Arc<dyn Tool>> {
         let turn = AgentTurnCtx {
+            agent_manager: self.agent_manager.clone(),
             conversation: home.conversation.clone(),
             provider: provider.clone(),
             registry: std::sync::Weak::new(),

@@ -11,6 +11,7 @@ mod brain;
 mod coding_agent_runs;
 mod coding_agents;
 mod compaction_e2e;
+mod delegation_epochs;
 mod epoch_diff;
 mod experiment_stop;
 mod experiment_trials;

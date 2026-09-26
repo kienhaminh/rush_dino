@@ -1,6 +1,7 @@
 pub mod agent_manager;
 pub mod agent_message_store;
 pub mod agent_progress;
+mod agent_run_prompt;
 pub mod agent_task_memory;
 pub mod compaction;
 pub mod context;

@@ -90,6 +90,7 @@ pub struct EngineDeps {
     pub epochs: Arc<crate::epoch::EpochStore>,
     pub tracer: Arc<TraceStore>,
     pub spans: SpanOpener,
+    pub turn_ctx: AgentTurnCtx,
 }
 
 pub fn build_engine_deps(
@@ -211,8 +212,10 @@ pub fn build_engine_deps(
     // DelegateToAgentTool, cron_manage_tool) can be registered/constructed inside the
     // closure without a retain cycle:
     //   SessionToolContext.pool → Arc<Tool> → Weak<SessionToolContext>
+    let mut turn_out = None;
     let session_ctx = Arc::new_cyclic(|weak: &Weak<SessionToolContext>| {
         let turn_ctx = AgentTurnCtx {
+            agent_manager: agent_manager.clone(),
             conversation: conversation.clone(),
             provider: provider.clone(),
             registry: Arc::downgrade(&registry),
@@ -223,6 +226,7 @@ pub fn build_engine_deps(
             epochs: epochs.clone(),
             spans: spans.clone(),
         };
+        turn_out = Some(turn_ctx.clone());
         registry.register(SessionSendTool::new(turn_ctx.clone()));
         // DelegateToAgentTool needs both Weak<ToolRegistry> and Weak<SessionToolContext>.
         // Registered here (inside session_ctx's Arc::new_cyclic) so that `weak` is the
@@ -238,6 +242,7 @@ pub fn build_engine_deps(
             conversation: conversation.clone(),
             home_dir: home_dir.clone(),
             safety: safety.clone(),
+            epochs: epochs.clone(),
         });
         registry.register(cron_manage_tool(
             cron_manager.clone(),
@@ -266,5 +271,6 @@ pub fn build_engine_deps(
         epochs,
         tracer,
         spans,
+        turn_ctx: turn_out.expect("session context built"),
     })
 }

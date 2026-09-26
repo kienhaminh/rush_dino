@@ -103,6 +103,9 @@ async fn setup() -> (Arc<CronManager>, Arc<sqlx::SqlitePool>, AgentTurnCtx) {
     let registry = Arc::new(ToolRegistry::new());
     let session = Arc::new(SessionToolContext::new(Vec::new()));
     let ctx = AgentTurnCtx {
+        agent_manager: Arc::new(crate::agent_manager::AgentManager::new(
+            std::env::temp_dir().join("cron-tools-test-agents"),
+        )),
         conversation: Arc::new(ConversationManager::new(pool.clone())),
         provider: Arc::new(
             Provider::from_config(&ProviderConfig::Ollama {
