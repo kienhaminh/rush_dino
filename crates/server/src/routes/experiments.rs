@@ -118,7 +118,7 @@ pub async fn archive_variant(
 }
 
 /// The profile must exist; the model must be its default or in its catalog.
-fn resolve_model(state: &AppState, spec: &VariantRequest) -> Result<VariantModel> {
+pub(super) fn resolve_model(state: &AppState, spec: &VariantRequest) -> Result<VariantModel> {
     let config = AppConfig::load_from_path(&state.config_path)?;
     let profile_id = spec
         .profile_id

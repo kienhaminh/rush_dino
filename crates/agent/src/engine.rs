@@ -98,6 +98,7 @@ pub struct AgentEngine {
     pub(crate) epochs: Arc<crate::epoch::EpochStore>,
     pub(crate) experiments: Arc<crate::experiments::ExperimentStore>,
     pub(crate) trials: Arc<crate::experiments::TrialStore>,
+    pub(crate) suites: Arc<crate::experiments::SuiteStore>,
     pub(crate) trials_dir: std::path::PathBuf,
 }
 
@@ -202,6 +203,7 @@ impl AgentEngine {
         let usage_metrics = Arc::new(UsageMetricsStore::new(deps.pool.clone()));
         let experiments = Arc::new(crate::experiments::ExperimentStore::new(deps.pool.clone()));
         let trials = Arc::new(crate::experiments::TrialStore::new(deps.pool.clone()));
+        let suites = Arc::new(crate::experiments::SuiteStore::new(deps.pool.clone()));
         let trials_dir = crate::experiments::trials_dir(&deps.home_dir);
 
         let inbox_dispatcher = Arc::new(
@@ -249,6 +251,7 @@ impl AgentEngine {
             epochs: deps.epochs,
             experiments,
             trials,
+            suites,
             trials_dir,
         })
     }

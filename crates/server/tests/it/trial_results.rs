@@ -120,7 +120,13 @@ async fn completions(State(mock): State<Shared>, Json(body): Json<Value>) -> Str
     sse(calls, &text, prompt, cached, completion)
 }
 
-fn sse(calls: Vec<Value>, text: &str, prompt: i64, cached: i64, completion: i64) -> String {
+pub(crate) fn sse(
+    calls: Vec<Value>,
+    text: &str,
+    prompt: i64,
+    cached: i64,
+    completion: i64,
+) -> String {
     let delta = if calls.is_empty() {
         json!({"content": text})
     } else {

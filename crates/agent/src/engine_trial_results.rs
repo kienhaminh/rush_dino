@@ -134,7 +134,7 @@ impl AgentEngine {
         })
     }
 
-    async fn trial_rows(&self, trial: &Trial) -> Result<Vec<RollupRow>> {
+    pub(crate) async fn trial_rows(&self, trial: &Trial) -> Result<Vec<RollupRow>> {
         rollup::rows(
             self.trials.pool(),
             &RollupFilter {
@@ -145,7 +145,7 @@ impl AgentEngine {
         .await
     }
 
-    async fn diff_summary(
+    pub(crate) async fn diff_summary(
         &self,
         trial_id: &str,
         folder: Option<PathBuf>,
