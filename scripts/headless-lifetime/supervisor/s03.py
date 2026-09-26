@@ -110,8 +110,21 @@ class Env:
         return [r for r in rows if r.get("request") == request_id] if request_id else rows
 
     def domains(self):
-        return [{"name": r["nonce"], "directory": r["directory"], "label": r["label"], "control": r["control"]}
-                for r in self.records("prepare")]
+        found = {}
+        paths = [*sorted(self.home.glob("journal.jsonl.corrupt-*")), self.home / "journal.before-boot-rewrite",
+                 self.home / "journal.jsonl"]
+        for path in paths:
+            if not path.exists():
+                continue
+            for line in path.read_bytes().splitlines():
+                try:
+                    r = json.loads(line)["r"]
+                    if r["kind"] == "prepare":
+                        found[r["nonce"]] = {"name": r["nonce"], "directory": r["directory"], "label": r["label"],
+                                             "control": r["control"]}
+                except (ValueError, KeyError, TypeError):
+                    continue
+        return list(found.values())
 
     def supervisor_pids(self):
         out = subprocess.run(["/usr/bin/pgrep", "-f", f"supervisor.py --home {self.home}"], capture_output=True,
@@ -289,8 +302,13 @@ def loss_case(env, others, result, which):
     c = result["checks"]
     ok = (c["continued"] and c["stale_generation"] == "stale-generation" and
           c["resume_offset"] == c["cursor_first"] and c["sequence_contiguous"])
+    c["root_name"] = root["name"]
+    ok = ok and root["name"] == "label_workload"
     if which == "controller":
-        ok = ok and bool(absent) and info.get("supervisor_spawned") is None and not c["adopted"]
+        since = absent[0].get("since_last_heartbeat") if absent else None
+        c["absent_after_seconds"] = since
+        ok = (ok and since is not None and 6.0 <= since <= 6.3 and info.get("supervisor_spawned") is None and
+              not c["adopted"])
     else:
         ok = ok and root["ppid"] == 1 and info.get("supervisor_spawned") and len(c["adopted"]) == 1
     return stop_and_check(env, ctl2, "r1", others, result) and ok
@@ -652,7 +670,7 @@ def case_journal_corrupt(env, others, result):
     status_a = ctl2.cmd("status", request="r1")
     status_b = ctl2.cmd("status", request="r2")
     admission = ctl2.cmd("launch", request="r3", payload=payload(3), deadline_s=25)
-    domains = {d["name"]: d for d in env.domains()}
+    domains = {r["nonce"]: r for r in env.records("prepare")}
     b_members = len(env.members({"name": b["nonce"], "directory": b["directory"],
                                  "label": f"org.rushdino.validation.label.{b['nonce']}",
                                  "control": f"org.rushdino.validation.control.{b['nonce']}"}))

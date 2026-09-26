@@ -1,9 +1,0 @@
-{"t": 1790431137.9438772, "event": "ready", "sup_gen": 1, "pid": 35693}
-{"t": 1790431137.994255, "event": "rejected", "type": "probe", "error": "stale-generation"}
-{"t": 1790431138.028787, "event": "rejected", "type": "stop", "error": "cross-task"}
-{"t": 1790431138.029227, "event": "rejected", "type": "fence", "error": "cross-task"}
-{"t": 1790431138.029451, "event": "rejected", "type": "stop", "error": "unauthenticated"}
-{"t": 1790431138.029655, "event": "rejected", "type": "stop", "error": "stale-generation"}
-{"t": 1790431138.029804, "event": "rejected", "type": "hello", "error": "stale-generation"}
-{"t": 1790431138.030038, "event": "rejected", "type": "stop", "error": "stale-version"}
-{"t": 1790431138.0308201, "event": "rejected", "type": "stop", "error": "unknown-execution"}

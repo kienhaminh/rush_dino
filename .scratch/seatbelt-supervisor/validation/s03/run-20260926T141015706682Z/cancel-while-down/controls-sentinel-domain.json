@@ -1,0 +1,17 @@
+{
+  "name": "controls-sentinel",
+  "nonce": "62ef43ba2436af340a4c0a09",
+  "label": "org.rushdino.validation.label.62ef43ba2436af340a4c0a09",
+  "control": "org.rushdino.validation.control.62ef43ba2436af340a4c0a09",
+  "t0": 1790431925,
+  "directory": "/private/tmp/rushdino-s03-q56zi5zi/cancel-while-down/controls-sentinel",
+  "mode": "sleeper",
+  "confined": false,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s03/.scratch/seatbelt-supervisor/validation/s03/run-20260926T141015706682Z/cancel-while-down/controls-sentinel.sb",
+  "profile_sha256": "b721677cc75aaf14fd04cb470a5574fc77bdaab4853e0e2c08a6485337ecb4e2",
+  "argv": [
+    "/private/tmp/rushdino-s03-q56zi5zi/cancel-while-down/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-s03-q56zi5zi/cancel-while-down/controls-sentinel"
+  ]
+}

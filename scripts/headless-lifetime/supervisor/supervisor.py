@@ -283,7 +283,8 @@ class Supervisor:
                 if (self.last_heartbeat is not None and not self.absent and
                         continuous() - self.last_heartbeat > HEARTBEAT_ABSENT_SECONDS):
                     self.absent = True
-                    self.safe_record("server_absent", server_gen=self.server_gen)
+                    self.safe_record("server_absent", server_gen=self.server_gen,
+                                     since_last_heartbeat=continuous() - self.last_heartbeat)
                 running = [ex for ex in self.executions.values() if ex["phase"] in ("launched", "running")]
                 pending = [ex for ex in self.executions.values()
                            if ex["phase"] == "prepared" and ex["execution"] not in self.procs]

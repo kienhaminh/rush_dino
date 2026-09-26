@@ -1,0 +1,151 @@
+{
+  "case": "loss-controller",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_workload": "78b6e34818dad7678f7cc0c382b4e6e362bee3b7207ae36b4ca9c88be7e980d5"
+  },
+  "checks": {
+    "continued": true,
+    "root_ppid": 65897,
+    "server_absent": [
+      {
+        "continuous": 130491.725624,
+        "kind": "server_absent",
+        "prev": "4f188e6763e8cc275d525e9883a596744d7bd33e4c66c7ceec4604d24f899ce7",
+        "seq": 6,
+        "server_gen": 1,
+        "since_last_heartbeat": 6.0301219999964815,
+        "wall": 1790431873.106529
+      }
+    ],
+    "info_spawned": null,
+    "adopted": [],
+    "stale_generation": "stale-generation",
+    "cursor_first": 400,
+    "resume_offset": 400,
+    "sequence_contiguous": true,
+    "root_name": "label_workload",
+    "absent_after_seconds": 6.0301219999964815,
+    "stop": {
+      "reply": {
+        "mac": "26c8e3739cc590ff187646af650911946c86d404e2b15acf4ff08be1400afc92",
+        "ok": true,
+        "receipt": {
+          "cursor": 800,
+          "directory": "/private/tmp/rushdino-s03-q56zi5zi/loss-controller/home/domains/e36b4d7d083e2540a515f719",
+          "durable": true,
+          "effects": "unknown",
+          "execution": "ex-e36b4d7d",
+          "nonce": "e36b4d7d083e2540a515f719",
+          "phase": "stopping",
+          "reason": "cancel",
+          "result": null,
+          "root_exit": null,
+          "root_pid": 65902,
+          "version": 3
+        },
+        "reply_to": "stop",
+        "started": true,
+        "sup_gen": 1,
+        "v": 1
+      },
+      "receipt": {
+        "cursor": 800,
+        "directory": "/private/tmp/rushdino-s03-q56zi5zi/loss-controller/home/domains/e36b4d7d083e2540a515f719",
+        "durable": true,
+        "effects": "unknown",
+        "execution": "ex-e36b4d7d",
+        "nonce": "e36b4d7d083e2540a515f719",
+        "phase": "stopped",
+        "reason": "cancel",
+        "result": "confirmed_stopped",
+        "root_exit": null,
+        "root_pid": 65902,
+        "version": 4
+      },
+      "stop_seconds": 0.18862825000542216,
+      "journal": [
+        {
+          "continuous": 130494.364081,
+          "elapsed": 0.16305929201189429,
+          "execution": "ex-e36b4d7d",
+          "kind": "stopped",
+          "prev": "fd9ae6d183bd74333cc31cdea1baac7f41938cde0d6cb5be92e9334f28f100c4",
+          "reason": "cancel",
+          "requested_wall": 1790431875.5809479,
+          "result": "confirmed_stopped",
+          "scanner": {
+            "elapsed_ms": 154,
+            "final_passes": 1,
+            "kill_signals": 1,
+            "members_left": 0,
+            "seen": 1,
+            "seen_alive": 0,
+            "stop": "confirmed_stopped",
+            "stop_rounds": 2,
+            "uncertain": 0
+          },
+          "seq": 10,
+          "wall": 1790431875.7449841
+        }
+      ],
+      "observation": {
+        "stable": true,
+        "members_left": 0,
+        "others_continue": true,
+        "samples": 48
+      },
+      "ok": true
+    }
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 65893,
+          "pidversion": 5745969,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            65893,
+            100023,
+            5745969
+          ],
+          "role": "sleeper",
+          "ppid": 62748
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 65888,
+          "pidversion": 5745958,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            65888,
+            100023,
+            5745958
+          ],
+          "role": "sleeper",
+          "ppid": 62748
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}

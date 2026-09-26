@@ -38,11 +38,12 @@ is 1 and it remains a member, so the owners to kill are the controller and Super
 
 ## Evidence
 
-[Run manifest](run-20260926T135525844767Z/manifest.json): 34 cases, all PASS, outer
-cleanup confirmed. A second full run on the same sources (not retained) also passed
-all 34. Every case runs a second labelled domain and an unsandboxed sentinel whose
+[Run manifest](run-20260926T141015706682Z/manifest.json): 34 cases, all PASS, outer
+cleanup confirmed. A second full run before the final evidence fixes (not retained)
+also passed all 34. Every case runs a second labelled domain and an unsandboxed sentinel whose
 effects must keep growing; the rescue kills in each case are those controls, or
-domains a case deliberately leaves unmanaged (noted below).
+domains a case deliberately leaves unmanaged (noted below). The harness finds those
+domains in quarantined journals too, so its cleanup confirms them.
 
 | Case | Inventory | Measured result |
 | --- | --- | --- |
@@ -52,31 +53,31 @@ domains a case deliberately leaves unmanaged (noted below).
 | crash-supervisor-after-prepare | C5 | No members and no live launcher: `unknown`; retry returns uncertainty, never relaunches |
 | crash-supervisor-after-spawn | C6 | New Supervisor adopts the domain by nonce; retry returns the same receipt; one root |
 | crash-controller-after-reply | C7 | Reconciled to the journal receipt; retry is a duplicate |
-| loss-controller | C8 | Workload continues; `server_absent` after 6 s; old generation rejected; output resumes at the cursor, sequence contiguous |
-| loss-supervisor | C9 | Root ppid 1, still a member; new Supervisor adopts; output contiguous |
+| loss-controller | C8 | Workload continues; `server_absent` journaled 6.03 s after the last valid heartbeat; old generation rejected; output resumes at the cursor, sequence contiguous |
+| loss-supervisor | C9 | Root runs `label_workload` (exec'd in place by `sandbox-exec`), ppid 1, still a member; new Supervisor adopts; output contiguous |
 | loss-combined | C10 | As above, old generation rejected |
 | deadline-while-down | C11 | Deadline expired during combined loss; stopped (`deadline`) 0.28 s after restart |
 | cancel-while-down | C12 | Cancel persisted while the Supervisor was dead; enforced 0.33 s after restart |
 | loss-during-stop | C13 | Both killed mid-stop; recovery resumes the stop only (no adoption, one `stopping` record) |
 | trigger-cancel / -deadline | C14 | Same stop path; input to the stopped execution fenced; the other execution continues and new admission works |
 | trigger-revocation / -parent-abort / -kill-switch | C14 | Task fence: both executions stopped with the trigger reason; new admission and input fenced |
-| deadline-polling | C15 | 300+ status/observe/heartbeat calls; stop began 0.09 s after the original deadline |
-| pressure-flood | C16 | 64 MiB of stdout, 32 stalled clients held open; observe bounded at 16 KiB; stop 0.33 s |
+| deadline-polling | C15 | 300+ status/observe/heartbeat calls; stop began 0.04 s after the original deadline |
+| pressure-flood | C16 | 64 MiB of stdout, 32 stalled clients held open; observe bounded at 16 KiB; stop 0.81 s |
 | channels-probe | C17, C20 | Workload has only fds 0–2; connecting to the control socket and reading/writing the key or journal all fail with EPERM; it then closes stdio and stop still confirms |
 | ipc-malformed | C18 | Garbage, oversized and truncated headers, non-JSON, JSON list, unsigned and wrong-version frames, 16 stalled clients: all rejected, Supervisor unchanged, stop confirmed |
 | ipc-stale | C19 | Cross-task stop/fence, wrong key, stale generation, stale hello, stale version, unknown execution: all rejected; no state change; domain kept running |
 | journal-full-before-launch | C21 | Journal write fails (EFBIG): `journal_unavailable`, no prepare, no member, task blocked |
 | journal-failure-after-launch | C22 | Cursor write fails: task blocked, domain stopped (kernel-empty), result `unconfirmed` and `durable: false` |
-| journal-corrupt | C23 | Flipped byte in a prepare record plus a forged `stopped` record: journal quarantined, earlier domain adopted, forged record ignored, tampered domain not adopted (left running, rescued by harness), task blocked |
+| journal-corrupt | C23 | Flipped byte in a prepare record plus a forged `stopped` record: journal quarantined, earlier domain adopted, forged record ignored, tampered domain not adopted (left running unmanaged, then killed and confirmed by the harness rescue), task blocked |
 | journal-torn-tail | C23 | Torn final line dropped without blocking; domain adopted |
 | helper-bad-profile / -missing-actor | C24 | `sandbox_unavailable` before any prepare; no workload ran |
 | helper-scanner-missing | C24 | Stop cannot run: `unconfirmed`, effects `unknown`, task blocked, members left for rescue |
 | cleanup-unconfirmed | C25 | Injected scanner result `unconfirmed`: same holds and blocking |
 | effects-separate | C26 | Confirmed stop keeps effects `unknown` |
 | stale-boot | C28 | Prepare records from another boot id: `unconfirmed`, task blocked, and the live process is not signalled by old identity |
-| wall-clock-forward / -backward | C29 | Wall clock shifted ±1 h in the Supervisor: deadline still fires on the monotonic clock (0.09 s / 0.01 s late) |
+| wall-clock-forward / -backward | C29 | Wall clock shifted ±1 h in the Supervisor: deadline still fires on the monotonic clock (0.09 s / 0.03 s late) |
 
-Every confirmed stop took 0.16–0.54 s from request to kernel-empty (bound 5 s), with
+Every confirmed stop took 0.16–0.81 s from request to kernel-empty (bound 5 s), with
 effects stable for 5 s afterwards. C27 (two domains and a sentinel) is part of every case.
 
 ## Findings and limits
@@ -91,7 +92,11 @@ effects stable for 5 s afterwards. C27 (two domains and a sentinel) is part of e
 - C30 sleep/resume needs the operator:
   `python3 scripts/headless-lifetime/supervisor/s03.py --case sleep-resume`, then sleep
   the Mac for at least 30 s during the 20 s deadline and wake it.
-- The prototype uses 0 s grace, one Supervisor per task and Python; S04 measures the
-  overhead budgets on a production build.
+- Grace is 0 s: the stop goes straight to the S02 SIGSTOP/SIGKILL path, so the graceful
+  phase was not exercised. This is within the "up to 2 s" target but is a decision for
+  #99: tools that must flush or release locks need SIGTERM, a wait of at most 2 s, then
+  the label stop, still inside the 5 s bound.
+- One Supervisor per task, written in Python; S04 measures the overhead budgets on a
+  production build.
 
 Replay: `python3 scripts/headless-lifetime/supervisor/s03.py [--case NAME ...]`.

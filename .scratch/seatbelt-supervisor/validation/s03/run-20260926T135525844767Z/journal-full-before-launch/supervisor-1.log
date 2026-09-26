@@ -1,5 +1,0 @@
-{"t": 1790431146.392722, "event": "ready", "sup_gen": 1, "pid": 35931}
-{"t": 1790431146.393858, "event": "rejected", "type": "probe", "error": "stale-generation"}
-{"t": 1790431153.124743, "event": "journal-fsize-limited", "bytes": 2501}
-{"t": 1790431153.570272, "event": "rejected", "type": "start", "error": "journal_unavailable"}
-{"t": 1790431154.074173, "event": "rejected", "type": "start", "error": "fenced"}
