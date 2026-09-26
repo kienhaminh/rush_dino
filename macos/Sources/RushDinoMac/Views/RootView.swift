@@ -165,6 +165,7 @@ struct RootView: View {
         }
         .padding(.leading, store.sidebarVisible ? 20 : Self.collapsedTitleInset)
         .frame(height: Self.titleBarHeight)
+        .background(Theme.ink)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.ridge).frame(height: 1) }
     }
 

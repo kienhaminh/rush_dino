@@ -18,6 +18,8 @@ struct ChatView: View {
     @State private var follow = true
     @State private var distanceFromBottom: CGFloat = 0
     @State private var userScrolling = false
+    @State private var scrollWidth: CGFloat = 0
+    @State private var scrollContentWidth: CGFloat = 0
 
     /// How close to the bottom (pt) counts as "at the bottom".
     private static let followSlack: CGFloat = 32
@@ -31,6 +33,10 @@ struct ChatView: View {
     }
 
     private var gutter: CGFloat { compact ? 16 : 40 }
+
+    private var scrollerWidth: CGFloat {
+        isEmpty ? 0 : max(scrollWidth - scrollContentWidth, 0)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -51,10 +57,12 @@ struct ChatView: View {
                 }
                 .frame(maxWidth: Theme.column)
                 .padding(.horizontal, gutter)
+                .padding(.trailing, scrollerWidth)
                 .padding(.bottom, 8)
             }
             ComposerView(store: store, focused: $composerFocused)
                 .padding(.horizontal, gutter)
+                .padding(.trailing, scrollerWidth)
                 .padding(.bottom, 20)
         }
         .enableHotReload()
@@ -70,6 +78,11 @@ struct ChatView: View {
                     .padding(.bottom, 12)
                     .frame(maxWidth: .infinity)
                 Color.clear.frame(height: 1).id(Self.bottomId)
+            }
+            .clipped()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { scrollWidth = $0 }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.width } action: { _, width in
+                scrollContentWidth = width
             }
             .modifier(FollowTracking(
                 follow: $follow,
