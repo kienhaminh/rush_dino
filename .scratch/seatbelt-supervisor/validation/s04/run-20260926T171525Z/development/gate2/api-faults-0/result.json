@@ -1,0 +1,21 @@
+{
+  "case": "api-faults",
+  "iteration": 0,
+  "fault": null,
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "e552e09d878156fa87ecee293c792d1448206d1e8982cb64513a82598f45a7f0",
+    "label_workload": "d33817f67fa7e5f1b37d3081e87a7d16411fe3a83409dd4154b086a45c904aca"
+  },
+  "scope": "isolated API fault injection; no real process actions",
+  "binary_sha256": "dd546faf1a8641c1eb7797e09eac161026da5fcb22936974bfe2cabfe1c70ce6",
+  "returncode": 0,
+  "stdout": "label_scan_faults: PASS\n",
+  "stderr": "{\"pid\":42,\"pidversion\":77,\"class\":\"uncertain\",\"reason\":\"seen_identity_unavailable\",\"birth_sec\":0,\"birth_usec\":0,\"birth_known\":false,\"token_known\":true,\"token\":[0,0,0,0,0,42,0,77],\"phase\":\"seen_alive_final\",\"elapsed_ms\":0.000,\"observed_at_unix_ms\":500}\n{\"error\":\"signal\",\"pid\":42,\"pidversion\":77,\"signal\":9,\"phase\":\"sigkill\",\"elapsed_ms\":250.000,\"observed_at_unix_ms\":500}\n",
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [],
+    "failures": []
+  },
+  "compressed_logs": []
+}

@@ -27,6 +27,7 @@ import struct  # noqa: E402
 
 from protocol import MAX_FRAME, Journal, canonical, continuous, mac, request, seal  # noqa: E402
 
+PACKAGE = os.environ.get("S03_PACKAGE_MANIFEST")
 S02_BASE = "dev 264a12f (PR #185) + b0ac376 ESRCH scanner fix"
 STOP_BOUND = 5.0
 OBSERVE_SECONDS = 5.0
@@ -45,8 +46,10 @@ OPERATOR_CASES = ("sleep-resume",)
 class Controller:
     def __init__(self, env):
         self.env = env
+        package = ["--package-manifest", PACKAGE] if PACKAGE else []
         self.proc = subprocess.Popen([sys.executable, str(HERE / "controller.py"), "--home", str(env.home),
-                                      "--task", TASK, "--scan", str(env.run.scan), "--actor", str(env.run.actor)],
+                                      "--task", TASK, "--scan", str(env.run.scan), "--actor", str(env.run.actor),
+                                      *package],
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, cwd=HERE,
                                      start_new_session=True)
         env.pids.append(self.proc.pid)
@@ -127,8 +130,8 @@ class Env:
         return list(found.values())
 
     def supervisor_pids(self):
-        out = subprocess.run(["/usr/bin/pgrep", "-f", f"supervisor.py --home {self.home}"], capture_output=True,
-                             text=True)
+        out = subprocess.run(["/usr/bin/pgrep", "-f", f"(supervisor.py|rushdino-supervisor-probe) --home {self.home} "],
+                             capture_output=True, text=True)
         return [int(p) for p in out.stdout.split()]
 
     def kill_supervisor(self):
@@ -923,7 +926,8 @@ def main():
                          "build": subprocess.check_output(["sw_vers", "-buildVersion"], text=True).strip()},
                 "limits": {"stop_seconds": STOP_BOUND, "observe_seconds": OBSERVE_SECONDS, "heartbeat_seconds": 2,
                            "absent_seconds": 6, "grace_seconds": 0},
-                "replay": ["python3", str(HERE / "s03.py"), *sys.argv[1:]], "results": []}
+                "replay": ["python3", str(HERE / "s03.py"), *sys.argv[1:]], "results": [],
+                "package": json.loads(Path(PACKAGE).read_text()) if PACKAGE else None}
     for case in CASES if "all" in args.case else args.case:
         result = execute(case, out / case, work / case)
         manifest["results"].append({"case": case, "verdict": result["verdict"],

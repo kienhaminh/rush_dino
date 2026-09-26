@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import subprocess
 import sys
 import threading
@@ -18,12 +19,43 @@ from pathlib import Path
 from protocol import FrameError, atomic_json, canonical, fault, request
 
 HEARTBEAT_SECONDS = 2.0
+PROTOCOL = 1
 HERE = Path(__file__).resolve().parent
 
 
+class Unavailable(Exception):
+    pass
+
+
+def check_host():
+    reported = os.environ.get("RUSHDINO_S04_HOST_OVERRIDE") or f"{platform.mac_ver()[0]}/{platform.machine()}"
+    version, _, machine = reported.partition("/")
+    if version.split(".")[0] != "26" or machine != "arm64":
+        raise Unavailable(f"unsupported-host: {reported}")
+    return reported
+
+
+def verify_helper(package):
+    helper = package["helper"]
+    path = Path(helper["path"])
+    if not path.is_absolute() or not path.is_file():
+        raise Unavailable("helper-missing")
+    check = subprocess.run(["/usr/bin/codesign", "--verify", "--strict", f"-R={helper['requirement']}", str(path)],
+                           capture_output=True, text=True)
+    if check.returncode:
+        raise Unavailable("helper-signature: " + check.stderr.strip()[:200])
+    info = subprocess.run(["/usr/bin/codesign", "-dvvv", str(path)], capture_output=True, text=True).stderr
+    cdhash = next((l.split("=", 1)[1] for l in info.splitlines() if l.startswith("CDHash=")), None)
+    if cdhash != helper["cdhash"]:
+        raise Unavailable("helper-cdhash")
+    return {"path": str(path), "cdhash": cdhash}
+
+
 class Controller:
-    def __init__(self, home, task, scan, actor):
+    def __init__(self, home, task, scan, actor, package=None):
         self.home, self.task, self.scan, self.actor = Path(home), task, scan, actor
+        self.package = json.loads(Path(package).read_text()) if package else None
+        self.verified = None
         self.key = (self.home / "supervisor.key").read_bytes()
         self.socket = self.home / "control.sock"
         self.ledger_path = self.home / "ledger.json"
@@ -35,6 +67,8 @@ class Controller:
         self.gen = self.ledger["server_gen"]
         self.supervisor_spawned = self.ensure_supervisor()
         self.hello = self.call("hello", server_gen=self.gen)
+        if self.hello.get("protocol") != PROTOCOL:
+            raise Unavailable(f"protocol-mismatch: {self.hello.get('protocol')}")
         threading.Thread(target=self.heartbeat, daemon=True).start()
         self.reconciled = self.reconcile()
 
@@ -47,14 +81,22 @@ class Controller:
                        timeout)
 
     def ensure_supervisor(self):
+        self.host = check_host()
         try:
             request(self.socket, self.key, {"type": "probe", "task": self.task}, 2.0)
             return None
         except (OSError, FrameError):
             pass
+        if self.package:
+            self.verified = verify_helper(self.package)
+            argv = [self.verified["path"], "--home", str(self.home), "--task", self.task,
+                    "--scan", self.package["scan"]["path"], "--actor", self.package["actor"]["path"],
+                    "--scan-sha256", self.package["scan"]["sha256"]]
+        else:
+            argv = [sys.executable, str(HERE / "supervisor.py"), "--home", str(self.home), "--task",
+                    self.task, "--scan", str(self.scan), "--actor", str(self.actor)]
         log = open(self.home / f"supervisor-{self.gen}.log", "a")
-        proc = subprocess.Popen([sys.executable, str(HERE / "supervisor.py"), "--home", str(self.home), "--task",
-                                 self.task, "--scan", str(self.scan), "--actor", str(self.actor)],
+        proc = subprocess.Popen(argv,
                                 stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
                                 close_fds=True)
         deadline = time.monotonic() + 10
@@ -164,7 +206,7 @@ class Controller:
         if op == "raw":
             return self.call(cmd["type"], **cmd.get("fields", {}))
         if op == "info":
-            return {"gen": self.gen, "hello": self.hello, "reconciled": self.reconciled,
+            return {"gen": self.gen, "hello": self.hello, "reconciled": self.reconciled, "verified": self.verified,
                     "supervisor_spawned": self.supervisor_spawned, "ledger": self.ledger, "pid": os.getpid()}
         return {"error": "unknown-op"}
 
@@ -175,10 +217,14 @@ def main():
     parser.add_argument("--task", required=True)
     parser.add_argument("--scan", required=True)
     parser.add_argument("--actor", required=True)
+    parser.add_argument("--package-manifest")
     args = parser.parse_args()
     try:
-        controller = Controller(args.home, args.task, args.scan, args.actor)
+        controller = Controller(args.home, args.task, args.scan, args.actor, args.package_manifest)
         print(json.dumps({"ready": True, "gen": controller.gen, "reconciled": controller.reconciled}), flush=True)
+    except Unavailable as exc:
+        print(json.dumps({"ready": False, "error": "sandbox_unavailable", "detail": str(exc)}), flush=True)
+        return 1
     except Exception as exc:
         print(json.dumps({"ready": False, "error": repr(exc)}), flush=True)
         return 1

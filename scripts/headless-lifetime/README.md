@@ -122,3 +122,23 @@ Supervisor's wall clock. `--case sleep-resume` is operator-run: it asks you to s
 Mac for at least 30 seconds and is not part of the default suite. Evidence goes to
 `.scratch/seatbelt-supervisor/validation/s03/`; see `failure-inventory.md` and
 `decision.md` there.
+
+## S04 packaged Supervisor
+
+`supervisor-native/` is a disposable Rust helper (own Cargo workspace, not
+`crates/supervisor`) that speaks the S03 protocol and journal format and shells out to the
+bundled `label_scan`. `package.py --mode adhoc|development` builds a signed
+`RushDinoS04.app` (development mode uses the local Apple Development identity with the
+hardened runtime) and writes `package.json` with cdhashes and designated requirements.
+The controller verifies the helper (`codesign --verify --strict -R`, pinned cdhash,
+protocol version) before spawning it; the helper pins the scanner's SHA-256.
+
+```sh
+python3 scripts/headless-lifetime/supervisor-native/qualify.py [--mode adhoc development]
+```
+
+runs, per signing mode: packaging, helper identity cases, launch/resource/throughput/build
+measurements (`s04.py`), the S03 suite against the native helper, and S02 Gate 2 with the
+bundled scanner; then the S01 probe once on the host. Evidence goes to
+`.scratch/seatbelt-supervisor/validation/s04/`. Developer ID/notarized mode needs a
+Developer ID Application certificate and a notary profile and is not run.

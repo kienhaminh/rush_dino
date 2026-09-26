@@ -100,3 +100,9 @@ effects stable for 5 s afterwards. C27 (two domains and a sentinel) is part of e
   production build.
 
 Replay: `python3 scripts/headless-lifetime/supervisor/s03.py [--case NAME ...]`.
+
+Later source changes (S04): the controller gained helper verification, a host gate and a
+protocol check, both helpers record policy identity in `prepare`, and `s03.py` can drive a
+packaged native helper. The S04 run's S03 replays (`validation/s04/run-*/{adhoc,development}/s03`)
+are the evidence for the current sources; the Python helper path was smoke-tested after
+the change.

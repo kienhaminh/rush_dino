@@ -1,0 +1,17 @@
+{
+  "name": "controls-sentinel",
+  "nonce": "a1e528c129e3351dd013a060",
+  "label": "org.rushdino.validation.label.a1e528c129e3351dd013a060",
+  "control": "org.rushdino.validation.control.a1e528c129e3351dd013a060",
+  "t0": 1790444976,
+  "directory": "/private/tmp/rushdino-s03-eny66k7e/wall-clock-backward/controls-sentinel",
+  "mode": "sleeper",
+  "confined": false,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s04/.scratch/seatbelt-supervisor/validation/s04/run-20260926T171525Z/development/s03/wall-clock-backward/controls-sentinel.sb",
+  "profile_sha256": "068492f3a8d576cb4e869b44adf2cafbe74f9f83239e08a821199302e7626fe8",
+  "argv": [
+    "/private/tmp/rushdino-s03-eny66k7e/wall-clock-backward/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-s03-eny66k7e/wall-clock-backward/controls-sentinel"
+  ]
+}

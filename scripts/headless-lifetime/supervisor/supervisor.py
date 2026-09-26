@@ -3,6 +3,7 @@
 
 import argparse
 import fcntl
+import hashlib
 import resource
 import json
 import os
@@ -195,7 +196,8 @@ class Supervisor:
                 self.record("prepare", execution=f"ex-{nonce[:8]}", request=msg["request"], digest=msg["digest"],
                             nonce=nonce, label=label, control=control, t0=int(time.time()),
                             deadline_continuous=now + msg["deadline_s"], deadline_wall=time.time() + msg["deadline_s"],
-                            boot=self.boot, directory=str(directory), mode=msg["mode"], profile=str(prof))
+                            boot=self.boot, directory=str(directory), mode=msg["mode"], profile=str(prof),
+                            profile_sha256=hashlib.sha256(text.encode()).hexdigest(), read_paths=[], write_paths=[])
             except JournalError as exc:
                 return {"error": "journal_unavailable", "detail": str(exc)}
             ex = self.executions[f"ex-{nonce[:8]}"]
@@ -336,7 +338,7 @@ class Supervisor:
                     return {"error": "stale-generation"}
                 self.safe_record("server", server_gen=msg["server_gen"])
                 self.last_heartbeat, self.absent = continuous(), False
-                return {"sup_gen": self.generation, "boot": self.boot,
+                return {"sup_gen": self.generation, "boot": self.boot, "protocol": 1, "helper": "python",
                         "executions": [self.receipt(ex) for ex in self.executions.values()]}
             if msg.get("server_gen") != self.server_gen:
                 return {"error": "stale-generation"}
