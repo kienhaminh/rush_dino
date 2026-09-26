@@ -1,6 +1,7 @@
 use uuid::Uuid;
 
 use rushdino_common::models::{Message, Role, DESKTOP_CONVERSATION_ID};
+use rushdino_providers::types::ToolDefinition;
 
 use crate::{
     engine::AgentConfig,
@@ -72,12 +73,26 @@ pub fn system_prompt_layers(
     session_ctx: &SessionToolContext,
     agents: &[crate::agent_manager::AgentTemplate],
 ) -> PromptLayers {
+    build_prompt_layers(system_prompt_params(
+        config,
+        memory,
+        skills,
+        session_ctx.active_definitions(),
+        agents,
+    ))
+}
+
+pub fn system_prompt_params(
+    config: &AgentConfig,
+    memory: &MemoryManager,
+    skills: Vec<SkillEntry>,
+    tool_defs: Vec<ToolDefinition>,
+    agents: &[crate::agent_manager::AgentTemplate],
+) -> SystemPromptParams {
     let agent_prompt = memory
         .read_named("BOOTSTRAP.md")
         .or_else(|_| memory.read_named("AGENTS.md"))
         .unwrap_or_else(|_| config.system_prompt.clone());
-
-    let tool_defs = session_ctx.active_definitions(); // already sorted
 
     use crate::system_prompt::AgentEntry;
     let agent_entries: Vec<AgentEntry> = agents
@@ -91,7 +106,7 @@ pub fn system_prompt_layers(
 
     let user_preference_summary = memory.read_named("USER.md").ok();
 
-    build_prompt_layers(SystemPromptParams {
+    SystemPromptParams {
         agent_prompt,
         tool_defs,
         skills,
@@ -100,7 +115,7 @@ pub fn system_prompt_layers(
         truncation_warnings: vec![],
         workspace_dir: Some(memory.root().display().to_string()),
         user_preference_summary,
-    })
+    }
 }
 
 pub fn system_message(

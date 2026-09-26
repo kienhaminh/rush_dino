@@ -52,8 +52,8 @@ the gaps, not an assumption that their strengths compose.
 
 ## Why the tracing property is insufficient
 
-Verified source facts: `proc_childdrainlocked` treats an already-traced child specially
-on parent exit and sends SIGKILL. In `forkproc`, the new process is zero-initialized;
+Verified source facts: The child-drain loop in `proc_exit` treats an already-traced child
+specially on parent exit and sends SIGKILL. In `forkproc`, the new process is zero-initialized;
 the copied `p_forkcopy` region does not contain `p_lflag`; the explicit local-flag
 inheritance shown there copies `P_LREGISTER`, not `P_LTRACED`. The public ptrace header
 does not expose a recursive follow-fork mode. See [exit][traced-exit], [creation][fork-flags],
@@ -109,7 +109,7 @@ behavior. It fails on unavailable references rather than recording a silent succ
 [fork-flags]: https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/bsd/kern/kern_fork.c#L885-L1100
 [proc-layout]: https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/bsd/sys/proc_internal.h#L305-L381
 [ptrace]: https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/bsd/sys/ptrace.h#L68
-[traced-exit]: https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/bsd/kern/kern_exit.c#L2218-L2270
+[traced-exit]: https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/bsd/kern/kern_exit.c#L2387-L2478
 [libproc]: https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/libsyscall/wrappers/libproc/libproc.h#L120-L125
 [spawn]: https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/bsd/sys/spawn.h#L68-L75
 [es-entitlement]: https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.endpoint-security.client

@@ -7,6 +7,7 @@ pub mod coding_agents;
 pub mod config;
 pub mod conversations;
 pub mod cron;
+pub mod experiments;
 pub mod graph;
 pub mod epochs;
 pub mod guardrail;
