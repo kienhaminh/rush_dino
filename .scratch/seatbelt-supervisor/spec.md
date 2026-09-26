@@ -57,13 +57,15 @@ module names may follow repository conventions at implementation time.
 Start one Supervisor per active command task. Give every process execution its own
 domain identity and stop boundary. The task's script worker is also owned and bounded;
 script completion cannot release still-active process domains. One Supervisor may
-manage the task's default two process slots, but death must terminate all its domains.
-Existing task/process deadlines and budgets remain authoritative.
+manage the task's default two process slots. Its death does not stop its domains; the
+next start adopts them (see Owner-loss decision). Existing task/process deadlines and
+budgets remain authoritative.
 
 Supervisor lifetime is independent of a CLI client, an agent tool call or a wait
-request. In M1 it remains bound to the current server generation: server loss triggers
-stop, not implicit background continuation. Desktop-background service ownership stays
-in #118–#120; adding this executable does not enable that mode.
+request. Server loss only marks the server absent; the Supervisor keeps enforcing
+deadlines and a restarted server re-authenticates and adopts. This is not a background
+mode: desktop-background service ownership stays in #118–#120 and adding this
+executable does not enable it.
 
 ## 4. Seatbelt policy and launch boundary
 
