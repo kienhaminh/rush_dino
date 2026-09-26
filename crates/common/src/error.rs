@@ -24,6 +24,9 @@ pub enum AppError {
     Conflict(String),
     #[error("budget_exceeded: {0}")]
     BudgetExceeded(String),
+    /// Autonomous work refused or aborted by the kill switch or an auto-pause.
+    #[error("{0}")]
+    Halted(String),
     #[error("loop detected: {0}")]
     LoopStall(String),
 }
@@ -60,6 +63,7 @@ impl IntoResponse for AppError {
             Self::Validation(_) => StatusCode::BAD_REQUEST,
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::BudgetExceeded(_) => StatusCode::TOO_MANY_REQUESTS,
+            Self::Halted(_) => StatusCode::LOCKED,
             Self::Config(_) | Self::Provider(_) | Self::Agent(_) | Self::LoopStall(_) => {
                 StatusCode::BAD_GATEWAY
             }

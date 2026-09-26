@@ -9,6 +9,7 @@ pub mod doctor;
 pub mod downgrade;
 pub mod health;
 pub mod init;
+pub mod kill_switch;
 pub mod memory;
 pub mod plan;
 pub mod release_updater;

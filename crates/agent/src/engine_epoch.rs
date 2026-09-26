@@ -72,7 +72,8 @@ impl crate::engine::AgentEngine {
         })
     }
 
-    /// The Plan run's Epoch, bound on first use and kept until the run ends.
+    /// The Plan run's Epoch, kept until the run ends. Runs admitted without
+    /// one bind it here, on first use.
     pub async fn plan_run_epoch(&self, plan_id: &str) -> Result<Epoch> {
         if let Some(epoch) = self.epochs.plan_run_epoch(plan_id).await? {
             return Ok(epoch);
@@ -82,6 +83,12 @@ impl crate::engine::AgentEngine {
             .capture(self.current_epoch_snapshot(PromptVariant::Operator).await)
             .await?;
         self.epochs.bind_plan_run_once(plan_id, &fresh.id).await
+    }
+
+    /// Captures the current prompts as an Epoch for a Run being admitted.
+    pub async fn capture_run_epoch(&self) -> Result<String> {
+        let snapshot = self.current_epoch_snapshot(PromptVariant::Operator).await;
+        Ok(self.epochs.capture(snapshot).await?.id)
     }
 
     pub async fn plan_run_epoch_id(&self, plan_id: &str) -> Result<Option<String>> {

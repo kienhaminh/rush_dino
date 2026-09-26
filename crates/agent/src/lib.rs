@@ -26,6 +26,7 @@ pub mod prompt_cache;
 pub mod react_loop;
 mod react_loop_guard;
 pub mod runtime;
+pub mod safety;
 pub mod skill_manager;
 pub mod spend;
 pub mod system_broker;

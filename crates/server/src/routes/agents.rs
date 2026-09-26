@@ -8,6 +8,7 @@ use axum::{extract::Path, extract::State, Json};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
+use rushdino_agent::safety::ItemKind;
 use rushdino_common::{AppError, Result};
 use rushdino_security::policy::types::SandboxPolicy;
 
@@ -30,6 +31,8 @@ pub struct AgentListItem {
     pub data_capable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claim_tags: Option<String>,
+    #[serde(flatten)]
+    pub health: rushdino_agent::safety::ItemHealth,
 }
 
 #[derive(Debug, Serialize)]
@@ -130,15 +133,43 @@ pub async fn list_agents(State(state): State<AppState>) -> Result<Json<serde_jso
     items.sort_by(|a, b| a.name.cmp(&b.name));
 
     let agents_dir = config.data_dir.join("agents");
+    let mut health = state
+        .orchestration
+        .safety
+        .auto_pause
+        .health_map(ItemKind::Agent)
+        .await?;
     let mapped = items
         .into_iter()
         .map(|agent| {
             let workspace = agent_workspace(&agents_dir, &agent.name);
-            agent_to_list_item(agent, workspace)
+            let agent_health = health.remove(&agent.name).unwrap_or_default();
+            AgentListItem {
+                health: agent_health,
+                ..agent_to_list_item(agent, workspace)
+            }
         })
         .collect::<Vec<_>>();
 
     Ok(Json(serde_json::json!({ "items": mapped })))
+}
+
+/// Clears an auto-pause and the Agent's consecutive-failure count.
+pub async fn resume_agent(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<AgentListItem>> {
+    let engine = state.engine()?;
+    let agent = engine
+        .get_agent_template(&id)
+        .ok_or_else(|| AppError::NotFound(format!("unknown agent: {id}")))?;
+    let auto_pause = &state.orchestration.safety.auto_pause;
+    auto_pause.reset(ItemKind::Agent, &id).await?;
+    let workspace = agent_workspace(&state.config().data_dir.join("agents"), &id);
+    Ok(Json(AgentListItem {
+        health: auto_pause.health(ItemKind::Agent, &id).await?,
+        ..agent_to_list_item(agent, workspace)
+    }))
 }
 
 pub async fn get_agent_runtime(
@@ -456,6 +487,7 @@ pub(crate) fn agent_to_list_item(
         inbox_enabled: agent.inbox_enabled,
         data_capable,
         claim_tags: agent.claim_tags,
+        health: Default::default(),
     }
 }
 
@@ -635,6 +667,7 @@ mod tests {
                 }],
             }),
             claim_tags: None,
+            health: Default::default(),
         };
 
         let value = serde_json::to_value(item).expect("agent list item should serialize");
@@ -654,6 +687,7 @@ mod tests {
             data_capable: false,
             sandbox_policy: None,
             claim_tags: None,
+            health: Default::default(),
         };
 
         let value = serde_json::to_value(item).expect("agent list item should serialize");
