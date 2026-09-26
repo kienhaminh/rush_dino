@@ -8,12 +8,16 @@ use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot};
 
-use rushdino_common::{models::Message, Result};
+use rushdino_common::{
+    models::{Message, Role},
+    Result,
+};
 use rushdino_providers::{types::ChatResponse, Provider};
+use uuid::Uuid;
 
 use crate::{
     engine::{AgentConfig, AssistantRunJob, AssistantRunOverrides, WsStreamEvent},
-    engine_bootstrap::{resolve_skills_for_prompt, system_message, title_from, user_message},
+    engine_bootstrap::{title_from, user_message},
     react_loop::{run_react_loop, run_react_loop_streaming, StreamingEvent},
     runtime::{
         AgentRuntime, AssistantRunParams, RunCounts, RunDetail, RunListFilter, RunOriginMetadata,
@@ -30,7 +34,7 @@ impl crate::engine::AgentEngine {
         user_input: &str,
     ) -> Result<(
         RunSnapshot,
-        oneshot::Receiver<std::result::Result<ChatResponse, String>>,
+        oneshot::Receiver<std::result::Result<crate::engine::AssistantRunOutput, String>>,
     )> {
         let conversation_id = conversation_id.to_owned();
         self.conversation
@@ -224,8 +228,14 @@ impl crate::engine::AgentEngine {
             let model = job.model.clone();
             let thinking_level_override = job.thinking_level_override.clone();
             let ws_event_tx = job.ws_event_tx.clone();
-            let result = self
-                .execute_assistant_with_runtime(
+            let spend = crate::spend::SpendScope::new(
+                self.spend.clone(),
+                crate::spend::Origin::Interactive,
+                Some(conversation_id.clone()),
+            );
+            let result = crate::spend::scoped(
+                spend.clone(),
+                self.execute_assistant_with_runtime(
                     &run_id,
                     &session_id,
                     &conversation_id,
@@ -235,8 +245,9 @@ impl crate::engine::AgentEngine {
                     &model,
                     thinking_level_override,
                     ws_event_tx.clone(),
-                )
-                .await;
+                ),
+            )
+            .await;
             let completion_tx = job.completion_tx.take();
 
             match result {
@@ -260,13 +271,17 @@ impl crate::engine::AgentEngine {
                                     conversation_id: conversation_id.clone(),
                                     content: response.content.clone(),
                                     rich_content: response.rich_content.clone(),
+                                    budget_exceeded: spend.warned(),
                                 })
                                 .await;
                         }
                     }
                     if let Some(tx) = completion_tx {
                         let _ = tx.send(if snapshot.state == crate::runtime::RunState::Completed {
-                            Ok(response)
+                            Ok(crate::engine::AssistantRunOutput {
+                                response,
+                                budget_exceeded: spend.warned(),
+                            })
                         } else {
                             Err(snapshot
                                 .policy
@@ -350,9 +365,10 @@ impl crate::engine::AgentEngine {
         thinking_level_override: Option<rushdino_providers::types::ThinkingLevel>,
         ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
     ) -> Result<ChatResponse> {
-        let (messages, persist_offset) = self
+        let (messages, user_msg_id) = self
             .prepare_assistant_turn(conversation_id, user_input, provider_name, model)
             .await?;
+        let history_ids = crate::epoch::history_ids(&messages);
 
         let (internal_tx, internal_rx) = mpsc::channel(128);
         let runtime = self.runtime.clone();
@@ -389,6 +405,27 @@ impl crate::engine::AgentEngine {
             ..self.config.clone()
         };
         let provider = provider_override.unwrap_or_else(|| self.provider.clone());
+        let auth_method_db = match self.auth_method {
+            rushdino_common::config::AuthMethod::ApiKey => "apikey",
+            rushdino_common::config::AuthMethod::OAuth => "oauth",
+            rushdino_common::config::AuthMethod::None => "none",
+        };
+        let turn_trace_id = self
+            .runtime
+            .get_run(&run_id)
+            .await
+            .ok()
+            .and_then(|snapshot| snapshot.trace_id)
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        let trace = crate::tracing::TraceContext::new(
+            self.tracer.clone(),
+            turn_trace_id,
+            Some(conversation_id.clone()),
+            provider_name,
+            model,
+            auth_method_db,
+            Some(user_input),
+        );
         let result = if ws_event_tx.is_some() {
             with_tool_execution_context(
                 tool_context,
@@ -400,6 +437,7 @@ impl crate::engine::AgentEngine {
                     &effective_config,
                     internal_tx,
                     Some(run_id.as_str()),
+                    Some(&trace),
                 ),
             )
             .await
@@ -414,18 +452,27 @@ impl crate::engine::AgentEngine {
                     &effective_config,
                     Some(internal_tx),
                     Some(run_id.as_str()),
+                    Some(&trace),
                 ),
             )
             .await
         };
 
+        match &result {
+            Ok((response, _, _)) => trace.finish_ok(Some(&response.content)),
+            Err(err) => trace.finish_error(Some(&err.to_string())),
+        }
         let (response, all_messages, _timing) = result?;
         let _ = forwarder.await;
+        if crate::epoch::history_compacted(&history_ids, &all_messages) {
+            self.rebind_epoch(&conversation_id).await;
+        }
         self.persist_assistant_turn(
             conversation_id.as_str(),
-            persist_offset,
+            &user_msg_id,
             &all_messages,
             &response,
+            trace.as_ref(),
         )
         .await?;
         Ok(response)
@@ -437,61 +484,78 @@ impl crate::engine::AgentEngine {
         user_input: &str,
         provider_name: &str,
         model: &str,
-    ) -> Result<(Vec<Message>, usize)> {
+    ) -> Result<(Vec<Message>, String)> {
         let mut messages = self
             .conversation
             .context_messages(conversation_id, &format!("{provider_name}/{model}"))
             .await?;
 
-        let skills = resolve_skills_for_prompt(self.skill_manager.as_ref(), user_input).await;
-        messages.insert(
-            0,
-            system_message(
-                &self.config,
-                self.memory.as_ref(),
-                skills,
-                self.session_ctx.as_ref(),
-                &self.agent_manager.list(),
-            ),
-        );
+        // 1 rolling breakpoint on the last persisted history message.
+        if let Some(last) = messages.last_mut() {
+            last.cache_breakpoint = Some(true);
+        }
 
-        let old_len = messages.len();
+        messages.insert(0, self.conversation_system_message(conversation_id).await?);
+
+        let (graph_context, memory_context) = tokio::join!(
+            self.build_graph_context_message(user_input, Some(conversation_id)),
+            self.build_memory_context_message(user_input)
+        );
+        let mut ephemeral_parts = Vec::new();
+        if let Some(graph_message) = graph_context {
+            if !graph_message.content.trim().is_empty() {
+                ephemeral_parts.push(graph_message.content);
+            }
+        }
+        if let Some(memory_message) = memory_context {
+            if !memory_message.content.trim().is_empty() {
+                ephemeral_parts.push(memory_message.content);
+            }
+        }
+        if !ephemeral_parts.is_empty() {
+            let mut ephem_msg = Message::new(
+                uuid::Uuid::new_v4().to_string(),
+                Role::User,
+                ephemeral_parts.join("\n\n"),
+            );
+            ephem_msg.is_ephemeral = Some(true);
+            messages.push(ephem_msg);
+        }
+
         let user_msg = user_message(user_input);
         self.conversation
             .save_message(conversation_id, &user_msg)
             .await?;
         self.maybe_ingest_message("conversation_message", &user_msg)
             .await;
+        let user_msg_id = user_msg.id.clone();
         messages.push(user_msg);
-
-        let (graph_context, memory_context) = tokio::join!(
-            self.build_graph_context_message(user_input, Some(conversation_id)),
-            self.build_memory_context_message(user_input)
-        );
-        if let Some(graph_message) = graph_context {
-            messages[0].content.push_str("\n\n");
-            messages[0].content.push_str(&graph_message.content);
-        }
-        if let Some(memory_message) = memory_context {
-            messages[0].content.push_str("\n\n");
-            messages[0].content.push_str(&memory_message.content);
-        }
-
-        Ok((messages, old_len + 1))
+        Ok((messages, user_msg_id))
     }
 
     async fn persist_assistant_turn(
         &self,
         conversation_id: &str,
-        persist_offset: usize,
+        user_msg_id: &str,
         all_messages: &[Message],
         response: &ChatResponse,
+        trace: &crate::tracing::TraceContext,
     ) -> Result<()> {
-        for message in all_messages.iter().skip(persist_offset) {
+        let start = all_messages
+            .iter()
+            .position(|m| m.id == user_msg_id)
+            .map_or(all_messages.len(), |i| i + 1);
+        for message in &all_messages[start..] {
+            if message.is_ephemeral == Some(true) {
+                continue;
+            }
             self.conversation
                 .save_message(conversation_id, message)
                 .await?;
             self.maybe_ingest_message("conversation_message", message)
+                .await;
+            self.tracer
+                .link_message(&trace.trace_id, &message.id, conversation_id)
                 .await;
         }
         self.persist_usage_metric(conversation_id, response).await;

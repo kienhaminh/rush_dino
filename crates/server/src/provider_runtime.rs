@@ -75,6 +75,34 @@ pub fn runtime_status_from_config(
     }
 }
 
+pub fn collect_trace_secrets(credentials: &CredentialsConfig) -> Vec<String> {
+    let mut secrets = Vec::new();
+    for key in [
+        credentials.openai_api_key.as_ref(),
+        credentials.anthropic_api_key.as_ref(),
+        credentials.brave_api_key.as_ref(),
+        credentials.typesafe_api_key.as_ref(),
+        credentials.gemini_api_key.as_ref(),
+        credentials.api_secret.as_ref(),
+    ] {
+        if let Some(value) = key.map(|s| s.trim()).filter(|v| !v.is_empty()) {
+            secrets.push(value.to_owned());
+        }
+    }
+    for profile in credentials.profiles.values() {
+        for value in [
+            profile.api_key.as_ref(),
+            profile.access_token.as_ref(),
+            profile.refresh_token.as_ref(),
+        ] {
+            if let Some(value) = value.map(|s| s.trim()).filter(|v| !v.is_empty()) {
+                secrets.push(value.to_owned());
+            }
+        }
+    }
+    secrets
+}
+
 pub fn validate_default_profile_execution(
     config: &AppConfig,
     credentials: &CredentialsConfig,
@@ -192,11 +220,26 @@ pub async fn refresh_runtime_from_disk(
                 .map(|key| JevClient::new(key).map(Arc::new))
                 .transpose()?;
             let knowledge_graph_service = config.knowledge_graph.enabled.then(|| {
+                let spend = runtime.spend();
                 let service = KnowledgeGraphService::new(
                     (*pool).clone(),
                     provider.clone(),
                     config.knowledge_graph.clone(),
-                );
+                )
+                .with_chat_hook(Arc::new(move |provider, request| {
+                    let scope = rushdino_agent::spend::SpendScope::new(
+                        spend.clone(),
+                        rushdino_agent::spend::Origin::Background,
+                        Some("knowledge_graph".to_owned()),
+                    );
+                    Box::pin(async move {
+                        rushdino_agent::spend::scoped(
+                            scope,
+                            rushdino_agent::spend::chat(&provider, request),
+                        )
+                        .await
+                    })
+                }));
                 Arc::new(if let Some(jev) = &jev {
                     service.with_jev(jev.clone())
                 } else {
@@ -260,6 +303,10 @@ pub async fn refresh_runtime_from_disk(
                     // No per-agent sandbox policy at global engine build time.
                     guardrail_pipeline: None,
                     broadcast_tx: runtime.broadcast_tx(),
+                    tracing_config: config.tracing.clone(),
+                    trace_secrets: collect_trace_secrets(&credentials),
+                    spend: runtime.spend(),
+                    prompt_config: config.prompt.clone(),
                 },
                 provider_kind_label(&resolved.provider_kind).to_owned(),
                 auth_method,
@@ -449,6 +496,7 @@ async fn try_resolve_anthropic(
                     api_key: api_key.to_owned(),
                 },
                 model,
+                base_url: None,
             },
         }));
     }
@@ -470,6 +518,7 @@ async fn try_resolve_anthropic(
                     provider_config: ProviderConfig::Anthropic {
                         auth: AnthropicAuth::OAuth { access_token },
                         model,
+                        base_url: profile.base_url.clone(),
                     },
                 }));
             }
@@ -485,6 +534,7 @@ async fn try_resolve_anthropic(
                     access_token: access_token.to_owned(),
                 },
                 model: config.anthropic.model.clone(),
+                base_url: None,
             },
         }));
     }
@@ -559,6 +609,7 @@ async fn provider_config_from_profile(
             Ok(ProviderConfig::Anthropic {
                 auth,
                 model: profile.default_model.clone(),
+                base_url: profile.base_url.clone(),
             })
         }
     }

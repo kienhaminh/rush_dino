@@ -16,6 +16,7 @@ pub mod secret_vault;
 mod startup;
 pub mod state;
 mod system_broker;
+mod trace_retention;
 mod usage_pricing;
 pub mod ws;
 
@@ -28,7 +29,7 @@ use axum::{
     routing::{get, patch, post},
     Router,
 };
-use state::AppState;
+pub use state::AppState;
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 
@@ -66,14 +67,14 @@ pub(crate) fn resolve_hmac_auth(
     Ok(Some(Arc::new(HmacAuthState::new(bytes))))
 }
 
-/// Build the Axum application router with all state wired up.
-pub async fn build_app(
+/// Build the Axum application router and return initialized state.
+pub async fn build_app_with_state(
     config: Arc<AppConfig>,
     credentials: Arc<CredentialsConfig>,
     config_path: std::path::PathBuf,
     credentials_path: std::path::PathBuf,
     pool: Arc<SqlitePool>,
-) -> Result<Router> {
+) -> Result<(Router, AppState)> {
     let orchestration = Arc::new(orchestration::OrchestrationService::new(&config, &pool).await?);
     let services = startup::ServerServices::new(
         config.clone(),
@@ -107,6 +108,7 @@ pub async fn build_app(
             "/api/sessions/:id/runs",
             get(routes::runs::list_session_runs),
         )
+        .route("/api/limits/today", get(routes::limits::today))
         .route(
             "/api/cron",
             get(routes::cron::list_cron_jobs).post(routes::cron::create_cron_job),
@@ -232,6 +234,12 @@ pub async fn build_app(
             "/api/conversations/:id",
             get(routes::conversations::get_conversation),
         )
+        .route(
+            "/api/conversations/:id/epoch/refresh",
+            post(routes::conversations::refresh_epoch),
+        )
+        .route("/api/traces", get(routes::traces::list_traces))
+        .route("/api/traces/:trace_id", get(routes::traces::get_trace))
         .route("/api/graph/facts", get(routes::graph::facts))
         .route(
             "/api/graph/facts/:id",
@@ -325,8 +333,21 @@ pub async fn build_app(
         ))
         .layer(cors_layer(&config))
         .layer(TraceLayer::new_for_http())
-        .with_state(state);
+        .with_state(state.clone());
 
+    Ok((app, state))
+}
+
+/// Build the Axum application router with all state wired up.
+pub async fn build_app(
+    config: Arc<AppConfig>,
+    credentials: Arc<CredentialsConfig>,
+    config_path: std::path::PathBuf,
+    credentials_path: std::path::PathBuf,
+    pool: Arc<SqlitePool>,
+) -> Result<Router> {
+    let (app, _) =
+        build_app_with_state(config, credentials, config_path, credentials_path, pool).await?;
     Ok(app)
 }
 

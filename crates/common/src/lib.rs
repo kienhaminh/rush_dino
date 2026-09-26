@@ -8,6 +8,7 @@ pub mod init;
 pub mod jev;
 pub mod models;
 pub mod orchestration;
+pub mod pricing;
 pub mod release_check;
 pub mod rich_content;
 pub mod skills;

@@ -32,6 +32,7 @@ fn openai_tool_call_providers() -> HashSet<String> {
 // ---------------------------------------------------------------------------
 
 /// Cache retention preference.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum CacheRetention {
     None,
@@ -184,12 +185,18 @@ impl ResponsesProvider {
             .or_else(|| self.api_key.clone())
             .unwrap_or_default();
 
-        // Extract system prompt
+        // Extract system prompt from system_layers or messages
         let system_prompt: Option<String> = request
-            .messages
-            .iter()
-            .find(|m| m.role == rushdino_common::models::Role::System)
-            .map(|m| m.content.clone());
+            .system_layers
+            .as_ref()
+            .map(|layers| layers.join("\n\n"))
+            .or_else(|| {
+                request
+                    .messages
+                    .iter()
+                    .find(|m| m.role == rushdino_common::models::Role::System)
+                    .map(|m| m.content.clone())
+            });
 
         // Filter out system messages — they're handled via the prompt header
         let conversation: Vec<rushdino_common::models::Message> = request
@@ -235,10 +242,12 @@ impl ResponsesProvider {
         });
 
         // Prompt cache key (session affinity)
-        if cache_retention != CacheRetention::None {
-            if let Some(sid) = &stream_opts.session_id {
-                body["prompt_cache_key"] = json!(sid);
-            }
+        if let Some(sid) = request
+            .prompt_cache_key
+            .as_ref()
+            .or(stream_opts.session_id.as_ref())
+        {
+            body["prompt_cache_key"] = json!(sid);
         }
 
         // Prompt cache retention
@@ -430,6 +439,8 @@ mod tests {
             max_tokens: None,
             model: None,
             thinking_level: None,
+            prompt_cache_key: None,
+            system_layers: None,
         };
 
         let _ = provider.chat(request).await;
@@ -492,6 +503,8 @@ mod tests {
             max_tokens: None,
             model: None,
             thinking_level: None,
+            prompt_cache_key: None,
+            system_layers: None,
         };
 
         let _ = provider.chat(request).await;

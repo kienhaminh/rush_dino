@@ -13,21 +13,26 @@ pub mod engine_bootstrap;
 mod engine_chat;
 mod engine_cron;
 pub mod engine_deps;
+mod engine_epoch;
 mod engine_mgmt;
 mod engine_plan_nodes;
 mod engine_progress;
+pub mod epoch;
 pub mod inbox_dispatcher;
 pub mod knowledge_graph;
 pub mod memory;
 pub mod memory_bootstrap;
+pub mod prompt_cache;
 pub mod react_loop;
 pub mod runtime;
 pub mod skill_manager;
+pub mod spend;
 pub mod system_broker;
 pub mod system_prompt;
 pub mod team_ops;
 pub mod tool_registry;
 pub mod tools;
+pub mod tracing;
 pub mod usage_metrics_store;
 
 pub use agent_manager::{AgentManager, AgentTemplate};
@@ -40,7 +45,7 @@ pub use cron_manager::{
     CreateCronJobInput, CronJobRecord, CronJobState, CronManager, CronRunRecord, CronRunStatus,
     CronScheduleInput, CronTargetInput, UpdateCronJobInput,
 };
-pub use engine::{AgentConfig, AgentEngine};
+pub use engine::{AgentConfig, AgentEngine, AssistantRunOutput};
 pub use knowledge_graph::KnowledgeGraphAccess;
 pub use runtime::{
     AbortRunOutcome, AgentRuntime, RunCounts, RunDetail, RunEventRecord, RunKind, RunListFilter,

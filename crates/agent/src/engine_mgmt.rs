@@ -106,7 +106,32 @@ impl crate::engine::AgentEngine {
     }
 
     pub async fn get_conversation_messages(&self, id: &str) -> Result<Vec<Message>> {
-        self.conversation.get_messages(id).await
+        let mut messages = self.conversation.get_messages(id).await?;
+        let ids = messages.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+        let links = self.tracer.traces_for_messages(&ids).await;
+        for message in &mut messages {
+            if let Some(trace_id) = links.get(&message.id) {
+                message.trace_id = Some(trace_id.clone());
+            }
+        }
+        Ok(messages)
+    }
+
+    pub fn trace_store(&self) -> &Arc<crate::tracing::TraceStore> {
+        &self.tracer
+    }
+
+    pub fn trace_identity(&self) -> crate::tracing::ModelIdentity {
+        crate::tracing::ModelIdentity {
+            provider: self.provider_name.clone(),
+            model: self.provider.model().to_owned(),
+            auth_method: match self.auth_method {
+                rushdino_common::config::AuthMethod::ApiKey => "apikey",
+                rushdino_common::config::AuthMethod::OAuth => "oauth",
+                rushdino_common::config::AuthMethod::None => "none",
+            }
+            .to_owned(),
+        }
     }
 
     /// Ensure the desktop conversation exists.

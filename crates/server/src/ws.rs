@@ -508,12 +508,14 @@ fn serialize_ws_event(event: WsStreamEvent, source: &str) -> serde_json::Value {
             conversation_id,
             content,
             rich_content,
+            budget_exceeded,
         } => serde_json::json!({
             "type": "assistant_message",
             "run_id": run_id,
             "conversation_id": conversation_id,
             "content": content,
             "rich_content": rich_content,
+            "budgetExceeded": budget_exceeded,
         }),
         WsStreamEvent::Error {
             run_id,
@@ -725,11 +727,13 @@ mod tests {
     #[tokio::test]
     async fn resolve_profile_override_builds_run_specific_provider_and_model() {
         let credentials_path = temp_credentials_path();
-        let mut config = AppConfig::default();
-        config.profiles = vec![
-            profile("primary", "gpt-5.4"),
-            profile("secondary", "gpt-4.1-mini"),
-        ];
+        let config = AppConfig {
+            profiles: vec![
+                profile("primary", "gpt-5.4"),
+                profile("secondary", "gpt-4.1-mini"),
+            ],
+            ..AppConfig::default()
+        };
 
         let mut credentials = CredentialsConfig::default();
         credentials.profiles.insert(

@@ -93,6 +93,10 @@ pub struct ChatRequest {
     pub max_tokens: Option<u32>,
     pub model: Option<String>,
     pub thinking_level: Option<ThinkingLevel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_cache_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_layers: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -172,5 +176,6 @@ pub enum ProviderConfig {
     Anthropic {
         auth: AnthropicAuth,
         model: String,
+        base_url: Option<String>,
     },
 }

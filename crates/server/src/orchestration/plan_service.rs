@@ -52,6 +52,7 @@ impl OrchestrationService {
                             command_id: format!("cron-{cron_run}-start"),
                             expected_version: 1,
                             graph: None,
+                            reason: None,
                         },
                         None,
                         None,
@@ -77,6 +78,7 @@ impl OrchestrationService {
                     command_id: format!("cron-{cron_run}-create"),
                     expected_version: 0,
                     graph: Some(graph),
+                    reason: None,
                 },
                 detail["conversationId"].as_str(),
                 Some(cron_run),
@@ -91,6 +93,7 @@ impl OrchestrationService {
                     .as_u64()
                     .ok_or_else(|| AppError::Validation("missing plan version".into()))?,
                 graph: None,
+                reason: None,
             },
             None,
             None,
@@ -151,6 +154,11 @@ impl OrchestrationService {
         mut args: Value,
     ) -> Result<Value> {
         let owner = self.graph_owner()?;
+        if args.get("reason").is_some() {
+            return Err(AppError::Validation(
+                "pause reasons are set by the system".into(),
+            ));
+        }
         if args["action"] == "reconcile" {
             return Err(AppError::Validation(
                 "reconciliation requires the operator control screen".into(),
@@ -281,6 +289,8 @@ impl OrchestrationService {
             return Ok(());
         }
         self.store.graph_recover().await.map_err(store_error)?;
+        let mut last_trace_sweep = std::time::Instant::now() - std::time::Duration::from_secs(60);
+        let mut recovered_traces = false;
         // Graph tasks must not keep the dispatcher lock after the application drops.
         let ownership = Arc::downgrade(self.graph_ownership.as_ref().expect("ownership checked"));
         let service = Arc::new(GraphDispatcher {
@@ -317,60 +327,107 @@ impl OrchestrationService {
                 };
                 let profile = runtime.status().effective_profile_id;
                 drop(runtime);
+                if !recovered_traces {
+                    recovered_traces = true;
+                    super::plan_trace::close_interrupted_attempts(
+                        service.store.pool(),
+                        engine.trace_store(),
+                    )
+                    .await;
+                }
+                if last_trace_sweep.elapsed() >= std::time::Duration::from_secs(1) {
+                    last_trace_sweep = std::time::Instant::now();
+                    super::plan_trace::close_settled_runs(
+                        service.store.pool(),
+                        engine.trace_store(),
+                    )
+                    .await;
+                }
                 let Ok(permit) = semaphore.clone().try_acquire_owned() else {
                     drop(dispatch_guard);
                     drop(engine);
                     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                     continue;
                 };
-                match service.store.graph_claim().await {
+                match service.store.graph_claim(engine.plan_provider()).await {
                     Ok(Some(launch)) => {
                         let service = service.clone();
                         tokio::spawn(async move {
                             let _permit = permit;
                             let _ownership = dispatch_guard;
+                            let pool = service.store.pool();
+                            let attempt =
+                                super::plan_trace::open_attempt(pool, &engine, &launch).await;
                             if profile.as_deref() != Some(&launch.provider_profile_id)
                                 || engine.plan_model() != launch.model
                             {
-                                if let Err(error) = service
-                                    .store
-                                    .graph_no_launch(&launch, "pinned_provider_unavailable")
-                                    .await
+                                let reason = "pinned_provider_unavailable";
+                                if let Err(error) =
+                                    service.store.graph_no_launch(&launch, reason).await
                                 {
                                     tracing::error!("plan no-launch settlement: {error}");
                                 }
+                                super::plan_trace::close_attempt(
+                                    pool,
+                                    &attempt,
+                                    super::plan_trace::AttemptEnd::NoLaunch(reason),
+                                )
+                                .await;
                                 return;
                             }
-                            let request = match engine.prepare_plan_node(
-                                &launch.node,
-                                &launch.objective,
-                                &launch.criteria,
-                                &launch.inputs,
-                            ) {
+                            let request = match engine
+                                .plan_run_epoch(&launch.plan_id)
+                                .await
+                                .and_then(|epoch| {
+                                    engine.prepare_plan_node(
+                                        &epoch,
+                                        &launch.node,
+                                        &launch.objective,
+                                        &launch.criteria,
+                                        &launch.inputs,
+                                    )
+                                }) {
                                 Ok(request) => request,
                                 Err(error) => {
-                                    if let Err(error) = service
-                                        .store
-                                        .graph_no_launch(&launch, &error.to_string())
-                                        .await
+                                    let reason = error.to_string();
+                                    if let Err(error) =
+                                        service.store.graph_no_launch(&launch, &reason).await
                                     {
                                         tracing::error!("plan preflight settlement: {error}");
                                     }
+                                    super::plan_trace::close_attempt(
+                                        pool,
+                                        &attempt,
+                                        super::plan_trace::AttemptEnd::NoLaunch(&reason),
+                                    )
+                                    .await;
                                     return;
                                 }
                             };
-                            let (result, uncertain) = {
-                                match tokio::time::timeout(std::time::Duration::from_secs(launch.node.timeout_seconds),engine.execute_prepared_plan_node(request)).await {
-                                    Ok(Ok(value))=>(Ok(value),false),
-                                    Ok(Err(error))=>(Err(error.to_string()),true),
-                                    Err(_)=>(Err("provider deadline exceeded; request outcome is unknown".into()),true)
+                            let call = super::plan_trace::PendingCall::new(&request);
+                            let (result, uncertain, timed_out) = {
+                                match tokio::time::timeout(std::time::Duration::from_secs(launch.node.timeout_seconds),engine.execute_prepared_plan_node(request, Some(&attempt))).await {
+                                    Ok(Ok(value))=>(Ok(value),false,false),
+                                    Ok(Err(error))=>(Err(error.to_string()),true,false),
+                                    Err(_)=>(Err("provider deadline exceeded; request outcome is unknown".into()),true,true)
                                 }
                             };
+                            let failure = result.as_ref().err().cloned();
                             if let Err(error) =
                                 service.store.graph_finish(&launch, result, uncertain).await
                             {
                                 tracing::error!(plan_id=%launch.plan_id,"plan result commit failed: {error}");
                             }
+                            let end = match failure.as_deref() {
+                                Some(message) if timed_out => {
+                                    super::plan_trace::AttemptEnd::TimedOut(message, call)
+                                }
+                                Some(message) => {
+                                    super::plan_trace::AttemptEnd::ProviderFailed(message)
+                                }
+                                None => super::plan_trace::AttemptEnd::Returned,
+                            };
+                            super::plan_trace::close_attempt(pool, &attempt, end).await;
                         });
                     }
                     Ok(None) => {

@@ -372,9 +372,11 @@ async fn extract_with_llm(provider: &Provider, url: &str, text: &str) -> Result<
         max_tokens: Some(LLM_EXTRACT_MAX_TOKENS),
         model: None,
         thinking_level: Some(ThinkingLevel::Off),
+        prompt_cache_key: None,
+        system_layers: None,
     };
 
-    let response = provider.chat(request).await?;
+    let response = crate::spend::chat(provider, request).await?;
     Ok(response.content)
 }
 

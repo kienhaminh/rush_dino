@@ -43,6 +43,7 @@ pub struct InboxDispatcher {
     pub task_memory: Arc<AgentTaskMemory>,
     pub home_dir: PathBuf,
     pub message_notify: Arc<tokio::sync::Notify>,
+    pub spend: Option<Arc<crate::spend::SpendLedger>>,
 }
 
 impl InboxDispatcher {
@@ -70,7 +71,13 @@ impl InboxDispatcher {
             task_memory,
             home_dir,
             message_notify,
+            spend: None,
         }
+    }
+
+    pub fn with_spend(mut self, spend: Arc<crate::spend::SpendLedger>) -> Self {
+        self.spend = Some(spend);
+        self
     }
 
     pub fn start(self: Arc<Self>) {
@@ -89,6 +96,11 @@ impl InboxDispatcher {
     }
 
     async fn poll_once(&self) -> Result<()> {
+        if let Some(spend) = &self.spend {
+            if spend.check(crate::spend::Origin::Inbox).await? == crate::spend::Decision::Deny {
+                return Ok(());
+            }
+        }
         let inbox_agents: Vec<_> = self
             .agent_manager
             .list()
@@ -201,6 +213,10 @@ impl InboxDispatcher {
             tool_calls: None,
             rich_content: None,
             thinking: None,
+            trace_id: None,
+            cache_breakpoint: None,
+            is_ephemeral: None,
+            system_layers: None,
             created_at: Utc::now(),
         };
         let user_msg = Message {
@@ -210,6 +226,10 @@ impl InboxDispatcher {
             tool_calls: None,
             rich_content: None,
             thinking: None,
+            trace_id: None,
+            cache_breakpoint: None,
+            is_ephemeral: None,
+            system_layers: None,
             created_at: Utc::now(),
         };
 
@@ -229,7 +249,7 @@ impl InboxDispatcher {
             ws_event_tx: None,
         };
 
-        let (response, all_messages, _timing) = with_tool_execution_context(
+        let run = with_tool_execution_context(
             child_ctx,
             run_react_loop(
                 self.provider.clone(),
@@ -239,9 +259,20 @@ impl InboxDispatcher {
                 &child_config,
                 None,
                 None,
+                None,
             ),
-        )
-        .await?;
+        );
+        let (response, all_messages, _timing) = match &self.spend {
+            Some(spend) => {
+                let scope = crate::spend::SpendScope::new(
+                    spend.clone(),
+                    crate::spend::Origin::Inbox,
+                    Some(message.id.clone()),
+                );
+                crate::spend::scoped(scope, run).await
+            }
+            None => run.await,
+        }?;
 
         for conversation_message in all_messages.iter().skip(2) {
             if let Err(e) = self

@@ -1,0 +1,52 @@
+use std::sync::Arc;
+
+use rushdino_security::guardrail::pattern_registry::PatternRegistry;
+
+pub struct ExcerptRedactor {
+    registry: Arc<PatternRegistry>,
+    secrets: Vec<String>,
+    max_bytes: usize,
+}
+
+impl ExcerptRedactor {
+    pub fn new(secrets: Vec<String>, max_bytes: usize) -> Self {
+        let mut secrets = secrets
+            .into_iter()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| s.len() >= 4)
+            .collect::<Vec<_>>();
+        secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+        secrets.dedup();
+        Self {
+            registry: Arc::new(PatternRegistry::default()),
+            secrets,
+            max_bytes,
+        }
+    }
+
+    pub fn redact(&self, text: &str) -> String {
+        let mut out = text.to_owned();
+        for secret in &self.secrets {
+            if out.contains(secret.as_str()) {
+                out = out.replace(secret.as_str(), "[REDACTED:credential]");
+            }
+        }
+        out = self.registry.redact(&out);
+        truncate_bytes(&out, self.max_bytes)
+    }
+
+    pub fn redact_optional(&self, text: Option<&str>) -> Option<String> {
+        text.map(|t| self.redact(t))
+    }
+}
+
+fn truncate_bytes(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_owned();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
+}

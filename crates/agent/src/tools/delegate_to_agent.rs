@@ -353,19 +353,46 @@ impl Tool for DelegateToAgentTool {
             None
         };
 
-        let (response, all_messages, _timing) = with_tool_execution_context(
-            child_ctx,
-            run_react_loop(
-                self.provider.clone(),
-                registry,
-                scoped_ctx,
-                messages,
-                &child_config,
-                child_event_tx,
-                None,
+        let trace = crate::tracing::scope::current().map(|parent| {
+            parent.child(crate::tracing::SpanStart {
+                input_excerpt: Some(task),
+                attributes: Some(serde_json::json!({
+                    "agentName": agent_name,
+                    "delegationDepth": current_depth + 1,
+                })),
+                attribution: crate::tracing::Attribution {
+                    conversation_id: Some(conv_id_str.clone()),
+                    agent_id: Some(agent_name.to_owned()),
+                    ..Default::default()
+                },
+                ..crate::tracing::SpanStart::new(crate::tracing::SpanKind::Delegation, agent_name)
+            })
+        });
+        let result = crate::spend::rescope(
+            crate::spend::Origin::Delegation,
+            Some(conv_id_str.clone()),
+            with_tool_execution_context(
+                child_ctx,
+                run_react_loop(
+                    self.provider.clone(),
+                    registry,
+                    scoped_ctx,
+                    messages,
+                    &child_config,
+                    child_event_tx,
+                    None,
+                    trace.as_ref(),
+                ),
             ),
         )
-        .await?;
+        .await;
+        if let Some(trace) = &trace {
+            match &result {
+                Ok((response, _, _)) => trace.finish_ok(Some(&response.content)),
+                Err(err) => trace.finish_error(Some(&err.to_string())),
+            }
+        }
+        let (response, all_messages, _timing) = result?;
 
         // Persist all messages produced during the react loop. The first two
         // (system + user) were already saved above, so skip them.

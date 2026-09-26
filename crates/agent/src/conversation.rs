@@ -433,6 +433,10 @@ mod tests {
                     tool_calls: None,
                     rich_content: None,
                     thinking: None,
+                    trace_id: None,
+                    cache_breakpoint: None,
+                    is_ephemeral: None,
+                    system_layers: None,
                     created_at: Utc::now(),
                 },
             )

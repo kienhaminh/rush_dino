@@ -300,7 +300,7 @@ mod tests {
     fn valid_path_under_root() {
         let tmp = std::env::temp_dir();
         // A file that actually exists so canonicalize() won't fail
-        let result = validate_path(&tmp, &[tmp.clone()]);
+        let result = validate_path(&tmp, std::slice::from_ref(&tmp));
         assert!(result.is_ok());
     }
 
