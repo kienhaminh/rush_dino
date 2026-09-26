@@ -157,10 +157,13 @@ pub struct McpServerConfig {
 
 /// Local span store and trace API settings (P1-A1).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct TracingConfig {
     pub enabled: bool,
     pub max_excerpt_bytes: usize,
     pub channel_capacity: usize,
+    /// Days to keep detailed spans before rollup deletes them.
+    pub retention_days: u32,
 }
 
 impl Default for TracingConfig {
@@ -169,6 +172,7 @@ impl Default for TracingConfig {
             enabled: true,
             max_excerpt_bytes: 4096,
             channel_capacity: 1024,
+            retention_days: 30,
         }
     }
 }
@@ -187,6 +191,16 @@ pub struct LimitsConfig {
     /// USD per local calendar day across all work; `None` disables the cap.
     #[serde(default)]
     pub daily_usd_global: Option<f64>,
+    /// USD per local calendar day for each Project without its own override.
+    #[serde(default)]
+    pub daily_usd_per_project: Option<f64>,
+    /// Tokens per local calendar day across calls under subscription/OAuth
+    /// auth or to unpriced models.
+    #[serde(default)]
+    pub daily_tokens_global: Option<u64>,
+    /// Token cap for each Project without its own override.
+    #[serde(default)]
+    pub daily_tokens_per_project: Option<u64>,
     /// Consecutive failed runs after which a cron job or Agent is paused.
     #[serde(default = "default_consecutive_failures_before_pause")]
     pub consecutive_failures_before_pause: u32,
@@ -200,6 +214,9 @@ impl Default for LimitsConfig {
     fn default() -> Self {
         Self {
             daily_usd_global: None,
+            daily_usd_per_project: None,
+            daily_tokens_global: None,
+            daily_tokens_per_project: None,
             consecutive_failures_before_pause: default_consecutive_failures_before_pause(),
         }
     }

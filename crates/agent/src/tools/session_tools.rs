@@ -22,6 +22,7 @@ use crate::{
     tools::bash::{
         current_tool_execution_context, with_tool_execution_context, ToolExecutionContext,
     },
+    tracing::{Attribution, SpanKind, SpanOpener, SpanStart},
 };
 
 struct SessionChatDeps {
@@ -32,6 +33,7 @@ struct SessionChatDeps {
     memory: Arc<MemoryManager>,
     skill_manager: Arc<SkillManager>,
     config: AgentConfig,
+    spans: SpanOpener,
 }
 
 async fn run_session_turn(
@@ -106,7 +108,16 @@ async fn run_session_turn(
         delegation_depth: parent_ctx.delegation_depth.saturating_add(1),
         ..parent_ctx
     };
-    let (response, all_messages, _timing) = crate::spend::rescope(
+    let span_name = format!("session: {conversation_id}");
+    let trace = deps.spans.nested(SpanStart {
+        input_excerpt: Some(input),
+        attribution: Attribution {
+            conversation_id: Some(conversation_id.to_owned()),
+            ..Default::default()
+        },
+        ..SpanStart::new(SpanKind::Request, &span_name)
+    });
+    let result = crate::spend::rescope(
         crate::spend::Origin::Delegation,
         Some(conversation_id.to_owned()),
         with_tool_execution_context(
@@ -119,11 +130,16 @@ async fn run_session_turn(
                 &deps.config,
                 None,
                 None,
-                None,
+                Some(&trace),
             ),
         ),
     )
-    .await?;
+    .await;
+    match &result {
+        Ok((response, _, _)) => trace.finish_ok(Some(&response.content)),
+        Err(err) => trace.finish_error(Some(&err.to_string())),
+    }
+    let (response, all_messages, _timing) = result?;
     for message in all_messages.iter().skip(old_len + 1) {
         deps.conversation
             .save_message(conversation_id, message)
@@ -243,6 +259,7 @@ pub struct SessionSendTool {
 }
 
 impl SessionSendTool {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         conversation: Arc<ConversationManager>,
         provider: Arc<Provider>,
@@ -251,6 +268,7 @@ impl SessionSendTool {
         memory: Arc<MemoryManager>,
         skill_manager: Arc<SkillManager>,
         config: AgentConfig,
+        spans: SpanOpener,
     ) -> Self {
         Self {
             deps: SessionChatDeps {
@@ -261,6 +279,7 @@ impl SessionSendTool {
                 memory,
                 skill_manager,
                 config,
+                spans,
             },
         }
     }

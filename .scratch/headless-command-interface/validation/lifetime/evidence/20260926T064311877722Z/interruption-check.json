@@ -1,0 +1,15 @@
+{
+  "checks": {
+    "real_sigint_at_requested_phase": true,
+    "interrupted": true,
+    "only_first_case_started": true,
+    "cleanup_confirmed": true,
+    "temporary_directory_removed": true
+  },
+  "passed": true,
+  "phase": "ready",
+  "probe_exit": 1,
+  "stderr": "",
+  "source_sha256": "dcf123bf7aecce9b7c5b43566dad624f511d4ce17acbdc0dc2568811f6e7e5d5",
+  "replay": "python3 scripts/headless-lifetime/check_interrupt.py --phase ready"
+}

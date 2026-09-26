@@ -117,6 +117,10 @@ async fn setup() -> (Arc<CronManager>, Arc<sqlx::SqlitePool>, AgentTurnCtx) {
         memory: Arc::new(MemoryManager::new(std::env::temp_dir())),
         skill_manager: Arc::new(SkillManager::new(std::env::temp_dir())),
         config: Default::default(),
+        spans: crate::tracing::SpanOpener::new(
+            crate::tracing::TraceStore::disabled(pool.clone()),
+            Default::default(),
+        ),
     };
     (Arc::new(CronManager::new(pool.clone())), pool, ctx)
 }
@@ -175,22 +179,24 @@ async fn manual_plan_run_is_scoped_and_keeps_nonreentrant_receipt_open() {
         "launched-work"
     );
 
-    let lookups = broker.plan_calls.lock().unwrap();
-    assert_eq!(lookups.len(), 1);
-    assert_eq!(lookups[0].0.conversation_id, "external-chat");
-    assert_eq!(lookups[0].0.run_id, "foreground-run");
-    assert_eq!(lookups[0].0.tool_call_id, "provider-call-1");
-    assert_eq!(
-        lookups[0].1,
-        json!({"action":"get", "planId":"template-work"})
-    );
-    drop(lookups);
-    let starts = broker.starts.lock().unwrap();
-    assert_eq!(starts.len(), 1);
-    assert_eq!(starts[0].0, "template-work");
-    assert!(!starts[0].1.is_empty());
-    assert_eq!(starts[0].2.as_deref(), Some("publish weekly summary"));
-    drop(starts);
+    {
+        let lookups = broker.plan_calls.lock().unwrap();
+        assert_eq!(lookups.len(), 1);
+        assert_eq!(lookups[0].0.conversation_id, "external-chat");
+        assert_eq!(lookups[0].0.run_id, "foreground-run");
+        assert_eq!(lookups[0].0.tool_call_id, "provider-call-1");
+        assert_eq!(
+            lookups[0].1,
+            json!({"action":"get", "planId":"template-work"})
+        );
+    }
+    {
+        let starts = broker.starts.lock().unwrap();
+        assert_eq!(starts.len(), 1);
+        assert_eq!(starts[0].0, "template-work");
+        assert!(!starts[0].1.is_empty());
+        assert_eq!(starts[0].2.as_deref(), Some("publish weekly summary"));
+    }
 
     let runs = manager.list_runs(&job_id, 10).await.unwrap();
     assert_eq!(runs.len(), 1);

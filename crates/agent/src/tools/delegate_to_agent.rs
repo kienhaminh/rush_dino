@@ -368,6 +368,21 @@ impl Tool for DelegateToAgentTool {
             None
         };
 
+        let trace = crate::tracing::scope::current().map(|parent| {
+            parent.child(crate::tracing::SpanStart {
+                input_excerpt: Some(task),
+                attributes: Some(serde_json::json!({
+                    "agentName": agent_name,
+                    "delegationDepth": current_depth + 1,
+                })),
+                attribution: crate::tracing::Attribution {
+                    conversation_id: Some(conv_id_str.clone()),
+                    agent_id: Some(agent_name.to_owned()),
+                    ..Default::default()
+                },
+                ..crate::tracing::SpanStart::new(crate::tracing::SpanKind::Delegation, agent_name)
+            })
+        });
         let delegation = crate::spend::rescope(
             crate::spend::Origin::Delegation,
             Some(conv_id_str.clone()),
@@ -381,11 +396,11 @@ impl Tool for DelegateToAgentTool {
                     &child_config,
                     child_event_tx,
                     None,
-                    None,
+                    trace.as_ref(),
                 ),
             ),
         );
-        let outcome = match &self.safety {
+        let result = match &self.safety {
             Some(safety) => {
                 let outcome = safety.kill_switch.guard(delegation).await;
                 safety
@@ -395,7 +410,13 @@ impl Tool for DelegateToAgentTool {
             }
             None => delegation.await,
         };
-        let (response, all_messages, _timing) = outcome?;
+        if let Some(trace) = &trace {
+            match &result {
+                Ok((response, _, _)) => trace.finish_ok(Some(&response.content)),
+                Err(err) => trace.finish_error(Some(&err.to_string())),
+            }
+        }
+        let (response, all_messages, _timing) = result?;
 
         // Persist all messages produced during the react loop. The first two
         // (system + user) were already saved above, so skip them.

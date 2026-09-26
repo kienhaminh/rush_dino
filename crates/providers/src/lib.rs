@@ -128,6 +128,15 @@ impl ProviderService {
         Ok(self.static_model_catalog())
     }
 
+    /// Subscription/OAuth auth: calls are metered in tokens, not USD.
+    pub fn subscription_auth(&self) -> bool {
+        match self {
+            Self::Ollama(_) => false,
+            Self::OpenAI(p) => p.is_codex(),
+            Self::Anthropic(p) => p.is_oauth(),
+        }
+    }
+
     pub fn model(&self) -> &str {
         match self {
             Self::Ollama(p) => &p.model,

@@ -727,11 +727,13 @@ mod tests {
     #[tokio::test]
     async fn resolve_profile_override_builds_run_specific_provider_and_model() {
         let credentials_path = temp_credentials_path();
-        let mut config = AppConfig::default();
-        config.profiles = vec![
-            profile("primary", "gpt-5.4"),
-            profile("secondary", "gpt-4.1-mini"),
-        ];
+        let config = AppConfig {
+            profiles: vec![
+                profile("primary", "gpt-5.4"),
+                profile("secondary", "gpt-4.1-mini"),
+            ],
+            ..AppConfig::default()
+        };
 
         let mut credentials = CredentialsConfig::default();
         credentials.profiles.insert(

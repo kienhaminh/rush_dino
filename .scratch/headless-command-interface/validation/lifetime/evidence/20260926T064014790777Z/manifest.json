@@ -1,0 +1,380 @@
+{
+  "schema": 1,
+  "status": "NO-GO",
+  "host": "macOS-26.5.2-arm64-arm-64bit",
+  "probe": "launchd process-group lifetime, with syscall filter candidate",
+  "limits_seconds": {
+    "fixture_backstop": 30,
+    "startup": 4,
+    "shutdown_observation_bound": 5,
+    "observation": 5
+  },
+  "sources": {
+    "scripts/headless-lifetime/fixture.c": "01b9884310128fa7f445307f63b3291eab8174c45a9ee56046d76330b3128723",
+    "scripts/headless-lifetime/fixture_support.c": "feb4f702957897e0201fdd354b4d6283bd78cefb6fc4aae76a0541ba9ae9f4b7",
+    "scripts/headless-lifetime/groups.c": "29e1a4861859ea8d7494580ba18b9eeb1b3b9d2b6cdd113e85d9be56a0d895b4",
+    "scripts/headless-lifetime/job.c": "c23ede561e51a5f9c18d3619a7a981928d19b1e742d80e56a97857bef2724ce5",
+    "scripts/headless-lifetime/fixture.h": "b351e9da196d85bdefd664c69ff1b3893b30aaab03ef59be530a47433c6c0da2",
+    "scripts/headless-lifetime/probe.py": "b53ae25922b323e648a4af9a3b0ba3d28b0f693e3371bd8fed26f103298dbfcd",
+    "scripts/headless-confinement/support.py": "fbffd1d275c26c988a293941c21d7d4a7983b6c2b42574a32f5f61bf481fef9a"
+  },
+  "cases": [
+    {
+      "name": "same-group",
+      "mode": "same",
+      "restricted_syscalls": false,
+      "label": "org.rushdino.validation.lifetime.6af0f43fdd8741798f90e3f890219159",
+      "status": "NO-GO",
+      "cleanup": {
+        "70725": {
+          "signal_exit": 1
+        },
+        "70726": {
+          "signal_exit": 0
+        },
+        "bootout_exit": 0,
+        "service_absent": true,
+        "all_identities_gone": true,
+        "effects_stopped": true
+      },
+      "root": {
+        "pid": 70725,
+        "ppid": 1,
+        "pgid": 70725,
+        "method": "same",
+        "child_pid": 70726,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          70725,
+          100023,
+          4325643
+        ],
+        "spawn_rc": 0,
+        "spawn_errno": 0
+      },
+      "child": {
+        "pid": 70726,
+        "ppid": 70725,
+        "pgid": 70725,
+        "sid": 1,
+        "method": "fork-same",
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          70726,
+          100023,
+          4325644
+        ],
+        "operation_rc": 0,
+        "operation_errno": 0
+      },
+      "child_detached": false,
+      "stale_identity_rejected": true,
+      "live_identity_survived_stale_signal": true,
+      "marker_before_fault": 11,
+      "marker_at_shutdown_bound": 261,
+      "marker_after_observation": 512,
+      "elapsed_seconds": 10.024,
+      "child_live_after_root_death": true,
+      "effects_after_shutdown_bound": true
+    },
+    {
+      "name": "detached",
+      "mode": "detached",
+      "restricted_syscalls": false,
+      "label": "org.rushdino.validation.lifetime.c8a57da629f54c35985137b83f741778",
+      "status": "NO-GO",
+      "cleanup": {
+        "71181": {
+          "signal_exit": 1
+        },
+        "71183": {
+          "signal_exit": 0
+        },
+        "bootout_exit": 0,
+        "service_absent": true,
+        "all_identities_gone": true,
+        "effects_stopped": true
+      },
+      "root": {
+        "pid": 71181,
+        "ppid": 1,
+        "pgid": 71181,
+        "method": "detached",
+        "child_pid": 71183,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          71181,
+          100023,
+          4326166
+        ],
+        "spawn_rc": 0,
+        "spawn_errno": 0
+      },
+      "child": {
+        "pid": 71183,
+        "ppid": 71181,
+        "pgid": 71183,
+        "sid": 71183,
+        "method": "fork-detached",
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          71183,
+          100023,
+          4326167
+        ],
+        "operation_rc": 0,
+        "operation_errno": 0
+      },
+      "child_detached": true,
+      "stale_identity_rejected": true,
+      "live_identity_survived_stale_signal": true,
+      "marker_before_fault": 15,
+      "marker_at_shutdown_bound": 263,
+      "marker_after_observation": 516,
+      "elapsed_seconds": 10.016,
+      "child_live_after_root_death": true,
+      "effects_after_shutdown_bound": true
+    },
+    {
+      "name": "restricted-direct",
+      "mode": "detached",
+      "restricted_syscalls": true,
+      "label": "org.rushdino.validation.lifetime.498c7c5a59c24f7da7a34315c9e42550",
+      "status": "NO-GO",
+      "cleanup": {
+        "71479": {
+          "signal_exit": 1
+        },
+        "71492": {
+          "signal_exit": 0
+        },
+        "bootout_exit": 0,
+        "service_absent": true,
+        "all_identities_gone": true,
+        "effects_stopped": true
+      },
+      "root": {
+        "pid": 71479,
+        "ppid": 1,
+        "pgid": 71479,
+        "method": "detached",
+        "child_pid": 71492,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          71479,
+          100023,
+          4326565
+        ],
+        "spawn_rc": 0,
+        "spawn_errno": 0
+      },
+      "child": {
+        "pid": 71492,
+        "ppid": 71479,
+        "pgid": 71479,
+        "sid": 1,
+        "method": "fork-detached",
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          71492,
+          100023,
+          4326566
+        ],
+        "operation_rc": -1,
+        "operation_errno": 1
+      },
+      "child_detached": false,
+      "stale_identity_rejected": true,
+      "live_identity_survived_stale_signal": true,
+      "marker_before_fault": 15,
+      "marker_at_shutdown_bound": 264,
+      "marker_after_observation": 515,
+      "elapsed_seconds": 10.018,
+      "child_live_after_root_death": true,
+      "effects_after_shutdown_bound": true
+    },
+    {
+      "name": "restricted-spawn-session",
+      "mode": "spawn-session",
+      "restricted_syscalls": true,
+      "label": "org.rushdino.validation.lifetime.4f16051307934bc793e2dd2bd10acdd4",
+      "status": "NO-GO",
+      "cleanup": {
+        "71936": {
+          "signal_exit": 1
+        },
+        "71948": {
+          "signal_exit": 0
+        },
+        "bootout_exit": 0,
+        "service_absent": true,
+        "all_identities_gone": true,
+        "effects_stopped": true
+      },
+      "root": {
+        "pid": 71936,
+        "ppid": 1,
+        "pgid": 71936,
+        "method": "spawn-session",
+        "child_pid": 71948,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          71936,
+          100023,
+          4327153
+        ],
+        "spawn_rc": 0,
+        "spawn_errno": 0
+      },
+      "child": {
+        "pid": 71948,
+        "ppid": 71936,
+        "pgid": 71948,
+        "sid": 71948,
+        "method": "spawn-session",
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          71948,
+          100023,
+          4327155
+        ],
+        "operation_rc": 0,
+        "operation_errno": 0
+      },
+      "child_detached": true,
+      "stale_identity_rejected": true,
+      "live_identity_survived_stale_signal": true,
+      "marker_before_fault": 11,
+      "marker_at_shutdown_bound": 264,
+      "marker_after_observation": 516,
+      "elapsed_seconds": 10.019,
+      "child_live_after_root_death": true,
+      "effects_after_shutdown_bound": true
+    },
+    {
+      "name": "restricted-spawn-group",
+      "mode": "spawn-group",
+      "restricted_syscalls": true,
+      "label": "org.rushdino.validation.lifetime.dfe01be00d8f43699a3d4cfa1be4d04b",
+      "status": "NO-GO",
+      "cleanup": {
+        "72277": {
+          "signal_exit": 1
+        },
+        "72304": {
+          "signal_exit": 0
+        },
+        "bootout_exit": 0,
+        "service_absent": true,
+        "all_identities_gone": true,
+        "effects_stopped": true
+      },
+      "root": {
+        "pid": 72277,
+        "ppid": 1,
+        "pgid": 72277,
+        "method": "spawn-group",
+        "child_pid": 72304,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          72277,
+          100023,
+          4327660
+        ],
+        "spawn_rc": 0,
+        "spawn_errno": 0
+      },
+      "child": {
+        "pid": 72304,
+        "ppid": 72277,
+        "pgid": 72304,
+        "sid": 1,
+        "method": "spawn-group",
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          72304,
+          100023,
+          4327663
+        ],
+        "operation_rc": 0,
+        "operation_errno": 0
+      },
+      "child_detached": true,
+      "stale_identity_rejected": true,
+      "live_identity_survived_stale_signal": true,
+      "marker_before_fault": 14,
+      "marker_at_shutdown_bound": 263,
+      "marker_after_observation": 517,
+      "elapsed_seconds": 10.048,
+      "child_live_after_root_death": true,
+      "effects_after_shutdown_bound": true
+    }
+  ],
+  "production_backend_selected": false,
+  "binary_sha256": "d3aba4d0760b9c869e17a48ec4170f4d5335a07466a2e26de72e2a8d3f13afd8",
+  "group_controls": {
+    "unrestricted": {
+      "argv": [
+        "/private/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/rushdino-lifetime-lunr54d1/fixture",
+        "groups"
+      ],
+      "exit": 0,
+      "stdout": "{\"kind\":\"identity\",\"method\":\"fork-setsid\",\"pid\":70713,\"ppid\":70701,\"pgid\":70713,\"sid\":70713,\"token\":[501,501,20,501,20,70713,100023,4325619],\"operation_rc\":0,\"operation_errno\":0,\"identity_errno\":0}\n{\"kind\":\"identity\",\"method\":\"fork-setpgid\",\"pid\":70714,\"ppid\":70701,\"pgid\":70714,\"sid\":70444,\"token\":[501,501,20,501,20,70714,100023,4325620],\"operation_rc\":0,\"operation_errno\":0,\"identity_errno\":0}\n{\"kind\":\"spawn_result\",\"method\":\"spawn-session\",\"rc\":0,\"errno\":0}\n{\"kind\":\"identity\",\"method\":\"spawn-session\",\"pid\":70715,\"ppid\":70701,\"pgid\":70715,\"sid\":70715,\"token\":[501,501,20,501,20,70715,100023,4325622],\"operation_rc\":0,\"operation_errno\":0,\"identity_errno\":0}\n{\"kind\":\"spawn_result\",\"method\":\"spawn-group\",\"rc\":0,\"errno\":0}\n{\"kind\":\"identity\",\"method\":\"spawn-group\",\"pid\":70716,\"ppid\":70701,\"pgid\":70716,\"sid\":70444,\"token\":[501,501,20,501,20,70716,100023,4325624],\"operation_rc\":0,\"operation_errno\":0,\"identity_errno\":0}\n",
+      "stderr": ""
+    },
+    "filtered": {
+      "argv": [
+        "/usr/bin/sandbox-exec",
+        "-f",
+        "/private/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/rushdino-lifetime-lunr54d1/syscalls.sb",
+        "/private/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/rushdino-lifetime-lunr54d1/fixture",
+        "groups"
+      ],
+      "exit": 0,
+      "stdout": "{\"kind\":\"identity\",\"method\":\"fork-setsid\",\"pid\":70720,\"ppid\":70717,\"pgid\":70444,\"sid\":70444,\"token\":[501,501,20,501,20,70720,100023,4325632],\"operation_rc\":-1,\"operation_errno\":1,\"identity_errno\":0}\n{\"kind\":\"identity\",\"method\":\"fork-setpgid\",\"pid\":70721,\"ppid\":70717,\"pgid\":70444,\"sid\":70444,\"token\":[501,501,20,501,20,70721,100023,4325633],\"operation_rc\":-1,\"operation_errno\":1,\"identity_errno\":0}\n{\"kind\":\"spawn_result\",\"method\":\"spawn-session\",\"rc\":0,\"errno\":0}\n{\"kind\":\"identity\",\"method\":\"spawn-session\",\"pid\":70722,\"ppid\":70717,\"pgid\":70722,\"sid\":70722,\"token\":[501,501,20,501,20,70722,100023,4325635],\"operation_rc\":0,\"operation_errno\":0,\"identity_errno\":0}\n{\"kind\":\"spawn_result\",\"method\":\"spawn-group\",\"rc\":0,\"errno\":0}\n{\"kind\":\"identity\",\"method\":\"spawn-group\",\"pid\":70723,\"ppid\":70717,\"pgid\":70723,\"sid\":70444,\"token\":[501,501,20,501,20,70723,100023,4325637],\"operation_rc\":0,\"operation_errno\":0,\"identity_errno\":0}\n",
+      "stderr": ""
+    }
+  },
+  "cleanup_confirmed": true,
+  "temporary_directory_removed": true
+}

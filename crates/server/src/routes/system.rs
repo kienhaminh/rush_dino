@@ -488,18 +488,18 @@ mod tests {
 
     #[test]
     fn doctor_flags_invalid_default_profile_execution() {
-        let mut config = AppConfig::default();
-        config.default_profile_id = Some("primary".to_owned());
-        config
-            .profiles
-            .push(rushdino_common::config::ProviderProfile {
+        let config = AppConfig {
+            default_profile_id: Some("primary".to_owned()),
+            profiles: vec![rushdino_common::config::ProviderProfile {
                 id: "primary".to_owned(),
                 name: "Primary".to_owned(),
                 provider_kind: Provider::OpenAI,
                 auth_method: rushdino_common::config::AuthMethod::ApiKey,
                 default_model: "gpt-4.1-mini".to_owned(),
                 base_url: None,
-            });
+            }],
+            ..AppConfig::default()
+        };
         let credentials = CredentialsConfig::default();
 
         let findings = build_doctor_findings(&config, &credentials, &RuntimeStatus::default());

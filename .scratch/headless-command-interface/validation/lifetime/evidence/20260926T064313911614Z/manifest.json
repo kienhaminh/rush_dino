@@ -1,0 +1,118 @@
+{
+  "schema": 1,
+  "status": "INTERRUPTED",
+  "host": "macOS-26.5.2-arm64-arm-64bit",
+  "probe": "launchd process-group lifetime, with syscall filter candidate",
+  "limits_seconds": {
+    "fixture_backstop": 30,
+    "startup": 4,
+    "shutdown_observation_bound": 5,
+    "observation": 5
+  },
+  "sources": {
+    "scripts/headless-lifetime/fixture.c": "01b9884310128fa7f445307f63b3291eab8174c45a9ee56046d76330b3128723",
+    "scripts/headless-lifetime/fixture_support.c": "feb4f702957897e0201fdd354b4d6283bd78cefb6fc4aae76a0541ba9ae9f4b7",
+    "scripts/headless-lifetime/groups.c": "29e1a4861859ea8d7494580ba18b9eeb1b3b9d2b6cdd113e85d9be56a0d895b4",
+    "scripts/headless-lifetime/job.c": "c23ede561e51a5f9c18d3619a7a981928d19b1e742d80e56a97857bef2724ce5",
+    "scripts/headless-lifetime/fixture.h": "b351e9da196d85bdefd664c69ff1b3893b30aaab03ef59be530a47433c6c0da2",
+    "scripts/headless-lifetime/probe.py": "2a4d34fc66b637f166df5bf56fe1394a320a991a11868c8da4963ec5e6aaa0f2",
+    "scripts/headless-confinement/support.py": "fbffd1d275c26c988a293941c21d7d4a7983b6c2b42574a32f5f61bf481fef9a"
+  },
+  "cases": [
+    {
+      "name": "same-group",
+      "mode": "same",
+      "restricted_syscalls": false,
+      "label": "org.rushdino.validation.lifetime.d2b559464a2f42e993983c7215915973",
+      "status": "NO-GO",
+      "cleanup": {
+        "79635": {
+          "signal_exit": 1
+        },
+        "79648": {
+          "signal_exit": 0
+        },
+        "bootout_exit": 0,
+        "service_absent": true,
+        "all_identities_gone": true,
+        "effects_stopped": true
+      },
+      "root": {
+        "pid": 79635,
+        "ppid": 1,
+        "pgid": 79635,
+        "method": "same",
+        "child_pid": 79648,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          79635,
+          100023,
+          4337749
+        ],
+        "spawn_rc": 0,
+        "spawn_errno": 0
+      },
+      "child": {
+        "pid": 79648,
+        "ppid": 79635,
+        "pgid": 79635,
+        "sid": 1,
+        "method": "fork-same",
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          79648,
+          100023,
+          4337751
+        ],
+        "operation_rc": 0,
+        "operation_errno": 0
+      },
+      "child_detached": false,
+      "stale_identity_rejected": true,
+      "live_identity_survived_stale_signal": true,
+      "marker_before_fault": 12,
+      "marker_at_shutdown_bound": 261,
+      "marker_after_observation": 513,
+      "elapsed_seconds": 10.021,
+      "child_live_after_root_death": true,
+      "effects_after_shutdown_bound": true,
+      "interrupted": true
+    }
+  ],
+  "production_backend_selected": false,
+  "binary_sha256": "d3aba4d0760b9c869e17a48ec4170f4d5335a07466a2e26de72e2a8d3f13afd8",
+  "group_controls": {
+    "unrestricted": {
+      "argv": [
+        "/private/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/rushdino-lifetime-b0lqikxj/fixture",
+        "groups"
+      ],
+      "exit": 0,
+      "stdout": "{\"kind\":\"identity\",\"method\":\"fork-setsid\",\"pid\":79624,\"ppid\":79623,\"pgid\":79624,\"sid\":79624,\"token\":[501,501,20,501,20,79624,100023,4337712],\"operation_rc\":0,\"operation_errno\":0,\"identity_errno\":0}\n{\"kind\":\"identity\",\"method\":\"fork-setpgid\",\"pid\":79625,\"ppid\":79623,\"pgid\":79625,\"sid\":79256,\"token\":[501,501,20,501,20,79625,100023,4337713],\"operation_rc\":0,\"operation_errno\":0,\"identity_errno\":0}\n{\"kind\":\"spawn_result\",\"method\":\"spawn-session\",\"rc\":0,\"errno\":0}\n{\"kind\":\"identity\",\"method\":\"spawn-session\",\"pid\":79626,\"ppid\":79623,\"pgid\":79626,\"sid\":79626,\"token\":[501,501,20,501,20,79626,100023,4337715],\"operation_rc\":0,\"operation_errno\":0,\"identity_errno\":0}\n{\"kind\":\"spawn_result\",\"method\":\"spawn-group\",\"rc\":0,\"errno\":0}\n{\"kind\":\"identity\",\"method\":\"spawn-group\",\"pid\":79627,\"ppid\":79623,\"pgid\":79627,\"sid\":79256,\"token\":[501,501,20,501,20,79627,100023,4337717],\"operation_rc\":0,\"operation_errno\":0,\"identity_errno\":0}\n",
+      "stderr": ""
+    },
+    "filtered": {
+      "argv": [
+        "/usr/bin/sandbox-exec",
+        "-f",
+        "/private/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/rushdino-lifetime-b0lqikxj/syscalls.sb",
+        "/private/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/rushdino-lifetime-b0lqikxj/fixture",
+        "groups"
+      ],
+      "exit": 0,
+      "stdout": "{\"kind\":\"identity\",\"method\":\"fork-setsid\",\"pid\":79630,\"ppid\":79628,\"pgid\":79256,\"sid\":79256,\"token\":[501,501,20,501,20,79630,100023,4337723],\"operation_rc\":-1,\"operation_errno\":1,\"identity_errno\":0}\n{\"kind\":\"identity\",\"method\":\"fork-setpgid\",\"pid\":79631,\"ppid\":79628,\"pgid\":79256,\"sid\":79256,\"token\":[501,501,20,501,20,79631,100023,4337724],\"operation_rc\":-1,\"operation_errno\":1,\"identity_errno\":0}\n{\"kind\":\"spawn_result\",\"method\":\"spawn-session\",\"rc\":0,\"errno\":0}\n{\"kind\":\"identity\",\"method\":\"spawn-session\",\"pid\":79632,\"ppid\":79628,\"pgid\":79632,\"sid\":79632,\"token\":[501,501,20,501,20,79632,100023,4337726],\"operation_rc\":0,\"operation_errno\":0,\"identity_errno\":0}\n{\"kind\":\"spawn_result\",\"method\":\"spawn-group\",\"rc\":0,\"errno\":0}\n{\"kind\":\"identity\",\"method\":\"spawn-group\",\"pid\":79633,\"ppid\":79628,\"pgid\":79633,\"sid\":79256,\"token\":[501,501,20,501,20,79633,100023,4337728],\"operation_rc\":0,\"operation_errno\":0,\"identity_errno\":0}\n",
+      "stderr": ""
+    }
+  },
+  "interrupted": true,
+  "cleanup_confirmed": true,
+  "temporary_directory_removed": true
+}

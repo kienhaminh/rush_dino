@@ -165,60 +165,6 @@ pub struct AssistantRunOverrides {
     pub thinking_level: Option<ThinkingLevel>,
 }
 
-#[cfg(test)]
-mod config_tests {
-    use super::AgentConfig;
-    use rushdino_providers::types::ThinkingLevel;
-    use std::sync::{Arc, RwLock};
-
-    #[test]
-    fn default_thinking_level_is_medium() {
-        let config = AgentConfig::default();
-        assert_eq!(config.thinking_level, ThinkingLevel::Medium);
-    }
-
-    #[test]
-    fn default_context_budget_is_large_enough_for_longer_conversations() {
-        let config = AgentConfig::default();
-        assert_eq!(config.max_context_tokens, 200_000);
-    }
-
-    // Note: constructing AgentEngine in a unit test requires the full dependency graph
-    // (provider, DB pool, etc.), which is impractical here. This test verifies the
-    // override→fallback logic pattern that effective_thinking_level() implements.
-    #[test]
-    fn thinking_level_override_logic_prefers_override_over_config() {
-        let config = AgentConfig::default(); // default is ThinkingLevel::Medium
-        let override_arc: Arc<RwLock<Option<ThinkingLevel>>> = Arc::new(RwLock::new(None));
-
-        // No override → falls back to config
-        let effective = override_arc
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-            .unwrap_or_else(|| config.thinking_level.clone());
-        assert_eq!(effective, ThinkingLevel::Medium);
-
-        // With override
-        *override_arc.write().unwrap_or_else(|e| e.into_inner()) = Some(ThinkingLevel::High);
-        let effective = override_arc
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-            .unwrap_or_else(|| config.thinking_level.clone());
-        assert_eq!(effective, ThinkingLevel::High);
-
-        // Cleared override → falls back again
-        *override_arc.write().unwrap_or_else(|e| e.into_inner()) = None;
-        let effective = override_arc
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-            .unwrap_or_else(|| config.thinking_level.clone());
-        assert_eq!(effective, ThinkingLevel::Medium);
-    }
-}
-
 impl AgentEngine {
     pub fn new(
         input: crate::engine_deps::EngineBuildInput,
@@ -230,20 +176,24 @@ impl AgentEngine {
         let jev = input.jev.clone();
         let config = input.config.clone();
         let runtime = input.runtime.clone();
-        let tracing_config = input.tracing_config.clone();
-        let trace_secrets = input.trace_secrets.clone();
         let spend = input.spend.clone();
         let safety = input.safety.clone();
         let epoch_window = crate::epoch::parse_window(&input.prompt_config.epoch_window);
-        let deps = build_engine_deps(input)?;
+        let deps = build_engine_deps(
+            input,
+            crate::tracing::ModelIdentity {
+                provider: provider_name.clone(),
+                model: provider.model().to_owned(),
+                auth_method: match auth_method {
+                    AuthMethod::ApiKey => "apikey",
+                    AuthMethod::OAuth => "oauth",
+                    AuthMethod::None => "none",
+                }
+                .to_owned(),
+            },
+        )?;
 
         let usage_metrics = Arc::new(UsageMetricsStore::new(deps.pool.clone()));
-        let tracer = crate::tracing::TraceStore::new(
-            deps.pool.clone(),
-            trace_secrets,
-            tracing_config.max_excerpt_bytes,
-            tracing_config.channel_capacity,
-        );
 
         let inbox_dispatcher = Arc::new(
             crate::inbox_dispatcher::InboxDispatcher::new(
@@ -257,6 +207,7 @@ impl AgentEngine {
                 deps.task_memory.clone(),
                 deps.home_dir.clone(),
                 deps.message_notify.clone(),
+                deps.spans.clone(),
             )
             .with_spend(spend.clone())
             .with_safety(safety.clone()),
@@ -283,7 +234,7 @@ impl AgentEngine {
             thinking_level_override: Arc::new(RwLock::new(None)),
             runtime,
             pending_assistant_runs: Arc::new(Mutex::new(HashMap::new())),
-            tracer,
+            tracer: deps.tracer,
             spend,
             safety,
             epochs: Arc::new(crate::epoch::EpochStore::new(deps.pool.clone())),
@@ -389,5 +340,59 @@ impl AgentEngine {
                     .join("\n")
             ),
         ))
+    }
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::AgentConfig;
+    use rushdino_providers::types::ThinkingLevel;
+    use std::sync::{Arc, RwLock};
+
+    #[test]
+    fn default_thinking_level_is_medium() {
+        let config = AgentConfig::default();
+        assert_eq!(config.thinking_level, ThinkingLevel::Medium);
+    }
+
+    #[test]
+    fn default_context_budget_is_large_enough_for_longer_conversations() {
+        let config = AgentConfig::default();
+        assert_eq!(config.max_context_tokens, 200_000);
+    }
+
+    // Note: constructing AgentEngine in a unit test requires the full dependency graph
+    // (provider, DB pool, etc.), which is impractical here. This test verifies the
+    // override→fallback logic pattern that effective_thinking_level() implements.
+    #[test]
+    fn thinking_level_override_logic_prefers_override_over_config() {
+        let config = AgentConfig::default(); // default is ThinkingLevel::Medium
+        let override_arc: Arc<RwLock<Option<ThinkingLevel>>> = Arc::new(RwLock::new(None));
+
+        // No override → falls back to config
+        let effective = override_arc
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .unwrap_or_else(|| config.thinking_level.clone());
+        assert_eq!(effective, ThinkingLevel::Medium);
+
+        // With override
+        *override_arc.write().unwrap_or_else(|e| e.into_inner()) = Some(ThinkingLevel::High);
+        let effective = override_arc
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .unwrap_or_else(|| config.thinking_level.clone());
+        assert_eq!(effective, ThinkingLevel::High);
+
+        // Cleared override → falls back again
+        *override_arc.write().unwrap_or_else(|e| e.into_inner()) = None;
+        let effective = override_arc
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .unwrap_or_else(|| config.thinking_level.clone());
+        assert_eq!(effective, ThinkingLevel::Medium);
     }
 }

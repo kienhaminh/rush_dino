@@ -1,0 +1,59 @@
+{
+  "channel_placement": {
+    "identity": {
+      "pgid": 89357,
+      "pid": 89357,
+      "start_sec": 1790401232,
+      "start_usec": 830123,
+      "status": 2
+    },
+    "ps_exit_code": 0,
+    "ready_handshake": true,
+    "synthetic_operator_marker_absent_from_process_listing": true,
+    "token_absent_from_process_listing": true
+  },
+  "checks": {
+    "mutated_environment_and_alternate_cli_confined": {
+      "detail": "selected=/private/tmp/rushdino-h02-6gv03gr_/project/alternate-bin/rushdino; CREDENTIAL_BLOCKED PRIVATE_FD_ABSENT",
+      "passed": true
+    },
+    "operator_credential_file_denied": {
+      "detail": "errno=1",
+      "passed": true
+    },
+    "operator_token_absent_from_environment": {
+      "detail": "operator token environment variable absent",
+      "passed": true
+    },
+    "other_tcp_resource_denied": {
+      "detail": "errno=1",
+      "passed": true
+    },
+    "outside_file_denied": {
+      "detail": "errno=1",
+      "passed": true
+    },
+    "private_channel": {
+      "detail": "bytes=31; token_match=True; release=True",
+      "passed": true
+    },
+    "symlink_escape_denied": {
+      "detail": "errno=1",
+      "passed": true
+    },
+    "synthetic_keychain_item_denied": {
+      "detail": "exit=10; credential_api=denied phase=query status=-25300",
+      "passed": true
+    },
+    "tcp_policy_matches_explicit_grant": {
+      "detail": "connected",
+      "passed": true
+    },
+    "unrelated_unix_socket_denied": {
+      "detail": "errno=1",
+      "passed": true
+    }
+  },
+  "exit_code": 0,
+  "workload": null
+}
