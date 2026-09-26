@@ -52,8 +52,12 @@ impl ProviderService {
                     auth.clone(),
                 )))
             }
-            ProviderConfig::Anthropic { model, auth } => Ok(Self::Anthropic(
-                AnthropicProvider::new(model.clone(), auth.clone()),
+            ProviderConfig::Anthropic {
+                model,
+                auth,
+                base_url,
+            } => Ok(Self::Anthropic(
+                AnthropicProvider::new(model.clone(), auth.clone()).with_base_url(base_url.clone()),
             )),
         }
     }

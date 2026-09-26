@@ -36,6 +36,8 @@ pub async fn extract_triples(
         max_tokens: Some(800),
         model: None,
         thinking_level: None,
+        prompt_cache_key: None,
+        system_layers: None,
     };
 
     let response = provider.chat(request).await?;

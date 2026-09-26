@@ -55,6 +55,10 @@ pub fn map_message(row: sqlx::sqlite::SqliteRow) -> Result<Message> {
         tool_calls,
         rich_content,
         thinking,
+        trace_id: None,
+        cache_breakpoint: None,
+        is_ephemeral: None,
+        system_layers: None,
         created_at: parse_ts(&row.try_get::<String, _>("created_at")?)?,
     })
 }

@@ -232,6 +232,8 @@ pub async fn build_app(
             "/api/conversations/:id",
             get(routes::conversations::get_conversation),
         )
+        .route("/api/traces", get(routes::traces::list_traces))
+        .route("/api/traces/:trace_id", get(routes::traces::get_trace))
         .route("/api/graph/facts", get(routes::graph::facts))
         .route(
             "/api/graph/facts/:id",

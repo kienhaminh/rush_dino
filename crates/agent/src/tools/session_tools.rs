@@ -116,6 +116,7 @@ async fn run_session_turn(
             &deps.config,
             None,
             None,
+            None,
         ),
     )
     .await?;

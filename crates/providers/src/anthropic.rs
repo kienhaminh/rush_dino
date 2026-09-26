@@ -12,6 +12,7 @@ pub struct AnthropicProvider {
     client: Client,
     pub model: String,
     auth: AnthropicAuth,
+    pub base_url: Option<String>,
 }
 
 impl AnthropicProvider {
@@ -28,6 +29,22 @@ impl AnthropicProvider {
             client: Client::new(),
             model: model.trim().to_owned(),
             auth,
+            base_url: None,
+        }
+    }
+
+    pub fn with_base_url(mut self, base_url: Option<String>) -> Self {
+        self.base_url = base_url
+            .map(|u| u.trim().to_owned())
+            .filter(|u| !u.is_empty());
+        self
+    }
+
+    pub fn endpoint(&self) -> String {
+        if let Some(base) = &self.base_url {
+            format!("{}/v1/messages", base.trim_end_matches('/'))
+        } else {
+            "https://api.anthropic.com/v1/messages".to_owned()
         }
     }
 
@@ -59,7 +76,7 @@ impl AnthropicProvider {
 
         let call_start = std::time::Instant::now();
         let response = self
-            .authenticate(self.client.post("https://api.anthropic.com/v1/messages"))
+            .authenticate(self.client.post(self.endpoint()))
             .header("anthropic-version", "2023-06-01")
             .json(&body)
             .timeout(std::time::Duration::from_secs(60))
@@ -132,7 +149,7 @@ impl AnthropicProvider {
 
         let call_start = std::time::Instant::now();
         let response = self
-            .authenticate(self.client.post("https://api.anthropic.com/v1/messages"))
+            .authenticate(self.client.post(self.endpoint()))
             .header("anthropic-version", "2023-06-01")
             .json(&body)
             .timeout(std::time::Duration::from_secs(60))
@@ -374,55 +391,210 @@ fn sanitize_surrogates(s: &str) -> String {
         .collect()
 }
 
-fn to_anthropic_body(request: ChatRequest, model: String, stream: bool, is_oauth: bool) -> Value {
-    let user_system = request
-        .messages
-        .iter()
-        .filter(|m| matches!(m.role, rushdino_common::models::Role::System))
-        .map(|m| m.content.clone())
-        .collect::<Vec<_>>()
-        .join("\n\n");
+fn estimate_tokens(s: &str) -> usize {
+    (s.chars().count() / 4).max(1)
+}
 
-    // Build the system prompt as an array of content blocks (required by claude-code beta).
-    // OAuth tokens require the Claude Code identity as the first block.
-    let system_blocks: Vec<Value> = if is_oauth {
-        let mut blocks = vec![json!({"type": "text", "text": CLAUDE_CODE_IDENTITY})];
-        if !user_system.is_empty() {
-            blocks.push(json!({"type": "text", "text": sanitize_surrogates(&user_system)}));
-        }
-        blocks
-    } else if !user_system.is_empty() {
-        vec![json!({"type": "text", "text": sanitize_surrogates(&user_system)})]
+fn to_anthropic_body(request: ChatRequest, model: String, stream: bool, is_oauth: bool) -> Value {
+    let mut breakpoints_count = 0;
+
+    let min_cacheable = if model.to_lowercase().contains("haiku") {
+        2048
     } else {
-        vec![]
+        1024
     };
 
-    // Anthropic requires strictly alternating user/assistant turns.
-    // Merge consecutive same-role messages into a single message.
-    let messages = {
-        let mut merged: Vec<Value> = Vec::new();
-        for m in request
-            .messages
-            .into_iter()
-            .filter(|m| !matches!(m.role, rushdino_common::models::Role::System))
-        {
-            let role = if matches!(m.role, rushdino_common::models::Role::Assistant) {
-                "assistant"
+    let mut system_blocks: Vec<Value> = Vec::new();
+    if is_oauth {
+        system_blocks.push(json!({"type": "text", "text": CLAUDE_CODE_IDENTITY}));
+    }
+
+    let raw_layers: Vec<String> = if let Some(layers) = &request.system_layers {
+        if !layers.is_empty() {
+            layers.clone()
+        } else {
+            let s = request
+                .messages
+                .iter()
+                .filter(|m| matches!(m.role, rushdino_common::models::Role::System))
+                .map(|m| m.content.clone())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            if s.is_empty() {
+                vec![]
             } else {
-                "user"
-            };
-            if let Some(last) = merged.last_mut() {
-                if last.get("role").and_then(Value::as_str) == Some(role) {
-                    // Merge into previous message with the same role.
+                vec![s]
+            }
+        }
+    } else {
+        let s = request
+            .messages
+            .iter()
+            .filter(|m| matches!(m.role, rushdino_common::models::Role::System))
+            .map(|m| m.content.clone())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        if s.is_empty() {
+            vec![]
+        } else {
+            vec![s]
+        }
+    };
+
+    let system_has_breakpoint = request.messages.iter().any(|m| {
+        matches!(m.role, rushdino_common::models::Role::System) && m.cache_breakpoint == Some(true)
+    });
+
+    let mut merged_layers: Vec<String> = Vec::new();
+    let mut pending = String::new();
+    for layer in raw_layers {
+        let combined = if pending.is_empty() {
+            layer
+        } else {
+            format!("{pending}\n\n{layer}")
+        };
+        if estimate_tokens(&combined) >= min_cacheable {
+            merged_layers.push(combined);
+            pending.clear();
+        } else {
+            pending = combined;
+        }
+    }
+    if !pending.is_empty() {
+        merged_layers.push(pending);
+    }
+
+    let breakpoint_idx = merged_layers
+        .iter()
+        .rposition(|l| estimate_tokens(l) >= min_cacheable)
+        .or_else(|| {
+            if system_has_breakpoint && !merged_layers.is_empty() {
+                Some(merged_layers.len() - 1)
+            } else {
+                None
+            }
+        });
+
+    for (idx, layer) in merged_layers.into_iter().enumerate() {
+        let text = sanitize_surrogates(&layer);
+        if Some(idx) == breakpoint_idx && breakpoints_count < 4 {
+            system_blocks.push(json!({
+                "type": "text",
+                "text": text,
+                "cache_control": { "type": "ephemeral" }
+            }));
+            breakpoints_count += 1;
+        } else {
+            system_blocks.push(json!({
+                "type": "text",
+                "text": text
+            }));
+        }
+    }
+
+    let rolling_bp_id = request
+        .messages
+        .iter()
+        .filter(|m| {
+            !matches!(m.role, rushdino_common::models::Role::System)
+                && m.is_ephemeral != Some(true)
+                && m.cache_breakpoint == Some(true)
+        })
+        .map(|m| m.id.clone())
+        .next_back();
+
+    let mut merged: Vec<Value> = Vec::new();
+    for m in request
+        .messages
+        .into_iter()
+        .filter(|m| !matches!(m.role, rushdino_common::models::Role::System))
+    {
+        let role = if matches!(m.role, rushdino_common::models::Role::Assistant) {
+            "assistant"
+        } else {
+            "user"
+        };
+        let is_bp = rolling_bp_id.as_deref() == Some(&m.id) && breakpoints_count < 4;
+        if is_bp {
+            breakpoints_count += 1;
+        }
+
+        if let Some(last) = merged.last_mut() {
+            if last.get("role").and_then(Value::as_str) == Some(role) {
+                if m.is_ephemeral == Some(true)
+                    || last
+                        .get("_has_blocks")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                {
+                    if let Some(prev_str) = last["content"].as_str() {
+                        let prev_text = prev_str.to_owned();
+                        last["content"] = json!([{"type": "text", "text": prev_text}]);
+                        last["_has_blocks"] = json!(true);
+                    }
+                    let mut block =
+                        json!({"type": "text", "text": sanitize_surrogates(&m.content)});
+                    if is_bp {
+                        block["cache_control"] = json!({"type": "ephemeral"});
+                    }
+                    last["content"].as_array_mut().unwrap().push(block);
+                    continue;
+                } else if is_bp {
+                    let prev_str = last["content"].as_str().unwrap_or_default().to_owned();
+                    last["content"] = json!([
+                        {"type": "text", "text": prev_str},
+                        {
+                            "type": "text",
+                            "text": sanitize_surrogates(&m.content),
+                            "cache_control": {"type": "ephemeral"}
+                        }
+                    ]);
+                    last["_has_blocks"] = json!(true);
+                    continue;
+                } else {
                     let prev = last["content"].as_str().unwrap_or_default().to_owned();
-                    last["content"] = json!(format!("{prev}\n\n{}", m.content));
+                    last["content"] =
+                        json!(format!("{prev}\n\n{}", sanitize_surrogates(&m.content)));
                     continue;
                 }
             }
-            merged.push(json!({ "role": role, "content": m.content }));
         }
-        merged
-    };
+
+        if m.is_ephemeral == Some(true) {
+            merged.push(json!({
+                "role": role,
+                "content": [
+                    {"type": "text", "text": sanitize_surrogates(&m.content)}
+                ],
+                "_has_blocks": true
+            }));
+        } else if is_bp {
+            merged.push(json!({
+                "role": role,
+                "content": [
+                    {
+                        "type": "text",
+                        "text": sanitize_surrogates(&m.content),
+                        "cache_control": {"type": "ephemeral"}
+                    }
+                ],
+                "_has_blocks": true
+            }));
+        } else {
+            merged.push(json!({
+                "role": role,
+                "content": sanitize_surrogates(&m.content)
+            }));
+        }
+    }
+
+    for msg in &mut merged {
+        if let Some(obj) = msg.as_object_mut() {
+            obj.remove("_has_blocks");
+        }
+    }
+
+    let messages = merged;
 
     let tools = request.tools.map(|defs| {
         defs.into_iter()
@@ -569,5 +741,133 @@ mod tests {
         assert_eq!(usage.cache_read_tokens, Some(900));
         assert_eq!(usage.cache_write_tokens, Some(100));
         assert_eq!(usage.total_tokens, 1070);
+    }
+
+    #[test]
+    fn anthropic_body_system_layers_forward_merging() {
+        let l1 = "small static layer. ".repeat(10); // ~50 tokens (< 1024)
+        let l2 = "large slow layer with lots of skills and documentation. ".repeat(100); // > 1024 tokens
+        let l3 = "user preferences summary.".to_owned();
+
+        let req = ChatRequest {
+            messages: vec![rushdino_common::models::Message::new(
+                "u1",
+                rushdino_common::models::Role::User,
+                "hello",
+            )],
+            tools: None,
+            temperature: None,
+            max_tokens: None,
+            model: None,
+            thinking_level: None,
+            prompt_cache_key: None,
+            system_layers: Some(vec![l1, l2, l3]),
+        };
+
+        let body = to_anthropic_body(req, "claude-3-7-sonnet".into(), false, false);
+        let system = body["system"].as_array().expect("system blocks array");
+        // l1 (< 1024) merged forward into l2 (combined >= 1024)
+        // l3 remains as its own block
+        assert_eq!(system.len(), 2);
+        // Breakpoint placed on the last layer >= 1024 (the merged l1+l2 block)
+        assert_eq!(system[0]["cache_control"]["type"], "ephemeral");
+        assert!(system[1].get("cache_control").is_none());
+    }
+
+    #[test]
+    fn anthropic_body_rolling_history_and_ephemeral() {
+        let mut msg_sys = rushdino_common::models::Message::new(
+            "s1",
+            rushdino_common::models::Role::System,
+            &"system prompt layer ".repeat(300), // > 1024 tokens
+        );
+        msg_sys.cache_breakpoint = Some(true);
+
+        let msg_u1 = rushdino_common::models::Message::new(
+            "u1",
+            rushdino_common::models::Role::User,
+            "turn 1 user",
+        );
+        let mut msg_a1 = rushdino_common::models::Message::new(
+            "a1",
+            rushdino_common::models::Role::Assistant,
+            "turn 1 assistant",
+        );
+        msg_a1.cache_breakpoint = Some(true);
+
+        let mut msg_ephem = rushdino_common::models::Message::new(
+            "e1",
+            rushdino_common::models::Role::User,
+            "graph context block",
+        );
+        msg_ephem.is_ephemeral = Some(true);
+
+        let msg_u2 = rushdino_common::models::Message::new(
+            "u2",
+            rushdino_common::models::Role::User,
+            "turn 2 user",
+        );
+
+        let req = ChatRequest {
+            messages: vec![msg_sys, msg_u1, msg_a1, msg_ephem, msg_u2],
+            tools: None,
+            temperature: None,
+            max_tokens: None,
+            model: None,
+            thinking_level: None,
+            prompt_cache_key: None,
+            system_layers: None,
+        };
+
+        let body = to_anthropic_body(req, "claude-3-7-sonnet".into(), false, false);
+        let messages = body["messages"].as_array().expect("messages");
+        assert_eq!(messages.len(), 3); // User 1, Assistant 1, (Ephemeral + User 2)
+
+        // Assistant 1 has rolling cache breakpoint
+        let a1_content = messages[1]["content"]
+            .as_array()
+            .expect("a1 content blocks");
+        assert_eq!(a1_content[0]["cache_control"]["type"], "ephemeral");
+
+        // Turn 2 User message combines Ephemeral block + Latest user input
+        let u2_content = messages[2]["content"]
+            .as_array()
+            .expect("u2 content blocks");
+        assert_eq!(u2_content.len(), 2);
+        assert_eq!(u2_content[0]["text"], "graph context block");
+        assert_eq!(u2_content[1]["text"], "turn 2 user");
+        assert!(u2_content[0].get("cache_control").is_none());
+        assert!(u2_content[1].get("cache_control").is_none());
+    }
+
+    #[test]
+    fn anthropic_body_haiku_threshold_2048() {
+        // ~1200 tokens: >= 1024 but < 2048
+        let l1 = "text for haiku layer. ".repeat(250);
+        let req = ChatRequest {
+            messages: vec![rushdino_common::models::Message::new(
+                "u1",
+                rushdino_common::models::Role::User,
+                "hello",
+            )],
+            tools: None,
+            temperature: None,
+            max_tokens: None,
+            model: None,
+            thinking_level: None,
+            prompt_cache_key: None,
+            system_layers: Some(vec![l1]),
+        };
+
+        // For sonnet (min 1024), gets breakpoint
+        let body_sonnet = to_anthropic_body(req.clone(), "claude-3-7-sonnet".into(), false, false);
+        assert_eq!(
+            body_sonnet["system"][0]["cache_control"]["type"],
+            "ephemeral"
+        );
+
+        // For haiku (min 2048), does not get breakpoint because < 2048 tokens
+        let body_haiku = to_anthropic_body(req, "claude-3-5-haiku".into(), false, false);
+        assert!(body_haiku["system"][0].get("cache_control").is_none());
     }
 }

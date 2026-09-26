@@ -64,7 +64,7 @@ RushDino is a local AI assistant platform: a Rust workspace with an Axum API ser
 ## Docs
 
 - The code is the reference; `ARCHITECTURE.md` holds the high-level model.
-- Workspace templates live in `crates/common/templates/`, model prices in `crates/server/data/provider-model-prices.json`.
+- Workspace templates live in `crates/common/templates/`, model prices in `crates/common/data/provider-model-prices.json`.
 
 ## Git
 

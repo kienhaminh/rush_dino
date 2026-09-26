@@ -38,6 +38,14 @@ pub struct Message {
     pub rich_content: Option<RichContent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "traceId")]
+    pub trace_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_breakpoint: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_ephemeral: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_layers: Option<Vec<String>>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -58,6 +66,10 @@ impl Message {
             tool_calls: None,
             rich_content: None,
             thinking: None,
+            trace_id: None,
+            cache_breakpoint: None,
+            is_ephemeral: None,
+            system_layers: None,
             created_at: Utc::now(),
         }
     }

@@ -80,6 +80,7 @@ pub struct AgentEngine {
     pub(crate) thinking_level_override: Arc<RwLock<Option<ThinkingLevel>>>,
     pub(crate) runtime: Arc<AgentRuntime>,
     pub(crate) pending_assistant_runs: Arc<Mutex<HashMap<String, AssistantRunJob>>>,
+    pub(crate) tracer: Arc<crate::tracing::TraceStore>,
 }
 
 #[derive(Debug, Clone)]
@@ -216,9 +217,17 @@ impl AgentEngine {
         let jev = input.jev.clone();
         let config = input.config.clone();
         let runtime = input.runtime.clone();
+        let tracing_config = input.tracing_config.clone();
+        let trace_secrets = input.trace_secrets.clone();
         let deps = build_engine_deps(input)?;
 
         let usage_metrics = Arc::new(UsageMetricsStore::new(deps.pool.clone()));
+        let tracer = crate::tracing::TraceStore::new(
+            deps.pool.clone(),
+            trace_secrets,
+            tracing_config.max_excerpt_bytes,
+            tracing_config.channel_capacity,
+        );
 
         let inbox_dispatcher = Arc::new(crate::inbox_dispatcher::InboxDispatcher::new(
             deps.message_store.clone(),
@@ -254,6 +263,7 @@ impl AgentEngine {
             thinking_level_override: Arc::new(RwLock::new(None)),
             runtime,
             pending_assistant_runs: Arc::new(Mutex::new(HashMap::new())),
+            tracer,
         })
     }
 

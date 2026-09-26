@@ -363,6 +363,7 @@ impl Tool for DelegateToAgentTool {
                 &child_config,
                 child_event_tx,
                 None,
+                None,
             ),
         )
         .await?;

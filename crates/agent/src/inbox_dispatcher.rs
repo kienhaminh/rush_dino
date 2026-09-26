@@ -201,6 +201,10 @@ impl InboxDispatcher {
             tool_calls: None,
             rich_content: None,
             thinking: None,
+            trace_id: None,
+            cache_breakpoint: None,
+            is_ephemeral: None,
+            system_layers: None,
             created_at: Utc::now(),
         };
         let user_msg = Message {
@@ -210,6 +214,10 @@ impl InboxDispatcher {
             tool_calls: None,
             rich_content: None,
             thinking: None,
+            trace_id: None,
+            cache_breakpoint: None,
+            is_ephemeral: None,
+            system_layers: None,
             created_at: Utc::now(),
         };
 
@@ -237,6 +245,7 @@ impl InboxDispatcher {
                 scoped_ctx,
                 vec![sys_msg, user_msg],
                 &child_config,
+                None,
                 None,
                 None,
             ),

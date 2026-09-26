@@ -125,6 +125,7 @@ async fn run_agent_turn(ctx: AgentTurnCtx, conversation_id: &str, input: &str) -
             &ctx.config,
             None,
             None,
+            None,
         ),
     )
     .await?;

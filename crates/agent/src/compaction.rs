@@ -127,6 +127,10 @@ pub async fn compact_messages(
         tool_calls: None,
         rich_content: None,
         thinking: None,
+        trace_id: None,
+        cache_breakpoint: None,
+        is_ephemeral: None,
+        system_layers: None,
         created_at: Utc::now(),
     });
     result.push(Message {
@@ -137,6 +141,10 @@ pub async fn compact_messages(
         tool_calls: None,
         rich_content: None,
         thinking: None,
+        trace_id: None,
+        cache_breakpoint: None,
+        is_ephemeral: None,
+        system_layers: None,
         created_at: Utc::now(),
     });
     result.extend_from_slice(&messages[keep_start..]);
@@ -194,6 +202,8 @@ async fn summarize_history(provider: &Provider, messages: &[Message]) -> Result<
             max_tokens: Some(SUMMARY_MAX_TOKENS),
             model: None,
             thinking_level: Some(ThinkingLevel::Off),
+            prompt_cache_key: None,
+            system_layers: None,
         })
         .await?;
 

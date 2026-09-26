@@ -20,6 +20,7 @@ pub mod inbox_dispatcher;
 pub mod knowledge_graph;
 pub mod memory;
 pub mod memory_bootstrap;
+pub mod prompt_cache;
 pub mod react_loop;
 pub mod runtime;
 pub mod skill_manager;
@@ -28,6 +29,7 @@ pub mod system_prompt;
 pub mod team_ops;
 pub mod tool_registry;
 pub mod tools;
+pub mod tracing;
 pub mod usage_metrics_store;
 
 pub use agent_manager::{AgentManager, AgentTemplate};
