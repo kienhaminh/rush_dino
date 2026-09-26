@@ -209,9 +209,9 @@ impl AgentEngine {
                 deps.home_dir.clone(),
                 deps.message_notify.clone(),
                 deps.spans.clone(),
+                safety.clone(),
             )
-            .with_spend(spend.clone())
-            .with_safety(safety.clone()),
+            .with_spend(spend.clone()),
         );
         inbox_dispatcher.start();
 

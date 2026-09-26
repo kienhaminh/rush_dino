@@ -67,6 +67,7 @@ impl ServerServices {
                 input_gate.clone(),
                 runtime.clone(),
                 secret_vault.clone(),
+                orchestration.safety.clone(),
             )
             .with_plan(orchestration.clone())
             .with_coding_agents(crate::coding_agents::CodingAgentProbe::from_config(

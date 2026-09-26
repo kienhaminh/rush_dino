@@ -3,7 +3,7 @@ use std::future::Future;
 use chrono::Utc;
 use rushdino_common::Result;
 use serde::Serialize;
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 use tokio::sync::watch;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -47,6 +47,15 @@ impl KillSwitch {
                 changed_at: None,
             },
         })
+    }
+
+    /// Reads the engaged flag inside the caller's transaction.
+    pub async fn engaged_tx(tx: &mut Transaction<'_, Sqlite>) -> sqlx::Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM kill_switch WHERE singleton = 1 AND engaged = 1)",
+        )
+        .fetch_one(&mut **tx)
+        .await
     }
 
     /// Writes the row only; a running server applies it through [`KillSwitch::set`].

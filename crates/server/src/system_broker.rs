@@ -23,6 +23,7 @@ pub struct LocalSystemBroker {
     runtime: Arc<AgentRuntime>,
     secret_vault: SharedSecretVault,
     work: Option<Arc<crate::orchestration::OrchestrationService>>,
+    safety: Arc<rushdino_agent::safety::Safety>,
     coding_agents: CodingAgentProbe,
 }
 
@@ -32,6 +33,7 @@ impl LocalSystemBroker {
         input_request_gate: Arc<InputRequestGate>,
         runtime: Arc<AgentRuntime>,
         secret_vault: SharedSecretVault,
+        safety: Arc<rushdino_agent::safety::Safety>,
     ) -> Self {
         Self {
             approval_gate,
@@ -39,6 +41,7 @@ impl LocalSystemBroker {
             runtime,
             secret_vault,
             work: None,
+            safety,
             coding_agents: CodingAgentProbe::from_config(&Default::default()),
         }
     }
@@ -282,10 +285,7 @@ impl SystemBroker for LocalSystemBroker {
             run_id: task.run_id.clone(),
         });
         let run = coding_agents::run(&self.coding_agents, &task, permissions);
-        match &self.work {
-            Some(work) => work.safety.kill_switch.guard(run).await,
-            None => run.await,
-        }
+        self.safety.kill_switch.guard(run).await
     }
 
     async fn resolve_secrets(&self, input: String) -> String {
@@ -364,9 +364,17 @@ mod tests {
                 .await
                 .expect("in-memory sqlite should connect"),
         );
+        rushdino_common::db::run_migrations(&pool)
+            .await
+            .expect("migrations should run");
+        let safety = Arc::new(
+            rushdino_agent::safety::Safety::load((*pool).clone(), 3)
+                .await
+                .expect("safety should load"),
+        );
         let runtime = Arc::new(AgentRuntime::new(pool));
         let vault = crate::secret_vault::SecretVault::new();
-        let broker = LocalSystemBroker::new(gate.clone(), input_gate, runtime, vault);
+        let broker = LocalSystemBroker::new(gate.clone(), input_gate, runtime, vault, safety);
         let mut rx = gate.register_session("session-1").await;
 
         let approval_task = tokio::spawn(async move {
