@@ -456,6 +456,8 @@ impl TraceContext {
             span.failure_class = Some(FailureClass::ToolError.as_str().to_owned());
         }
         span.attributes_json = Some(serde_json::Value::Object(attributes).to_string());
+        span.provider = Some(self.provider.clone()).filter(|p| !p.is_empty());
+        span.model = Some(self.model.clone()).filter(|m| !m.is_empty());
         span.duration_ms = Some(duration_ms);
         span.input_excerpt = Some(args_excerpt.to_owned());
         span.output_excerpt = Some(result.chars().take(2000).collect());
