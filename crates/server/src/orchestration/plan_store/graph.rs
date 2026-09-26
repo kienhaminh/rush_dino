@@ -19,6 +19,34 @@ pub(crate) struct GraphCommand {
     pub expected_version: u64,
     #[serde(default)]
     pub graph: Option<PlanGraph>,
+    /// System pause reason; operator pauses leave it unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<PauseReason>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PauseReason {
+    BudgetExhausted,
+    KillSwitch,
+    AutoPausedFailures,
+}
+
+impl PauseReason {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::BudgetExhausted => "budget_exhausted",
+            Self::KillSwitch => "kill_switch",
+            Self::AutoPausedFailures => "auto_paused_failures",
+        }
+    }
+}
+
+pub(crate) fn is_paused_reason(reason: &str) -> bool {
+    matches!(
+        reason,
+        "paused" | "budget_exhausted" | "kill_switch" | "auto_paused_failures"
+    )
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

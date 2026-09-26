@@ -52,6 +52,7 @@ impl OrchestrationService {
                             command_id: format!("cron-{cron_run}-start"),
                             expected_version: 1,
                             graph: None,
+                            reason: None,
                         },
                         None,
                         None,
@@ -77,6 +78,7 @@ impl OrchestrationService {
                     command_id: format!("cron-{cron_run}-create"),
                     expected_version: 0,
                     graph: Some(graph),
+                    reason: None,
                 },
                 detail["conversationId"].as_str(),
                 Some(cron_run),
@@ -91,6 +93,7 @@ impl OrchestrationService {
                     .as_u64()
                     .ok_or_else(|| AppError::Validation("missing plan version".into()))?,
                 graph: None,
+                reason: None,
             },
             None,
             None,
@@ -151,6 +154,11 @@ impl OrchestrationService {
         mut args: Value,
     ) -> Result<Value> {
         let owner = self.graph_owner()?;
+        if args.get("reason").is_some() {
+            return Err(AppError::Validation(
+                "pause reasons are set by the system".into(),
+            ));
+        }
         if args["action"] == "reconcile" {
             return Err(AppError::Validation(
                 "reconciliation requires the operator control screen".into(),
@@ -323,7 +331,7 @@ impl OrchestrationService {
                     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                     continue;
                 };
-                match service.store.graph_claim().await {
+                match service.store.graph_claim(engine.plan_provider()).await {
                     Ok(Some(launch)) => {
                         let service = service.clone();
                         tokio::spawn(async move {

@@ -107,6 +107,7 @@ pub async fn build_app(
             "/api/sessions/:id/runs",
             get(routes::runs::list_session_runs),
         )
+        .route("/api/limits/today", get(routes::limits::today))
         .route(
             "/api/cron",
             get(routes::cron::list_cron_jobs).post(routes::cron::create_cron_job),

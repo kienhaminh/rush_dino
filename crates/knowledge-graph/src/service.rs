@@ -19,6 +19,7 @@ pub struct KnowledgeGraphService {
     provider: Arc<Provider>,
     config: KnowledgeGraphConfig,
     jev: Option<Arc<JevClient>>,
+    chat_hook: Option<crate::ChatHook>,
 }
 
 impl KnowledgeGraphService {
@@ -28,7 +29,13 @@ impl KnowledgeGraphService {
             provider,
             config,
             jev: None,
+            chat_hook: None,
         }
+    }
+
+    pub fn with_chat_hook(mut self, hook: crate::ChatHook) -> Self {
+        self.chat_hook = Some(hook);
+        self
     }
 
     pub fn with_jev(mut self, jev: Arc<JevClient>) -> Self {
@@ -96,6 +103,7 @@ impl KnowledgeGraphService {
 
         let triples = extract_triples(
             &self.provider,
+            self.chat_hook.as_ref(),
             &clipped,
             self.config.max_extraction_chars as usize,
         )

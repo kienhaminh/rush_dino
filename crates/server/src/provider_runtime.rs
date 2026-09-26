@@ -220,11 +220,26 @@ pub async fn refresh_runtime_from_disk(
                 .map(|key| JevClient::new(key).map(Arc::new))
                 .transpose()?;
             let knowledge_graph_service = config.knowledge_graph.enabled.then(|| {
+                let spend = runtime.spend();
                 let service = KnowledgeGraphService::new(
                     (*pool).clone(),
                     provider.clone(),
                     config.knowledge_graph.clone(),
-                );
+                )
+                .with_chat_hook(Arc::new(move |provider, request| {
+                    let scope = rushdino_agent::spend::SpendScope::new(
+                        spend.clone(),
+                        rushdino_agent::spend::Origin::Background,
+                        Some("knowledge_graph".to_owned()),
+                    );
+                    Box::pin(async move {
+                        rushdino_agent::spend::scoped(
+                            scope,
+                            rushdino_agent::spend::chat(&provider, request),
+                        )
+                        .await
+                    })
+                }));
                 Arc::new(if let Some(jev) = &jev {
                     service.with_jev(jev.clone())
                 } else {
@@ -290,6 +305,7 @@ pub async fn refresh_runtime_from_disk(
                     broadcast_tx: runtime.broadcast_tx(),
                     tracing_config: config.tracing.clone(),
                     trace_secrets: collect_trace_secrets(&credentials),
+                    spend: runtime.spend(),
                 },
                 provider_kind_label(&resolved.provider_kind).to_owned(),
                 auth_method,

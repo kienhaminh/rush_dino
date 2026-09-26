@@ -194,8 +194,9 @@ async fn summarize_history(provider: &Provider, messages: &[Message]) -> Result<
          Conversation history:\n{history}"
     );
 
-    let response = provider
-        .chat(ChatRequest {
+    let response = crate::spend::chat(
+        provider,
+        ChatRequest {
             messages: vec![Message::new(Uuid::new_v4().to_string(), Role::User, prompt)],
             tools: None,
             temperature: Some(0.1),
@@ -204,8 +205,9 @@ async fn summarize_history(provider: &Provider, messages: &[Message]) -> Result<
             thinking_level: Some(ThinkingLevel::Off),
             prompt_cache_key: None,
             system_layers: None,
-        })
-        .await?;
+        },
+    )
+    .await?;
 
     Ok(response.content)
 }

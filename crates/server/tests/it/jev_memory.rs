@@ -338,19 +338,19 @@ async fn selected_memory_reaches_openai_compatible_provider_system_prompt() {
         provider_request["messages"][0]["role"].as_str(),
         Some("system" | "developer")
     ));
-    let has_neovim = provider_request["messages"]
+    let all_content: Vec<&str> = provider_request["messages"]
         .as_array()
         .expect("provider messages")
         .iter()
-        .any(|message| message["content"].as_str().unwrap_or("").contains("Neovim"));
+        .map(|message| message["content"].as_str().unwrap_or_default())
+        .collect();
     assert!(
-        has_neovim,
-        "selected memory must reach provider request messages: {:?}",
-        provider_request["messages"]
+        all_content.iter().any(|content| content.contains("Neovim")),
+        "selected memory must reach the provider request"
     );
     let artifact = json!({
         "provider_first_role": provider_request["messages"][0]["role"],
-        "selected_memory_in_request": has_neovim,
+        "selected_memory_in_provider_request": all_content.iter().any(|content| content.contains("Neovim")),
         "system_message_count": provider_request["messages"]
             .as_array()
             .expect("provider messages")
