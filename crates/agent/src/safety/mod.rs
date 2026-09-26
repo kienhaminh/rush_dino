@@ -2,6 +2,7 @@
 mod auto_pause;
 mod kill_switch;
 
+pub(crate) use auto_pause::health_of;
 pub use auto_pause::{AutoPause, ItemHealth, ItemKind, AUTO_PAUSED_FAILURES};
 pub use kill_switch::{KillSwitch, KillSwitchState};
 
@@ -25,4 +26,34 @@ pub fn is_halted(error: &AppError) -> bool {
 pub struct Safety {
     pub kill_switch: std::sync::Arc<KillSwitch>,
     pub auto_pause: std::sync::Arc<AutoPause>,
+}
+
+impl Safety {
+    /// Counts one Agent run toward its auto-pause; logs instead of failing the caller.
+    pub async fn record_agent(&self, agent: &str, run_id: &str, failed: bool) {
+        let recorded = if failed {
+            self.auto_pause
+                .record_failure(ItemKind::Agent, agent, run_id)
+                .await
+                .map(|_| ())
+        } else {
+            self.auto_pause.record_success(ItemKind::Agent, agent).await
+        };
+        if let Err(error) = recorded {
+            tracing::warn!(agent, %error, "agent failure count update failed");
+        }
+    }
+
+    /// Records a run's outcome; kill-switch aborts are not counted.
+    pub async fn record_agent_outcome<T>(
+        &self,
+        agent: &str,
+        run_id: &str,
+        outcome: &rushdino_common::Result<T>,
+    ) {
+        match outcome {
+            Err(error) if is_halted(error) => {}
+            outcome => self.record_agent(agent, run_id, outcome.is_err()).await,
+        }
+    }
 }

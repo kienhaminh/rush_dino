@@ -68,7 +68,7 @@ impl AutoPause {
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?
-            .map(health_of)
+            .map(|row| health_of(&row))
             .unwrap_or_default();
         let mut runs = current.failing_run_ids;
         runs.push(run_id.to_owned());
@@ -137,7 +137,7 @@ impl AutoPause {
             .bind(id)
             .fetch_optional(&self.pool)
             .await?
-            .map(health_of)
+            .map(|row| health_of(&row))
             .unwrap_or_default())
     }
 
@@ -147,7 +147,7 @@ impl AutoPause {
             .fetch_all(&self.pool)
             .await?
             .into_iter()
-            .map(|row| (row.get("item_id"), health_of(row)))
+            .map(|row| (row.get("item_id"), health_of(&row)))
             .collect())
     }
 
@@ -156,10 +156,16 @@ impl AutoPause {
     }
 }
 
-fn health_of(row: SqliteRow) -> ItemHealth {
+/// Reads the `auto_pause` columns; NULLs from a LEFT JOIN yield a healthy item.
+pub(crate) fn health_of(row: &SqliteRow) -> ItemHealth {
     ItemHealth {
-        consecutive_failures: u32::try_from(row.get::<i64, _>("consecutive_failures")).unwrap_or(0),
-        failing_run_ids: serde_json::from_str(&row.get::<String, _>("failing_run_ids"))
+        consecutive_failures: row
+            .get::<Option<i64>, _>("consecutive_failures")
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(0),
+        failing_run_ids: row
+            .get::<Option<String>, _>("failing_run_ids")
+            .and_then(|ids| serde_json::from_str(&ids).ok())
             .unwrap_or_default(),
         paused_reason: row.get("paused_reason"),
         paused_at: row.get("paused_at"),

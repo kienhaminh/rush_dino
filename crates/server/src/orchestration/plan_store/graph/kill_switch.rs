@@ -24,8 +24,9 @@ impl PlanStore {
     pub(crate) async fn graph_resume_after_kill_switch(&self) -> Result<Vec<String>, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let plans: Vec<(String, String, i64)> = sqlx::query_as(
-            "SELECT owner_id,work_id,work_version FROM works WHERE state='waiting_for_input' AND reason='kill_switch' ORDER BY work_id",
+            "SELECT owner_id,work_id,work_version FROM works WHERE state='waiting_for_input' AND reason=? ORDER BY work_id",
         )
+        .bind(PauseReason::KillSwitch.as_str())
         .fetch_all(&mut *tx)
         .await?;
         for (owner, plan, version) in &plans {

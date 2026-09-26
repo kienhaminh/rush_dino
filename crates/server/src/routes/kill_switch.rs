@@ -1,6 +1,6 @@
 use axum::{extract::State, Extension, Json};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::{
     orchestration::{AuthenticatedOperator, PilotApiError},
@@ -40,8 +40,9 @@ pub async fn get_kill_switch(
     principal: Option<Extension<AuthenticatedOperator>>,
 ) -> Result<Json<Value>, PilotApiError> {
     state.orchestration.owner(principal)?;
-    let current = state.orchestration.safety.kill_switch.state().await?;
-    Ok(Json(serde_json::to_value(current).unwrap_or_default()))
+    Ok(Json(json!(
+        state.orchestration.safety.kill_switch.state().await?
+    )))
 }
 
 pub async fn set_kill_switch(
@@ -50,10 +51,9 @@ pub async fn set_kill_switch(
     Json(request): Json<KillSwitchRequest>,
 ) -> Result<Json<Value>, PilotApiError> {
     state.orchestration.owner(principal)?;
-    Ok(Json(
-        state
-            .orchestration
-            .set_kill_switch(request.engaged, request.source.actor())
-            .await?,
-    ))
+    let change = state
+        .orchestration
+        .set_kill_switch(request.engaged, request.source.actor())
+        .await?;
+    Ok(Json(json!(change)))
 }

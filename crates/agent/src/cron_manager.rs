@@ -164,6 +164,12 @@ pub(crate) struct CompletePlanRunParams<'a> {
     pub now: DateTime<Utc>,
 }
 
+const SELECT_JOBS: &str = "SELECT id, name, description, schedule_kind, schedule_payload, timezone, \
+    target_kind, target_payload, enabled, reentrant, state, last_run_at, next_run_at, last_error, \
+    created_at, updated_at, consecutive_failures, failing_run_ids, paused_reason, paused_at \
+    FROM cron_jobs LEFT JOIN (SELECT item_id, consecutive_failures, failing_run_ids, paused_reason, \
+    paused_at FROM auto_pause WHERE item_kind = 'cron_job') ON item_id = cron_jobs.id";
+
 #[derive(Clone)]
 pub struct CronManager {
     pool: Arc<SqlitePool>,
@@ -175,38 +181,18 @@ impl CronManager {
     }
 
     pub async fn list_jobs(&self) -> Result<Vec<CronJobRecord>> {
-        let rows = sqlx::query(
-            r#"
-            SELECT id, name, description, schedule_kind, schedule_payload, timezone, target_kind, target_payload,
-                   enabled, reentrant, state, last_run_at, next_run_at, last_error, created_at, updated_at,
-                   consecutive_failures, failing_run_ids, paused_reason, paused_at
-            FROM cron_jobs
-            LEFT JOIN (SELECT item_id, consecutive_failures, failing_run_ids, paused_reason, paused_at
-                       FROM auto_pause WHERE item_kind = 'cron_job') ON item_id = cron_jobs.id
-            ORDER BY updated_at DESC
-            "#,
-        )
-        .fetch_all(self.pool.as_ref())
-        .await?;
+        let rows = sqlx::query(&format!("{SELECT_JOBS} ORDER BY updated_at DESC"))
+            .fetch_all(self.pool.as_ref())
+            .await?;
         rows.into_iter().map(map_cron_job).collect()
     }
 
     pub async fn get_job(&self, id: &str) -> Result<CronJobRecord> {
-        let row = sqlx::query(
-            r#"
-            SELECT id, name, description, schedule_kind, schedule_payload, timezone, target_kind, target_payload,
-                   enabled, reentrant, state, last_run_at, next_run_at, last_error, created_at, updated_at,
-                   consecutive_failures, failing_run_ids, paused_reason, paused_at
-            FROM cron_jobs
-            LEFT JOIN (SELECT item_id, consecutive_failures, failing_run_ids, paused_reason, paused_at
-                       FROM auto_pause WHERE item_kind = 'cron_job') ON item_id = cron_jobs.id
-            WHERE id = ?1
-            "#,
-        )
-        .bind(id)
-        .fetch_optional(self.pool.as_ref())
-        .await?
-        .ok_or_else(|| AppError::NotFound(format!("cron job {id} not found")))?;
+        let row = sqlx::query(&format!("{SELECT_JOBS} WHERE id = ?1"))
+            .bind(id)
+            .fetch_optional(self.pool.as_ref())
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("cron job {id} not found")))?;
         map_cron_job(row)
     }
 
@@ -379,21 +365,13 @@ impl CronManager {
         limit: i64,
         now: DateTime<Utc>,
     ) -> Result<Vec<CronJobRecord>> {
-        let rows = sqlx::query(
-            r#"
-            SELECT id, name, description, schedule_kind, schedule_payload, timezone, target_kind, target_payload,
-                   enabled, reentrant, state, last_run_at, next_run_at, last_error, created_at, updated_at,
-                   consecutive_failures, failing_run_ids, paused_reason, paused_at
-            FROM cron_jobs
-            LEFT JOIN (SELECT item_id, consecutive_failures, failing_run_ids, paused_reason, paused_at
-                       FROM auto_pause WHERE item_kind = 'cron_job') ON item_id = cron_jobs.id
-            WHERE enabled = 1
-              AND next_run_at IS NOT NULL AND next_run_at <= ?1 AND state != 'running'
-              AND (reentrant != 0 OR NOT EXISTS (SELECT 1 FROM cron_job_runs r WHERE r.job_id=cron_jobs.id AND r.completed_at IS NULL))
-            ORDER BY next_run_at ASC
-            LIMIT ?2
-            "#,
-        )
+        let rows = sqlx::query(&format!(
+            "{SELECT_JOBS} WHERE enabled = 1 \
+             AND next_run_at IS NOT NULL AND next_run_at <= ?1 AND state != 'running' \
+             AND (reentrant != 0 OR NOT EXISTS (SELECT 1 FROM cron_job_runs r WHERE r.job_id=cron_jobs.id AND r.completed_at IS NULL)) \
+             ORDER BY next_run_at ASC \
+             LIMIT ?2"
+        ))
         .bind(now.to_rfc3339())
         .bind(limit)
         .fetch_all(self.pool.as_ref())
@@ -834,18 +812,7 @@ fn map_cron_job(row: sqlx::sqlite::SqliteRow) -> Result<CronJobRecord> {
         last_error: row.get("last_error"),
         created_at: row.get("created_at"),
         updated_at: row.get("updated_at"),
-        health: crate::safety::ItemHealth {
-            consecutive_failures: row
-                .get::<Option<i64>, _>("consecutive_failures")
-                .and_then(|n| u32::try_from(n).ok())
-                .unwrap_or(0),
-            failing_run_ids: row
-                .get::<Option<String>, _>("failing_run_ids")
-                .and_then(|ids| serde_json::from_str(&ids).ok())
-                .unwrap_or_default(),
-            paused_reason: row.get("paused_reason"),
-            paused_at: row.get("paused_at"),
-        },
+        health: crate::safety::health_of(&row),
     })
 }
 

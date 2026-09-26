@@ -58,7 +58,7 @@ pub async fn run(args: KillSwitchArgs) -> Result<()> {
             None => KillSwitch::read(&pool).await?,
         };
         pool.close().await;
-        (serde_json::to_value(state).unwrap_or_default(), "database")
+        (json!(state), "database")
     };
     if args.json {
         let mut output = state;

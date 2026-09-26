@@ -136,13 +136,9 @@ impl InboxDispatcher {
                             .kill_switch
                             .guard(self.process_message(&agent.name, message.clone()))
                             .await;
-                        crate::tools::delegate_to_agent::record_agent_outcome(
-                            safety,
-                            &agent.name,
-                            &message.id,
-                            &processed,
-                        )
-                        .await;
+                        safety
+                            .record_agent_outcome(&agent.name, &message.id, &processed)
+                            .await;
                         processed
                     }
                     None => self.process_message(&agent.name, message.clone()).await,

@@ -8,6 +8,15 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use std::sync::{Arc, Weak};
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct KillSwitchChange {
+    #[serde(flatten)]
+    state: rushdino_agent::safety::KillSwitchState,
+    paused_plans: Vec<String>,
+    resumed_plans: Vec<String>,
+}
+
 struct GraphDispatcher {
     store: super::plan_store::PlanStore,
     safety: Arc<rushdino_agent::safety::Safety>,
@@ -282,14 +291,18 @@ impl OrchestrationService {
     }
 
     /// Engaging pauses executing Plans; releasing resumes only those it paused.
-    pub(crate) async fn set_kill_switch(&self, engaged: bool, actor: &str) -> Result<Value> {
+    pub(crate) async fn set_kill_switch(
+        &self,
+        engaged: bool,
+        actor: &str,
+    ) -> Result<KillSwitchChange> {
         let state = self.safety.kill_switch.set(engaged, actor).await?;
-        let (paused, resumed) = self.apply_kill_switch(engaged).await?;
-        let mut body = serde_json::to_value(state)
-            .map_err(|e| AppError::Validation(format!("kill switch state: {e}")))?;
-        body["pausedPlans"] = json!(paused);
-        body["resumedPlans"] = json!(resumed);
-        Ok(body)
+        let (paused_plans, resumed_plans) = self.apply_kill_switch(engaged).await?;
+        Ok(KillSwitchChange {
+            state,
+            paused_plans,
+            resumed_plans,
+        })
     }
 
     async fn apply_kill_switch(&self, engaged: bool) -> Result<(Vec<String>, Vec<String>)> {
@@ -448,13 +461,14 @@ impl OrchestrationService {
                             match service.store.graph_finish(&launch, result, uncertain).await {
                                 Ok(Some(status)) => {
                                     if let Some(agent) = &agent {
-                                        record_agent_attempt(
-                                            &service.safety,
-                                            agent,
-                                            &launch.attempt_id,
-                                            status,
-                                        )
-                                        .await;
+                                        service
+                                            .safety
+                                            .record_agent(
+                                                agent,
+                                                &launch.attempt_id,
+                                                status != "succeeded",
+                                            )
+                                            .await;
                                     }
                                 }
                                 Ok(None) => {}
@@ -481,29 +495,6 @@ impl OrchestrationService {
             }
         });
         Ok(())
-    }
-}
-
-async fn record_agent_attempt(
-    safety: &rushdino_agent::safety::Safety,
-    agent: &str,
-    attempt: &str,
-    status: &str,
-) {
-    let recorded = if status == "succeeded" {
-        safety
-            .auto_pause
-            .record_success(ItemKind::Agent, agent)
-            .await
-    } else {
-        safety
-            .auto_pause
-            .record_failure(ItemKind::Agent, agent, attempt)
-            .await
-            .map(|_| ())
-    };
-    if let Err(error) = recorded {
-        tracing::warn!(agent, %error, "agent failure count update failed");
     }
 }
 

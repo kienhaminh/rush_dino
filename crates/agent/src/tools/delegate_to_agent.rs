@@ -106,28 +106,6 @@ impl DelegateToAgentTool {
     }
 }
 
-/// Counts toward the Agent's auto-pause; kill-switch aborts are not failures.
-pub(crate) async fn record_agent_outcome<T>(
-    safety: &crate::safety::Safety,
-    agent: &str,
-    run_id: &str,
-    outcome: &Result<T>,
-) {
-    let kind = crate::safety::ItemKind::Agent;
-    let recorded = match outcome {
-        Ok(_) => safety.auto_pause.record_success(kind, agent).await,
-        Err(error) if crate::safety::is_halted(error) => Ok(()),
-        Err(_) => safety
-            .auto_pause
-            .record_failure(kind, agent, run_id)
-            .await
-            .map(|_| ()),
-    };
-    if let Err(error) = recorded {
-        tracing::warn!(agent, %error, "agent failure count update failed");
-    }
-}
-
 #[async_trait]
 impl Tool for DelegateToAgentTool {
     fn name(&self) -> &str {
@@ -410,7 +388,9 @@ impl Tool for DelegateToAgentTool {
         let outcome = match &self.safety {
             Some(safety) => {
                 let outcome = safety.kill_switch.guard(delegation).await;
-                record_agent_outcome(safety, agent_name, &conv_id_str, &outcome).await;
+                safety
+                    .record_agent_outcome(agent_name, &conv_id_str, &outcome)
+                    .await;
                 outcome
             }
             None => delegation.await,

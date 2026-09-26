@@ -454,7 +454,7 @@ impl PlanStore {
 const NODE_COMPLETION_ESTIMATE: u64 = 8_192;
 
 /// Error of an attempt aborted by the kill switch; it does not count toward `maxAttempts`.
-pub(super) const KILLED: &str = "kill_switch";
+pub(super) const KILLED: &str = rushdino_agent::safety::KILL_SWITCH;
 
 /// Pauses through a receipted graph command so the pause is replay-safe and
 /// audited like an operator command.
