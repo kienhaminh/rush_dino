@@ -46,7 +46,7 @@ but never a release pass; it records the specific remaining decision for the use
 | Server / SystemBroker | Authenticate, admit, reserve limits, bind Project/task/grant, persist receipts, expose adapters | Owns business state and operator approval; never lets agent input choose its principal |
 | Separate Supervisor | Own admitted domains; launch, collect output, enforce deadlines, stop, journal observations | Receives immutable execution grants and narrow internal control authority, not operator credentials |
 | Seatbelt launcher | Compile/apply the validated resource policy before workload effects | No raw agent-supplied SBPL or unrestricted fallback |
-| Native lifetime backend | Enforce domain membership, identity-safe control and termination independent of owner failure | Concrete primitive is S02/S03's proof obligation, not a PID list or process group |
+| Native lifetime backend | Enforce domain membership that survives owner failure, identity-safe control and termination | Concrete primitive is S02/S03's proof obligation, not a PID list or process group |
 | Workload / task-mode CLI | Execute admitted argv, use only scoped command channel | Never receives Supervisor administration or operator API authority |
 
 The Supervisor is a new small Rust executable, proposed `rushdino-supervisor` in
@@ -248,7 +248,7 @@ M1. Do not mock membership, filesystem/network effects or process termination.
 | --- | --- | --- |
 | L11/L13/L14 resource portion, H02 confinement fixtures | Allowed build works; outside resources, inherited authority and ambient delegation denied | S01 |
 | L01/L02/L06/L07/L08/L10 membership/control portion | Membership and confinement precede every member's first effect; they survive fork/exec/session changes; atomic control preserves unrelated sentinel | S02 |
-| L03/L04/L05/L08/L09/L11/L12 owner/protocol portion | Independent server/owner death bounds; launch race recovery; no replay or false cleanup success | S03 |
+| L03/L04/L05/L08/L09/L11/L12 owner/protocol portion | Owner-loss adoption without false member or miss; launch race recovery; no replay or false cleanup success | S03 |
 | L14 packaging and all qualified scenarios | Same boundary in supported signed package; useful host-tool execution and retained evidence | S04, #92 |
 | All L01–L14 and parent A05/A07/A08/A15/A29 | Same guarantees through production admission, receipts, stop and recovery | #98/#99/#105/#107 |
 
@@ -321,3 +321,4 @@ Operator decision after the #141 follow-up: RushDino does **not** require a boun
 - Output goes to domain-private files so adoption can resume it.
 - Unchanged: membership before first effect, identity-safe stop, explicit stop ≤5 s, no replay of pending intents, no revival of stopping domains, `unconfirmed` + holds when evidence is absent.
 - No launchd agent, background service or entitlement is added by this decision.
+- This decision supersedes every earlier owner-death bound or owner-failure shutdown requirement in this spec, the lifetime addendum and #141–#143.

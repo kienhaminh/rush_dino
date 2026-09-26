@@ -19,8 +19,9 @@ Original-group cancellation leaves a `setsid()` descendant writing; supervisor
 SIGKILL leaves both the root and detached descendant writing. These are H02 R6/R8.
 
 An admitted execution must retain control of every process it creates until confirmed
-termination. Cancellation, expiry, authority revocation and owner failure must trigger
-bounded shutdown. A receipt acknowledging cancellation is distinct from evidence
+termination. Cancellation, expiry, authority revocation and the kill switch must trigger
+bounded shutdown. Owner failure does not stop the execution; the next start adopts it
+(see the Supervisor spec owner-loss decision). A receipt acknowledging cancellation is distinct from evidence
 that execution has stopped. Existing resource confinement requirements still apply.
 
 This addendum specifies the ownership contract and how to qualify its implementation.
