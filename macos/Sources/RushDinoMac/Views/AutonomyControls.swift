@@ -1,63 +1,102 @@
+import AppKit
 import RushDinoCore
 import SwiftUI
 
 enum SpendFormat {
     static func usd(_ value: Double) -> String {
-        value.formatted(.currency(code: "USD").precision(.fractionLength(2)))
+        value.formatted(.currency(code: "USD").precision(.fractionLength(2)).locale(Locale(identifier: "en_US")))
     }
 
     static func tokens(_ value: Int) -> String {
         value.formatted(.number.notation(.compactName))
     }
 
-    /// "$1.49 / $5.00", or "$1.49 · no cap".
+    /// "$1.49 / $5.00", or "$1.49 · no daily cap".
     static func usdLine(_ entry: CapEntry) -> String {
-        entry.capUsd.map { "\(usd(entry.usedUsd)) / \(usd($0))" } ?? "\(usd(entry.usedUsd)) · no cap"
+        entry.capUsd.map { "\(usd(entry.usedUsd)) / \(usd($0))" } ?? "\(usd(entry.usedUsd)) · no daily cap"
     }
 
     static func tokenLine(_ entry: CapEntry) -> String {
         entry.capTokens.map { "\(tokens(entry.usedTokens)) / \(tokens($0)) tokens" }
-            ?? "\(tokens(entry.usedTokens)) tokens · no cap"
+            ?? "\(tokens(entry.usedTokens)) tokens · no daily cap"
+    }
+
+    /// Header label: "$1.49 / $5.00 today", or "$1.49 today" without a cap.
+    static func headerLine(_ entry: CapEntry) -> String {
+        entry.capUsd.map { "\(usd(entry.usedUsd)) / \(usd($0)) today" } ?? "\(usd(entry.usedUsd)) today"
     }
 }
 
-struct KillSwitchButton: View {
+struct AutonomyHeaderControls: View {
+    @Bindable var store: AppStore
+
+    var body: some View {
+        HStack(spacing: 14) {
+            SpendIndicator(store: store)
+            MasterSwitchButton(store: store)
+        }
+    }
+}
+
+/// Hosts controls drawn in the title-bar band, where a click would otherwise drag the window.
+struct TitleBarHosted<Content: View>: NSViewRepresentable {
+    let content: Content
+
+    func makeNSView(context: Context) -> HostingView {
+        let view = HostingView(rootView: content)
+        view.safeAreaRegions = []
+        return view
+    }
+
+    func updateNSView(_ view: HostingView, context: Context) {
+        view.rootView = content
+    }
+
+    final class HostingView: NSHostingView<Content> {
+        override var mouseDownCanMoveWindow: Bool { false }
+    }
+}
+
+/// The main breaker for autonomous work: On lets it run, Off cuts all of it.
+struct MasterSwitchButton: View {
     @Bindable var store: AppStore
 
     var body: some View {
         Button {
             Task { await store.setKillSwitch(engaged: !store.killSwitchEngaged) }
         } label: {
-            Label(
-                store.killSwitchEngaged ? "Halted" : "Kill Switch",
-                systemImage: store.killSwitchEngaged ? "stop.circle.fill" : "stop.circle"
-            )
+            Label {
+                Text(store.killSwitchEngaged ? "Master Switch: Off" : "Master Switch: On")
+                    .foregroundStyle(store.killSwitchEngaged ? Theme.brick : Theme.ash)
+            } icon: {
+                Image(systemName: "power")
+                    .foregroundStyle(store.killSwitchEngaged ? Theme.brick : Theme.moss)
+            }
             .labelStyle(.titleAndIcon)
             .font(.system(size: Theme.secondary, weight: .medium))
-            .foregroundStyle(store.killSwitchEngaged ? Theme.brick : Theme.ash)
         }
         .buttonStyle(.borderless)
         .disabled(store.killSwitch == nil || store.killSwitchPending)
         .help(store.killSwitchEngaged
-            ? "Release the kill switch and let autonomous work run again"
-            : "Stop all autonomous work: Plans, automations, delegations, and background calls")
+            ? "Turn autonomous work back on. Plans the switch paused resume."
+            : "Turn off all autonomous work: Plans, automations, delegations, and background calls. Chat keeps working.")
     }
 }
 
-struct KillSwitchBanner: View {
+struct MasterSwitchBanner: View {
     @Bindable var store: AppStore
 
     var body: some View {
         HStack(spacing: 12) {
             Rectangle().fill(Theme.brick).frame(width: 3)
-            Eyebrow(text: "kill switch", color: Theme.brick)
-            Text("Autonomous work is halted. Interactive chat still works.")
+            Eyebrow(text: "master switch off", color: Theme.brick)
+            Text("Autonomous work is off. Chat still works.")
                 .font(.system(size: Theme.secondary))
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let changedBy = store.killSwitch?.changedBy {
                 Meta(text: changedBy)
             }
-            Button("Release") { Task { await store.setKillSwitch(engaged: false) } }
+            Button("Turn On") { Task { await store.setKillSwitch(engaged: false) } }
                 .controlSize(.small)
                 .disabled(store.killSwitchPending)
                 .padding(.trailing, 16)
@@ -77,14 +116,16 @@ struct SpendIndicator: View {
         Button { showing.toggle() } label: {
             HStack(spacing: 5) {
                 Image(systemName: "dollarsign.gauge.chart.lefthalf.righthalf")
-                Text(store.limitsToday?.global.map(SpendFormat.usdLine) ?? "—")
+                Text(store.limitsToday?.global.map(SpendFormat.headerLine) ?? "—")
                     .monospacedDigit()
             }
             .font(.system(size: Theme.secondary, weight: .medium))
             .foregroundStyle(tint)
         }
         .buttonStyle(.borderless)
-        .help("Today's spend against the daily caps")
+        .help(store.limitsToday?.global?.capUsd == nil
+            ? "Today's spend. No global daily cap is set in [limits] daily_usd_global."
+            : "Today's spend against the daily caps")
         .popover(isPresented: $showing, arrowEdge: .bottom) {
             SpendPanel(limits: store.limitsToday)
                 .frame(width: 340)
@@ -168,7 +209,7 @@ struct MenuBarContent: View {
 
     var body: some View {
         if store.booted {
-            Button(store.killSwitchEngaged ? "Release Kill Switch" : "Engage Kill Switch") {
+            Button(store.killSwitchEngaged ? "Turn Master Switch On" : "Turn Master Switch Off") {
                 Task { await store.setKillSwitch(engaged: !store.killSwitchEngaged) }
             }
             .disabled(store.killSwitch == nil || store.killSwitchPending)

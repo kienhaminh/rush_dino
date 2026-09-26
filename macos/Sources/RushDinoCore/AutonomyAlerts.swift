@@ -12,7 +12,7 @@ public enum AutonomyAlert: Hashable, Sendable {
 
     public var title: String {
         switch self {
-        case .killSwitch(let engaged): engaged ? "Kill switch engaged" : "Kill switch released"
+        case .killSwitch(let engaged): engaged ? "Master switch off" : "Master switch on"
         case .capReached: "Daily spend cap reached"
         case .autoPaused(.cronJob, _): "Automation auto-paused"
         case .autoPaused(.agent, _): "Agent auto-paused"
@@ -21,7 +21,7 @@ public enum AutonomyAlert: Hashable, Sendable {
 
     public var body: String {
         switch self {
-        case .killSwitch(true): "All autonomous work is halted."
+        case .killSwitch(true): "All autonomous work is off."
         case .killSwitch(false): "Autonomous work can run again."
         case .capReached(let name): "\(name): background work stops until the cap resets or is raised."
         case .autoPaused(_, let name): "\(name) failed repeatedly and was paused."

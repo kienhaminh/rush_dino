@@ -171,7 +171,7 @@ public enum PauseReason {
     public static func label(_ reason: String?) -> String? {
         switch reason {
         case budgetExhausted: "Budget"
-        case killSwitch: "Kill switch"
+        case killSwitch: "Master switch off"
         case autoPausedFailures: "Auto-paused: failures"
         case agentPaused: "Agent paused"
         case paused: "Paused"
@@ -183,7 +183,7 @@ public enum PauseReason {
     public static func explanation(_ reason: String?) -> String? {
         switch reason {
         case budgetExhausted: "Paused: a daily spend cap was reached. Resume after it resets or is raised."
-        case killSwitch: "Paused by the kill switch. Releasing the switch resumes this plan."
+        case killSwitch: "Paused by the master switch. Turning it on resumes this plan."
         case autoPausedFailures: "Paused after repeated failures."
         case agentPaused: "Failed: its Agent is auto-paused. Resume the Agent, then retry."
         default: nil

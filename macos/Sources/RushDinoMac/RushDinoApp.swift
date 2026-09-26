@@ -50,7 +50,7 @@ struct RushDinoApp: App {
         MenuBarExtra {
             MenuBarContent(store: appDelegate.store)
         } label: {
-            Image(systemName: appDelegate.store.killSwitchEngaged ? "stop.circle.fill" : "stop.circle")
+            Image(systemName: appDelegate.store.killSwitchEngaged ? "poweroff" : "power")
         }
     }
 }

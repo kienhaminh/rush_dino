@@ -53,7 +53,7 @@ extension AppStore {
             await loadPlans()
             if selection == .workspace(.plans), let selectedPlanID { await loadPlan(selectedPlanID) }
         } catch {
-            self.error = "The kill switch could not be changed: \(error.localizedDescription)"
+            self.error = "The master switch could not be changed: \(error.localizedDescription)"
         }
     }
 
@@ -93,7 +93,7 @@ extension AppStore {
                 command: PlanCommandRequest(action: "resume", expectedVersion: plan.planVersion)
             )
         } catch let error as APIError where error.code == "kill_switch_engaged" {
-            planError = "The kill switch is engaged. Release it before resuming plans."
+            planError = "The master switch is off. Turn it on before resuming plans."
         } catch {
             planError = "The plan could not be resumed. Refresh and try again."
         }

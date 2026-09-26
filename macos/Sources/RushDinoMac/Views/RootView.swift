@@ -36,7 +36,7 @@ struct RootView: View {
             VStack(spacing: 0) {
                 header
                 if store.killSwitchEngaged {
-                    KillSwitchBanner(store: store)
+                    MasterSwitchBanner(store: store)
                 }
                 if let error = store.error {
                     ErrorBanner(message: error) { store.dismissError() }
@@ -91,13 +91,6 @@ struct RootView: View {
                 }
             }
             .sharedBackgroundVisibility(.hidden)
-            ToolbarItem(placement: .primaryAction) {
-                HStack(spacing: 14) {
-                    SpendIndicator(store: store)
-                    KillSwitchButton(store: store)
-                }
-            }
-            .sharedBackgroundVisibility(.hidden)
             if store.showsChat {
                 ToolbarItem(placement: .primaryAction) { DecisionsToggle(store: store) }
                     .sharedBackgroundVisibility(.hidden)
@@ -149,6 +142,13 @@ struct RootView: View {
             .sharedBackgroundVisibility(.hidden)
     }
 
+    /// Trailing space the toolbar's panel toggle occupies when its panel is hidden.
+    private static let panelToggleInset: CGFloat = 64
+
+    private var collapsedPanelToggle: Bool {
+        (store.showsChat && !store.decisionsVisible) || (store.showsAgents && !store.agentChatVisible)
+    }
+
     private var header: some View {
         HStack(spacing: 10) {
             Text(store.detailTitle)
@@ -159,6 +159,9 @@ struct RootView: View {
                     .frame(width: 260, height: 28)
             }
             Spacer()
+            TitleBarHosted(content: AutonomyHeaderControls(store: store))
+                .fixedSize()
+                .padding(.trailing, collapsedPanelToggle ? Self.panelToggleInset : 16)
         }
         .padding(.leading, store.sidebarVisible ? 20 : Self.collapsedTitleInset)
         .frame(height: Self.titleBarHeight)

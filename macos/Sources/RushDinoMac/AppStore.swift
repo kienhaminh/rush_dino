@@ -394,7 +394,7 @@ final class AppStore {
         } catch {
             planCommandPending = false
             if let error = error as? APIError, error.code == "kill_switch_engaged" {
-                planError = "The kill switch is engaged. Release it before starting or resuming plans."
+                planError = "The master switch is off. Turn it on before starting or resuming plans."
             } else if let error = error as? APIError, error.statusCode == 409 {
                 planError = "This plan changed while you were viewing it. Reload before trying again."
             } else if let error = error as? APIError, error.statusCode == 400 || error.statusCode == 422 {

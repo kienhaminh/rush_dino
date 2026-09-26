@@ -9,7 +9,7 @@ struct AutomationsView: View {
         VStack(alignment: .leading, spacing: 12) {
             PageTitle(text: Destination.automations.title, count: store.cronJobs.count)
             if store.killSwitchEngaged {
-                Meta(text: "The kill switch is engaged: no automation fires until it is released.")
+                Meta(text: "The master switch is off: no automation fires until it is turned on.")
             } else if store.limitsToday?.global?.exceeded == true {
                 Meta(text: "The global daily cap is reached: scheduled runs are skipped until it resets or is raised.")
             }

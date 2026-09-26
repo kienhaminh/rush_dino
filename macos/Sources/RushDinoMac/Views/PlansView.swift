@@ -163,15 +163,15 @@ struct PlansView: View {
     @ViewBuilder private func resumeButton(_ plan: PlanSummary) -> some View {
         if plan.state == "waiting_for_input", plan.reason != PauseReason.paused, PauseReason.label(plan.reason) != nil {
             if store.killSwitchEngaged && plan.reason == PauseReason.killSwitch {
-                Button("Release") { Task { await store.setKillSwitch(engaged: false) } }
+                Button("Turn On") { Task { await store.setKillSwitch(engaged: false) } }
                     .controlSize(.mini)
                     .disabled(store.killSwitchPending)
-                    .help("Release the kill switch; it resumes the plans it paused")
+                    .help("Turn the master switch on; it resumes the plans it paused")
             } else {
                 Button("Resume") { Task { await store.resumePlan(plan) } }
                     .controlSize(.mini)
                     .disabled(store.planCommandPending || store.killSwitchEngaged)
-                    .help(store.killSwitchEngaged ? "Release the kill switch first" : "Resume this plan")
+                    .help(store.killSwitchEngaged ? "Turn the master switch on first" : "Resume this plan")
             }
         }
     }
