@@ -194,7 +194,7 @@ async fn summarize_history(provider: &Provider, messages: &[Message]) -> Result<
          Conversation history:\n{history}"
     );
 
-    let response = crate::spend::chat(
+    let response = crate::tracing::traced::chat(
         provider,
         ChatRequest {
             messages: vec![Message::new(Uuid::new_v4().to_string(), Role::User, prompt)],
@@ -206,6 +206,8 @@ async fn summarize_history(provider: &Provider, messages: &[Message]) -> Result<
             prompt_cache_key: None,
             system_layers: None,
         },
+        crate::tracing::Purpose::Compaction,
+        None,
     )
     .await?;
 

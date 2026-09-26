@@ -27,6 +27,7 @@ mod provider_errors;
 mod provider_routes;
 mod spend_cap;
 mod system_smoke;
+mod trace_analytics;
 mod trace_autonomous;
 mod trace_background;
 mod trace_cache_control;

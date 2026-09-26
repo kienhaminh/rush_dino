@@ -1,12 +1,16 @@
 use std::time::Instant;
 
 use rushdino_common::models::Role;
-use rushdino_providers::types::{ChatRequest, ChatResponse};
+use rushdino_providers::types::{ChatRequest, ChatResponse, Usage};
+use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
-use super::{context::TraceContext, types::SpanStatus};
+use super::{
+    breakdown::PromptEstimate, context::TraceContext, purpose::Purpose, types::SpanStatus,
+};
 
-/// One provider request as it is sent: excerpt, cacheable-prefix digest and start time.
+/// One provider request as it is sent: excerpt, cacheable-prefix digest,
+/// purpose, prompt-token estimate and start time.
 #[derive(Debug, Clone)]
 pub struct LlmCall {
     pub(crate) excerpt: String,
@@ -14,27 +18,40 @@ pub struct LlmCall {
     /// False for requests that change the prefix by design, e.g. the no-tools wrap-up.
     pub(crate) compare_prefix: bool,
     pub(crate) started: Instant,
+    purpose: Purpose,
+    estimate: PromptEstimate,
 }
 
 impl LlmCall {
-    pub fn start(request: &ChatRequest) -> Self {
+    pub fn start(request: &ChatRequest, purpose: Purpose) -> Self {
         Self {
             excerpt: super::excerpt_of_messages(&request.messages, 2000),
             prefix_digest: prefix_digest(request),
-            compare_prefix: true,
+            compare_prefix: purpose.shares_prefix(),
             started: Instant::now(),
+            purpose,
+            estimate: PromptEstimate::of(request),
         }
     }
 
     pub fn wrap_up(request: &ChatRequest) -> Self {
-        Self {
-            compare_prefix: false,
-            ..Self::start(request)
-        }
+        Self::start(request, Purpose::WrapUp)
     }
 
     fn elapsed_ms(&self) -> i64 {
         self.started.elapsed().as_millis() as i64
+    }
+
+    /// `purpose` and `promptBreakdown`, scaled only to provider-reported usage.
+    pub(crate) fn analytics(&self, reported: Option<&Usage>) -> Map<String, Value> {
+        let (breakdown, scaled) = self
+            .estimate
+            .render(reported.map(|usage| u64::from(usage.prompt_tokens)));
+        let mut attributes = Map::new();
+        attributes.insert("purpose".into(), self.purpose.as_str().into());
+        attributes.insert("promptBreakdown".into(), breakdown);
+        attributes.insert("breakdownScaled".into(), scaled.into());
+        attributes
     }
 }
 
@@ -64,7 +81,7 @@ pub fn note_llm_call(
     result: &rushdino_common::Result<ChatResponse>,
 ) {
     match result {
-        Ok(resp) => note_llm_ok(trace, call, resp),
+        Ok(resp) => note_llm_ok(trace, call, resp, resp.usage.as_ref()),
         Err(err) => note_llm_failure(trace, call, err),
     }
 }
@@ -79,15 +96,24 @@ pub fn note_llm_failure(
     }
 }
 
+/// `response.usage` may be an estimate; `reported` is what the provider sent.
 pub fn note_llm_ok(
     trace: Option<&std::sync::Arc<TraceContext>>,
     call: &LlmCall,
     response: &ChatResponse,
+    reported: Option<&Usage>,
 ) {
     let Some(trace) = trace else { return };
     let usage = response.usage.clone().unwrap_or_default();
     let excerpt: String = response.content.chars().take(2000).collect();
-    trace.record_llm_call(call, &excerpt, &usage, call.elapsed_ms(), SpanStatus::Ok);
+    trace.record_llm_call(
+        call,
+        &excerpt,
+        &usage,
+        call.elapsed_ms(),
+        SpanStatus::Ok,
+        reported,
+    );
 }
 
 pub fn note_llm_err(trace: Option<&std::sync::Arc<TraceContext>>, call: &LlmCall, err: &str) {
@@ -99,6 +125,7 @@ pub fn note_llm_err(trace: Option<&std::sync::Arc<TraceContext>>, call: &LlmCall
         &Default::default(),
         call.elapsed_ms(),
         SpanStatus::Error,
+        None,
     );
 }
 
@@ -117,11 +144,10 @@ pub fn note_tool_call(
         .chars()
         .take(2000)
         .collect();
-    let result_excerpt: String = result.chars().take(2000).collect();
     Some(trace.record_tool_call(
         tool_name,
         &args_excerpt,
-        &result_excerpt,
+        result,
         duration_ms,
         is_error,
         loop_stall,

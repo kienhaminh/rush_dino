@@ -101,8 +101,11 @@ impl crate::engine::AgentEngine {
         self.conversation
             .save_message(conversation_id, &user_msg)
             .await?;
-        self.maybe_ingest_message("conversation_message", &user_msg)
-            .await;
+        crate::tracing::scope::within(
+            trace.as_ref(),
+            self.maybe_ingest_message("conversation_message", &user_msg),
+        )
+        .await;
         let user_msg_id = user_msg.id.clone();
         messages.push(user_msg);
 
@@ -148,7 +151,7 @@ impl crate::engine::AgentEngine {
             Some(conversation_id.to_owned()),
             with_tool_execution_context(
                 context,
-                run_react_loop(
+                Box::pin(run_react_loop(
                     self.provider.clone(),
                     self.tool_registry.clone(),
                     self.session_ctx.clone(),
@@ -157,7 +160,7 @@ impl crate::engine::AgentEngine {
                     None,
                     None,
                     Some(&trace),
-                ),
+                )),
             ),
         )
         .await;
@@ -205,8 +208,11 @@ impl crate::engine::AgentEngine {
                 self.conversation
                     .save_message(conversation_id, message)
                     .await?;
-                self.maybe_ingest_message("conversation_message", message)
-                    .await;
+                crate::tracing::scope::within(
+                    Some(&trace),
+                    self.maybe_ingest_message("conversation_message", message),
+                )
+                .await;
                 self.tracer
                     .link_message(&trace.trace_id, &message.id, conversation_id)
                     .await;

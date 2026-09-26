@@ -361,15 +361,18 @@ impl Tool for DelegateToAgentTool {
             Some(conv_id_str.clone()),
             with_tool_execution_context(
                 child_ctx,
-                run_react_loop(
-                    self.provider.clone(),
-                    registry,
-                    scoped_ctx,
-                    messages,
-                    &child_config,
-                    child_event_tx,
-                    None,
-                    trace.as_ref(),
+                crate::tracing::purpose::within(
+                    crate::tracing::Purpose::Delegation,
+                    Box::pin(run_react_loop(
+                        self.provider.clone(),
+                        registry,
+                        scoped_ctx,
+                        messages,
+                        &child_config,
+                        child_event_tx,
+                        None,
+                        trace.as_ref(),
+                    )),
                 ),
             ),
         );

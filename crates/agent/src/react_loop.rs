@@ -87,9 +87,13 @@ pub async fn run_react_loop(
     let mut all_timing: Vec<ToolTimingRecord> = Vec::new();
     let mut repeats = RepeatGuard::new(config.repeated_tool_calls);
 
-    for _ in 0..config.max_iterations {
+    for iteration in 0..config.max_iterations {
         if needs_compaction(&messages, config.max_context_tokens) {
-            messages = compact_messages(&provider, messages, config.max_context_tokens).await;
+            messages = crate::tracing::scope::within(
+                trace,
+                compact_messages(&provider, messages, config.max_context_tokens),
+            )
+            .await;
         }
         // --- Context size log (observability) ---
         let context_tokens_estimate: usize =
@@ -102,7 +106,10 @@ pub async fn run_react_loop(
         );
         // ----------------------------------------
         let request = build_chat_request(messages.clone(), &session_ctx, config);
-        let call = crate::tracing::LlmCall::start(&request);
+        let call = crate::tracing::LlmCall::start(
+            &request,
+            crate::tracing::purpose::of_iteration(iteration),
+        );
         let response = crate::spend::chat(&provider, request).await;
         crate::tracing::hooks::note_llm_call(trace, &call, &response);
         let response = response?;
@@ -229,9 +236,13 @@ pub async fn run_react_loop_streaming(
     let mut all_timing: Vec<ToolTimingRecord> = Vec::new();
     let mut repeats = RepeatGuard::new(config.repeated_tool_calls);
 
-    for _ in 0..config.max_iterations {
+    for iteration in 0..config.max_iterations {
         if needs_compaction(&messages, config.max_context_tokens) {
-            messages = compact_messages(&provider, messages, config.max_context_tokens).await;
+            messages = crate::tracing::scope::within(
+                trace,
+                compact_messages(&provider, messages, config.max_context_tokens),
+            )
+            .await;
         }
         // --- Context size log (observability) ---
         let context_tokens_estimate: usize =
@@ -244,7 +255,10 @@ pub async fn run_react_loop_streaming(
         );
         // ----------------------------------------
         let request = build_chat_request(messages.clone(), &session_ctx, config);
-        let call = crate::tracing::LlmCall::start(&request);
+        let call = crate::tracing::LlmCall::start(
+            &request,
+            crate::tracing::purpose::of_iteration(iteration),
+        );
         let mut stream = match crate::spend::stream_chat(&provider, request).await {
             Ok(stream) => stream,
             Err(err) => {
@@ -319,8 +333,9 @@ pub async fn run_react_loop_streaming(
             }
         }
 
-        let iteration_usage =
-            stream_usage.unwrap_or_else(|| estimate_turn_usage(&messages, &content, &tool_calls));
+        let iteration_usage = stream_usage
+            .clone()
+            .unwrap_or_else(|| estimate_turn_usage(&messages, &content, &tool_calls));
         crate::tracing::hooks::note_llm_ok(
             trace,
             &call,
@@ -333,6 +348,7 @@ pub async fn run_react_loop_streaming(
                 total_ms: stream_total_ms,
                 ttft_ms: stream_ttft_ms,
             },
+            stream_usage.as_ref(),
         );
         accumulate_usage(&mut total_usage, &iteration_usage);
 
@@ -508,8 +524,9 @@ pub async fn run_react_loop_streaming(
         }
     }
 
-    let wrap_up_usage =
-        wrap_up_stream_usage.unwrap_or_else(|| estimate_turn_usage(&messages, &content, &[]));
+    let wrap_up_usage = wrap_up_stream_usage
+        .clone()
+        .unwrap_or_else(|| estimate_turn_usage(&messages, &content, &[]));
     crate::tracing::hooks::note_llm_ok(
         trace,
         &wrap_up_call,
@@ -522,6 +539,7 @@ pub async fn run_react_loop_streaming(
             total_ms: wrap_up_total_ms,
             ttft_ms: wrap_up_ttft_ms,
         },
+        wrap_up_stream_usage.as_ref(),
     );
     accumulate_usage(&mut total_usage, &wrap_up_usage);
 

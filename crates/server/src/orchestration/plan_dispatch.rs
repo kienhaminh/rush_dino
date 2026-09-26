@@ -203,7 +203,7 @@ impl GraphDispatcher {
                 return;
             }
         };
-        let call = rushdino_agent::tracing::LlmCall::start(&request);
+        let call = rushdino_agent::tracing::LlmCall::start(&request, plan_trace::purpose(&launch));
         let (result, uncertain, timed_out) =
             match self.execute(&engine, &launch, request, &attempt).await {
                 Execution::Killed => {
@@ -287,7 +287,10 @@ impl GraphDispatcher {
     ) -> Execution {
         let execution = tokio::time::timeout(
             Duration::from_secs(launch.node.timeout_seconds),
-            engine.execute_prepared_plan_node(request, Some(attempt)),
+            rushdino_agent::tracing::purpose::within(
+                plan_trace::purpose(launch),
+                engine.execute_prepared_plan_node(request, Some(attempt)),
+            ),
         );
         let (result, uncertain, timed_out) = tokio::select! {
             biased;

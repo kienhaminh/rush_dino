@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use rushdino_agent::{
     tracing::{
-        control, hooks, Attribution, FailureClass, LlmCall, ModelIdentity, SpanFinish, SpanKind,
-        SpanStart, SpanStatus, TraceContext, TraceStore,
+        control, hooks, Attribution, FailureClass, LlmCall, ModelIdentity, Purpose, SpanFinish,
+        SpanKind, SpanStart, SpanStatus, TraceContext, TraceStore,
     },
     AgentEngine,
 };
@@ -127,6 +127,14 @@ async fn cron_source(pool: &SqlitePool, plan_id: &str) -> Option<CronSource> {
             tracing::warn!("plan run cron lookup failed: {err}");
             None
         }
+    }
+}
+
+pub(super) fn purpose(launch: &GraphLaunch) -> Purpose {
+    if launch.node.id == "__verify" {
+        Purpose::Verifier
+    } else {
+        Purpose::PlanNode
     }
 }
 

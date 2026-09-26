@@ -21,7 +21,7 @@ use crate::{
     tools::bash::{
         current_tool_execution_context, with_tool_execution_context, ToolExecutionContext,
     },
-    tracing::{SpanOpener, SpanStart},
+    tracing::{Purpose, SpanOpener, SpanStart},
 };
 
 #[derive(Clone)]
@@ -87,20 +87,28 @@ pub(crate) async fn run_agent_turn(
     };
     let trace = ctx.spans.nested(span);
     trace.bind_epoch(&epoch.id);
+    let purpose = match origin {
+        crate::spend::Origin::Cron => Purpose::Cron,
+        crate::spend::Origin::Inbox => Purpose::Inbox,
+        _ => Purpose::AgentTurn,
+    };
     let result = crate::spend::rescope(
         origin,
         Some(conversation_id.to_owned()),
         with_tool_execution_context(
             tool_ctx,
-            run_react_loop(
-                ctx.provider.clone(),
-                registry,
-                session_ctx,
-                messages,
-                &ctx.config,
-                None,
-                None,
-                Some(&trace),
+            crate::tracing::purpose::within(
+                purpose,
+                Box::pin(run_react_loop(
+                    ctx.provider.clone(),
+                    registry,
+                    session_ctx,
+                    messages,
+                    &ctx.config,
+                    None,
+                    None,
+                    Some(&trace),
+                )),
             ),
         ),
     )

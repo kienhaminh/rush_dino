@@ -112,6 +112,10 @@ impl SpendScope {
     pub fn warned(&self) -> bool {
         self.warned.load(Ordering::Relaxed)
     }
+
+    pub fn origin(&self) -> Origin {
+        self.origin
+    }
 }
 
 tokio::task_local! {

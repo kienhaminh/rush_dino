@@ -322,6 +322,7 @@ impl TraceContext {
         usage: &Usage,
         duration_ms: i64,
         status: SpanStatus,
+        reported: Option<&Usage>,
     ) {
         let failed = status == SpanStatus::Error;
         let mut span = self.leaf(SpanKind::LlmCall, "llm_call", status);
@@ -330,7 +331,11 @@ impl TraceContext {
             span.failure_class = class.map(|class| class.as_str().to_owned());
             self.note_child_failure(&span.span_id, class);
         }
-        span.attributes_json = Some(self.prefix_attributes(&span, call).to_string());
+        let mut attributes = self.prefix_attributes(&span, call);
+        if let Some(object) = attributes.as_object_mut() {
+            object.extend(call.analytics(reported));
+        }
+        span.attributes_json = Some(attributes.to_string());
         span.provider = Some(self.provider.clone());
         span.model = Some(self.model.clone());
         span.auth_method = Some(self.auth_method.clone());
@@ -355,6 +360,9 @@ impl TraceContext {
         let message = format!("llm error: {error}");
         let mut span = self.leaf(SpanKind::LlmCall, "llm_call", SpanStatus::Error);
         let mut attributes = self.prefix_attributes(&span, call);
+        if let Some(object) = attributes.as_object_mut() {
+            object.extend(call.analytics(None));
+        }
         let class = match error {
             rushdino_common::AppError::ProviderFailed(failure) => {
                 attributes["errorKind"] = failure.kind.as_str().into();
@@ -422,11 +430,17 @@ impl TraceContext {
         &self,
         tool_name: &str,
         args_excerpt: &str,
-        result_excerpt: &str,
+        result: &str,
         duration_ms: i64,
         is_error: bool,
         loop_stall: bool,
     ) -> String {
+        let mut attributes = serde_json::Map::new();
+        attributes.insert("resultBytes".into(), result.len().into());
+        attributes.insert(
+            "resultTokens".into(),
+            crate::context::estimate_tokens(result).into(),
+        );
         let status = if is_error {
             SpanStatus::Error
         } else {
@@ -435,15 +449,16 @@ impl TraceContext {
         let mut span = self.leaf(SpanKind::ToolCall, tool_name, status);
         if loop_stall {
             span.failure_class = Some(FailureClass::LoopStall.as_str().to_owned());
-            span.attributes_json = self
-                .stalled_child()
-                .map(|cause| serde_json::json!({ "causedBySpanId": cause }).to_string());
+            if let Some(cause) = self.stalled_child() {
+                attributes.insert("causedBySpanId".into(), cause.into());
+            }
         } else if is_error {
             span.failure_class = Some(FailureClass::ToolError.as_str().to_owned());
         }
+        span.attributes_json = Some(serde_json::Value::Object(attributes).to_string());
         span.duration_ms = Some(duration_ms);
         span.input_excerpt = Some(args_excerpt.to_owned());
-        span.output_excerpt = Some(result_excerpt.to_owned());
+        span.output_excerpt = Some(result.chars().take(2000).collect());
         let span_id = span.span_id.clone();
         self.store.record(span);
         span_id

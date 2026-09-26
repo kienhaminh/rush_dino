@@ -219,8 +219,11 @@ pub async fn refresh_runtime_from_disk(
                 })
                 .map(|key| JevClient::new(key).map(Arc::new))
                 .transpose()?;
+            let background_spans: Arc<std::sync::OnceLock<rushdino_agent::tracing::SpanOpener>> =
+                Arc::default();
             let knowledge_graph_service = config.knowledge_graph.enabled.then(|| {
                 let spend = runtime.spend();
+                let spans = background_spans.clone();
                 let service = KnowledgeGraphService::new(
                     (*pool).clone(),
                     provider.clone(),
@@ -232,10 +235,16 @@ pub async fn refresh_runtime_from_disk(
                         rushdino_agent::spend::Origin::Background,
                         Some("knowledge_graph".to_owned()),
                     );
+                    let spans = spans.clone();
                     Box::pin(async move {
                         rushdino_agent::spend::scoped(
                             scope,
-                            rushdino_agent::spend::chat(&provider, request),
+                            rushdino_agent::tracing::traced::chat(
+                                &provider,
+                                request,
+                                rushdino_agent::tracing::Purpose::KgExtraction,
+                                spans.get(),
+                            ),
                         )
                         .await
                     })
@@ -319,6 +328,10 @@ pub async fn refresh_runtime_from_disk(
                 mgr.register_into(&engine_inner.tool_registry);
             }
             let engine = Arc::new(engine_inner);
+            let _ = background_spans.set(rushdino_agent::tracing::SpanOpener::new(
+                engine.trace_store().clone(),
+                engine.trace_identity(),
+            ));
 
             runtime.set_graph_profile(Some((
                 resolved.profile_id.clone(),

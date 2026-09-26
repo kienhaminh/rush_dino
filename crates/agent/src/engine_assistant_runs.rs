@@ -365,9 +365,40 @@ impl crate::engine::AgentEngine {
         thinking_level_override: Option<rushdino_providers::types::ThinkingLevel>,
         ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
     ) -> Result<ChatResponse> {
-        let (messages, user_msg_id, epoch_id) = self
-            .prepare_assistant_turn(conversation_id, user_input, provider_name, model)
-            .await?;
+        let auth_method_db = match self.auth_method {
+            rushdino_common::config::AuthMethod::ApiKey => "apikey",
+            rushdino_common::config::AuthMethod::OAuth => "oauth",
+            rushdino_common::config::AuthMethod::None => "none",
+        };
+        let turn_trace_id = self
+            .runtime
+            .get_run(run_id)
+            .await
+            .ok()
+            .and_then(|snapshot| snapshot.trace_id)
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        let trace = crate::tracing::TraceContext::new(
+            self.tracer.clone(),
+            turn_trace_id,
+            Some(conversation_id.to_owned()),
+            provider_name,
+            model,
+            auth_method_db,
+            Some(user_input),
+        );
+        let prepared = crate::tracing::scope::within(
+            Some(&trace),
+            self.prepare_assistant_turn(conversation_id, user_input, provider_name, model),
+        )
+        .await;
+        let (messages, user_msg_id, epoch_id) = match prepared {
+            Ok(prepared) => prepared,
+            Err(err) => {
+                trace.finish_error(Some(&err.to_string()));
+                return Err(err);
+            }
+        };
+        trace.bind_epoch(&epoch_id);
         let history_ids = crate::epoch::history_ids(&messages);
 
         let (internal_tx, internal_rx) = mpsc::channel(128);
@@ -405,28 +436,6 @@ impl crate::engine::AgentEngine {
             ..self.config.clone()
         };
         let provider = provider_override.unwrap_or_else(|| self.provider.clone());
-        let auth_method_db = match self.auth_method {
-            rushdino_common::config::AuthMethod::ApiKey => "apikey",
-            rushdino_common::config::AuthMethod::OAuth => "oauth",
-            rushdino_common::config::AuthMethod::None => "none",
-        };
-        let turn_trace_id = self
-            .runtime
-            .get_run(&run_id)
-            .await
-            .ok()
-            .and_then(|snapshot| snapshot.trace_id)
-            .unwrap_or_else(|| Uuid::new_v4().to_string());
-        let trace = crate::tracing::TraceContext::new(
-            self.tracer.clone(),
-            turn_trace_id,
-            Some(conversation_id.clone()),
-            provider_name,
-            model,
-            auth_method_db,
-            Some(user_input),
-        );
-        trace.bind_epoch(&epoch_id);
         let result = if ws_event_tx.is_some() {
             with_tool_execution_context(
                 tool_context,
@@ -473,12 +482,15 @@ impl crate::engine::AgentEngine {
                 .await?;
             self.rebind_epoch(&conversation_id).await;
         }
-        self.persist_assistant_turn(
-            conversation_id.as_str(),
-            &user_msg_id,
-            &all_messages,
-            &response,
-            trace.as_ref(),
+        crate::tracing::scope::within(
+            Some(&trace),
+            self.persist_assistant_turn(
+                conversation_id.as_str(),
+                &user_msg_id,
+                &all_messages,
+                &response,
+                trace.as_ref(),
+            ),
         )
         .await?;
         Ok(response)
