@@ -9,6 +9,7 @@ pub mod purpose;
 pub mod query;
 pub mod redact;
 pub mod retention;
+pub mod rollup;
 pub mod scope;
 pub mod store;
 pub mod traced;

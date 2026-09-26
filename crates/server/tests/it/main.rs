@@ -31,6 +31,7 @@ mod trace_analytics;
 mod trace_autonomous;
 mod trace_background;
 mod trace_cache_control;
+mod trace_rollups;
 mod traces;
 mod usage_cache_metrics;
 mod ws_chat_overrides;

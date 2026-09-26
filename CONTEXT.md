@@ -51,6 +51,9 @@ An agent, independent of the executor, that scores a Run's output against its cr
 **Span**:
 One timed step in the trace tree of a request, from Main down to a single LLM or tool call.
 
+**Purpose**:
+Why an LLM call was made (`chat`, `tool_loop`, `compaction`, `kg_extraction`, ...); recorded on its Span and kept with its Epoch in the daily rollups.
+
 **Issue**:
 A group of similar failures, with occurrence count, affected agents or Playbooks, and evidence runs.
 _Avoid_: Bug, incident

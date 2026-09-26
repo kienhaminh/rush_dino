@@ -86,6 +86,7 @@ pub async fn run(
     }
 
     let created_at = now.to_rfc3339();
+    super::rollup::roll_up(&mut tx, &today, watermark.as_deref(), &created_at).await?;
     let mut days_rolled_up: Vec<String> = Vec::new();
     for ((day, project, agent, model, kind), mut bucket) in buckets {
         bucket.durations.sort_unstable();
@@ -152,7 +153,7 @@ pub async fn run(
     })
 }
 
-fn percentile(sorted: &[i64], pct: usize) -> Option<i64> {
+pub(super) fn percentile(sorted: &[i64], pct: usize) -> Option<i64> {
     if sorted.is_empty() {
         return None;
     }
