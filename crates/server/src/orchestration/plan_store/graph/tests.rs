@@ -101,7 +101,7 @@ async fn create_graph(store: &PlanStore, graph: PlanGraph) -> (String, GraphComm
     let work = format!("work_{}", uuid::Uuid::new_v4());
     let command = command(GraphAction::Create, 0, Some(graph));
     let response = store
-        .graph_command("owner-a", &work, &command, Some(admission()))
+        .graph_command("owner-a", &work, &command, Some(admission()), None)
         .await
         .unwrap();
     (work, command, response)
@@ -115,7 +115,7 @@ async fn transition(
     expected_version: u64,
 ) -> Result<Value, StoreError> {
     let command = command(action, expected_version, None);
-    store.graph_command(owner, work, &command, None).await
+    store.graph_command(owner, work, &command, None, None).await
 }
 
 #[tokio::test]
@@ -127,7 +127,7 @@ async fn fresh_migrations_create_graph_tables_and_create_replay_revision_is_immu
     assert_eq!(first["revisionId"].as_str().unwrap().len(), 36);
 
     let replay = store
-        .graph_command("owner-a", &work, &create, Some(admission()))
+        .graph_command("owner-a", &work, &create, Some(admission()), None)
         .await
         .unwrap();
     assert_eq!(replay["replayed"], true);
@@ -153,7 +153,7 @@ async fn fresh_migrations_create_graph_tables_and_create_replay_revision_is_immu
         Some(revised_graph.clone()),
     );
     let revised = store
-        .graph_command("owner-a", &work, &revise, None)
+        .graph_command("owner-a", &work, &revise, None, None)
         .await
         .unwrap();
     assert_ne!(revised["revisionId"], first["revisionId"]);
@@ -461,6 +461,7 @@ async fn historical_feedback_keeps_original_revision_and_is_persisted_once() {
                 paused["planVersion"].as_u64().unwrap(),
                 Some(revised),
             ),
+            None,
             None,
         )
         .await

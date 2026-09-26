@@ -27,7 +27,7 @@ impl crate::AgentEngine {
         let role = if let Some(id) = &node.agent_id {
             epoch
                 .agent_prompt(id)
-                .ok_or_else(|| AppError::Validation(format!("unknown plan agent: {id}")))?
+                .ok_or_else(|| AppError::Validation(format!("agent_not_in_epoch: {id}")))?
                 .to_owned()
         } else {
             "You are a RushDino plan agent.".into()
