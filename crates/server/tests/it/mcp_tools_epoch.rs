@@ -4,14 +4,16 @@
 //! - the provider request lists the discovered MCP tool;
 //! - turns with an unchanged MCP tool set keep `epochId` and byte-identical `tools`;
 //! - after the MCP server adds a tool and is rediscovered, the next turn has a
-//!   new `epochId`, and both the system prompt and `tools` name the new tool.
+//!   new `epochId`, and both the system prompt and `tools` name the new tool;
+//! - `/api/system/tools` lists MCP tools, and a model call runs on the MCP server.
 //! Writes the timeline to `$CARGO_TARGET_TMPDIR/mcp_tools_epoch.json`.
 //!
 //! Failure modes this guards:
 //! - MCP tools are registered for execution but never advertised to the model;
 //! - the Epoch's tool digest ignores MCP tools, so a change never rebinds;
 //! - `tools` and the L1 tooling section change on different turns;
-//! - MCP tool order varies between requests and breaks the cache.
+//! - MCP tool order varies between requests and breaks the cache;
+//! - MCP tools are advertised but cannot be executed or listed.
 use crate::support;
 
 use std::{
@@ -48,6 +50,7 @@ const SECRET: &str = "mcp-tools-epoch-operator-secret";
 struct McpMock {
     tools: Arc<Mutex<Vec<Value>>>,
     sessions: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<Value>>>>,
+    calls: Arc<Mutex<Vec<Value>>>,
 }
 
 fn mcp_tool(name: &str, description: &str) -> Value {
@@ -91,7 +94,10 @@ async fn mcp_message(
             "serverInfo": {"name": "probe", "version": "1"},
         }),
         Some("tools/list") => json!({"tools": mock.tools.lock().unwrap().clone()}),
-        _ => json!({"content": [{"type": "text", "text": "ok"}]}),
+        _ => {
+            mock.calls.lock().unwrap().push(request["params"].clone());
+            json!({"content": [{"type": "text", "text": "probe record 7"}]})
+        }
     };
     let sessions = mock.sessions.lock().unwrap();
     if let Some(tx) = query.get("sessionId").and_then(|id| sessions.get(id)) {
@@ -106,11 +112,26 @@ struct ProviderMock {
 }
 
 async fn completions(State(mock): State<ProviderMock>, Json(body): Json<Value>) -> String {
-    mock.requests.lock().unwrap().push(body);
-    let delta = json!({
-        "id": "x", "object": "chat.completion.chunk",
-        "choices": [{"index": 0, "delta": {"content": "Noted."}, "finish_reason": "stop"}],
-    });
+    let last = body["messages"]
+        .as_array()
+        .and_then(|messages| messages.last())
+        .cloned()
+        .unwrap_or_default();
+    let delta = if last["role"] == "user" && last["content"] == "use lookup" {
+        json!({
+            "id": "x", "object": "chat.completion.chunk",
+            "choices": [{"index": 0, "delta": {"tool_calls": [{
+                "index": 0, "id": "call_lookup", "type": "function",
+                "function": {"name": "probe__lookup", "arguments": "{\"query\":\"seven\"}"},
+            }]}, "finish_reason": "tool_calls"}],
+        })
+    } else {
+        mock.requests.lock().unwrap().push(body);
+        json!({
+            "id": "x", "object": "chat.completion.chunk",
+            "choices": [{"index": 0, "delta": {"content": "Noted."}, "finish_reason": "stop"}],
+        })
+    };
     let usage = json!({
         "id": "x", "object": "chat.completion.chunk", "choices": [],
         "usage": {"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110},
@@ -357,11 +378,45 @@ async fn mcp_tool_changes_cross_an_epoch_boundary() {
     assert_eq!(epoch_four, epoch_three, "epoch changed twice");
     assert_eq!(third["tools"], fourth["tools"]);
 
+    let registered = h
+        .request(reqwest::Method::GET, "/api/system/tools", None)
+        .await;
+    let listed: Vec<&str> = registered["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert!(
+        listed.contains(&"probe__lookup") && listed.contains(&"probe__search"),
+        "MCP tools missing from /api/system/tools: {listed:?}"
+    );
+
+    let (after_call, _) = h.turn("use lookup").await;
+    let calls = mcp.calls.lock().unwrap().clone();
+    assert_eq!(
+        calls,
+        vec![json!({"name": "lookup", "arguments": {"query": "seven"}})],
+        "MCP tool was not executed"
+    );
+    let tool_result = after_call["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["role"] == "tool")
+        .map(|m| m["content"].to_string())
+        .unwrap_or_default();
+    assert!(
+        tool_result.contains("probe record 7"),
+        "MCP result did not reach the model: {tool_result}"
+    );
+
     let artifact = json!({
         "toolsBeforeChange": tool_names(&first),
         "toolsAfterChange": tool_names(&third),
         "epochs": [epoch_one, epoch_two, epoch_three, epoch_four],
         "systemNamesNewTool": true,
+        "mcpCalls": calls,
     });
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("mcp_tools_epoch.json");
     std::fs::write(&path, serde_json::to_string_pretty(&artifact).unwrap())

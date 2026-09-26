@@ -85,11 +85,18 @@ impl ToolRegistry {
         })
     }
 
+    /// Built-in and external tools.
     pub fn definitions(&self) -> Vec<ToolDefinition> {
-        self.tools
+        let builtin: Vec<Arc<dyn Tool>> = self
+            .tools
             .read()
             .expect("tool registry lock poisoned")
             .values()
+            .cloned()
+            .collect();
+        builtin
+            .iter()
+            .chain(&self.external_tools())
             .map(|tool| ToolDefinition {
                 name: tool.name().to_owned(),
                 description: tool.description().to_owned(),
