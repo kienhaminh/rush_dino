@@ -1,4 +1,5 @@
 pub mod agent_inbox;
+pub mod agent_turn;
 pub mod bash;
 pub mod coding_agent;
 pub mod conversation_history;

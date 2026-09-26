@@ -1,43 +1,21 @@
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use rushdino_common::{
-    models::{Message, Role, DESKTOP_CONVERSATION_ID},
-    AppError, Result,
-};
-use rushdino_providers::{types::ChatResponse, Provider};
+use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, Result};
+use rushdino_providers::types::ChatResponse;
 
 use crate::{
     conversation::ConversationManager,
-    engine::AgentConfig,
-    engine_bootstrap::system_message,
-    memory::MemoryManager,
-    react_loop::run_react_loop,
-    skill_manager::SkillManager,
-    system_prompt::SkillEntry,
-    tool_registry::{SessionToolContext, Tool, ToolRegistry},
-    tools::bash::{
-        current_tool_execution_context, with_tool_execution_context, ToolExecutionContext,
-    },
-    tracing::{Attribution, SpanKind, SpanOpener, SpanStart},
+    tool_registry::Tool,
+    tools::agent_turn::{run_agent_turn, AgentTurnCtx},
+    tracing::{Attribution, SpanKind, SpanStart},
 };
 
-struct SessionChatDeps {
-    conversation: Arc<ConversationManager>,
-    provider: Arc<Provider>,
-    registry: Weak<ToolRegistry>,
-    session_ctx: Weak<SessionToolContext>,
-    memory: Arc<MemoryManager>,
-    skill_manager: Arc<SkillManager>,
-    config: AgentConfig,
-    spans: SpanOpener,
-}
-
 async fn run_session_turn(
-    deps: &SessionChatDeps,
+    ctx: &AgentTurnCtx,
     conversation_id: &str,
     input: &str,
 ) -> Result<ChatResponse> {
@@ -47,105 +25,34 @@ async fn run_session_turn(
                 .to_owned(),
         ));
     }
-    let registry = deps
-        .registry
-        .upgrade()
-        .ok_or_else(|| AppError::Agent("tool registry unavailable".to_owned()))?;
-    let session_ctx = deps
-        .session_ctx
-        .upgrade()
-        .ok_or_else(|| AppError::Agent("session context unavailable".to_owned()))?;
-    let mut messages = deps
+    let history = ctx
         .conversation
         .get_messages(conversation_id)
         .await
         .unwrap_or_default();
-    if messages.is_empty() {
-        let _ = deps
+    if history.is_empty() {
+        let _ = ctx
             .conversation
             .create_agent_conversation_with_id(conversation_id, input)
             .await?;
     }
-    let skills = deps
-        .skill_manager
-        .list()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|s| SkillEntry {
-            name: s.name,
-            description: s.description,
-        })
-        .collect();
-    messages.insert(
-        0,
-        system_message(
-            &deps.config,
-            deps.memory.as_ref(),
-            skills,
-            session_ctx.as_ref(),
-            &[],
-        ),
-    );
-
-    let old_len = messages.len();
-    let user_msg = Message::new(Uuid::new_v4().to_string(), Role::User, input.to_owned());
-    deps.conversation
-        .save_message(conversation_id, &user_msg)
-        .await?;
-    messages.push(user_msg);
-
-    let parent_ctx = current_tool_execution_context().unwrap_or(ToolExecutionContext {
-        session_id: None,
-        conversation_id: None,
-        run_id: None,
-        delegation_depth: 0,
-        workspace_override: None,
-        parent_context: None,
-        ws_event_tx: None,
-    });
-    let tool_ctx = ToolExecutionContext {
-        conversation_id: Some(conversation_id.to_owned()),
-        delegation_depth: parent_ctx.delegation_depth.saturating_add(1),
-        ..parent_ctx
-    };
     let span_name = format!("session: {conversation_id}");
-    let trace = deps.spans.nested(SpanStart {
+    let span = SpanStart {
         input_excerpt: Some(input),
         attribution: Attribution {
             conversation_id: Some(conversation_id.to_owned()),
             ..Default::default()
         },
         ..SpanStart::new(SpanKind::Request, &span_name)
-    });
-    let result = crate::spend::rescope(
+    };
+    run_agent_turn(
+        ctx,
+        conversation_id,
+        input,
         crate::spend::Origin::Delegation,
-        Some(conversation_id.to_owned()),
-        with_tool_execution_context(
-            tool_ctx,
-            run_react_loop(
-                deps.provider.clone(),
-                registry,
-                session_ctx,
-                messages,
-                &deps.config,
-                None,
-                None,
-                Some(&trace),
-            ),
-        ),
+        span,
     )
-    .await;
-    match &result {
-        Ok((response, _, _)) => trace.finish_ok(Some(&response.content)),
-        Err(err) => trace.finish_error(Some(&err.to_string())),
-    }
-    let (response, all_messages, _timing) = result?;
-    for message in all_messages.iter().skip(old_len + 1) {
-        deps.conversation
-            .save_message(conversation_id, message)
-            .await?;
-    }
-    Ok(response)
+    .await
 }
 
 pub struct SessionManageTool {
@@ -255,33 +162,12 @@ impl Tool for SessionManageTool {
 }
 
 pub struct SessionSendTool {
-    deps: SessionChatDeps,
+    deps: AgentTurnCtx,
 }
 
 impl SessionSendTool {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        conversation: Arc<ConversationManager>,
-        provider: Arc<Provider>,
-        registry: Weak<ToolRegistry>,
-        session_ctx: Weak<SessionToolContext>,
-        memory: Arc<MemoryManager>,
-        skill_manager: Arc<SkillManager>,
-        config: AgentConfig,
-        spans: SpanOpener,
-    ) -> Self {
-        Self {
-            deps: SessionChatDeps {
-                conversation,
-                provider,
-                registry,
-                session_ctx,
-                memory,
-                skill_manager,
-                config,
-                spans,
-            },
-        }
+    pub fn new(deps: AgentTurnCtx) -> Self {
+        Self { deps }
     }
 }
 

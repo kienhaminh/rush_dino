@@ -1,21 +1,65 @@
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveTime, Utc};
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 
 use rushdino_common::{AppError, Result};
 
-use super::{Epoch, EpochSnapshot};
+use super::{last_window_start, Epoch, EpochSnapshot, PromptVariant};
 
 const EPOCH_COLUMNS: &str = "e.id, e.digest, e.layers_json, e.agents_json, e.tool_digest";
 
 pub struct EpochStore {
     pool: Arc<SqlitePool>,
+    window: Option<NaiveTime>,
+}
+
+pub struct ConversationBinding {
+    pub epoch: Epoch,
+    pub bound_at: DateTime<Utc>,
+    pub variant: PromptVariant,
 }
 
 impl EpochStore {
-    pub fn new(pool: Arc<SqlitePool>) -> Self {
-        Self { pool }
+    pub fn new(pool: Arc<SqlitePool>, window: Option<NaiveTime>) -> Self {
+        Self { pool, window }
+    }
+
+    /// The conversation's Epoch for the next request, crossing a boundary when
+    /// it has none, it was built for another variant, the tool set changed, or
+    /// the scheduled window passed.
+    pub async fn conversation_epoch(
+        &self,
+        conversation_id: &str,
+        variant: PromptVariant,
+        fresh: EpochSnapshot,
+    ) -> Result<Epoch> {
+        if let Some(binding) = self.conversation_binding(conversation_id).await? {
+            let window_passed = self
+                .window
+                .and_then(|time| last_window_start(chrono::Local::now(), time))
+                .is_some_and(|start| binding.bound_at < start);
+            if binding.variant == variant
+                && binding.epoch.snapshot.tool_digest == fresh.tool_digest
+                && !window_passed
+            {
+                return Ok(binding.epoch);
+            }
+        }
+        self.rebind_conversation(conversation_id, variant, fresh)
+            .await
+    }
+
+    pub async fn rebind_conversation(
+        &self,
+        conversation_id: &str,
+        variant: PromptVariant,
+        fresh: EpochSnapshot,
+    ) -> Result<Epoch> {
+        let epoch = self.capture(fresh).await?;
+        self.bind_conversation(conversation_id, &epoch.id, variant)
+            .await?;
+        Ok(epoch)
     }
 
     /// Stores `snapshot`, or returns the existing Epoch with the same digest.
@@ -44,9 +88,9 @@ impl EpochStore {
     pub async fn conversation_binding(
         &self,
         conversation_id: &str,
-    ) -> Result<Option<(Epoch, DateTime<Utc>)>> {
+    ) -> Result<Option<ConversationBinding>> {
         let row = sqlx::query(&format!(
-            "SELECT {EPOCH_COLUMNS}, c.bound_at FROM conversation_epochs c JOIN prompt_epochs e ON e.id = c.epoch_id WHERE c.conversation_id = ?1"
+            "SELECT {EPOCH_COLUMNS}, c.bound_at, c.variant FROM conversation_epochs c JOIN prompt_epochs e ON e.id = c.epoch_id WHERE c.conversation_id = ?1"
         ))
         .bind(conversation_id)
         .fetch_optional(self.pool.as_ref())
@@ -56,19 +100,29 @@ impl EpochStore {
             let bound_at = DateTime::parse_from_rfc3339(&bound_at)
                 .map_err(|e| AppError::Agent(format!("invalid epoch bound_at: {e}")))?
                 .with_timezone(&Utc);
-            Ok((map_epoch(&row)?, bound_at))
+            Ok(ConversationBinding {
+                epoch: map_epoch(&row)?,
+                bound_at,
+                variant: PromptVariant::parse(row.get("variant")),
+            })
         })
         .transpose()
     }
 
-    pub async fn bind_conversation(&self, conversation_id: &str, epoch_id: &str) -> Result<()> {
+    async fn bind_conversation(
+        &self,
+        conversation_id: &str,
+        epoch_id: &str,
+        variant: PromptVariant,
+    ) -> Result<()> {
         sqlx::query(
-            "INSERT INTO conversation_epochs (conversation_id, epoch_id, bound_at) VALUES (?1, ?2, ?3)
-             ON CONFLICT(conversation_id) DO UPDATE SET epoch_id = excluded.epoch_id, bound_at = excluded.bound_at",
+            "INSERT INTO conversation_epochs (conversation_id, epoch_id, bound_at, variant) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(conversation_id) DO UPDATE SET epoch_id = excluded.epoch_id, bound_at = excluded.bound_at, variant = excluded.variant",
         )
         .bind(conversation_id)
         .bind(epoch_id)
         .bind(Utc::now().to_rfc3339())
+        .bind(variant.as_str())
         .execute(self.pool.as_ref())
         .await?;
         Ok(())
