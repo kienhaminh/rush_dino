@@ -21,11 +21,28 @@ extension AppStore {
             metricsLoading = false
             metricsError = "Metrics could not be loaded. Check the connection and retry."
         }
+        await loadTokenAnalytics()
     }
 
     func selectMetricsRange(_ range: MetricsRange) {
         guard range != metricsRange else { return }
         metricsRange = range
         Task { await loadMetricsReport() }
+    }
+
+    func loadTokenAnalytics() async {
+        guard let api else { return }
+        await tokenAnalytics.load(api: api, since: metricsRange.since())
+    }
+
+    func selectMetricsSection(_ section: TokenAnalytics.Section) {
+        guard section != tokenAnalytics.section else { return }
+        tokenAnalytics.section = section
+        Task { await loadTokenAnalytics() }
+    }
+
+    /// Opens a trace from a Metrics item in the trace panel.
+    func openMetricsTrace(_ traceID: String) {
+        traceTarget = TraceTarget(traceID: traceID, scope: TraceQuery())
     }
 }

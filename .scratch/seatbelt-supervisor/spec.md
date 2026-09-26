@@ -46,7 +46,7 @@ but never a release pass; it records the specific remaining decision for the use
 | Server / SystemBroker | Authenticate, admit, reserve limits, bind Project/task/grant, persist receipts, expose adapters | Owns business state and operator approval; never lets agent input choose its principal |
 | Separate Supervisor | Own admitted domains; launch, collect output, enforce deadlines, stop, journal observations | Receives immutable execution grants and narrow internal control authority, not operator credentials |
 | Seatbelt launcher | Compile/apply the validated resource policy before workload effects | No raw agent-supplied SBPL or unrestricted fallback |
-| Native lifetime backend | Enforce domain membership, identity-safe control and termination independent of owner failure | Concrete primitive is S02/S03's proof obligation, not a PID list or process group |
+| Native lifetime backend | Enforce domain membership that survives owner failure, identity-safe control and termination | Concrete primitive is S02/S03's proof obligation, not a PID list or process group |
 | Workload / task-mode CLI | Execute admitted argv, use only scoped command channel | Never receives Supervisor administration or operator API authority |
 
 The Supervisor is a new small Rust executable, proposed `rushdino-supervisor` in
@@ -152,9 +152,11 @@ Prototype qualification targets, to be pinned or explicitly revised with evidenc
 before #92 passes: authenticated server heartbeat every 2 seconds; detect loss within
 6 seconds of last valid heartbeat; graceful stop up to 2 seconds; force/confirmation up
 to 3 additional seconds; externally observe for 5 seconds after the shutdown bound.
-Thus explicit stop aims at confirmed stoppage within 5 seconds, server loss within 11
-seconds of the last valid heartbeat. Actual Supervisor/owner death must also have an
-independently enforced, predeclared bound no greater than 11 seconds for this candidate.
+Thus explicit stop aims at confirmed stoppage within 5 seconds. Owner loss is not a stop
+trigger (see Owner-loss decision): server, Supervisor or combined loss leaves the
+execution running under its Seatbelt policy and task deadline. The Supervisor enforces
+the deadline while it is alive; after combined loss, recovery enforces it at next start.
+No bound is claimed while no RushDino process runs.
 These are acceptance targets, not measured current guarantees. Invalid heartbeats
 never extend authority. Task/process expiry is never extended by a healthy heartbeat.
 
@@ -173,8 +175,10 @@ does not establish the required invariant.
 Recovery treats trusted domain evidence as authoritative for liveness and the server
 ledger as authoritative for admission/business outcome. Reconnect only to an
 authenticated identity/generation; revoke old task credentials. In M1 a domain already
-stopping due to server loss cannot be revived by recovery. Reattach for observation and
-cleanup, never automatic continuation or replay. Host reboot ends old host processes
+stopping cannot be revived by recovery. Recovery adopts every still-running domain by its
+persisted domain label, verified against kernel evidence, and continues managing it:
+output (written to domain-private files, not pipes owned by the dead process), deadline,
+cancel and completion. A pending intent is never relaunched or replayed. Host reboot ends old host processes
 but does not prove their earlier effects succeeded; old handles cannot address new PIDs.
 
 `execution.reconcile` remains operator/trusted-runtime only, with expected version and
@@ -244,7 +248,7 @@ M1. Do not mock membership, filesystem/network effects or process termination.
 | --- | --- | --- |
 | L11/L13/L14 resource portion, H02 confinement fixtures | Allowed build works; outside resources, inherited authority and ambient delegation denied | S01 |
 | L01/L02/L06/L07/L08/L10 membership/control portion | Membership and confinement precede every member's first effect; they survive fork/exec/session changes; atomic control preserves unrelated sentinel | S02 |
-| L03/L04/L05/L08/L09/L11/L12 owner/protocol portion | Independent server/owner death bounds; launch race recovery; no replay or false cleanup success | S03 |
+| L03/L04/L05/L08/L09/L11/L12 owner/protocol portion | Owner-loss adoption without false member or miss; launch race recovery; no replay or false cleanup success | S03 |
 | L14 packaging and all qualified scenarios | Same boundary in supported signed package; useful host-tool execution and retained evidence | S04, #92 |
 | All L01–L14 and parent A05/A07/A08/A15/A29 | Same guarantees through production admission, receipts, stop and recovery | #98/#99/#105/#107 |
 
@@ -306,3 +310,15 @@ Out of scope: VM/container/remote execution, Linux, root or system-extension ins
 new entitlements, a restricted no-fork tool catalog, M5 background service enablement,
 new agent scopes, PTYs, rollback of completed effects, redesigning Plan/Playbook,
 automatic replay of uncertain work, or a promise that all macOS configurations work.
+
+## Owner-loss decision (2026-09-26)
+
+Operator decision after the #141 follow-up: RushDino does **not** require a bounded kill after server/Supervisor death. Reason: no unprivileged in-scope macOS 26 primitive kills a process set on owner death (XNU review in #141); only launchd survives combined loss, and no native macOS agent tool provides this guarantee.
+
+- Owner loss (server, Supervisor, or both) is not a stop trigger. The execution continues under its Seatbelt policy and task deadline.
+- If only the server dies, the Supervisor keeps running and enforcing deadlines; the restarted server re-authenticates and adopts.
+- After combined loss, the next start adopts every still-running domain via its persisted domain label and continues managing it (output, deadline, cancel). Expired deadlines and pending cancels are enforced at adoption. Nothing is enforced while no RushDino process runs.
+- Output goes to domain-private files so adoption can resume it.
+- Unchanged: membership before first effect, identity-safe stop, explicit stop ≤5 s, no replay of pending intents, no revival of stopping domains, `unconfirmed` + holds when evidence is absent.
+- No launchd agent, background service or entitlement is added by this decision.
+- This decision supersedes every earlier owner-death bound or owner-failure shutdown requirement in this spec, the lifetime addendum and #141–#143.

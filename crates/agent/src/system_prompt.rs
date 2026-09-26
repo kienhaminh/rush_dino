@@ -28,6 +28,22 @@ impl PromptLayers {
     pub fn full_prompt(&self) -> String {
         self.as_vec().join("\n\n")
     }
+
+    /// `(name, entry line)` of each skill listed under `## Skills` in L2.
+    pub fn skill_index(&self) -> Vec<(String, String)> {
+        let Some(start) = self.l2_slow.find("## Skills\n") else {
+            return Vec::new();
+        };
+        self.l2_slow[start..]
+            .lines()
+            .skip(1)
+            .take_while(|line| !line.is_empty() && !line.starts_with('#'))
+            .filter_map(|line| {
+                let name = line.strip_prefix("- ")?.split(": ").next()?;
+                Some((name.to_owned(), line.to_owned()))
+            })
+            .collect()
+    }
 }
 
 #[derive(Clone)]

@@ -126,6 +126,14 @@ pub async fn build_app_with_state(
         .route("/api/logs", get(routes::logs::get_logs))
         .route("/api/metrics", get(routes::metrics::get_metrics))
         .route(
+            "/api/metrics/compare",
+            get(routes::metrics_compare::compare),
+        )
+        .route(
+            "/api/metrics/bottlenecks",
+            get(routes::metrics_bottlenecks::bottlenecks),
+        )
+        .route(
             "/api/coding-agents",
             get(routes::coding_agents::list_coding_agents),
         )
@@ -243,6 +251,8 @@ pub async fn build_app_with_state(
             "/api/conversations/:id/epoch/refresh",
             post(routes::conversations::refresh_epoch),
         )
+        .route("/api/epochs", get(routes::epochs::list_epochs))
+        .route("/api/epochs/:a/diff/:b", get(routes::epochs::diff_epochs))
         .route(
             "/api/experiments",
             get(routes::experiments::list_experiments).post(routes::experiments::create_experiment),

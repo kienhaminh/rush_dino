@@ -122,6 +122,7 @@ final class AppStore {
     var metricsRange: MetricsRange = .week
     var metricsLoading = false
     var metricsError: String?
+    let tokenAnalytics = TokenAnalytics()
 
     var projects: [ProjectSummary] = []
     var selectedProjectID: String?

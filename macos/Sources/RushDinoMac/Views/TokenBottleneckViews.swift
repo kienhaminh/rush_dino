@@ -1,0 +1,228 @@
+import RushDinoCore
+import SwiftUI
+
+/// Rankings of where tokens go; each item opens its trace in the trace panel.
+struct BottlenecksPane: View {
+    @Bindable var store: AppStore
+
+    var body: some View {
+        if let ranked = store.tokenAnalytics.bottlenecks {
+            VStack(alignment: .leading, spacing: 16) {
+                RankedSection(title: "Prompt parts", empty: ranked.promptParts.isEmpty) {
+                    ForEach(ranked.promptParts) { item in
+                        RankedRow(
+                            title: item.within.map { "\(item.part) (in \($0))" } ?? item.part,
+                            detail: "\(MetricsFormat.compact(item.tokens)) tokens · \(share(item.share)) of prompt",
+                            traceID: item.traceIds.first,
+                            open: store.openMetricsTrace
+                        )
+                    }
+                }
+                RankedSection(title: "Tools", empty: ranked.tools.isEmpty) {
+                    ForEach(ranked.tools) { item in
+                        RankedRow(
+                            title: item.name,
+                            detail: "\(item.calls) calls · \(MetricsFormat.compact(item.resultTokens)) result tokens "
+                                + "(mean \(MetricsFormat.compact(Int(item.meanResultTokens)))) · "
+                                + "\(MetricsFormat.compact(item.carriedTokens)) re-sent later",
+                            traceID: item.traceIds.first,
+                            open: store.openMetricsTrace
+                        )
+                    }
+                }
+                RankedSection(title: "Skills", empty: ranked.skills.items.isEmpty) {
+                    Meta(text: ranked.skills.note)
+                    ForEach(ranked.skills.items) { item in
+                        RankedRow(
+                            title: item.name,
+                            detail: "index \(item.indexEntryTokens) × calls = \(MetricsFormat.compact(item.indexTokens)) · "
+                                + "\(item.reads) reads, \(MetricsFormat.compact(item.readTokens)) tokens · turn "
+                                + "\(turnTokens(item.meanTurnTokensWithRead)) with vs \(turnTokens(item.meanTurnTokensWithoutRead)) without",
+                            traceID: item.traceIds.first,
+                            open: store.openMetricsTrace
+                        )
+                    }
+                }
+                RankedSection(title: "Cache breaks", empty: ranked.cacheBreaks.isEmpty) {
+                    ForEach(ranked.cacheBreaks) { item in
+                        RankedRow(
+                            title: item.conversationId + (item.agentId.map { " · \($0)" } ?? ""),
+                            detail: "\(item.breaks) prefix changes · \(MetricsFormat.compact(item.cacheWriteTokensAfter)) cache-write tokens after",
+                            traceID: item.traceIds.first,
+                            open: store.openMetricsTrace
+                        )
+                    }
+                }
+                RankedSection(title: "Loops", empty: ranked.loops.isEmpty) {
+                    ForEach(ranked.loops) { item in
+                        RankedRow(
+                            title: item.conversationId ?? item.agentId ?? item.traceId,
+                            detail: "\(item.llmCalls) LLM calls · \(item.toolCalls) tool calls · "
+                                + "\(MetricsFormat.compact(item.totalTokens)) tokens",
+                            traceID: item.traceId,
+                            open: store.openMetricsTrace
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private func share(_ value: Double?) -> String {
+        value?.formatted(.percent.precision(.fractionLength(1))) ?? "—"
+    }
+
+    private func turnTokens(_ value: Double?) -> String {
+        value.map { MetricsFormat.compact(Int($0.rounded())) } ?? "—"
+    }
+}
+
+private struct RankedSection<Content: View>: View {
+    let title: String
+    let empty: Bool
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Eyebrow(text: title)
+            if empty {
+                Meta(text: "Nothing ranked in this range.")
+            } else {
+                content
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .card(fill: Theme.panel)
+    }
+}
+
+private struct RankedRow: View {
+    let title: String
+    let detail: String
+    let traceID: String?
+    let open: @MainActor (String) -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: Theme.secondary, weight: .medium))
+                Meta(text: detail).lineLimit(2)
+            }
+            Spacer()
+            if let traceID {
+                Button {
+                    open(traceID)
+                } label: {
+                    Image(systemName: "point.3.connected.trianglepath.dotted")
+                }
+                .buttonStyle(.borderless)
+                .hoverHint("Open trace")
+            }
+        }
+    }
+}
+
+/// A conversation's Epoch history and the diff of two of its Epochs.
+struct EpochsPane: View {
+    @Bindable var store: AppStore
+
+    private var analytics: TokenAnalytics { store.tokenAnalytics }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Picker("Conversation", selection: Binding(
+                    get: { analytics.epochConversationID },
+                    set: { value in
+                        analytics.epochConversationID = value
+                        analytics.epochA = nil
+                        analytics.epochB = nil
+                        Task { await store.loadTokenAnalytics() }
+                    }
+                )) {
+                    Text("Desktop").tag(AppStore.defaultDesktopConversationID)
+                    ForEach(store.conversations.filter { $0.id != AppStore.defaultDesktopConversationID }) {
+                        Text($0.title ?? $0.id).tag($0.id)
+                    }
+                }
+                .frame(maxWidth: 320)
+                epochPicker("A", selection: Binding(get: { analytics.epochA }, set: { analytics.epochA = $0 }))
+                epochPicker("B", selection: Binding(get: { analytics.epochB }, set: { analytics.epochB = $0 }))
+            }
+            RankedSection(title: "Epoch history", empty: analytics.epochs.isEmpty) {
+                ForEach(analytics.epochs) { epoch in
+                    HStack {
+                        Text(epoch.epochId).font(.system(size: Theme.secondary, design: .monospaced))
+                        Spacer()
+                        Meta(text: "\(MetricsFormat.compact(epoch.staticTokens)) static tokens · \(epoch.skills) skills · \(epoch.agents) agents · bound \(epoch.boundAt)")
+                    }
+                }
+            }
+            if let diff = analytics.epochDiff {
+                EpochDiffCard(diff: diff)
+            }
+        }
+    }
+
+    private func epochPicker(_ label: String, selection: Binding<String?>) -> some View {
+        Picker(label, selection: Binding(
+            get: { selection.wrappedValue ?? "" },
+            set: { value in
+                selection.wrappedValue = value.isEmpty ? nil : value
+                Task { await store.loadTokenAnalytics() }
+            }
+        )) {
+            ForEach(analytics.epochs) { Text(String($0.epochId.suffix(8))).tag($0.epochId) }
+        }
+        .frame(maxWidth: 180)
+    }
+}
+
+private struct EpochDiffCard: View {
+    let diff: EpochDiffResponse
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Eyebrow(text: diff.empty ? "No changes" : "Changes")
+            Meta(text: "Static prompt \(diff.staticTokens.a) → \(diff.staticTokens.b) tokens (\(DeltaFormat.tokens(Double(diff.staticTokens.delta)))) · "
+                + (diff.toolDigestChanged ? "tool set changed" : "tool set unchanged"))
+            if let measured = diff.measured {
+                Meta(text: "Measured prompt / call \(DeltaFormat.tokens(measured.promptTokensPerCall.delta)) · "
+                    + "prompt / turn \(DeltaFormat.tokens(measured.delta.tokensPerTurn.prompt)) · "
+                    + "cost / turn \(DeltaFormat.microUsd(measured.delta.costPerTurnMicroUsd))")
+            }
+            names("Skills", diff.skills)
+            names("Agents", diff.agents)
+            ForEach(diff.layers.filter(\.changed)) { layer in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(layer.layer): \(layer.tokensA) → \(layer.tokensB) tokens")
+                        .font(.system(size: Theme.secondary, weight: .medium))
+                    ForEach(Array(layer.removedLines.enumerated()), id: \.offset) { line in
+                        Text("− " + line.element).foregroundStyle(Theme.brick)
+                    }
+                    ForEach(Array(layer.addedLines.enumerated()), id: \.offset) { line in
+                        Text("+ " + line.element).foregroundStyle(Theme.moss)
+                    }
+                }
+                .font(.system(size: Theme.micro, design: .monospaced))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .card(fill: Theme.panel)
+    }
+
+    @ViewBuilder
+    private func names(_ title: String, _ diff: NamedDiff) -> some View {
+        let lines: [String] = diff.added.map { "+ \($0.name) (\($0.tokens) tokens)" }
+            + diff.removed.map { "− \($0.name) (\($0.tokens) tokens)" }
+            + diff.changed.map { "~ \($0.name) (\(DeltaFormat.tokens(Double($0.delta))) tokens)" }
+        if !lines.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: Theme.secondary, weight: .medium))
+                ForEach(lines, id: \.self) { Meta(text: $0) }
+            }
+        }
+    }
+}

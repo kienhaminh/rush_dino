@@ -126,17 +126,72 @@ impl EpochStore {
         epoch_id: &str,
         variant: PromptVariant,
     ) -> Result<()> {
+        let bound_at = Utc::now().to_rfc3339();
+        let mut tx = self.pool.begin().await?;
         sqlx::query(
             "INSERT INTO conversation_epochs (conversation_id, epoch_id, bound_at, variant) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(conversation_id) DO UPDATE SET epoch_id = excluded.epoch_id, bound_at = excluded.bound_at, variant = excluded.variant",
         )
         .bind(conversation_id)
         .bind(epoch_id)
-        .bind(Utc::now().to_rfc3339())
+        .bind(&bound_at)
         .bind(variant.as_str())
-        .execute(self.pool.as_ref())
+        .execute(&mut *tx)
         .await?;
+        sqlx::query(
+            "INSERT INTO conversation_epoch_history (conversation_id, epoch_id, bound_at)
+             SELECT ?1, ?2, ?3 WHERE COALESCE((SELECT epoch_id FROM conversation_epoch_history
+               WHERE conversation_id = ?1 ORDER BY bound_at DESC, rowid DESC LIMIT 1), '') <> ?2",
+        )
+        .bind(conversation_id)
+        .bind(epoch_id)
+        .bind(&bound_at)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
         Ok(())
+    }
+
+    pub async fn get(&self, epoch_id: &str) -> Result<Option<Epoch>> {
+        let row = sqlx::query(&format!(
+            "SELECT {EPOCH_COLUMNS} FROM prompt_epochs e WHERE e.id = ?1"
+        ))
+        .bind(epoch_id)
+        .fetch_optional(self.pool.as_ref())
+        .await?;
+        row.as_ref().map(map_epoch).transpose()
+    }
+
+    /// Epochs the conversation has been bound to, oldest first, with bound time.
+    pub async fn conversation_history(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Vec<(Epoch, String)>> {
+        let rows = sqlx::query(&format!(
+            "SELECT {EPOCH_COLUMNS}, h.bound_at FROM conversation_epoch_history h \
+             JOIN prompt_epochs e ON e.id = h.epoch_id WHERE h.conversation_id = ?1 \
+             ORDER BY h.bound_at, h.rowid"
+        ))
+        .bind(conversation_id)
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        rows.iter()
+            .map(|row| Ok((map_epoch(row)?, row.try_get("bound_at")?)))
+            .collect()
+    }
+
+    /// The Plan run's Epoch with its bound time; a run keeps one Epoch.
+    pub async fn plan_run_history(&self, plan_id: &str) -> Result<Vec<(Epoch, String)>> {
+        let rows = sqlx::query(&format!(
+            "SELECT {EPOCH_COLUMNS}, p.bound_at FROM plan_run_epochs p \
+             JOIN prompt_epochs e ON e.id = p.epoch_id WHERE p.plan_id = ?1"
+        ))
+        .bind(plan_id)
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        rows.iter()
+            .map(|row| Ok((map_epoch(row)?, row.try_get("bound_at")?)))
+            .collect()
     }
 
     /// Binds `epoch_id` to the Plan run unless it already has one; returns the bound Epoch.

@@ -7,20 +7,21 @@ RushDino is a local AI assistant platform: a Rust workspace with an Axum API ser
 - Highly prefer E2E tests as the sole testing mechanism. Use them to verify complex features work. At the end of E2E tests, produce a verifiable and repeatable artifact.
 - If you must test a system in isolation, first write down all the ways it could fail, then write the code.
 - Keep comments rare and short. Don't add comments that explain why the code was written this way, what it replaced, or workarounds (e.g. `// Custom disclosure: the system one floats at the far right on hover.`); the code and commit message carry that.
+- Clean legacy or dead code you found while doing tasks.
 
 ## Layout
 
-| Path                                    | Role                                                                                                                                        |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `crates/common`                         | Config (`config.rs`), SQLite pool + migrations (`db.rs`, `migrations/`), shared models, Plan graph types                                    |
+| Path                                    | Role                                                                                                                                                                                                                                               |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `crates/common`                         | Config (`config.rs`), SQLite pool + migrations (`db.rs`, `migrations/`), shared models, Plan graph types                                                                                                                                           |
 | `crates/server`                         | Axum server binary `rushdino-server`: `routes/`, WebSocket chat, approval/guardrail gates, `orchestration/` (Plan dispatch, Plan store), `coding_agents/` (local coding-agent CLIs: detection, headless Claude Code runs behind the approval gate) |
-| `crates/agent`                          | Agent engine (`engine_*.rs`), agent team, Plan node execution, cron, compaction                                                             |
-| `crates/providers`                      | LLM providers (OpenAI-compatible, Anthropic) + model catalog                                                                                |
-| `crates/security`                       | Policy, audit, HMAC auth, taint, guardrails, rate limits, validation                                                                        |
-| `crates/cli`                            | Binary `rushdino` (init/start/stop/upgrade, Plan repair commands)                                                                           |
-| `crates/auth`, `crates/knowledge-graph` | OAuth PKCE, local SQLite knowledge graph                                                                                                    |
-| `macos/`                                | Desktop client: SwiftUI Swift package, binary `RushDino`; bundles and launches `rushdino-server`                                            |
-| `landing/` (Next.js)                    | Separate npm project; commands in its `package.json`                                                                                        |
+| `crates/agent`                          | Agent engine (`engine_*.rs`), agent team, Plan node execution, cron, compaction                                                                                                                                                                    |
+| `crates/providers`                      | LLM providers (OpenAI-compatible, Anthropic) + model catalog                                                                                                                                                                                       |
+| `crates/security`                       | Policy, audit, HMAC auth, taint, guardrails, rate limits, validation                                                                                                                                                                               |
+| `crates/cli`                            | Binary `rushdino` (init/start/stop/upgrade, Plan repair commands)                                                                                                                                                                                  |
+| `crates/auth`, `crates/knowledge-graph` | OAuth PKCE, local SQLite knowledge graph                                                                                                                                                                                                           |
+| `macos/`                                | Desktop client: SwiftUI Swift package, binary `RushDino`; bundles and launches `rushdino-server`                                                                                                                                                   |
+| `landing/` (Next.js)                    | Separate npm project; commands in its `package.json`                                                                                                                                                                                               |
 
 ## Build and verify
 

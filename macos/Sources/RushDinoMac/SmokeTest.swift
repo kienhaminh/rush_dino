@@ -42,6 +42,7 @@ enum SmokeTest {
             try await chatControlsRoundTrip(api)
             try await settingsRoundTrip(api)
             try await autonomyRoundTrip(api)
+            try await tokenAnalyticsRoundTrip(api)
             return 0
         } catch {
             print("smoke: FAILED: \(error.localizedDescription)")

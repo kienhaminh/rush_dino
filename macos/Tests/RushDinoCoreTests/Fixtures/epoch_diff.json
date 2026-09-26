@@ -1,0 +1,185 @@
+{
+ "agentPromptTokens": {
+  "a": 9,
+  "b": 9,
+  "delta": 0
+ },
+ "agents": {
+  "added": [],
+  "changed": [],
+  "removed": []
+ },
+ "empty": false,
+ "epochA": "epoch_5185d416d2e944beb9685c5590d3daca",
+ "epochB": "epoch_9f97ffff178a49f2bb39f78e3d46f3ae",
+ "layers": [
+  {
+   "addedLines": [],
+   "changed": false,
+   "layer": "l1Static",
+   "removedLines": [],
+   "tokensA": 3750,
+   "tokensB": 3750
+  },
+  {
+   "addedLines": [
+    "- diff-probe: Probe skill whose description grew to explain every step it covers in detail"
+   ],
+   "changed": true,
+   "layer": "l2Slow",
+   "removedLines": [
+    "- diff-probe: Probe skill"
+   ],
+   "tokensA": 189,
+   "tokensB": 205
+  },
+  {
+   "addedLines": [],
+   "changed": false,
+   "layer": "l3Fast",
+   "removedLines": [],
+   "tokensA": 194,
+   "tokensB": 194
+  }
+ ],
+ "measured": {
+  "a": {
+   "cacheHitRate": 0.0,
+   "calls": 1,
+   "costMicroUsd": 3808,
+   "costPerTurnMicroUsd": 3808.0,
+   "failureRate": 0.0,
+   "failureRateByClass": {},
+   "failures": 0,
+   "latencyP50Ms": 4.0,
+   "latencyP95Ms": 4.0,
+   "llmIterationsPerTurn": 1.0,
+   "meanPromptBreakdown": {
+    "agentIndex": 45.0,
+    "ephemeralContext": 0.0,
+    "history": 2.0,
+    "l1Static": 4111.0,
+    "l2Slow": 207.0,
+    "l3Fast": 213.0,
+    "skillIndex": 115.0,
+    "toolDefinitions": 4959.0,
+    "toolResults": 0.0,
+    "unattributed": 9.0
+   },
+   "sampleTraceIds": [
+    "b8356091-0213-4774-a534-f33621772f2f"
+   ],
+   "tokens": {
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "completion": 5,
+    "prompt": 9501
+   },
+   "tokensPerTurn": {
+    "cacheRead": 0.0,
+    "cacheWrite": 0.0,
+    "completion": 5.0,
+    "prompt": 9501.0
+   },
+   "toolCalls": 0,
+   "toolCallsPerTurn": 0.0,
+   "turns": 1
+  },
+  "b": {
+   "cacheHitRate": 0.0,
+   "calls": 1,
+   "costMicroUsd": 3826,
+   "costPerTurnMicroUsd": 3826.0,
+   "failureRate": 0.0,
+   "failureRateByClass": {},
+   "failures": 0,
+   "latencyP50Ms": 4.0,
+   "latencyP95Ms": 4.0,
+   "llmIterationsPerTurn": 1.0,
+   "meanPromptBreakdown": {
+    "agentIndex": 45.0,
+    "ephemeralContext": 0.0,
+    "history": 8.0,
+    "l1Static": 4116.0,
+    "l2Slow": 225.0,
+    "l3Fast": 213.0,
+    "skillIndex": 134.0,
+    "toolDefinitions": 4966.0,
+    "toolResults": 0.0,
+    "unattributed": 17.0
+   },
+   "sampleTraceIds": [
+    "991b86b4-250f-4719-9fec-1ea70bfec167"
+   ],
+   "tokens": {
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "completion": 5,
+    "prompt": 9545
+   },
+   "tokensPerTurn": {
+    "cacheRead": 0.0,
+    "cacheWrite": 0.0,
+    "completion": 5.0,
+    "prompt": 9545.0
+   },
+   "toolCalls": 0,
+   "toolCallsPerTurn": 0.0,
+   "turns": 1
+  },
+  "delta": {
+   "cacheHitRate": 0.0,
+   "calls": 0,
+   "costPerTurnMicroUsd": 18.0,
+   "failureRate": 0.0,
+   "failureRateByClass": {},
+   "latencyP50Ms": 0.0,
+   "latencyP95Ms": 0.0,
+   "llmIterationsPerTurn": 0.0,
+   "meanPromptBreakdown": {
+    "agentIndex": 0.0,
+    "ephemeralContext": 0.0,
+    "history": 6.0,
+    "l1Static": 5.0,
+    "l2Slow": 18.0,
+    "l3Fast": 0.0,
+    "skillIndex": 19.0,
+    "toolDefinitions": 7.0,
+    "toolResults": 0.0,
+    "unattributed": 8.0
+   },
+   "tokensPerTurn": {
+    "cacheRead": 0.0,
+    "cacheWrite": 0.0,
+    "completion": 0.0,
+    "prompt": 44.0
+   },
+   "toolCalls": 0,
+   "toolCallsPerTurn": 0.0,
+   "turns": 0
+  },
+  "promptTokensPerCall": {
+   "a": 9501.0,
+   "b": 9545.0,
+   "delta": 44.0
+  }
+ },
+ "skills": {
+  "added": [],
+  "changed": [
+   {
+    "delta": 16,
+    "name": "diff-probe",
+    "tokensA": 6,
+    "tokensB": 22
+   }
+  ],
+  "removed": []
+ },
+ "staticTokens": {
+  "a": 4133,
+  "b": 4149,
+  "delta": 16
+ },
+ "toolDigestChanged": false
+}
