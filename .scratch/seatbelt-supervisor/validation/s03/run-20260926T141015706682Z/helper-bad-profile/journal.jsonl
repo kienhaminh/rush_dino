@@ -1,0 +1,2 @@
+{"mac":"8d510cc64c87ca8a36dda744ebd644bbdb5b034fd20dd200320abd88c21cff37","r":{"boot":"35514757-E4B0-4DB6-B094-28137872087B","continuous":130690.48852,"journal_errors":[],"kind":"generation","pid":74550,"prev":"","quarantined":null,"seq":1,"sup_gen":1,"wall":1790432071.8694232}}
+{"mac":"a5e52c2b54a6aaffd10898b16a5df2a5c3bef56c8295e2916cea812de4c8dad5","r":{"continuous":130690.52604,"kind":"server","prev":"8d510cc64c87ca8a36dda744ebd644bbdb5b034fd20dd200320abd88c21cff37","seq":2,"server_gen":1,"wall":1790432071.906944}}

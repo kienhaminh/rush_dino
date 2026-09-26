@@ -126,3 +126,12 @@ root's parent is the unsandboxed Supervisor, and `ptrace` attach reparents to th
 - The outside noise sample must be live, set-id (euid 0 with the current real uid),
   started after T0 and alive through the stop; `/usr/bin/top -l <n>` self-terminates, needs
   no authentication and writes only to `/dev/null`.
+
+## Member exit between scan and signal
+
+Found by S03: a member that exits after it is classified but before its signal makes
+`proc_signal_with_audittoken` return `ESRCH` (verified for exited and zombie targets).
+Counting that as a signal error made a clean stop `unconfirmed`. `ESRCH` for an audit
+token means that exact identity no longer exists, so the row is not a live member; the
+remembered identity is still checked by generation before confirmation. Any other
+signal failure still blocks confirmation.
