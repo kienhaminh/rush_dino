@@ -82,3 +82,16 @@ _Avoid_: Benchmark, eval set
 
 **Drift run**:
 A Suite run a schedule starts against the current configuration; the operator creates and enables the schedule, and the results are for review only.
+
+### Plugins
+
+**Plugin**:
+A locally installed, versioned package that RushDino authors for itself, made of one or more Contributions and a manifest of the permissions they need.
+_Avoid_: Extension, add-on, module
+
+**Extension point**:
+A slot RushDino defines for Plugins to fill (tool, hook, verifier, evaluator, trigger, Plan node type, ...), each with its own contract and risk tier.
+_Avoid_: Hook point, slot
+
+**Contribution**:
+One thing a Plugin adds at exactly one Extension point.
