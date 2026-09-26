@@ -457,7 +457,15 @@ impl TaskCli {
         ev.record(
             case,
             "cli",
-            json!({"args": args, "exit": out.code, "stdout": redact(&out.stdout, &self.base), "stderr": redact(&out.stderr, &self.base)}),
+            json!({
+                "args": args
+                    .iter()
+                    .map(|a| redact(a, &self.base).replace(&self.args_dir.path().display().to_string(), "<args>"))
+                    .collect::<Vec<_>>(),
+                "exit": out.code,
+                "stdout": redact(&out.stdout, &self.base),
+                "stderr": redact(&out.stderr, &self.base),
+            }),
         );
         out.envelope()
     }
