@@ -8,8 +8,8 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 use rushdino_agent::{
-    experiments::{Trial, TrialInput, VariantView},
-    workspace_fork::{self, ApplyReport, Diff, Limits},
+    experiments::{workspace_limits, Trial, TrialInput, VariantView},
+    workspace_fork::{self, ApplyReport, Diff},
     TrialRun,
 };
 use rushdino_common::{AppConfig, AppError, CredentialsConfig, RefusalKind, Result};
@@ -93,13 +93,8 @@ pub async fn run_trials(
         None => None,
     };
     if let Some(path) = workspace.clone() {
-        let limits = Limits {
-            max_bytes: config.experiments.max_workspace_bytes,
-            max_files: config.experiments.max_workspace_files,
-        };
-        tokio::task::spawn_blocking(move || workspace_fork::measure(&path, limits))
-            .await
-            .map_err(|e| AppError::Agent(format!("measure task failed: {e}")))??;
+        let limits = workspace_limits(&config.experiments);
+        workspace_fork::blocking(move || workspace_fork::measure(&path, limits)).await?;
     }
     let mut providers = Vec::new();
     for variant in &variants {
@@ -153,12 +148,17 @@ pub async fn apply_trial(
 ) -> Result<Json<ApplyReport>> {
     let engine = state.engine()?;
     let trial = engine.trials().trial(&trial_id).await?;
+    if trial.experiment_id != id {
+        return Err(AppError::NotFound(format!(
+            "trial {trial_id} in experiment {id}"
+        )));
+    }
     let input = engine.trials().input(&id, &trial.input_id).await?;
     let project = input.project_id.ok_or_else(|| {
         AppError::Validation(format!("trial {trial_id} ran without a project folder"))
     })?;
     let target = project_path(&state, &project).await?;
-    Ok(Json(engine.apply_trial(&id, &trial_id, target).await?))
+    Ok(Json(engine.apply_trial(&trial, target).await?))
 }
 
 async fn project_path(state: &AppState, project_id: &str) -> Result<PathBuf> {

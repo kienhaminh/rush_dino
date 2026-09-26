@@ -64,11 +64,26 @@ pub struct AgentRuntime {
     store: RunStore,
     lanes: Mutex<HashMap<String, ConversationLane>>,
     waiters: Mutex<HashMap<String, Arc<Notify>>>,
-    /// Background Trial runs by Experiment; outlives engine rebuilds.
-    pub(crate) trial_tasks: std::sync::Mutex<HashMap<String, Vec<tokio::task::JoinHandle<()>>>>,
+    /// Background Trial runs by Experiment.
+    trial_tasks: std::sync::Mutex<HashMap<String, Vec<tokio::task::JoinHandle<()>>>>,
 }
 
 impl AgentRuntime {
+    pub(crate) fn track_trials(&self, experiment_id: &str, task: tokio::task::JoinHandle<()>) {
+        let mut tasks = self.trial_tasks.lock().unwrap_or_else(|e| e.into_inner());
+        let running = tasks.entry(experiment_id.to_owned()).or_default();
+        running.retain(|task| !task.is_finished());
+        running.push(task);
+    }
+
+    pub(crate) fn take_trials(&self, experiment_id: &str) -> Vec<tokio::task::JoinHandle<()>> {
+        self.trial_tasks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(experiment_id)
+            .unwrap_or_default()
+    }
+
     pub fn new(pool: Arc<SqlitePool>) -> Self {
         Self {
             store: RunStore::new(pool),

@@ -9,7 +9,7 @@ use std::{
 use sqlx::SqlitePool;
 use walkdir::WalkDir;
 
-use rushdino_common::Result;
+use rushdino_common::{AppError, Result};
 
 use crate::{conversation::ConversationManager, cron_manager::CronManager, memory::MemoryManager};
 
@@ -26,9 +26,10 @@ impl TrialHome {
     pub async fn seed(live_home: &Path, live_pool: &SqlitePool, root: &Path) -> Result<Self> {
         fs::create_dir_all(root.join("tmp"))?;
         for item in fs::read_dir(live_home)? {
-            let path = item?.path();
+            let item = item?;
+            let path = item.path();
             if path.is_file() && path.extension().is_some_and(|e| e == "md") {
-                fs::copy(&path, root.join(path.file_name().expect("file has a name")))?;
+                fs::copy(&path, root.join(item.file_name()))?;
             }
         }
         let memory = live_home.join("memory");
@@ -37,10 +38,12 @@ impl TrialHome {
             .into_iter()
             .flatten()
         {
-            let rel = item
-                .path()
-                .strip_prefix(live_home)
-                .expect("under the live home");
+            let rel = item.path().strip_prefix(live_home).map_err(|_| {
+                AppError::Agent(format!(
+                    "{} is outside the live home",
+                    item.path().display()
+                ))
+            })?;
             if item.file_type().is_dir() {
                 fs::create_dir_all(root.join(rel))?;
             } else if item.file_type().is_file() {

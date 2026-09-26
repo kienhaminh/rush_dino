@@ -130,12 +130,15 @@ impl ServerServices {
         } = self;
         // Fail closed before any worker can start.
         let hmac_auth = resolve_hmac_auth(&config, &credentials)?;
-        rushdino_agent::sweep_trials(
+        if let Err(error) = rushdino_agent::sweep_trials(
             &rushdino_agent::experiments::TrialStore::new(runtime_state.pool()),
-            &config.data_dir.join("trials"),
+            &rushdino_agent::experiments::trials_dir(&config.data_dir),
             config.experiments.artifact_retention_days,
         )
-        .await?;
+        .await
+        {
+            tracing::warn!(%error, "trial sweep failed");
+        }
         // Reconcile stale runs in the background so it doesn't block server startup.
         let runtime_bg = runtime_state.agent_runtime();
         tokio::spawn(async move {

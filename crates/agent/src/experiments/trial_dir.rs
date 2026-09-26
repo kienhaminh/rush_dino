@@ -9,6 +9,10 @@ use rushdino_common::{AppError, Result};
 
 use crate::workspace_fork::{self, Diff, Fork};
 
+pub fn trials_dir(home: &Path) -> PathBuf {
+    home.join("trials")
+}
+
 pub struct TrialDir {
     root: PathBuf,
 }
@@ -18,10 +22,6 @@ impl TrialDir {
         Self {
             root: trials_dir.join(trial_id),
         }
-    }
-
-    pub fn root(&self) -> &Path {
-        &self.root
     }
 
     pub fn copy(&self) -> PathBuf {
@@ -77,7 +77,11 @@ impl TrialDir {
         for path in [self.copy(), self.home()] {
             remove_dir(&path);
         }
-        let _ = fs::remove_file(self.fork_path());
+        if let Err(error) = fs::remove_file(self.fork_path()) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(%error, "fork record removal failed");
+            }
+        }
     }
 
     pub fn remove_all(&self) {

@@ -52,8 +52,7 @@ pub struct Snapshot {
     pub excluded: BTreeMap<String, Stamp>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy)]
 pub struct Measured {
     pub files: u64,
     pub bytes: u64,

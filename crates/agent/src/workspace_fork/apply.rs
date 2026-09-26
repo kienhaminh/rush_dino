@@ -94,10 +94,14 @@ fn write(path: &Path, change: &Change, blobs: &Path) -> Result<()> {
         )?,
         EntryKind::File | EntryKind::Executable => {
             fs::write(&staged, bytes)?;
+            let current = fs::symlink_metadata(path)
+                .ok()
+                .filter(|meta| meta.is_file())
+                .map_or(0o644, |meta| meta.permissions().mode() & 0o777);
             let mode = if result.kind == EntryKind::Executable {
-                0o755
+                current | 0o111
             } else {
-                0o644
+                current & !0o111
             };
             fs::set_permissions(&staged, fs::Permissions::from_mode(mode))?;
         }

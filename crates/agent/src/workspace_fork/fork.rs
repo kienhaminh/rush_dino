@@ -81,30 +81,38 @@ pub fn remove(fork: &Fork) {
         }
     }
     if let (ForkMethod::GitWorktree, Some(source)) = (fork.method, &fork.source) {
-        let _ = git(source, &["worktree", "prune"]);
+        if let Err(error) = git(source, &["worktree", "prune"]) {
+            tracing::warn!(source = %source.display(), %error, "worktree prune failed");
+        }
     }
 }
 
 #[cfg(target_os = "macos")]
 const CLONE_NOFOLLOW: u32 = 0x0001;
 
-/// `false` when the volume cannot clone `source` to `copy`.
+/// `false` when the volume does not support clones.
 #[cfg(target_os = "macos")]
 fn clone_tree(source: &Path, copy: &Path) -> Result<bool> {
     use std::os::unix::ffi::OsStrExt;
-    let c = |p: &Path| {
+    let c_path = |p: &Path| {
         std::ffi::CString::new(p.as_os_str().as_bytes())
             .map_err(|_| AppError::Validation(format!("{} contains a NUL byte", p.display())))
     };
-    let (src, dst) = (c(source)?, c(copy)?);
+    let (src, dst) = (c_path(source)?, c_path(copy)?);
     // SAFETY: both pointers are valid NUL-terminated strings for the call.
     if unsafe { libc::clonefile(src.as_ptr(), dst.as_ptr(), CLONE_NOFOLLOW) } == 0 {
         return Ok(true);
     }
     let error = std::io::Error::last_os_error();
-    let _ = fs::remove_dir_all(copy);
+    if copy.exists() {
+        fs::remove_dir_all(copy)?;
+    }
     match error.raw_os_error() {
-        Some(libc::ENOTSUP | libc::EXDEV) => Ok(false),
+        Some(libc::ENOTSUP) => Ok(false),
+        Some(libc::EXDEV) => Err(unsupported(format!(
+            "{} is on another volume than the RushDino home, so it cannot be cloned",
+            source.display()
+        ))),
         _ => Err(unsupported(format!(
             "cannot clone {}: {error}",
             source.display()
@@ -117,8 +125,7 @@ fn clone_tree(_source: &Path, _copy: &Path) -> Result<bool> {
     Ok(false)
 }
 
-/// A detached worktree at `HEAD` overlaid with the source's current
-/// manifested files, so uncommitted edits come along.
+/// A detached worktree at `HEAD` overlaid with the source's current manifested files.
 fn git_worktree(source: &Path, copy: &Path) -> Result<()> {
     let top = git(source, &["rev-parse", "--show-toplevel"])?;
     if Path::new(String::from_utf8_lossy(&top.stdout).trim()) != source {

@@ -65,13 +65,35 @@ fn blocked_action(name: &str, args: &Value) -> bool {
 
 /// `bash` under Seatbelt: writes only to the copy and the Trial home, no network.
 pub struct ConfinedShell {
-    pub copy: PathBuf,
-    pub confinement: Confinement,
-    pub tmp: PathBuf,
-    pub timeout: Duration,
+    copy: PathBuf,
+    confinement: Confinement,
+    tmp: PathBuf,
+    timeout: Duration,
 }
 
 impl ConfinedShell {
+    /// `None` where Seatbelt is unavailable.
+    pub fn new(
+        copy: &Path,
+        home: &Path,
+        live_home: &Path,
+        timeout: Duration,
+    ) -> Result<Option<Arc<Self>>> {
+        if !seatbelt::available() {
+            return Ok(None);
+        }
+        let (copy, home) = (copy.canonicalize()?, home.canonicalize()?);
+        Ok(Some(Arc::new(Self {
+            confinement: Confinement {
+                writable: vec![copy.clone(), home.clone()],
+                unreadable: vec![live_home.canonicalize()?],
+            },
+            tmp: home.join("tmp"),
+            copy,
+            timeout,
+        })))
+    }
+
     async fn execute(&self, args: &Value) -> Result<String> {
         let command = args
             .get("command")

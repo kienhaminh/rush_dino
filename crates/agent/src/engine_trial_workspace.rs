@@ -9,7 +9,7 @@ use rushdino_common::{config::ExperimentsConfig, AppError, Result};
 
 use crate::{
     engine::AgentEngine,
-    experiments::{TrialDir, TrialInput, TrialStore},
+    experiments::{Trial, TrialDir, TrialInput, TrialStore},
     workspace_fork::{self, ApplyReport, Diff},
     TrialRun,
 };
@@ -31,14 +31,7 @@ impl AgentEngine {
         let task = tokio::spawn(async move {
             engine.run_trials(input, workspace, runs, settings).await;
         });
-        let mut tasks = self
-            .runtime
-            .trial_tasks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let running = tasks.entry(experiment_id).or_default();
-        running.retain(|task| !task.is_finished());
-        running.push(task);
+        self.runtime.track_trials(&experiment_id, task);
     }
 
     pub async fn trial_diff(&self, experiment_id: &str, trial_id: &str) -> Result<Diff> {
@@ -52,22 +45,14 @@ impl AgentEngine {
     }
 
     /// Three-way applies the Trial's diff to `target` and records it with the Experiment.
-    pub async fn apply_trial(
-        &self,
-        experiment_id: &str,
-        trial_id: &str,
-        target: PathBuf,
-    ) -> Result<ApplyReport> {
-        let diff = self.trial_diff(experiment_id, trial_id).await?;
-        let trial = self.trials.trial(trial_id).await?;
-        let blobs = TrialDir::new(&self.trials_dir, trial_id).blobs();
+    pub async fn apply_trial(&self, trial: &Trial, target: PathBuf) -> Result<ApplyReport> {
+        let dir = TrialDir::new(&self.trials_dir, &trial.id);
+        let (diff, blobs) = (dir.diff()?, dir.blobs());
         let path = target.display().to_string();
         let report =
-            tokio::task::spawn_blocking(move || workspace_fork::apply(&target, &diff, &blobs))
-                .await
-                .map_err(|e| AppError::Agent(format!("apply task failed: {e}")))??;
+            workspace_fork::blocking(move || workspace_fork::apply(&target, &diff, &blobs)).await?;
         let json = serde_json::to_value(&report).map_err(|e| AppError::Agent(e.to_string()))?;
-        self.trials.record_apply(&trial, &path, &json).await?;
+        self.trials.record_apply(trial, &path, &json).await?;
         Ok(report)
     }
 
@@ -78,14 +63,7 @@ impl AgentEngine {
         experiment_id: &str,
     ) -> Result<crate::experiments::Experiment> {
         let experiment = self.experiments.archive_experiment(experiment_id).await?;
-        let tasks = self
-            .runtime
-            .trial_tasks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(experiment_id)
-            .unwrap_or_default();
-        for task in tasks {
+        for task in self.runtime.take_trials(experiment_id) {
             task.abort();
             let _ = task.await;
         }

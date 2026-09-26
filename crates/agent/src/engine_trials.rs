@@ -16,10 +16,9 @@ use crate::{
     epoch::PromptVariant,
     experiments::{
         trial_tools::{trial_tools, ConfinedShell, TrialEnv, WebCache},
-        Trial, TrialDir, TrialHome, TrialInput, TrialStore, VariantView,
+        workspace_limits, Trial, TrialDir, TrialHome, TrialInput, TrialStore, VariantView,
     },
     react_loop::run_react_loop,
-    seatbelt::{self, Confinement},
     spend::{Origin, SpendScope},
     tool_registry::Tool,
     tools::bash::{with_tool_execution_context, ToolExecutionContext},
@@ -73,10 +72,7 @@ impl crate::engine::AgentEngine {
     ) {
         let cache = Arc::new(WebCache::new(self.trials.clone(), input.id.clone()));
         let stopped: Mutex<Option<&'static str>> = Mutex::new(None);
-        let limits = Limits {
-            max_bytes: settings.max_workspace_bytes,
-            max_files: settings.max_workspace_files,
-        };
+        let limits = workspace_limits(&settings);
         futures::stream::iter(runs)
             .map(|run| self.run_trial(&input, workspace.as_deref(), limits, run, &cache, &stopped))
             .buffer_unordered(settings.max_parallel.max(1))
@@ -201,11 +197,10 @@ impl crate::engine::AgentEngine {
         self.mark_variant_used(&run.variant.id).await?;
         let dir = TrialDir::new(&self.trials_dir, &run.trial.id);
         let (copy, source) = (dir.copy(), workspace.map(Path::to_path_buf));
-        let forked = tokio::task::spawn_blocking(move || {
+        let forked = workspace_fork::blocking(move || {
             workspace_fork::fork(source.as_deref(), &copy, limits)
         })
-        .await
-        .map_err(|e| AppError::Agent(format!("fork task failed: {e}")))?;
+        .await;
         let (fork, base) = match forked {
             Ok(forked) => forked,
             Err(error) => {
@@ -233,9 +228,7 @@ impl crate::engine::AgentEngine {
     async fn capture(&self, dir: &TrialDir, base: Snapshot) -> Result<()> {
         let (copy, blobs) = (dir.copy(), dir.blobs());
         let diff =
-            tokio::task::spawn_blocking(move || workspace_fork::capture(&copy, &base, &blobs))
-                .await
-                .map_err(|e| AppError::Agent(format!("capture task failed: {e}")))??;
+            workspace_fork::blocking(move || workspace_fork::capture(&copy, &base, &blobs)).await?;
         dir.save_diff(&diff)
     }
 
@@ -277,7 +270,12 @@ impl crate::engine::AgentEngine {
         let env = TrialEnv {
             copy,
             home_tools: self.home_tools(home, provider),
-            shell: self.confined_shell(copy, home)?,
+            shell: ConfinedShell::new(
+                copy,
+                &home.root,
+                self.memory.root(),
+                Duration::from_secs(self.config.tool_timeout_secs),
+            )?,
             fixtures: &input.fixtures,
             cache,
         };
@@ -373,22 +371,6 @@ impl crate::engine::AgentEngine {
             .into_iter()
             .map(|tool| (tool.name().to_owned(), tool))
             .collect()
-    }
-
-    fn confined_shell(&self, copy: &Path, home: &TrialHome) -> Result<Option<Arc<ConfinedShell>>> {
-        if !seatbelt::available() {
-            return Ok(None);
-        }
-        let (copy, root) = (copy.canonicalize()?, home.root.canonicalize()?);
-        Ok(Some(Arc::new(ConfinedShell {
-            confinement: Confinement {
-                writable: vec![copy.clone(), root.clone()],
-                unreadable: vec![self.memory.root().canonicalize()?],
-            },
-            tmp: root.join("tmp"),
-            copy,
-            timeout: Duration::from_secs(self.config.tool_timeout_secs),
-        })))
     }
 }
 

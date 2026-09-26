@@ -11,7 +11,7 @@ use tokio::io::AsyncReadExt;
 
 use rushdino_common::{AppError, Result};
 
-pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
 #[derive(Debug, Clone)]
 pub struct Confinement {
@@ -35,7 +35,7 @@ fn quote(path: &Path) -> String {
     )
 }
 
-pub fn profile(confinement: &Confinement) -> String {
+fn profile(confinement: &Confinement) -> String {
     let subpaths = |roots: &[PathBuf]| {
         roots
             .iter()
@@ -75,7 +75,7 @@ pub struct Output {
 }
 
 /// Runs `sh -c command` confined, in its own process group; the group is
-/// killed once `sh` exits or times out, so nothing outlives the call.
+/// killed once `sh` exits or times out.
 pub async fn run(
     command: &str,
     cwd: &Path,
@@ -107,7 +107,9 @@ pub async fn run(
     let status = match status {
         Ok(status) => status?.to_string(),
         Err(_) => {
-            let _ = child.kill().await;
+            if let Err(error) = child.kill().await {
+                tracing::warn!(%error, "confined shell kill failed");
+            }
             "timed out".to_owned()
         }
     };
@@ -142,7 +144,7 @@ fn drain<R: tokio::io::AsyncRead + Unpin + Send + 'static>(reader: Option<R>) ->
 }
 
 impl Drain {
-    /// What was read; a descendant that escaped the group cannot hold it open.
+    /// What was read within two seconds of the command ending.
     async fn finish(self) -> String {
         let mut task = self.task;
         if tokio::time::timeout(Duration::from_secs(2), &mut task)
