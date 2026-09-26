@@ -22,6 +22,7 @@ use crate::{
     compaction::{compact_messages, needs_compaction},
     context::estimate_tokens,
     engine::AgentConfig,
+    react_loop_guard::RepeatGuard,
     tool_registry::{SessionToolContext, ToolRegistry},
     tools::plan::with_tool_call_id,
 };
@@ -36,6 +37,7 @@ pub struct ToolTimingRecord {
     pub result: String,
     pub is_error: bool,
     pub duration_ms: i64,
+    pub span_id: Option<String>,
 }
 
 /// Compute the minimum taint level for tool arguments based on the conversation messages.
@@ -83,6 +85,7 @@ pub async fn run_react_loop(
     let mut last_presented_content: Option<RichContent> = None;
     let mut call_counts: HashMap<String, usize> = HashMap::new();
     let mut all_timing: Vec<ToolTimingRecord> = Vec::new();
+    let mut repeats = RepeatGuard::new(config.repeated_tool_calls);
 
     for _ in 0..config.max_iterations {
         if needs_compaction(&messages, config.max_context_tokens) {
@@ -148,7 +151,7 @@ pub async fn run_react_loop(
         messages.push(assistant_message);
 
         let base_taint = compute_base_taint(&messages);
-        let (rich_content, timing) = append_tool_outputs(
+        let (rich_content, timing, stalled) = append_tool_outputs(
             &mut messages,
             registry.clone(),
             response.tool_calls.clone(),
@@ -158,6 +161,10 @@ pub async fn run_react_loop(
             trace,
         )
         .await;
+        if let Some(err) = stalled {
+            return Err(err);
+        }
+        repeats.check(&response.tool_calls, &timing, trace)?;
         all_timing.extend(timing);
         if let Some(rc) = rich_content {
             last_presented_content = Some(rc);
@@ -175,6 +182,9 @@ pub async fn run_react_loop(
     // summarise what it has done and give the user a coherent response.
     // The persisted conversation history means the user can continue with a follow-up.
     last.ok_or_else(|| AppError::Agent("empty ReAct execution".to_owned()))?;
+    if let Some(trace) = trace {
+        trace.set_attribute("maxIterationsReached", serde_json::Value::Bool(true));
+    }
 
     let mut wrap_up_request = build_chat_request(messages.clone(), &session_ctx, config);
     wrap_up_request.tools = None; // force text response, no more tool calls
@@ -241,6 +251,7 @@ pub async fn run_react_loop_streaming(
     let mut last_presented_content: Option<RichContent> = None;
     let mut call_counts: HashMap<String, usize> = HashMap::new();
     let mut all_timing: Vec<ToolTimingRecord> = Vec::new();
+    let mut repeats = RepeatGuard::new(config.repeated_tool_calls);
 
     for _ in 0..config.max_iterations {
         if needs_compaction(&messages, config.max_context_tokens) {
@@ -424,7 +435,7 @@ pub async fn run_react_loop_streaming(
         });
 
         let base_taint = compute_base_taint(&messages);
-        let (rich_content, timing) = append_tool_outputs(
+        let (rich_content, timing, stalled) = append_tool_outputs(
             &mut messages,
             registry.clone(),
             response.tool_calls.clone(),
@@ -434,6 +445,10 @@ pub async fn run_react_loop_streaming(
             trace,
         )
         .await;
+        if let Some(err) = stalled {
+            return Err(err);
+        }
+        repeats.check(&response.tool_calls, &timing, trace)?;
         all_timing.extend(timing);
         if let Some(rc) = rich_content {
             last_presented_content = Some(rc);
@@ -449,6 +464,9 @@ pub async fn run_react_loop_streaming(
     // summarise what it has done and stream a coherent response to the user.
     // The persisted conversation history means the user can continue with a follow-up.
     last.ok_or_else(|| AppError::Agent("empty ReAct execution".to_owned()))?;
+    if let Some(trace) = trace {
+        trace.set_attribute("maxIterationsReached", serde_json::Value::Bool(true));
+    }
 
     let mut wrap_up_request = build_chat_request(messages.clone(), &session_ctx, config);
     wrap_up_request.tools = None; // force text response, no more tool calls
@@ -665,7 +683,7 @@ async fn append_tool_outputs(
     event_tx: Option<&mpsc::Sender<StreamingEvent>>,
     call_counts: &mut HashMap<String, usize>,
     trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
-) -> (Option<RichContent>, Vec<ToolTimingRecord>) {
+) -> (Option<RichContent>, Vec<ToolTimingRecord>, Option<AppError>) {
     // Pre-check rate limits and split calls into allowed vs rate-limited.
     let mut rate_limited: Vec<(ToolCall, String)> = Vec::new();
     let mut allowed: Vec<ToolCall> = Vec::new();
@@ -706,6 +724,7 @@ async fn append_tool_outputs(
                     "tool call skipped: empty tool name".to_owned(),
                     true,
                     0i64,
+                    None,
                 );
             }
 
@@ -742,6 +761,7 @@ async fn append_tool_outputs(
                         .to_owned(),
                     true,
                     0i64,
+                    None,
                 );
                 if let Some(event_tx) = event_tx.as_ref() {
                     let _ = event_tx
@@ -766,12 +786,19 @@ async fn append_tool_outputs(
 
             if let Some(tool) = registry.get(&call.name) {
                 let start = Instant::now();
+                let mut stalled = None;
                 let result =
                     match with_tool_call_id(call.id.clone(), tool.execute(call.arguments.clone()))
                         .await
                     {
                         Ok(value) => (call, value, false),
-                        Err(err) => (call, err.to_string(), true),
+                        Err(err) => {
+                            let message = err.to_string();
+                            if matches!(err, AppError::LoopStall(_)) {
+                                stalled = Some(err);
+                            }
+                            (call, message, true)
+                        }
                     };
                 let duration_ms = start.elapsed().as_millis() as i64;
                 tracing::info!(
@@ -791,10 +818,10 @@ async fn append_tool_outputs(
                         })
                         .await;
                 }
-                (result.0, result.1, result.2, duration_ms)
+                (result.0, result.1, result.2, duration_ms, stalled)
             } else {
                 tracing::warn!(tool = %call.name, "tool call failed: tool not found");
-                let result = (call, "tool not found".to_owned(), true, 0i64);
+                let result = (call, "tool not found".to_owned(), true, 0i64, None);
                 if let Some(event_tx) = event_tx.as_ref() {
                     let _ = event_tx
                         .send(StreamingEvent::ToolEnd {
@@ -834,7 +861,7 @@ async fn append_tool_outputs(
                 .await;
         }
         let error_payload = format!("[tool_error:{}] {msg}", call.name);
-        crate::tracing::hooks::note_tool_call(
+        let span_id = crate::tracing::hooks::note_tool_call(
             trace,
             &call.name,
             &call.arguments,
@@ -849,20 +876,23 @@ async fn append_tool_outputs(
             result: error_payload.clone(),
             is_error: true,
             duration_ms: 0,
+            span_id,
         });
         messages.push(Message::new(call.id.clone(), Role::Tool, error_payload));
     }
 
     // Append normally executed tool results.
-    for (call, output, is_error, duration_ms) in
+    let mut stalled = None;
+    for (call, output, is_error, duration_ms, call_stalled) in
         crate::tracing::scope::within(trace, join_all(futures)).await
     {
+        stalled = stalled.or(call_stalled);
         if !is_error && call.name == "message" {
             if let Ok(rich_content) = RichContent::from_tool_value(&call.arguments) {
                 presented_content = Some(rich_content);
             }
         }
-        crate::tracing::hooks::note_tool_call(
+        let span_id = crate::tracing::hooks::note_tool_call(
             trace,
             &call.name,
             &call.arguments,
@@ -882,11 +912,12 @@ async fn append_tool_outputs(
             result: payload.clone(),
             is_error,
             duration_ms,
+            span_id,
         });
         messages.push(Message::new(call.id.clone(), Role::Tool, payload));
     }
 
-    (presented_content, timing_records)
+    (presented_content, timing_records, stalled)
 }
 
 #[cfg(test)]
@@ -1021,7 +1052,7 @@ mod tests {
         registry.register(PresentMessageTool::new());
 
         let mut messages = Vec::new();
-        let (rich_content, _timing) = append_tool_outputs(
+        let (rich_content, _timing, _) = append_tool_outputs(
             &mut messages,
             Arc::new(registry),
             vec![

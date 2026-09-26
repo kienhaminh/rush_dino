@@ -24,6 +24,8 @@ pub enum AppError {
     Conflict(String),
     #[error("budget_exceeded: {0}")]
     BudgetExceeded(String),
+    #[error("loop detected: {0}")]
+    LoopStall(String),
 }
 
 pub type Result<T> = std::result::Result<T, AppError>;
@@ -58,7 +60,9 @@ impl IntoResponse for AppError {
             Self::Validation(_) => StatusCode::BAD_REQUEST,
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::BudgetExceeded(_) => StatusCode::TOO_MANY_REQUESTS,
-            Self::Config(_) | Self::Provider(_) | Self::Agent(_) => StatusCode::BAD_GATEWAY,
+            Self::Config(_) | Self::Provider(_) | Self::Agent(_) | Self::LoopStall(_) => {
+                StatusCode::BAD_GATEWAY
+            }
             Self::Db(_) | Self::Migrate(_) | Self::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
 

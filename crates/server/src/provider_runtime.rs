@@ -285,6 +285,7 @@ pub async fn refresh_runtime_from_disk(
                         .agent
                         .max_iterations
                         .unwrap_or(AgentConfig::default().max_iterations),
+                    repeated_tool_calls: config.limits.repeated_tool_calls,
                     ..AgentConfig::default()
                 }
             };

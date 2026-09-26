@@ -80,6 +80,7 @@ pub struct TraceContext {
     parent: Option<Arc<TraceContext>>,
     started: Instant,
     failed_child: Mutex<Option<(String, Option<FailureClass>)>>,
+    attributes: Mutex<serde_json::Map<String, serde_json::Value>>,
 }
 
 impl TraceContext {
@@ -148,6 +149,7 @@ impl TraceContext {
             parent: None,
             started: Instant::now(),
             failed_child: Mutex::new(None),
+            attributes: Mutex::default(),
         })
     }
 
@@ -225,6 +227,7 @@ impl TraceContext {
             parent,
             started: Instant::now(),
             failed_child: Mutex::new(None),
+            attributes: Mutex::default(),
         })
     }
 
@@ -269,6 +272,18 @@ impl TraceContext {
         }
     }
 
+    /// Marks the repeated `tool_call` span as the cause of this span's loop stall.
+    pub fn note_loop_stall(&self, tool_span_id: &str) {
+        self.note_child_failure(tool_span_id, Some(FailureClass::LoopStall));
+    }
+
+    /// Merged into the span's attributes when it closes.
+    pub fn set_attribute(&self, key: &str, value: serde_json::Value) {
+        if let Ok(mut attributes) = self.attributes.lock() {
+            attributes.insert(key.to_owned(), value);
+        }
+    }
+
     pub fn record_llm_call(
         &self,
         request_excerpt: &str,
@@ -305,7 +320,7 @@ impl TraceContext {
         result_excerpt: &str,
         duration_ms: i64,
         is_error: bool,
-    ) {
+    ) -> String {
         let status = if is_error {
             SpanStatus::Error
         } else {
@@ -318,7 +333,9 @@ impl TraceContext {
         span.duration_ms = Some(duration_ms);
         span.input_excerpt = Some(args_excerpt.to_owned());
         span.output_excerpt = Some(result_excerpt.to_owned());
+        let span_id = span.span_id.clone();
         self.store.record(span);
+        span_id
     }
 
     pub fn finish_ok(&self, output_excerpt: Option<&str>) {
@@ -356,11 +373,18 @@ impl TraceContext {
                 parent.note_child_failure(&self.span_id, failure_class);
             }
         }
+        let attributes = self
+            .attributes
+            .lock()
+            .ok()
+            .filter(|attributes| !attributes.is_empty())
+            .map(|attributes| serde_json::Value::Object(attributes.clone()));
         self.store.finish(SpanFinish {
             span_id: self.span_id.clone(),
             status,
             failure_class,
             caused_by,
+            attributes,
             output_excerpt: output_excerpt.map(str::to_owned),
             duration_ms: self.started.elapsed().as_millis() as i64,
         });

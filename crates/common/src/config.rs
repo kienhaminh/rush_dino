@@ -185,12 +185,23 @@ pub struct CodingAgentsConfig {
     pub bin_dirs: Vec<PathBuf>,
 }
 
-/// Spend caps enforced on every LLM call.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+/// Spend caps enforced on every LLM call, and loop guards for agent turns.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct LimitsConfig {
     /// USD per local calendar day across all work; `None` disables the cap.
-    #[serde(default)]
     pub daily_usd_global: Option<f64>,
+    /// Identical tool calls in a row that stop a turn as `loop_stall`.
+    pub repeated_tool_calls: usize,
+}
+
+impl Default for LimitsConfig {
+    fn default() -> Self {
+        Self {
+            daily_usd_global: None,
+            repeated_tool_calls: 3,
+        }
+    }
 }
 
 /// Prompt Epoch settings.

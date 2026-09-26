@@ -10,6 +10,7 @@ mod coding_agent_runs;
 mod coding_agents;
 mod compaction_e2e;
 mod jev_memory;
+mod loop_stall;
 mod metrics;
 mod model_switch_context;
 mod projects;

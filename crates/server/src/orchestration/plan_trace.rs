@@ -195,6 +195,7 @@ pub(super) async fn close_settled_runs(pool: &SqlitePool, store: &Arc<TraceStore
                 status: SpanStatus::Ok,
                 failure_class: None,
                 caused_by: None,
+                attributes: None,
                 output_excerpt: Some(reason),
                 duration_ms,
             });
@@ -222,6 +223,7 @@ pub(super) async fn close_settled_runs(pool: &SqlitePool, store: &Arc<TraceStore
             status: SpanStatus::Error,
             failure_class: reason_class(&reason).or(cause_class),
             caused_by: cause.map(|row| row.get("span_id")),
+            attributes: None,
             output_excerpt: Some(format!("{state}: {reason}")),
             duration_ms,
         });
