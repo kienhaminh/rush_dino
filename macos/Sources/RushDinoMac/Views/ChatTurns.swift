@@ -8,16 +8,25 @@ struct UserTurn: View {
     let message: ChatMessage
     /// Set on the latest user turn while the composer is free.
     var edit: (() -> Void)?
+    /// Set when this turn got no reply; opens the trace of the failed run.
+    var openTrace: (() -> Void)?
 
     @State private var hovering = false
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
             HStack(spacing: 6) {
-                TurnActions(visible: hovering) {
+                TurnActions(visible: hovering || openTrace != nil) {
                     CopyButton(text: message.content)
                     if let edit {
                         TurnActionButton(symbol: "pencil", help: "Edit", action: edit)
+                    }
+                    if let openTrace {
+                        TurnActionButton(
+                            symbol: "point.3.connected.trianglepath.dotted",
+                            help: "No reply. Open trace",
+                            action: openTrace
+                        )
                     }
                 }
                 Meta(text: message.createdAt.map { "you · \(shortTime($0))" } ?? "you")

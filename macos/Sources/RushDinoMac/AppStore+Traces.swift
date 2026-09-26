@@ -13,8 +13,12 @@ struct TraceTarget: Identifiable {
 
 extension AppStore {
     func openTrace(for turn: AgentTurn) {
+        openTurnTrace(turn.traceId)
+    }
+
+    func openTurnTrace(_ traceID: String?) {
         traceTarget = TraceTarget(
-            traceID: turn.traceId,
+            traceID: traceID,
             scope: TraceQuery(conversationId: selectedConversationID)
         )
     }

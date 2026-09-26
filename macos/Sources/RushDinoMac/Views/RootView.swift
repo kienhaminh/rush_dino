@@ -35,6 +35,9 @@ struct RootView: View {
             }
             VStack(spacing: 0) {
                 header
+                if store.killSwitchEngaged {
+                    MasterSwitchBanner(store: store)
+                }
                 if let error = store.error {
                     ErrorBanner(message: error) { store.dismissError() }
                 }
@@ -139,6 +142,13 @@ struct RootView: View {
             .sharedBackgroundVisibility(.hidden)
     }
 
+    /// Trailing space the toolbar's panel toggle occupies when its panel is hidden.
+    private static let panelToggleInset: CGFloat = 64
+
+    private var collapsedPanelToggle: Bool {
+        (store.showsChat && !store.decisionsVisible) || (store.showsAgents && !store.agentChatVisible)
+    }
+
     private var header: some View {
         HStack(spacing: 10) {
             Text(store.detailTitle)
@@ -149,6 +159,9 @@ struct RootView: View {
                     .frame(width: 260, height: 28)
             }
             Spacer()
+            TitleBarHosted(content: AutonomyHeaderControls(store: store))
+                .fixedSize()
+                .padding(.trailing, collapsedPanelToggle ? Self.panelToggleInset : 16)
         }
         .padding(.leading, store.sidebarVisible ? 20 : Self.collapsedTitleInset)
         .frame(height: Self.titleBarHeight)
@@ -171,6 +184,8 @@ struct RootView: View {
             MetricsView(store: store)
         case .workspace(.brain):
             BrainView(store: store, section: $brainSection)
+        case .workspace(.automations):
+            AutomationsView(store: store)
         case .workspace(let destination) where destination.apiPath != nil:
             ResourceListView(destination: destination, value: store.resources[destination])
         default:

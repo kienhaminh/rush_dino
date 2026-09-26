@@ -69,6 +69,10 @@ public struct ConversationDetail: Decodable, Sendable {
     /// first received them closed.
     public let pendingInputRequests: [InputRequest]?
     public let latestMetrics: ConversationMetrics?
+    /// Nil until the first turn binds an Epoch.
+    public let epochId: String?
+    /// Skills, memory, agents, preferences, or tools differ from the bound Epoch.
+    public let pendingChanges: Bool?
 }
 
 /// Token usage of the conversation's last recorded turn.

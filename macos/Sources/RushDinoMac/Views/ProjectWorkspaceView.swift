@@ -46,6 +46,7 @@ struct ProjectWorkspaceView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 28) {
                         header(project)
+                        ProjectCapsSection(store: store, project: project)
                         foldersSection
                         plansSection(project)
                     }

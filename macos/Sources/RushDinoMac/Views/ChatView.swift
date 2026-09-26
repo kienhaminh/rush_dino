@@ -45,6 +45,14 @@ struct ChatView: View {
             } else {
                 messageScroll
             }
+            if store.conversationPendingChanges {
+                PendingChangesNotice(applying: store.epochRefreshPending) {
+                    Task { await store.applyPendingChanges() }
+                }
+                .frame(maxWidth: Theme.column)
+                .padding(.horizontal, gutter)
+                .padding(.bottom, 8)
+            }
             ComposerView(store: store, focused: $composerFocused)
                 .padding(.horizontal, gutter)
                 .padding(.bottom, 20)
@@ -100,6 +108,7 @@ struct ChatView: View {
 
     private var transcript: some View {
         let turns = ChatTranscript.turns(store.messages)
+        let unanswered = ChatTranscript.unansweredTraces(turns)
         let lastUser = store.messages.last { $0.role == .user }
         let idle = !store.isSending && !store.chatBusy
         return VStack(alignment: .leading, spacing: 28) {
@@ -112,7 +121,8 @@ struct ChatView: View {
                             edit: idle && message.id == lastUser?.id ? {
                                 store.editInComposer(message.content)
                                 composerFocused = true
-                            } : nil
+                            } : nil,
+                            openTrace: unanswered[message.id].map { id in { store.openTurnTrace(id) } }
                         )
                     case .agent(let agent):
                         AgentTurnView(
@@ -158,6 +168,29 @@ private struct DecisionNotice: View {
             .card(fill: Theme.gateSurface)
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Skills, memory, agents, or tools changed since this chat's Epoch was bound.
+private struct PendingChangesNotice: View {
+    let applying: Bool
+    let apply: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle().fill(Theme.amber).frame(width: 6, height: 6)
+            Text("Pending changes apply at the next boundary")
+                .foregroundStyle(Theme.bone)
+            Spacer(minLength: 8)
+            Button("Apply changes now", action: apply)
+                .controlSize(.small)
+                .disabled(applying)
+        }
+        .font(.system(size: Theme.secondary))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .card(fill: Theme.gateSurface)
+        .help("Skills, memory, agents, preferences, or tools changed. Applying now rebuilds this chat's prompt; the next turn misses the prompt cache once.")
     }
 }
 
