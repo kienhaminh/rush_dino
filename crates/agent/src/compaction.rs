@@ -4,7 +4,6 @@
 //! replaces the oldest groups with a single LLM-generated summary exchange, preserving
 //! key facts without consuming the full token budget.
 
-use chrono::Utc;
 use uuid::Uuid;
 
 use rushdino_common::{
@@ -120,35 +119,35 @@ pub async fn compact_messages(
     );
 
     let mut result = messages[..sys_end].to_vec();
-    result.push(Message {
-        id: Uuid::new_v4().to_string(),
-        role: Role::User,
-        content: format!("[Conversation history — compacted]\n\n{summary}"),
-        tool_calls: None,
-        rich_content: None,
-        thinking: None,
-        trace_id: None,
-        cache_breakpoint: None,
-        is_ephemeral: None,
-        system_layers: None,
-        created_at: Utc::now(),
-    });
-    result.push(Message {
-        id: Uuid::new_v4().to_string(),
-        role: Role::Assistant,
-        content: "Understood, I have the context from the earlier part of this conversation."
-            .to_owned(),
-        tool_calls: None,
-        rich_content: None,
-        thinking: None,
-        trace_id: None,
-        cache_breakpoint: None,
-        is_ephemeral: None,
-        system_layers: None,
-        created_at: Utc::now(),
-    });
+    result.extend(summary_pair(&summary));
     result.extend_from_slice(&messages[keep_start..]);
     result
+}
+
+const SUMMARY_PREFIX: &str = "[Conversation history — compacted]\n\n";
+
+/// The exchange that stands in for compacted history.
+pub fn summary_pair(summary: &str) -> [Message; 2] {
+    [
+        Message::new(
+            Uuid::new_v4().to_string(),
+            Role::User,
+            format!("{SUMMARY_PREFIX}{summary}"),
+        ),
+        Message::new(
+            Uuid::new_v4().to_string(),
+            Role::Assistant,
+            "Understood, I have the context from the earlier part of this conversation.".to_owned(),
+        ),
+    ]
+}
+
+/// The summary text when `message` opens a compacted exchange.
+pub fn summary_of(message: &Message) -> Option<&str> {
+    if message.role != Role::User {
+        return None;
+    }
+    message.content.strip_prefix(SUMMARY_PREFIX)
 }
 
 /// Truncate `s` to at most `max_bytes` bytes, ensuring the result ends on a
