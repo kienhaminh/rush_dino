@@ -27,6 +27,8 @@ pub struct ToolRegistry {
     tools: RwLock<HashMap<String, Arc<dyn Tool>>>,
     /// Tools discovered at runtime (MCP servers), keyed by source.
     external: RwLock<BTreeMap<String, Vec<Arc<dyn Tool>>>>,
+    /// Installed tools the live configuration leaves out.
+    disabled: RwLock<Vec<String>>,
 }
 
 impl ToolRegistry {
@@ -34,7 +36,28 @@ impl ToolRegistry {
         Self {
             tools: RwLock::new(HashMap::new()),
             external: RwLock::new(BTreeMap::new()),
+            disabled: RwLock::new(Vec::new()),
         }
+    }
+
+    pub fn set_disabled(&self, names: Vec<String>) {
+        *self.disabled.write().expect("tool registry lock poisoned") = names;
+    }
+
+    pub fn is_disabled(&self, name: &str) -> bool {
+        self.disabled
+            .read()
+            .expect("tool registry lock poisoned")
+            .iter()
+            .any(|disabled| disabled == name)
+    }
+
+    /// External tools the live configuration offers.
+    pub fn enabled_external_tools(&self) -> Vec<Arc<dyn Tool>> {
+        self.external_tools()
+            .into_iter()
+            .filter(|tool| !self.is_disabled(tool.name()))
+            .collect()
     }
 
     /// Replaces the tools `source` provides.
@@ -74,7 +97,11 @@ impl ToolRegistry {
             .insert(tool.name().to_owned(), tool);
     }
 
+    /// A tool the live configuration offers.
     pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
+        if self.is_disabled(name) {
+            return None;
+        }
         let builtin = self
             .tools
             .read()
@@ -88,7 +115,7 @@ impl ToolRegistry {
         })
     }
 
-    /// Built-in and external tools.
+    /// Every installed built-in and external tool.
     pub fn definitions(&self) -> Vec<ToolDefinition> {
         let builtin: Vec<Arc<dyn Tool>> = self
             .tools
@@ -117,12 +144,20 @@ impl ToolRegistry {
             .collect()
     }
 
+    /// Every installed built-in tool.
     pub fn all_tools(&self) -> Vec<Arc<dyn Tool>> {
         self.tools
             .read()
             .expect("tool registry lock poisoned")
             .values()
             .cloned()
+            .collect()
+    }
+
+    pub fn enabled_tools(&self) -> Vec<Arc<dyn Tool>> {
+        self.all_tools()
+            .into_iter()
+            .filter(|tool| !self.is_disabled(tool.name()))
             .collect()
     }
 }
@@ -184,7 +219,7 @@ impl SessionToolContext {
         let external = self
             .external
             .as_ref()
-            .map(|registry| registry.external_tools())
+            .map(|registry| registry.enabled_external_tools())
             .unwrap_or_default();
         let mut defs: Vec<ToolDefinition> = self
             .tools

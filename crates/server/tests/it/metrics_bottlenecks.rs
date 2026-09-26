@@ -255,7 +255,11 @@ async fn a_turn_that_reads_a_skill_and_fetches_a_large_page_ranks_both_first() {
         "{}",
         fetch.result_bytes
     );
-    let later_calls = turn_calls(&pool, &fetch.trace_id).await - 1;
+    let later_calls = wait_until("the answer's llm span", || async {
+        let calls = turn_calls(&pool, &fetch.trace_id).await;
+        (calls >= 2).then_some(calls - 1)
+    })
+    .await;
     assert_eq!(later_calls, 1, "one answer after the tools");
 
     let epoch = api.get("/api/conversations/desktop").await["epochId"]

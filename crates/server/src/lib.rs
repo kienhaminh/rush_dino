@@ -305,6 +305,27 @@ pub async fn build_app_with_state(
             "/api/experiments/:id/inputs/:input_id/judgements",
             post(routes::trial_results::judge_input),
         )
+        .route(
+            "/api/experiments/:id/variants/:variant_id/promote",
+            post(routes::promotions::promote_variant),
+        )
+        .route("/api/promotions", get(routes::promotions::list_promotions))
+        .route(
+            "/api/promotions/:id",
+            get(routes::promotions::get_promotion),
+        )
+        .route(
+            "/api/promotions/:id/approve",
+            post(routes::promotions::approve_promotion),
+        )
+        .route(
+            "/api/promotions/:id/reject",
+            post(routes::promotions::reject_promotion),
+        )
+        .route(
+            "/api/promotions/:id/revert",
+            post(routes::promotions::revert_promotion),
+        )
         .route("/api/traces", get(routes::traces::list_traces))
         .route("/api/traces/:trace_id", get(routes::traces::get_trace))
         .route("/api/graph/facts", get(routes::graph::facts))

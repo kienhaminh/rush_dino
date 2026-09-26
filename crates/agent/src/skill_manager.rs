@@ -17,11 +17,25 @@ pub struct Skill {
 #[derive(Clone)]
 pub struct SkillManager {
     skills_dir: PathBuf,
+    /// Installed skills the live configuration leaves out of the prompt.
+    disabled: Vec<String>,
 }
 
 impl SkillManager {
     pub fn new(skills_dir: PathBuf) -> Self {
-        Self { skills_dir }
+        Self {
+            skills_dir,
+            disabled: Vec::new(),
+        }
+    }
+
+    pub fn with_disabled(mut self, disabled: Vec<String>) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn is_disabled(&self, name: &str) -> bool {
+        self.disabled.iter().any(|disabled| disabled == name)
     }
 
     fn validate_name(name: &str) -> Result<()> {

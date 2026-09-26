@@ -1,5 +1,7 @@
 //! Experiments and their Variants (ADR 0007).
 pub mod judge;
+pub mod promotion;
+mod promotion_store;
 pub mod results;
 mod store;
 mod trial_dir;
@@ -154,18 +156,14 @@ pub(crate) fn subset(
 
 pub(crate) fn compaction_settings(
     request: &CompactionRequest,
-    default_max_context_tokens: usize,
+    live: &crate::engine::AgentConfig,
 ) -> Result<CompactionSettings> {
     let settings = CompactionSettings {
         max_context_tokens: request
             .max_context_tokens
-            .unwrap_or(default_max_context_tokens),
-        threshold: request
-            .threshold
-            .unwrap_or(crate::compaction::COMPACT_THRESHOLD),
-        keep_recent: request
-            .keep_recent
-            .unwrap_or(crate::compaction::KEEP_RECENT_BUDGET),
+            .unwrap_or(live.max_context_tokens),
+        threshold: request.threshold.unwrap_or(live.compaction.threshold),
+        keep_recent: request.keep_recent.unwrap_or(live.compaction.keep_recent),
     };
     if settings.max_context_tokens < 1_000 {
         return Err(AppError::Validation(

@@ -88,10 +88,15 @@ pub async fn run_react_loop(
     let mut repeats = RepeatGuard::new(config.repeated_tool_calls);
 
     for iteration in 0..config.max_iterations {
-        if needs_compaction(&messages, config.max_context_tokens) {
+        if needs_compaction(&messages, config.max_context_tokens, &config.compaction) {
             messages = crate::tracing::scope::within(
                 trace,
-                compact_messages(&provider, messages, config.max_context_tokens),
+                compact_messages(
+                    &provider,
+                    messages,
+                    config.max_context_tokens,
+                    &config.compaction,
+                ),
             )
             .await;
         }
@@ -237,10 +242,15 @@ pub async fn run_react_loop_streaming(
     let mut repeats = RepeatGuard::new(config.repeated_tool_calls);
 
     for iteration in 0..config.max_iterations {
-        if needs_compaction(&messages, config.max_context_tokens) {
+        if needs_compaction(&messages, config.max_context_tokens, &config.compaction) {
             messages = crate::tracing::scope::within(
                 trace,
-                compact_messages(&provider, messages, config.max_context_tokens),
+                compact_messages(
+                    &provider,
+                    messages,
+                    config.max_context_tokens,
+                    &config.compaction,
+                ),
             )
             .await;
         }
