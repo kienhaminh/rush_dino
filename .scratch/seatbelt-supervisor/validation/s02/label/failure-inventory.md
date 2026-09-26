@@ -104,5 +104,25 @@ Prepared before changing the scanner, from the first full run (all native stop c
   be retried within the five-second bound; confirmation still requires a fully clean final
   pass. A persistent uncertain row must still block confirmation at the deadline.
 - A live setuid process outside the domain with the current real uid that outlives the
-  bound (for example `sudo` in a terminal) still returns `unconfirmed`. This is a false
-  negative, not a miss, and remains open.
+  bound (for example `sudo` in a terminal) returned `unconfirmed`: a false negative.
+
+## Classification by pid when no audit token is available
+
+Prepared before the change, from an independent review. Rows whose audit token cannot
+be read (set-id with the current real uid, or any `task_name_for_pid` failure) are
+classified with `sandbox_check(pid, ...)`, bracketed by two reads of the monotonic
+`p_uniqueid` (`PROC_PIDUNIQIDENTIFIERINFO`). Parent attribution was rejected: the domain
+root's parent is the unsandboxed Supervisor, and `ptrace` attach reparents to the tracer.
+
+- The pid is reused between the checks: the two `p_uniqueid` reads differ, so the result
+  is discarded; the row is gone if the pid is dead, otherwise uncertain.
+- The process exits between the checks: a dead pid reports deny/deny, which would read as
+  foreign; the second `p_uniqueid` read fails and the row is gone or uncertain instead.
+- `p_uniqueid` or `sandbox_check` fails or returns an unexpected value: uncertain.
+- The pid check says label allowed and control denied: a member that the scanner cannot
+  signal by audit token. It stays uncertain with its own reason, blocks confirmation and
+  is an escape of the set-id exec denial, not noise.
+- Signalling never uses the pid path; only audit-token rows are signalled.
+- The outside noise sample must be live, set-id (euid 0 with the current real uid),
+  started after T0 and alive through the stop; `/usr/bin/top -l <n>` self-terminates, needs
+  no authentication and writes only to `/dev/null`.

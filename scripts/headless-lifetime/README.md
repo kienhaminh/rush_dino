@@ -100,6 +100,7 @@ Large JSONL traces are stored as deterministic `.gz` archives. Each case's
 `gzip -dc <archive>` to read the exact log. Source snapshots are retained under
 `sources/`; the top-level checksums cover every retained file.
 
-A safe invalid-option setuid attempt is recorded, but it does not qualify a live
-changed-euid process. SwiftPM must reach the specific nested `sandbox_apply` denial;
+The noise case runs a live `/usr/bin/top -l 32 -s 1` (set-id, no authentication) after T0
+and kills it by pid after the stop; an interrupted run leaves it to exit within 32
+seconds. SwiftPM must reach the specific nested `sandbox_apply` denial;
 loader, working-directory, SDK or license-check errors remain `UNRESOLVED`.

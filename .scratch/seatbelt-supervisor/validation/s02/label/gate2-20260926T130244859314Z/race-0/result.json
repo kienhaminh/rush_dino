@@ -1,0 +1,164 @@
+{
+  "case": "race",
+  "iteration": 0,
+  "fault": null,
+  "verdict": "INTERRUPTED",
+  "binaries": {
+    "label_scan": "bfe8ca4cdf849522e6dc530c63c2bb5855d67e04a530246196ed44b715f7250f",
+    "label_workload": "7ddd644bff27aff3c1a80ac5d8a4c7ef00b07fbc21eb8bbc31296225bec61815"
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "target",
+        "identity": {
+          "pid": 91937,
+          "pidversion": 5514510,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            91937,
+            100023,
+            5514510
+          ],
+          "role": "busy",
+          "ppid": 91873
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "target",
+        "identity": {
+          "pid": 91939,
+          "pidversion": 5514512,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            91939,
+            100023,
+            5514512
+          ],
+          "role": "busy-fork",
+          "ppid": 91937
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "target",
+        "identity": {
+          "pid": 91940,
+          "pidversion": 5514513,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            91940,
+            100023,
+            5514513
+          ],
+          "role": "detached-writer",
+          "ppid": 91938
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "target",
+        "identity": {
+          "pid": 91942,
+          "pidversion": 5514516,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            91942,
+            100023,
+            5514516
+          ],
+          "role": "busy-fork",
+          "ppid": 91937
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 91936,
+          "pidversion": 5514507,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            91936,
+            100023,
+            5514507
+          ],
+          "role": "sleeper",
+          "ppid": 91873
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 91935,
+          "pidversion": 5514504,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            91935,
+            100023,
+            5514504
+          ],
+          "role": "sleeper",
+          "ppid": 91873
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 1,
+        "domain": "target",
+        "identity": {
+          "pid": 91943,
+          "pidversion": 5514518,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            91943,
+            100023,
+            5514518
+          ],
+          "role": "busy-fork",
+          "ppid": 91937
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}

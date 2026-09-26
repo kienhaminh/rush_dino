@@ -83,24 +83,56 @@ def race(run, args, iteration, continuing=False):
 def noise(run, args):
     other, sentinel = controls(run, "controls")
     zombie = run.start("zombie-noise", "zombie", confined=False, effects=False)
-    setuid = run.start("setuid-noise", "setuid-noise", confined=False, effects=False)
     domain = run.start("target", "steady")
+    setuid = run.start("setuid-noise", "setuid-noise", confined=False, effects=False)
     time.sleep(0.15)
+    sample = next((r for r in json_lines(Path(setuid["directory"]) / "stdout.jsonl") if r.get("event") == "setuid-result"), {})
+    top_pid = sample.get("child_pid") or None
     noisy_ids = run.identities(zombie) + run.identities(setuid)
-    rows = run.rows(domain, [r["pid"] for r in noisy_ids])
+    rows = run.rows(domain, [r["pid"] for r in noisy_ids] + ([top_pid] if top_pid else []))
     maybe_interrupt(args)
     result = finish_stop(run, domain, other, sentinel)
+    after = run.rows(domain, [top_pid]) if top_pid else []
+    before_row = next((r for r in rows if r["pid"] == top_pid), None)
+    after_row = after[0] if after else None
+    same = before_row and after_row and (before_row["birth_sec"], before_row["birth_usec"]) == (after_row["birth_sec"], after_row["birth_usec"])
+    live = bool(sample.get("euid_change_exercised") and same and before_row["birth_sec"] >= domain["t0"] and
+                before_row["class"] == after_row["class"] == "foreign")
+    top_cleanup = rescue_setuid_sample(run, domain, before_row) if before_row else {"gone": True}
+    if not top_cleanup["gone"]:
+        result["verdict"] = "HARNESS_LIMITED"
+        result["error"] = "live setuid sample survived cleanup"
     result["noise_rows"] = rows
     result["noise_output"] = {d["name"]: json_lines(Path(d["directory"]) / "stdout.jsonl") for d in (zombie, setuid)}
-    result["live_setuid_coverage"] = "UNRESOLVED: invalid-option attempt does not establish a live changed-euid sample"
-    if result["verdict"] == "PASS":
+    result["live_setuid_sample"] = {"sample": sample, "before_stop": before_row, "after_stop": after_row,
+                                    "established": live, "cleanup": top_cleanup}
+    if result["verdict"] == "PASS" and not live:
         result["verdict"] = "UNRESOLVED"
+        result["reason"] = "live changed-euid sample started after T0 was not established through the stop"
     if any(r["class"] == "member" for r in rows):
         result["verdict"] = "NO-GO"
     if not any(r.get("reason") == "zombie" for r in rows):
         result["verdict"] = "HARNESS_LIMITED"
         result["error"] = "unreaped zombie precondition not established"
     return result
+
+
+def rescue_setuid_sample(run, domain, row):
+    birth = (row["birth_sec"], row["birth_usec"])
+    deadline = time.monotonic() + 3
+    signalled = False
+    while time.monotonic() < deadline:
+        current = run.rows(domain, [row["pid"]])[0]
+        if current["class"] == "gone" or (current["birth_sec"], current["birth_usec"]) != birth:
+            return {"gone": True, "signalled": signalled}
+        if not signalled:
+            try:
+                os.kill(row["pid"], signal.SIGKILL)
+                signalled = True
+            except ProcessLookupError:
+                pass
+        time.sleep(0.05)
+    return {"gone": False, "signalled": signalled}
 
 
 def adoption(run, args, fault):

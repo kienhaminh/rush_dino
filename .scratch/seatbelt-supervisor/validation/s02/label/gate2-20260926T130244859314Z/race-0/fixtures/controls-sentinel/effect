@@ -1,0 +1,3 @@
+{"event":"sleeper-start","pid":91936,"role":"sleeper","sequence":0,"touched_bytes":0,"resident_size":1376256}
+{"event":"tick","pid":91936,"role":"sleeper","sequence":1,"touched_bytes":0,"resident_size":1376256}
+{"event":"tick","pid":91936,"role":"sleeper","sequence":2,"touched_bytes":0,"resident_size":1376256}

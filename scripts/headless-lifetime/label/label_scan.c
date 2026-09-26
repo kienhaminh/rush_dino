@@ -15,6 +15,13 @@
 #include <unistd.h>
 
 extern int sandbox_check_by_audit_token(audit_token_t, const char *, int, ...);
+extern int sandbox_check(pid_t, const char *, int, ...);
+#define PROC_PIDUNIQIDENTIFIERINFO_FLAVOR 17
+struct uniqid_info {
+  uint8_t uuid[16];
+  uint64_t uniqueid;
+  uint64_t reserved[4];
+};
 #define SANDBOX_FILTER_GLOBAL_NAME 2
 #define PID_LIST_RETRIES 6
 #define PID_LIST_MAX 1048576
@@ -127,6 +134,45 @@ static int kinfo_bsdinfo(pid_t pid, struct proc_bsdinfo *bi) {
   return 1;
 }
 
+static int read_uniqueid(pid_t pid, uint64_t *id) {
+  struct uniqid_info info;
+  if (proc_pidinfo(pid, PROC_PIDUNIQIDENTIFIERINFO_FLAVOR, 0, &info, sizeof info) != sizeof info) return 0;
+  *id = info.uniqueid;
+  return 1;
+}
+
+static void classify_by_pid(row_t *r, const char *label, const char *control) {
+  uint64_t before = 0, after = 0;
+  if (!read_uniqueid(r->pid, &before)) {
+    if (definitely_gone(r->pid)) {
+      r->cls = GONE;
+      r->reason = "exited";
+    } else {
+      r->reason = "pid-uniqueid";
+    }
+    return;
+  }
+  int label_result = sandbox_check(r->pid, "mach-lookup", SANDBOX_FILTER_GLOBAL_NAME, label);
+  int control_result = sandbox_check(r->pid, "mach-lookup", SANDBOX_FILTER_GLOBAL_NAME, control);
+  if (!read_uniqueid(r->pid, &after) || after != before) {
+    if (definitely_gone(r->pid)) {
+      r->cls = GONE;
+      r->reason = "exited";
+    } else {
+      r->reason = "pid-identity-changed";
+    }
+    return;
+  }
+  if ((label_result != 0 && label_result != 1) || (control_result != 0 && control_result != 1)) {
+    r->reason = "pid-sandbox_check";
+  } else if (label_result == 0 && control_result == 1) {
+    r->reason = "pid-label-allowed-unsignalable";
+  } else {
+    r->cls = FOREIGN;
+    r->reason = label_result == 0 ? "pid-control-allowed" : "pid-label-denied";
+  }
+}
+
 static row_t classify(pid_t pid, const char *label, const char *control) {
   row_t r = {.pid = pid, .cls = UNCERTAIN, .reason = "unclassified"};
   int info = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &r.bi, sizeof r.bi);
@@ -143,6 +189,7 @@ static row_t classify(pid_t pid, const char *label, const char *control) {
       r.reason = is_zombie(pid) ? "zombie" : "exited";
     } else {
       r.reason = "proc_pidinfo";
+      if (!r.token_known) classify_by_pid(&r, label, control);
     }
     return r;
   }
@@ -166,13 +213,16 @@ static row_t classify(pid_t pid, const char *label, const char *control) {
   }
 
   if (r.bi.pbi_uid != getuid()) {
-    if (r.bi.pbi_ruid == getuid()) {
-      r.reason = "setuid-real-uid-current";
+    if (r.bi.pbi_ruid != getuid()) {
+      r.cls = FOREIGN;
+      r.reason = "other-uid";
       return r;
     }
-    r.cls = FOREIGN;
-    r.reason = "other-uid";
-    return r;
+    r.reason = "setuid-real-uid-current";
+    if (token_status == 0) {
+      classify_by_pid(&r, label, control);
+      return r;
+    }
   }
   if (token_status <= 0) {
     if (token_status < 0) {
@@ -180,6 +230,7 @@ static row_t classify(pid_t pid, const char *label, const char *control) {
       r.reason = "exited";
     } else {
       r.reason = token_reason;
+      classify_by_pid(&r, label, control);
     }
     return r;
   }

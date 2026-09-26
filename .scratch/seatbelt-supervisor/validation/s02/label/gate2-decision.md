@@ -1,8 +1,8 @@
 # Seatbelt-label Gate 2: stop and adoption
 
-Date: 2026-09-26. **UNRESOLVED: 13 of 14 cases PASS; the live setuid noise sample is
-not established.** No case is NO-GO. This is bounded fixture evidence on one host, not
-a closed #141. Owner loss follows the accepted continuation/adoption decision in #139.
+Date: 2026-09-26. **FIXTURE_PASS: all 14 cases PASS.** This is bounded fixture evidence
+on one host, not a closed #141; production Supervisor and distribution qualification
+remain S03/S04. Owner loss follows the accepted continuation/adoption decision in #139.
 
 ## Scope
 
@@ -37,6 +37,18 @@ license plist, the xcode-select link and `/Library/Apple`, and SwiftPM wrote to 
 operator's temp and module cache directories. The fixture now allows those reads and runs
 SwiftPM with private `HOME`, `TMPDIR` and `CLANG_MODULE_CACHE_PATH` in the work directory.
 
+Current-user set-id processes (euid 0, our real uid: `sudo`, `top`, `ps`) have no
+readable audit token, so a long-lived one outside the domain made every stop in its
+lifetime `unconfirmed`. Parent attribution was rejected after review: the domain root's
+parent is the unsandboxed Supervisor, and `ptrace` attach reparents to the tracer. The
+scanner now classifies any live row without an audit token with `sandbox_check(pid)`,
+bracketed by two reads of the monotonic `p_uniqueid`; a changed id or a dead pid discards
+the result. A pid-only member (label allowed, control denied) stays uncertain, blocks
+confirmation and is never signalled. Set-id exec is denied inside the domain profile
+(Gate 1 `setuid`), so such a row would be a real escape. The noise case now runs a live
+`/usr/bin/top -l 32 -s 1` (euid 0, our real uid, no authentication) started after T0 and
+alive through the stop, then kills it by pid after checking its birth time.
+
 ## Implemented corrections
 
 - Failed/truncated PID enumeration is not an empty domain; bounded buffer retries and
@@ -53,11 +65,10 @@ SwiftPM with private `HOME`, `TMPDIR` and `CLANG_MODULE_CACHE_PATH` in the work 
 
 ## Limits kept explicit
 
-- `su -Z` never enters a login flow. Its short lifetime does not establish a live
-  changed-euid sample; that noise requirement stays unresolved.
-- A live setuid process outside the domain with the current real uid (for example
-  `sudo` in a terminal) that outlives the bound makes every stop in that window
-  `unconfirmed`. This is a false negative, not a miss, and is not fixed here.
+- `sandbox_check(pid)` and `PROC_PIDUNIQIDENTIFIERINFO` (flavor 17, struct declared
+  locally) are private SPI, like `sandbox_check_by_audit_token`; #143 owns that risk.
+- The live set-id sample is one binary (`top`). If a case is interrupted before its
+  rescue, `top` exits on its own within 32 seconds.
 - SwiftPM's nested `sandbox_apply` is denied inside the domain, so SwiftPM cannot run
   in an execution. This is the known compatibility cost, not a membership result.
 - A consumed Mach extension is tested against this policy, which contains no
@@ -74,27 +85,27 @@ nonzero with `INTERRUPTED`, separate rescue and confirmed fixture cleanup).
 Host: macOS 26.5.2 (25F84), arm64, SDK 26.2; workload compilation `-O1`. All runs use
 the same final sources; each manifest and `sources/` snapshot carries their hashes.
 
-- [Full suite](gate2-20260926T121525850935Z/manifest.json): 14 cases, complete suite,
-  **UNRESOLVED** only for live setuid noise, confirmed outer cleanup.
-- [Fork race × 10](gate2-20260926T121703974922Z/manifest.json) and
-  [child SIGCONT × 10](gate2-20260926T121817525390Z/manifest.json): **FIXTURE_PASS**.
-- [Interruption](gate2-20260926T121927468819Z/manifest.json): **INTERRUPTED** after
+- [Full suite](gate2-20260926T125850118852Z/manifest.json): 14 cases, complete suite,
+  **FIXTURE_PASS**, confirmed outer cleanup.
+- [Fork race × 10](gate2-20260926T130030173098Z/manifest.json) and
+  [child SIGCONT × 10](gate2-20260926T130139408311Z/manifest.json): **FIXTURE_PASS**.
+- [Interruption](gate2-20260926T130244859314Z/manifest.json): **INTERRUPTED** after
   readiness as expected, audit-token rescue and cleanup confirmed.
-- [Gate 1 rerun](20260926T121102Z/manifest.json): **PASS for Gate 1 only** with the
+- [Gate 1 rerun](20260926T125820Z/manifest.json): **PASS for Gate 1 only** with the
   final scanner.
 
 | Case | Count | Result and measured observation |
 | --- | ---: | --- |
-| API faults | 1 | PASS; stubbed failures, sysctl fallback, pid mismatch, transient and persistent uncertain rows. |
+| API faults | 1 | PASS; stubbed failures, sysctl fallback, transient and persistent uncertain rows, pid classification with reuse, exit, pid-only member and bad results. |
 | Fork/stop | 3 + 10 | PASS; 128 MiB touched in the parent, `confirmed_stopped`, other domain and sentinel continued. |
 | Child SIGCONT | 3 + 10 | PASS; same result with child signalling allowed. |
-| Noise | 1 | UNRESOLVED; zombie and setuid attempt classified, no live changed-euid sample. |
+| Noise | 1 | PASS; zombie gone, live `top` (euid 0, our real uid, born after T0) foreign by pid check before and after the stop, then killed. |
 | Controller / Supervisor / combined loss | 3 | PASS; each rediscovered seven live members, stale nonce adopted nothing, effects continued until the stop. |
 | Delegation | 1 | PASS; launchctl attempt failed, no delegated marker, allowed name had no endpoint. |
 | Mach extension | 1 | PASS; token consumed, the control name stayed denied. |
 | SwiftPM | 1 | PASS as a compatibility observation; nested `sandbox_apply` denied. |
 
-Every native stop returned `confirmed_stopped` in 115–278 ms with zero uncertain rows,
+Every native stop returned `confirmed_stopped` in 111–183 ms with zero uncertain rows,
 no member left and stable effects over the five-second observation window.
 
 Repository cargo checks are unaffected: this change touches only scripts and evidence.

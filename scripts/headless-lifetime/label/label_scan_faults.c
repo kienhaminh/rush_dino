@@ -13,6 +13,11 @@
 
 static int fake_pidinfo_result;
 static int fake_uncertain_fill;
+static uint64_t fake_uniqueids[2];
+static int fake_uniqueid_calls;
+static int fake_pid_label_check = 1;
+static int fake_pid_control_check = 1;
+static int fake_pid_checks;
 static struct proc_bsdinfo fake_bsdinfo;
 static int fake_list_query_result = 1;
 static int fake_list_fill_mode;
@@ -40,8 +45,15 @@ static int fake_pid = 999;
 
 static int fault_proc_pidinfo(int pid, int flavor, uint64_t arg, void *buffer, int size) {
   (void)pid;
-  (void)flavor;
   (void)arg;
+  if (flavor == 17) {
+    uint64_t id = fake_uniqueids[fake_uniqueid_calls < 2 ? fake_uniqueid_calls : 1];
+    fake_uniqueid_calls++;
+    if (!id || size < 56) return 0;
+    memset(buffer, 0, 56);
+    memcpy((char *)buffer + 16, &id, sizeof id);
+    return 56;
+  }
   if (fake_uncertain_fill && fake_list_fill_calls == fake_uncertain_fill) return 0;
   if (fake_pidinfo_result == (int)sizeof fake_bsdinfo && size >= (int)sizeof fake_bsdinfo)
     memcpy(buffer, &fake_bsdinfo, sizeof fake_bsdinfo);
@@ -103,6 +115,13 @@ static int fault_sandbox_check(audit_token_t token, const char *operation, int f
   return checks++ % 2 == 0 ? fake_label_check : fake_control_check;
 }
 
+static int fault_sandbox_check_pid(pid_t pid, const char *operation, int filter, ...) {
+  (void)pid;
+  (void)operation;
+  (void)filter;
+  return fake_pid_checks++ % 2 == 0 ? fake_pid_label_check : fake_pid_control_check;
+}
+
 static int fault_proc_signal_with_audittoken(audit_token_t *token, int sig) {
   fake_signal_calls++;
   fake_last_signal = sig;
@@ -159,6 +178,7 @@ static void *fault_calloc(size_t count, size_t size) {
 #define task_info fault_task_info
 #define mach_port_deallocate fault_mach_port_deallocate
 #define sandbox_check_by_audit_token fault_sandbox_check
+#define sandbox_check fault_sandbox_check_pid
 #define proc_signal_with_audittoken fault_proc_signal_with_audittoken
 #define kill fault_kill
 #define sysctl fault_sysctl
@@ -226,6 +246,10 @@ static void reset_fakes(void) {
   fake_list_query_result = 1;
   fake_list_fill_mode = 0;
   fake_uncertain_fill = 0;
+  fake_uniqueids[0] = fake_uniqueids[1] = 0;
+  fake_uniqueid_calls = 0;
+  fake_pid_label_check = fake_pid_control_check = 1;
+  fake_pid_checks = 0;
   fake_list_fill_calls = fake_list_query_calls = 0;
   fake_calloc_failure = 0;
   fake_task_result = KERN_SUCCESS;
@@ -284,6 +308,7 @@ int main(void) {
   fake_kinfo.kp_proc.p_starttime.tv_sec = 200;
   fake_kinfo.kp_eproc.e_ucred.cr_uid = 0;
   fake_kinfo.kp_eproc.e_pcred.p_ruid = (uid_t)fake_uid;
+  fake_task_result = KERN_FAILURE;
   row_t late_setuid = classify(42, "label", "control");
   require(late_setuid.cls == UNCERTAIN && late_setuid.bi.pbi_start_tvsec == 200,
           "sysctl metadata keeps setuid with current real uid uncertain and exposes birth time");
@@ -315,8 +340,63 @@ int main(void) {
   reset_fakes();
   fake_bsdinfo.pbi_uid = 0;
   fake_bsdinfo.pbi_ruid = (uid_t)fake_uid;
+  fake_task_result = KERN_FAILURE;
   row_t setuid_row = classify(42, "label", "control");
-  require(setuid_row.cls == UNCERTAIN, "setuid process with current real uid remains uncertain");
+  require(setuid_row.cls == UNCERTAIN, "setuid row without pid identity remains uncertain");
+
+  reset_fakes();
+  fake_bsdinfo.pbi_uid = 0;
+  fake_bsdinfo.pbi_ruid = (uid_t)fake_uid;
+  fake_task_result = KERN_FAILURE;
+  fake_uniqueids[0] = fake_uniqueids[1] = 900;
+  row_t pid_foreign = classify(42, "label", "control");
+  require(pid_foreign.cls == FOREIGN && strcmp(pid_foreign.reason, "pid-label-denied") == 0,
+          "stable pid identity with label denied is foreign");
+  captured_t live_setuid = invoke(5, stop_unknown);
+  require(live_setuid.status == 0 && fake_signal_calls == 0, "live outside setuid row does not block stop");
+
+  reset_fakes();
+  fake_bsdinfo.pbi_uid = 0;
+  fake_bsdinfo.pbi_ruid = (uid_t)fake_uid;
+  fake_task_result = KERN_FAILURE;
+  fake_uniqueids[0] = 900;
+  fake_uniqueids[1] = 901;
+  row_t reused_pid = classify(42, "label", "control");
+  require(reused_pid.cls == UNCERTAIN && strcmp(reused_pid.reason, "pid-identity-changed") == 0,
+          "pid reuse across the sandbox checks is not classified");
+
+  reset_fakes();
+  fake_bsdinfo.pbi_uid = 0;
+  fake_bsdinfo.pbi_ruid = (uid_t)fake_uid;
+  fake_task_result = KERN_FAILURE;
+  fake_uniqueids[0] = 900;
+  fake_kill_result = -1;
+  fake_kill_errno = ESRCH;
+  row_t exited_pid = classify(42, "label", "control");
+  require(exited_pid.cls == GONE, "exit during the sandbox checks is gone, not foreign");
+
+  reset_fakes();
+  fake_bsdinfo.pbi_uid = 0;
+  fake_bsdinfo.pbi_ruid = (uid_t)fake_uid;
+  fake_task_result = KERN_FAILURE;
+  fake_uniqueids[0] = fake_uniqueids[1] = 900;
+  fake_pid_label_check = 0;
+  row_t unsignalable = classify(42, "label", "control");
+  require(unsignalable.cls == UNCERTAIN && strcmp(unsignalable.reason, "pid-label-allowed-unsignalable") == 0,
+          "pid-only member stays uncertain");
+  fake_uniqueid_calls = 0;
+  fake_pid_checks = 0;
+  captured_t blocked = invoke(5, stop_unknown);
+  require(blocked.status != 0 && fake_signal_calls == 0, "pid-only member blocks confirmation and is never signalled");
+
+  reset_fakes();
+  fake_bsdinfo.pbi_uid = 0;
+  fake_bsdinfo.pbi_ruid = (uid_t)fake_uid;
+  fake_task_result = KERN_FAILURE;
+  fake_uniqueids[0] = fake_uniqueids[1] = 900;
+  fake_pid_label_check = 7;
+  row_t bad_check = classify(42, "label", "control");
+  require(bad_check.cls == UNCERTAIN, "unexpected pid sandbox_check result is uncertain");
 
   reset_fakes();
   row_t remembered = {.pid = 42, .cls = MEMBER, .version = 77, .token = fake_token};

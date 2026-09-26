@@ -1,3 +1,0 @@
-(version 1)
-(allow default)
-(deny mach-lookup (global-name "org.rushdino.validation.control.55e6b2146fbd9c2dae3cb920"))

@@ -562,76 +562,66 @@ static int mode_zombie(void)
     return 0;
 }
 
+static int effective_uid(pid_t pid, uid_t *uid, uid_t *ruid)
+{
+    struct kinfo_proc kp;
+    size_t len = sizeof(kp);
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
+    if (sysctl(mib, 4, &kp, &len, NULL, 0) != 0 || len != sizeof(kp) || kp.kp_proc.p_pid != pid) return -1;
+    *uid = kp.kp_eproc.e_ucred.cr_uid;
+    *ruid = kp.kp_eproc.e_pcred.p_ruid;
+    return 0;
+}
+
 static int mode_setuid_noise(void)
 {
     if (identity_record("setuid-noise", NULL) != 0 || write_effect("setuid-attempt", 0) != 0) {
         return 1;
     }
-    int output_fd = openat(g_directory_fd, "su-output.log",
-                           O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-    int null_fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
-    if (output_fd < 0 || null_fd < 0) {
-        if (output_fd >= 0) close(output_fd);
-        if (null_fd >= 0) close(null_fd);
-        return 1;
-    }
+    int null_fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+    if (null_fd < 0) return 1;
     posix_spawn_file_actions_t actions;
     int action_result = posix_spawn_file_actions_init(&actions);
     int actions_initialized = action_result == 0;
     if (action_result == 0) action_result = posix_spawn_file_actions_adddup2(&actions, null_fd, STDIN_FILENO);
-    if (action_result == 0) action_result = posix_spawn_file_actions_adddup2(&actions, output_fd, STDOUT_FILENO);
-    if (action_result == 0) action_result = posix_spawn_file_actions_adddup2(&actions, output_fd, STDERR_FILENO);
+    if (action_result == 0) action_result = posix_spawn_file_actions_adddup2(&actions, null_fd, STDOUT_FILENO);
+    if (action_result == 0) action_result = posix_spawn_file_actions_adddup2(&actions, null_fd, STDERR_FILENO);
     if (action_result == 0) action_result = posix_spawn_file_actions_addclose(&actions, null_fd);
-    if (action_result == 0) action_result = posix_spawn_file_actions_addclose(&actions, output_fd);
     if (action_result != 0) {
         if (actions_initialized) posix_spawn_file_actions_destroy(&actions);
-        close(output_fd);
         close(null_fd);
         return 1;
     }
     pid_t child = 0;
-    char *const args[] = {"su", "-Z", NULL};
-    int spawn_result = posix_spawn(&child, "/usr/bin/su", &actions, NULL, args, environ);
+    char *const args[] = {"top", "-l", "32", "-s", "1", NULL};
+    int spawn_result = posix_spawn(&child, "/usr/bin/top", &actions, NULL, args, environ);
     posix_spawn_file_actions_destroy(&actions);
-    close(output_fd);
     close(null_fd);
-    if (spawn_result != 0) {
-        char effect[256];
-        snprintf(effect, sizeof(effect),
-                 "{\"event\":\"setuid-result\",\"spawn_error\":%d,\"output\":\"su-output.log\",\"euid_change_exercised\":false}",
-                 spawn_result);
-        append_json_line("effect", effect);
-        printf("{\"event\":\"setuid-noise\",\"spawn_error\":%d,\"child_pid\":null,\"output\":\"su-output.log\",\"euid_change_exercised\":false}\n",
-               spawn_result);
-    } else {
-        uint64_t deadline = monotonic_ns() + UINT64_C(3000000000);
-        int status = 0;
-        int timed_out = 0;
-        pid_t waited = 0;
+    uid_t euid = (uid_t)-1, ruid = (uid_t)-1;
+    int changed = 0;
+    if (spawn_result == 0) {
+        uint64_t deadline = monotonic_ns() + UINT64_C(2000000000);
         while (monotonic_ns() < deadline) {
-            waited = waitpid(child, &status, WNOHANG);
-            if (waited == child || (waited < 0 && errno != EINTR)) break;
+            if (effective_uid(child, &euid, &ruid) == 0 && euid != getuid() && ruid == getuid()) {
+                changed = 1;
+                break;
+            }
             sleep_ns(UINT64_C(10000000));
         }
-        if (waited == 0) {
-            timed_out = 1;
-            kill(child, SIGKILL);
-            do {
-                waited = waitpid(child, &status, 0);
-            } while (waited < 0 && errno == EINTR);
-        }
-        int returncode = waited == child && WIFEXITED(status) ? WEXITSTATUS(status) :
-                         waited == child && WIFSIGNALED(status) ? 128 + WTERMSIG(status) : -1;
-        char effect[256];
-        snprintf(effect, sizeof(effect),
-                 "{\"event\":\"setuid-result\",\"child_pid\":%d,\"returncode\":%d,\"timed_out\":%s,\"output\":\"su-output.log\",\"euid_change_exercised\":false}",
-                 child, returncode, timed_out ? "true" : "false");
-        append_json_line("effect", effect);
-        printf("{\"event\":\"setuid-noise\",\"spawn_error\":0,\"child_pid\":%d,\"returncode\":%d,\"timed_out\":%s,\"output\":\"su-output.log\",\"euid_change_exercised\":false}\n",
-               child, returncode, timed_out ? "true" : "false");
     }
+    char effect[256];
+    snprintf(effect, sizeof(effect),
+             "{\"event\":\"setuid-result\",\"spawn_error\":%d,\"child_pid\":%d,\"euid\":%d,\"ruid\":%d,\"euid_change_exercised\":%s}",
+             spawn_result, spawn_result == 0 ? child : 0, (int)euid, (int)ruid, changed ? "true" : "false");
+    append_json_line("effect", effect);
+    printf("%s\n", effect);
     if (fflush(stdout) != 0 || emit_ready() != 0) return 1;
     lifetime_loop();
+    if (spawn_result == 0) {
+        kill(child, SIGKILL);
+        while (waitpid(child, NULL, 0) < 0 && errno == EINTR) {
+        }
+    }
     return 0;
 }
 
