@@ -24,6 +24,10 @@
 //! - an agent run under a command task, or its delegated child, reaches the
 //!   filesystem through the legacy read/write/edit/glob/grep tools, while a
 //!   run without a command task loses them;
+//! - `contentArtifactId` writes bytes other than the artifact's, accepts
+//!   another task's artifact, or combines with inline content;
+//! - a large read spills into an unreferenced or altered artifact, or a page
+//!   no longer fits the inline result bound;
 //! - credentials or canary contents appear in evidence.
 mod support;
 
@@ -57,6 +61,7 @@ const LIB: &str =
     "pub fn answer() -> u32 {\n    41\n}\n// TODO: explain the answer\n// note\n// note\n";
 const README: &str = "# Fixture\n\nTODO: document\n";
 const RUN_SH: &str = "#!/bin/sh\necho build\n";
+const BIG_LINE: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\n";
 
 #[derive(Clone, Default)]
 struct Llm {
@@ -261,6 +266,7 @@ fn seed_workspace(root: &Path) {
     std::fs::create_dir_all(root.join("race-real")).unwrap();
     std::fs::write(root.join("src/lib.rs"), LIB).unwrap();
     std::fs::write(root.join("README.md"), README).unwrap();
+    std::fs::write(root.join("big.txt"), BIG_LINE.repeat(1600)).unwrap();
     std::fs::write(root.join("scripts/run.sh"), RUN_SH).unwrap();
     std::fs::set_permissions(
         root.join("scripts/run.sh"),
@@ -1551,6 +1557,151 @@ async fn project_files_are_read_and_edited_within_task_grants() {
         "http",
         json!({"first": first["data"], "second": second["data"], "expired": expired["error"]}),
     );
+
+    // Artifacts: write from an artifact, read a large file into one.
+    let artifact_cli = TaskCli::new(&home, &paging_token);
+    let put = artifact_cli
+        .run(
+            &mut ev,
+            "artifact.put",
+            &[
+                "artifact",
+                "put",
+                "--content",
+                "pub fn from_artifact() {}\n",
+                "--encoding",
+                "utf8",
+                "--mime-type",
+                "text/x-rust",
+            ],
+        )
+        .await;
+    assert_eq!(put.code, 0, "{}", put.stdout);
+    let artifact_id = put.envelope()["data"]["artifactId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let from_artifact = artifact_cli
+        .run(
+            &mut ev,
+            "files.write.artifact",
+            &[
+                "files",
+                "write",
+                "--workspace-id",
+                &w1,
+                "--path",
+                "src/from_artifact.rs",
+                "--content-artifact-id",
+                &artifact_id,
+                "--create-only",
+                "true",
+            ],
+        )
+        .await;
+    assert_eq!(from_artifact.code, 0, "{}", from_artifact.stdout);
+    let written = from_artifact.envelope();
+    assert_eq!(
+        written["data"]["newDigest"],
+        sha(b"pub fn from_artifact() {}\n")
+    );
+    assert_eq!(written["data"]["sourceArtifact"]["artifactId"], artifact_id);
+    assert_eq!(written["data"]["sourceArtifact"]["redacted"], false);
+    assert_eq!(
+        std::fs::read_to_string(ws1.join("src/from_artifact.rs")).unwrap(),
+        "pub fn from_artifact() {}\n"
+    );
+    let both = artifact_cli
+        .run(
+            &mut ev,
+            "files.write.artifact-and-content",
+            &[
+                "files",
+                "write",
+                "--workspace-id",
+                &w1,
+                "--path",
+                "src/both.rs",
+                "--content",
+                "x",
+                "--content-artifact-id",
+                &artifact_id,
+                "--create-only",
+                "true",
+            ],
+        )
+        .await;
+    assert_error(&both.envelope(), "invalid_arguments");
+    let foreign = task
+        .run(
+            &mut ev,
+            "files.write.foreign-artifact",
+            &[
+                "files",
+                "write",
+                "--workspace-id",
+                &w1,
+                "--path",
+                "src/foreign.rs",
+                "--content-artifact-id",
+                &artifact_id,
+                "--create-only",
+                "true",
+            ],
+        )
+        .await;
+    assert_error(&foreign.envelope(), "not_found");
+    assert!(!ws1.join("src/both.rs").exists() && !ws1.join("src/foreign.rs").exists());
+
+    let big = BIG_LINE.repeat(1600);
+    let (_, page) = as_pager
+        .invoke(
+            "files.read",
+            1,
+            json!({"workspaceId": w1, "path": "big.txt"}),
+        )
+        .await;
+    assert_eq!(page["status"], "succeeded", "{page}");
+    assert_eq!(page["data"]["digest"], sha(big.as_bytes()));
+    assert_eq!(
+        page["data"]["truncated"], true,
+        "a default page stays inline"
+    );
+    assert_eq!(
+        page["data"]["content"].as_str().unwrap(),
+        &big[..page["data"]["length"].as_u64().unwrap() as usize]
+    );
+    assert_eq!(page["artifacts"], json!([]));
+    let (_, spilled) = as_pager
+        .invoke(
+            "files.read",
+            1,
+            json!({"workspaceId": w1, "path": "big.txt", "asArtifact": true}),
+        )
+        .await;
+    assert_eq!(spilled["status"], "succeeded", "{spilled}");
+    let reference = &spilled["data"]["artifact"];
+    assert_eq!(reference["sha256"], sha(big.as_bytes()));
+    assert_eq!(reference["sizeBytes"], big.len());
+    assert_eq!(spilled["data"]["content"], Value::Null);
+    assert_eq!(spilled["artifacts"], json!([reference]));
+    let (_, fetched) = as_pager
+        .invoke(
+            "artifact.get",
+            1,
+            json!({"artifactId": reference["artifactId"], "offsetBytes": 64, "maxBytes": 64}),
+        )
+        .await;
+    assert_eq!(fetched["data"]["content"], BIG_LINE, "{fetched}");
+    let (_, mixed) = as_pager
+        .invoke(
+            "files.read",
+            1,
+            json!({"workspaceId": w1, "path": "big.txt", "asArtifact": true, "maxBytes": 10}),
+        )
+        .await;
+    assert_error(&mixed, "invalid_arguments");
+    ev.record("artifacts", "http", json!({"page": {"length": page["data"]["length"], "truncated": page["data"]["truncated"]}, "spilled": spilled["data"], "fetched": fetched["data"]["range"]}));
 
     // A11: an effect applied but never settled is reported as unknown with
     // its recorded intent; resending does not apply it again.
