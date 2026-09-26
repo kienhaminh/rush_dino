@@ -6,7 +6,7 @@ use crate::epoch::{
 };
 
 impl crate::engine::AgentEngine {
-    async fn current_epoch_snapshot(&self, variant: PromptVariant) -> EpochSnapshot {
+    pub(crate) async fn current_epoch_snapshot(&self, variant: PromptVariant) -> EpochSnapshot {
         let agents = match variant {
             PromptVariant::Operator => self.agent_manager.list(),
             PromptVariant::AgentTurn => Vec::new(),

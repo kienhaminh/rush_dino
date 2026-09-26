@@ -94,6 +94,7 @@ pub struct AgentEngine {
     pub(crate) spend: Arc<crate::spend::SpendLedger>,
     pub(crate) safety: Arc<crate::safety::Safety>,
     pub(crate) epochs: Arc<crate::epoch::EpochStore>,
+    pub(crate) experiments: Arc<crate::experiments::ExperimentStore>,
 }
 
 #[derive(Debug, Clone)]
@@ -195,6 +196,7 @@ impl AgentEngine {
         )?;
 
         let usage_metrics = Arc::new(UsageMetricsStore::new(deps.pool.clone()));
+        let experiments = Arc::new(crate::experiments::ExperimentStore::new(deps.pool.clone()));
 
         let inbox_dispatcher = Arc::new(
             crate::inbox_dispatcher::InboxDispatcher::new(
@@ -239,6 +241,7 @@ impl AgentEngine {
             spend,
             safety,
             epochs: deps.epochs,
+            experiments,
         })
     }
 

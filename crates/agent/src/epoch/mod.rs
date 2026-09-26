@@ -10,10 +10,10 @@ use sha2::{Digest, Sha256};
 use crate::{
     agent_manager::AgentTemplate,
     engine::AgentConfig,
-    engine_bootstrap::{resolve_skills_for_prompt, system_prompt_layers},
+    engine_bootstrap::{resolve_skills_for_prompt, system_prompt_params},
     memory::MemoryManager,
     skill_manager::SkillManager,
-    system_prompt::PromptLayers,
+    system_prompt::{build_prompt_layers, PromptLayers, SystemPromptParams},
     tool_registry::SessionToolContext,
 };
 
@@ -52,20 +52,14 @@ pub(crate) async fn prompt_snapshot(
     agents: Vec<AgentTemplate>,
 ) -> EpochSnapshot {
     let skills = resolve_skills_for_prompt(skill_manager).await;
-    let layers = system_prompt_layers(config, memory, skills, session_ctx, &agents);
-    let mut agents: Vec<EpochAgent> = agents
-        .into_iter()
-        .map(|agent| EpochAgent {
-            name: agent.name,
-            system_prompt: agent.system_prompt,
-        })
-        .collect();
-    agents.sort_by(|a, b| a.name.cmp(&b.name));
-    EpochSnapshot {
-        layers,
-        agents,
-        tool_digest: tool_digest(&session_ctx.active_definitions()),
-    }
+    let params = system_prompt_params(
+        config,
+        memory,
+        skills,
+        session_ctx.active_definitions(),
+        &agents,
+    );
+    EpochSnapshot::build(params, agents)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +77,23 @@ pub struct EpochSnapshot {
 }
 
 impl EpochSnapshot {
+    pub(crate) fn build(params: SystemPromptParams, agents: Vec<AgentTemplate>) -> Self {
+        let tool_digest = tool_digest(&params.tool_defs);
+        let mut agents: Vec<EpochAgent> = agents
+            .into_iter()
+            .map(|agent| EpochAgent {
+                name: agent.name,
+                system_prompt: agent.system_prompt,
+            })
+            .collect();
+        agents.sort_by(|a, b| a.name.cmp(&b.name));
+        Self {
+            layers: build_prompt_layers(params),
+            agents,
+            tool_digest,
+        }
+    }
+
     pub fn digest(&self) -> String {
         let bytes = serde_json::to_vec(&(&self.layers, &self.agents, &self.tool_digest))
             .expect("epoch snapshot serializes");

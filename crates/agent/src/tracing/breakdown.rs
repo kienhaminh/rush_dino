@@ -1,5 +1,6 @@
 use rushdino_common::models::{Message, Role};
-use rushdino_providers::types::ChatRequest;
+use rushdino_providers::types::{ChatRequest, ToolDefinition};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 const TOP_TOOLS: usize = 5;
@@ -41,27 +42,32 @@ fn section(text: &str, heading: &str) -> u64 {
 
 impl PromptEstimate {
     pub fn of(request: &ChatRequest) -> Self {
-        let mut estimate = Self::default();
-        match &request.system_layers {
-            Some(layers) => {
-                for (index, layer) in layers.iter().enumerate() {
-                    estimate.add_layer(index, layer);
-                }
-            }
+        let mut estimate = match &request.system_layers {
+            Some(layers) => Self::of_prefix(layers, request.tools.as_deref().unwrap_or_default()),
             None => {
+                let mut estimate =
+                    Self::of_prefix(&[], request.tools.as_deref().unwrap_or_default());
                 for message in request.messages.iter().filter(|m| m.role == Role::System) {
                     estimate.l1_static += tokens(&message.content);
                 }
+                estimate
             }
-        }
+        };
         for message in request.messages.iter().filter(|m| m.role != Role::System) {
             estimate.add_message(message);
         }
         estimate.unattributed = MESSAGE_OVERHEAD_TOKENS * request.messages.len() as u64;
-        estimate.tools = request
-            .tools
+        estimate
+    }
+
+    /// The system layers (as `PromptLayers::as_vec`) and tool definitions alone.
+    pub fn of_prefix(layers: &[String], tools: &[ToolDefinition]) -> Self {
+        let mut estimate = Self::default();
+        for (index, layer) in layers.iter().enumerate() {
+            estimate.add_layer(index, layer);
+        }
+        estimate.tools = tools
             .iter()
-            .flatten()
             .map(|tool| {
                 let rendered = format!("{} {} {}", tool.name, tool.description, tool.parameters);
                 (tool.name.clone(), tokens(&rendered))
@@ -71,6 +77,21 @@ impl PromptEstimate {
             .tools
             .sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         estimate
+    }
+
+    /// Unscaled prefix parts.
+    pub fn prefix(&self) -> PrefixTokens {
+        let tool_definitions: u64 = self.tools.iter().map(|(_, size)| size).sum();
+        let signed = |value: u64| value as i64;
+        PrefixTokens {
+            l1_static: signed(self.l1_static),
+            l2_slow: signed(self.l2_slow),
+            l3_fast: signed(self.l3_fast),
+            skill_index: signed(self.skill_index),
+            agent_index: signed(self.agent_index),
+            tool_definitions: signed(tool_definitions),
+            total: signed(self.l1_static + self.l2_slow + self.l3_fast + tool_definitions),
+        }
     }
 
     fn add_layer(&mut self, index: usize, layer: &str) {
@@ -152,6 +173,33 @@ impl PromptEstimate {
             "unattributed": parts[7],
         });
         (breakdown, scaled)
+    }
+}
+
+/// Estimated tokens of a prompt prefix, or the difference between two.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrefixTokens {
+    pub l1_static: i64,
+    pub l2_slow: i64,
+    pub l3_fast: i64,
+    pub skill_index: i64,
+    pub agent_index: i64,
+    pub tool_definitions: i64,
+    pub total: i64,
+}
+
+impl PrefixTokens {
+    pub fn minus(&self, other: &Self) -> Self {
+        Self {
+            l1_static: self.l1_static - other.l1_static,
+            l2_slow: self.l2_slow - other.l2_slow,
+            l3_fast: self.l3_fast - other.l3_fast,
+            skill_index: self.skill_index - other.skill_index,
+            agent_index: self.agent_index - other.agent_index,
+            tool_definitions: self.tool_definitions - other.tool_definitions,
+            total: self.total - other.total,
+        }
     }
 }
 
