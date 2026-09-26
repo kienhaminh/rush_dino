@@ -41,6 +41,14 @@ pub async fn patch_config(
     state.orchestration.spend.set_limits(updated.limits.clone());
     state
         .orchestration
+        .spend
+        .set_experiment_limits(&updated.experiments);
+    state
+        .orchestration
+        .spend
+        .set_experiment_limits(&updated.experiments);
+    state
+        .orchestration
         .safety
         .auto_pause
         .set_threshold(updated.limits.consecutive_failures_before_pause);

@@ -68,13 +68,7 @@ pub async fn archive_experiment(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<Experiment>> {
-    Ok(Json(
-        state
-            .engine()?
-            .experiments()
-            .archive_experiment(&id)
-            .await?,
-    ))
+    Ok(Json(state.engine()?.discard_experiment(&id).await?))
 }
 
 pub async fn create_variant(

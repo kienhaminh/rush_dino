@@ -31,7 +31,7 @@ The operator, never the system on its own, runs a new input against two or more 
 ## Limits
 
 - Only the copied workspace and the Trial home are isolated. Reads outside them, and any tool the operator allows to run for real, see the real machine.
-- Seatbelt confinement exists only as the #140 validation harness; production wiring is part of #187, and Trials cannot run until it lands.
+- Seatbelt confines only child processes (`bash`); in-process tools stay inside the copy because they resolve paths against it. `plan` stays blocked, since its Plan nodes run through the live dispatcher and would not inherit the Trial's copy and home.
 - With #141 NO-GO, the runtime cannot find or stop a descendant that escapes a tool call; it only offers no background execution, Seatbelt keeps such a process's writes inside the copy, and deleting the copy does not stop it.
 - A single run is noisy; repeats per input and Variant are recommended, and results report mean and spread.
 - Cost scales with the number of Variants times the number of repeats.

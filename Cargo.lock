@@ -2917,6 +2917,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "futures",
+ "libc",
  "regex",
  "reqwest",
  "rushdino-common",
@@ -3119,6 +3120,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "walkdir",
 ]
 
 [[package]]

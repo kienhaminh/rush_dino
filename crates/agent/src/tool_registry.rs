@@ -64,7 +64,10 @@ impl ToolRegistry {
     }
 
     pub fn register<T: Tool + 'static>(&self, tool: T) {
-        let tool: Arc<dyn Tool> = Arc::new(tool);
+        self.insert(Arc::new(tool));
+    }
+
+    pub fn insert(&self, tool: Arc<dyn Tool>) {
         self.tools
             .write()
             .expect("tool registry lock poisoned")

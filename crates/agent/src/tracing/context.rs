@@ -23,6 +23,30 @@ pub struct Attribution {
     pub project_id: Option<String>,
     pub agent_id: Option<String>,
     pub epoch_id: Option<String>,
+    pub trial: Option<TrialIds>,
+}
+
+/// Stamped as attributes on every Span of a Trial.
+#[derive(Debug, Clone)]
+pub struct TrialIds {
+    pub experiment_id: String,
+    pub variant_id: String,
+    pub trial_id: String,
+}
+
+impl TrialIds {
+    fn stamp(&self, span: &mut SpanRecord) {
+        let mut attributes = span
+            .attributes_json
+            .as_deref()
+            .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+            .filter(serde_json::Value::is_object)
+            .unwrap_or_else(|| serde_json::json!({}));
+        attributes["experiment_id"] = self.experiment_id.clone().into();
+        attributes["variant_id"] = self.variant_id.clone().into();
+        attributes["trial_id"] = self.trial_id.clone().into();
+        span.attributes_json = Some(attributes.to_string());
+    }
 }
 
 impl Attribution {
@@ -35,6 +59,7 @@ impl Attribution {
             project_id: other.project_id.or(self.project_id.clone()),
             agent_id: other.agent_id.or(self.agent_id.clone()),
             epoch_id: other.epoch_id.or(self.epoch_id.clone()),
+            trial: other.trial.or(self.trial.clone()),
         }
     }
 }
@@ -205,7 +230,7 @@ impl TraceContext {
         let span_id = start.span_id.unwrap_or_else(|| Uuid::new_v4().to_string());
         let attribution = inherited.overlay(start.attribution);
         let kind = start.kind;
-        let record = SpanRecord {
+        let mut record = SpanRecord {
             span_id: span_id.clone(),
             trace_id: trace_id.clone(),
             parent_span_id: parent.as_ref().map(|p| p.span_id.clone()),
@@ -236,6 +261,9 @@ impl TraceContext {
             started_at: Utc::now().to_rfc3339(),
             ended_at: None,
         };
+        if let Some(trial) = &attribution.trial {
+            trial.stamp(&mut record);
+        }
         store.record(record);
         Arc::new(Self {
             trace_id,
@@ -288,6 +316,13 @@ impl TraceContext {
             started_at: now.clone(),
             ended_at: Some(now),
         }
+    }
+
+    fn emit(&self, mut span: SpanRecord) {
+        if let Some(trial) = &self.attribution.trial {
+            trial.stamp(&mut span);
+        }
+        self.store.record(span);
     }
 
     fn note_child_failure(&self, span_id: &str, class: Option<FailureClass>) {
@@ -347,7 +382,7 @@ impl TraceContext {
         span.duration_ms = Some(duration_ms);
         span.input_excerpt = Some(call.excerpt.clone());
         span.output_excerpt = Some(response_excerpt.to_owned());
-        self.store.record(span);
+        self.emit(span);
     }
 
     /// Records a failed LLM call; a provider failure also tags this span.
@@ -387,7 +422,7 @@ impl TraceContext {
         span.duration_ms = Some(duration_ms);
         span.input_excerpt = Some(call.excerpt.clone());
         span.output_excerpt = Some(message);
-        self.store.record(span);
+        self.emit(span);
     }
 
     /// `prefixDigest`, plus `cache_prefix_changed` when the conversation's
@@ -423,7 +458,7 @@ impl TraceContext {
         span.attributes_json = Some(attributes.to_string());
         span.duration_ms = Some(0);
         span.output_excerpt = Some(reason.to_owned());
-        self.store.record(span);
+        self.emit(span);
     }
 
     pub fn record_tool_call(
@@ -462,7 +497,7 @@ impl TraceContext {
         span.input_excerpt = Some(args_excerpt.to_owned());
         span.output_excerpt = Some(result.chars().take(2000).collect());
         let span_id = span.span_id.clone();
-        self.store.record(span);
+        self.emit(span);
         span_id
     }
 

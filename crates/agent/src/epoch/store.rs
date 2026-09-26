@@ -85,6 +85,17 @@ impl EpochStore {
         map_epoch(&row)
     }
 
+    pub async fn epoch(&self, id: &str) -> Result<Epoch> {
+        let row = sqlx::query(&format!(
+            "SELECT {EPOCH_COLUMNS} FROM prompt_epochs e WHERE e.id = ?1"
+        ))
+        .bind(id)
+        .fetch_optional(self.pool.as_ref())
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("epoch {id}")))?;
+        map_epoch(&row)
+    }
+
     pub async fn conversation_binding(
         &self,
         conversation_id: &str,
@@ -109,7 +120,7 @@ impl EpochStore {
         .transpose()
     }
 
-    async fn bind_conversation(
+    pub(crate) async fn bind_conversation(
         &self,
         conversation_id: &str,
         epoch_id: &str,

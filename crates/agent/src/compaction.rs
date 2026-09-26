@@ -24,10 +24,29 @@ pub const KEEP_RECENT_BUDGET: f64 = 0.40;
 /// Maximum output tokens for the compaction LLM call.
 const SUMMARY_MAX_TOKENS: u32 = 2048;
 
-/// Returns `true` when total estimated tokens exceed `COMPACT_THRESHOLD * max_tokens`.
+tokio::task_local! {
+    static RATIOS: (f64, f64);
+}
+
+/// Runs `future` with a Variant's threshold and keep-recent fractions.
+pub async fn with_ratios<F: std::future::Future>(
+    threshold: f64,
+    keep_recent: f64,
+    future: F,
+) -> F::Output {
+    RATIOS.scope((threshold, keep_recent), future).await
+}
+
+fn ratios() -> (f64, f64) {
+    RATIOS
+        .try_with(|ratios| *ratios)
+        .unwrap_or((COMPACT_THRESHOLD, KEEP_RECENT_BUDGET))
+}
+
+/// Returns `true` when total estimated tokens exceed the threshold fraction of `max_tokens`.
 pub fn needs_compaction(messages: &[Message], max_tokens: usize) -> bool {
     let total: usize = messages.iter().map(|m| estimate_tokens(&m.content)).sum();
-    (total as f64) > (max_tokens as f64 * COMPACT_THRESHOLD)
+    (total as f64) > (max_tokens as f64 * ratios().0)
 }
 
 /// Returns (start_inclusive, end_exclusive) index pairs for each atomic group.
@@ -75,7 +94,7 @@ pub async fn compact_messages(
         return messages; // system + at most one other group — nothing to compact
     }
 
-    let keep_budget = (max_tokens as f64 * KEEP_RECENT_BUDGET) as usize;
+    let keep_budget = (max_tokens as f64 * ratios().1) as usize;
     let mut used = 0usize;
     let mut keep_count = 0usize;
 
