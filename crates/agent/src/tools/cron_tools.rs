@@ -1,4 +1,4 @@
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::Utc;
@@ -6,43 +6,28 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use rushdino_common::{
-    models::{ConversationKind, Message, Role, DESKTOP_CONVERSATION_ID},
+    models::{ConversationKind, DESKTOP_CONVERSATION_ID},
     AppError, Result,
 };
-use rushdino_providers::Provider;
 
 use crate::{
-    conversation::ConversationManager,
     cron_manager::{
         CompleteRunParams, CreateCronJobInput, CronManager, CronRunStatus, CronTargetInput,
         UpdateCronJobInput,
     },
-    engine::AgentConfig,
-    engine_bootstrap::system_message,
-    memory::MemoryManager,
-    react_loop::run_react_loop,
-    skill_manager::SkillManager,
     system_broker::{PlanToolContext, SharedSystemBroker},
-    system_prompt::SkillEntry,
-    tool_registry::{SessionToolContext, Tool, ToolRegistry},
-    tools::bash::{
-        current_tool_execution_context, with_tool_execution_context, ToolExecutionContext,
+    tool_registry::Tool,
+    tools::{
+        agent_turn::{run_agent_turn, AgentTurnCtx},
+        bash::current_tool_execution_context,
     },
 };
 
-/// Shared context for running an agent turn (cron or manual).
-#[derive(Clone)]
-pub struct AgentTurnCtx {
-    pub conversation: Arc<ConversationManager>,
-    pub provider: Arc<Provider>,
-    pub registry: Weak<ToolRegistry>,
-    pub session_ctx: Weak<SessionToolContext>,
-    pub memory: Arc<MemoryManager>,
-    pub skill_manager: Arc<SkillManager>,
-    pub config: AgentConfig,
-}
-
-async fn run_agent_turn(ctx: AgentTurnCtx, conversation_id: &str, input: &str) -> Result<String> {
+async fn run_cron_agent_turn(
+    ctx: &AgentTurnCtx,
+    conversation_id: &str,
+    input: &str,
+) -> Result<String> {
     if conversation_id == DESKTOP_CONVERSATION_ID {
         return Err(AppError::Validation(
             "scheduled agent turns cannot target the desktop conversation".to_owned(),
@@ -62,82 +47,7 @@ async fn run_agent_turn(ctx: AgentTurnCtx, conversation_id: &str, input: &str) -
         }
         Err(error) => return Err(error),
     }
-    let registry = ctx
-        .registry
-        .upgrade()
-        .ok_or_else(|| AppError::Agent("tool registry unavailable".to_owned()))?;
-    let session_ctx = ctx
-        .session_ctx
-        .upgrade()
-        .ok_or_else(|| AppError::Agent("session context unavailable".to_owned()))?;
-    let mut messages = ctx
-        .conversation
-        .get_messages(conversation_id)
-        .await
-        .unwrap_or_default();
-    let skills = ctx
-        .skill_manager
-        .list()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|s| SkillEntry {
-            name: s.name,
-            description: s.description,
-        })
-        .collect();
-    messages.insert(
-        0,
-        system_message(
-            &ctx.config,
-            ctx.memory.as_ref(),
-            skills,
-            session_ctx.as_ref(),
-            &[],
-        ),
-    );
-    let old_len = messages.len();
-    let user_message = Message::new(Uuid::new_v4().to_string(), Role::User, input.to_owned());
-    ctx.conversation
-        .save_message(conversation_id, &user_message)
-        .await?;
-    messages.push(user_message);
-    let parent_ctx = current_tool_execution_context().unwrap_or(ToolExecutionContext {
-        session_id: None,
-        conversation_id: None,
-        run_id: None,
-        delegation_depth: 0,
-        workspace_override: None,
-        parent_context: None,
-        ws_event_tx: None,
-    });
-    let tool_ctx = ToolExecutionContext {
-        conversation_id: Some(conversation_id.to_owned()),
-        delegation_depth: parent_ctx.delegation_depth.saturating_add(1),
-        ..parent_ctx
-    };
-    let (response, all_messages, _timing) = crate::spend::rescope(
-        crate::spend::Origin::Cron,
-        Some(conversation_id.to_owned()),
-        with_tool_execution_context(
-            tool_ctx,
-            run_react_loop(
-                ctx.provider,
-                registry,
-                session_ctx,
-                messages,
-                &ctx.config,
-                None,
-                None,
-                None,
-            ),
-        ),
-    )
-    .await?;
-    for message in all_messages.iter().skip(old_len + 1) {
-        ctx.conversation
-            .save_message(conversation_id, message)
-            .await?;
-    }
+    let response = run_agent_turn(ctx, conversation_id, input, crate::spend::Origin::Cron).await?;
     Ok(response.content)
 }
 
@@ -311,7 +221,7 @@ pub fn cron_manage_tool(
                                             .await?;
                                         id
                                     };
-                                    let reply = run_agent_turn(ctx.clone(), &session_id, message).await?;
+                                    let reply = run_cron_agent_turn(&ctx, &session_id, message).await?;
                                     Ok((json!({"sessionId": session_id, "reply": reply}), Some(session_id), None, "agent turn completed"))
                                 }
                             }
