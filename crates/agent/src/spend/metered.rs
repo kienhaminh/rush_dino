@@ -96,6 +96,18 @@ async fn admit(provider: &Provider, request: &ChatRequest) -> Result<Option<Rese
     }
 }
 
+/// A call that failed before producing output costs nothing.
+fn failure_settlement(error: &rushdino_common::AppError) -> Settlement {
+    match error {
+        rushdino_common::AppError::ProviderFailed(failure) if failure.kind.is_definite() => {
+            Settlement::Finished {
+                usage: Some((0, 0)),
+            }
+        }
+        _ => Settlement::Unknown,
+    }
+}
+
 fn usage_of(usage: Option<&Usage>) -> Option<(u64, u64)> {
     usage.map(|u| (u64::from(u.prompt_tokens), u64::from(u.completion_tokens)))
 }
@@ -112,7 +124,7 @@ pub async fn chat(provider: &Provider, request: ChatRequest) -> Result<ChatRespo
                 Ok(response) => Settlement::Finished {
                     usage: usage_of(response.usage.as_ref()),
                 },
-                Err(_) => Settlement::Unknown,
+                Err(error) => failure_settlement(error),
             })
             .await;
     }
@@ -130,7 +142,7 @@ pub async fn stream_chat(
         Ok(upstream) => upstream,
         Err(error) => {
             if let Some(reservation) = reservation {
-                reservation.settle(Settlement::Unknown).await;
+                reservation.settle(failure_settlement(&error)).await;
             }
             return Err(error);
         }
@@ -160,7 +172,13 @@ pub async fn stream_chat(
             usage = usage_of(chunk.usage.as_ref()).or(usage);
             if chunk.done {
                 if let Some(reservation) = reservation.take() {
-                    reservation.settle(Settlement::Finished { usage }).await;
+                    let settlement = match &chunk.error {
+                        Some(failure) if failure.kind.is_definite() => Settlement::Finished {
+                            usage: Some((0, 0)),
+                        },
+                        _ => Settlement::Finished { usage },
+                    };
+                    reservation.settle(settlement).await;
                 }
             }
             if tx.send(chunk).await.is_err() {

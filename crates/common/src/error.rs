@@ -14,6 +14,8 @@ pub enum AppError {
     Io(#[from] std::io::Error),
     #[error("provider error: {0}")]
     Provider(String),
+    #[error("provider error ({}): {}", .0.kind.as_str(), .0.message)]
+    ProviderFailed(crate::provider_failure::ProviderFailure),
     #[error("agent error: {0}")]
     Agent(String),
     #[error("not found: {0}")]
@@ -64,9 +66,11 @@ impl IntoResponse for AppError {
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::BudgetExceeded(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::Halted(_) => StatusCode::LOCKED,
-            Self::Config(_) | Self::Provider(_) | Self::Agent(_) | Self::LoopStall(_) => {
-                StatusCode::BAD_GATEWAY
-            }
+            Self::Config(_)
+            | Self::Provider(_)
+            | Self::ProviderFailed(_)
+            | Self::Agent(_)
+            | Self::LoopStall(_) => StatusCode::BAD_GATEWAY,
             Self::Db(_) | Self::Migrate(_) | Self::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
 

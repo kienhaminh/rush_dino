@@ -525,7 +525,10 @@ impl OrchestrationService {
                                 }
                                 outcome = execution => match outcome {
                                     Ok(Ok(value))=>(Ok(value),false,false),
-                                    Ok(Err(error))=>(Err(error.to_string()),true,false),
+                                    Ok(Err(error))=>{
+                                        let definite = matches!(&error, AppError::ProviderFailed(failure) if failure.kind.is_definite());
+                                        (Err(error.to_string()),!definite,false)
+                                    }
                                     Err(_)=>(Err("provider deadline exceeded; request outcome is unknown".into()),true,true)
                                 },
                             };

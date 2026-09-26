@@ -5,7 +5,7 @@ use reqwest::Client;
 use serde_json::json;
 use tokio::sync::mpsc;
 
-use rushdino_common::Result;
+use rushdino_common::{AppError, Result};
 
 use crate::types::{ChatChunk, ChatRequest, ChatResponse};
 
@@ -148,6 +148,9 @@ impl ResponsesProvider {
         let mut usage = None;
 
         while let Some(chunk) = rx.recv().await {
+            if let Some(error) = chunk.error {
+                return Err(AppError::ProviderFailed(error));
+            }
             content.push_str(&chunk.delta);
             tool_calls.extend(chunk.tool_calls);
             if chunk.usage.is_some() {
@@ -337,15 +340,9 @@ impl ResponsesProvider {
                 Ok(r) => r,
                 Err(e) => {
                     let _ = tx
-                        .send(ChatChunk {
-                            delta: format!("Request failed: {e}"),
-                            tool_calls: vec![],
-                            done: true,
-                            usage: None,
-                            thinking_delta: None,
-                            total_ms: None,
-                            ttft_ms: None,
-                        })
+                        .send(ChatChunk::failed(
+                            rushdino_common::ProviderFailure::request(&e),
+                        ))
                         .await;
                     return;
                 }
@@ -355,15 +352,9 @@ impl ResponsesProvider {
                 let status = response.status();
                 let body_text = response.text().await.unwrap_or_default();
                 let _ = tx
-                    .send(ChatChunk {
-                        delta: format!("HTTP {status}: {body_text}"),
-                        tool_calls: vec![],
-                        done: true,
-                        usage: None,
-                        thinking_delta: None,
-                        total_ms: None,
-                        ttft_ms: None,
-                    })
+                    .send(ChatChunk::failed(rushdino_common::ProviderFailure::http(
+                        status, &body_text,
+                    )))
                     .await;
                 return;
             }

@@ -9,6 +9,7 @@ pub mod jev;
 pub mod models;
 pub mod orchestration;
 pub mod pricing;
+pub mod provider_failure;
 pub mod release_check;
 pub mod rich_content;
 pub mod skills;
@@ -20,6 +21,7 @@ pub use config::{
 };
 pub use error::{AppError, Result};
 pub use orchestration::{command_digest, PilotBudget};
+pub use provider_failure::{ProviderErrorKind, ProviderFailure};
 pub use rich_content::{LinkTarget, RichContent, RichContentBlock, TextFormat};
 
 #[cfg(test)]
