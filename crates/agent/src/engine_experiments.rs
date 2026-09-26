@@ -3,7 +3,7 @@ use rushdino_common::{AppError, RefusalKind, Result};
 use rushdino_providers::types::ToolDefinition;
 
 use crate::{
-    engine_bootstrap::{resolve_skills_for_prompt, system_prompt_params},
+    engine_bootstrap::{installed_skills, system_prompt_params},
     epoch::{EpochSnapshot, PromptVariant},
     experiments::{
         compaction_settings, refused, subset, ExperimentStore, ExperimentView, VariantDelta,
@@ -129,17 +129,21 @@ impl crate::engine::AgentEngine {
             ));
         }
 
-        let live_tools: Vec<ToolDefinition> = self
-            .session_ctx
-            .active_definitions()
+        let mut installed_tools: Vec<ToolDefinition> = self
+            .tool_registry
+            .definitions()
             .into_iter()
             .filter(|tool| !TRIAL_BLOCKED_TOOLS.contains(&tool.name.as_str()))
             .collect();
-        let tool_names: Vec<String> = live_tools.iter().map(|t| t.name.clone()).collect();
+        installed_tools.sort_by(|a, b| a.name.cmp(&b.name));
+        let tool_names: Vec<String> = installed_tools.iter().map(|t| t.name.clone()).collect();
         let tools = subset("tools", request.tools.as_deref(), &tool_names)?;
 
-        let live_skills = resolve_skills_for_prompt(self.skill_manager.as_ref()).await;
-        let skill_names: Vec<String> = live_skills.iter().map(|s| s.name.clone()).collect();
+        let installed_skill_entries = installed_skills(self.skill_manager.as_ref()).await;
+        let skill_names: Vec<String> = installed_skill_entries
+            .iter()
+            .map(|s| s.name.clone())
+            .collect();
         let skills = subset("skills", request.skills.as_deref(), &skill_names)?;
 
         let live_agents = self.agent_manager.list();
@@ -149,13 +153,13 @@ impl crate::engine::AgentEngine {
         let spec = VariantSpec {
             model,
             prompt: request.prompt.clone(),
-            compaction: compaction_settings(&request.compaction, self.config.max_context_tokens)?,
+            compaction: compaction_settings(&request.compaction, &self.config)?,
             skills,
             tools,
             agents,
         };
 
-        let tool_defs: Vec<ToolDefinition> = live_tools
+        let tool_defs: Vec<ToolDefinition> = installed_tools
             .into_iter()
             .filter(|tool| spec.tools.contains(&tool.name))
             .collect();
@@ -166,7 +170,7 @@ impl crate::engine::AgentEngine {
         let mut params = system_prompt_params(
             &self.config,
             self.memory.as_ref(),
-            live_skills
+            installed_skill_entries
                 .into_iter()
                 .filter(|skill| spec.skills.contains(&skill.name))
                 .collect(),

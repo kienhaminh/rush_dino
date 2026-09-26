@@ -41,4 +41,5 @@ mod traces;
 mod trial_results;
 mod trial_workspace;
 mod usage_cache_metrics;
+mod variant_promotion;
 mod ws_chat_overrides;

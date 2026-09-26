@@ -295,6 +295,7 @@ pub async fn refresh_runtime_from_disk(
                         .max_iterations
                         .unwrap_or(AgentConfig::default().max_iterations),
                     repeated_tool_calls: config.limits.repeated_tool_calls,
+                    compaction: config.compaction.clone(),
                     ..AgentConfig::default()
                 }
             };
@@ -318,6 +319,7 @@ pub async fn refresh_runtime_from_disk(
                     spend: runtime.spend(),
                     safety: runtime.safety(),
                     prompt_config: config.prompt.clone(),
+                    capabilities: config.capabilities.clone(),
                 },
                 provider_kind_label(&resolved.provider_kind).to_owned(),
                 auth_method,

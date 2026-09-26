@@ -268,7 +268,7 @@ impl crate::engine::AgentEngine {
             .await?;
         let user_id = user.id.clone();
 
-        let mut live = self.session_ctx.pool_tools().to_vec();
+        let mut live = self.tool_registry.all_tools();
         live.extend(self.tool_registry.external_tools());
         let env = TrialEnv {
             copy,
@@ -285,6 +285,10 @@ impl crate::engine::AgentEngine {
         let (registry, session) = trial_tools(&live, &spec.tools, &env);
         let config = AgentConfig {
             max_context_tokens: spec.compaction.max_context_tokens,
+            compaction: rushdino_common::config::CompactionConfig {
+                threshold: spec.compaction.threshold,
+                keep_recent: spec.compaction.keep_recent,
+            },
             model_override: Some(spec.model.model.clone()),
             thinking_level: self.effective_thinking_level(),
             ..self.config.clone()
@@ -306,20 +310,16 @@ impl crate::engine::AgentEngine {
             ),
             with_tool_execution_context(
                 context,
-                crate::compaction::with_ratios(
-                    spec.compaction.threshold,
-                    spec.compaction.keep_recent,
-                    Box::pin(run_react_loop(
-                        provider.clone(),
-                        registry,
-                        session,
-                        vec![epoch.system_message(), user],
-                        &config,
-                        None,
-                        None,
-                        Some(trace),
-                    )),
-                ),
+                Box::pin(run_react_loop(
+                    provider.clone(),
+                    registry,
+                    session,
+                    vec![epoch.system_message(), user],
+                    &config,
+                    None,
+                    None,
+                    Some(trace),
+                )),
             ),
         )
         .await?;

@@ -69,6 +69,7 @@ pub struct EngineBuildInput {
     pub spend: Arc<crate::spend::SpendLedger>,
     pub safety: Arc<crate::safety::Safety>,
     pub prompt_config: rushdino_common::config::PromptConfig,
+    pub capabilities: rushdino_common::config::CapabilitiesConfig,
 }
 
 pub struct EngineDeps {
@@ -113,6 +114,7 @@ pub fn build_engine_deps(
         spend: _,
         safety,
         prompt_config,
+        capabilities,
     } = input;
     let epochs = Arc::new(crate::epoch::EpochStore::new(
         pool.clone(),
@@ -126,7 +128,9 @@ pub fn build_engine_deps(
     );
     let spans = SpanOpener::new(tracer.clone(), trace_identity);
     let memory = Arc::new(MemoryManager::new(home_dir.clone()));
-    let skills = Arc::new(SkillManager::new(home_dir.join("skills")));
+    let skills = Arc::new(
+        SkillManager::new(home_dir.join("skills")).with_disabled(capabilities.disabled_skills),
+    );
     let cron_manager = Arc::new(CronManager::new(pool.clone()));
     let task_memory = Arc::new(AgentTaskMemory::new(home_dir.clone()));
     let message_notify = Arc::new(tokio::sync::Notify::new());
@@ -240,8 +244,8 @@ pub fn build_engine_deps(
             turn_ctx,
             system_broker.clone(),
         ));
-        let pool = registry.all_tools();
-        SessionToolContext::with_external(pool, registry.clone())
+        registry.set_disabled(capabilities.disabled_tools);
+        SessionToolContext::with_external(registry.enabled_tools(), registry.clone())
     });
 
     Ok(EngineDeps {

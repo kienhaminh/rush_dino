@@ -7,6 +7,7 @@
 use uuid::Uuid;
 
 use rushdino_common::{
+    config::CompactionConfig,
     models::{Message, Role},
     Result,
 };
@@ -17,36 +18,17 @@ use rushdino_providers::{
 
 use crate::context::estimate_tokens;
 
-/// Trigger compaction when total estimated tokens exceed this fraction of `max_tokens`.
-pub const COMPACT_THRESHOLD: f64 = 0.75;
-/// Keep the most-recent groups that together fit within this fraction of `max_tokens` verbatim.
-pub const KEEP_RECENT_BUDGET: f64 = 0.40;
 /// Maximum output tokens for the compaction LLM call.
 const SUMMARY_MAX_TOKENS: u32 = 2048;
 
-tokio::task_local! {
-    static RATIOS: (f64, f64);
-}
-
-/// Runs `future` with a Variant's threshold and keep-recent fractions.
-pub async fn with_ratios<F: std::future::Future>(
-    threshold: f64,
-    keep_recent: f64,
-    future: F,
-) -> F::Output {
-    RATIOS.scope((threshold, keep_recent), future).await
-}
-
-fn ratios() -> (f64, f64) {
-    RATIOS
-        .try_with(|ratios| *ratios)
-        .unwrap_or((COMPACT_THRESHOLD, KEEP_RECENT_BUDGET))
-}
-
 /// Returns `true` when total estimated tokens exceed the threshold fraction of `max_tokens`.
-pub fn needs_compaction(messages: &[Message], max_tokens: usize) -> bool {
+pub fn needs_compaction(
+    messages: &[Message],
+    max_tokens: usize,
+    ratios: &CompactionConfig,
+) -> bool {
     let total: usize = messages.iter().map(|m| estimate_tokens(&m.content)).sum();
-    (total as f64) > (max_tokens as f64 * ratios().0)
+    (total as f64) > (max_tokens as f64 * ratios.threshold)
 }
 
 /// Returns (start_inclusive, end_exclusive) index pairs for each atomic group.
@@ -78,7 +60,7 @@ fn group_indices(messages: &[Message]) -> Vec<(usize, usize)> {
 /// Compact the oldest message groups into a summary exchange.
 ///
 /// - The system prompt group (index 0) is always kept verbatim.
-/// - The most-recent groups that fit within `KEEP_RECENT_BUDGET * max_tokens` are kept verbatim,
+/// - The most-recent groups that fit within `keep_recent * max_tokens` are kept verbatim,
 ///   and always the latest group.
 /// - Groups in between are summarised into a synthetic `[User] Compacted history` /
 ///   `[Assistant] Understood` exchange.
@@ -87,6 +69,7 @@ pub async fn compact_messages(
     provider: &Provider,
     messages: Vec<Message>,
     max_tokens: usize,
+    ratios: &CompactionConfig,
 ) -> Vec<Message> {
     let groups = group_indices(&messages);
 
@@ -94,7 +77,7 @@ pub async fn compact_messages(
         return messages; // system + at most one other group — nothing to compact
     }
 
-    let keep_budget = (max_tokens as f64 * ratios().1) as usize;
+    let keep_budget = (max_tokens as f64 * ratios.keep_recent) as usize;
     let mut used = 0usize;
     let mut keep_count = 0usize;
 
@@ -247,14 +230,14 @@ mod tests {
     fn no_compaction_when_under_threshold() {
         let messages: Vec<_> = (0..10).map(|_| msg(Role::User, &"a".repeat(100))).collect();
         // 10 * (100/4) = 250 tokens, threshold 75% of 1000 = 750 — not reached
-        assert!(!needs_compaction(&messages, 1000));
+        assert!(!needs_compaction(&messages, 1000, &Default::default()));
     }
 
     #[test]
     fn compaction_needed_when_over_threshold() {
         let messages: Vec<_> = (0..10).map(|_| msg(Role::User, &"a".repeat(400))).collect();
         // 10 * 100 = 1000 tokens, threshold 75% of 1000 = 750 — exceeded
-        assert!(needs_compaction(&messages, 1000));
+        assert!(needs_compaction(&messages, 1000, &Default::default()));
     }
 
     #[test]

@@ -43,6 +43,7 @@ pub struct AgentConfig {
     pub turn_delay_ms: u64,
     /// Identical tool calls in a row that stop the turn as a loop stall.
     pub repeated_tool_calls: usize,
+    pub compaction: rushdino_common::config::CompactionConfig,
 }
 
 impl Default for AgentConfig {
@@ -58,6 +59,7 @@ impl Default for AgentConfig {
             bootstrap_total_max_chars: crate::memory_bootstrap::DEFAULT_BOOTSTRAP_TOTAL_MAX_CHARS,
             turn_delay_ms: 500,
             repeated_tool_calls: 3,
+            compaction: Default::default(),
         }
     }
 }

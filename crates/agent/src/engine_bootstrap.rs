@@ -13,7 +13,16 @@ use crate::{
 };
 
 /// Resolve skills for the system prompt: flat list of all registered skills sorted by name.
+/// Installed skills the live configuration offers.
 pub async fn resolve_skills_for_prompt(skill_manager: &SkillManager) -> Vec<SkillEntry> {
+    installed_skills(skill_manager)
+        .await
+        .into_iter()
+        .filter(|skill| !skill_manager.is_disabled(&skill.name))
+        .collect()
+}
+
+pub async fn installed_skills(skill_manager: &SkillManager) -> Vec<SkillEntry> {
     let mut skills: Vec<SkillEntry> = skill_manager
         .list()
         .unwrap_or_default()

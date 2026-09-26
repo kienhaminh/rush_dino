@@ -256,6 +256,32 @@ impl Default for ExperimentsConfig {
     }
 }
 
+/// Installed skills and tools left out of the live configuration.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct CapabilitiesConfig {
+    pub disabled_skills: Vec<String>,
+    pub disabled_tools: Vec<String>,
+}
+
+/// Fractions of the context window: compaction starts above `threshold`
+/// and keeps the most recent `keep_recent` verbatim.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CompactionConfig {
+    pub threshold: f64,
+    pub keep_recent: f64,
+}
+
+impl Default for CompactionConfig {
+    fn default() -> Self {
+        Self {
+            threshold: 0.75,
+            keep_recent: 0.40,
+        }
+    }
+}
+
 /// Prompt Epoch settings.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PromptConfig {
@@ -338,6 +364,10 @@ pub struct AppConfig {
     pub prompt: PromptConfig,
     #[serde(default)]
     pub experiments: ExperimentsConfig,
+    #[serde(default)]
+    pub capabilities: CapabilitiesConfig,
+    #[serde(default)]
+    pub compaction: CompactionConfig,
 }
 
 impl Default for AppConfig {
@@ -375,6 +405,8 @@ impl Default for AppConfig {
             limits: LimitsConfig::default(),
             prompt: PromptConfig::default(),
             experiments: ExperimentsConfig::default(),
+            capabilities: CapabilitiesConfig::default(),
+            compaction: CompactionConfig::default(),
         }
     }
 }
