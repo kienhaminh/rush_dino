@@ -688,8 +688,7 @@ async fn processes_launch_contained_once_with_durable_handles() {
     }
     let (th, bh) = (t.http(port), b.http(port));
     let mut tokens = vec![t.token.clone(), b.token.clone()];
-    // Every call, observations included, takes one of a task's 64
-    // admissions, so each box runs under its own task.
+    // Each box runs under its own task.
     let fresh = |title: &'static str| {
         let http = &http;
         let alpha = alpha.clone();
@@ -1620,7 +1619,10 @@ async fn processes_launch_contained_once_with_durable_handles() {
         )
         .await;
     assert_eq!(status, 202, "{small}");
-    let small_token = small["data"]["credential"]["token"].as_str().unwrap().to_owned();
+    let small_token = small["data"]["credential"]["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     tokens.push(small_token.clone());
     let small_id = small["data"]["taskId"].as_str().unwrap().to_owned();
     wait_run(&http, small["data"]["runId"].as_str().unwrap()).await;
@@ -1670,7 +1672,10 @@ async fn processes_launch_contained_once_with_durable_handles() {
         assert_eq!(body["error"]["details"]["limit"], "observation_concurrency");
     }
     let (status, after) = get_exec(&sh_, &sleeper_id, json!({})).await;
-    assert_eq!(status, 200, "the bound frees when observations finish: {after}");
+    assert_eq!(
+        status, 200,
+        "the bound frees when observations finish: {after}"
+    );
     for _ in 0..3 {
         let (status, body) = launch(
             &sh_,
@@ -1695,7 +1700,10 @@ async fn processes_launch_contained_once_with_durable_handles() {
     assert_error(&exhausted, "limit_exceeded");
     assert_eq!(used().await, 4);
     let (status, still) = get_exec(&sh_, &sleeper_id, json!({})).await;
-    assert_eq!(status, 200, "observation after the budget is spent: {still}");
+    assert_eq!(
+        status, 200,
+        "observation after the budget is spent: {still}"
+    );
     settle(&sh_, &sleeper_id).await;
 
     // Helper availability: disabled, missing and modified helpers refuse.
