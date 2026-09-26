@@ -18,6 +18,7 @@ mod engine_experiments;
 mod engine_mgmt;
 mod engine_plan_nodes;
 mod engine_progress;
+mod engine_trial_workspace;
 mod engine_trials;
 pub mod epoch;
 pub mod experiments;
@@ -30,6 +31,7 @@ pub mod react_loop;
 mod react_loop_guard;
 pub mod runtime;
 pub mod safety;
+pub mod seatbelt;
 pub mod skill_manager;
 pub mod spend;
 pub mod system_broker;
@@ -39,6 +41,7 @@ pub mod tool_registry;
 pub mod tools;
 pub mod tracing;
 pub mod usage_metrics_store;
+pub mod workspace_fork;
 
 pub use agent_manager::{AgentManager, AgentTemplate};
 pub use agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore};
@@ -51,6 +54,7 @@ pub use cron_manager::{
     CronScheduleInput, CronTargetInput, UpdateCronJobInput,
 };
 pub use engine::{AgentConfig, AgentEngine, AssistantRunOutput};
+pub use engine_trial_workspace::{sweep_trials, TRIAL_DISCARDED, TRIAL_INTERRUPTED};
 pub use engine_trials::TrialRun;
 pub use knowledge_graph::KnowledgeGraphAccess;
 pub use runtime::{

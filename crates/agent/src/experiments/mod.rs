@@ -1,20 +1,22 @@
 //! Experiments and their Variants (ADR 0007).
 mod store;
+mod trial_dir;
+mod trial_home;
 pub mod trial_tools;
 mod trials;
-mod workspace;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use rushdino_common::{AppError, RefusalKind, Result};
 
-use crate::tracing::breakdown::PrefixTokens;
+use crate::{tracing::breakdown::PrefixTokens, workspace_fork::Limits};
 
 pub(crate) use store::store_in_use;
 pub use store::{Experiment, ExperimentStore, VariantRecord};
+pub use trial_dir::{trials_dir, TrialDir};
+pub(crate) use trial_home::TrialHome;
 pub use trials::{Trial, TrialInput, TrialStore};
-pub(crate) use workspace::fork_workspace;
 
 /// Tools ADR 0007 blocks in Trials.
 pub const TRIAL_BLOCKED_TOOLS: [&str; 3] = ["coding_agent", "image", "request_user_input"];
@@ -23,6 +25,13 @@ pub const CODE_TOOL_BLOCKED: &str = "variant_tool_blocked";
 pub const CODE_UNKNOWN_REFERENCE: &str = "variant_unknown_reference";
 pub const CODE_VARIANT_IN_USE: &str = "variant_in_use";
 pub const CODE_EXPERIMENT_ARCHIVED: &str = "experiment_archived";
+
+pub fn workspace_limits(settings: &rushdino_common::config::ExperimentsConfig) -> Limits {
+    Limits {
+        max_bytes: settings.max_workspace_bytes,
+        max_files: settings.max_workspace_files,
+    }
+}
 
 pub(crate) fn refused(kind: RefusalKind, code: &'static str, message: String) -> AppError {
     AppError::Refused {

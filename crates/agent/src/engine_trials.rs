@@ -1,11 +1,13 @@
 //! Running an input against an Experiment's Variants as Trials (ADR 0007).
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use futures::StreamExt;
-use rushdino_common::{AppError, Result};
+use rushdino_common::{config::ExperimentsConfig, AppError, Result};
 use rushdino_providers::Provider;
 
 use crate::{
@@ -13,14 +15,22 @@ use crate::{
     engine_bootstrap::user_message,
     epoch::PromptVariant,
     experiments::{
-        fork_workspace,
-        trial_tools::{trial_tools, WebCache},
-        Trial, TrialInput, TrialStore, VariantView,
+        trial_tools::{trial_tools, ConfinedShell, TrialEnv, WebCache},
+        workspace_limits, Trial, TrialDir, TrialHome, TrialInput, TrialStore, VariantView,
     },
     react_loop::run_react_loop,
     spend::{Origin, SpendScope},
+    tool_registry::Tool,
     tools::bash::{with_tool_execution_context, ToolExecutionContext},
+    tools::{
+        agent_turn::AgentTurnCtx,
+        cron_tools::{cron_list_tool, cron_manage_tool},
+        memory_search::MemorySearchTool,
+        memory_write::MemoryWriteTool,
+        session_tools::SessionManageTool,
+    },
     tracing::{Attribution, ModelIdentity, SpanKind, SpanStart, TraceContext, TrialIds},
+    workspace_fork::{self, Limits, Snapshot},
 };
 
 /// A queued Trial with the Variant it runs and the provider for its model.
@@ -58,13 +68,14 @@ impl crate::engine::AgentEngine {
         input: TrialInput,
         workspace: Option<PathBuf>,
         runs: Vec<TrialRun>,
-        max_parallel: usize,
+        settings: ExperimentsConfig,
     ) {
         let cache = Arc::new(WebCache::new(self.trials.clone(), input.id.clone()));
         let stopped: Mutex<Option<&'static str>> = Mutex::new(None);
+        let limits = workspace_limits(&settings);
         futures::stream::iter(runs)
-            .map(|run| self.run_trial(&input, workspace.as_deref(), run, &cache, &stopped))
-            .buffer_unordered(max_parallel.max(1))
+            .map(|run| self.run_trial(&input, workspace.as_deref(), limits, run, &cache, &stopped))
+            .buffer_unordered(settings.max_parallel.max(1))
             .for_each(|_| async {})
             .await;
     }
@@ -73,6 +84,7 @@ impl crate::engine::AgentEngine {
         &self,
         input: &TrialInput,
         workspace: Option<&Path>,
+        limits: Limits,
         run: TrialRun,
         cache: &Arc<WebCache>,
         stopped: &Mutex<Option<&'static str>>,
@@ -111,7 +123,7 @@ impl crate::engine::AgentEngine {
             None => match self.stop_reason(&run.provider).await {
                 Some(reason) => Err(Stop(reason)),
                 None => match self
-                    .execute_trial(input, workspace, &run, cache, &trace)
+                    .execute_trial(input, workspace, limits, &run, cache, &trace)
                     .await
                 {
                     Ok(output) => Ok(output),
@@ -171,13 +183,63 @@ impl crate::engine::AgentEngine {
             })
     }
 
+    /// Forks the workspace and a Trial home, runs the Trial in them, then
+    /// stores the diff artifact and removes both.
     async fn execute_trial(
         &self,
         input: &TrialInput,
         workspace: Option<&Path>,
+        limits: Limits,
         run: &TrialRun,
         cache: &Arc<WebCache>,
         trace: &Arc<TraceContext>,
+    ) -> Result<String> {
+        self.mark_variant_used(&run.variant.id).await?;
+        let dir = TrialDir::new(&self.trials_dir, &run.trial.id);
+        let (copy, source) = (dir.copy(), workspace.map(Path::to_path_buf));
+        let forked = workspace_fork::blocking(move || {
+            workspace_fork::fork(source.as_deref(), &copy, limits)
+        })
+        .await;
+        let (fork, base) = match forked {
+            Ok(forked) => forked,
+            Err(error) => {
+                dir.remove_all();
+                return Err(error);
+            }
+        };
+        let outcome = async {
+            dir.save_fork(&fork)?;
+            let home = TrialHome::seed(self.memory.root(), self.trials.pool(), &dir.home()).await?;
+            let outcome = self
+                .run_in_copy(input, run, cache, trace, &fork.copy, &home)
+                .await;
+            home.close().await;
+            outcome
+        }
+        .await;
+        let captured = self.capture(&dir, base).await;
+        dir.remove_scratch();
+        let output = outcome?;
+        captured?;
+        Ok(output)
+    }
+
+    async fn capture(&self, dir: &TrialDir, base: Snapshot) -> Result<()> {
+        let (copy, blobs) = (dir.copy(), dir.blobs());
+        let diff =
+            workspace_fork::blocking(move || workspace_fork::capture(&copy, &base, &blobs)).await?;
+        dir.save_diff(&diff)
+    }
+
+    async fn run_in_copy(
+        &self,
+        input: &TrialInput,
+        run: &TrialRun,
+        cache: &Arc<WebCache>,
+        trace: &Arc<TraceContext>,
+        copy: &Path,
+        home: &TrialHome,
     ) -> Result<String> {
         let TrialRun {
             trial,
@@ -185,9 +247,6 @@ impl crate::engine::AgentEngine {
             provider,
         } = run;
         let spec = &variant.spec;
-        self.mark_variant_used(&variant.id).await?;
-        let copy = self.trials_dir.join(&trial.id).join("workspace");
-        fork_workspace(workspace, &copy).await?;
         self.trials
             .start(&trial.id, &copy.display().to_string())
             .await?;
@@ -208,7 +267,19 @@ impl crate::engine::AgentEngine {
 
         let mut live = self.session_ctx.pool_tools().to_vec();
         live.extend(self.tool_registry.external_tools());
-        let (registry, session) = trial_tools(&live, &spec.tools, &copy, &input.fixtures, cache);
+        let env = TrialEnv {
+            copy,
+            home_tools: self.home_tools(home, provider),
+            shell: ConfinedShell::new(
+                copy,
+                &home.root,
+                self.memory.root(),
+                Duration::from_secs(self.config.tool_timeout_secs),
+            )?,
+            fixtures: &input.fixtures,
+            cache,
+        };
+        let (registry, session) = trial_tools(&live, &spec.tools, &env);
         let config = AgentConfig {
             max_context_tokens: spec.compaction.max_context_tokens,
             model_override: Some(spec.model.model.clone()),
@@ -220,7 +291,7 @@ impl crate::engine::AgentEngine {
             conversation_id: Some(conversation_id.clone()),
             run_id: None,
             delegation_depth: 0,
-            workspace_override: Some(copy),
+            workspace_override: Some(copy.to_path_buf()),
             parent_context: None,
             ws_event_tx: None,
         };
@@ -259,6 +330,47 @@ impl crate::engine::AgentEngine {
                 .await?;
         }
         Ok(response.content)
+    }
+
+    /// The live tools that write the home, rebuilt against the Trial home.
+    fn home_tools(
+        &self,
+        home: &TrialHome,
+        provider: &Arc<Provider>,
+    ) -> HashMap<String, Arc<dyn Tool>> {
+        let turn = AgentTurnCtx {
+            conversation: home.conversation.clone(),
+            provider: provider.clone(),
+            registry: std::sync::Weak::new(),
+            session_ctx: std::sync::Weak::new(),
+            memory: home.memory.clone(),
+            skill_manager: self.skill_manager.clone(),
+            config: self.config.clone(),
+            epochs: self.epochs.clone(),
+            spans: crate::tracing::SpanOpener::new(
+                self.tracer.clone(),
+                ModelIdentity {
+                    provider: crate::spend::provider_label(provider).to_owned(),
+                    model: provider.model().to_owned(),
+                    auth_method: String::new(),
+                },
+            ),
+        };
+        let tools: [Arc<dyn Tool>; 5] = [
+            Arc::new(MemoryWriteTool::new(home.memory.clone(), None)),
+            Arc::new(MemorySearchTool::new(home.memory.clone(), self.jev.clone())),
+            Arc::new(cron_list_tool(home.cron.clone())),
+            Arc::new(cron_manage_tool(
+                home.cron.clone(),
+                turn,
+                self.plan_broker.clone(),
+            )),
+            Arc::new(SessionManageTool::new(home.conversation.clone())),
+        ];
+        tools
+            .into_iter()
+            .map(|tool| (tool.name().to_owned(), tool))
+            .collect()
     }
 }
 

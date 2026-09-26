@@ -12,6 +12,7 @@ base64.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 futures.workspace = true
+libc = "0.2"
 regex = "1"
 reqwest.workspace = true
 serde.workspace = true
