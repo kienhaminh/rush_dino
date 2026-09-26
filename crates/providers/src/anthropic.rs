@@ -779,7 +779,7 @@ mod tests {
         let mut msg_sys = rushdino_common::models::Message::new(
             "s1",
             rushdino_common::models::Role::System,
-            &"system prompt layer ".repeat(300), // > 1024 tokens
+            "system prompt layer ".repeat(300), // > 1024 tokens
         );
         msg_sys.cache_breakpoint = Some(true);
 

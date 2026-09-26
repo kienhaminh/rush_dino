@@ -416,6 +416,28 @@ fn map_run_row(row: sqlx::sqlite::SqliteRow) -> Result<RunSnapshot> {
     })
 }
 
+fn map_event_row(row: sqlx::sqlite::SqliteRow) -> Result<RunEventRecord> {
+    Ok(RunEventRecord {
+        id: row.get("id"),
+        run_id: row.get("run_id"),
+        event_type: row.get("event_type"),
+        state: row
+            .get::<Option<String>, _>("state")
+            .map(|value| RunState::parse(&value))
+            .transpose()?,
+        tool_name: row.get("tool_name"),
+        message: row.get("message"),
+        policy: RunPolicySnapshot {
+            decision: row.get("policy_decision"),
+            approval_state: row.get("approval_state"),
+            sandbox_state: row.get("sandbox_state"),
+            effective_scope: row.get("effective_scope"),
+            reason: row.get("reason"),
+        },
+        created_at: row.get("created_at"),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,26 +472,4 @@ mod tests {
         let snapshot = store.insert_run(record).await.expect("insert run");
         assert_eq!(snapshot.trace_id, Some(trace_id));
     }
-}
-
-fn map_event_row(row: sqlx::sqlite::SqliteRow) -> Result<RunEventRecord> {
-    Ok(RunEventRecord {
-        id: row.get("id"),
-        run_id: row.get("run_id"),
-        event_type: row.get("event_type"),
-        state: row
-            .get::<Option<String>, _>("state")
-            .map(|value| RunState::parse(&value))
-            .transpose()?,
-        tool_name: row.get("tool_name"),
-        message: row.get("message"),
-        policy: RunPolicySnapshot {
-            decision: row.get("policy_decision"),
-            approval_state: row.get("approval_state"),
-            sandbox_state: row.get("sandbox_state"),
-            effective_scope: row.get("effective_scope"),
-            reason: row.get("reason"),
-        },
-        created_at: row.get("created_at"),
-    })
 }
