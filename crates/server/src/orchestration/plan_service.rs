@@ -349,12 +349,18 @@ impl OrchestrationService {
                                 }
                                 return;
                             }
-                            let request = match engine.prepare_plan_node(
-                                &launch.node,
-                                &launch.objective,
-                                &launch.criteria,
-                                &launch.inputs,
-                            ) {
+                            let request = match engine
+                                .plan_run_epoch(&launch.plan_id)
+                                .await
+                                .and_then(|epoch| {
+                                    engine.prepare_plan_node(
+                                        &epoch,
+                                        &launch.node,
+                                        &launch.objective,
+                                        &launch.criteria,
+                                        &launch.inputs,
+                                    )
+                                }) {
                                 Ok(request) => request,
                                 Err(error) => {
                                     if let Err(error) = service
