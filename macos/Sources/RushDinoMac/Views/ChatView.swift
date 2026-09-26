@@ -189,7 +189,7 @@ private struct EmptyChatState: View {
 
     private static let pool: [(String, String)] = [
         ("What can you do on this machine?", "sparkles"),
-        ("Plan a multi-step workflow for me", "arrow.triangle.branch"),
+        ("Draft a multi-step plan for me", "arrow.triangle.branch"),
         ("Schedule a daily standup summary at 9am", "calendar"),
         ("Summarize what my agents did today", "list.bullet.rectangle"),
         ("Search the web and brief me on a topic", "magnifyingglass"),

@@ -39,7 +39,7 @@ pub struct PersistTeammateInput {
     pub create: bool,
 }
 
-/// Work the operator (or another agent) wants a named teammate to take.
+/// Plan the operator (or another agent) wants a named teammate to take.
 #[derive(Debug, Clone)]
 pub struct AssignWorkInput {
     pub agent_id: String,

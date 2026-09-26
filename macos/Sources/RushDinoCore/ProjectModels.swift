@@ -55,7 +55,7 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
     public let name: String
     public let description: String
     public let path: String
-    public let workflowCount: Int
+    public let planCount: Int
     public let folders: [ProjectFolder]?
     public let createdAt: String
     public let updatedAt: String
@@ -65,7 +65,7 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
         name: String,
         description: String,
         path: String,
-        workflowCount: Int,
+        planCount: Int,
         folders: [ProjectFolder]? = nil,
         createdAt: String,
         updatedAt: String
@@ -74,31 +74,31 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
         self.name = name
         self.description = description
         self.path = path
-        self.workflowCount = workflowCount
+        self.planCount = planCount
         self.folders = folders
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, description, path, workflowCount, folders, createdAt, updatedAt
+        case id, name, description, path, planCount, folders, createdAt, updatedAt
     }
 }
 
 public struct ProjectDetail: Decodable, Identifiable, Sendable {
     public let project: ProjectSummary
-    public let workflows: [WorkflowSummary]
+    public let plans: [PlanSummary]
 
     public var id: String { project.id }
     public var folders: [ProjectFolder] { project.folders ?? [] }
 
-    public init(project: ProjectSummary, workflows: [WorkflowSummary]) {
+    public init(project: ProjectSummary, plans: [PlanSummary]) {
         self.project = project
-        self.workflows = workflows
+        self.plans = plans
     }
 
     enum CodingKeys: String, CodingKey {
-        case project, workflows
+        case project, plans
     }
 }
 
@@ -134,14 +134,14 @@ public struct UpdateProjectRequest: Encodable, Sendable {
     }
 }
 
-public struct LinkWorkflowRequest: Encodable, Sendable {
-    public let workId: String
+public struct LinkPlanRequest: Encodable, Sendable {
+    public let planId: String
 
-    public init(workId: String) {
-        self.workId = workId
+    public init(planId: String) {
+        self.planId = planId
     }
 
     enum CodingKeys: String, CodingKey {
-        case workId
+        case planId
     }
 }

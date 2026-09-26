@@ -165,20 +165,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn freshly_initialized_home_discovers_embedded_workflow_skill() {
+    async fn freshly_initialized_home_discovers_embedded_plan_skill() {
         let home = tempfile::tempdir().unwrap();
         rushdino_common::init::ensure_rushdino_dir_at(home.path()).unwrap();
         let skill_manager = SkillManager::new(home.path().join("skills"));
 
         let listed = resolve_skills_for_prompt(&skill_manager, "plan a workflow").await;
         assert!(listed.iter().any(|skill| {
-            skill.name == "workflow-orchestration" && skill.description.contains("durable")
+            skill.name == "plan-orchestration" && skill.description.contains("durable")
         }));
-        let loaded = skill_manager.load("workflow-orchestration").unwrap();
+        let loaded = skill_manager.load("plan-orchestration").unwrap();
         assert!(loaded.instructions.contains("Graph shape"));
         assert_eq!(
             loaded.tools.unwrap(),
-            vec!["work", "read", "conversation_history"]
+            vec!["plan", "read", "conversation_history"]
         );
     }
 }

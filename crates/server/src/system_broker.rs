@@ -48,7 +48,7 @@ impl LocalSystemBroker {
         self
     }
 
-    pub(crate) fn with_work(
+    pub(crate) fn with_plan(
         mut self,
         work: Arc<crate::orchestration::OrchestrationService>,
     ) -> Self {
@@ -212,34 +212,34 @@ impl PermissionHandler for GatePermission {
 
 #[async_trait]
 impl SystemBroker for LocalSystemBroker {
-    async fn inspect_work(&self, work_id: &str) -> Result<serde_json::Value> {
+    async fn inspect_plan(&self, plan_id: &str) -> Result<serde_json::Value> {
         self.work
             .as_ref()
-            .ok_or_else(|| AppError::Agent("workflow service unavailable".into()))?
-            .inspect_scheduled_work(work_id)
+            .ok_or_else(|| AppError::Agent("plan service unavailable".into()))?
+            .inspect_scheduled_plan(plan_id)
             .await
     }
 
-    async fn start_scheduled_work(
+    async fn start_scheduled_plan(
         &self,
-        work_id: &str,
+        plan_id: &str,
         cron_run_id: &str,
         input: Option<&str>,
     ) -> Result<serde_json::Value> {
         self.work
             .as_ref()
-            .ok_or_else(|| AppError::Agent("workflow service unavailable".into()))?
-            .start_scheduled_work(work_id, cron_run_id, input)
+            .ok_or_else(|| AppError::Agent("plan service unavailable".into()))?
+            .start_scheduled_plan(plan_id, cron_run_id, input)
             .await
     }
-    async fn work(
+    async fn plan(
         &self,
-        context: rushdino_agent::WorkToolContext,
+        context: rushdino_agent::PlanToolContext,
         args: serde_json::Value,
     ) -> Result<serde_json::Value> {
         self.work
             .as_ref()
-            .ok_or_else(|| AppError::Agent("workflow service unavailable".into()))?
+            .ok_or_else(|| AppError::Agent("plan service unavailable".into()))?
             .graph_tool(context, args)
             .await
     }

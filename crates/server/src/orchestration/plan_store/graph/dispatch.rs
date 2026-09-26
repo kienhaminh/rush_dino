@@ -1,12 +1,12 @@
 use super::super::{
-    budget_settlement, ledger, ReservationRequest, ReservationSettlement, WorkStore,
+    budget_settlement, ledger, PlanStore, ReservationRequest, ReservationSettlement,
 };
 use super::*;
 use serde_json::json;
 use sqlx::Row;
 use std::collections::{HashMap, HashSet};
 
-impl WorkStore {
+impl PlanStore {
     pub(crate) async fn graph_expire(&self) -> Result<(), StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let rows:Vec<(String,String)>=sqlx::query_as("SELECT w.owner_id,w.work_id FROM orchestration_works w JOIN orchestration_graph_revisions g ON g.revision_id=w.revision_id WHERE w.state IN ('queued','executing','waiting_for_input') AND w.deadline_at<=? LIMIT 64").bind(stamp(now())).fetch_all(&mut *tx).await?;
@@ -28,7 +28,7 @@ impl WorkStore {
             budget_settlement::settle_tx(
                 &mut tx,
                 &launch.owner,
-                &launch.work_id,
+                &launch.plan_id,
                 &launch.attempt_id,
                 ReservationSettlement::NoLaunch {
                     proof: super::super::NoLaunchProof::PreSpawnValidationProvedNoChild,
@@ -37,29 +37,29 @@ impl WorkStore {
             .await?;
             let state: String =
                 sqlx::query_scalar("SELECT state FROM orchestration_works WHERE work_id=?")
-                    .bind(&launch.work_id)
+                    .bind(&launch.plan_id)
                     .fetch_one(&mut *tx)
                     .await?;
             if state == "cancelling" {
-                let pending:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM orchestration_graph_attempts WHERE work_id=? AND status IN ('running','unknown'))").bind(&launch.work_id).fetch_one(&mut *tx).await?;
+                let pending:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM orchestration_graph_attempts WHERE work_id=? AND status IN ('running','unknown'))").bind(&launch.plan_id).fetch_one(&mut *tx).await?;
                 if !pending {
                     set_state(
                         &mut tx,
                         &launch.owner,
-                        &launch.work_id,
+                        &launch.plan_id,
                         "cancelled",
                         "cancelled_by_operator",
                     )
                     .await?;
                 }
             } else if matches!(state.as_str(), "executing" | "waiting_for_input") {
-                set_state(&mut tx, &launch.owner, &launch.work_id, "failed", reason).await?;
+                set_state(&mut tx, &launch.owner, &launch.plan_id, "failed", reason).await?;
             }
         }
         tx.commit().await?;
         Ok(())
     }
-    /// Called only by the process holding workflow dispatch ownership. Reservation
+    /// Called only by the process holding plan dispatch ownership. Reservation
     /// and launch intent commit together; no external call happens before commit.
     pub(crate) async fn graph_claim(&self) -> Result<Option<GraphLaunch>, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -166,7 +166,7 @@ impl WorkStore {
             }
             sqlx::query("INSERT INTO orchestration_graph_attempts (attempt_id,owner_id,work_id,revision_id,node_id,ordinal,status,input_json,started_at) VALUES (?,?,?,?,?,?,'running',?,?)")
                 .bind(&attempt).bind(&owner).bind(&id).bind(&revision).bind(&node.id).bind(ordinal).bind(encode(&inputs)?).bind(stamp(now())).execute(&mut *tx).await?;
-            events::bump_work(
+            events::bump_plan(
                 &mut tx,
                 &owner,
                 &id,
@@ -180,7 +180,7 @@ impl WorkStore {
                     .map_err(|_| StoreError::Corrupt("graph policy"))?;
             let launch = GraphLaunch {
                 owner,
-                work_id: id,
+                plan_id: id,
                 revision_id: revision,
                 attempt_id: attempt,
                 node,
@@ -239,7 +239,7 @@ impl WorkStore {
                 .is_some_and(|raw| verification_passed(raw, &launch.criteria, &launch.inputs))
         {
             status = "failed";
-            error = Some("workflow criteria were not verified".into());
+            error = Some("plan criteria were not verified".into());
         }
         if tokens.is_some_and(|used| used > NODE_TOKEN_LIMIT) {
             status = "failed";
@@ -255,7 +255,7 @@ impl WorkStore {
         budget_settlement::settle_tx(
             &mut tx,
             &launch.owner,
-            &launch.work_id,
+            &launch.plan_id,
             &launch.attempt_id,
             if uncertain {
                 ReservationSettlement::Unknown
@@ -267,17 +267,17 @@ impl WorkStore {
             },
         )
         .await?;
-        events::bump_work(
+        events::bump_plan(
             &mut tx,
             &launch.owner,
-            &launch.work_id,
+            &launch.plan_id,
             "workflow_node_finished",
             &json!({"nodeId":launch.node.id,"attemptId":launch.attempt_id,"status":status}),
             &at,
         )
         .await?;
         let row = sqlx::query("SELECT state,deadline_at FROM orchestration_works WHERE work_id=?")
-            .bind(&launch.work_id)
+            .bind(&launch.plan_id)
             .fetch_one(&mut *tx)
             .await?;
         let mut state: String = row.get("state");
@@ -287,7 +287,7 @@ impl WorkStore {
             set_state(
                 &mut tx,
                 &launch.owner,
-                &launch.work_id,
+                &launch.plan_id,
                 "failed",
                 "deadline_expired",
             )
@@ -302,31 +302,31 @@ impl WorkStore {
                 set_state(
                     &mut tx,
                     &launch.owner,
-                    &launch.work_id,
+                    &launch.plan_id,
                     "unknown",
                     "node_outcome_unknown",
                 )
                 .await?;
             }
         } else if state == "cancelling" {
-            let pending:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM orchestration_graph_attempts WHERE work_id=? AND status IN ('running','unknown'))").bind(&launch.work_id).fetch_one(&mut *tx).await?;
+            let pending:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM orchestration_graph_attempts WHERE work_id=? AND status IN ('running','unknown'))").bind(&launch.plan_id).fetch_one(&mut *tx).await?;
             if !pending {
                 set_state(
                     &mut tx,
                     &launch.owner,
-                    &launch.work_id,
+                    &launch.plan_id,
                     "cancelled",
                     "cancelled_by_operator",
                 )
                 .await?;
             }
         } else if !matches!(state.as_str(), "executing" | "waiting_for_input") {
-            // Settle the attempt but never revive a failed or terminal Work.
+            // Settle the attempt but never revive a failed or terminal Plan.
         } else if status == "failed" {
             set_state(
                 &mut tx,
                 &launch.owner,
-                &launch.work_id,
+                &launch.plan_id,
                 "failed",
                 "node_failed",
             )
@@ -338,7 +338,7 @@ impl WorkStore {
             set_state(
                 &mut tx,
                 &launch.owner,
-                &launch.work_id,
+                &launch.plan_id,
                 if verified { "completed" } else { "failed" },
                 if verified {
                     "criteria_verified"

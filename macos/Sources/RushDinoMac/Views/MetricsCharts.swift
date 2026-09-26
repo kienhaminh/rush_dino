@@ -169,7 +169,7 @@ struct MetricsCharts: View {
             .darkAxes()
         }
 
-        BreakdownCard(title: "Workflows by state", items: report.workflowStates)
+        BreakdownCard(title: "Plans by state", items: report.planStates)
         BreakdownCard(title: "Automation runs", items: report.cronStatuses)
         BreakdownCard(title: "Server log levels", items: report.logLevels)
     }

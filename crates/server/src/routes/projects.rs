@@ -4,7 +4,7 @@ use axum::{
     Json,
 };
 use chrono::Utc;
-use rushdino_common::{orchestration::WorkflowGraph, AppError, Result};
+use rushdino_common::{orchestration::PlanGraph, AppError, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::Row;
@@ -18,7 +18,7 @@ pub struct ProjectSummary {
     pub name: String,
     pub description: String,
     pub path: String,
-    pub workflow_count: i64,
+    pub plan_count: i64,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -51,8 +51,8 @@ pub struct UpdateProjectRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct LinkWorkflowRequest {
-    pub work_id: String,
+pub struct LinkPlanRequest {
+    pub plan_id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -82,7 +82,7 @@ pub async fn list_projects(State(state): State<AppState>) -> Result<Json<Value>>
             name: r.get("name"),
             description: r.get("description"),
             path: r.get("path"),
-            workflow_count: r.get("workflow_count"),
+            plan_count: r.get("workflow_count"),
             created_at: r.get("created_at"),
             updated_at: r.get("updated_at"),
         })
@@ -149,7 +149,7 @@ pub async fn create_project(
         name,
         description,
         path,
-        workflow_count: 0,
+        plan_count: 0,
         created_at: now.clone(),
         updated_at: now,
     };
@@ -201,13 +201,13 @@ pub async fn get_project(
         "name": row.get::<String, _>("name"),
         "description": row.get::<String, _>("description"),
         "path": row.get::<String, _>("path"),
-        "workflowCount": row.get::<i64, _>("workflow_count"),
+        "planCount": row.get::<i64, _>("workflow_count"),
         "folders": folders,
         "createdAt": row.get::<String, _>("created_at"),
         "updatedAt": row.get::<String, _>("updated_at"),
     });
 
-    let workflow_rows = sqlx::query(
+    let plan_rows = sqlx::query(
         "SELECT w.work_id, w.conversation_id, w.state, w.reason, w.work_version,
                 w.revision_id, w.created_at, w.updated_at, g.graph_json
          FROM orchestration_works w
@@ -220,17 +220,17 @@ pub async fn get_project(
     .fetch_all(pool.as_ref())
     .await?;
 
-    let workflows: Vec<Value> = workflow_rows
+    let plans: Vec<Value> = plan_rows
         .into_iter()
         .filter_map(|r| {
             let graph_json: String = r.get("graph_json");
-            let graph: WorkflowGraph = serde_json::from_str(&graph_json).ok()?;
+            let graph: PlanGraph = serde_json::from_str(&graph_json).ok()?;
             Some(json!({
-                "workId": r.get::<String, _>("work_id"),
+                "planId": r.get::<String, _>("work_id"),
                 "objective": graph.objective,
                 "state": r.get::<String, _>("state"),
                 "reason": r.get::<String, _>("reason"),
-                "workVersion": r.get::<i64, _>("work_version"),
+                "planVersion": r.get::<i64, _>("work_version"),
                 "revisionId": r.get::<String, _>("revision_id"),
                 "conversationId": r.get::<Option<String>, _>("conversation_id"),
                 "createdAt": r.get::<String, _>("created_at"),
@@ -241,7 +241,7 @@ pub async fn get_project(
 
     Ok(Json(json!({
         "project": project,
-        "workflows": workflows,
+        "plans": plans,
     })))
 }
 
@@ -267,7 +267,7 @@ pub async fn update_project(
     let mut name: String = project.get("name");
     let mut description: String = project.get("description");
     let mut path: String = project.get("path");
-    let workflow_count: i64 = project.get("workflow_count");
+    let plan_count: i64 = project.get("workflow_count");
     let created_at: String = project.get("created_at");
 
     if let Some(n) = payload.name {
@@ -324,7 +324,7 @@ pub async fn update_project(
         name,
         description,
         path,
-        workflow_count,
+        plan_count,
         created_at,
         updated_at: now,
     }))
@@ -484,7 +484,7 @@ pub async fn delete_project_folder(
     Ok(Json(json!({ "ok": true })))
 }
 
-pub async fn list_project_workflows(
+pub async fn list_project_plans(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
@@ -514,13 +514,13 @@ pub async fn list_project_workflows(
         .into_iter()
         .filter_map(|r| {
             let graph_json: String = r.get("graph_json");
-            let graph: WorkflowGraph = serde_json::from_str(&graph_json).ok()?;
+            let graph: PlanGraph = serde_json::from_str(&graph_json).ok()?;
             Some(json!({
-                "workId": r.get::<String, _>("work_id"),
+                "planId": r.get::<String, _>("work_id"),
                 "objective": graph.objective,
                 "state": r.get::<String, _>("state"),
                 "reason": r.get::<String, _>("reason"),
-                "workVersion": r.get::<i64, _>("work_version"),
+                "planVersion": r.get::<i64, _>("work_version"),
                 "revisionId": r.get::<String, _>("revision_id"),
                 "conversationId": r.get::<Option<String>, _>("conversation_id"),
                 "createdAt": r.get::<String, _>("created_at"),
@@ -532,10 +532,10 @@ pub async fn list_project_workflows(
     Ok(Json(json!({ "items": items })))
 }
 
-pub async fn link_project_workflow(
+pub async fn link_project_plan(
     Path(id): Path<String>,
     State(state): State<AppState>,
-    Json(payload): Json<LinkWorkflowRequest>,
+    Json(payload): Json<LinkPlanRequest>,
 ) -> Result<Json<Value>> {
     let pool = state.pool();
     let project_exists: bool =
@@ -547,15 +547,15 @@ pub async fn link_project_workflow(
         return Err(AppError::NotFound(format!("project {id} not found")));
     }
 
-    let work_exists: bool =
+    let plan_exists: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM orchestration_works WHERE work_id = ?)")
-            .bind(&payload.work_id)
+            .bind(&payload.plan_id)
             .fetch_one(pool.as_ref())
             .await?;
-    if !work_exists {
+    if !plan_exists {
         return Err(AppError::NotFound(format!(
-            "workflow {} not found",
-            payload.work_id
+            "plan {} not found",
+            payload.plan_id
         )));
     }
 
@@ -564,7 +564,7 @@ pub async fn link_project_workflow(
         "INSERT OR IGNORE INTO project_workflows (project_id, work_id, created_at) VALUES (?, ?, ?)",
     )
     .bind(&id)
-    .bind(&payload.work_id)
+    .bind(&payload.plan_id)
     .bind(&now)
     .execute(pool.as_ref())
     .await?;
@@ -572,14 +572,14 @@ pub async fn link_project_workflow(
     Ok(Json(json!({ "ok": true })))
 }
 
-pub async fn unlink_project_workflow(
-    Path((id, work_id)): Path<(String, String)>,
+pub async fn unlink_project_plan(
+    Path((id, plan_id)): Path<(String, String)>,
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
     let pool = state.pool();
     sqlx::query("DELETE FROM project_workflows WHERE project_id = ? AND work_id = ?")
         .bind(&id)
-        .bind(&work_id)
+        .bind(&plan_id)
         .execute(pool.as_ref())
         .await?;
 

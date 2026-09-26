@@ -38,14 +38,15 @@ Its responsibilities are:
 
 The runtime should be the source of truth for what is happening now and what happened before.
 
-### Dynamic workflows
+### Plans
 
-The main assistant uses the system `work` tool and built-in
-`workflow-orchestration` skill to create and control durable workflow graphs.
-The skill is embedded and loaded into the main prompt when `work` is available.
-The native Workflows screen and repair CLI use the same control service.
-Workflow graph revisions extend the existing Orchestration Work aggregate;
-Work state, command receipts, events and budget ledger remain authoritative.
+The main assistant uses the system `plan` tool and built-in
+`plan-orchestration` skill to create and control durable Plan graphs.
+The skill is embedded and loaded into the main prompt when `plan` is available.
+The native Plans screen and repair CLI use the same control service.
+Plan graph revisions extend the Orchestration aggregate (stored in the
+`orchestration_works` tables); Plan state, command receipts, events and budget
+ledger remain authoritative.
 Graph revisions and node-attempt inputs are immutable. Commands use a stable
 identity and expected version, so retries do not create duplicate work.
 
@@ -65,14 +66,14 @@ version, state and attempt limits. Interrupted requests retain unknown outcomes
 and budget holds. The backend still follows the desktop application's lifecycle;
 a graph is recoverable after restart, but quitting the app does not keep it running.
 
-Terminal and paused workflow events produce one deduplicated message in the
-source conversation, pushed to the open desktop chat. Work links open the native
+Terminal and paused Plan events produce one deduplicated message in the
+source conversation, pushed to the open desktop chat. Plan links open the native
 control screen.
 
-Cron targets reference a canonical Work template and admit a new immutable Work
-for each cron receipt. Recovery uses that receipt's deterministic Work identity,
+Cron targets reference a canonical Plan template and admit a new immutable Plan
+for each cron receipt. Recovery uses that receipt's deterministic Plan identity,
 so changing a template cannot change an already admitted run. Non-reentrant jobs
-remain occupied until their Work and provider attempts settle; dispatch alone is
+remain occupied until their Plan and provider attempts settle; dispatch alone is
 not recorded as successful completion.
 
 ### Conversation recall
@@ -145,7 +146,7 @@ RushDino is UI-first for operators.
 
 The control plane should expose:
 
-- workflows and node attempts
+- plans and node attempts
 - runs
 - approvals
 - sessions

@@ -113,8 +113,8 @@ struct MetricsView: View {
                 tint: Theme.bone
             ),
             KPI(
-                title: "Workflows",
-                value: MetricsFormat.compact(totals.workflows),
+                title: "Plans",
+                value: MetricsFormat.compact(totals.plans),
                 detail: "\(totals.cronRuns) automation runs",
                 symbol: "arrow.triangle.branch",
                 tint: Theme.bone

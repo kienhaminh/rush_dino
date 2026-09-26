@@ -1,4 +1,4 @@
-//! Admit idempotent reservations against the Work's immutable limits.
+//! Admit idempotent reservations against the Plan's immutable limits.
 use super::{
     budget_accounting::*, events, now, stamp, BudgetReservation, ReservationRequest, StoreError,
 };
@@ -9,7 +9,7 @@ use sqlx::{Row, Sqlite, Transaction};
 pub(super) async fn reserve_tx(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &str,
-    work_id: &str,
+    plan_id: &str,
     request: &ReservationRequest,
 ) -> Result<BudgetReservation, StoreError> {
     let request_cost = request
@@ -22,19 +22,19 @@ pub(super) async fn reserve_tx(
          WHERE owner_id = ? AND work_id = ?",
     )
     .bind(owner)
-    .bind(work_id)
+    .bind(plan_id)
     .fetch_optional(&mut **tx)
     .await?
     .ok_or(StoreError::NotFound)?;
     let budget: PilotBudget =
         super::decode(work.try_get("budget_limits_json")?, "budget snapshot")?;
-    let work_deadline = parse_date(&work.try_get::<String, _>("deadline_at")?)?;
+    let plan_deadline = parse_date(&work.try_get::<String, _>("deadline_at")?)?;
     let state: String = work.try_get("state")?;
-    let reservation_deadline = normalize_millis(request.deadline.min(work_deadline))?;
+    let reservation_deadline = normalize_millis(request.deadline.min(plan_deadline))?;
 
     if let Some(existing) = sqlx::query(&format!("{RESERVATIONS} AND reservation_id = ?"))
         .bind(owner)
-        .bind(work_id)
+        .bind(plan_id)
         .bind(&request.reservation_id)
         .fetch_optional(&mut **tx)
         .await?
@@ -59,13 +59,13 @@ pub(super) async fn reserve_tx(
     ) {
         return Err(StoreError::conflict("work_terminal"));
     }
-    if reservation_deadline <= now() || work_deadline <= now() {
+    if reservation_deadline <= now() || plan_deadline <= now() {
         return Err(StoreError::budget("deadline_expired"));
     }
 
     let existing_rows = sqlx::query(RESERVATIONS)
         .bind(owner)
-        .bind(work_id)
+        .bind(plan_id)
         .fetch_all(&mut **tx)
         .await?;
     let accounted = account(&existing_rows)?;
@@ -119,7 +119,7 @@ pub(super) async fn reserve_tx(
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', NULL, ?, ?)",
     )
     .bind(owner)
-    .bind(work_id)
+    .bind(plan_id)
     .bind(&request.reservation_id)
     .bind(&request.kind)
     .bind(i64::from(request.planning))
@@ -145,10 +145,10 @@ pub(super) async fn reserve_tx(
         actual_tokens: None,
         actual_cost_usd: None,
     };
-    events::bump_work(
+    events::bump_plan(
         tx,
         owner,
-        work_id,
+        plan_id,
         "budget_reserved",
         &json!({"reservationId": request.reservation_id, "kind": request.kind, "planning": request.planning}),
         &created_at,

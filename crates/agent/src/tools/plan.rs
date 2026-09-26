@@ -1,14 +1,14 @@
-//! Main-agent access to durable Work through the system broker.
+//! Main-agent access to durable Plan through the system broker.
 
 use std::future::Future;
 
 use async_trait::async_trait;
 use serde_json::{json, Map, Value};
 
-use rushdino_common::{orchestration::workflow_graph_schema, AppError, Result};
+use rushdino_common::{orchestration::plan_graph_schema, AppError, Result};
 
 use crate::{
-    system_broker::{SharedSystemBroker, WorkToolContext},
+    system_broker::{PlanToolContext, SharedSystemBroker},
     tool_registry::Tool,
     tools::bash::current_tool_execution_context,
 };
@@ -30,24 +30,24 @@ pub fn current_tool_call_id() -> Option<String> {
     TOOL_CALL_ID.try_with(String::clone).ok()
 }
 
-pub struct WorkTool {
+pub struct PlanTool {
     broker: SharedSystemBroker,
 }
 
-impl WorkTool {
+impl PlanTool {
     pub fn new(broker: SharedSystemBroker) -> Self {
         Self { broker }
     }
 }
 
 #[async_trait]
-impl Tool for WorkTool {
+impl Tool for PlanTool {
     fn name(&self) -> &str {
-        "work"
+        "plan"
     }
 
     fn description(&self) -> &str {
-        "Create, inspect, and control durable multi-step Work through the orchestration system. Use the workflow-orchestration skill for planning and graph examples."
+        "Create, inspect, and control durable multi-step Plans through the orchestration system. Use the plan-orchestration skill for planning and graph examples."
     }
 
     fn parameters(&self) -> Value {
@@ -57,11 +57,11 @@ impl Tool for WorkTool {
             json!({
                 "type": "string",
                 "enum": ["create", "get", "list", "start", "revise", "pause", "resume", "cancel", "retry"],
-                "description": "Operation to perform. create requires graph; get requires workId; list accepts limit; start/pause/resume/cancel/retry require workId and expectedVersion; revise also requires graph."
+                "description": "Operation to perform. create requires graph; get requires planId; list accepts limit; start/pause/resume/cancel/retry require planId and expectedVersion; revise also requires graph."
             }),
         );
         properties.insert(
-            "workId".to_owned(),
+            "planId".to_owned(),
             json!({"type": "string", "minLength": 1}),
         );
         properties.insert(
@@ -72,7 +72,7 @@ impl Tool for WorkTool {
             "limit".to_owned(),
             json!({"type": "integer", "minimum": 1, "maximum": 100}),
         );
-        properties.insert("graph".to_owned(), workflow_graph_schema());
+        properties.insert("graph".to_owned(), plan_graph_schema());
 
         json!({
             "type": "object",
@@ -88,7 +88,7 @@ impl Tool for WorkTool {
         })?;
         if context.delegation_depth > 0 {
             return Err(AppError::Validation(
-                "delegated agents cannot create or control Work".to_owned(),
+                "delegated agents cannot create or control Plans".to_owned(),
             ));
         }
         let conversation_id = context.conversation_id.ok_or_else(|| {
@@ -104,8 +104,8 @@ impl Tool for WorkTool {
         validate_arguments(&args)?;
         let result = self
             .broker
-            .work(
-                WorkToolContext {
+            .plan(
+                PlanToolContext {
                     conversation_id,
                     run_id,
                     tool_call_id,
@@ -129,12 +129,12 @@ fn validate_arguments(args: &Value) -> Result<()> {
 
     let allowed_fields: &[&str] = match action {
         "create" => &["action", "graph"],
-        "get" => &["action", "workId"],
+        "get" => &["action", "planId"],
         "list" => &["action", "limit"],
         "start" | "pause" | "resume" | "cancel" | "retry" => {
-            &["action", "workId", "expectedVersion"]
+            &["action", "planId", "expectedVersion"]
         }
-        "revise" => &["action", "workId", "expectedVersion", "graph"],
+        "revise" => &["action", "planId", "expectedVersion", "graph"],
         _ => {
             return Err(AppError::Validation(format!(
                 "unsupported work action: {action}"
@@ -145,7 +145,7 @@ fn validate_arguments(args: &Value) -> Result<()> {
 
     match action {
         "create" => require_graph(object),
-        "get" => require_work_id(object),
+        "get" => require_plan_id(object),
         "list" => {
             if let Some(limit) = object.get("limit") {
                 let limit = limit.as_u64().ok_or_else(|| {
@@ -160,11 +160,11 @@ fn validate_arguments(args: &Value) -> Result<()> {
             Ok(())
         }
         "start" | "pause" | "resume" | "cancel" | "retry" => {
-            require_work_id(object)?;
+            require_plan_id(object)?;
             require_expected_version(object)
         }
         "revise" => {
-            require_work_id(object)?;
+            require_plan_id(object)?;
             require_expected_version(object)?;
             require_graph(object)
         }
@@ -184,10 +184,10 @@ fn reject_unknown_fields(object: &Map<String, Value>, allowed: &[&str]) -> Resul
     Ok(())
 }
 
-fn require_work_id(object: &Map<String, Value>) -> Result<()> {
-    match object.get("workId").and_then(Value::as_str) {
-        Some(work_id) if !work_id.trim().is_empty() => Ok(()),
-        _ => Err(AppError::Validation("workId is required".to_owned())),
+fn require_plan_id(object: &Map<String, Value>) -> Result<()> {
+    match object.get("planId").and_then(Value::as_str) {
+        Some(plan_id) if !plan_id.trim().is_empty() => Ok(()),
+        _ => Err(AppError::Validation("planId is required".to_owned())),
     }
 }
 
@@ -208,5 +208,5 @@ fn require_graph(object: &Map<String, Value>) -> Result<()> {
 }
 
 #[cfg(test)]
-#[path = "work_tests.rs"]
+#[path = "plan_tests.rs"]
 mod tests;

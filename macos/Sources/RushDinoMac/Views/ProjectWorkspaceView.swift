@@ -2,17 +2,17 @@ import AppKit
 import RushDinoCore
 import SwiftUI
 
-/// Project page: header, workspace folders, and the project's workflows.
+/// Project page: header, workspace folders, and the project's plans.
 @MainActor
 struct ProjectWorkspaceView: View {
     @Bindable var store: AppStore
     let projectID: String
 
-    @State private var filter: WorkflowBucket?
+    @State private var filter: PlanBucket?
     @State private var searchQuery = ""
     @State private var showingEditSheet = false
     @State private var showingLinkSheet = false
-    @State private var pendingUnlink: WorkflowSummary?
+    @State private var pendingUnlink: PlanSummary?
 
     private var project: ProjectSummary? {
         store.projectDetail?.project ?? store.projects.first { $0.id == projectID }
@@ -22,17 +22,17 @@ struct ProjectWorkspaceView: View {
         store.projectDetail?.folders ?? project?.folders ?? []
     }
 
-    private var allWorkflows: [WorkflowSummary] {
-        store.projectDetail?.workflows ?? store.projectWorkflows
+    private var allPlans: [PlanSummary] {
+        store.projectDetail?.plans ?? store.projectPlans
     }
 
-    private var filteredWorkflows: [WorkflowSummary] {
+    private var filteredPlans: [PlanSummary] {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        return allWorkflows.filter { workflow in
-            (filter == nil || WorkflowBucket(state: workflow.state) == filter)
+        return allPlans.filter { plan in
+            (filter == nil || PlanBucket(state: plan.state) == filter)
                 && (query.isEmpty
-                    || workflow.objective.localizedCaseInsensitiveContains(query)
-                    || workflow.workId.localizedCaseInsensitiveContains(query))
+                    || plan.objective.localizedCaseInsensitiveContains(query)
+                    || plan.planId.localizedCaseInsensitiveContains(query))
         }
     }
 
@@ -47,7 +47,7 @@ struct ProjectWorkspaceView: View {
                     VStack(alignment: .leading, spacing: 28) {
                         header(project)
                         foldersSection
-                        workflowsSection(project)
+                        plansSection(project)
                     }
                     .padding(.horizontal, 32)
                     .padding(.top, 16)
@@ -68,7 +68,7 @@ struct ProjectWorkspaceView: View {
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
                 guard !Task.isCancelled, store.selectedProjectID == projectID else { return }
-                await store.loadProjectWorkflows(projectID)
+                await store.loadProjectPlans(projectID)
             }
         }
         .sheet(isPresented: $showingEditSheet) {
@@ -77,22 +77,22 @@ struct ProjectWorkspaceView: View {
             }
         }
         .sheet(isPresented: $showingLinkSheet) {
-            LinkWorkflowSheet(store: store, projectID: projectID, isPresented: $showingLinkSheet)
+            LinkPlanSheet(store: store, projectID: projectID, isPresented: $showingLinkSheet)
         }
         .confirmationDialog(
-            "Unlink this workflow?",
+            "Unlink this plan?",
             isPresented: Binding(
                 get: { pendingUnlink != nil },
                 set: { if !$0 { pendingUnlink = nil } }
             ),
             titleVisibility: .visible,
             presenting: pendingUnlink
-        ) { workflow in
+        ) { plan in
             Button("Unlink", role: .destructive) {
-                Task { await store.unlinkWorkflowFromProject(projectID: projectID, workID: workflow.workId) }
+                Task { await store.unlinkPlanFromProject(projectID: projectID, planID: plan.planId) }
             }
         } message: { _ in
-            Text("The workflow keeps running; it just leaves this project.")
+            Text("The plan keeps running; it just leaves this project.")
         }
     }
 
@@ -120,9 +120,9 @@ struct ProjectWorkspaceView: View {
                     Task { await store.loadProjectDetail(projectID) }
                 }
                 iconButton("gearshape", help: "Project settings") { showingEditSheet = true }
-                Button("Link Workflow") { showingLinkSheet = true }
+                Button("Link Plan") { showingLinkSheet = true }
                     .buttonStyle(.bordered)
-                    .help("Link an existing workflow to this project")
+                    .help("Link an existing plan to this project")
                 Button {
                     startProjectChat(project)
                 } label: {
@@ -156,8 +156,8 @@ struct ProjectWorkspaceView: View {
 
     private var stats: some View {
         HStack(spacing: 0) {
-            stat("Workflows", allWorkflows.count, tint: Theme.bone)
-            ForEach(WorkflowBucket.summarized, id: \.self) { bucket in
+            stat("Plans", allPlans.count, tint: Theme.bone)
+            ForEach(PlanBucket.summarized, id: \.self) { bucket in
                 Rectangle().fill(Theme.ridge).frame(width: 1, height: 28)
                 stat(bucket.title, count(bucket), tint: bucket.tint)
             }
@@ -177,8 +177,8 @@ struct ProjectWorkspaceView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func count(_ bucket: WorkflowBucket) -> Int {
-        allWorkflows.filter { WorkflowBucket(state: $0.state) == bucket }.count
+    private func count(_ bucket: PlanBucket) -> Int {
+        allPlans.filter { PlanBucket(state: $0.state) == bucket }.count
     }
 
     // MARK: Folders
@@ -233,17 +233,17 @@ struct ProjectWorkspaceView: View {
         }
     }
 
-    // MARK: Workflows
+    // MARK: Plans
 
-    private func workflowsSection(_ project: ProjectSummary) -> some View {
+    private func plansSection(_ project: ProjectSummary) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Eyebrow(text: "Workflows")
+                Eyebrow(text: "Plans")
                 Spacer()
-                if !allWorkflows.isEmpty {
+                if !allPlans.isEmpty {
                     Picker("Filter", selection: $filter) {
-                        Text("All").tag(WorkflowBucket?.none)
-                        ForEach(WorkflowBucket.allCases, id: \.self) { bucket in
+                        Text("All").tag(PlanBucket?.none)
+                        ForEach(PlanBucket.allCases, id: \.self) { bucket in
                             Text(bucket.title).tag(Optional(bucket))
                         }
                     }
@@ -259,10 +259,10 @@ struct ProjectWorkspaceView: View {
                 }
             }
 
-            if allWorkflows.isEmpty {
-                emptyWorkflows(project)
-            } else if filteredWorkflows.isEmpty {
-                Text("No workflows match the filter.")
+            if allPlans.isEmpty {
+                emptyPlans(project)
+            } else if filteredPlans.isEmpty {
+                Text("No plans match the filter.")
                     .font(.system(size: Theme.secondary))
                     .foregroundStyle(Theme.ash)
                     .frame(maxWidth: .infinity)
@@ -270,9 +270,9 @@ struct ProjectWorkspaceView: View {
                     .card()
             } else {
                 LazyVStack(spacing: 0) {
-                    ForEach(Array(filteredWorkflows.enumerated()), id: \.element.id) { index, workflow in
+                    ForEach(Array(filteredPlans.enumerated()), id: \.element.id) { index, plan in
                         if index > 0 { Rectangle().fill(Theme.ridge).frame(height: 1) }
-                        workflowRow(workflow)
+                        planRow(plan)
                     }
                 }
                 .card(fill: Theme.panel)
@@ -280,20 +280,20 @@ struct ProjectWorkspaceView: View {
         }
     }
 
-    private func workflowRow(_ workflow: WorkflowSummary) -> some View {
+    private func planRow(_ plan: PlanSummary) -> some View {
         Button {
-            store.openWorkflow(workflow.workId)
+            store.openPlan(plan.planId)
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                WorkflowStatus(state: workflow.state)
+                PlanStatus(state: plan.state)
                     .frame(width: 96, alignment: .leading)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(workflow.objective)
+                    Text(plan.objective)
                         .font(.system(size: Theme.secondary, weight: .medium))
                         .foregroundStyle(Theme.bone)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
-                    if let reason = workflow.reason, !reason.isEmpty {
+                    if let reason = plan.reason, !reason.isEmpty {
                         Text(reason)
                             .font(.system(size: Theme.micro))
                             .foregroundStyle(Theme.amber)
@@ -301,7 +301,7 @@ struct ProjectWorkspaceView: View {
                     }
                 }
                 Spacer(minLength: 12)
-                Meta(text: rowMeta(workflow))
+                Meta(text: rowMeta(plan))
                 Image(systemName: "chevron.right")
                     .font(.system(size: Theme.micro))
                     .foregroundStyle(Theme.ash)
@@ -311,31 +311,31 @@ struct ProjectWorkspaceView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Open in Workflows")
+        .help("Open in Plans")
         .contextMenu {
-            Button("Open in Workflows") { store.openWorkflow(workflow.workId) }
-            if let conversationId = workflow.conversationId {
+            Button("Open in Plans") { store.openPlan(plan.planId) }
+            if let conversationId = plan.conversationId {
                 Button("Open Source Conversation") { store.selectConversation(id: conversationId) }
             }
             Divider()
-            Button("Unlink from Project…", role: .destructive) { pendingUnlink = workflow }
+            Button("Unlink from Project…", role: .destructive) { pendingUnlink = plan }
         }
     }
 
-    private func rowMeta(_ workflow: WorkflowSummary) -> String {
-        let version = "v\(workflow.workVersion)"
-        guard let stamp = workflow.updatedAt ?? workflow.createdAt else { return version }
+    private func rowMeta(_ plan: PlanSummary) -> String {
+        let version = "v\(plan.planVersion)"
+        guard let stamp = plan.updatedAt ?? plan.createdAt else { return version }
         return "\(version) · \(stamp.prefix(16).replacingOccurrences(of: "T", with: " "))"
     }
 
-    private func emptyWorkflows(_ project: ProjectSummary) -> some View {
+    private func emptyPlans(_ project: ProjectSummary) -> some View {
         VStack(spacing: 10) {
             Image(systemName: "arrow.triangle.branch")
                 .font(.system(size: 24))
                 .foregroundStyle(Theme.ash)
-            Text("No workflows yet")
+            Text("No plans yet")
                 .font(.system(size: Theme.body, weight: .medium))
-            Text("Link an existing workflow, or start a chat and ask the assistant to plan work for \(project.name).")
+            Text("Link an existing plan, or start a chat and ask the assistant to plan work for \(project.name).")
                 .font(.system(size: Theme.secondary))
                 .foregroundStyle(Theme.ash)
                 .multilineTextAlignment(.center)
@@ -412,10 +412,10 @@ private struct FolderRow: View {
     }
 }
 
-private enum WorkflowBucket: CaseIterable {
+private enum PlanBucket: CaseIterable {
     case running, draft, completed, failed
 
-    static let summarized: [WorkflowBucket] = [.running, .completed, .failed]
+    static let summarized: [PlanBucket] = [.running, .completed, .failed]
 
     init?(state: String) {
         switch state.lowercased() {

@@ -1,4 +1,4 @@
-//! Durable Work state, receipts, event history and budget reservations.
+//! Durable Plan state, receipts, event history and budget reservations.
 mod budget_accounting;
 mod budget_settlement;
 mod error;
@@ -12,13 +12,13 @@ pub use types::{BudgetReservation, NoLaunchProof, ReservationRequest, Reservatio
 
 use sqlx::SqlitePool;
 
-/// Persistence boundary for workflow Work. Every method takes the authenticated owner explicitly.
+/// Persistence boundary for plan Plan. Every method takes the authenticated owner explicitly.
 #[derive(Clone)]
-pub struct WorkStore {
+pub struct PlanStore {
     pool: SqlitePool,
 }
 
-impl WorkStore {
+impl PlanStore {
     pub(super) fn pool(&self) -> &SqlitePool {
         &self.pool
     }
@@ -26,24 +26,24 @@ impl WorkStore {
         Self { pool }
     }
 
-    /// Conservative budget totals for a Work, as persisted in its ledger.
+    /// Conservative budget totals for a Plan, as persisted in its ledger.
     #[cfg(test)]
     pub(crate) async fn budget_summary(
         &self,
         owner: &str,
-        work_id: &str,
+        plan_id: &str,
     ) -> Result<serde_json::Value, StoreError> {
         let mut tx = self.pool.begin().await?;
         let raw: String = sqlx::query_scalar(
             "SELECT budget_limits_json FROM orchestration_works WHERE owner_id = ? AND work_id = ?",
         )
         .bind(owner)
-        .bind(work_id)
+        .bind(plan_id)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(StoreError::NotFound)?;
         let budget: rushdino_common::PilotBudget = decode(raw, "budget snapshot")?;
-        budget_accounting::summary_tx(&mut tx, owner, work_id, &budget).await
+        budget_accounting::summary_tx(&mut tx, owner, plan_id, &budget).await
     }
 }
 

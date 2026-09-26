@@ -1,48 +1,46 @@
 use super::{
-    work_store::graph::{GraphAction, GraphAdmission, GraphCommand},
+    plan_store::graph::{GraphAction, GraphAdmission, GraphCommand},
     OrchestrationService,
 };
-use rushdino_agent::WorkToolContext;
+use rushdino_agent::PlanToolContext;
 use rushdino_common::{AppError, Result};
 use serde_json::{json, Value};
 use sqlx::Row;
 use std::sync::{Arc, Weak};
 
 struct GraphDispatcher {
-    store: super::work_store::WorkStore,
+    store: super::plan_store::PlanStore,
 }
 
 impl OrchestrationService {
-    pub(crate) async fn inspect_scheduled_work(&self, work: &str) -> Result<Value> {
+    pub(crate) async fn inspect_scheduled_plan(&self, work: &str) -> Result<Value> {
         self.store
             .graph_get(self.graph_owner()?, work)
             .await
             .map_err(store_error)
     }
 
-    pub(crate) async fn start_scheduled_work(
+    pub(crate) async fn start_scheduled_plan(
         &self,
         template: &str,
         cron_run: &str,
         input: Option<&str>,
     ) -> Result<Value> {
         if cron_run.is_empty() || cron_run.len() > 128 || input.is_some_and(|s| s.len() > 8192) {
-            return Err(AppError::Validation(
-                "invalid scheduled workflow input".into(),
-            ));
+            return Err(AppError::Validation("invalid scheduled plan input".into()));
         }
         let digest =
             rushdino_common::orchestration::command_digest("scheduled_work", &(template, cron_run))
                 .map_err(|_| AppError::Validation("invalid scheduled identity".into()))?;
         let work = format!("work_{}", &digest[..32]);
-        // A cron receipt can survive a crash before recording its Work ID. Recover
+        // A cron receipt can survive a crash before recording its Plan ID. Recover
         // the admitted snapshot by deterministic identity before reading a template
         // that the operator may since have revised.
         match self.store.graph_get(self.graph_owner()?, &work).await {
             Ok(existing) => {
                 if existing["state"] != "queued"
                     || existing["reason"] != "draft"
-                    || existing["workVersion"] != 1
+                    || existing["planVersion"] != 1
                 {
                     return Ok(existing);
                 }
@@ -60,11 +58,11 @@ impl OrchestrationService {
                     )
                     .await;
             }
-            Err(super::work_store::StoreError::NotFound) => {}
+            Err(super::plan_store::StoreError::NotFound) => {}
             Err(error) => return Err(store_error(error)),
         }
-        let detail = self.inspect_scheduled_work(template).await?;
-        let mut graph: rushdino_common::orchestration::WorkflowGraph =
+        let detail = self.inspect_scheduled_plan(template).await?;
+        let mut graph: rushdino_common::orchestration::PlanGraph =
             serde_json::from_value(detail["graph"].clone())
                 .map_err(|_| AppError::Validation("invalid stored graph".into()))?;
         if let Some(input) = input.filter(|s| !s.is_empty()) {
@@ -89,9 +87,9 @@ impl OrchestrationService {
             &GraphCommand {
                 action: GraphAction::Start,
                 command_id: format!("cron-{cron_run}-start"),
-                expected_version: created["workVersion"]
+                expected_version: created["planVersion"]
                     .as_u64()
-                    .ok_or_else(|| AppError::Validation("missing workflow version".into()))?,
+                    .ok_or_else(|| AppError::Validation("missing plan version".into()))?,
                 graph: None,
             },
             None,
@@ -105,7 +103,7 @@ impl OrchestrationService {
 
     pub(crate) fn graph_owner(&self) -> Result<&str> {
         self.operator_id.as_deref().ok_or_else(|| {
-            AppError::Validation("workflow requires configured operator authentication".into())
+            AppError::Validation("plan requires configured operator authentication".into())
         })
     }
 
@@ -119,7 +117,7 @@ impl OrchestrationService {
         let owner = self.graph_owner()?;
         if self.graph_ownership.is_none() {
             return Err(AppError::Validation(
-                "workflow dispatcher is owned by another server".into(),
+                "plan dispatcher is owned by another server".into(),
             ));
         }
         let profile = self
@@ -129,7 +127,7 @@ impl OrchestrationService {
             .clone();
         let admission = if command.action == GraphAction::Create {
             let (profile, model) = profile.as_ref().ok_or_else(|| {
-                AppError::Provider("configure a default provider before creating a workflow".into())
+                AppError::Provider("configure a default provider before creating a plan".into())
             })?;
             Some(GraphAdmission {
                 conversation_id: conversation
@@ -149,7 +147,7 @@ impl OrchestrationService {
 
     pub(crate) async fn graph_tool(
         &self,
-        context: WorkToolContext,
+        context: PlanToolContext,
         mut args: Value,
     ) -> Result<Value> {
         let owner = self.graph_owner()?;
@@ -165,7 +163,7 @@ impl OrchestrationService {
         .bind(&context.conversation_id)
         .fetch_optional(self.store.pool())
         .await?
-        .ok_or_else(|| AppError::Validation("workflow requires a user conversation".into()))?;
+        .ok_or_else(|| AppError::Validation("plan requires a user conversation".into()))?;
         let source: String = row.get("source");
         let local = source == "desktop";
         let action = args
@@ -205,9 +203,9 @@ impl OrchestrationService {
                 uuid::Uuid::from_bytes(bytes[..16].try_into().expect("digest length"))
             )
         } else {
-            args.get("workId")
+            args.get("planId")
                 .and_then(Value::as_str)
-                .ok_or_else(|| AppError::Validation("workId required".into()))?
+                .ok_or_else(|| AppError::Validation("planId required".into()))?
                 .into()
         };
         if action != "create" {
@@ -217,7 +215,7 @@ impl OrchestrationService {
                 .await
                 .map_err(store_error)?;
             if !local && detail["conversationId"].as_str() != Some(&context.conversation_id) {
-                return Err(AppError::NotFound("workflow not found".into()));
+                return Err(AppError::NotFound("plan not found".into()));
             }
             if action == "get" {
                 return Ok(detail);
@@ -226,7 +224,7 @@ impl OrchestrationService {
         let object = args
             .as_object_mut()
             .ok_or_else(|| AppError::Validation("object required".into()))?;
-        object.remove("workId");
+        object.remove("planId");
         object.insert(
             "commandId".into(),
             json!(format!("{}:{}", context.run_id, context.tool_call_id)),
@@ -269,7 +267,7 @@ impl OrchestrationService {
                     break;
                 };
                 if let Err(error) = service.store.graph_expire().await {
-                    tracing::warn!("workflow deadline enforcement: {error}");
+                    tracing::warn!("plan deadline enforcement: {error}");
                 }
                 match service.store.graph_publish().await {
                     Ok(frames) => {
@@ -277,7 +275,7 @@ impl OrchestrationService {
                             let _ = broadcast.send(frame);
                         }
                     }
-                    Err(error) => tracing::warn!("workflow transcript delivery: {error}"),
+                    Err(error) => tracing::warn!("plan transcript delivery: {error}"),
                 }
                 let Some(runtime) = runtime.upgrade() else {
                     break;
@@ -303,18 +301,18 @@ impl OrchestrationService {
                             let _permit = permit;
                             let _ownership = dispatch_guard;
                             if profile.as_deref() != Some(&launch.provider_profile_id)
-                                || engine.workflow_model() != launch.model
+                                || engine.plan_model() != launch.model
                             {
                                 if let Err(error) = service
                                     .store
                                     .graph_no_launch(&launch, "pinned_provider_unavailable")
                                     .await
                                 {
-                                    tracing::error!("workflow no-launch settlement: {error}");
+                                    tracing::error!("plan no-launch settlement: {error}");
                                 }
                                 return;
                             }
-                            let request = match engine.prepare_work_node(
+                            let request = match engine.prepare_plan_node(
                                 &launch.node,
                                 &launch.objective,
                                 &launch.criteria,
@@ -327,13 +325,13 @@ impl OrchestrationService {
                                         .graph_no_launch(&launch, &error.to_string())
                                         .await
                                     {
-                                        tracing::error!("workflow preflight settlement: {error}");
+                                        tracing::error!("plan preflight settlement: {error}");
                                     }
                                     return;
                                 }
                             };
                             let (result, uncertain) = {
-                                match tokio::time::timeout(std::time::Duration::from_secs(launch.node.timeout_seconds),engine.execute_prepared_work_node(request)).await {
+                                match tokio::time::timeout(std::time::Duration::from_secs(launch.node.timeout_seconds),engine.execute_prepared_plan_node(request)).await {
                                     Ok(Ok(value))=>(Ok(value),false),
                                     Ok(Err(error))=>(Err(error.to_string()),true),
                                     Err(_)=>(Err("provider deadline exceeded; request outcome is unknown".into()),true)
@@ -342,7 +340,7 @@ impl OrchestrationService {
                             if let Err(error) =
                                 service.store.graph_finish(&launch, result, uncertain).await
                             {
-                                tracing::error!(work_id=%launch.work_id,"workflow result commit failed: {error}");
+                                tracing::error!(plan_id=%launch.plan_id,"plan result commit failed: {error}");
                             }
                         });
                     }
@@ -356,7 +354,7 @@ impl OrchestrationService {
                         drop(permit);
                         drop(dispatch_guard);
                         drop(engine);
-                        tracing::warn!("workflow scheduler: {error}");
+                        tracing::warn!("plan scheduler: {error}");
                         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                     }
                 }
@@ -366,9 +364,9 @@ impl OrchestrationService {
     }
 }
 
-pub(super) fn store_error(error: super::work_store::StoreError) -> AppError {
+pub(super) fn store_error(error: super::plan_store::StoreError) -> AppError {
     match error {
-        super::work_store::StoreError::NotFound => AppError::NotFound("workflow not found".into()),
+        super::plan_store::StoreError::NotFound => AppError::NotFound("plan not found".into()),
         _ => AppError::Validation(error.to_string()),
     }
 }

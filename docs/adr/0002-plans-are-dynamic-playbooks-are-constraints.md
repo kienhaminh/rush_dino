@@ -2,13 +2,13 @@
 
 Status: accepted
 
-There is one execution engine: a **Plan** is a Work graph built and revised by the PM as it learns more (immutable revisions, as today). A **Playbook** is not a fixed DAG; it is an ordered set of required **Stages**, QC **Gates** between them, acceptance criteria, and input slots. Inside each Stage the PM plans freely; the server rejects any revision that violates the Playbook's stages or gates. A fully rigid process is the degenerate case of one fixed node per Stage.
+There is one execution engine: a **Plan** is a dependency graph built and revised by the PM as it learns more (immutable revisions, as today). A **Playbook** is not a fixed DAG; it is an ordered set of required **Stages**, QC **Gates** between them, acceptance criteria, and input slots. Inside each Stage the PM plans freely; the server rejects any revision that violates the Playbook's stages or gates. A fully rigid process is the degenerate case of one fixed node per Stage.
 
 We chose this because fixed DAGs made the agent follow a mould rather than plan, while unconstrained plans skip steps that matter (review, test, approval). Constraints enforced in code keep both properties with a single scheduler.
 
 ## Considered Options
 
-- **Two separate kinds (dynamic Work + fixed template DAG)**: rejected; two engines, and fixed DAGs felt rigid.
+- **Two separate kinds (dynamic Plan + fixed template DAG)**: rejected; two engines, and fixed DAGs felt rigid.
 - **Graph-level fixed template with locked runs**: superseded by Stage/Gate constraints.
 
 ## Consequences

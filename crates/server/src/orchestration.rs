@@ -1,19 +1,19 @@
-//! Durable workflow authority: operator identity, graph dispatch ownership and Work storage.
+//! Durable plan authority: operator identity, graph dispatch ownership and Plan storage.
 #[path = "orchestration/activation.rs"]
 mod activation;
 pub(crate) mod graph_api;
 mod graph_service;
-mod work_store;
+mod plan_store;
 use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
     Extension, Json,
 };
+pub use plan_store::{BudgetReservation, NoLaunchProof, ReservationRequest, ReservationSettlement};
 use rushdino_common::{AppConfig, AppError, Result};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::sync::Arc;
-pub use work_store::{BudgetReservation, NoLaunchProof, ReservationRequest, ReservationSettlement};
 
 /// Constructed only after the request HMAC has been verified; never from actor fields.
 #[derive(Clone)]
@@ -21,9 +21,9 @@ pub struct AuthenticatedOperator {
     pub(crate) id: String,
 }
 
-/// Operator identity, workflow dispatch ownership and the Work store.
+/// Operator identity, plan dispatch ownership and the Plan store.
 pub struct OrchestrationService {
-    store: work_store::WorkStore,
+    store: plan_store::PlanStore,
     operator_id: Option<String>,
     graph_ownership: Option<Arc<activation::DispatchOwnership>>,
     graph_profile: std::sync::RwLock<Option<(String, String)>>,
@@ -51,7 +51,7 @@ impl OrchestrationService {
         .ok()
         .map(Arc::new);
         Ok(Self {
-            store: work_store::WorkStore::new(pool.clone()),
+            store: plan_store::PlanStore::new(pool.clone()),
             operator_id,
             graph_ownership,
             graph_profile: std::sync::RwLock::new(None),
@@ -64,7 +64,7 @@ impl OrchestrationService {
             .map(|id| AuthenticatedOperator { id: id.clone() })
     }
 
-    /// Resolve the authenticated operator that owns every workflow.
+    /// Resolve the authenticated operator that owns every plan.
     pub(crate) fn owner(
         &self,
         principal: Option<Extension<AuthenticatedOperator>>,
@@ -106,16 +106,16 @@ impl IntoResponse for PilotApiError {
     }
 }
 
-impl From<work_store::StoreError> for PilotApiError {
-    fn from(error: work_store::StoreError) -> Self {
+impl From<plan_store::StoreError> for PilotApiError {
+    fn from(error: plan_store::StoreError) -> Self {
         let status = error.status();
         if status == StatusCode::SERVICE_UNAVAILABLE {
-            tracing::error!(error=%error, "workflow persistence unavailable");
+            tracing::error!(error=%error, "plan persistence unavailable");
         }
         Self::new(
             status,
             error.code(),
-            "The workflow operation could not be completed; inspect its error code before retrying.",
+            "The plan operation could not be completed; inspect its error code before retrying.",
         )
     }
 }

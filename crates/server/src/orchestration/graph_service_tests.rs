@@ -1,5 +1,5 @@
 use super::*;
-use rushdino_common::{orchestration::WorkflowGraph, AppConfig};
+use rushdino_common::{orchestration::PlanGraph, AppConfig};
 
 async fn setup() -> (tempfile::TempDir, OrchestrationService) {
     let home = tempfile::tempdir().unwrap();
@@ -17,7 +17,7 @@ async fn setup() -> (tempfile::TempDir, OrchestrationService) {
     (home, service)
 }
 
-fn graph(objective: &str) -> WorkflowGraph {
+fn graph(objective: &str) -> PlanGraph {
     serde_json::from_value(json!({
         "schemaVersion":2, "objective":objective, "criteria":["Summarize the supplied notes"],
         "maxConcurrency":1, "nodes":[{
@@ -50,7 +50,7 @@ async fn scheduled_replay_uses_admitted_snapshot_after_template_changes() {
     let (_home, service) = setup().await;
     create(&service, "template", "Original notes").await;
     let first = service
-        .start_scheduled_work("template", "cron-one", None)
+        .start_scheduled_plan("template", "cron-one", None)
         .await
         .unwrap();
     service
@@ -68,18 +68,18 @@ async fn scheduled_replay_uses_admitted_snapshot_after_template_changes() {
         .await
         .unwrap();
     let replay = service
-        .start_scheduled_work("template", "cron-one", None)
+        .start_scheduled_plan("template", "cron-one", None)
         .await
         .unwrap();
-    assert_eq!(first["workId"], replay["workId"]);
+    assert_eq!(first["planId"], replay["planId"]);
     assert_eq!(replay["graph"]["objective"], "Original notes");
     let next = service
-        .start_scheduled_work("template", "cron-two", None)
+        .start_scheduled_plan("template", "cron-two", None)
         .await
         .unwrap();
-    assert_ne!(first["workId"], next["workId"]);
+    assert_ne!(first["planId"], next["planId"]);
     let next = service
-        .inspect_scheduled_work(next["workId"].as_str().unwrap())
+        .inspect_scheduled_plan(next["planId"].as_str().unwrap())
         .await
         .unwrap();
     assert_eq!(next["graph"]["objective"], "Changed notes");
@@ -96,28 +96,28 @@ async fn scheduled_recovery_starts_original_draft_without_reading_template() {
     let work = format!("work_{}", &digest[..32]);
     create(&service, &work, "Already admitted notes").await;
     let result = service
-        .start_scheduled_work("missing-template", "cron-gap", None)
+        .start_scheduled_plan("missing-template", "cron-gap", None)
         .await
         .unwrap();
     assert_eq!(result["state"], "executing");
-    assert_eq!(result["workId"], work);
+    assert_eq!(result["planId"], work);
 }
 
 #[tokio::test]
-async fn external_work_tool_cannot_inspect_another_conversation() {
+async fn external_plan_tool_cannot_inspect_another_conversation() {
     let (_home, service) = setup().await;
     create(&service, "desktop-work", "Desktop notes").await;
     sqlx::query("INSERT INTO conversations (id,title,kind,owner_id,source,created_at,updated_at) VALUES ('telegram-chat','Telegram','user','local','telegram','now','now')")
         .execute(service.store.pool())
         .await
         .unwrap();
-    let context = WorkToolContext {
+    let context = PlanToolContext {
         conversation_id: "telegram-chat".into(),
         run_id: "run".into(),
         tool_call_id: "tool".into(),
     };
     let result = service
-        .graph_tool(context, json!({"action":"get","workId":"desktop-work"}))
+        .graph_tool(context, json!({"action":"get","planId":"desktop-work"}))
         .await;
     assert!(matches!(result, Err(AppError::NotFound(_))));
 }

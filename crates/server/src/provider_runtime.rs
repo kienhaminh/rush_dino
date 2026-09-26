@@ -273,7 +273,7 @@ pub async fn refresh_runtime_from_disk(
 
             runtime.set_graph_profile(Some((
                 resolved.profile_id.clone(),
-                engine.workflow_model().to_owned(),
+                engine.plan_model().to_owned(),
             )));
 
             status.effective_profile_id = Some(resolved.profile_id);

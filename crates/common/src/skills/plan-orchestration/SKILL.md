@@ -1,14 +1,14 @@
 ---
-name: workflow-orchestration
-description: Plan and operate durable multi-step Work with the `work` tool. Use for tasks with several dependent or parallel stages, long-running execution, or results that need durable tracking and review; keep simple requests in the current conversation.
-tools: work, read, conversation_history
+name: plan-orchestration
+description: Plan and operate durable multi-step Plans with the `plan` tool. Use for tasks with several dependent or parallel stages, long-running execution, or results that need durable tracking and review; keep simple requests in the current conversation.
+tools: plan, read, conversation_history
 category: system
-tags: workflow, work, orchestration, planning
+tags: plan, orchestration, planning
 ---
 
-# Workflow orchestration
+# Plan orchestration
 
-Use the `work` tool when a request needs several meaningful stages, independent work that can run in parallel, long-running execution, or a result that should remain trackable after this reply. Answer directly or use `delegate` for one short specialist task. Do not create a workflow just to make a simple answer look more formal.
+Use the `plan` tool when a request needs several meaningful stages, independent work that can run in parallel, long-running execution, or a result that should remain trackable after this reply. Answer directly or use `delegate` for one short specialist task. Do not create a workflow just to make a simple answer look more formal.
 
 ## Prepare the plan
 
@@ -16,11 +16,11 @@ Use the `work` tool when a request needs several meaningful stages, independent 
 2. Identify the objective, constraints, deliverable, and observable completion criteria. Ask the user for missing choices that would change the result, such as audience, target platform, or an irreversible scope decision. Do not ask for details that a reasonable proposal can safely leave open.
 3. Split the work into small agent stages. Each node needs a stable unique `id`, clear `instructions`, `capability: "agent"`, and explicit inputs, outputs, dependencies, timeout, and attempt limit. Name a specialist with `agentId` only when that profile is available in the current agent list; otherwise describe the required specialty in the instructions and let the orchestration service apply its policy.
 4. Keep the graph a directed acyclic graph. `dependsOn` contains node IDs. Output IDs are globally unique, and an input may reference an output only from an ancestor node. Use independent nodes for work that can run concurrently. Set `maxConcurrency` to a modest value that matches the task and its resource needs.
-5. Use only the supported `agent` capability. Current graph agents make provider calls without file, shell, or web tools. Keep workflow tasks grounded in supplied context; do not promise repository edits, command execution, or fresh web research, and do not claim checks ran unless a supported executor actually ran them. Do not encode shell scripts, direct database writes, or hidden actor/conversation identifiers in the graph.
+5. Use only the supported `agent` capability. Current graph agents make provider calls without file, shell, or web tools. Keep plan tasks grounded in supplied context; do not promise repository edits, command execution, or fresh web research, and do not claim checks ran unless a supported executor actually ran them. Do not encode shell scripts, direct database writes, or hidden actor/conversation identifiers in the graph.
 
 ## Graph shape
 
-Use this version 2 shape for `work` create and revise calls:
+Use this version 2 shape for `plan` create and revise calls:
 
 ```json
 {
@@ -47,14 +47,14 @@ For a dependent node, set `dependsOn` to its predecessor IDs and include the pre
 
 ## Create, run, and track
 
-- Create with `work` action `create` and the graph. Read the returned receipt, work ID, state, version, and validation details. A saved draft means only that the proposal was accepted.
+- Create with `plan` action `create` and the graph. Read the returned receipt, plan ID, state, version, and validation details. A saved draft means only that the proposal was accepted.
 - If validation returns errors, fix the graph and create it again. Do not guess that an invalid graph started.
-- Start an accepted draft with `work` action `start`, passing its `workId` and current `expectedVersion`. The tool may be called again in the same user turn when the requested work already authorizes those steps.
-- Use `get` to inspect one Work and `list` to find available Work. Use the current version for every lifecycle mutation: `pause`, `resume`, `cancel`, `retry`, or `revise`.
+- Start an accepted draft with `plan` action `start`, passing its `planId` and current `expectedVersion`. The tool may be called again in the same user turn when the requested work already authorizes those steps.
+- Use `get` to inspect one Plan and `list` to find available Plan. Use the current version for every lifecycle mutation: `pause`, `resume`, `cancel`, `retry`, or `revise`.
 - Treat a revision as a new graph proposal. Do not claim a changed graph is active until the service confirms the revision and version. Follow service guidance if a running graph must first reach a safe pause boundary.
 - A `blocked` or `failed` state is not completion. Read the reported node, error, and outputs; explain what is missing. Revise the plan when requirements or inputs changed. Retry only after identifying a transient failure or a safe, understood retry target. Never retry blindly.
-- After `start` succeeds, acknowledge that durable Work has started, include its work ID and any returned UI link or receipt, and finish the current chat turn. Do not poll for completion. The service posts lifecycle updates and results to the source conversation.
-- Use `get` or `list` when the user asks for status or when a follow-up needs the latest result. Once terminal, check each completion criterion against the returned outputs and summarize the result with unresolved limits. A created Work or queued run is not a completed result.
+- After `start` succeeds, acknowledge that durable Plan has started, include its plan ID and any returned UI link or receipt, and finish the current chat turn. Do not poll for completion. The service posts lifecycle updates and results to the source conversation.
+- Use `get` or `list` when the user asks for status or when a follow-up needs the latest result. Once terminal, check each completion criterion against the returned outputs and summarize the result with unresolved limits. A created Plan or queued run is not a completed result.
 
 ## Example: research and content
 
@@ -136,4 +136,4 @@ Use this shape to analyze a supplied patch and test report. Current graph agents
 }
 ```
 
-After reviewing the evidence, report findings and unresolved checks in the requesting conversation. Do not present a created Work, a queued run, or an unverified node output as a completed result.
+After reviewing the evidence, report findings and unresolved checks in the requesting conversation. Do not present a created Plan, a queued run, or an unverified node output as a completed result.

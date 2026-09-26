@@ -45,8 +45,8 @@ pub enum CronTargetInput {
         title: Option<String>,
         agent_id: Option<String>,
     },
-    WorkRun {
-        work_id: String,
+    PlanRun {
+        plan_id: String,
         input: Option<String>,
     },
     /// Read-only compatibility for pre-graph cron rows. Migration 024 pauses
@@ -130,7 +130,7 @@ pub struct CompleteRunParams<'a> {
     pub summary: Option<&'a str>,
     pub error: Option<&'a str>,
     pub session_id: Option<&'a str>,
-    pub work_id: Option<&'a str>,
+    pub plan_id: Option<&'a str>,
     pub now: DateTime<Utc>,
 }
 
@@ -144,8 +144,8 @@ pub struct CronRunRecord {
     pub summary: Option<String>,
     pub error: Option<String>,
     pub session_id: Option<String>,
-    pub work_id: Option<String>,
-    /// Kept for archived cron receipt history from the legacy workflow runner.
+    pub plan_id: Option<String>,
+    /// Kept for archived cron receipt history from the legacy plan runner.
     pub workflow_run_id: Option<String>,
     pub started_at: String,
     pub completed_at: Option<String>,
@@ -153,21 +153,21 @@ pub struct CronRunRecord {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct PendingWorkRun {
+pub(crate) struct PendingPlanRun {
     pub job_id: String,
     pub run_id: String,
-    pub template_work_id: String,
-    pub work_id: Option<String>,
+    pub template_plan_id: String,
+    pub plan_id: Option<String>,
     pub input: Option<String>,
 }
 
-pub(crate) struct CompleteWorkRunParams<'a> {
+pub(crate) struct CompletePlanRunParams<'a> {
     pub job_id: &'a str,
     pub run_id: &'a str,
     pub status: CronRunStatus,
     pub summary: Option<&'a str>,
     pub error: Option<&'a str>,
-    pub work_id: &'a str,
+    pub plan_id: &'a str,
     pub now: DateTime<Utc>,
 }
 
@@ -242,7 +242,7 @@ impl CronManager {
         .bind(&timezone)
         .bind(target_kind(&input.target))
         .bind(serde_json::to_string(&input.target).map_err(json_err)?)
-        .bind(target_work_id(&input.target))
+        .bind(target_plan_id(&input.target))
         .bind(i64::from(input.enabled.unwrap_or(true)))
         .bind(i64::from(input.reentrant.unwrap_or(false)))
         .bind(state.as_str())
@@ -300,7 +300,7 @@ impl CronManager {
         .bind(&timezone)
         .bind(target_kind(&target))
         .bind(serde_json::to_string(&target).map_err(json_err)?)
-        .bind(target_work_id(&target))
+        .bind(target_plan_id(&target))
         .bind(i64::from(enabled))
         .bind(i64::from(reentrant))
         .bind(state.as_str())
@@ -336,7 +336,7 @@ impl CronManager {
         let job = self.get_job(id).await?;
         if enabled && matches!(&job.target, CronTargetInput::WorkflowRun { .. }) {
             return Err(AppError::Validation(
-                "legacy workflow cron targets are archived; create a new work_run target"
+                "legacy workflow cron targets are archived; create a new plan_run target"
                     .to_owned(),
             ));
         }
@@ -346,14 +346,14 @@ impl CronManager {
         .bind(id)
         .fetch_one(self.pool.as_ref())
         .await?;
-        let waiting_for_non_reentrant_work = enabled && !job.reentrant && has_open_run;
+        let waiting_for_non_reentrant_plan = enabled && !job.reentrant && has_open_run;
         let timezone = job.timezone.as_deref().unwrap_or("UTC");
-        let next_run_at = if enabled && !waiting_for_non_reentrant_work {
+        let next_run_at = if enabled && !waiting_for_non_reentrant_plan {
             compute_next_run_at(&job.schedule, timezone, Utc::now())?
         } else {
             None
         };
-        let state = if waiting_for_non_reentrant_work {
+        let state = if waiting_for_non_reentrant_plan {
             CronJobState::Running
         } else if enabled {
             CronJobState::Active
@@ -468,11 +468,11 @@ impl CronManager {
         Ok(run_id)
     }
 
-    pub(crate) async fn pending_work_runs(&self) -> Result<Vec<PendingWorkRun>> {
+    pub(crate) async fn pending_plan_runs(&self) -> Result<Vec<PendingPlanRun>> {
         let rows = sqlx::query(
             "SELECT r.job_id, r.id AS run_id, r.work_id, j.work_id AS template_work_id, j.target_payload \
              FROM cron_job_runs r JOIN cron_jobs j ON j.id=r.job_id \
-             WHERE j.target_kind='work_run' AND r.completed_at IS NULL ORDER BY r.started_at",
+             WHERE j.target_kind='plan_run' AND r.completed_at IS NULL ORDER BY r.started_at",
         )
         .fetch_all(self.pool.as_ref())
         .await?;
@@ -482,29 +482,29 @@ impl CronManager {
                     serde_json::from_str(&row.get::<String, _>("target_payload"))
                         .map_err(json_err)?;
                 let input = match target {
-                    CronTargetInput::WorkRun { input, .. } => input,
+                    CronTargetInput::PlanRun { input, .. } => input,
                     _ => {
                         return Err(AppError::Validation(
                             "cron target kind does not match its payload".to_owned(),
                         ));
                     }
                 };
-                Ok(PendingWorkRun {
+                Ok(PendingPlanRun {
                     job_id: row.get("job_id"),
                     run_id: row.get("run_id"),
-                    template_work_id: row.get("template_work_id"),
-                    work_id: row.get("work_id"),
+                    template_plan_id: row.get("template_work_id"),
+                    plan_id: row.get("work_id"),
                     input,
                 })
             })
             .collect()
     }
 
-    pub(crate) async fn record_work_dispatch(
+    pub(crate) async fn record_plan_dispatch(
         &self,
         job_id: &str,
         run_id: &str,
-        work_id: &str,
+        plan_id: &str,
         now: DateTime<Utc>,
     ) -> Result<()> {
         let job = self.get_job(job_id).await?;
@@ -525,7 +525,7 @@ impl CronManager {
         let run_update = sqlx::query(
             "UPDATE cron_job_runs SET status='running', summary='scheduled Work started', error=NULL, work_id=? WHERE id=? AND job_id=? AND completed_at IS NULL",
         )
-        .bind(work_id)
+        .bind(plan_id)
         .bind(run_id)
         .bind(job_id)
         .execute(&mut *tx)
@@ -547,9 +547,9 @@ impl CronManager {
         Ok(())
     }
 
-    pub(crate) async fn complete_work_run(
+    pub(crate) async fn complete_plan_run(
         &self,
-        p: CompleteWorkRunParams<'_>,
+        p: CompletePlanRunParams<'_>,
     ) -> Result<CronJobRecord> {
         let job = self.get_job(p.job_id).await?;
         let timezone = job.timezone.as_deref().unwrap_or("UTC");
@@ -560,7 +560,7 @@ impl CronManager {
         .bind(p.status.as_str())
         .bind(p.summary)
         .bind(p.error)
-        .bind(p.work_id)
+        .bind(p.plan_id)
         .bind(p.now.to_rfc3339())
         .bind(p.run_id)
         .bind(p.job_id)
@@ -643,7 +643,7 @@ impl CronManager {
         .bind(p.summary)
         .bind(p.error)
         .bind(p.session_id)
-        .bind(p.work_id)
+        .bind(p.plan_id)
         .bind(p.now.to_rfc3339())
         .bind(p.run_id)
         .execute(&mut *tx)
@@ -698,14 +698,14 @@ fn schedule_kind(schedule: &CronScheduleInput) -> &'static str {
 fn target_kind(target: &CronTargetInput) -> &'static str {
     match target {
         CronTargetInput::AgentTurn { .. } => "agent_turn",
-        CronTargetInput::WorkRun { .. } => "work_run",
+        CronTargetInput::PlanRun { .. } => "plan_run",
         CronTargetInput::WorkflowRun { .. } => "workflow_run",
     }
 }
 
-fn target_work_id(target: &CronTargetInput) -> Option<&str> {
+fn target_plan_id(target: &CronTargetInput) -> Option<&str> {
     match target {
-        CronTargetInput::WorkRun { work_id, .. } => Some(work_id),
+        CronTargetInput::PlanRun { plan_id, .. } => Some(plan_id),
         CronTargetInput::AgentTurn { .. } | CronTargetInput::WorkflowRun { .. } => None,
     }
 }
@@ -747,16 +747,16 @@ fn validate_target(target: &CronTargetInput) -> Result<()> {
                 ));
             }
         }
-        CronTargetInput::WorkRun { work_id, .. } => {
-            if work_id.trim().is_empty() {
+        CronTargetInput::PlanRun { plan_id, .. } => {
+            if plan_id.trim().is_empty() {
                 return Err(AppError::Validation(
-                    "work_run target requires work_id".to_owned(),
+                    "plan_run target requires plan_id".to_owned(),
                 ));
             }
         }
         CronTargetInput::WorkflowRun { .. } => {
             return Err(AppError::Validation(
-                "legacy workflow cron targets are archived; create a new work_run target"
+                "legacy workflow cron targets are archived; create a new plan_run target"
                     .to_owned(),
             ));
         }
@@ -849,7 +849,7 @@ fn map_cron_run(row: sqlx::sqlite::SqliteRow) -> Result<CronRunRecord> {
         summary: row.get("summary"),
         error: row.get("error"),
         session_id: row.get("session_id"),
-        work_id: row.get("work_id"),
+        plan_id: row.get("work_id"),
         workflow_run_id: row.get("workflow_run_id"),
         started_at: row.get("started_at"),
         completed_at: row.get("completed_at"),

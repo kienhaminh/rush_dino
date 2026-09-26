@@ -31,7 +31,7 @@ pub struct ShellExecResult {
 /// These values come from the persisted chat/run and provider tool call, never
 /// from model supplied tool arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkToolContext {
+pub struct PlanToolContext {
     pub conversation_id: String,
     pub run_id: String,
     pub tool_call_id: String,
@@ -183,28 +183,28 @@ pub struct CodingAgentOutcome {
 pub trait SystemBroker: Send + Sync {
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult>;
     async fn request_user_input(&self, request: InputRequest) -> Result<InputRequestResult>;
-    /// Execute a Work command through the orchestration authority.
+    /// Execute a Plan command through the orchestration authority.
     ///
     /// The default keeps broker mocks and non-server embeddings source
     /// compatible while ensuring an unwired broker fails explicitly.
-    async fn work(&self, _context: WorkToolContext, _args: Value) -> Result<Value> {
+    async fn plan(&self, _context: PlanToolContext, _args: Value) -> Result<Value> {
         Err(rushdino_common::AppError::Agent(
             "work commands are unavailable through this broker".to_owned(),
         ))
     }
-    /// Read a durable Work record through the orchestration authority.
+    /// Read a durable Plan record through the orchestration authority.
     ///
-    /// Cron jobs use this to inspect their referenced Work without depending
-    /// on the retired workflow runner.
-    async fn inspect_work(&self, _work_id: &str) -> Result<Value> {
+    /// Cron jobs use this to inspect their referenced Plan without depending
+    /// on the retired plan runner.
+    async fn inspect_plan(&self, _plan_id: &str) -> Result<Value> {
         Err(rushdino_common::AppError::Agent(
             "work inspection is unavailable through this broker".to_owned(),
         ))
     }
-    /// Start a scheduled Work run through the orchestration authority.
-    async fn start_scheduled_work(
+    /// Start a scheduled Plan run through the orchestration authority.
+    async fn start_scheduled_plan(
         &self,
-        _work_id: &str,
+        _plan_id: &str,
         _cron_run_id: &str,
         _input: Option<&str>,
     ) -> Result<Value> {

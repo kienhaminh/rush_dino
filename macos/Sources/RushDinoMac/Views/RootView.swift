@@ -108,8 +108,8 @@ struct RootView: View {
         .tint(Theme.moss)
         .foregroundStyle(Theme.bone)
         .environment(\.openURL, OpenURLAction { url in
-            if let link = WorkflowLink(url: url) {
-                store.openWorkflow(link.workId)
+            if let link = PlanLink(url: url) {
+                store.openPlan(link.planId)
                 return .handled
             }
             return .systemAction
@@ -154,8 +154,8 @@ struct RootView: View {
             ChatView(store: store)
         case .project(let id):
             ProjectWorkspaceView(store: store, projectID: id)
-        case .workspace(.workflows):
-            WorkflowsView(store: store)
+        case .workspace(.plans):
+            PlansView(store: store)
         case .workspace(.agents):
             AgentsView(store: store)
         case .workspace(.metrics):

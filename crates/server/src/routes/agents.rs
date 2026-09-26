@@ -300,7 +300,7 @@ fn tool_section_id(tool_id: &str) -> &'static str {
         "list_agents" | "delegate" | "spawn_agents" => "agents",
         "list_skills" | "read_skill" | "create_skill" => "skills",
         "message" | "agent_inbox" => "messaging",
-        "cron" | "workflow" => "automation",
+        "cron" | "plan" => "automation",
         _ => "registered",
     }
 }

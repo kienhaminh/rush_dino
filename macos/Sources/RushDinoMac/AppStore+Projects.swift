@@ -1,7 +1,7 @@
 import Foundation
 import RushDinoCore
 
-/// Project workspace state. Projects and workflows load independently;
+/// Project workspace state. Projects and plans load independently;
 /// request IDs drop stale responses when the selection changes mid-flight.
 extension AppStore {
     func openProject(_ id: String) {
@@ -9,7 +9,7 @@ extension AppStore {
         if selectedProjectID != id {
             selectedProjectID = id
             projectDetail = nil
-            projectWorkflows = []
+            projectPlans = []
         }
         Task {
             await loadProjectDetail(id)
@@ -33,7 +33,7 @@ extension AppStore {
                     selection = .workspace(.chat)
                     selectedProjectID = nil
                     projectDetail = nil
-                    projectWorkflows = []
+                    projectPlans = []
                 }
             }
         } catch {
@@ -56,7 +56,7 @@ extension AppStore {
                   case .project(let currentID) = selection,
                   currentID == id else { return }
             projectDetail = detail
-            projectWorkflows = detail.workflows
+            projectPlans = detail.plans
             projectDetailLoading = false
             projectError = nil
         } catch {
@@ -66,16 +66,16 @@ extension AppStore {
         }
     }
 
-    func loadProjectWorkflows(_ id: String) async {
+    func loadProjectPlans(_ id: String) async {
         guard let api else { return }
         do {
-            let response = try await api.getProjectWorkflows(id)
+            let response = try await api.getProjectPlans(id)
             guard !Task.isCancelled,
                   case .project(let currentID) = selection,
                   currentID == id else { return }
-            projectWorkflows = response.items
+            projectPlans = response.items
             if let detail = projectDetail, detail.id == id {
-                projectDetail = ProjectDetail(project: detail.project, workflows: response.items)
+                projectDetail = ProjectDetail(project: detail.project, plans: response.items)
             }
         } catch {
             // Non-fatal background refresh
@@ -130,7 +130,7 @@ extension AppStore {
             if selectedProjectID == id {
                 selectedProjectID = nil
                 projectDetail = nil
-                projectWorkflows = []
+                projectPlans = []
                 selection = .workspace(.chat)
             }
             await loadProjects()
@@ -143,35 +143,35 @@ extension AppStore {
     }
 
     @discardableResult
-    func linkWorkflowToProject(projectID: String, workID: String) async -> Bool {
+    func linkPlanToProject(projectID: String, planID: String) async -> Bool {
         guard let api else { return false }
         projectCommandPending = true
         do {
-            try await api.linkProjectWorkflow(projectID: projectID, workID: workID)
+            try await api.linkProjectPlan(projectID: projectID, planID: planID)
             projectCommandPending = false
             await loadProjectDetail(projectID)
             await loadProjects()
             return true
         } catch {
             projectCommandPending = false
-            projectError = "Failed to link workflow: \(error.localizedDescription)"
+            projectError = "Failed to link plan: \(error.localizedDescription)"
             return false
         }
     }
 
     @discardableResult
-    func unlinkWorkflowFromProject(projectID: String, workID: String) async -> Bool {
+    func unlinkPlanFromProject(projectID: String, planID: String) async -> Bool {
         guard let api else { return false }
         projectCommandPending = true
         do {
-            try await api.unlinkProjectWorkflow(projectID: projectID, workID: workID)
+            try await api.unlinkProjectPlan(projectID: projectID, planID: planID)
             projectCommandPending = false
             await loadProjectDetail(projectID)
             await loadProjects()
             return true
         } catch {
             projectCommandPending = false
-            projectError = "Failed to unlink workflow: \(error.localizedDescription)"
+            projectError = "Failed to unlink plan: \(error.localizedDescription)"
             return false
         }
     }

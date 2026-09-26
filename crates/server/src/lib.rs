@@ -207,13 +207,12 @@ pub async fn build_app(
                 .delete(routes::projects::delete_project),
         )
         .route(
-            "/api/projects/:id/workflows",
-            get(routes::projects::list_project_workflows)
-                .post(routes::projects::link_project_workflow),
+            "/api/projects/:id/plans",
+            get(routes::projects::list_project_plans).post(routes::projects::link_project_plan),
         )
         .route(
-            "/api/projects/:id/workflows/:work_id",
-            axum::routing::delete(routes::projects::unlink_project_workflow),
+            "/api/projects/:id/plans/:plan_id",
+            axum::routing::delete(routes::projects::unlink_project_plan),
         )
         .route(
             "/api/projects/:id/folders",
@@ -223,10 +222,10 @@ pub async fn build_app(
             "/api/projects/:id/folders/:folder_id",
             axum::routing::delete(routes::projects::delete_project_folder),
         )
-        .route("/api/workflows", get(orchestration::graph_api::list))
-        .route("/api/workflows/:id", get(orchestration::graph_api::get))
+        .route("/api/plans", get(orchestration::graph_api::list))
+        .route("/api/plans/:id", get(orchestration::graph_api::get))
         .route(
-            "/api/workflows/:id/commands",
+            "/api/plans/:id/commands",
             post(orchestration::graph_api::command),
         )
         .route(

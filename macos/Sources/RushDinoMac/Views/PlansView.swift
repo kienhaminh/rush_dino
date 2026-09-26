@@ -1,7 +1,7 @@
 import RushDinoCore
 import SwiftUI
 
-struct WorkflowsView: View {
+struct PlansView: View {
     @Bindable var store: AppStore
     @State private var selectedNodeID: String?
     @State private var selectedSource = "all"
@@ -10,11 +10,11 @@ struct WorkflowsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let error = store.workflowError {
-                ErrorBanner(message: error) { store.dismissWorkflowError() }
+            if let error = store.planError {
+                ErrorBanner(message: error) { store.dismissPlanError() }
             }
             HStack(spacing: 0) {
-                workflowList
+                planList
                     .frame(width: 300)
                     .background(Theme.panel)
                 Rectangle().fill(Theme.ridge).frame(width: 1)
@@ -23,25 +23,25 @@ struct WorkflowsView: View {
             }
         }
         .task {
-            await store.loadWorkflows()
+            await store.loadPlans()
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
                 guard !Task.isCancelled else { return }
-                await store.loadWorkflows()
-                if let id = store.selectedWorkID { await store.loadWorkflow(id) }
+                await store.loadPlans()
+                if let id = store.selectedPlanID { await store.loadPlan(id) }
             }
         }
-        .task(id: store.selectedWorkID) {
-            guard let id = store.selectedWorkID else { return }
+        .task(id: store.selectedPlanID) {
+            guard let id = store.selectedPlanID else { return }
             selectedNodeID = nil
-            await store.loadWorkflow(id)
+            await store.loadPlan(id)
         }
         .sheet(item: $revisionTarget) { target in
-            WorkflowRevisionEditor(graph: target.graph, saving: store.workflowCommandPending) { graph in
+            PlanRevisionEditor(graph: target.graph, saving: store.planCommandPending) { graph in
                 Task {
-                    if await store.sendWorkflowAction(
+                    if await store.sendPlanAction(
                         "revise",
-                        workID: target.workID,
+                        planID: target.planID,
                         expectedVersion: target.expectedVersion,
                         graph: graph
                     ) {
@@ -64,7 +64,7 @@ struct WorkflowsView: View {
             Button(confirmationActionTitle, role: .destructive) {
                 guard let action = actionToConfirm else { return }
                 actionToConfirm = nil
-                Task { _ = await store.sendWorkflowAction(action) }
+                Task { _ = await store.sendPlanAction(action) }
             }
             Button(confirmationCancelTitle, role: .cancel) { actionToConfirm = nil }
         } message: {
@@ -72,10 +72,10 @@ struct WorkflowsView: View {
         }
     }
 
-    private var workflowList: some View {
+    private var planList: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Eyebrow(text: "Work items")
+                Eyebrow(text: "Plan items")
                 Spacer()
                 Picker("Source", selection: $selectedSource) {
                     Text("All sources").tag("all")
@@ -87,20 +87,20 @@ struct WorkflowsView: View {
                 .pickerStyle(.menu)
                 .controlSize(.small)
                 Button {
-                    Task { await store.loadWorkflows() }
+                    Task { await store.loadPlans() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
                 .buttonStyle(.borderless)
-                .help("Refresh workflows")
+                .help("Refresh plans")
             }
             .padding(.horizontal, 16)
             .padding(.top, 16)
 
-            if store.workflows.isEmpty && store.workflowListLoading {
+            if store.plans.isEmpty && store.planListLoading {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if store.workflows.isEmpty {
-                Text("No workflows yet.")
+            } else if store.plans.isEmpty {
+                Text("No plans yet.")
                     .font(.system(size: Theme.secondary))
                     .foregroundStyle(Theme.ash)
                     .padding(16)
@@ -108,12 +108,12 @@ struct WorkflowsView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 6) {
-                        ForEach(filteredWorkflows) { workflow in
-                            Button { store.openWorkflow(workflow.workId) } label: {
-                                WorkflowListRow(
-                                    workflow: workflow,
-                                    source: source(for: workflow),
-                                    selected: store.selectedWorkID == workflow.workId
+                        ForEach(filteredPlans) { plan in
+                            Button { store.openPlan(plan.planId) } label: {
+                                PlanListRow(
+                                    plan: plan,
+                                    source: source(for: plan),
+                                    selected: store.selectedPlanID == plan.planId
                                 )
                             }
                             .buttonStyle(.plain)
@@ -127,18 +127,18 @@ struct WorkflowsView: View {
     }
 
     @ViewBuilder private var detail: some View {
-        if let workflow = store.workflowDetail,
-           workflow.workId == store.selectedWorkID {
-            WorkflowDetailView(
-                workflow: workflow,
+        if let plan = store.planDetail,
+           plan.planId == store.selectedPlanID {
+            PlanDetailView(
+                plan: plan,
                 selectedNodeID: $selectedNodeID,
-                commandPending: store.workflowCommandPending,
+                commandPending: store.planCommandPending,
                 sourceLabel: sourceLabel,
                 openSource: { id in store.selectConversation(id: id) },
                 action: requestAction
             )
-        } else if store.workflowDetailLoading {
-            ProgressView("Loading workflow…")
+        } else if store.planDetailLoading {
+            ProgressView("Loading plan…")
                 .controlSize(.small)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -146,7 +146,7 @@ struct WorkflowsView: View {
                 Image(systemName: "arrow.triangle.branch")
                     .font(.system(size: 25))
                     .foregroundStyle(Theme.ash)
-                Text("Select a workflow")
+                Text("Select a plan")
                     .font(.system(size: Theme.body, weight: .medium))
                 Text("Review its graph, progress, and results here.")
                     .font(.system(size: Theme.secondary))
@@ -157,51 +157,51 @@ struct WorkflowsView: View {
     }
 
     private func requestAction(_ action: String) {
-        guard store.workflowDetail?.availableActions.contains(action) == true else { return }
+        guard store.planDetail?.availableActions.contains(action) == true else { return }
         if action == "revise" {
-            guard let workflow = store.workflowDetail else { return }
+            guard let plan = store.planDetail else { return }
             revisionTarget = RevisionTarget(
-                workID: workflow.workId,
-                expectedVersion: workflow.workVersion,
-                graph: workflow.graph
+                planID: plan.planId,
+                expectedVersion: plan.planVersion,
+                graph: plan.graph
             )
         } else if action == "cancel" || action == "reconcile" {
             actionToConfirm = action
         } else {
-            Task { _ = await store.sendWorkflowAction(action) }
+            Task { _ = await store.sendPlanAction(action) }
         }
     }
 
     private var availableSources: [String] {
-        Array(Set(store.workflows.map { source(for: $0) })).sorted()
+        Array(Set(store.plans.map { source(for: $0) })).sorted()
     }
 
     private var confirmationTitle: String {
-        actionToConfirm == "reconcile" ? "Discard the lost result?" : "Cancel this workflow?"
+        actionToConfirm == "reconcile" ? "Discard the lost result?" : "Cancel this plan?"
     }
 
     private var confirmationActionTitle: String {
-        actionToConfirm == "reconcile" ? "Discard Lost Result" : "Cancel Workflow"
+        actionToConfirm == "reconcile" ? "Discard Lost Result" : "Cancel Plan"
     }
 
     private var confirmationCancelTitle: String {
-        actionToConfirm == "reconcile" ? "Keep Workflow" : "Keep Running"
+        actionToConfirm == "reconcile" ? "Keep Plan" : "Keep Running"
     }
 
     private var confirmationMessage: String {
         if actionToConfirm == "reconcile" {
             return "The lost node output will be discarded. Its provider usage remains reserved because the request may have run."
         }
-        return "The backend will stop this workflow when it can safely do so."
+        return "The backend will stop this plan when it can safely do so."
     }
 
-    private var filteredWorkflows: [WorkflowSummary] {
-        guard selectedSource != "all" else { return store.workflows }
-        return store.workflows.filter { source(for: $0) == selectedSource }
+    private var filteredPlans: [PlanSummary] {
+        guard selectedSource != "all" else { return store.plans }
+        return store.plans.filter { source(for: $0) == selectedSource }
     }
 
-    private func source(for workflow: WorkflowSummary) -> String {
-        guard let conversationID = workflow.conversationId,
+    private func source(for plan: PlanSummary) -> String {
+        guard let conversationID = plan.conversationId,
               let conversation = store.conversations.first(where: { $0.id == conversationID }) else {
             return "unknown"
         }
@@ -209,7 +209,7 @@ struct WorkflowsView: View {
     }
 
     private var sourceLabel: String {
-        guard let id = store.workflowDetail?.conversationId,
+        guard let id = store.planDetail?.conversationId,
               let conversation = store.conversations.first(where: { $0.id == id }) else {
             return "Unknown source conversation"
         }
@@ -217,26 +217,26 @@ struct WorkflowsView: View {
     }
 
     private struct RevisionTarget: Identifiable {
-        var id: String { workID }
-        let workID: String
+        var id: String { planID }
+        let planID: String
         let expectedVersion: Int
-        let graph: WorkflowGraph
+        let graph: PlanGraph
     }
 }
 
-private struct WorkflowListRow: View {
-    let workflow: WorkflowSummary
+private struct PlanListRow: View {
+    let plan: PlanSummary
     let source: String
     let selected: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(workflow.objective)
+            Text(plan.objective)
                 .font(.system(size: Theme.secondary, weight: .medium))
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 6) {
-                WorkflowStatus(state: workflow.state)
+                PlanStatus(state: plan.state)
                 Meta(text: "· \(source.capitalized)").lineLimit(1)
             }
         }
@@ -248,25 +248,25 @@ private struct WorkflowListRow: View {
     }
 }
 
-private struct WorkflowDetailView: View {
-    let workflow: WorkflowDetail
+private struct PlanDetailView: View {
+    let plan: PlanDetail
     @Binding var selectedNodeID: String?
     let commandPending: Bool
     let sourceLabel: String
     let openSource: (String) -> Void
     let action: (String) -> Void
 
-    private var selectedNode: WorkflowNode? {
-        if let selectedNodeID, let node = workflow.graph.nodes.first(where: { $0.id == selectedNodeID }) {
+    private var selectedNode: PlanNode? {
+        if let selectedNodeID, let node = plan.graph.nodes.first(where: { $0.id == selectedNodeID }) {
             return node
         }
-        return workflow.graph.nodes.first
+        return plan.graph.nodes.first
     }
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            if let reason = workflow.reason, !reason.isEmpty {
+            if let reason = plan.reason, !reason.isEmpty {
                 Label(reason, systemImage: "info.circle")
                     .font(.system(size: Theme.secondary))
                     .foregroundStyle(Theme.amber)
@@ -274,7 +274,7 @@ private struct WorkflowDetailView: View {
                     .padding(.horizontal, 20)
                     .padding(.vertical, 10)
             }
-            if let verificationMethod = workflow.verificationMethod {
+            if let verificationMethod = plan.verificationMethod {
                 Label(verificationLabel(verificationMethod), systemImage: "quote.bubble")
                     .font(.system(size: Theme.micro))
                     .foregroundStyle(Theme.ash)
@@ -287,9 +287,9 @@ private struct WorkflowDetailView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 Rectangle().fill(Theme.ridge).frame(width: 1)
                 if let selectedNode {
-                    WorkflowNodeInspector(
+                    PlanNodeInspector(
                         node: selectedNode,
-                        attempts: workflow.currentRevisionAttempts
+                        attempts: plan.currentRevisionAttempts
                     )
                         .frame(width: 330)
                 }
@@ -301,19 +301,19 @@ private struct WorkflowDetailView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 7) {
-                    Text(workflow.objective)
+                    Text(plan.objective)
                         .font(.system(size: Theme.title, weight: .semibold))
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 8) {
-                        WorkflowStatus(state: workflow.state)
-                        Meta(text: "version \(workflow.workVersion)")
-                        if let revisionID = workflow.revisionId { Meta(text: "revision \(revisionID)") }
+                        PlanStatus(state: plan.state)
+                        Meta(text: "version \(plan.planVersion)")
+                        if let revisionID = plan.revisionId { Meta(text: "revision \(revisionID)") }
                     }
                 }
                 Spacer(minLength: 8)
                 actionButtons
             }
-            if let conversationID = workflow.conversationId {
+            if let conversationID = plan.conversationId {
                 Button { openSource(conversationID) } label: {
                     Label(sourceLabel, systemImage: "bubble.left")
                         .font(.system(size: Theme.micro, design: .monospaced))
@@ -337,7 +337,7 @@ private struct WorkflowDetailView: View {
 
     private var actionButtons: some View {
         HStack(spacing: 6) {
-            ForEach(workflow.availableActions.filter(Self.supportedActions.contains), id: \.self) { actionName in
+            ForEach(plan.availableActions.filter(Self.supportedActions.contains), id: \.self) { actionName in
                 Button { action(actionName) } label: {
                     if commandPending {
                         ProgressView().controlSize(.small)
@@ -357,14 +357,14 @@ private struct WorkflowDetailView: View {
             VStack(alignment: .leading, spacing: 0) {
                 Eyebrow(text: "Graph")
                     .padding(.bottom, 10)
-                Text(workflow.graph.objective)
+                Text(plan.graph.objective)
                     .font(.system(size: Theme.secondary, weight: .medium))
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .card(fill: Theme.panel)
-                if !workflow.graph.criteria.isEmpty {
+                if !plan.graph.criteria.isEmpty {
                     VStack(alignment: .leading, spacing: 5) {
-                        ForEach(Array(workflow.graph.criteria.enumerated()), id: \.offset) { _, criterion in
+                        ForEach(Array(plan.graph.criteria.enumerated()), id: \.offset) { _, criterion in
                             Label(criterion, systemImage: "checkmark.circle")
                                 .font(.system(size: Theme.micro))
                                 .foregroundStyle(Theme.ash)
@@ -372,11 +372,11 @@ private struct WorkflowDetailView: View {
                     }
                     .padding(.vertical, 10)
                 }
-                if workflow.graph.nodes.isEmpty {
+                if plan.graph.nodes.isEmpty {
                     Meta(text: "No nodes in this revision.")
                         .padding(.top, 16)
                 } else {
-                    ForEach(Array(workflow.graph.nodes.enumerated()), id: \.element.id) { index, node in
+                    ForEach(Array(plan.graph.nodes.enumerated()), id: \.element.id) { index, node in
                         if index > 0 {
                             Image(systemName: "arrow.down")
                                 .font(.system(size: 11, weight: .medium))
@@ -385,9 +385,9 @@ private struct WorkflowDetailView: View {
                                 .padding(.vertical, 5)
                         }
                         Button { selectedNodeID = node.id } label: {
-                            WorkflowNodeRow(
+                            PlanNodeRow(
                                 node: node,
-                                attempt: workflow.currentRevisionAttempts.last(where: { $0.nodeId == node.id }),
+                                attempt: plan.currentRevisionAttempts.last(where: { $0.nodeId == node.id }),
                                 selected: selectedNode?.id == node.id
                             )
                         }
@@ -397,7 +397,7 @@ private struct WorkflowDetailView: View {
                 HStack {
                     Meta(text: "MAX CONCURRENCY")
                     Spacer()
-                    Meta(text: "\(workflow.graph.maxConcurrency)")
+                    Meta(text: "\(plan.graph.maxConcurrency)")
                 }
                 .padding(.top, 14)
             }
@@ -434,9 +434,9 @@ private struct WorkflowDetailView: View {
     }
 }
 
-private struct WorkflowNodeRow: View {
-    let node: WorkflowNode
-    let attempt: WorkflowAttempt?
+private struct PlanNodeRow: View {
+    let node: PlanNode
+    let attempt: PlanAttempt?
     let selected: Bool
 
     var body: some View {
@@ -444,7 +444,7 @@ private struct WorkflowNodeRow: View {
             HStack {
                 Text(node.id).font(.system(size: Theme.secondary, weight: .semibold))
                 Spacer()
-                WorkflowStatus(state: attempt?.status ?? "pending")
+                PlanStatus(state: attempt?.status ?? "pending")
             }
             Text(node.instructions)
                 .font(.system(size: Theme.micro))
@@ -466,11 +466,11 @@ private struct WorkflowNodeRow: View {
     }
 }
 
-private struct WorkflowNodeInspector: View {
-    let node: WorkflowNode
-    let attempts: [WorkflowAttempt]
+private struct PlanNodeInspector: View {
+    let node: PlanNode
+    let attempts: [PlanAttempt]
 
-    private var nodeAttempts: [WorkflowAttempt] { attempts.filter { $0.nodeId == node.id } }
+    private var nodeAttempts: [PlanAttempt] { attempts.filter { $0.nodeId == node.id } }
 
     var body: some View {
         ScrollView {
@@ -512,10 +512,10 @@ private struct WorkflowNodeInspector: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func attemptCard(_ attempt: WorkflowAttempt) -> some View {
+    private func attemptCard(_ attempt: PlanAttempt) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
-                WorkflowStatus(state: attempt.status)
+                PlanStatus(state: attempt.status)
                 Spacer()
                 if let startedAt = attempt.startedAt { Meta(text: shortTime(startedAt)) }
             }
@@ -539,7 +539,7 @@ private struct WorkflowNodeInspector: View {
 
 }
 
-struct WorkflowStatus: View {
+struct PlanStatus: View {
     let state: String
 
     private var tint: Color {
@@ -562,17 +562,17 @@ struct WorkflowStatus: View {
     }
 }
 
-private struct WorkflowRevisionEditor: View {
-    @State private var graph: WorkflowGraph
+private struct PlanRevisionEditor: View {
+    @State private var graph: PlanGraph
     @State private var criteriaText: String
     let saving: Bool
-    let save: (WorkflowGraph) -> Void
+    let save: (PlanGraph) -> Void
     let onCancel: () -> Void
 
     init(
-        graph: WorkflowGraph,
+        graph: PlanGraph,
         saving: Bool,
-        save: @escaping (WorkflowGraph) -> Void,
+        save: @escaping (PlanGraph) -> Void,
         onCancel: @escaping () -> Void
     ) {
         _graph = State(initialValue: graph)
@@ -586,7 +586,7 @@ private struct WorkflowRevisionEditor: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Revise workflow").font(.system(size: Theme.title, weight: .semibold))
+                    Text("Revise plan").font(.system(size: Theme.title, weight: .semibold))
                     Meta(text: "Creates a new graph revision")
                 }
                 Spacer()
@@ -644,7 +644,7 @@ private struct WorkflowRevisionEditor: View {
                         let ids = Set(graph.nodes.map(\.id))
                         var suffix = graph.nodes.count + 1
                         while ids.contains("step-\(suffix)") { suffix += 1 }
-                        graph.nodes.append(WorkflowNode(
+                        graph.nodes.append(PlanNode(
                             id: "step-\(suffix)",
                             instructions: "",
                             capability: "agent",

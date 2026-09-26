@@ -10,6 +10,7 @@ pub mod downgrade;
 pub mod health;
 pub mod init;
 pub mod memory;
+pub mod plan;
 pub mod release_updater;
 pub mod reset;
 pub mod sessions;
@@ -18,7 +19,6 @@ pub mod status;
 pub mod stop;
 pub mod uninstall;
 pub mod upgrade;
-pub mod workflow;
 
 pub fn rewrite_value(mut doc: String, key: &str, value: &str) -> String {
     let quoted = format!("{key} = \"{value}\"");

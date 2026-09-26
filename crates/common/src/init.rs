@@ -51,7 +51,7 @@ pub fn ensure_rushdino_dir_at(home: &Path) -> Result<()> {
         fs::create_dir_all(home.join(dir))?;
     }
 
-    // The main agent needs its workflow skill on the very first turn, including
+    // The main agent needs its plan skill on the very first turn, including
     // offline installs where the background asset sync cannot run.
     crate::asset_sync::ensure_bundled_core_skills(home)?;
 

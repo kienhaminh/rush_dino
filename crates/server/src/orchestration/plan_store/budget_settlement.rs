@@ -8,13 +8,13 @@ use sqlx::{Row, Sqlite, Transaction};
 pub(super) async fn settle_tx(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &str,
-    work_id: &str,
+    plan_id: &str,
     reservation_id: &str,
     settlement: ReservationSettlement,
 ) -> Result<BudgetReservation, StoreError> {
     let row = sqlx::query(&format!("{RESERVATIONS} AND reservation_id = ?"))
         .bind(owner)
-        .bind(work_id)
+        .bind(plan_id)
         .bind(reservation_id)
         .fetch_optional(&mut **tx)
         .await?
@@ -107,12 +107,12 @@ pub(super) async fn settle_tx(
     .bind((actual_tokens.is_some() || actual_cost.is_some()).then_some(updated_at.as_str()))
     .bind(&updated_at)
     .bind(owner)
-    .bind(work_id)
+    .bind(plan_id)
     .bind(reservation_id)
     .execute(&mut **tx)
     .await?;
 
-    events::bump_work(tx, owner, work_id, event_type, &payload, &updated_at).await?;
+    events::bump_plan(tx, owner, plan_id, event_type, &payload, &updated_at).await?;
     current.status = status.into();
     current.launched = launched;
     current.actual_tokens = actual_tokens;

@@ -6,7 +6,7 @@ use sqlx::{Sqlite, Transaction};
 pub(super) async fn append_tx<T: Serialize>(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &str,
-    work_id: &str,
+    plan_id: &str,
     cursor: u64,
     event_type: &str,
     payload: &T,
@@ -21,7 +21,7 @@ pub(super) async fn append_tx<T: Serialize>(
          VALUES (?, ?, ?, ?, 1, ?, ?)",
     )
     .bind(owner)
-    .bind(work_id)
+    .bind(plan_id)
     .bind(cursor)
     .bind(event_type)
     .bind(payload)
@@ -31,10 +31,10 @@ pub(super) async fn append_tx<T: Serialize>(
     Ok(())
 }
 
-pub(super) async fn bump_work(
+pub(super) async fn bump_plan(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &str,
-    work_id: &str,
+    plan_id: &str,
     event_type: &str,
     payload: &Value,
     at: &str,
@@ -46,7 +46,7 @@ pub(super) async fn bump_work(
     )
     .bind(at)
     .bind(owner)
-    .bind(work_id)
+    .bind(plan_id)
     .execute(&mut **tx)
     .await?;
     if changed.rows_affected() != 1 {
@@ -56,10 +56,10 @@ pub(super) async fn bump_work(
         "SELECT event_cursor FROM orchestration_works WHERE owner_id = ? AND work_id = ?",
     )
     .bind(owner)
-    .bind(work_id)
+    .bind(plan_id)
     .fetch_one(&mut **tx)
     .await?;
     let cursor = u64::try_from(cursor).map_err(|_| StoreError::Corrupt("event cursor"))?;
-    append_tx(tx, owner, work_id, cursor, event_type, payload, at).await?;
+    append_tx(tx, owner, plan_id, cursor, event_type, payload, at).await?;
     Ok(cursor)
 }

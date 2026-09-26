@@ -1,10 +1,10 @@
-//! Graph operations share Work state, command receipts, events and budget accounting.
+//! Graph operations share Plan state, command receipts, events and budget accounting.
 mod commands;
 mod delivery;
 mod dispatch;
 mod queries;
 
-use rushdino_common::orchestration::WorkflowGraph;
+use rushdino_common::orchestration::PlanGraph;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{Sqlite, Transaction};
@@ -18,7 +18,7 @@ pub(crate) struct GraphCommand {
     pub command_id: String,
     pub expected_version: u64,
     #[serde(default)]
-    pub graph: Option<WorkflowGraph>,
+    pub graph: Option<PlanGraph>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -43,10 +43,10 @@ pub(crate) struct GraphAdmission<'a> {
 
 pub(crate) struct GraphLaunch {
     pub owner: String,
-    pub work_id: String,
+    pub plan_id: String,
     pub revision_id: String,
     pub attempt_id: String,
-    pub node: rushdino_common::orchestration::WorkflowNode,
+    pub node: rushdino_common::orchestration::PlanNode,
     pub objective: String,
     pub criteria: Vec<String>,
     pub inputs: Value,
@@ -92,7 +92,7 @@ async fn set_state(
     .bind(work)
     .fetch_one(&mut **tx)
     .await?;
-    events::bump_work(
+    events::bump_plan(
         tx,
         owner,
         work,

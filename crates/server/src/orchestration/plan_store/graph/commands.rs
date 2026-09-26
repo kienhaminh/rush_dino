@@ -1,12 +1,10 @@
-use super::super::WorkStore;
+use super::super::PlanStore;
 use super::*;
-use rushdino_common::orchestration::{
-    command_digest, validate_workflow_graph, workflow_graph_digest,
-};
+use rushdino_common::orchestration::{command_digest, plan_graph_digest, validate_plan_graph};
 use serde_json::json;
 use sqlx::Row;
 
-impl WorkStore {
+impl PlanStore {
     pub(crate) async fn graph_command(
         &self,
         owner: &str,
@@ -18,8 +16,7 @@ impl WorkStore {
             return Err(StoreError::invalid("invalid_command_id"));
         }
         if let Some(graph) = &command.graph {
-            validate_workflow_graph(graph)
-                .map_err(|_| StoreError::invalid("invalid_workflow_graph"))?;
+            validate_plan_graph(graph).map_err(|_| StoreError::invalid("invalid_plan_graph"))?;
         }
         let digest = command_digest(
             "work_graph",
@@ -31,6 +28,11 @@ impl WorkStore {
             .bind(owner).bind(work).bind(&command.command_id).fetch_optional(&mut *tx).await? {
             if row.get::<String,_>("payload_digest") != digest {return Err(StoreError::conflict("command_content_conflict"));}
             let mut response: Value=serde_json::from_str(&row.get::<String,_>("response_json")).map_err(|_| StoreError::Corrupt("graph receipt"))?;
+            let object=response.as_object_mut().ok_or(StoreError::Corrupt("graph receipt"))?;
+            for (stored, current) in [("workId","planId"),("workVersion","planVersion")] {
+                if let Some(value)=object.remove(stored) {object.insert(current.into(),value);}
+            }
+            object.insert("uiTarget".into(),json!(format!("rushdino://plans/{work}")));
             response["replayed"]=json!(true);
             return Ok(response);
         }
@@ -51,7 +53,7 @@ impl WorkStore {
             .fetch_one(&mut *tx)
             .await?;
             if exists {
-                return Err(StoreError::conflict("work_id_exists"));
+                return Err(StoreError::conflict("plan_id_exists"));
             }
             let revision = uuid::Uuid::new_v4().to_string();
             let deadline =
@@ -158,13 +160,13 @@ impl WorkStore {
                     sqlx::query("UPDATE orchestration_works SET revision_id=? WHERE owner_id=? AND work_id=?").bind(&revision).bind(owner).bind(work).execute(&mut *tx).await?;
                     ("queued", "draft")
                 }
-                _ => return Err(StoreError::conflict("invalid_workflow_transition")),
+                _ => return Err(StoreError::conflict("invalid_plan_transition")),
             };
             set_state(&mut tx, owner, work, next, reason).await?;
         }
         let row=sqlx::query("SELECT state,reason,work_version,event_cursor,revision_id FROM orchestration_works WHERE work_id=? AND owner_id=?").bind(work).bind(owner).fetch_one(&mut *tx).await?;
         let receipt = uuid::Uuid::new_v4().to_string();
-        let response = json!({"workId":work,"state":row.get::<String,_>("state"),"reason":row.get::<String,_>("reason"),"workVersion":row.get::<i64,_>("work_version"),"eventCursor":row.get::<i64,_>("event_cursor"),"revisionId":row.get::<String,_>("revision_id"),"receipt":{"receiptId":receipt,"commandId":command.command_id,"committedAt":at},"replayed":false,"uiTarget":format!("rushdino://workflows/{work}")});
+        let response = json!({"planId":work,"state":row.get::<String,_>("state"),"reason":row.get::<String,_>("reason"),"planVersion":row.get::<i64,_>("work_version"),"eventCursor":row.get::<i64,_>("event_cursor"),"revisionId":row.get::<String,_>("revision_id"),"receipt":{"receiptId":receipt,"commandId":command.command_id,"committedAt":at},"replayed":false,"uiTarget":format!("rushdino://plans/{work}")});
         sqlx::query("INSERT INTO orchestration_command_receipts (receipt_id,owner_id,work_id,command_id,operation,canonicalization_version,payload_digest,verdict,response_json,committed_at) VALUES (?,?,?,?,'work_graph',1,?,'accepted',?,?)")
             .bind(receipt).bind(owner).bind(work).bind(&command.command_id).bind(digest).bind(encode(&response)?).bind(at).execute(&mut *tx).await?;
         tx.commit().await?;
@@ -177,7 +179,7 @@ async fn insert_revision(
     owner: &str,
     work: &str,
     id: &str,
-    graph: &WorkflowGraph,
+    graph: &PlanGraph,
 ) -> Result<(), StoreError> {
     let ordinal: i64 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(ordinal),0)+1 FROM orchestration_graph_revisions WHERE work_id=?",
@@ -185,23 +187,23 @@ async fn insert_revision(
     .bind(work)
     .fetch_one(&mut **tx)
     .await?;
-    sqlx::query("INSERT INTO orchestration_graph_revisions (revision_id,owner_id,work_id,ordinal,graph_json,graph_digest,created_at) VALUES (?,?,?,?,?,?,?)").bind(id).bind(owner).bind(work).bind(ordinal).bind(encode(graph)?).bind(workflow_graph_digest(graph).map_err(|_|StoreError::invalid("invalid_graph"))?).bind(stamp(now())).execute(&mut **tx).await?;
+    sqlx::query("INSERT INTO orchestration_graph_revisions (revision_id,owner_id,work_id,ordinal,graph_json,graph_digest,created_at) VALUES (?,?,?,?,?,?,?)").bind(id).bind(owner).bind(work).bind(ordinal).bind(encode(graph)?).bind(plan_graph_digest(graph).map_err(|_|StoreError::invalid("invalid_graph"))?).bind(stamp(now())).execute(&mut **tx).await?;
     Ok(())
 }
 
 pub(super) async fn load_graph(
     tx: &mut Transaction<'_, Sqlite>,
     revision: &str,
-) -> Result<WorkflowGraph, StoreError> {
+) -> Result<PlanGraph, StoreError> {
     let row = sqlx::query(
         "SELECT graph_json,graph_digest FROM orchestration_graph_revisions WHERE revision_id=?",
     )
     .bind(revision)
     .fetch_one(&mut **tx)
     .await?;
-    let graph: WorkflowGraph = serde_json::from_str(&row.get::<String, _>("graph_json"))
+    let graph: PlanGraph = serde_json::from_str(&row.get::<String, _>("graph_json"))
         .map_err(|_| StoreError::Corrupt("graph"))?;
-    if workflow_graph_digest(&graph).map_err(|_| StoreError::Corrupt("graph"))?
+    if plan_graph_digest(&graph).map_err(|_| StoreError::Corrupt("graph"))?
         != row.get::<String, _>("graph_digest")
     {
         return Err(StoreError::Corrupt("graph digest"));

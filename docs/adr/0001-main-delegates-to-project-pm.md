@@ -14,5 +14,5 @@ This replaces the single `main` conversation model (migration 020) for project w
 
 ## Consequences
 
-- Not every request becomes a workflow: the PM decides (prompt guidance, not code rules) whether to delegate directly or build a Plan. Direct delegations appear as lightweight Activity items, not Works.
+- Not every request becomes a Plan: the PM decides (prompt guidance, not code rules) whether to delegate directly or build a Plan. Direct delegations appear as lightweight Activity items, not Plans.
 - Messages from Main into a project conversation are labelled as such.

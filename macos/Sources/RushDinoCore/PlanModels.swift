@@ -1,35 +1,35 @@
 import Foundation
 
-public struct WorkflowListResponse: Decodable, Sendable {
-    public let items: [WorkflowSummary]
+public struct PlanListResponse: Decodable, Sendable {
+    public let items: [PlanSummary]
 }
 
-public struct WorkflowSummary: Decodable, Identifiable, Hashable, Sendable {
-    public let workId: String
+public struct PlanSummary: Decodable, Identifiable, Hashable, Sendable {
+    public let planId: String
     public let objective: String
     public let state: String
     public let reason: String?
-    public let workVersion: Int
+    public let planVersion: Int
     public let revisionId: String?
     public let conversationId: String?
     public let createdAt: String?
     public let updatedAt: String?
 
-    public var id: String { workId }
+    public var id: String { planId }
 
     enum CodingKeys: String, CodingKey {
-        case workId, objective, state, reason, workVersion, revisionId, conversationId, createdAt, updatedAt
+        case planId, objective, state, reason, planVersion, revisionId, conversationId, createdAt, updatedAt
     }
 }
 
-public struct WorkflowGraph: Codable, Hashable, Sendable {
+public struct PlanGraph: Codable, Hashable, Sendable {
     public var schemaVersion: Int
     public var objective: String
     public var criteria: [String]
-    public var nodes: [WorkflowNode]
+    public var nodes: [PlanNode]
     public var maxConcurrency: Int
 
-    public init(schemaVersion: Int, objective: String, criteria: [String], nodes: [WorkflowNode], maxConcurrency: Int) {
+    public init(schemaVersion: Int, objective: String, criteria: [String], nodes: [PlanNode], maxConcurrency: Int) {
         self.schemaVersion = schemaVersion
         self.objective = objective
         self.criteria = criteria
@@ -42,7 +42,7 @@ public struct WorkflowGraph: Codable, Hashable, Sendable {
     }
 }
 
-public struct WorkflowNode: Codable, Identifiable, Hashable, Sendable {
+public struct PlanNode: Codable, Identifiable, Hashable, Sendable {
     public var id: String
     public var instructions: String
     public var capability: String
@@ -80,7 +80,7 @@ public struct WorkflowNode: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
-public struct WorkflowAttempt: Decodable, Identifiable, Hashable, Sendable {
+public struct PlanAttempt: Decodable, Identifiable, Hashable, Sendable {
     public let attemptId: String
     public let revisionId: String?
     public let nodeId: String
@@ -98,42 +98,42 @@ public struct WorkflowAttempt: Decodable, Identifiable, Hashable, Sendable {
     }
 }
 
-public struct WorkflowDetail: Decodable, Identifiable, Sendable {
-    public let workId: String
+public struct PlanDetail: Decodable, Identifiable, Sendable {
+    public let planId: String
     public let objective: String
     public let state: String
     public let reason: String?
-    public let workVersion: Int
+    public let planVersion: Int
     public let revisionId: String?
     public let conversationId: String?
     public let createdAt: String?
     public let updatedAt: String?
-    public let graph: WorkflowGraph
-    public let attempts: [WorkflowAttempt]
+    public let graph: PlanGraph
+    public let attempts: [PlanAttempt]
     public let availableActions: [String]
     public let verificationMethod: String?
 
-    public var id: String { workId }
+    public var id: String { planId }
 
     enum CodingKeys: String, CodingKey {
-        case workId, objective, state, reason, workVersion, revisionId, conversationId, createdAt, updatedAt
+        case planId, objective, state, reason, planVersion, revisionId, conversationId, createdAt, updatedAt
         case graph, attempts, availableActions, verificationMethod
     }
 
     /// The server returns the full attempt history; only attempts attached to
     /// this immutable revision describe the graph currently being inspected.
-    public var currentRevisionAttempts: [WorkflowAttempt] {
+    public var currentRevisionAttempts: [PlanAttempt] {
         guard let revisionId else { return [] }
         return attempts.filter { $0.revisionId == revisionId }
     }
 
-    public var summary: WorkflowSummary {
-        WorkflowSummary(
-            workId: workId,
+    public var summary: PlanSummary {
+        PlanSummary(
+            planId: planId,
             objective: objective,
             state: state,
             reason: reason,
-            workVersion: workVersion,
+            planVersion: planVersion,
             revisionId: revisionId,
             conversationId: conversationId,
             createdAt: createdAt,
@@ -142,13 +142,13 @@ public struct WorkflowDetail: Decodable, Identifiable, Sendable {
     }
 }
 
-public struct WorkflowCommandRequest: Encodable, Sendable {
+public struct PlanCommandRequest: Encodable, Sendable {
     public let action: String
     public let commandId: String
     public let expectedVersion: Int
-    public let graph: WorkflowGraph?
+    public let graph: PlanGraph?
 
-    public init(action: String, commandId: String = UUID().uuidString, expectedVersion: Int, graph: WorkflowGraph? = nil) {
+    public init(action: String, commandId: String = UUID().uuidString, expectedVersion: Int, graph: PlanGraph? = nil) {
         self.action = action
         self.commandId = commandId
         self.expectedVersion = expectedVersion
@@ -160,21 +160,21 @@ public struct WorkflowCommandRequest: Encodable, Sendable {
     }
 }
 
-public struct WorkflowLink: Hashable, Sendable {
-    public let workId: String
+public struct PlanLink: Hashable, Sendable {
+    public let planId: String
 
     public init?(url: URL) {
-        guard url.scheme == "rushdino", url.host == "workflows" else { return nil }
+        guard url.scheme == "rushdino", ["plans", "workflows"].contains(url.host ?? "") else { return nil }
         let path = Array(url.pathComponents.dropFirst())
         guard path.count == 1, let candidate = path.first, !candidate.isEmpty, candidate != "/" else { return nil }
-        workId = candidate
+        planId = candidate
     }
 
     public var url: URL? {
         var components = URLComponents()
         components.scheme = "rushdino"
-        components.host = "workflows"
-        components.path = "/\(workId)"
+        components.host = "plans"
+        components.path = "/\(planId)"
         return components.url
     }
 }

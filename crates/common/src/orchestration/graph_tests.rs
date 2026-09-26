@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use serde_json::{json, Value};
 
 use super::{
-    parse_workflow_graph, ready_workflow_node_ids, validate_workflow_graph, workflow_graph_digest,
-    workflow_graph_schema, WorkflowGraph,
+    parse_plan_graph, plan_graph_digest, plan_graph_schema, ready_plan_node_ids,
+    validate_plan_graph, PlanGraph,
 };
 
 fn fork_join() -> Value {
@@ -59,12 +59,12 @@ fn fork_join() -> Value {
     })
 }
 
-fn parse(value: &Value) -> WorkflowGraph {
-    parse_workflow_graph(value.to_string().as_bytes()).unwrap()
+fn parse(value: &Value) -> PlanGraph {
+    parse_plan_graph(value.to_string().as_bytes()).unwrap()
 }
 
 fn codes(value: &Value) -> Vec<&'static str> {
-    parse_workflow_graph(value.to_string().as_bytes())
+    parse_plan_graph(value.to_string().as_bytes())
         .err()
         .unwrap_or_default()
         .into_iter()
@@ -75,17 +75,14 @@ fn codes(value: &Value) -> Vec<&'static str> {
 #[test]
 fn fork_join_graph_is_valid_and_ready_nodes_are_bounded() {
     let graph = parse(&fork_join());
-    assert!(validate_workflow_graph(&graph).is_ok());
+    assert!(validate_plan_graph(&graph).is_ok());
 
     let completed = HashSet::new();
-    assert_eq!(ready_workflow_node_ids(&graph, &completed), ["collect"]);
+    assert_eq!(ready_plan_node_ids(&graph, &completed), ["collect"]);
     let completed = HashSet::from(["collect".to_owned()]);
-    assert_eq!(
-        ready_workflow_node_ids(&graph, &completed),
-        ["left", "right"]
-    );
+    assert_eq!(ready_plan_node_ids(&graph, &completed), ["left", "right"]);
     let completed = HashSet::from(["collect".to_owned(), "left".to_owned(), "right".to_owned()]);
-    assert_eq!(ready_workflow_node_ids(&graph, &completed), ["synthesize"]);
+    assert_eq!(ready_plan_node_ids(&graph, &completed), ["synthesize"]);
 }
 
 #[test]
@@ -130,7 +127,7 @@ fn per_node_inputs_and_total_serialized_size_are_bounded() {
         "{{\"schemaVersion\":2,\"objective\":\"{}\"}}",
         "x".repeat(65_536)
     );
-    let diagnostics = parse_workflow_graph(oversized.as_bytes()).unwrap_err();
+    let diagnostics = parse_plan_graph(oversized.as_bytes()).unwrap_err();
     assert_eq!(diagnostics[0].code, "graph_size_exceeded");
 }
 
@@ -149,16 +146,16 @@ fn typed_graph_digest_ignores_source_json_key_order() {
       "objective": "Prepare a short research summary",
       "schemaVersion": 2
     }"#;
-    let reordered = parse_workflow_graph(reordered.as_bytes()).unwrap();
+    let reordered = parse_plan_graph(reordered.as_bytes()).unwrap();
     assert_eq!(
-        workflow_graph_digest(&graph).unwrap(),
-        workflow_graph_digest(&reordered).unwrap()
+        plan_graph_digest(&graph).unwrap(),
+        plan_graph_digest(&reordered).unwrap()
     );
 }
 
 #[test]
 fn json_schema_exposes_only_agent_capability_and_strict_fields() {
-    let schema = workflow_graph_schema();
+    let schema = plan_graph_schema();
     assert_eq!(schema["properties"]["schemaVersion"]["const"], json!(2));
     assert_eq!(
         schema["properties"]["nodes"]["items"]["properties"]["capability"]["const"],
@@ -169,14 +166,14 @@ fn json_schema_exposes_only_agent_capability_and_strict_fields() {
 
 #[test]
 fn completion_criteria_must_be_present_and_distinct() {
-    let mut graph: WorkflowGraph = serde_json::from_value(fork_join()).unwrap();
+    let mut graph: PlanGraph = serde_json::from_value(fork_join()).unwrap();
     graph.criteria.clear();
-    assert!(validate_workflow_graph(&graph)
+    assert!(validate_plan_graph(&graph)
         .unwrap_err()
         .iter()
         .any(|d| d.code == "criteria_required"));
     graph.criteria = vec!["A result".into(), "A result".into()];
-    assert!(validate_workflow_graph(&graph)
+    assert!(validate_plan_graph(&graph)
         .unwrap_err()
         .iter()
         .any(|d| d.code == "criterion_duplicate"));

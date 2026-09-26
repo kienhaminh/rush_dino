@@ -5,11 +5,11 @@ use serde_json::{json, Value};
 
 use rushdino_common::{AppError, Result};
 
-use super::{with_tool_call_id, WorkTool};
+use super::{with_tool_call_id, PlanTool};
 use crate::{
     system_broker::{
-        InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult, SystemBroker,
-        WorkToolContext,
+        InputRequest, InputRequestResult, PlanToolContext, ShellExecRequest, ShellExecResult,
+        SystemBroker,
     },
     tool_registry::Tool,
     tools::bash::{with_tool_execution_context, ToolExecutionContext},
@@ -17,7 +17,7 @@ use crate::{
 
 #[derive(Default)]
 struct MockBroker {
-    work_calls: Mutex<Vec<(WorkToolContext, Value)>>,
+    plan_calls: Mutex<Vec<(PlanToolContext, Value)>>,
 }
 
 #[async_trait]
@@ -30,8 +30,8 @@ impl SystemBroker for MockBroker {
         Err(AppError::Agent("unexpected input request".to_owned()))
     }
 
-    async fn work(&self, context: WorkToolContext, args: Value) -> Result<Value> {
-        self.work_calls.lock().unwrap().push((context, args));
+    async fn plan(&self, context: PlanToolContext, args: Value) -> Result<Value> {
+        self.plan_calls.lock().unwrap().push((context, args));
         Ok(json!({"receipt": "receipt-1", "state": "draft"}))
     }
 
@@ -55,7 +55,7 @@ fn context(delegation_depth: u8) -> ToolExecutionContext {
 #[tokio::test]
 async fn forwards_trusted_execution_and_tool_call_identity_with_structured_result() {
     let broker = Arc::new(MockBroker::default());
-    let tool = WorkTool::new(broker.clone());
+    let tool = PlanTool::new(broker.clone());
     let args = json!({
         "action": "create",
         "graph": {
@@ -78,11 +78,11 @@ async fn forwards_trusted_execution_and_tool_call_identity_with_structured_resul
         serde_json::from_str::<Value>(&output).unwrap(),
         json!({"receipt": "receipt-1", "state": "draft"})
     );
-    let calls = broker.work_calls.lock().unwrap();
+    let calls = broker.plan_calls.lock().unwrap();
     assert_eq!(calls.len(), 1);
     assert_eq!(
         calls[0].0,
-        WorkToolContext {
+        PlanToolContext {
             conversation_id: "conversation-1".to_owned(),
             run_id: "run-1".to_owned(),
             tool_call_id: "provider-call-17".to_owned(),
@@ -94,7 +94,7 @@ async fn forwards_trusted_execution_and_tool_call_identity_with_structured_resul
 #[tokio::test]
 async fn rejects_missing_or_delegated_execution_provenance_before_broker_call() {
     let broker = Arc::new(MockBroker::default());
-    let tool = WorkTool::new(broker.clone());
+    let tool = PlanTool::new(broker.clone());
     let args = json!({"action": "list"});
 
     let missing_context = tool.execute(args.clone()).await.unwrap_err();
@@ -116,13 +116,13 @@ async fn rejects_missing_or_delegated_execution_provenance_before_broker_call() 
     assert!(missing_call_id
         .to_string()
         .contains("provider tool-call identity"));
-    assert!(broker.work_calls.lock().unwrap().is_empty());
+    assert!(broker.plan_calls.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
 async fn forwards_independent_tool_call_ids_without_crossing_concurrent_scopes() {
     let broker = Arc::new(MockBroker::default());
-    let tool = Arc::new(WorkTool::new(broker.clone()));
+    let tool = Arc::new(PlanTool::new(broker.clone()));
     let calls = ["call-a", "call-b"];
     let futures = calls.into_iter().map(|call_id| {
         let tool = tool.clone();
@@ -140,7 +140,7 @@ async fn forwards_independent_tool_call_ids_without_crossing_concurrent_scopes()
     });
     futures::future::join_all(futures).await;
 
-    let calls = broker.work_calls.lock().unwrap();
+    let calls = broker.plan_calls.lock().unwrap();
     let mut ids = calls
         .iter()
         .map(|(context, _)| context.tool_call_id.clone())
@@ -152,7 +152,7 @@ async fn forwards_independent_tool_call_ids_without_crossing_concurrent_scopes()
 #[tokio::test]
 async fn rejects_actor_and_unknown_arguments_before_broker_call() {
     let broker = Arc::new(MockBroker::default());
-    let tool = WorkTool::new(broker.clone());
+    let tool = PlanTool::new(broker.clone());
 
     let error = with_tool_execution_context(
         context(0),
@@ -168,13 +168,13 @@ async fn rejects_actor_and_unknown_arguments_before_broker_call() {
     .await
     .unwrap_err();
     assert!(error.to_string().contains("unknown work argument: actorId"));
-    assert!(broker.work_calls.lock().unwrap().is_empty());
+    assert!(broker.plan_calls.lock().unwrap().is_empty());
 }
 
 #[test]
-fn tool_schema_exposes_only_work_command_fields() {
+fn tool_schema_exposes_only_plan_command_fields() {
     let broker = Arc::new(MockBroker::default());
-    let schema = WorkTool::new(broker).parameters();
+    let schema = PlanTool::new(broker).parameters();
     let properties = schema["properties"].as_object().unwrap();
 
     assert!(properties.contains_key("action"));

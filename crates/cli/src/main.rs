@@ -44,7 +44,7 @@ enum Command {
     Agent,
     Agents(commands::agents::AgentsArgs),
     Browser,
-    Workflow(commands::workflow::WorkflowArgs),
+    Plan(commands::plan::PlanArgs),
     Cron(commands::cron::CronArgs),
     Approvals(commands::approval::ApprovalsArgs),
 }
@@ -86,7 +86,7 @@ async fn run() -> Result<()> {
         Command::Agent => commands::agent::run().await,
         Command::Agents(args) => commands::agents::run(args).await,
         Command::Browser => commands::browser::run().await,
-        Command::Workflow(args) => commands::workflow::run(args).await,
+        Command::Plan(args) => commands::plan::run(args).await,
         Command::Cron(args) => commands::cron::run(args).await,
         Command::Approvals(args) => commands::approval::run(args).await,
     }

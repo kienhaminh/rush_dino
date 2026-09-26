@@ -38,7 +38,7 @@ A required, ordered step of a Playbook, inside which the PM plans freely.
 A quality check between Stages that must pass before the next Stage starts.
 
 **Run**:
-One execution of a Plan, with or without a Playbook.
+One execution of a Plan, with or without a Playbook; a scheduled run admits a new Plan copied from its source Plan.
 
 **Activity**:
 Any piece of work visible on a Project: a direct delegation or a Run.

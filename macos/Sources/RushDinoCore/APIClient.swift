@@ -57,17 +57,17 @@ public final class APIClient: Sendable {
         try await get("/api/conversations/\(Self.pathSegment(conversationID))")
     }
 
-    public func getWorkflows() async throws -> WorkflowListResponse {
-        try await get("/api/workflows")
+    public func getPlans() async throws -> PlanListResponse {
+        try await get("/api/plans")
     }
 
-    public func getWorkflow(_ workID: String) async throws -> WorkflowDetail {
-        try await get("/api/workflows/\(Self.pathSegment(workID))")
+    public func getPlan(_ planID: String) async throws -> PlanDetail {
+        try await get("/api/plans/\(Self.pathSegment(planID))")
     }
 
-    public func sendWorkflowCommand(_ workID: String, command: WorkflowCommandRequest) async throws {
+    public func sendPlanCommand(_ planID: String, command: PlanCommandRequest) async throws {
         let body = try JSONEncoder().encode(command)
-        _ = try await request("POST", "/api/workflows/\(Self.pathSegment(workID))/commands", body: body)
+        _ = try await request("POST", "/api/plans/\(Self.pathSegment(planID))/commands", body: body)
     }
 
     public func getMetrics(range: MetricsRange, tzOffsetMinutes: Int) async throws -> MetricsResponse {
@@ -124,20 +124,20 @@ public final class APIClient: Sendable {
         _ = try await request("DELETE", "/api/projects/\(Self.pathSegment(id))", body: nil)
     }
 
-    public func getProjectWorkflows(_ id: String) async throws -> WorkflowListResponse {
-        try await get("/api/projects/\(Self.pathSegment(id))/workflows")
+    public func getProjectPlans(_ id: String) async throws -> PlanListResponse {
+        try await get("/api/projects/\(Self.pathSegment(id))/plans")
     }
 
-    public func linkProjectWorkflow(projectID: String, workID: String) async throws {
-        let req = LinkWorkflowRequest(workId: workID)
+    public func linkProjectPlan(projectID: String, planID: String) async throws {
+        let req = LinkPlanRequest(planId: planID)
         let body = try JSONEncoder().encode(req)
-        _ = try await request("POST", "/api/projects/\(Self.pathSegment(projectID))/workflows", body: body)
+        _ = try await request("POST", "/api/projects/\(Self.pathSegment(projectID))/plans", body: body)
     }
 
-    public func unlinkProjectWorkflow(projectID: String, workID: String) async throws {
+    public func unlinkProjectPlan(projectID: String, planID: String) async throws {
         _ = try await request(
             "DELETE",
-            "/api/projects/\(Self.pathSegment(projectID))/workflows/\(Self.pathSegment(workID))",
+            "/api/projects/\(Self.pathSegment(projectID))/plans/\(Self.pathSegment(planID))",
             body: nil
         )
     }

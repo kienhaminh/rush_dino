@@ -123,7 +123,7 @@ public struct RegisteredToolItem: Decodable, Hashable, Identifiable, Sendable {
         RegisteredToolItem(name: "web_fetch", description: "Fetch web content"),
         RegisteredToolItem(name: "agent_inbox", description: "Receive messages from other agents"),
         RegisteredToolItem(name: "image", description: "Generate or inspect images"),
-        RegisteredToolItem(name: "work", description: "Create or inspect background workflows"),
+        RegisteredToolItem(name: "plan", description: "Create or inspect background plans"),
         RegisteredToolItem(name: "spawn_agent", description: "Spawn a sub-agent to perform tasks"),
         RegisteredToolItem(name: "delegate_to_agent", description: "Delegate tasks to another agent"),
         RegisteredToolItem(name: "memory_search", description: "Search agent memories"),

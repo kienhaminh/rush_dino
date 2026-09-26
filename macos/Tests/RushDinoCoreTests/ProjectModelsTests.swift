@@ -12,7 +12,7 @@ final class ProjectModelsTests: XCTestCase {
                     "name": "RushDino Mobile",
                     "description": "iOS and macOS desktop application",
                     "path": "/Users/user/Code/mobile",
-                    "workflowCount": 3,
+                    "planCount": 3,
                     "createdAt": "2026-09-26T00:00:00Z",
                     "updatedAt": "2026-09-26T01:00:00Z"
                 }
@@ -27,10 +27,10 @@ final class ProjectModelsTests: XCTestCase {
         XCTAssertEqual(item.name, "RushDino Mobile")
         XCTAssertEqual(item.description, "iOS and macOS desktop application")
         XCTAssertEqual(item.path, "/Users/user/Code/mobile")
-        XCTAssertEqual(item.workflowCount, 3)
+        XCTAssertEqual(item.planCount, 3)
     }
 
-    func testProjectDetailWithWorkflowsDecode() throws {
+    func testProjectDetailWithPlansDecode() throws {
         let json = #"""
         {
             "project": {
@@ -38,17 +38,17 @@ final class ProjectModelsTests: XCTestCase {
                 "name": "E-Commerce",
                 "description": "Storefront API",
                 "path": "/repo",
-                "workflowCount": 1,
+                "planCount": 1,
                 "createdAt": "2026-09-26T00:00:00Z",
                 "updatedAt": "2026-09-26T01:00:00Z"
             },
-            "workflows": [
+            "plans": [
                 {
-                    "workId": "work_1",
+                    "planId": "work_1",
                     "objective": "Build and release",
                     "state": "executing",
                     "reason": "Running node",
-                    "workVersion": 2,
+                    "planVersion": 2,
                     "revisionId": "rev_1",
                     "conversationId": "desktop",
                     "createdAt": "2026-09-26T00:00:00Z",
@@ -61,9 +61,9 @@ final class ProjectModelsTests: XCTestCase {
         let detail = try JSONDecoder().decode(ProjectDetail.self, from: Data(json.utf8))
         XCTAssertEqual(detail.id, "proj_abc")
         XCTAssertEqual(detail.project.name, "E-Commerce")
-        XCTAssertEqual(detail.workflows.count, 1)
-        XCTAssertEqual(detail.workflows[0].workId, "work_1")
-        XCTAssertEqual(detail.workflows[0].objective, "Build and release")
+        XCTAssertEqual(detail.plans.count, 1)
+        XCTAssertEqual(detail.plans[0].planId, "work_1")
+        XCTAssertEqual(detail.plans[0].objective, "Build and release")
     }
 
     func testCreateAndUpdateProjectRequestsEncode() throws {

@@ -37,7 +37,7 @@ pub struct MetricsTotals {
     pub failed_runs: i64,
     pub tool_calls: i64,
     pub tool_errors: i64,
-    pub workflows: i64,
+    pub plans: i64,
     pub cron_runs: i64,
     pub log_errors: i64,
 }
@@ -100,7 +100,7 @@ pub struct MetricsResponse {
     pub tools: Vec<ToolMetrics>,
     pub run_states: Vec<LabelCount>,
     pub run_kinds: Vec<LabelCount>,
-    pub workflow_states: Vec<LabelCount>,
+    pub plan_states: Vec<LabelCount>,
     pub cron_statuses: Vec<LabelCount>,
     pub log_levels: Vec<LabelCount>,
 }
@@ -222,11 +222,10 @@ pub async fn get_metrics(
 
     let run_states = group(pool, "runtime_runs", "state", "created_at", &window).await?;
     let run_kinds = group(pool, "runtime_runs", "kind", "created_at", &window).await?;
-    let workflow_states =
-        group(pool, "orchestration_works", "state", "created_at", &window).await?;
+    let plan_states = group(pool, "orchestration_works", "state", "created_at", &window).await?;
     let cron_statuses = group(pool, "cron_job_runs", "status", "started_at", &window).await?;
     let log_levels = group(pool, "runtime_logs", "level", "created_at", &window).await?;
-    totals.workflows = workflow_states.iter().map(|item| item.count).sum();
+    totals.plans = plan_states.iter().map(|item| item.count).sum();
     totals.cron_runs = cron_statuses.iter().map(|item| item.count).sum();
     totals.log_errors = log_levels
         .iter()
@@ -255,7 +254,7 @@ pub async fn get_metrics(
         tools,
         run_states,
         run_kinds,
-        workflow_states,
+        plan_states,
         cron_statuses,
         log_levels,
     }))

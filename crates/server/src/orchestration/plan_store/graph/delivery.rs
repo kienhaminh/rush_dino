@@ -1,9 +1,9 @@
-use super::super::WorkStore;
+use super::super::PlanStore;
 use super::*;
 use serde_json::json;
 use sqlx::Row;
 
-impl WorkStore {
+impl PlanStore {
     /// Persist each meaningful lifecycle event once in its source transcript.
     pub(crate) async fn graph_publish(&self) -> Result<Vec<Value>, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -11,7 +11,7 @@ impl WorkStore {
         let mut frames = Vec::new();
         for row in rows {
             let payload: Value = serde_json::from_str(&row.get::<String, _>("payload_json"))
-                .map_err(|_| StoreError::Corrupt("workflow event"))?;
+                .map_err(|_| StoreError::Corrupt("plan event"))?;
             let state = payload["state"].as_str().unwrap_or("");
             if !matches!(
                 state,
@@ -22,10 +22,10 @@ impl WorkStore {
             let work: String = row.get("work_id");
             let cursor: i64 = row.get("cursor");
             let conversation: String = row.get("conversation_id");
-            let message = format!("workflow-result-{work}-{cursor}");
+            let message = format!("plan-result-{work}-{cursor}");
             let at = stamp(now());
             let mut content = format!(
-                "[Workflow: {}](rushdino://workflows/{work})\nStatus: {state} — {}",
+                "[Plan: {}](rushdino://plans/{work})\nStatus: {state} — {}",
                 row.get::<Option<String>, _>("objective")
                     .unwrap_or_default(),
                 payload["reason"].as_str().unwrap_or("")
@@ -48,7 +48,7 @@ impl WorkStore {
                 .execute(&mut *tx)
                 .await?;
             sqlx::query("INSERT INTO orchestration_graph_deliveries (work_id,event_cursor,conversation_id,message_id,status,created_at) VALUES (?,?,?,?,'delivered',?)").bind(&work).bind(cursor).bind(&conversation).bind(&message).bind(&at).execute(&mut *tx).await?;
-            frames.push(json!({"type":"assistant_message","message_id":message,"run_id":message,"conversation_id":conversation,"content":content,"work_id":work}));
+            frames.push(json!({"type":"assistant_message","message_id":message,"run_id":message,"conversation_id":conversation,"content":content,"plan_id":work}));
         }
         tx.commit().await?;
         Ok(frames)

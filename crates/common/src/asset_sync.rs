@@ -25,7 +25,7 @@ use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 
 use crate::agents::AGENT_NAMES;
-use crate::skills::{SKILL_PATHS, WORKFLOW_ORCHESTRATION_SKILL, WORKFLOW_ORCHESTRATION_SKILL_PATH};
+use crate::skills::{PLAN_ORCHESTRATION_SKILL, PLAN_ORCHESTRATION_SKILL_PATH, SKILL_PATHS};
 
 /// Base URL for raw file access on GitHub. Points to the `main` branch of the
 /// canonical repository. Override with the `RUSHDINO_ASSETS_BASE` environment
@@ -35,6 +35,7 @@ const DEFAULT_GITHUB_RAW_BASE: &str =
 
 /// Path of the manifest file relative to `~/.rushdino/skills/`.
 const MANIFEST_FILENAME: &str = ".bundled_manifest.json";
+const RETIRED_WORKFLOW_SKILL_PATH: &str = "workflow-orchestration/SKILL.md";
 
 fn assets_base() -> String {
     std::env::var("RUSHDINO_ASSETS_BASE").unwrap_or_else(|_| DEFAULT_GITHUB_RAW_BASE.to_owned())
@@ -92,31 +93,43 @@ pub async fn sync_bundled_assets(home: &Path) -> crate::error::Result<()> {
 /// to the embedded version while a tracked modification is preserved.
 pub fn ensure_bundled_core_skills(home: &Path) -> crate::error::Result<()> {
     let skills_dir = home.join("skills");
-    let destination = skills_dir.join(WORKFLOW_ORCHESTRATION_SKILL_PATH);
+    let destination = skills_dir.join(PLAN_ORCHESTRATION_SKILL_PATH);
     std::fs::create_dir_all(
         destination
             .parent()
             .expect("core skill path always has a parent directory"),
     )?;
 
-    let bundled_hash = sha256_bytes(WORKFLOW_ORCHESTRATION_SKILL.as_bytes());
+    let bundled_hash = sha256_bytes(PLAN_ORCHESTRATION_SKILL.as_bytes());
     let mut manifest = BundledManifest::load(&skills_dir);
+    let mut manifest_changed = false;
+
+    if let Some(retired_hash) = manifest.files.remove(RETIRED_WORKFLOW_SKILL_PATH) {
+        let retired = skills_dir.join(RETIRED_WORKFLOW_SKILL_PATH);
+        if retired.exists() && sha256_file(&retired) == retired_hash {
+            std::fs::remove_file(&retired)?;
+            if let Some(parent) = retired.parent() {
+                let _ = std::fs::remove_dir(parent);
+            }
+        }
+        manifest_changed = true;
+    }
+
     let stored_hash = manifest
         .files
-        .get(WORKFLOW_ORCHESTRATION_SKILL_PATH)
+        .get(PLAN_ORCHESTRATION_SKILL_PATH)
         .map(String::as_str)
         .unwrap_or("");
-    let mut manifest_changed = false;
 
     if !destination.exists()
         || (!stored_hash.is_empty()
             && sha256_file(&destination) == stored_hash
             && stored_hash != bundled_hash)
     {
-        std::fs::write(&destination, WORKFLOW_ORCHESTRATION_SKILL)?;
+        std::fs::write(&destination, PLAN_ORCHESTRATION_SKILL)?;
         manifest
             .files
-            .insert(WORKFLOW_ORCHESTRATION_SKILL_PATH.to_owned(), bundled_hash);
+            .insert(PLAN_ORCHESTRATION_SKILL_PATH.to_owned(), bundled_hash);
         manifest_changed = true;
     }
 
@@ -355,20 +368,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn core_workflow_skill_is_seeded_offline_and_user_edits_are_preserved() {
+    fn core_plan_skill_is_seeded_offline_and_user_edits_are_preserved() {
         let home = tempfile::tempdir().unwrap();
         ensure_bundled_core_skills(home.path()).unwrap();
 
         let skill_path = home
             .path()
             .join("skills")
-            .join(WORKFLOW_ORCHESTRATION_SKILL_PATH);
+            .join(PLAN_ORCHESTRATION_SKILL_PATH);
         assert_eq!(
             std::fs::read_to_string(&skill_path).unwrap(),
-            WORKFLOW_ORCHESTRATION_SKILL
+            PLAN_ORCHESTRATION_SKILL
         );
 
-        let customized = "---\nname: workflow-orchestration\ndescription: local\n---\ncustom";
+        let customized = "---\nname: plan-orchestration\ndescription: local\n---\ncustom";
         std::fs::write(&skill_path, customized).unwrap();
         ensure_bundled_core_skills(home.path()).unwrap();
         assert_eq!(std::fs::read_to_string(skill_path).unwrap(), customized);

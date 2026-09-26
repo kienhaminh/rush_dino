@@ -37,13 +37,13 @@ use crate::{
         knowledge_graph::KnowledgeGraphTool,
         memory_search::MemorySearchTool,
         memory_write::MemoryWriteTool,
+        plan::PlanTool,
         present_message::PresentMessageTool,
         request_user_input::RequestUserInputTool,
         session_tools::{SessionManageTool, SessionSendTool},
         spawn_agent::SpawnAgentTool,
         web_fetch::WebFetchTool,
         web_search::WebSearchTool,
-        work::WorkTool,
     },
 };
 
@@ -72,7 +72,7 @@ pub struct EngineDeps {
     pub skill_manager: Arc<SkillManager>,
     pub agent_manager: Arc<AgentManager>,
     pub cron_manager: Arc<CronManager>,
-    pub work_broker: SharedSystemBroker,
+    pub plan_broker: SharedSystemBroker,
     pub task_memory: Arc<AgentTaskMemory>,
     pub message_store: Arc<AgentMessageStore>,
     pub session_ctx: Arc<SessionToolContext>,
@@ -151,7 +151,7 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
         r.register(RequestUserInputTool::new(system_broker_c.clone()));
         r.register(MemorySearchTool::new(memory_c.clone(), jev_c));
         r.register(MemoryWriteTool::new(memory_c, graph_c.clone()));
-        r.register(WorkTool::new(system_broker_c.clone()));
+        r.register(PlanTool::new(system_broker_c.clone()));
         r.register(CodingAgentTool::new(system_broker_c.clone()));
         if let Some(graph) = graph_c {
             r.register(KnowledgeGraphTool::new(graph));
@@ -228,7 +228,7 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
         agent_manager,
         message_store,
         cron_manager,
-        work_broker: system_broker,
+        plan_broker: system_broker,
         task_memory,
         session_ctx,
         home_dir,

@@ -141,7 +141,7 @@ struct SidebarView: View {
                 Task { await store.deleteProject(project.id) }
             }
         } message: { _ in
-            Text("Linked workflows and files on disk are kept.")
+            Text("Linked plans and files on disk are kept.")
         }
     }
 
@@ -168,11 +168,11 @@ private struct ProjectRow: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
-                if project.workflowCount > 0 {
-                    Text("\(project.workflowCount)")
+                if project.planCount > 0 {
+                    Text("\(project.planCount)")
                         .font(.system(size: Theme.micro, design: .monospaced))
                         .foregroundStyle(Theme.ash)
-                        .accessibilityLabel("\(project.workflowCount) workflows")
+                        .accessibilityLabel("\(project.planCount) plans")
                 }
             }
         } icon: {

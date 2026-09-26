@@ -23,7 +23,7 @@ use crate::{
     context::estimate_tokens,
     engine::AgentConfig,
     tool_registry::{SessionToolContext, ToolRegistry},
-    tools::work::with_tool_call_id,
+    tools::plan::with_tool_call_id,
 };
 
 /// Timing data for a single tool execution, returned from the react loop for persistence.

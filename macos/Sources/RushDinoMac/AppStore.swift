@@ -32,7 +32,7 @@ final class AppStore {
                 if selectedProjectID != id {
                     selectedProjectID = id
                     projectDetail = nil
-                    projectWorkflows = []
+                    projectPlans = []
                 }
             } else if oldValue != selection {
                 selectedProjectID = nil
@@ -43,7 +43,7 @@ final class AppStore {
     var searchVisible = false
     static let defaultDesktopConversationID = ConversationSelection.desktopDefaultID
     /// The desktop has one chat; other threads open only via deep links
-    /// (e.g. a workflow's source), so every launch starts on the desktop chat.
+    /// (e.g. a plan's source), so every launch starts on the desktop chat.
     private(set) var selectedConversationID = AppStore.defaultDesktopConversationID
     var conversations: [ConversationSummary] = []
     var conversationActivityCount: [String: Int] = [:]
@@ -93,13 +93,13 @@ final class AppStore {
     /// A profile switch is in flight; the picker is disabled meanwhile.
     var profileSwitchPending = false
 
-    var workflows: [WorkflowSummary] = []
-    var selectedWorkID: String?
-    var workflowDetail: WorkflowDetail?
-    var workflowListLoading = false
-    var workflowDetailLoading = false
-    var workflowCommandPending = false
-    var workflowError: String?
+    var plans: [PlanSummary] = []
+    var selectedPlanID: String?
+    var planDetail: PlanDetail?
+    var planListLoading = false
+    var planDetailLoading = false
+    var planCommandPending = false
+    var planError: String?
 
     var agents: [AgentSummary] = []
     var selectedAgentID: String?
@@ -123,15 +123,15 @@ final class AppStore {
     var projects: [ProjectSummary] = []
     var selectedProjectID: String?
     var projectDetail: ProjectDetail?
-    var projectWorkflows: [WorkflowSummary] = []
+    var projectPlans: [PlanSummary] = []
     var projectLoading = false
     var projectDetailLoading = false
     var projectCommandPending = false
     var projectError: String?
     var showingNewProjectSheet = false
 
-    @ObservationIgnored private var workflowListRequestID = UUID()
-    @ObservationIgnored private var workflowDetailRequestID = UUID()
+    @ObservationIgnored private var planListRequestID = UUID()
+    @ObservationIgnored private var planDetailRequestID = UUID()
     @ObservationIgnored var agentListRequestID = UUID()
     @ObservationIgnored var agentDetailRequestID = UUID()
     @ObservationIgnored var metricsRequestID = UUID()
@@ -184,8 +184,8 @@ final class AppStore {
         conversationListPollingTask?.cancel()
         decisionsPollingTask?.cancel()
         conversationSocketRequestID = UUID()
-        workflowListRequestID = UUID()
-        workflowDetailRequestID = UUID()
+        planListRequestID = UUID()
+        planDetailRequestID = UUID()
         agentListRequestID = UUID()
         agentDetailRequestID = UUID()
         metricsRequestID = UUID()
@@ -228,8 +228,8 @@ final class AppStore {
             return
         }
         selection = .workspace(destination)
-        if destination == .workflows {
-            Task { await loadWorkflows() }
+        if destination == .plans {
+            Task { await loadPlans() }
             return
         }
         if destination == .agents {
@@ -285,106 +285,106 @@ final class AppStore {
         }
     }
 
-    func openWorkflow(_ workID: String) {
-        let alreadySelected = selectedWorkID == workID
-        selection = .workspace(.workflows)
-        selectedWorkID = workID
+    func openPlan(_ planID: String) {
+        let alreadySelected = selectedPlanID == planID
+        selection = .workspace(.plans)
+        selectedPlanID = planID
         if !alreadySelected {
-            workflowDetail = nil
+            planDetail = nil
         }
     }
 
-    func loadWorkflows() async {
+    func loadPlans() async {
         guard let api else { return }
         let requestID = UUID()
-        workflowListRequestID = requestID
-        workflowListLoading = workflows.isEmpty
+        planListRequestID = requestID
+        planListLoading = plans.isEmpty
         do {
-            let response = try await api.getWorkflows()
-            guard !Task.isCancelled, requestID == workflowListRequestID else { return }
-            workflows = response.items
-            workflowListLoading = false
-            workflowError = nil
+            let response = try await api.getPlans()
+            guard !Task.isCancelled, requestID == planListRequestID else { return }
+            plans = response.items
+            planListLoading = false
+            planError = nil
         } catch {
-            guard !Task.isCancelled, requestID == workflowListRequestID else { return }
-            workflowListLoading = false
-            workflowError = "Workflows could not be loaded. Check the connection and retry."
+            guard !Task.isCancelled, requestID == planListRequestID else { return }
+            planListLoading = false
+            planError = "Plans could not be loaded. Check the connection and retry."
         }
     }
 
-    func loadWorkflow(_ workID: String) async {
+    func loadPlan(_ planID: String) async {
         guard let api else { return }
         let requestID = UUID()
-        workflowDetailRequestID = requestID
-        workflowDetailLoading = true
+        planDetailRequestID = requestID
+        planDetailLoading = true
         do {
-            let detail = try await api.getWorkflow(workID)
+            let detail = try await api.getPlan(planID)
             guard !Task.isCancelled,
-                  requestID == workflowDetailRequestID,
-                  selectedWorkID == workID,
-                  selection == .workspace(.workflows) else { return }
-            workflowDetail = detail
-            workflowDetailLoading = false
-            workflowError = nil
-            if !workflows.contains(where: { $0.workId == detail.workId }) {
-                workflows.insert(detail.summary, at: 0)
+                  requestID == planDetailRequestID,
+                  selectedPlanID == planID,
+                  selection == .workspace(.plans) else { return }
+            planDetail = detail
+            planDetailLoading = false
+            planError = nil
+            if !plans.contains(where: { $0.planId == detail.planId }) {
+                plans.insert(detail.summary, at: 0)
             } else {
-                workflows = workflows.map { $0.workId == detail.workId ? detail.summary : $0 }
+                plans = plans.map { $0.planId == detail.planId ? detail.summary : $0 }
             }
         } catch {
             guard !Task.isCancelled,
-                  requestID == workflowDetailRequestID,
-                  selectedWorkID == workID,
-                  selection == .workspace(.workflows) else { return }
-            workflowDetailLoading = false
-            workflowError = "This workflow could not be loaded. Reload and try again."
+                  requestID == planDetailRequestID,
+                  selectedPlanID == planID,
+                  selection == .workspace(.plans) else { return }
+            planDetailLoading = false
+            planError = "This plan could not be loaded. Reload and try again."
         }
     }
 
     @discardableResult
-    func sendWorkflowAction(
+    func sendPlanAction(
         _ action: String,
-        workID: String? = nil,
+        planID: String? = nil,
         expectedVersion: Int? = nil,
-        graph: WorkflowGraph? = nil
+        graph: PlanGraph? = nil
     ) async -> Bool {
-        guard let api, let detail = workflowDetail,
-              detail.availableActions.contains(action), !workflowCommandPending else { return false }
-        let targetWorkID = workID ?? detail.workId
-        guard detail.workId == targetWorkID else { return false }
-        workflowCommandPending = true
-        workflowError = nil
+        guard let api, let detail = planDetail,
+              detail.availableActions.contains(action), !planCommandPending else { return false }
+        let targetPlanID = planID ?? detail.planId
+        guard detail.planId == targetPlanID else { return false }
+        planCommandPending = true
+        planError = nil
         do {
-            try await api.sendWorkflowCommand(
-                targetWorkID,
-                command: WorkflowCommandRequest(
+            try await api.sendPlanCommand(
+                targetPlanID,
+                command: PlanCommandRequest(
                     action: action,
-                    expectedVersion: expectedVersion ?? detail.workVersion,
+                    expectedVersion: expectedVersion ?? detail.planVersion,
                     graph: graph
                 )
             )
-            await loadWorkflows()
-            if case .workspace(.workflows) = selection,
-               let selectedWorkID {
-                await loadWorkflow(selectedWorkID)
+            await loadPlans()
+            if case .workspace(.plans) = selection,
+               let selectedPlanID {
+                await loadPlan(selectedPlanID)
             }
-            workflowCommandPending = false
+            planCommandPending = false
             return true
         } catch {
-            workflowCommandPending = false
+            planCommandPending = false
             if let error = error as? APIError, error.statusCode == 409 {
-                workflowError = "This workflow changed while you were viewing it. Reload before trying again."
+                planError = "This plan changed while you were viewing it. Reload before trying again."
             } else if let error = error as? APIError, error.statusCode == 400 || error.statusCode == 422 {
-                workflowError = "The server rejected this workflow change. Review the graph and try again."
+                planError = "The server rejected this plan change. Review the graph and try again."
             } else {
-                workflowError = "The workflow action could not be completed. Refresh and try again."
+                planError = "The plan action could not be completed. Refresh and try again."
             }
             return false
         }
     }
 
-    func dismissWorkflowError() {
-        workflowError = nil
+    func dismissPlanError() {
+        planError = nil
     }
 
     func decideApproval(_ requestId: String, approved: Bool) {

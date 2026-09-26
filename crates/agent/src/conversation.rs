@@ -267,15 +267,15 @@ impl ConversationManager {
 
     pub async fn delete_conversation(&self, id: &str) -> Result<()> {
         let mut tx = self.pool.begin().await?;
-        let has_durable_work: bool = sqlx::query_scalar(
+        let has_durable_plan: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM orchestration_works WHERE conversation_id = ?1)",
         )
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
-        if has_durable_work {
+        if has_durable_plan {
             return Err(AppError::Validation(
-                "conversation cannot be deleted because durable Work references it".to_owned(),
+                "conversation cannot be deleted because durable Plan references it".to_owned(),
             ));
         }
 
@@ -521,10 +521,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn delete_conversation_preserves_provenance_referenced_by_durable_work() {
+    async fn delete_conversation_preserves_provenance_referenced_by_durable_plans() {
         let manager = setup_manager().await;
         let conversation = manager
-            .create_user_conversation_with_id("work-source", "Work source", "local", "desktop")
+            .create_user_conversation_with_id("work-source", "Plan source", "local", "desktop")
             .await
             .expect("create source conversation");
         sqlx::query(

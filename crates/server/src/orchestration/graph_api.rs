@@ -1,6 +1,6 @@
-//! Authenticated desktop/repair control over the same Work commands as the tool.
+//! Authenticated desktop/repair control over the same Plan commands as the tool.
 use super::{
-    work_store::graph::{GraphAction, GraphCommand},
+    plan_store::graph::{GraphAction, GraphCommand},
     AuthenticatedOperator, PilotApiError,
 };
 use crate::state::AppState;
@@ -43,14 +43,14 @@ pub(crate) async fn command(
         return Err(PilotApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "create_through_chat",
-            "Create workflows through chat with work.",
+            "Create plans through chat with the plan tool.",
         ));
     }
     if state.orchestration.graph_ownership.is_none() {
         return Err(PilotApiError::new(
             StatusCode::CONFLICT,
             "dispatcher_owned_elsewhere",
-            "Workflow dispatcher is owned by another server.",
+            "Plan dispatcher is owned by another server.",
         ));
     }
     Ok(Json(

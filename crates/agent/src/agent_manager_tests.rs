@@ -200,7 +200,7 @@ fn bundled_agent_templates_define_expected_team_skills() {
     assert_eq!(planner.skills.as_deref(), Some("skill-creator"));
     assert_eq!(
         workflow_generator.skills.as_deref(),
-        Some("workflow-orchestration")
+        Some("plan-orchestration")
     );
     assert!(writer.skills.is_none());
 }

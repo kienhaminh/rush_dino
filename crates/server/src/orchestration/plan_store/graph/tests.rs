@@ -1,10 +1,10 @@
 use super::*;
 
-use crate::orchestration::work_store::WorkStore;
+use crate::orchestration::plan_store::PlanStore;
 use serde_json::json;
 use tempfile::TempDir;
 
-async fn setup() -> (TempDir, sqlx::SqlitePool, WorkStore) {
+async fn setup() -> (TempDir, sqlx::SqlitePool, PlanStore) {
     let home = tempfile::tempdir().unwrap();
     let pool = rushdino_common::db::init_pool(&home.path().join("graphs.db"))
         .await
@@ -15,13 +15,13 @@ async fn setup() -> (TempDir, sqlx::SqlitePool, WorkStore) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    let store = WorkStore::new(pool.clone());
+    let store = PlanStore::new(pool.clone());
     (home, pool, store)
 }
 
-fn graph() -> WorkflowGraph {
-    use rushdino_common::orchestration::{WorkflowGraphCapability::Agent, WorkflowNode};
-    WorkflowGraph {
+fn graph() -> PlanGraph {
+    use rushdino_common::orchestration::{PlanGraphCapability::Agent, PlanNode};
+    PlanGraph {
         schema_version: 2,
         objective: "Prepare an evidence-based summary".into(),
         criteria: vec![
@@ -30,7 +30,7 @@ fn graph() -> WorkflowGraph {
         ],
         max_concurrency: 2,
         nodes: vec![
-            WorkflowNode {
+            PlanNode {
                 id: "collect".into(),
                 capability: Agent,
                 agent_id: None,
@@ -41,7 +41,7 @@ fn graph() -> WorkflowGraph {
                 timeout_seconds: 120,
                 max_attempts: 2,
             },
-            WorkflowNode {
+            PlanNode {
                 id: "left".into(),
                 capability: Agent,
                 agent_id: None,
@@ -52,7 +52,7 @@ fn graph() -> WorkflowGraph {
                 timeout_seconds: 120,
                 max_attempts: 2,
             },
-            WorkflowNode {
+            PlanNode {
                 id: "right".into(),
                 capability: Agent,
                 agent_id: None,
@@ -63,7 +63,7 @@ fn graph() -> WorkflowGraph {
                 timeout_seconds: 120,
                 max_attempts: 2,
             },
-            WorkflowNode {
+            PlanNode {
                 id: "synthesize".into(),
                 capability: Agent,
                 agent_id: None,
@@ -78,11 +78,7 @@ fn graph() -> WorkflowGraph {
     }
 }
 
-fn command(
-    action: GraphAction,
-    expected_version: u64,
-    graph: Option<WorkflowGraph>,
-) -> GraphCommand {
+fn command(action: GraphAction, expected_version: u64, graph: Option<PlanGraph>) -> GraphCommand {
     GraphCommand {
         action,
         command_id: uuid::Uuid::new_v4().to_string(),
@@ -100,7 +96,7 @@ fn admission() -> GraphAdmission<'static> {
     }
 }
 
-async fn create_graph(store: &WorkStore, graph: WorkflowGraph) -> (String, GraphCommand, Value) {
+async fn create_graph(store: &PlanStore, graph: PlanGraph) -> (String, GraphCommand, Value) {
     let work = format!("work_{}", uuid::Uuid::new_v4());
     let command = command(GraphAction::Create, 0, Some(graph));
     let response = store
@@ -111,7 +107,7 @@ async fn create_graph(store: &WorkStore, graph: WorkflowGraph) -> (String, Graph
 }
 
 async fn transition(
-    store: &WorkStore,
+    store: &PlanStore,
     owner: &str,
     work: &str,
     action: GraphAction,
@@ -126,7 +122,7 @@ async fn fresh_migrations_create_graph_tables_and_create_replay_revision_is_immu
     let (_home, pool, store) = setup().await;
     let original_graph = graph();
     let (work, create, first) = create_graph(&store, original_graph.clone()).await;
-    assert_eq!(first["workVersion"], 1);
+    assert_eq!(first["planVersion"], 1);
     assert_eq!(first["revisionId"].as_str().unwrap().len(), 36);
 
     let replay = store
@@ -152,7 +148,7 @@ async fn fresh_migrations_create_graph_tables_and_create_replay_revision_is_immu
     revised_graph.objective = "A revised evidence-based summary".into();
     let revise = command(
         GraphAction::Revise,
-        current["workVersion"].as_u64().unwrap(),
+        current["planVersion"].as_u64().unwrap(),
         Some(revised_graph.clone()),
     );
     let revised = store
@@ -170,7 +166,7 @@ async fn fresh_migrations_create_graph_tables_and_create_replay_revision_is_immu
     .await
     .unwrap();
     assert_eq!(
-        serde_json::from_str::<WorkflowGraph>(&old_graph_json).unwrap(),
+        serde_json::from_str::<PlanGraph>(&old_graph_json).unwrap(),
         original_graph
     );
     let mutation =
@@ -197,7 +193,7 @@ async fn fork_join_dispatch_waits_for_all_inputs_and_finishes_with_verification(
         "owner-a",
         &work,
         GraphAction::Start,
-        created["workVersion"].as_u64().unwrap(),
+        created["planVersion"].as_u64().unwrap(),
     )
     .await
     .unwrap();
@@ -273,7 +269,7 @@ async fn pause_stops_dispatch_and_cancel_waits_for_the_running_attempt() {
         "owner-a",
         &work,
         GraphAction::Start,
-        created["workVersion"].as_u64().unwrap(),
+        created["planVersion"].as_u64().unwrap(),
     )
     .await
     .unwrap();
@@ -286,7 +282,7 @@ async fn pause_stops_dispatch_and_cancel_waits_for_the_running_attempt() {
         "owner-a",
         &work,
         GraphAction::Pause,
-        active["workVersion"].as_u64().unwrap(),
+        active["planVersion"].as_u64().unwrap(),
     )
     .await
     .unwrap();
@@ -308,7 +304,7 @@ async fn pause_stops_dispatch_and_cancel_waits_for_the_running_attempt() {
         "owner-a",
         &work,
         GraphAction::Cancel,
-        paused["workVersion"].as_u64().unwrap(),
+        paused["planVersion"].as_u64().unwrap(),
     )
     .await
     .unwrap();
@@ -335,7 +331,7 @@ async fn crash_recovery_keeps_unknown_attempt_and_its_budget_hold() {
         "owner-a",
         &work,
         GraphAction::Start,
-        created["workVersion"].as_u64().unwrap(),
+        created["planVersion"].as_u64().unwrap(),
     )
     .await
     .unwrap();
@@ -371,7 +367,7 @@ async fn graph_get_is_owner_scoped_and_list_does_not_leak_other_owners() {
     let (_home, _pool, store) = setup().await;
     let (work, _, _) = create_graph(&store, graph()).await;
     assert_eq!(
-        store.graph_get("owner-a", &work).await.unwrap()["workId"],
+        store.graph_get("owner-a", &work).await.unwrap()["planId"],
         work
     );
     assert_eq!(
@@ -400,7 +396,7 @@ async fn cancellation_preflight_releases_budget_and_preserves_cancel() {
         "owner-a",
         &work,
         GraphAction::Start,
-        created["workVersion"].as_u64().unwrap(),
+        created["planVersion"].as_u64().unwrap(),
     )
     .await
     .unwrap();
@@ -411,7 +407,7 @@ async fn cancellation_preflight_releases_budget_and_preserves_cancel() {
         "owner-a",
         &work,
         GraphAction::Cancel,
-        active["workVersion"].as_u64().unwrap(),
+        active["planVersion"].as_u64().unwrap(),
     )
     .await
     .unwrap();
@@ -442,7 +438,7 @@ async fn historical_feedback_keeps_original_revision_and_is_persisted_once() {
         "owner-a",
         &work,
         GraphAction::Start,
-        created["workVersion"].as_u64().unwrap(),
+        created["planVersion"].as_u64().unwrap(),
     )
     .await
     .unwrap();
@@ -451,7 +447,7 @@ async fn historical_feedback_keeps_original_revision_and_is_persisted_once() {
         "owner-a",
         &work,
         GraphAction::Pause,
-        started["workVersion"].as_u64().unwrap(),
+        started["planVersion"].as_u64().unwrap(),
     )
     .await
     .unwrap();
@@ -463,7 +459,7 @@ async fn historical_feedback_keeps_original_revision_and_is_persisted_once() {
             &work,
             &command(
                 GraphAction::Revise,
-                paused["workVersion"].as_u64().unwrap(),
+                paused["planVersion"].as_u64().unwrap(),
                 Some(revised),
             ),
             None,
@@ -495,7 +491,7 @@ async fn failed_verifier_retry_is_bounded_and_deadline_cannot_be_revived() {
         "owner-a",
         &work,
         GraphAction::Start,
-        created["workVersion"].as_u64().unwrap(),
+        created["planVersion"].as_u64().unwrap(),
     )
     .await
     .unwrap();
@@ -520,7 +516,7 @@ async fn failed_verifier_retry_is_bounded_and_deadline_cannot_be_revived() {
         "owner-a",
         &work,
         GraphAction::Retry,
-        failed["workVersion"].as_u64().unwrap(),
+        failed["planVersion"].as_u64().unwrap(),
     )
     .await
     .unwrap();
@@ -582,7 +578,7 @@ async fn operator_can_discard_unknown_content_result_without_erasing_usage() {
         "owner-a",
         &work,
         GraphAction::Start,
-        created["workVersion"].as_u64().unwrap(),
+        created["planVersion"].as_u64().unwrap(),
     )
     .await
     .unwrap();
@@ -598,7 +594,7 @@ async fn operator_can_discard_unknown_content_result_without_erasing_usage() {
         "owner-a",
         &work,
         GraphAction::Reconcile,
-        unknown["workVersion"].as_u64().unwrap(),
+        unknown["planVersion"].as_u64().unwrap(),
     )
     .await
     .unwrap();

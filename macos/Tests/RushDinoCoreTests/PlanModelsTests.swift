@@ -2,20 +2,20 @@ import Foundation
 import XCTest
 @testable import RushDinoCore
 
-final class WorkflowModelsTests: XCTestCase {
-    func testWorkflowListAndGraphDetailDecodeTypedFields() throws {
+final class PlanModelsTests: XCTestCase {
+    func testPlanListAndGraphDetailDecodeTypedFields() throws {
         let listJSON = #"""
-        {"items":[{"workId":"work_1","objective":"Ship feature","state":"running",
-          "reason":null,"workVersion":4,"revisionId":"rev_2","conversationId":"desktop",
+        {"items":[{"planId":"work_1","objective":"Ship feature","state":"running",
+          "reason":null,"planVersion":4,"revisionId":"rev_2","conversationId":"desktop",
           "createdAt":"2026-09-25T09:00:00Z","updatedAt":"2026-09-25T09:01:00Z"}]}
         """#
-        let list = try JSONDecoder().decode(WorkflowListResponse.self, from: Data(listJSON.utf8))
-        XCTAssertEqual(list.items.map(\.workId), ["work_1"])
+        let list = try JSONDecoder().decode(PlanListResponse.self, from: Data(listJSON.utf8))
+        XCTAssertEqual(list.items.map(\.planId), ["work_1"])
         XCTAssertEqual(list.items.first?.conversationId, "desktop")
 
         let detailJSON = #"""
-        {"workId":"work_1","objective":"Ship feature","state":"running","reason":"Node executing",
-         "workVersion":4,"revisionId":"rev_2","conversationId":"desktop",
+        {"planId":"work_1","objective":"Ship feature","state":"running","reason":"Node executing",
+         "planVersion":4,"revisionId":"rev_2","conversationId":"desktop",
          "createdAt":"2026-09-25T09:00:00Z","updatedAt":"2026-09-25T09:01:00Z",
          "verificationMethod":"model_assessed_with_source_quotes",
          "graph":{"schemaVersion":2,"objective":"Ship feature","criteria":["Tests pass"],
@@ -28,7 +28,7 @@ final class WorkflowModelsTests: XCTestCase {
            "error":null,"startedAt":"2026-09-25T09:00:01Z","completedAt":"2026-09-25T09:00:02Z"}],
          "availableActions":["retry"]}
         """#
-        let detail = try JSONDecoder().decode(WorkflowDetail.self, from: Data(detailJSON.utf8))
+        let detail = try JSONDecoder().decode(PlanDetail.self, from: Data(detailJSON.utf8))
         XCTAssertEqual(detail.graph.schemaVersion, 2)
         XCTAssertEqual(detail.graph.nodes.first?.dependsOn, [])
         XCTAssertEqual(detail.graph.nodes.first?.capability, "agent")
@@ -38,15 +38,15 @@ final class WorkflowModelsTests: XCTestCase {
         XCTAssertEqual(detail.currentRevisionAttempts.first?.output, "done")
         XCTAssertEqual(detail.verificationMethod, "model_assessed_with_source_quotes")
         XCTAssertEqual(detail.availableActions, ["retry"])
-        XCTAssertEqual(detail.summary.workVersion, 4)
+        XCTAssertEqual(detail.summary.planVersion, 4)
     }
 
-    func testWorkflowCommandEncodesExpectedVersionAndGraph() throws {
-        let graph = WorkflowGraph(
+    func testPlanCommandEncodesExpectedVersionAndGraph() throws {
+        let graph = PlanGraph(
             schemaVersion: 2,
             objective: "Ship feature",
             criteria: ["Tests pass"],
-            nodes: [WorkflowNode(
+            nodes: [PlanNode(
                 id: "build",
                 instructions: "Build it",
                 capability: "agent",
@@ -59,7 +59,7 @@ final class WorkflowModelsTests: XCTestCase {
             )],
             maxConcurrency: 1
         )
-        let command = WorkflowCommandRequest(
+        let command = PlanCommandRequest(
             action: "revise",
             commandId: "cmd-1",
             expectedVersion: 7,
@@ -71,7 +71,7 @@ final class WorkflowModelsTests: XCTestCase {
         XCTAssertEqual(json["expectedVersion"], .number(7))
         XCTAssertEqual(json["graph"]?["schemaVersion"], .number(2))
 
-        let roundTrip = try JSONDecoder().decode(WorkflowGraph.self, from: JSONEncoder().encode(graph))
+        let roundTrip = try JSONDecoder().decode(PlanGraph.self, from: JSONEncoder().encode(graph))
         let node = try XCTUnwrap(roundTrip.nodes.first)
         XCTAssertEqual(node.capability, "agent")
         XCTAssertEqual(node.agentId, "coder")
@@ -81,14 +81,14 @@ final class WorkflowModelsTests: XCTestCase {
         XCTAssertEqual(node.maxAttempts, 2)
     }
 
-    func testWorkflowLinkParsesOnlyRushDinoWorkflowURLs() throws {
-        let target = try XCTUnwrap(URL(string: "rushdino://workflows/work_42"))
-        let link = try XCTUnwrap(WorkflowLink(url: target))
-        XCTAssertEqual(link.workId, "work_42")
+    func testPlanLinkParsesOnlyRushDinoPlanURLs() throws {
+        let target = try XCTUnwrap(URL(string: "rushdino://plans/work_42"))
+        let link = try XCTUnwrap(PlanLink(url: target))
+        XCTAssertEqual(link.planId, "work_42")
         XCTAssertEqual(link.url?.absoluteString, target.absoluteString)
-        XCTAssertNil(WorkflowLink(url: try XCTUnwrap(URL(string: "https://example.com/workflows/work_42"))))
-        XCTAssertNil(WorkflowLink(url: try XCTUnwrap(URL(string: "rushdino://settings"))))
-        XCTAssertNil(WorkflowLink(url: try XCTUnwrap(URL(string: "rushdino://workflows/work_42/extra"))))
+        XCTAssertNil(PlanLink(url: try XCTUnwrap(URL(string: "https://example.com/plans/work_42"))))
+        XCTAssertNil(PlanLink(url: try XCTUnwrap(URL(string: "rushdino://settings"))))
+        XCTAssertNil(PlanLink(url: try XCTUnwrap(URL(string: "rushdino://plans/work_42/extra"))))
     }
 
     func testConversationListDecodesOwnedSources() throws {

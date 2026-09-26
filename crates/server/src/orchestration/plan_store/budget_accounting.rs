@@ -8,12 +8,12 @@ pub(super) const RESERVATIONS: &str = "SELECT reservation_id, kind, planning, to
 pub(super) async fn summary_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     owner: &str,
-    work_id: &str,
+    plan_id: &str,
     budget: &rushdino_common::PilotBudget,
 ) -> Result<serde_json::Value, StoreError> {
     let rows = sqlx::query(RESERVATIONS)
         .bind(owner)
-        .bind(work_id)
+        .bind(plan_id)
         .fetch_all(&mut **tx)
         .await?;
     let accounted = account(&rows)?;

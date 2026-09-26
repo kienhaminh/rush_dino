@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Loopback workflow/chat contract check using a deterministic provider.
+"""Loopback plan/chat contract check using a deterministic provider.
 
 Build with `cargo build -p rushdino-server`, install Python `websockets`, then
 run this script. It uses a temporary runtime home and never reads operator
@@ -23,11 +23,11 @@ class Provider(BaseHTTPRequestHandler):
   elif last.get('role')=='tool':
    try:value=json.loads(last.get('content',''))
    except Exception:value={}
-   if value.get('reason')=='draft':tools=[{'id':'start-work','type':'function','function':{'name':'work','arguments':json.dumps({'action':'start','workId':value['workId'],'expectedVersion':value['workVersion']})}}];content=''
-   elif value.get('workId'):content='Workflow started: rushdino://workflows/'+value['workId']
+   if value.get('reason')=='draft':tools=[{'id':'start-plan','type':'function','function':{'name':'plan','arguments':json.dumps({'action':'start','planId':value['planId'],'expectedVersion':value['planVersion']})}}];content=''
+   elif value.get('planId'):content='Plan started: rushdino://plans/'+value['planId']
    else:content='Unexpected tool response: '+str(value)
-  elif last.get('role')=='user' and 'Create a workflow' in str(last.get('content')):
-   tools=[{'id':'create-work','type':'function','function':{'name':'work','arguments':json.dumps({'action':'create','graph':graph})}}];content=''
+  elif last.get('role')=='user' and 'Create a plan' in str(last.get('content')):
+   tools=[{'id':'create-plan','type':'function','function':{'name':'plan','arguments':json.dumps({'action':'create','graph':graph})}}];content=''
   msg={'role':'assistant','content':content}
   if tools:msg['tool_calls']=tools
   if body.get('stream'):
@@ -39,7 +39,7 @@ class Provider(BaseHTTPRequestHandler):
   self.send_response(200);self.send_header('Content-Type',kind);self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
 provider=ThreadingHTTPServer(('127.0.0.1',0),Provider);threading.Thread(target=provider.serve_forever,daemon=True).start()
 with socket.socket() as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]
-home=pathlib.Path(tempfile.mkdtemp(prefix='rushdino-workflow-e2e-'));secret=secrets.token_bytes(32)
+home=pathlib.Path(tempfile.mkdtemp(prefix='rushdino-plan-e2e-'));secret=secrets.token_bytes(32)
 (home/'config.toml').write_text(f'''host = "127.0.0.1"
 port = {port}
 default_profile_id = "fixture"
@@ -61,18 +61,18 @@ def get(path):
  with urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}'+path,headers={'Authorization':auth(path)}),timeout=5) as res:return json.load(res)
 async def check():
  async with websockets.connect(f'ws://127.0.0.1:{port}/api/ws/chat',additional_headers={'Authorization':auth('/api/ws/chat')},proxy=None) as ws:
-  await ws.send(json.dumps({'type':'select_conversation','conversation_id':'desktop'}));await ws.send(json.dumps({'conversation_id':'desktop','message':'Create a workflow to draft and review the release summary.'}))
+  await ws.send(json.dumps({'type':'select_conversation','conversation_id':'desktop'}));await ws.send(json.dumps({'conversation_id':'desktop','message':'Create a plan to draft and review the release summary.'}))
   work=None;frames=[]
   async with asyncio.timeout(30):
    async for raw in ws:
     event=json.loads(raw);frames.append(event)
     if event.get('type')=='error':raise RuntimeError(event)
-    if event.get('type')=='tool_end' and event.get('tool_name')=='work':
+    if event.get('type')=='tool_end' and event.get('tool_name')=='plan':
      assert not event.get('is_error'),event
-     value=json.loads(event['result']);work=value.get('workId',work)
-    if event.get('type')=='assistant_message' and event.get('content','').startswith('Workflow started:'):break
+     value=json.loads(event['result']);work=value.get('planId',work)
+    if event.get('type')=='assistant_message' and event.get('content','').startswith('Plan started:'):break
   assert work,(frames,requests_seen)
-  assert get('/api/workflows/'+work)['state']=='executing', 'workflow must still be running during foreground chat'
+  assert get('/api/plans/'+work)['state']=='executing', 'plan must still be running during foreground chat'
   await ws.send(json.dumps({'conversation_id':'desktop','message':'ping'}))
   responsive=False
   async with asyncio.timeout(20):
@@ -81,18 +81,18 @@ async def check():
     if event.get('type')=='assistant_message' and event.get('content')=='Chat remains responsive.':responsive=True;break
   assert responsive
  for _ in range(100):
-  detail=get('/api/workflows/'+work)
+  detail=get('/api/plans/'+work)
   if detail['state'] in ('completed','failed','unknown'):break
   await asyncio.sleep(.1)
  assert detail['state']=='completed',detail
  for _ in range(30):
-  history=get('/api/conversations/desktop')['messages'];finals=[m for m in history if m['content'].startswith('[Workflow:')]
+  history=get('/api/conversations/desktop')['messages'];finals=[m for m in history if m['content'].startswith('[Plan:')]
   if finals:break
   await asyncio.sleep(.1)
  assert len(finals)==1,finals
  assert not get('/api/conversations/main')['messages']
  assert len(detail['attempts'])==3,detail
- result={'status':'passed','workId':work,'state':detail['state'],'attempts':len(detail['attempts']),'chat_responsive':responsive,'source_isolation':True,'one_persisted_result':True,'provider_requests':len(requests_seen),'runtime_home':str(home)}
+ result={'status':'passed','planId':work,'state':detail['state'],'attempts':len(detail['attempts']),'chat_responsive':responsive,'source_isolation':True,'one_persisted_result':True,'provider_requests':len(requests_seen),'runtime_home':str(home)}
  (home/'result.json').write_text(json.dumps(result,indent=2));print(json.dumps(result))
 try:
  for _ in range(100):
