@@ -19,7 +19,7 @@ pub struct SpendLedger {
     pool: SqlitePool,
     limits: RwLock<LimitsConfig>,
     price: Pricer,
-    kill_switch: Option<Arc<KillSwitch>>,
+    kill_switch: Arc<KillSwitch>,
 }
 
 #[derive(Default)]
@@ -89,22 +89,22 @@ const TOTALS: &str = "\
         ELSE estimated_tokens END),0) AS metered_tokens";
 
 impl SpendLedger {
-    pub fn new(pool: SqlitePool, limits: LimitsConfig, price: Pricer) -> Self {
+    pub fn new(
+        pool: SqlitePool,
+        limits: LimitsConfig,
+        price: Pricer,
+        kill_switch: Arc<KillSwitch>,
+    ) -> Self {
         Self {
             pool,
             limits: RwLock::new(limits),
             price,
-            kill_switch: None,
+            kill_switch,
         }
     }
 
-    pub fn with_kill_switch(mut self, kill_switch: Arc<KillSwitch>) -> Self {
-        self.kill_switch = Some(kill_switch);
-        self
-    }
-
-    pub(super) fn kill_switch(&self) -> Option<&Arc<KillSwitch>> {
-        self.kill_switch.as_ref()
+    pub(super) fn kill_switch(&self) -> &Arc<KillSwitch> {
+        &self.kill_switch
     }
 
     pub fn set_limits(&self, limits: LimitsConfig) {

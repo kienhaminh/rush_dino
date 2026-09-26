@@ -27,10 +27,25 @@ pub enum AppError {
     #[error("budget_exceeded: {0}")]
     BudgetExceeded(String),
     /// Autonomous work refused or aborted by the kill switch or an auto-pause.
-    #[error("{0}")]
-    Halted(String),
+    #[error("{}: {1}", .0.as_str())]
+    Halted(HaltReason, String),
     #[error("loop detected: {0}")]
     LoopStall(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HaltReason {
+    KillSwitch,
+    AgentPaused,
+}
+
+impl HaltReason {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::KillSwitch => "kill_switch",
+            Self::AgentPaused => "agent_paused",
+        }
+    }
 }
 
 pub type Result<T> = std::result::Result<T, AppError>;
@@ -65,7 +80,7 @@ impl IntoResponse for AppError {
             Self::Validation(_) => StatusCode::BAD_REQUEST,
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::BudgetExceeded(_) => StatusCode::TOO_MANY_REQUESTS,
-            Self::Halted(_) => StatusCode::LOCKED,
+            Self::Halted(..) => StatusCode::LOCKED,
             Self::Config(_)
             | Self::Provider(_)
             | Self::ProviderFailed(_)

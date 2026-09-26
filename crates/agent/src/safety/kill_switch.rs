@@ -3,7 +3,7 @@ use std::future::Future;
 use chrono::Utc;
 use rushdino_common::Result;
 use serde::Serialize;
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 use tokio::sync::watch;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -49,15 +49,20 @@ impl KillSwitch {
         })
     }
 
+    /// Reads the engaged flag inside the caller's transaction.
+    pub async fn engaged_tx(tx: &mut Transaction<'_, Sqlite>) -> sqlx::Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM kill_switch WHERE singleton = 1 AND engaged = 1)",
+        )
+        .fetch_one(&mut **tx)
+        .await
+    }
+
     /// Writes the row and, on a change, its `control` Span; a running server
     /// applies it through [`KillSwitch::set`].
     pub async fn write(pool: &SqlitePool, engaged: bool, actor: &str) -> Result<KillSwitchState> {
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-        let was_engaged: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM kill_switch WHERE singleton = 1 AND engaged = 1)",
-        )
-        .fetch_one(&mut *tx)
-        .await?;
+        let was_engaged = Self::engaged_tx(&mut tx).await?;
         sqlx::query(
             "INSERT INTO kill_switch (singleton, engaged, changed_by, changed_at) VALUES (1, ?1, ?2, ?3) \
              ON CONFLICT(singleton) DO UPDATE SET engaged = ?1, changed_by = ?2, changed_at = ?3",

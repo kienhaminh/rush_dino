@@ -2,6 +2,7 @@
 use rushdino_common::{config::ProviderProfile, db, init, AppConfig, CredentialsConfig};
 use std::{path::Path, sync::Arc};
 
+pub mod server;
 pub mod signed;
 pub mod two_part_plan;
 

@@ -18,6 +18,25 @@ pub async fn serve(app: Router) -> String {
     format!("http://{addr}")
 }
 
+pub fn authorization(secret: &str, method: &str, path: &str, body: &[u8]) -> String {
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock after epoch")
+        .as_secs();
+    let nonce = uuid::Uuid::new_v4().to_string();
+    let signature = compute_hmac(
+        secret.as_bytes(),
+        &canonical_message(timestamp, &nonce, method, path, body),
+    );
+    format!("HMAC-SHA256 {timestamp}.{nonce}.{signature}")
+}
+
+/// The request path a server signs: no origin, no query string.
+pub fn path_of(url: &str) -> String {
+    let path = url.splitn(4, '/').nth(3).unwrap_or_default();
+    format!("/{}", path.split('?').next().unwrap_or_default())
+}
+
 pub struct Signed {
     pub base: String,
     secret: String,
@@ -34,55 +53,57 @@ impl Signed {
     }
 
     fn authorization(&self, method: &str, path: &str, body: &[u8]) -> String {
-        let timestamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock after epoch")
-            .as_secs();
-        let nonce = uuid::Uuid::new_v4().to_string();
-        let signature = compute_hmac(
-            self.secret.as_bytes(),
-            &canonical_message(timestamp, &nonce, method, path, body),
+        authorization(&self.secret, method, path, body)
+    }
+
+    /// Sends a signed request and returns the status and JSON body without asserting.
+    pub async fn call(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> (reqwest::StatusCode, Value) {
+        let url = format!("{}{path}", self.base);
+        let bytes = body
+            .as_ref()
+            .map(|body| serde_json::to_vec(body).expect("serialize body"))
+            .unwrap_or_default();
+        let mut request = self.client.request(method.clone(), &url).header(
+            "authorization",
+            self.authorization(method.as_str(), &path_of(&url), &bytes),
         );
-        format!("HMAC-SHA256 {timestamp}.{nonce}.{signature}")
+        if body.is_some() {
+            request = request
+                .header("content-type", "application/json")
+                .body(bytes);
+        }
+        let response = request.send().await.expect("request");
+        let status = response.status();
+        (status, response.json().await.unwrap_or(Value::Null))
     }
 
     pub async fn get(&self, path: &str) -> Value {
-        let response = self
-            .client
-            .get(format!("{}{path}", self.base))
-            .header(
-                "authorization",
-                self.authorization("GET", path.split('?').next().unwrap_or(path), b""),
-            )
-            .send()
-            .await
-            .expect("GET");
-        assert!(
-            response.status().is_success(),
-            "GET {path}: {}",
-            response.status()
-        );
-        response.json().await.expect("JSON body")
+        let (status, body) = self.call(reqwest::Method::GET, path, None).await;
+        assert!(status.is_success(), "GET {path}: {status} {body}");
+        body
     }
 
     pub async fn send(&self, method: reqwest::Method, path: &str, body: Value) -> Value {
-        let bytes = serde_json::to_vec(&body).expect("serialize body");
-        let response = self
-            .client
-            .request(method.clone(), format!("{}{path}", self.base))
-            .header("content-type", "application/json")
-            .header(
-                "authorization",
-                self.authorization(method.as_str(), path, &bytes),
-            )
-            .body(bytes)
+        let (status, response) = self.call(method.clone(), path, Some(body)).await;
+        assert!(status.is_success(), "{method} {path}: {status} {response}");
+        response
+    }
+
+    pub async fn post(&self, path: &str, body: Value) -> Value {
+        self.send(reqwest::Method::POST, path, body).await
+    }
+
+    pub async fn healthy(&self) -> bool {
+        self.client
+            .get(format!("{}/healthz", self.base))
             .send()
             .await
-            .expect("request");
-        let status = response.status();
-        let body: Value = response.json().await.unwrap_or(Value::Null);
-        assert!(status.is_success(), "{method} {path}: {status} {body}");
-        body
+            .is_ok()
     }
 
     /// One chat turn over WebSocket; returns the final assistant message.

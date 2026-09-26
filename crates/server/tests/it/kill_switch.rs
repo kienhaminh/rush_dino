@@ -47,9 +47,11 @@ use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
-use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
 use serde_json::{json, Value};
-use tokio::net::TcpListener;
+use support::{
+    server::{open_db, start_server, wait_until, write_artifact},
+    signed::{serve, Signed},
+};
 
 const MODEL: &str = "gpt-6-astra";
 const SECRET: &str = "kill-switch-operator-secret";
@@ -211,81 +213,9 @@ async fn always_failing(State(mock): State<Arc<Mock>>) -> Response {
         .into_response()
 }
 
-async fn serve(app: Router) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
-    format!("http://{addr}")
-}
+type Api = Signed;
 
-fn authorization(method: &str, path: &str, body: &[u8]) -> String {
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("clock after epoch")
-        .as_secs();
-    let nonce = uuid::Uuid::new_v4().to_string();
-    let signature = compute_hmac(
-        SECRET.as_bytes(),
-        &canonical_message(timestamp, &nonce, method, path, body),
-    );
-    format!("HMAC-SHA256 {timestamp}.{nonce}.{signature}")
-}
-
-fn path_of(url: &str) -> String {
-    let path = url.splitn(4, '/').nth(3).unwrap_or_default();
-    format!("/{}", path.split('?').next().unwrap_or_default())
-}
-
-struct Api {
-    client: reqwest::Client,
-    base: String,
-}
-
-impl Api {
-    fn new(base: String) -> Self {
-        Self {
-            client: reqwest::Client::new(),
-            base,
-        }
-    }
-
-    async fn call(
-        &self,
-        method: reqwest::Method,
-        path: &str,
-        body: Option<Value>,
-    ) -> (StatusCode, Value) {
-        let url = format!("{}{path}", self.base);
-        let bytes = body
-            .as_ref()
-            .map(|body| serde_json::to_vec(body).expect("serialize"))
-            .unwrap_or_default();
-        let mut request = self.client.request(method.clone(), &url).header(
-            "authorization",
-            authorization(method.as_str(), &path_of(&url), &bytes),
-        );
-        if body.is_some() {
-            request = request
-                .header("content-type", "application/json")
-                .body(bytes);
-        }
-        let response = request.send().await.expect("request");
-        let status = StatusCode::from_u16(response.status().as_u16()).expect("status");
-        (status, response.json().await.unwrap_or(Value::Null))
-    }
-
-    async fn get(&self, path: &str) -> Value {
-        let (status, body) = self.call(reqwest::Method::GET, path, None).await;
-        assert!(status.is_success(), "GET {path}: {status} {body}");
-        body
-    }
-
-    async fn post(&self, path: &str, body: Value) -> Value {
-        let (status, response) = self.call(reqwest::Method::POST, path, Some(body)).await;
-        assert!(status.is_success(), "POST {path}: {status} {response}");
-        response
-    }
-
+impl Signed {
     async fn chat(&self, message: &str) -> Value {
         self.post(
             "/api/chat",
@@ -331,7 +261,7 @@ impl Api {
             .await
     }
 
-    async fn wait_for_plan(&self, plan: &str, state: &str, reason: &str) -> Value {
+    async fn wait_for_plan_reason(&self, plan: &str, state: &str, reason: &str) -> Value {
         let mut last = Value::Null;
         for _ in 0..300 {
             last = self.plan(plan).await;
@@ -342,20 +272,6 @@ impl Api {
         }
         panic!("plan never reached {state}/{reason}: {last}")
     }
-}
-
-async fn wait_until<T, F, Fut>(what: &str, mut probe: F) -> T
-where
-    F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = Option<T>>,
-{
-    for _ in 0..300 {
-        if let Some(value) = probe().await {
-            return value;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    panic!("timed out waiting for {what}");
 }
 
 fn mock_config(home: &Path, kind: Provider, base_url: String) -> (AppConfig, CredentialsConfig) {
@@ -400,17 +316,6 @@ async fn mock_provider(mock: Arc<Mock>) -> String {
     format!("{base}/v1")
 }
 
-async fn open_db(home: &Path) -> sqlx::SqlitePool {
-    rushdino_common::db::init_pool(&home.join("data.db"))
-        .await
-        .expect("open database")
-}
-
-fn write_artifact(name: &str, artifact: &Value) {
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    std::fs::write(&path, serde_json::to_string_pretty(artifact).unwrap()).expect("write artifact");
-}
-
 async fn cron_runs(api: &Api, job: &str) -> Vec<Value> {
     api.get(&format!("/api/cron/{job}/runs")).await["items"]
         .as_array()
@@ -429,7 +334,7 @@ async fn engaging_pauses_plans_aborts_calls_blocks_cron_and_release_resumes_only
         mock_provider(mock.clone()).await,
     );
     let app = support::build_test_app(home.path(), config, credentials).await;
-    let api = Api::new(serve(app).await);
+    let api = Api::new(serve(app).await, SECRET);
     let db = open_db(home.path()).await;
 
     let cron = api
@@ -477,7 +382,7 @@ async fn engaging_pauses_plans_aborts_calls_blocks_cron_and_release_resumes_only
         (mock.cancelled.load(Ordering::SeqCst) == 2).then_some(())
     })
     .await;
-    api.wait_for_plan(&killed_plan, "waiting_for_input", "kill_switch")
+    api.wait_for_plan_reason(&killed_plan, "waiting_for_input", "kill_switch")
         .await;
     let paused = wait_until("the killed attempt to be closed", || async {
         let detail = api.plan(&killed_plan).await;
@@ -537,7 +442,7 @@ async fn engaging_pauses_plans_aborts_calls_blocks_cron_and_release_resumes_only
     assert_eq!(released["resumedPlans"], json!([killed_plan]), "{released}");
 
     let completed = api
-        .wait_for_plan(&killed_plan, "completed", "criteria_verified")
+        .wait_for_plan_reason(&killed_plan, "completed", "criteria_verified")
         .await;
     let operator_after = api.plan(&operator_plan).await;
     assert_eq!(
@@ -572,37 +477,6 @@ async fn engaging_pauses_plans_aborts_calls_blocks_cron_and_release_resumes_only
     );
 }
 
-struct ServerProcess {
-    child: tokio::process::Child,
-    api: Api,
-}
-
-async fn start_server(home: &Path, port: u16) -> ServerProcess {
-    let child = tokio::process::Command::new(env!("CARGO_BIN_EXE_rushdino-server"))
-        .env("RUSHDINO_HOME", home)
-        .env("RUST_LOG", "warn")
-        .kill_on_drop(true)
-        .spawn()
-        .expect("spawn rushdino-server");
-    let api = Api::new(format!("http://127.0.0.1:{port}"));
-    wait_until("server to answer /healthz", || async {
-        api.client
-            .get(format!("{}/healthz", api.base))
-            .send()
-            .await
-            .ok()
-            .map(|_| ())
-    })
-    .await;
-    ServerProcess { child, api }
-}
-
-impl ServerProcess {
-    async fn kill(mut self) {
-        self.child.kill().await.expect("kill server");
-    }
-}
-
 #[tokio::test]
 async fn kill_switch_stays_engaged_across_a_server_restart() {
     let home = tempfile::tempdir().expect("temp home");
@@ -631,7 +505,7 @@ async fn kill_switch_stays_engaged_across_a_server_restart() {
     )
     .expect("seed agent");
 
-    let first = start_server(home.path(), port).await;
+    let first = start_server(home.path(), port, SECRET).await;
     let plan = first.api.start_new_plan("draft plan").await;
     wait_until("node call to hang", || async {
         (mock.hung.load(Ordering::SeqCst) == 1).then_some(())
@@ -645,13 +519,13 @@ async fn kill_switch_stays_engaged_across_a_server_restart() {
         .expect("engage while down");
     db.close().await;
 
-    let second = start_server(home.path(), port).await;
+    let second = start_server(home.path(), port, SECRET).await;
     let after_crash = second.api.get("/api/system/kill-switch").await;
     assert_eq!(after_crash["engaged"], true, "{after_crash}");
     assert_eq!(after_crash["changedBy"], "operator:cli", "{after_crash}");
     let recovered = second
         .api
-        .wait_for_plan(&plan, "waiting_for_input", "kill_switch")
+        .wait_for_plan_reason(&plan, "waiting_for_input", "kill_switch")
         .await;
     assert_eq!(recovered["attempts"][0]["status"], "failed", "{recovered}");
     assert_eq!(
@@ -660,7 +534,7 @@ async fn kill_switch_stays_engaged_across_a_server_restart() {
     );
     second.kill().await;
 
-    let third = start_server(home.path(), port).await;
+    let third = start_server(home.path(), port, SECRET).await;
     let after_restart = third.api.get("/api/system/kill-switch").await;
     assert_eq!(after_restart["engaged"], true, "{after_restart}");
     assert_eq!(
@@ -670,7 +544,7 @@ async fn kill_switch_stays_engaged_across_a_server_restart() {
     );
     let still_paused = third
         .api
-        .wait_for_plan(&plan, "waiting_for_input", "kill_switch")
+        .wait_for_plan_reason(&plan, "waiting_for_input", "kill_switch")
         .await;
     third.kill().await;
 
@@ -681,12 +555,12 @@ async fn kill_switch_stays_engaged_across_a_server_restart() {
     db.close().await;
     mock.hang.store(false, Ordering::SeqCst);
 
-    let fourth = start_server(home.path(), port).await;
+    let fourth = start_server(home.path(), port, SECRET).await;
     let released = fourth.api.get("/api/system/kill-switch").await;
     assert_eq!(released["engaged"], false, "{released}");
     let completed = fourth
         .api
-        .wait_for_plan(&plan, "completed", "criteria_verified")
+        .wait_for_plan_reason(&plan, "completed", "criteria_verified")
         .await;
     fourth.kill().await;
 
@@ -717,7 +591,7 @@ async fn failing_cron_jobs_and_agents_are_auto_paused_and_resume_resets_them() {
     let (config, credentials) = mock_config(home.path(), Provider::Anthropic, provider);
     assert_eq!(config.limits.consecutive_failures_before_pause, 3);
     let app = support::build_test_app(home.path(), config, credentials).await;
-    let api = Api::new(serve(app).await);
+    let api = Api::new(serve(app).await, SECRET);
 
     let job = api
         .post(

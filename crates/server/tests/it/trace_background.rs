@@ -20,8 +20,9 @@ use std::time::Duration;
 use axum::{response::Response, routing::post, Json, Router};
 use serde_json::{json, Value};
 
+use crate::support::server::write_artifact;
 use crate::trace_autonomous::{
-    children_of, get, post_json, start_app_with, text, text_of, tool_call, turn, write_artifact,
+    children_of, get, post_json, start_app_with, text, text_of, tool_call, turn,
 };
 
 async fn mock_completions(Json(body): Json<Value>) -> Response {

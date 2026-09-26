@@ -2,6 +2,7 @@
 //! system prompt plus the last 8 exchanges. Writes the captured payload sizes
 //! to `$CARGO_TARGET_TMPDIR/model_switch_context.json`.
 use crate::support;
+use crate::support::signed::serve;
 
 use std::{
     path::Path,
@@ -11,7 +12,6 @@ use std::{
 use axum::{extract::State, routing::post, Json, Router};
 use rushdino_common::config::{AuthMethod, Provider, ProviderProfile};
 use serde_json::{json, Value};
-use tokio::net::TcpListener;
 
 type Captured = Arc<Mutex<Vec<Value>>>;
 
@@ -27,13 +27,6 @@ async fn mock_completions(State(captured): State<Captured>, Json(body): Json<Val
         "choices": [{"index": 0, "delta": {"content": reply}, "finish_reason": "stop"}],
     });
     format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
-
-async fn serve(app: Router) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
-    format!("http://{addr}")
 }
 
 fn profile(id: &str, model: &str, base_url: &str) -> ProviderProfile {

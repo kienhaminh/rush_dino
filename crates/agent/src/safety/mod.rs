@@ -6,21 +6,24 @@ pub(crate) use auto_pause::health_of;
 pub use auto_pause::{AutoPause, ItemHealth, ItemKind, AUTO_PAUSED_FAILURES};
 pub use kill_switch::{KillSwitch, KillSwitchState};
 
-use rushdino_common::AppError;
+use rushdino_common::{AppError, HaltReason};
 
-pub const KILL_SWITCH: &str = "kill_switch";
-pub const AGENT_PAUSED: &str = "agent_paused";
+pub const KILL_SWITCH: &str = HaltReason::KillSwitch.as_str();
+pub const AGENT_PAUSED: &str = HaltReason::AgentPaused.as_str();
 
 pub fn halted() -> AppError {
-    AppError::Halted(format!("{KILL_SWITCH}: autonomous work is halted"))
+    AppError::Halted(
+        HaltReason::KillSwitch,
+        "autonomous work is halted".to_owned(),
+    )
 }
 
 pub fn agent_paused(agent: &str) -> AppError {
-    AppError::Halted(format!("{AGENT_PAUSED}: agent {agent} is paused"))
+    AppError::Halted(HaltReason::AgentPaused, format!("agent {agent} is paused"))
 }
 
 pub fn is_halted(error: &AppError) -> bool {
-    matches!(error, AppError::Halted(message) if message.starts_with(KILL_SWITCH))
+    matches!(error, AppError::Halted(HaltReason::KillSwitch, _))
 }
 
 pub struct Safety {
@@ -29,6 +32,16 @@ pub struct Safety {
 }
 
 impl Safety {
+    pub async fn load(
+        pool: sqlx::SqlitePool,
+        failures_before_pause: u32,
+    ) -> rushdino_common::Result<Self> {
+        Ok(Self {
+            kill_switch: std::sync::Arc::new(KillSwitch::load(pool.clone()).await?),
+            auto_pause: std::sync::Arc::new(AutoPause::new(pool, failures_before_pause)),
+        })
+    }
+
     /// Counts one Agent run toward its auto-pause; logs instead of failing the caller.
     pub async fn record_agent(&self, agent: &str, run_id: &str, failed: bool) {
         let recorded = if failed {
@@ -56,4 +69,13 @@ impl Safety {
             outcome => self.record_agent(agent, run_id, outcome.is_err()).await,
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) async fn test_safety() -> std::sync::Arc<Safety> {
+    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let threshold =
+        rushdino_common::config::LimitsConfig::default().consecutive_failures_before_pause;
+    std::sync::Arc::new(Safety::load(pool, threshold).await.unwrap())
 }

@@ -233,7 +233,7 @@ pub fn build_engine_deps(
             task_memory: task_memory.clone(),
             conversation: conversation.clone(),
             home_dir: home_dir.clone(),
-            safety: Some(safety.clone()),
+            safety: safety.clone(),
         });
         registry.register(cron_manage_tool(
             cron_manager.clone(),

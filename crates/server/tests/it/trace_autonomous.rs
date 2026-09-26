@@ -23,6 +23,7 @@
 //! Writes `trace_plan_run.json`, `trace_cron.json`, `trace_cron_plan.json`,
 //! `trace_delegation.json`, and `trace_retention.json` to `$CARGO_TARGET_TMPDIR`.
 use crate::support;
+use crate::support::{server::write_artifact, signed, signed::serve};
 
 use std::{path::Path, time::Duration};
 
@@ -37,17 +38,15 @@ use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
-use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
 use serde_json::{json, Value};
 use sqlx::Row;
-use tokio::net::TcpListener;
 use tokio_tungstenite::{
     connect_async,
     tungstenite::{client::IntoClientRequest, Message},
 };
 
 const MODEL: &str = "gpt-6-astra";
-const SECRET: &str = "trace-autonomous-secret";
+pub(crate) const SECRET: &str = "trace-autonomous-secret";
 
 pub(crate) fn text_of(message: &Value) -> String {
     match &message["content"] {
@@ -149,35 +148,13 @@ pub(crate) fn tool_call(name: &str, arguments: Value) -> Response {
     }))
 }
 
-pub(crate) async fn serve(app: Router) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
-    format!("http://{addr}")
-}
-
-pub(crate) fn authorization(method: &str, path: &str, body: &[u8]) -> String {
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("clock after epoch")
-        .as_secs();
-    let nonce = uuid::Uuid::new_v4().to_string();
-    let signature = compute_hmac(
-        SECRET.as_bytes(),
-        &canonical_message(timestamp, &nonce, method, path, body),
-    );
-    format!("HMAC-SHA256 {timestamp}.{nonce}.{signature}")
-}
-
-fn path_of(url: &str) -> String {
-    let path = url.splitn(4, '/').nth(3).unwrap_or_default();
-    format!("/{}", path.split('?').next().unwrap_or_default())
-}
-
 pub(crate) async fn get(client: &reqwest::Client, url: String) -> Value {
     let response = client
         .get(&url)
-        .header("authorization", authorization("GET", &path_of(&url), b""))
+        .header(
+            "authorization",
+            signed::authorization(SECRET, "GET", &signed::path_of(&url), b""),
+        )
         .send()
         .await
         .expect("GET");
@@ -196,7 +173,7 @@ pub(crate) async fn post_json(client: &reqwest::Client, url: String, body: Value
         .header("content-type", "application/json")
         .header(
             "authorization",
-            authorization("POST", &path_of(&url), &bytes),
+            signed::authorization(SECRET, "POST", &signed::path_of(&url), &bytes),
         )
         .body(bytes)
         .send()
@@ -213,7 +190,9 @@ pub(crate) async fn turn(base: &str, message: &str) {
     let mut request = ws_url.into_client_request().expect("websocket request");
     request.headers_mut().insert(
         "authorization",
-        authorization("GET", "/api/ws/chat", b"").parse().unwrap(),
+        signed::authorization(SECRET, "GET", "/api/ws/chat", b"")
+            .parse()
+            .unwrap(),
     );
     let (mut socket, _) = connect_async(request).await.expect("connect websocket");
     socket
@@ -275,11 +254,6 @@ pub(crate) async fn start_app_with(home: &Path, mock: Router) -> String {
         },
     );
     serve(support::build_test_app(home, config, credentials).await).await
-}
-
-pub(crate) fn write_artifact(name: &str, payload: &Value) {
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    std::fs::write(&path, serde_json::to_string_pretty(payload).unwrap()).expect("write artifact");
 }
 
 pub(crate) fn children_of(node: &Value) -> Vec<&Value> {

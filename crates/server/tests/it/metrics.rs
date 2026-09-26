@@ -2,6 +2,7 @@
 //! a zero-filled timeline per range, and the per-model breakdown. Writes the
 //! 24h response to `$CARGO_TARGET_TMPDIR/metrics.json`.
 use crate::support;
+use crate::support::signed::serve;
 
 use std::{path::Path, time::Duration};
 
@@ -9,7 +10,6 @@ use axum::{routing::post, Json, Router};
 use futures::{SinkExt, StreamExt};
 use rushdino_common::config::{AuthMethod, Provider, ProviderProfile};
 use serde_json::{json, Value};
-use tokio::net::TcpListener;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 async fn mock_completions(Json(_body): Json<Value>) -> String {
@@ -30,13 +30,6 @@ async fn mock_completions(Json(_body): Json<Value>) -> String {
         },
     });
     format!("data: {text}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
-}
-
-async fn serve(app: Router) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
-    format!("http://{addr}")
 }
 
 async fn chat_over_socket(base: &str, conversation_id: &str) {

@@ -4,6 +4,7 @@
 //! a hung agent whose process group is killed on timeout, and a refused `/`.
 //! Writes the tool results to `$CARGO_TARGET_TMPDIR/coding_agent_runs.json`.
 use crate::support;
+use crate::support::signed::serve;
 
 use std::{
     os::unix::fs::PermissionsExt,
@@ -19,7 +20,6 @@ use rushdino_common::{
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
-use tokio::net::TcpListener;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
@@ -67,13 +67,6 @@ async fn mock_completions(State(requests): State<Requests>, Json(body): Json<Val
         json!({"choices": [{"index": 0, "delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}]})
     };
     format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
-
-async fn serve(app: Router) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
-    format!("http://{addr}")
 }
 
 /// Sends `args` as the chat message (the mock turns it into the tool call),

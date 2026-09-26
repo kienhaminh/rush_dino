@@ -53,11 +53,7 @@ async fn admit(provider: &Provider, request: &ChatRequest) -> Result<Option<Rese
         tracing::warn!(model = provider.model(), "LLM call outside a spend scope");
         return Ok(None);
     };
-    let kill = scope
-        .ledger
-        .kill_switch()
-        .filter(|_| scope.origin != Origin::Interactive)
-        .cloned();
+    let kill = (scope.origin != Origin::Interactive).then(|| scope.ledger.kill_switch().clone());
     if kill.as_ref().is_some_and(|kill| kill.engaged()) {
         return Err(crate::safety::halted());
     }

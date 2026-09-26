@@ -1,6 +1,7 @@
 //! Durable plan authority: operator identity, graph dispatch ownership and Plan storage.
 #[path = "orchestration/activation.rs"]
 mod activation;
+mod plan_dispatch;
 mod plan_service;
 mod plan_store;
 pub(crate) mod plan_trace;
@@ -54,21 +55,19 @@ impl OrchestrationService {
         )
         .ok()
         .map(Arc::new);
-        let safety = Arc::new(rushdino_agent::safety::Safety {
-            kill_switch: Arc::new(rushdino_agent::safety::KillSwitch::load(pool.clone()).await?),
-            auto_pause: Arc::new(rushdino_agent::safety::AutoPause::new(
+        let safety = Arc::new(
+            rushdino_agent::safety::Safety::load(
                 pool.clone(),
                 config.limits.consecutive_failures_before_pause,
-            )),
-        });
-        let spend = Arc::new(
-            rushdino_agent::spend::SpendLedger::new(
-                pool.clone(),
-                config.limits.clone(),
-                crate::usage_pricing::usage_cost_usd,
             )
-            .with_kill_switch(safety.kill_switch.clone()),
+            .await?,
         );
+        let spend = Arc::new(rushdino_agent::spend::SpendLedger::new(
+            pool.clone(),
+            config.limits.clone(),
+            crate::usage_pricing::usage_cost_usd,
+            safety.kill_switch.clone(),
+        ));
         Ok(Self {
             store: plan_store::PlanStore::new(pool.clone()).with_spend(spend.clone()),
             spend,

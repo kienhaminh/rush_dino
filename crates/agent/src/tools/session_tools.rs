@@ -359,7 +359,7 @@ mod tests {
             task_memory: Arc::new(AgentTaskMemory::new(dir.clone())),
             conversation: conversation.clone(),
             home_dir: dir.clone(),
-            safety: None,
+            safety: crate::safety::test_safety().await,
         };
 
         // Execute — will return an error from the network layer, but the agent

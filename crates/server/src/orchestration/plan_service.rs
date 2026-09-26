@@ -2,11 +2,11 @@ use super::{
     plan_store::graph::{GraphAction, GraphAdmission, GraphCommand},
     OrchestrationService,
 };
-use rushdino_agent::{safety::ItemKind, PlanToolContext};
+use rushdino_agent::PlanToolContext;
 use rushdino_common::{AppError, Result};
 use serde_json::{json, Value};
 use sqlx::Row;
-use std::sync::{Arc, Weak};
+use std::sync::Weak;
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -15,11 +15,6 @@ pub(crate) struct KillSwitchChange {
     state: rushdino_agent::safety::KillSwitchState,
     paused_plans: Vec<String>,
     resumed_plans: Vec<String>,
-}
-
-struct GraphDispatcher {
-    store: super::plan_store::PlanStore,
-    safety: Arc<rushdino_agent::safety::Safety>,
 }
 
 impl OrchestrationService {
@@ -322,7 +317,10 @@ impl OrchestrationService {
         })
     }
 
-    async fn apply_kill_switch(&self, engaged: bool) -> Result<(Vec<String>, Vec<String>)> {
+    pub(super) async fn apply_kill_switch(
+        &self,
+        engaged: bool,
+    ) -> Result<(Vec<String>, Vec<String>)> {
         Ok(if engaged {
             let paused = self.store.graph_pause_for_kill_switch().await;
             (paused.map_err(store_error)?, Vec::new())
@@ -330,257 +328,6 @@ impl OrchestrationService {
             let resumed = self.store.graph_resume_after_kill_switch().await;
             (Vec::new(), resumed.map_err(store_error)?)
         })
-    }
-
-    pub(crate) async fn start_graph_dispatch(
-        self: &Arc<Self>,
-        runtime: Weak<crate::runtime_state::RuntimeState>,
-        broadcast: tokio::sync::broadcast::Sender<Value>,
-    ) -> Result<()> {
-        let _ = self.runtime.set(runtime.clone());
-        if self.graph_ownership.is_none() {
-            return Ok(());
-        }
-        self.apply_kill_switch(self.safety.kill_switch.engaged())
-            .await?;
-        self.store.graph_recover().await.map_err(store_error)?;
-        let mut last_trace_sweep = std::time::Instant::now() - std::time::Duration::from_secs(60);
-        let mut recovered_traces = false;
-        // Graph tasks must not keep the dispatcher lock after the application drops.
-        let ownership = Arc::downgrade(self.graph_ownership.as_ref().expect("ownership checked"));
-        let service = Arc::new(GraphDispatcher {
-            store: self.store.clone(),
-            safety: self.safety.clone(),
-        });
-        tokio::spawn(async move {
-            let semaphore = Arc::new(tokio::sync::Semaphore::new(4));
-            loop {
-                if runtime.strong_count() == 0 {
-                    break;
-                }
-                let Some(dispatch_guard) = ownership.upgrade() else {
-                    break;
-                };
-                if let Err(error) = service.store.graph_expire().await {
-                    tracing::warn!("plan deadline enforcement: {error}");
-                }
-                match service.store.graph_publish().await {
-                    Ok(frames) => {
-                        for frame in frames {
-                            let _ = broadcast.send(frame);
-                        }
-                    }
-                    Err(error) => tracing::warn!("plan transcript delivery: {error}"),
-                }
-                let Some(runtime) = runtime.upgrade() else {
-                    break;
-                };
-                let Some(engine) = runtime.engine_opt() else {
-                    drop(runtime);
-                    drop(dispatch_guard);
-                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                    continue;
-                };
-                let profile = runtime.status().effective_profile_id;
-                drop(runtime);
-                if !recovered_traces {
-                    recovered_traces = true;
-                    super::plan_trace::close_interrupted_attempts(
-                        service.store.pool(),
-                        engine.trace_store(),
-                    )
-                    .await;
-                }
-                if last_trace_sweep.elapsed() >= std::time::Duration::from_secs(1) {
-                    last_trace_sweep = std::time::Instant::now();
-                    super::plan_trace::close_settled_runs(
-                        service.store.pool(),
-                        engine.trace_store(),
-                    )
-                    .await;
-                }
-                if service.safety.kill_switch.engaged() {
-                    drop(dispatch_guard);
-                    drop(engine);
-                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                    continue;
-                }
-                let Ok(permit) = semaphore.clone().try_acquire_owned() else {
-                    drop(dispatch_guard);
-                    drop(engine);
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                    continue;
-                };
-                match service
-                    .store
-                    .graph_claim(engine.plan_provider(), engine.plan_subscription())
-                    .await
-                {
-                    Ok(Some(launch)) => {
-                        let service = service.clone();
-                        tokio::spawn(async move {
-                            let _permit = permit;
-                            let _ownership = dispatch_guard;
-                            let pool = service.store.pool();
-                            let attempt =
-                                super::plan_trace::open_attempt(pool, &engine, &launch).await;
-                            if profile.as_deref() != Some(&launch.provider_profile_id)
-                                || engine.plan_model() != launch.model
-                            {
-                                let reason = "pinned_provider_unavailable";
-                                if let Err(error) =
-                                    service.store.graph_no_launch(&launch, reason).await
-                                {
-                                    tracing::error!("plan no-launch settlement: {error}");
-                                }
-                                super::plan_trace::close_attempt(
-                                    pool,
-                                    &attempt,
-                                    super::plan_trace::AttemptEnd::NoLaunch(reason),
-                                )
-                                .await;
-                                return;
-                            }
-                            let agent = launch.node.agent_id.clone();
-                            let paused = match &agent {
-                                Some(agent) => service
-                                    .safety
-                                    .auto_pause
-                                    .is_paused(ItemKind::Agent, agent)
-                                    .await
-                                    .unwrap_or_else(|error| {
-                                        tracing::warn!(agent, %error, "agent pause lookup failed");
-                                        false
-                                    }),
-                                None => false,
-                            };
-                            if paused {
-                                if let Err(error) = service
-                                    .store
-                                    .graph_no_launch(&launch, rushdino_agent::safety::AGENT_PAUSED)
-                                    .await
-                                {
-                                    tracing::error!("plan agent-paused settlement: {error}");
-                                }
-                                super::plan_trace::close_attempt(
-                                    pool,
-                                    &attempt,
-                                    super::plan_trace::AttemptEnd::NoLaunch(
-                                        rushdino_agent::safety::AGENT_PAUSED,
-                                    ),
-                                )
-                                .await;
-                                return;
-                            }
-                            let request = match engine
-                                .plan_run_epoch(&launch.plan_id)
-                                .await
-                                .and_then(|epoch| {
-                                    attempt.bind_epoch(&epoch.id);
-                                    engine.prepare_plan_node(
-                                        &epoch,
-                                        &launch.node,
-                                        &launch.objective,
-                                        &launch.criteria,
-                                        &launch.inputs,
-                                    )
-                                }) {
-                                Ok(request) => request,
-                                Err(error) => {
-                                    let reason = match error {
-                                        AppError::Validation(reason) => reason,
-                                        error => error.to_string(),
-                                    };
-                                    if let Err(error) =
-                                        service.store.graph_no_launch(&launch, &reason).await
-                                    {
-                                        tracing::error!("plan preflight settlement: {error}");
-                                    }
-                                    super::plan_trace::close_attempt(
-                                        pool,
-                                        &attempt,
-                                        super::plan_trace::AttemptEnd::NoLaunch(&reason),
-                                    )
-                                    .await;
-                                    return;
-                                }
-                            };
-                            let call = rushdino_agent::tracing::LlmCall::start(&request);
-                            let execution = tokio::time::timeout(
-                                std::time::Duration::from_secs(launch.node.timeout_seconds),
-                                engine.execute_prepared_plan_node(request, Some(&attempt)),
-                            );
-                            let (result, uncertain, timed_out) = tokio::select! {
-                                biased;
-                                () = service.safety.kill_switch.until_engaged() => {
-                                    if let Err(error) = service.store.graph_killed(&launch).await {
-                                        tracing::error!(plan_id=%launch.plan_id,"plan kill commit failed: {error}");
-                                    }
-                                    super::plan_trace::close_attempt(
-                                        pool,
-                                        &attempt,
-                                        super::plan_trace::AttemptEnd::Killed,
-                                    )
-                                    .await;
-                                    return;
-                                }
-                                outcome = execution => match outcome {
-                                    Ok(Ok(value))=>(Ok(value),false,false),
-                                    Ok(Err(error))=>{
-                                        let definite = matches!(&error, AppError::ProviderFailed(failure) if failure.kind.is_definite());
-                                        (Err(error.to_string()),!definite,false)
-                                    }
-                                    Err(_)=>(Err("provider deadline exceeded; request outcome is unknown".into()),true,true)
-                                },
-                            };
-                            let failure = result.as_ref().err().cloned();
-                            match service.store.graph_finish(&launch, result, uncertain).await {
-                                Ok(Some(status)) => {
-                                    if let Some(agent) = &agent {
-                                        service
-                                            .safety
-                                            .record_agent(
-                                                agent,
-                                                &launch.attempt_id,
-                                                status != "succeeded",
-                                            )
-                                            .await;
-                                    }
-                                }
-                                Ok(None) => {}
-                                Err(error) => {
-                                    tracing::error!(plan_id=%launch.plan_id,"plan result commit failed: {error}");
-                                }
-                            }
-                            let end = match failure.as_deref() {
-                                Some(message) if timed_out => {
-                                    super::plan_trace::AttemptEnd::TimedOut(message, call)
-                                }
-                                Some(message) => {
-                                    super::plan_trace::AttemptEnd::ProviderFailed(message)
-                                }
-                                None => super::plan_trace::AttemptEnd::Returned,
-                            };
-                            super::plan_trace::close_attempt(pool, &attempt, end).await;
-                        });
-                    }
-                    Ok(None) => {
-                        drop(permit);
-                        drop(dispatch_guard);
-                        drop(engine);
-                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                    }
-                    Err(error) => {
-                        drop(permit);
-                        drop(dispatch_guard);
-                        drop(engine);
-                        tracing::warn!("plan scheduler: {error}");
-                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                    }
-                }
-            }
-        });
-        Ok(())
     }
 }
 
