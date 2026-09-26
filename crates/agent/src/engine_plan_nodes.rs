@@ -18,16 +18,17 @@ impl crate::AgentEngine {
 
     pub fn prepare_plan_node(
         &self,
+        epoch: &crate::epoch::Epoch,
         node: &PlanNode,
         objective: &str,
         criteria: &[String],
         inputs: &serde_json::Value,
     ) -> Result<ChatRequest> {
         let role = if let Some(id) = &node.agent_id {
-            self.agent_manager
-                .get(id)
+            epoch
+                .agent_prompt(id)
                 .ok_or_else(|| AppError::Validation(format!("unknown plan agent: {id}")))?
-                .system_prompt
+                .to_owned()
         } else {
             "You are a RushDino plan agent.".into()
         };

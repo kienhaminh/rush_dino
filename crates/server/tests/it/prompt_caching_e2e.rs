@@ -14,7 +14,7 @@ use axum::{extract::State, routing::post, Json, Router};
 use futures::{SinkExt, StreamExt};
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
-    models::{Message as DinoMessage, Role},
+    models::Role,
     orchestration::PlanNode,
     AppConfig, CredentialsConfig,
 };
@@ -63,20 +63,39 @@ async fn chat_over_socket(base: &str, conversation_id: &str, text: &str) {
 async fn mock_anthropic_handler(
     State(recorded): State<Arc<Mutex<Vec<Value>>>>,
     Json(body): Json<Value>,
-) -> impl axum::response::IntoResponse {
-    recorded.lock().unwrap().push(body);
-    let sse = concat!(
-        "data: {\"type\": \"message_start\", \"message\": {\"usage\": {\"input_tokens\": 1500, \"cache_creation_input_tokens\": 1200, \"cache_read_input_tokens\": 0}}}\n\n",
-        "data: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"Mock response turn.\"}}\n\n",
-        "data: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \" Done.\"}}\n\n",
-        "data: {\"type\": \"content_block_stop\", \"index\": 0}\n\n",
-        "data: {\"type\": \"message_delta\", \"usage\": {\"output_tokens\": 10}}\n\n",
-        "data: {\"type\": \"message_stop\"}\n\n"
-    );
-    (
-        [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
-        sse,
-    )
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    recorded.lock().unwrap().push(body.clone());
+    let is_stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
+    if is_stream {
+        let sse = concat!(
+            "data: {\"type\": \"message_start\", \"message\": {\"usage\": {\"input_tokens\": 1500, \"cache_creation_input_tokens\": 1200, \"cache_read_input_tokens\": 0}}}\n\n",
+            "data: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"Mock response turn.\"}}\n\n",
+            "data: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \" Done.\"}}\n\n",
+            "data: {\"type\": \"content_block_stop\", \"index\": 0}\n\n",
+            "data: {\"type\": \"message_delta\", \"usage\": {\"output_tokens\": 10}}\n\n",
+            "data: {\"type\": \"message_stop\"}\n\n"
+        );
+        (
+            [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+            sse,
+        )
+            .into_response()
+    } else {
+        let json_body = json!({
+            "id": "msg_plan_node_mock",
+            "type": "message",
+            "role": "assistant",
+            "content": [{"type": "text", "text": "Mock plan node output."}],
+            "model": "claude-3-7-sonnet",
+            "stop_reason": "end_turn",
+            "usage": {
+                "input_tokens": 1500,
+                "output_tokens": 10
+            }
+        });
+        axum::Json(json_body).into_response()
+    }
 }
 
 fn count_breakpoints(body: &Value) -> usize {
@@ -139,7 +158,7 @@ async fn prompt_caching_e2e_full_verification() {
     config.default_profile_id = Some(profile_id.clone());
     config.profiles = vec![profile];
 
-    let app = support::build_test_app(home.path(), config, credentials).await;
+    let (app, state) = support::build_test_app_with_state(home.path(), config, credentials).await;
     let base = serve(app).await;
 
     // 3. Execute 3 consecutive chat turns
@@ -238,39 +257,116 @@ async fn prompt_caching_e2e_full_verification() {
         assert!(!content.contains("memory context block"));
     }
 
-    // Verification 6: Plan Node prompt sends cache breakpoint
-    let (_plan_req, plan_breakpoint_ok) = {
-        let _node = PlanNode {
-            id: "node_1".to_owned(),
-            capability: rushdino_common::orchestration::PlanGraphCapability::Agent,
-            agent_id: None,
-            instructions: "execute node step".to_owned(),
-            depends_on: vec![],
-            inputs: vec![],
-            outputs: vec![],
-            timeout_seconds: 60,
-            max_attempts: 1,
-        };
-        let mut sys_msg = DinoMessage::new("sys", Role::System, "plan instruction");
-        sys_msg.cache_breakpoint = Some(true);
-        sys_msg.system_layers = Some(vec!["plan instruction".to_string()]);
-        let plan_req = rushdino_providers::types::ChatRequest {
-            messages: vec![sys_msg, DinoMessage::new("u", Role::User, "node inputs")],
-            tools: None,
-            temperature: None,
-            max_tokens: Some(8192),
-            model: Some("claude-3-7-sonnet".into()),
-            thinking_level: None,
-            prompt_cache_key: None,
-            system_layers: Some(vec!["plan instruction".into()]),
-        };
-        // Verify system message has cache_breakpoint: Some(true)
-        let bp_set = plan_req.messages[0].cache_breakpoint == Some(true);
-        (plan_req, bp_set)
+    // Verification 6: Plan Node prompt sends cache breakpoint through engine
+    let engine = state.engine().expect("runtime engine must be available");
+    let node = PlanNode {
+        id: "node_1".to_owned(),
+        capability: rushdino_common::orchestration::PlanGraphCapability::Agent,
+        agent_id: None,
+        instructions: "execute node step".to_owned(),
+        depends_on: vec![],
+        inputs: vec![],
+        outputs: vec![],
+        timeout_seconds: 60,
+        max_attempts: 1,
     };
+    let epoch = engine
+        .plan_run_epoch("plan_cache_e2e")
+        .await
+        .expect("plan run epoch");
+    let plan_req = engine
+        .prepare_plan_node(
+            &epoch,
+            &node,
+            "execute plan objective",
+            &["step completed".to_string()],
+            &json!({"key": "val"}),
+        )
+        .expect("prepare_plan_node should succeed");
+
+    assert_eq!(
+        plan_req.messages[0].role,
+        Role::System,
+        "first message must be system prompt"
+    );
+    assert_eq!(
+        plan_req.messages[0].cache_breakpoint,
+        Some(true),
+        "engine.prepare_plan_node must set cache_breakpoint on system message"
+    );
     assert!(
-        plan_breakpoint_ok,
-        "plan node must have cache_breakpoint set on system message"
+        plan_req.messages[0]
+            .content
+            .contains("This is one isolated plan node"),
+        "system prompt must contain isolated plan node instruction"
+    );
+
+    let initial_requests_count = recorded_anthropic.lock().unwrap().len();
+    let (exec_reply, exec_usage) = engine
+        .execute_prepared_plan_node(plan_req)
+        .await
+        .expect("execute_prepared_plan_node should succeed");
+    assert!(
+        !exec_reply.is_empty(),
+        "plan node reply should not be empty"
+    );
+    assert!(exec_usage.is_some(), "plan node should record token usage");
+
+    let recorded_after = recorded_anthropic.lock().unwrap().clone();
+    assert_eq!(
+        recorded_after.len(),
+        initial_requests_count + 1,
+        "expected one new request sent to Anthropic"
+    );
+    let plan_wire_req = recorded_after.last().unwrap();
+    let plan_sys = plan_wire_req
+        .get("system")
+        .and_then(Value::as_array)
+        .expect("wire request must have system array");
+    let has_cache_control = plan_sys
+        .iter()
+        .any(|block| block.get("cache_control").is_some());
+    assert!(
+        has_cache_control,
+        "plan node system prompt sent over wire must contain cache_control breakpoint"
+    );
+    let plan_bp_count = count_breakpoints(plan_wire_req);
+    assert_eq!(
+        plan_bp_count, 1,
+        "plan node should have exactly 1 system breakpoint over wire"
+    );
+
+    // Also verify plan node with explicit agent_id runs through engine and sets breakpoint
+    let engineer_node = PlanNode {
+        id: "node_engineer".to_owned(),
+        capability: rushdino_common::orchestration::PlanGraphCapability::Agent,
+        agent_id: Some("software-engineer".to_owned()),
+        instructions: "write module code".to_owned(),
+        depends_on: vec![],
+        inputs: vec![],
+        outputs: vec![],
+        timeout_seconds: 60,
+        max_attempts: 1,
+    };
+    let engineer_req = engine
+        .prepare_plan_node(
+            &epoch,
+            &engineer_node,
+            "implement feature",
+            &["feature works".to_string()],
+            &json!({}),
+        )
+        .expect("prepare_plan_node with agent_id should succeed");
+    assert_eq!(
+        engineer_req.messages[0].cache_breakpoint,
+        Some(true),
+        "engine.prepare_plan_node with agent_id must set cache_breakpoint"
+    );
+    assert!(
+        engineer_req.messages[0]
+            .content
+            .contains("offline smoke-test agent"),
+        "system prompt must contain agent-specific instructions"
     );
 
     // 4. Produce verifiable artifact JSON
@@ -284,6 +380,8 @@ async fn prompt_caching_e2e_full_verification() {
         "history_prefix_stable": true,
         "ephemeral_not_persisted_to_db": true,
         "plan_node_breakpoint_verified": true,
+        "plan_node_wire_breakpoint_verified": true,
+        "plan_node_breakpoints_count": plan_bp_count,
         "sample_turn1_system_layers_count": sys_turn1.as_array().map(|a| a.len()),
         "sample_turn2_message_count": t2_msgs.len(),
         "sample_turn3_message_count": t3_msgs.len(),

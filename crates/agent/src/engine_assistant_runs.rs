@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::{
     engine::{AgentConfig, AssistantRunJob, AssistantRunOverrides, WsStreamEvent},
-    engine_bootstrap::{resolve_skills_for_prompt, system_message, title_from, user_message},
+    engine_bootstrap::{title_from, user_message},
     react_loop::{run_react_loop, run_react_loop_streaming, StreamingEvent},
     runtime::{
         AgentRuntime, AssistantRunParams, RunCounts, RunDetail, RunListFilter, RunOriginMetadata,
@@ -365,9 +365,10 @@ impl crate::engine::AgentEngine {
         thinking_level_override: Option<rushdino_providers::types::ThinkingLevel>,
         ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
     ) -> Result<ChatResponse> {
-        let (messages, persist_offset) = self
+        let (messages, user_msg_id) = self
             .prepare_assistant_turn(conversation_id, user_input, provider_name, model)
             .await?;
+        let history_ids = crate::epoch::history_ids(&messages);
 
         let (internal_tx, internal_rx) = mpsc::channel(128);
         let runtime = self.runtime.clone();
@@ -463,9 +464,12 @@ impl crate::engine::AgentEngine {
         }
         let (response, all_messages, _timing) = result?;
         let _ = forwarder.await;
+        if crate::epoch::history_compacted(&history_ids, &all_messages) {
+            self.rebind_epoch(&conversation_id).await;
+        }
         self.persist_assistant_turn(
             conversation_id.as_str(),
-            persist_offset,
+            &user_msg_id,
             &all_messages,
             &response,
             trace.as_ref(),
@@ -480,7 +484,7 @@ impl crate::engine::AgentEngine {
         user_input: &str,
         provider_name: &str,
         model: &str,
-    ) -> Result<(Vec<Message>, usize)> {
+    ) -> Result<(Vec<Message>, String)> {
         let mut messages = self
             .conversation
             .context_messages(conversation_id, &format!("{provider_name}/{model}"))
@@ -491,17 +495,7 @@ impl crate::engine::AgentEngine {
             last.cache_breakpoint = Some(true);
         }
 
-        let skills = resolve_skills_for_prompt(self.skill_manager.as_ref()).await;
-        messages.insert(
-            0,
-            system_message(
-                &self.config,
-                self.memory.as_ref(),
-                skills,
-                self.session_ctx.as_ref(),
-                &self.agent_manager.list(),
-            ),
-        );
+        messages.insert(0, self.conversation_system_message(conversation_id).await?);
 
         let (graph_context, memory_context) = tokio::join!(
             self.build_graph_context_message(user_input, Some(conversation_id)),
@@ -534,21 +528,24 @@ impl crate::engine::AgentEngine {
             .await?;
         self.maybe_ingest_message("conversation_message", &user_msg)
             .await;
+        let user_msg_id = user_msg.id.clone();
         messages.push(user_msg);
-
-        let persist_offset = messages.len();
-        Ok((messages, persist_offset))
+        Ok((messages, user_msg_id))
     }
 
     async fn persist_assistant_turn(
         &self,
         conversation_id: &str,
-        persist_offset: usize,
+        user_msg_id: &str,
         all_messages: &[Message],
         response: &ChatResponse,
         trace: &crate::tracing::TraceContext,
     ) -> Result<()> {
-        for message in all_messages.iter().skip(persist_offset) {
+        let start = all_messages
+            .iter()
+            .position(|m| m.id == user_msg_id)
+            .map_or(all_messages.len(), |i| i + 1);
+        for message in &all_messages[start..] {
             if message.is_ephemeral == Some(true) {
                 continue;
             }

@@ -193,6 +193,21 @@ pub struct LimitsConfig {
     pub daily_usd_global: Option<f64>,
 }
 
+/// Prompt Epoch settings.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PromptConfig {
+    /// Local `HH:MM` after which conversations pick up pending changes on their next turn.
+    pub epoch_window: String,
+}
+
+impl Default for PromptConfig {
+    fn default() -> Self {
+        Self {
+            epoch_window: "04:00".to_owned(),
+        }
+    }
+}
+
 /// Bootstrap file injection limits for the system prompt.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BootstrapConfig {
@@ -256,6 +271,8 @@ pub struct AppConfig {
     pub tracing: TracingConfig,
     #[serde(default)]
     pub limits: LimitsConfig,
+    #[serde(default)]
+    pub prompt: PromptConfig,
 }
 
 impl Default for AppConfig {
@@ -291,6 +308,7 @@ impl Default for AppConfig {
             coding_agents: CodingAgentsConfig::default(),
             tracing: TracingConfig::default(),
             limits: LimitsConfig::default(),
+            prompt: PromptConfig::default(),
         }
     }
 }

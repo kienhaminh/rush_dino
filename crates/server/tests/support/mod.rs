@@ -1,6 +1,5 @@
 //! Temp-home fixtures using production composition and real SQLx migrations.
 use rushdino_common::{config::ProviderProfile, db, init, AppConfig, CredentialsConfig};
-use rushdino_server::build_app;
 use std::{path::Path, sync::Arc};
 
 // The CLI tests include this file and use only build_test_app.
@@ -16,11 +15,11 @@ pub async fn create_test_app(home: &Path, profiles: Vec<ProviderProfile>) -> axu
 
 /// Caller supplies only fixture credentials. This helper never loads user auth.
 /// Startup itself does not perform inference; tests choose offline providers.
-pub async fn build_test_app(
+pub async fn build_test_app_with_state(
     home: &Path,
     mut config: AppConfig,
     credentials: CredentialsConfig,
-) -> axum::Router {
+) -> (axum::Router, rushdino_server::AppState) {
     init::ensure_rushdino_dir_at(home).expect("create rushdino home");
     config.data_dir = home.to_path_buf();
     std::fs::write(
@@ -41,7 +40,7 @@ pub async fn build_test_app(
     db::run_migrations(pool.as_ref())
         .await
         .expect("run migrations");
-    build_app(
+    rushdino_server::build_app_with_state(
         Arc::new(config),
         Arc::new(credentials),
         config_path,
@@ -50,4 +49,13 @@ pub async fn build_test_app(
     )
     .await
     .expect("build app")
+}
+
+pub async fn build_test_app(
+    home: &Path,
+    config: AppConfig,
+    credentials: CredentialsConfig,
+) -> axum::Router {
+    let (app, _) = build_test_app_with_state(home, config, credentials).await;
+    app
 }
