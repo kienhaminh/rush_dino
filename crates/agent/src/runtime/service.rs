@@ -64,6 +64,8 @@ pub struct AgentRuntime {
     store: RunStore,
     lanes: Mutex<HashMap<String, ConversationLane>>,
     waiters: Mutex<HashMap<String, Arc<Notify>>>,
+    /// Background Trial runs by Experiment; outlives engine rebuilds.
+    pub(crate) trial_tasks: std::sync::Mutex<HashMap<String, Vec<tokio::task::JoinHandle<()>>>>,
 }
 
 impl AgentRuntime {
@@ -72,6 +74,7 @@ impl AgentRuntime {
             store: RunStore::new(pool),
             lanes: Mutex::new(HashMap::new()),
             waiters: Mutex::new(HashMap::new()),
+            trial_tasks: Default::default(),
         }
     }
 

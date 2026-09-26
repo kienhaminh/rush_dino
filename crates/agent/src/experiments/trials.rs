@@ -48,6 +48,10 @@ impl TrialStore {
         Self { pool }
     }
 
+    pub(crate) fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
     pub async fn create_input(
         &self,
         experiment_id: &str,
@@ -140,6 +144,54 @@ impl TrialStore {
         .bind(status)
         .bind(output)
         .bind(error)
+        .bind(Utc::now().to_rfc3339())
+        .execute(self.pool.as_ref())
+        .await?;
+        Ok(())
+    }
+
+    /// Marks every `queued` or `running` Trial (of one Experiment, if given) finished.
+    pub async fn end_unfinished(
+        &self,
+        experiment_id: Option<&str>,
+        status: &str,
+        error: &str,
+    ) -> Result<u64> {
+        let done = sqlx::query(
+            "UPDATE trials SET status = ?1, error = ?2, finished_at = ?3 WHERE status IN ('queued', 'running') AND (?4 IS NULL OR experiment_id = ?4)",
+        )
+        .bind(status)
+        .bind(error)
+        .bind(Utc::now().to_rfc3339())
+        .bind(experiment_id)
+        .execute(self.pool.as_ref())
+        .await?;
+        Ok(done.rows_affected())
+    }
+
+    pub async fn experiment_trial_ids(&self, experiment_id: &str) -> Result<Vec<String>> {
+        Ok(
+            sqlx::query_scalar("SELECT id FROM trials WHERE experiment_id = ?1")
+                .bind(experiment_id)
+                .fetch_all(self.pool.as_ref())
+                .await?,
+        )
+    }
+
+    pub async fn record_apply(
+        &self,
+        trial: &Trial,
+        target_path: &str,
+        report: &serde_json::Value,
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO trial_applies (id, experiment_id, trial_id, target_path, report_json, applied_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )
+        .bind(format!("apl_{}", uuid::Uuid::new_v4().simple()))
+        .bind(&trial.experiment_id)
+        .bind(&trial.id)
+        .bind(target_path)
+        .bind(report.to_string())
         .bind(Utc::now().to_rfc3339())
         .execute(self.pool.as_ref())
         .await?;

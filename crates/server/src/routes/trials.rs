@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use rushdino_agent::{
     experiments::{Trial, TrialInput, VariantView},
+    workspace_fork::{self, ApplyReport, Diff, Limits},
     TrialRun,
 };
 use rushdino_common::{AppConfig, AppError, CredentialsConfig, RefusalKind, Result};
@@ -91,6 +92,15 @@ pub async fn run_trials(
         Some(project) => Some(project_path(&state, project).await?),
         None => None,
     };
+    if let Some(path) = workspace.clone() {
+        let limits = Limits {
+            max_bytes: config.experiments.max_workspace_bytes,
+            max_files: config.experiments.max_workspace_files,
+        };
+        tokio::task::spawn_blocking(move || workspace_fork::measure(&path, limits))
+            .await
+            .map_err(|e| AppError::Agent(format!("measure task failed: {e}")))??;
+    }
     let mut providers = Vec::new();
     for variant in &variants {
         providers.push(variant_provider(&state, &config, variant).await?);
@@ -115,13 +125,7 @@ pub async fn run_trials(
             }
         })
         .collect();
-    let background = input.clone();
-    let max_parallel = config.experiments.max_parallel;
-    tokio::spawn(async move {
-        engine
-            .run_trials(background, workspace, runs, max_parallel)
-            .await;
-    });
+    engine.spawn_trials(input.clone(), workspace, runs, config.experiments.clone());
     Ok((StatusCode::ACCEPTED, Json(TrialsResponse { input, trials })))
 }
 
@@ -133,6 +137,28 @@ pub async fn get_input_trials(
     let input = engine.trials().input(&id, &input_id).await?;
     let trials = engine.trials().trials(&input_id).await?;
     Ok(Json(TrialsResponse { input, trials }))
+}
+
+pub async fn get_trial_diff(
+    Path((id, trial_id)): Path<(String, String)>,
+    State(state): State<AppState>,
+) -> Result<Json<Diff>> {
+    Ok(Json(state.engine()?.trial_diff(&id, &trial_id).await?))
+}
+
+/// Applies the Trial's diff to its input's Project folder.
+pub async fn apply_trial(
+    Path((id, trial_id)): Path<(String, String)>,
+    State(state): State<AppState>,
+) -> Result<Json<ApplyReport>> {
+    let engine = state.engine()?;
+    let trial = engine.trials().trial(&trial_id).await?;
+    let input = engine.trials().input(&id, &trial.input_id).await?;
+    let project = input.project_id.ok_or_else(|| {
+        AppError::Validation(format!("trial {trial_id} ran without a project folder"))
+    })?;
+    let target = project_path(&state, &project).await?;
+    Ok(Json(engine.apply_trial(&id, &trial_id, target).await?))
 }
 
 async fn project_path(state: &AppState, project_id: &str) -> Result<PathBuf> {

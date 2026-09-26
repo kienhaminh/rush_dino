@@ -3,8 +3,9 @@
 //! - one input against two Variants runs two Trials whose Spans carry the
 //!   Experiment, Variant and Trial ids and each Variant's model, and nothing
 //!   reaches the desktop conversation;
-//! - each Trial's `write` lands in its own copy; the Project folder is untouched;
-//! - `bash` gets the trial result and never runs;
+//! - each Trial's `write` shows only in its own diff artifact; the Project
+//!   folder is untouched;
+//! - `bash` runs confined: its write into the Project folder is denied;
 //! - an `agent_inbox` send gets the trial result: no message is stored and no
 //!   receiver runs in a real agent workspace;
 //! - both Variants fetch the same URL and get byte-identical results, from one
@@ -18,19 +19,17 @@
 //! - a Trial runs on the engine's model instead of its Variant's;
 //! - Spans below the Trial root (LLM calls, tools, summaries) lose the ids;
 //! - `write` resolves against the live workspace, or the copy is shared;
-//! - a blocked tool still executes behind a trial result;
+//! - a blocked tool still executes behind a trial result, or `bash` writes
+//!   outside the copy;
 //! - parallel Variants both miss the web cache and fetch twice;
 //! - Trial calls are metered under another origin, so the experiment cap never trips;
 //! - later Trials still run after the cap, or stop without a `control` Span;
 //! - the experiment cap replaces the global cap instead of adding to it.
 use crate::support;
 
-use std::{
-    path::Path,
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc, Mutex,
-    },
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc, Mutex,
 };
 
 use axum::{
@@ -68,7 +67,7 @@ struct Mock {
 
 type Shared = Arc<Mock>;
 
-fn tool_call(name: &str, arguments: Value) -> Value {
+pub(crate) fn tool_call(name: &str, arguments: Value) -> Value {
     json!({
         "id": format!("call_{}", uuid::Uuid::new_v4().simple()),
         "type": "function",
@@ -123,6 +122,11 @@ async fn completions(State(mock): State<Shared>, Json(body): Json<Value>) -> Str
         .unwrap()
         .push((model.clone(), label.to_owned()));
 
+    sse(calls, &text)
+}
+
+/// One streamed completion: tool calls if any, else `text`.
+pub(crate) fn sse(calls: Vec<Value>, text: &str) -> String {
     let delta = if calls.is_empty() {
         json!({"content": text})
     } else {
@@ -157,7 +161,12 @@ async fn page(State(mock): State<Shared>) -> ([(&'static str, &'static str); 1],
     ([("content-type", "text/html")], PAGE)
 }
 
-async fn send(app: &Router, method: Method, uri: &str, body: Value) -> (StatusCode, Value) {
+pub(crate) async fn send(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    body: Value,
+) -> (StatusCode, Value) {
     let response = app
         .clone()
         .oneshot(
@@ -180,7 +189,7 @@ async fn send(app: &Router, method: Method, uri: &str, body: Value) -> (StatusCo
     )
 }
 
-fn profile(id: &str, model: &str, base: &str) -> ProviderProfile {
+pub(crate) fn profile(id: &str, model: &str, base: &str) -> ProviderProfile {
     ProviderProfile {
         id: id.to_owned(),
         name: id.to_owned(),
@@ -191,7 +200,7 @@ fn profile(id: &str, model: &str, base: &str) -> ProviderProfile {
     }
 }
 
-fn secret() -> ProfileSecrets {
+pub(crate) fn secret() -> ProfileSecrets {
     ProfileSecrets {
         api_key: Some("test-key".to_owned()),
         access_token: None,
@@ -201,7 +210,7 @@ fn secret() -> ProfileSecrets {
 }
 
 /// Runs `input` and waits until every Trial has finished.
-async fn run_input(app: &Router, experiment: &str, body: Value) -> Value {
+pub(crate) async fn run_input(app: &Router, experiment: &str, body: Value) -> Value {
     let (status, queued) = send(
         app,
         Method::POST,
@@ -270,7 +279,7 @@ fn assert_ids(spans: &[Value], trial: &Value) {
     }
 }
 
-async fn tool_results(pool: &sqlx::SqlitePool, conversation: &str) -> Vec<String> {
+pub(crate) async fn tool_results(pool: &sqlx::SqlitePool, conversation: &str) -> Vec<String> {
     sqlx::query_scalar(
         "SELECT content FROM messages WHERE conversation_id = ? AND role = 'tool' ORDER BY created_at",
     )
@@ -381,14 +390,28 @@ async fn trials_run_isolated_cached_and_capped() {
         assert_eq!(turns.len(), 2, "{spans:?}");
         assert!(turns.iter().all(|s| s["model"] == model), "{spans:?}");
 
-        let copy = Path::new(trial["workspacePath"].as_str().expect("copy"));
+        let trial_id = trial["id"].as_str().expect("trial id");
+        let (status, diff) = send(
+            &app,
+            Method::GET,
+            &format!("/api/experiments/{exp}/trials/{trial_id}/diff"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{diff}");
+        let changes = diff["changes"].as_array().expect("changes");
+        assert_eq!(changes.len(), 1, "{diff}");
+        assert_eq!(changes[0]["path"], "notes.md");
+        assert_eq!(changes[0]["kind"], "added");
+        let blob = home
+            .path()
+            .join("trials")
+            .join(trial_id)
+            .join("artifact/blobs")
+            .join(changes[0]["result"]["digest"].as_str().expect("digest"));
         assert_eq!(
-            std::fs::read_to_string(copy.join("notes.md")).expect("trial write"),
+            std::fs::read_to_string(blob).expect("trial write"),
             format!("from {who}")
-        );
-        assert_eq!(
-            std::fs::read_to_string(copy.join("README.md")).expect("cloned file"),
-            "real project\n"
         );
         phase1.push(json!({"trial": trial, "spans": spans}));
     }
@@ -408,7 +431,7 @@ async fn trials_run_isolated_cached_and_capped() {
     assert!(
         results_a
             .iter()
-            .any(|r| r == "bash: not available in a trial"),
+            .any(|r| r.starts_with("status:") && r.contains("Operation not permitted")),
         "{results_a:?}"
     );
     assert!(

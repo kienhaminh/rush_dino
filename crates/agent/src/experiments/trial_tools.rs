@@ -1,43 +1,107 @@
 //! The tools a Trial sees: the Variant's tool set with the same definitions,
-//! run for real only where their effects stay in the Trial's copy.
+//! run for real only where their effects stay in the Trial's copy and home.
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use async_trait::async_trait;
 use serde_json::Value;
 
-use rushdino_common::Result;
+use rushdino_common::{AppError, Result};
 
 use super::trials::TrialStore;
-use crate::tool_registry::{SessionToolContext, Tool, ToolRegistry};
+use crate::{
+    seatbelt::{self, Confinement},
+    tool_registry::{SessionToolContext, Tool, ToolRegistry},
+    tools::bash::references_sensitive_file,
+};
 
 /// Returned by a blocked tool without a fixture.
 pub const TRIAL_UNAVAILABLE: &str = "not available in a trial";
 
+/// Where a Trial's tools may act.
+pub struct TrialEnv<'a> {
+    pub copy: &'a Path,
+    /// Live tools rebuilt against the Trial home, by name.
+    pub home_tools: HashMap<String, Arc<dyn Tool>>,
+    /// `None` where Seatbelt is unavailable; `bash` is then blocked.
+    pub shell: Option<Arc<ConfinedShell>>,
+    pub fixtures: &'a BTreeMap<String, String>,
+    pub cache: &'a Arc<WebCache>,
+}
+
 /// Tools that start or wake another agent turn, touch state outside the
-/// Trial's copy (the live home, the network, other agents), or cannot be
-/// confined yet are blocked.
-fn behaviour(
-    name: &str,
-    workspace: &Path,
-    fixtures: &BTreeMap<String, String>,
-    cache: &Arc<WebCache>,
-) -> Behaviour {
+/// Trial's copy and home (the network, other agents), or cannot be confined
+/// are blocked.
+fn behaviour(name: &str, env: &TrialEnv<'_>) -> Behaviour {
+    if let Some(tool) = env.home_tools.get(name) {
+        return Behaviour::Home(tool.clone());
+    }
     match name {
         "write"
         | "edit"
         | "glob"
         | "grep"
         | "message"
-        | "memory_search"
         | "conversation_history"
-        | "cron_list" => Behaviour::Run,
-        "read" => Behaviour::ReadIn(workspace.to_path_buf()),
-        "web_search" | "web_fetch" => Behaviour::Cached(cache.clone()),
-        _ => Behaviour::Blocked(fixtures.get(name).cloned()),
+        | "knowledge_graph" => Behaviour::Run,
+        "read" => Behaviour::ReadIn(env.copy.to_path_buf()),
+        "web_search" | "web_fetch" => Behaviour::Cached(env.cache.clone()),
+        "bash" => match &env.shell {
+            Some(shell) => Behaviour::Confined(shell.clone()),
+            None => Behaviour::Blocked(env.fixtures.get(name).cloned()),
+        },
+        _ => Behaviour::Blocked(env.fixtures.get(name).cloned()),
+    }
+}
+
+/// Actions of a home tool that would wake an agent turn.
+fn blocked_action(name: &str, args: &Value) -> bool {
+    name == "cron_manage" && args.get("action").and_then(Value::as_str) == Some("run_now")
+}
+
+/// `bash` under Seatbelt: writes only to the copy and the Trial home, no network.
+pub struct ConfinedShell {
+    pub copy: PathBuf,
+    pub confinement: Confinement,
+    pub tmp: PathBuf,
+    pub timeout: Duration,
+}
+
+impl ConfinedShell {
+    async fn execute(&self, args: &Value) -> Result<String> {
+        let command = args
+            .get("command")
+            .or_else(|| args.get("cmd"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| AppError::Validation("command is required".to_owned()))?;
+        if references_sensitive_file(command) {
+            return Err(AppError::Validation(
+                "Access denied: bash commands may not reference credential files.".to_owned(),
+            ));
+        }
+        let cwd = match args.get("cwd").and_then(Value::as_str) {
+            Some(cwd) => self.copy.join(cwd),
+            None => self.copy.clone(),
+        };
+        let output = seatbelt::run(
+            command,
+            &cwd,
+            &self.confinement,
+            &[("TMPDIR", &self.tmp)],
+            self.timeout,
+        )
+        .await?;
+        Ok(format!(
+            "status: {}\ncwd: {}\nstdout:\n{}\nstderr:\n{}",
+            output.status,
+            cwd.display(),
+            output.stdout,
+            output.stderr
+        ))
     }
 }
 
@@ -71,9 +135,7 @@ impl WebCache {
 pub fn trial_tools(
     live: &[Arc<dyn Tool>],
     tools: &[String],
-    workspace: &Path,
-    fixtures: &BTreeMap<String, String>,
-    cache: &Arc<WebCache>,
+    env: &TrialEnv<'_>,
 ) -> (Arc<ToolRegistry>, Arc<SessionToolContext>) {
     let registry = ToolRegistry::new();
     let mut pool: Vec<Arc<dyn Tool>> = Vec::new();
@@ -82,7 +144,7 @@ pub fn trial_tools(
         .filter(|tool| tools.iter().any(|n| n == tool.name()))
     {
         let tool: Arc<dyn Tool> = Arc::new(TrialTool {
-            behaviour: behaviour(inner.name(), workspace, fixtures, cache),
+            behaviour: behaviour(inner.name(), env),
             inner: inner.clone(),
         });
         registry.insert(tool.clone());
@@ -93,6 +155,8 @@ pub fn trial_tools(
 
 enum Behaviour {
     Run,
+    Home(Arc<dyn Tool>),
+    Confined(Arc<ConfinedShell>),
     ReadIn(PathBuf),
     Cached(Arc<WebCache>),
     Blocked(Option<String>),
@@ -124,6 +188,11 @@ impl Tool for TrialTool {
     async fn execute(&self, mut args: Value) -> Result<String> {
         match &self.behaviour {
             Behaviour::Run => self.inner.execute(args).await,
+            Behaviour::Home(_) if blocked_action(self.name(), &args) => {
+                Ok(format!("{}: {TRIAL_UNAVAILABLE}", self.name()))
+            }
+            Behaviour::Home(tool) => tool.execute(args).await,
+            Behaviour::Confined(shell) => shell.execute(&args).await,
             Behaviour::ReadIn(workspace) => {
                 if let Some(path) = args.get("path").and_then(Value::as_str) {
                     if Path::new(path).is_relative() {

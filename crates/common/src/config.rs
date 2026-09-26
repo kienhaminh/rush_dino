@@ -235,6 +235,11 @@ pub struct ExperimentsConfig {
     pub repeats: u32,
     /// Trials of one input running at the same time.
     pub max_parallel: usize,
+    /// Largest manifested workspace a Trial copies.
+    pub max_workspace_bytes: u64,
+    pub max_workspace_files: u64,
+    /// Days a finished Trial's diff artifact is kept.
+    pub artifact_retention_days: u32,
 }
 
 impl Default for ExperimentsConfig {
@@ -244,6 +249,9 @@ impl Default for ExperimentsConfig {
             daily_tokens: Some(2_000_000),
             repeats: 3,
             max_parallel: 2,
+            max_workspace_bytes: 1 << 30,
+            max_workspace_files: 20_000,
+            artifact_retention_days: 7,
         }
     }
 }

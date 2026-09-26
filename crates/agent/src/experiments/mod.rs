@@ -1,8 +1,9 @@
 //! Experiments and their Variants (ADR 0007).
 mod store;
+mod trial_dir;
+mod trial_home;
 pub mod trial_tools;
 mod trials;
-mod workspace;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -13,8 +14,9 @@ use crate::tracing::breakdown::PrefixTokens;
 
 pub(crate) use store::store_in_use;
 pub use store::{Experiment, ExperimentStore, VariantRecord};
+pub use trial_dir::TrialDir;
+pub(crate) use trial_home::TrialHome;
 pub use trials::{Trial, TrialInput, TrialStore};
-pub(crate) use workspace::fork_workspace;
 
 /// Tools ADR 0007 blocks in Trials.
 pub const TRIAL_BLOCKED_TOOLS: [&str; 3] = ["coding_agent", "image", "request_user_input"];
