@@ -60,3 +60,15 @@ A proposed or applied change to a skill, prompt, memory, preference, or Playbook
 
 **Epoch**:
 The snapshot of prompts, skills, and memory an agent loads at a boundary and keeps until the next one.
+
+### Experiments
+
+**Variant**:
+An immutable bundle of model, prompt layer overrides, skill subset, tool subset, and compaction settings that a Trial runs with.
+
+**Experiment**:
+A named set of Variants and the inputs the operator runs against them.
+
+**Trial**:
+One input run once against one Variant, in its own trial conversation, on its own copy of the workspace.
+_Avoid_: Replay, A/B split
