@@ -98,17 +98,65 @@ fn gone(pid: i32) -> bool {
 }
 
 fn zombie(pid: i32) -> bool {
-    bsdinfo(pid).is_some_and(|info| info.pbi_status == SZOMB)
+    bsdinfo(pid).is_some_and(|info| info.status == SZOMB)
 }
 
-fn bsdinfo(pid: i32) -> Option<libc::proc_bsdinfo> {
+struct Info {
+    status: u32,
+    start_sec: u64,
+    uid: u32,
+    ruid: u32,
+}
+
+/// `proc_pidinfo`, falling back to `sysctl KERN_PROC_PID`, which still
+/// answers for zombies.
+fn bsdinfo(pid: i32) -> Option<Info> {
     // SAFETY: the buffer is a correctly sized, zeroed proc_bsdinfo.
-    unsafe {
+    let info = unsafe {
         let mut info: libc::proc_bsdinfo = std::mem::zeroed();
         let size = std::mem::size_of::<libc::proc_bsdinfo>() as c_int;
         let got = libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size);
         (got == size && info.pbi_pid == pid as u32).then_some(info)
+    };
+    if let Some(info) = info {
+        return Some(Info {
+            status: info.pbi_status,
+            start_sec: info.pbi_start_tvsec,
+            uid: info.pbi_uid,
+            ruid: info.pbi_ruid,
+        });
     }
+    kinfo(pid)
+}
+
+/// Offsets into the arm64 `struct kinfo_proc` (648 bytes), which libc does
+/// not declare for Apple targets.
+fn kinfo(pid: i32) -> Option<Info> {
+    const SIZE: usize = 648;
+    let mut buffer = [0u8; SIZE];
+    let mut len = SIZE;
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PID, pid];
+    // SAFETY: the buffer and length describe a writable kinfo_proc.
+    let rc = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            4,
+            buffer.as_mut_ptr().cast(),
+            &raw mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    let field = |at: usize| u32::from_ne_bytes(buffer[at..at + 4].try_into().expect("4 bytes"));
+    if rc != 0 || len != SIZE || field(40) as i32 != pid {
+        return None;
+    }
+    Some(Info {
+        status: u32::from(buffer[36]),
+        start_sec: u64::from_ne_bytes(buffer[0..8].try_into().expect("8 bytes")),
+        uid: field(420),
+        ruid: field(392),
+    })
 }
 
 /// `Some(token)`, `None` when unreadable, `Err(())` when the process is gone.
@@ -247,13 +295,13 @@ impl Label {
             }
             return (self.by_pid(pid), true);
         };
-        let in_scope = info.pbi_start_tvsec == 0 || info.pbi_start_tvsec >= self.t0;
-        if info.pbi_status == SZOMB {
+        let in_scope = info.start_sec == 0 || info.start_sec >= self.t0;
+        if info.status == SZOMB {
             return (Class::Gone, in_scope);
         }
         // SAFETY: getuid cannot fail.
         let uid = unsafe { libc::getuid() };
-        if info.pbi_uid != uid && info.pbi_ruid != uid {
+        if info.uid != uid && info.ruid != uid {
             return (Class::Foreign, in_scope);
         }
         let token = match audit_token(pid) {
@@ -266,7 +314,7 @@ impl Label {
         let class = match (label, control) {
             (0, 1) => Class::Member {
                 token,
-                stopped: info.pbi_status == SSTOP,
+                stopped: info.status == SSTOP,
             },
             (0 | 1, 0 | 1) => Class::Foreign,
             _ => Class::Uncertain,
