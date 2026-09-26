@@ -327,7 +327,7 @@ async fn saturated_span_buffer_never_fails_the_turn() {
         .await
         .expect("trace json");
     assert!(
-        detail["spans"].as_array().expect("spans").len() >= 1,
+        !detail["spans"].as_array().expect("spans").is_empty(),
         "{detail}",
     );
 
