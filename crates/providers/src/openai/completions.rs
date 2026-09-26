@@ -638,6 +638,11 @@ impl CompletionsProvider {
                                 prompt_tokens: prompt,
                                 completion_tokens: completion,
                                 total_tokens: total,
+                                cache_read_tokens: u
+                                    .pointer("/prompt_tokens_details/cached_tokens")
+                                    .and_then(Value::as_u64)
+                                    .map(|v| v as u32),
+                                ..Usage::default()
                             });
                         }
                         continue;

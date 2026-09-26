@@ -6,8 +6,6 @@ import SwiftUI
 struct DecisionsPanel: View {
     @Bindable var store: AppStore
 
-    static let width: CGFloat = 300
-
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
@@ -62,9 +60,7 @@ struct DecisionsPanel: View {
                 }
             }
         }
-        .frame(width: Self.width)
         .background(Theme.panel)
-        .overlay(alignment: .leading) { Rectangle().fill(Theme.ridge).frame(width: 1) }
     }
 }
 

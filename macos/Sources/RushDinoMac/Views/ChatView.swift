@@ -4,10 +4,8 @@ import SwiftUI
 /// Chat area: turn-structured transcript and composer. Pending approvals and
 /// input requests live in the Decisions panel; the transcript only points there.
 ///
-/// Turns read like a signed runtime log rather than chat bubbles: a mono
-/// metadata line names the speaker, assistant turns carry a moss rule, and
-/// tool activity is set inline in mono. While a run is live, the rule pulses
-/// and the meta line ticks elapsed time.
+/// Operator messages sit in right-aligned cards; each agent reply is plain
+/// prose with its tool calls folded into "N steps" lines.
 ///
 /// The transcript follows new content like `tail -f`. Scrolling up breaks
 /// follow; returning to the bottom (or the "Latest" chip) restores it.
@@ -38,7 +36,7 @@ struct ChatView: View {
         VStack(spacing: 0) {
             if isEmpty {
                 // Outside the scroll view: nothing to scroll, so no scrollbar.
-                EmptyChatState {
+                EmptyChatState(compact: compact) {
                     store.composerText = $0
                     composerFocused = true
                 }
@@ -71,8 +69,7 @@ struct ChatView: View {
                 userScrolling: $userScrolling,
                 slack: Self.followSlack
             ))
-            .onChange(of: store.messages.last?.content) { pin(proxy) }
-            .onChange(of: store.messages.count) { pin(proxy) }
+            .onChange(of: store.messages) { pin(proxy) }
             .onChange(of: store.pendingApprovals.count) { pin(proxy) }
             .onChange(of: store.pendingInputRequests.count) { pin(proxy) }
             .overlay(alignment: .bottom) {
@@ -96,13 +93,13 @@ struct ChatView: View {
     }
 
     private var transcript: some View {
-        let turns = turns
+        let turns = ChatTranscript.turns(store.messages)
         let lastUser = store.messages.last { $0.role == .user }
         let idle = !store.isSending && !store.chatBusy
-        return VStack(alignment: .leading, spacing: 24) {
-            LazyVStack(alignment: .leading, spacing: 24) {
+        return VStack(alignment: .leading, spacing: 28) {
+            LazyVStack(alignment: .leading, spacing: 28) {
                 ForEach(turns) { turn in
-                    switch turn.kind {
+                    switch turn {
                     case .user(let message):
                         UserTurn(
                             message: message,
@@ -111,15 +108,12 @@ struct ChatView: View {
                                 composerFocused = true
                             } : nil
                         )
-                    case .tool(let message):
-                        ToolEventRow(message: message)
-                    case .assistant(let message, let tools):
-                        AssistantTurn(
-                            message: message,
-                            tools: tools,
-                            streamingSince: message.id == store.streamingMessageId
+                    case .agent(let agent):
+                        AgentTurnView(
+                            turn: agent,
+                            streamingSince: store.streamingMessageId.map(agent.messageIDs.contains) == true
                                 ? store.streamingStartedAt ?? Date() : nil,
-                            stopped: store.stoppedMessageIDs.contains(message.id),
+                            stopped: agent.messageIDs.contains(where: store.stoppedMessageIDs.contains),
                             askAgain: idle && turn.id == turns.last?.id
                                 ? lastUser.map { user in { store.sendMessage(user.content) } } : nil
                         )
@@ -136,30 +130,6 @@ struct ChatView: View {
                 }
             }
         }
-    }
-
-    /// Group trailing tool lines into the assistant turn that owns them.
-    private var turns: [Turn] {
-        let messages = store.messages
-        var result: [Turn] = []
-        var index = 0
-        while index < messages.count {
-            let message = messages[index]
-            switch message.role {
-            case .tool:
-                result.append(Turn(id: message.id, kind: .tool(message)))
-                index += 1
-            case .user:
-                result.append(Turn(id: message.id, kind: .user(message)))
-                index += 1
-            case .assistant, .system:
-                var end = index + 1
-                while end < messages.count, messages[end].role == .tool { end += 1 }
-                result.append(Turn(id: message.id, kind: .assistant(message, Array(messages[index + 1..<end]))))
-                index = end
-            }
-        }
-        return result
     }
 }
 
@@ -198,7 +168,7 @@ private struct FollowTracking: ViewModifier {
                 userScrolling = phase == .interacting || phase == .tracking || phase == .decelerating
             }
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                geometry.contentSize.height - geometry.containerSize.height - geometry.contentOffset.y
+                geometry.contentSize.height - geometry.visibleRect.maxY
             } action: { _, distance in
                 distanceFromBottom = distance
                 if distance <= slack {
@@ -210,20 +180,10 @@ private struct FollowTracking: ViewModifier {
     }
 }
 
-private struct Turn: Identifiable {
-    enum Kind {
-        case user(ChatMessage)
-        case tool(ChatMessage)
-        case assistant(ChatMessage, [ChatMessage])
-    }
-
-    let id: String
-    let kind: Kind
-}
-
 /// Empty transcript: a time-of-day greeting, a question, and a few starters
 /// drawn from a pool so the screen does not read the same every time.
 private struct EmptyChatState: View {
+    var compact = false
     let pick: (String) -> Void
     @State private var starters = Array(Self.pool.shuffled().prefix(3))
 
@@ -245,19 +205,21 @@ private struct EmptyChatState: View {
     }
 
     var body: some View {
-        VStack(spacing: 24) {
-            VStack(spacing: 8) {
+        VStack(spacing: compact ? 16 : 24) {
+            VStack(spacing: compact ? 4 : 8) {
                 Text(greeting)
-                    .font(.system(size: Theme.title + 6, weight: .semibold))
+                    .font(.system(size: compact ? Theme.headline : Theme.title + 6, weight: .semibold))
                 Text("What can I help you with today?")
-                    .font(.system(size: Theme.body))
+                    .font(.system(size: compact ? Theme.secondary : Theme.body))
                     .foregroundStyle(Theme.bone.opacity(0.85))
-                Text("Pick a suggestion or type below. Messages go only to the model provider you choose in Settings.")
-                    .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.ash)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 440)
-                    .padding(.top, 2)
+                if !compact {
+                    Text("Pick a suggestion or type below. Messages go only to the model provider you choose in Settings.")
+                        .font(.system(size: Theme.secondary))
+                        .foregroundStyle(Theme.ash)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 440)
+                        .padding(.top, 2)
+                }
             }
             VStack(spacing: 8) {
                 ForEach(starters, id: \.0) { prompt, symbol in

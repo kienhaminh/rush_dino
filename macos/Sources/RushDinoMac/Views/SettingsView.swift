@@ -22,6 +22,7 @@ struct SettingsView: View {
                 }
                 general
                 aiProviders(settings)
+                codingAgents
                 apiKeys(settings)
                 security(settings)
             }
@@ -106,6 +107,21 @@ struct SettingsView: View {
         }
     }
 
+    @ViewBuilder private var codingAgents: some View {
+        let agents = store.codingAgents ?? []
+        let refresh = GroupAction(title: "Refresh", symbol: "arrow.clockwise") {
+            Task { await store.refreshCodingAgents() }
+        }
+        SettingsGroup(title: "Coding Agents", loading: store.codingAgents == nil, empty: agents.isEmpty,
+                      emptyText: "Coding agent detection unavailable.", action: refresh) {
+            ForEach(agents) { agent in
+                SettingsRow(label: agent.name, detail: Self.agentDetail(agent)) {
+                    StatusText(text: Self.agentStatusText(agent.status), color: Self.agentStatusColor(agent.status))
+                }
+            }
+        }
+    }
+
     @ViewBuilder private func apiKeys(_ settings: SettingsData?) -> some View {
         SettingsGroup(title: "Search & Tools", loading: settings == nil) {
             ForEach(CredentialKey.serviceKeys) { key in
@@ -114,7 +130,7 @@ struct SettingsView: View {
                     HStack(spacing: 8) {
                         StatusText(text: isSet ? "Set" : "Not set", color: isSet ? Theme.moss : Theme.ash)
                         Button(isSet ? "Replace…" : "Set…") {
-                            secret = SecretTarget(key: key, context: "Stored in credentials.toml, never shown again.")
+                            secret = SecretTarget(key: key, context: key.settingsContext)
                         }
                         .controlSize(.small)
                         if isSet {
@@ -164,6 +180,27 @@ struct SettingsView: View {
     private static func isSet(_ credentials: JSONValue?, _ key: CredentialKey) -> Bool {
         guard let value = credentials?[key.rawValue]?.stringValue else { return false }
         return !value.isEmpty
+    }
+
+    private static func agentDetail(_ agent: CodingAgent) -> String? {
+        let parts = [agent.version, agent.path].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private static func agentStatusText(_ status: CodingAgent.Status) -> String {
+        switch status {
+        case .connected: "Connected"
+        case .signedOut: "Signed out"
+        case .notInstalled: "Not installed"
+        }
+    }
+
+    private static func agentStatusColor(_ status: CodingAgent.Status) -> Color {
+        switch status {
+        case .connected: Theme.moss
+        case .signedOut: Theme.amber
+        case .notInstalled: Theme.ash
+        }
     }
 
     private static func onOff(_ value: JSONValue?) -> String {

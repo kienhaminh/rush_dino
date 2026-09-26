@@ -26,6 +26,7 @@ public enum CredentialKey: String, CaseIterable, Identifiable, Sendable {
     case anthropicAPIKey = "anthropic_api_key"
     case braveAPIKey = "brave_api_key"
     case geminiAPIKey = "gemini_api_key"
+    case typesafeAPIKey = "typesafe_api_key"
 
     public var id: String { rawValue }
 
@@ -33,7 +34,7 @@ public enum CredentialKey: String, CaseIterable, Identifiable, Sendable {
     public static let aiProviderKeys: [CredentialKey] = [.openaiAPIKey, .anthropicAPIKey]
 
     /// Service keys shown in the search and tools group.
-    public static let serviceKeys: [CredentialKey] = [.braveAPIKey, .geminiAPIKey]
+    public static let serviceKeys: [CredentialKey] = [.braveAPIKey, .geminiAPIKey, .typesafeAPIKey]
 
     public var title: String {
         switch self {
@@ -41,6 +42,16 @@ public enum CredentialKey: String, CaseIterable, Identifiable, Sendable {
         case .anthropicAPIKey: "Anthropic API key"
         case .braveAPIKey: "Brave Search API key"
         case .geminiAPIKey: "Gemini API key (images)"
+        case .typesafeAPIKey: "TypeSafe API key"
+        }
+    }
+
+    public var settingsContext: String {
+        switch self {
+        case .typesafeAPIKey:
+            "Jev sends conversation text and Memory and Knowledge Graph candidates to TypeSafe to select what to keep and use. The key is stored in credentials.toml."
+        default:
+            "Stored in credentials.toml, never shown again."
         }
     }
 }
@@ -204,5 +215,28 @@ extension APIClient {
     /// Store a secret, or clear it with `nil`.
     public func setCredential(_ key: CredentialKey, value: String?) async throws {
         try await send("PATCH", "/api/credentials", body: .object([key.rawValue: value.map(JSONValue.string) ?? .null]))
+    }
+}
+
+// MARK: - Coding agents
+
+/// A coding-agent CLI from `GET /api/coding-agents`.
+public struct CodingAgent: Decodable, Identifiable, Hashable, Sendable {
+    public enum Status: String, Decodable, Sendable {
+        case notInstalled = "not_installed"
+        case signedOut = "signed_out"
+        case connected
+    }
+
+    public let id: String
+    public let name: String
+    public let status: Status
+    public let path: String?
+    public let version: String?
+}
+
+extension APIClient {
+    public func codingAgents() async throws -> [CodingAgent] {
+        try await get("/api/coding-agents")
     }
 }

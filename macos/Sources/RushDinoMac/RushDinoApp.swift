@@ -21,6 +21,8 @@ struct RushDinoApp: App {
         .defaultSize(width: 1180, height: 780)
         .commands {
             CommandGroup(before: .sidebar) {
+                Button("Search…") { appDelegate.store.loadDestination(.search) }
+                    .keyboardShortcut("k")
                 Button("Toggle Sidebar") { appDelegate.store.sidebarVisible.toggle() }
                     .keyboardShortcut("s", modifiers: [.command, .control])
                 // One shortcut for the current screen's right-hand panel.

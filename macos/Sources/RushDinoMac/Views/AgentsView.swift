@@ -216,8 +216,6 @@ private struct AgentListRow: View {
 struct MainAgentChatPanel: View {
     @Bindable var store: AppStore
 
-    static let width: CGFloat = 360
-
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -230,9 +228,7 @@ struct MainAgentChatPanel: View {
             ChatView(store: store, compact: true)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: Self.width)
         .background(Theme.panel)
-        .overlay(alignment: .leading) { Rectangle().fill(Theme.ridge).frame(width: 1) }
     }
 }
 

@@ -8,7 +8,7 @@ use std::{fs, path::PathBuf};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use rushdino_common::{AppError, Result};
+use rushdino_common::{jev::JevClient, AppError, Result};
 
 use crate::memory::MemoryManager;
 use crate::tool_registry::Tool;
@@ -18,11 +18,12 @@ const SNIPPET_CONTEXT_LINES: usize = 2;
 
 pub struct MemorySearchTool {
     memory: Arc<MemoryManager>,
+    jev: Option<Arc<JevClient>>,
 }
 
 impl MemorySearchTool {
-    pub fn new(memory: Arc<MemoryManager>) -> Self {
-        Self { memory }
+    pub fn new(memory: Arc<MemoryManager>, jev: Option<Arc<JevClient>>) -> Self {
+        Self { memory, jev }
     }
 }
 
@@ -116,6 +117,31 @@ impl Tool for MemorySearchTool {
             .map(|n| n as usize)
             .unwrap_or(DEFAULT_MAX_RESULTS)
             .clamp(1, 50);
+
+        if let Some(jev) = &self.jev {
+            match self.memory.select_relevant(jev, query, max_results).await {
+                Ok(snippets) => {
+                    let results: Vec<Value> = snippets
+                        .into_iter()
+                        .map(|snippet| {
+                            json!({
+                                "path": snippet.path,
+                                "line": snippet.line,
+                                "score": snippet.relevance,
+                                "snippet": snippet.content
+                            })
+                        })
+                        .collect();
+                    return serde_json::to_string_pretty(&json!({
+                        "query": query,
+                        "count": results.len(),
+                        "results": results
+                    }))
+                    .map_err(|err| AppError::Agent(err.to_string()));
+                }
+                Err(err) => tracing::warn!("Jev memory search failed: {err}"),
+            }
+        }
 
         let query_lower = query.to_lowercase();
         let root = self.memory.root().clone();

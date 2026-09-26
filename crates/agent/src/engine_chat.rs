@@ -77,14 +77,18 @@ impl crate::engine::AgentEngine {
         let mut all_pre_loop_db_ids = persisted_ids;
         all_pre_loop_db_ids.insert(user_msg_id);
 
-        let mut graph_ctx_id: Option<String> = None;
-        if let Some(graph_message) = self
-            .build_graph_context_message(user_input, Some(conversation_id))
-            .await
-        {
-            // Graph context is ephemeral — injected for LLM context only, never stored.
-            graph_ctx_id = Some(graph_message.id.clone());
-            messages.push(graph_message);
+        let (graph_context, memory_context) = tokio::join!(
+            self.build_graph_context_message(user_input, Some(conversation_id)),
+            self.build_memory_context_message(user_input)
+        );
+        if let Some(graph_message) = graph_context {
+            messages[0].content.push_str("\n\n");
+            messages[0].content.push_str(&graph_message.content);
+        }
+
+        if let Some(memory_message) = memory_context {
+            messages[0].content.push_str("\n\n");
+            messages[0].content.push_str(&memory_message.content);
         }
 
         let context = ToolExecutionContext {
@@ -140,8 +144,7 @@ impl crate::engine::AgentEngine {
 
         // Save every message that is not already in the DB and not an ephemeral
         // message (system prompt or graph context).
-        let is_ephemeral =
-            |id: &str| -> bool { id == sys_prompt_id || graph_ctx_id.as_deref() == Some(id) };
+        let is_ephemeral = |id: &str| -> bool { id == sys_prompt_id };
         for message in &all_messages {
             if !all_pre_loop_db_ids.contains(&message.id) && !is_ephemeral(&message.id) {
                 self.conversation

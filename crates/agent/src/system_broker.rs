@@ -156,6 +156,29 @@ impl InputRequestResult {
     }
 }
 
+/// A task handed to a local coding-agent CLI such as Claude Code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodingAgentTask {
+    pub agent: String,
+    pub prompt: String,
+    pub cwd: PathBuf,
+    /// The agent's own session id from an earlier outcome, to continue it.
+    pub resume_session_id: Option<String>,
+    pub timeout_secs: u64,
+    pub session_id: Option<String>,
+    pub conversation_id: Option<String>,
+    pub run_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodingAgentOutcome {
+    pub agent_session_id: Option<String>,
+    pub is_error: bool,
+    pub result: String,
+    /// One line per tool the agent used, e.g. `Bash: cargo test`.
+    pub activity: Vec<String>,
+}
+
 #[async_trait]
 pub trait SystemBroker: Send + Sync {
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult>;
@@ -187,6 +210,11 @@ pub trait SystemBroker: Send + Sync {
     ) -> Result<Value> {
         Err(rushdino_common::AppError::Agent(
             "scheduled work is unavailable through this broker".to_owned(),
+        ))
+    }
+    async fn run_coding_agent(&self, _task: CodingAgentTask) -> Result<CodingAgentOutcome> {
+        Err(rushdino_common::AppError::Agent(
+            "coding agents are unavailable through this broker".to_owned(),
         ))
     }
     /// Substitute any `secret://uuid` tokens in `input` with their stored values.

@@ -155,6 +155,14 @@ pub struct McpServerConfig {
     pub auth_header: Option<String>,
 }
 
+/// Local coding-agent CLIs (Claude Code, Codex, ...).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CodingAgentsConfig {
+    /// Searched before `PATH` and the usual install directories.
+    #[serde(default)]
+    pub bin_dirs: Vec<PathBuf>,
+}
+
 /// Bootstrap file injection limits for the system prompt.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BootstrapConfig {
@@ -212,6 +220,8 @@ pub struct AppConfig {
     /// Tools discovered from these servers are available to all agents automatically.
     #[serde(default)]
     pub mcp_servers: Vec<McpServerConfig>,
+    #[serde(default)]
+    pub coding_agents: CodingAgentsConfig,
 }
 
 impl Default for AppConfig {
@@ -244,6 +254,7 @@ impl Default for AppConfig {
             bootstrap: BootstrapConfig::default(),
             agent: AgentSection::default(),
             mcp_servers: Vec::new(),
+            coding_agents: CodingAgentsConfig::default(),
         }
     }
 }
@@ -255,6 +266,7 @@ pub struct CredentialsConfig {
     pub openai_api_key: Option<String>,
     pub anthropic_api_key: Option<String>,
     pub brave_api_key: Option<String>,
+    pub typesafe_api_key: Option<String>,
     /// Gemini API key for image generation.
     pub gemini_api_key: Option<String>,
     /// HMAC-SHA256 API secret (hex-encoded 256-bit key).  Generated on `rushdino init`.
@@ -505,6 +517,7 @@ impl CredentialsConfig {
             }
         };
         env_fallback(&mut self.brave_api_key, "BRAVE_API_KEY");
+        env_fallback(&mut self.typesafe_api_key, "TYPESAFE_API_KEY");
         env_fallback(&mut self.openai_api_key, "OPENAI_API_KEY");
         env_fallback(&mut self.anthropic_api_key, "ANTHROPIC_API_KEY");
         env_fallback(&mut self.gemini_api_key, "GEMINI_API_KEY");

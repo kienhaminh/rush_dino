@@ -539,7 +539,7 @@ private struct WorkflowNodeInspector: View {
 
 }
 
-private struct WorkflowStatus: View {
+struct WorkflowStatus: View {
     let state: String
 
     private var tint: Color {

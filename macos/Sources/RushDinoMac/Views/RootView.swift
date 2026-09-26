@@ -6,18 +6,21 @@ import SwiftUI
 /// split-view column) beside the detail area, with an error banner.
 ///
 /// Sidebar width follows the macOS HIG source-list range: 240pt by default,
-/// resizable between 200 and 320pt.
+/// resizable between 200 and 320pt. The right-hand panels resize too.
 struct RootView: View {
     @Bindable var store: AppStore
     @State private var sidebarWidth: CGFloat = 240
-    @GestureState private var dragStartWidth: CGFloat?
+    @State private var decisionsWidth: CGFloat = 300
+    @State private var agentChatWidth: CGFloat = 360
+    @State private var brainSection: BrainSection = .memory
 
     private static let widthRange: ClosedRange<CGFloat> = 200...320
+    private static let panelWidthRange: ClosedRange<CGFloat> = 260...640
     /// Height of the title-bar band; traffic lights sit inside it.
     static let titleBarHeight: CGFloat = 52
-    /// Leading space the traffic lights and the toolbar sidebar toggle occupy
+    /// Leading space the traffic lights and the toolbar navigation toggles occupy
     /// when the sidebar is hidden.
-    private static let collapsedTitleInset: CGFloat = 134
+    private static let collapsedTitleInset: CGFloat = 172
 
     var body: some View {
         HStack(spacing: 0) {
@@ -25,7 +28,9 @@ struct RootView: View {
                 SidebarView(store: store)
                     .frame(width: sidebarWidth)
                     .background(Theme.panel)
-                    .overlay(alignment: .trailing) { resizeHandle }
+                    .overlay(alignment: .trailing) {
+                        ResizeHandle(width: $sidebarWidth, range: Self.widthRange, edge: .trailing)
+                    }
                     .transition(.move(edge: .leading))
             }
             VStack(spacing: 0) {
@@ -35,28 +40,54 @@ struct RootView: View {
                 }
                 detail
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
             }
             .background(Theme.ink)
             if store.showsChat && store.decisionsVisible {
                 DecisionsPanel(store: store)
+                    .frame(width: decisionsWidth)
+                    .overlay(alignment: .leading) {
+                        ResizeHandle(width: $decisionsWidth, range: Self.panelWidthRange, edge: .leading)
+                    }
                     .transition(.move(edge: .trailing))
             } else if store.showsAgents && store.agentChatVisible {
                 MainAgentChatPanel(store: store)
+                    .frame(width: agentChatWidth)
+                    .overlay(alignment: .leading) {
+                        ResizeHandle(width: $agentChatWidth, range: Self.panelWidthRange, edge: .leading)
+                    }
                     .transition(.move(edge: .trailing))
             }
         }
         .ignoresSafeArea()
         .background(WindowConfigurator())
+        .overlay {
+            if store.searchVisible {
+                GeometryReader { geometry in
+                    ZStack(alignment: .top) {
+                        Color.black.opacity(0.55)
+                            .ignoresSafeArea()
+                            .onTapGesture { store.searchVisible = false }
+                        SearchView(store: store)
+                            .frame(width: min(640, geometry.size.width - 40))
+                            .padding(.top, min(110, geometry.size.height * 0.12))
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .transition(.opacity)
+            }
+        }
         // An empty unified toolbar gives the 52pt title band (traffic lights
         // centered); its material is hidden so the content shows through.
         .toolbar {
             placeholderToolbarItem
-            // A real toolbar item, not a header button: clicks in the title
-            // band outside toolbar items start a window drag instead.
-            if !store.sidebarVisible {
-                ToolbarItem(placement: .navigation) { SidebarToggle(store: store) }
-                    .sharedBackgroundVisibility(.hidden)
+            ToolbarItem(placement: .navigation) {
+                HStack(spacing: 14) {
+                    SidebarToggle(store: store)
+                    SearchToggle(store: store)
+                }
             }
+            .sharedBackgroundVisibility(.hidden)
             if store.showsChat {
                 ToolbarItem(placement: .primaryAction) { DecisionsToggle(store: store) }
                     .sharedBackgroundVisibility(.hidden)
@@ -86,6 +117,10 @@ struct RootView: View {
         .animation(.easeInOut(duration: 0.2), value: store.sidebarVisible)
         .animation(.easeInOut(duration: 0.2), value: store.decisionsVisible)
         .animation(.easeInOut(duration: 0.2), value: store.agentChatVisible)
+        .animation(.easeInOut(duration: 0.16), value: store.searchVisible)
+        .sheet(isPresented: $store.showingNewProjectSheet) {
+            NewProjectSheet(store: store, isPresented: $store.showingNewProjectSheet)
+        }
         .enableHotReload()
     }
 
@@ -100,38 +135,15 @@ struct RootView: View {
             Text(store.detailTitle)
                 .font(.system(size: 13, weight: .semibold))
                 .lineLimit(1)
+            if store.selection == .workspace(.brain) {
+                BrainSectionToggle(section: $brainSection)
+                    .frame(width: 260, height: 28)
+            }
             Spacer()
         }
         .padding(.leading, store.sidebarVisible ? 20 : Self.collapsedTitleInset)
         .frame(height: Self.titleBarHeight)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.ridge).frame(height: 1) }
-    }
-
-    /// 1pt ridge line with a wider invisible grab area for resizing.
-    private var resizeHandle: some View {
-        Rectangle()
-            .fill(Theme.ridge)
-            .frame(width: 1)
-            .frame(maxHeight: .infinity)
-            .overlay {
-                Color.clear
-                    .frame(width: 8)
-                    .contentShape(Rectangle())
-                    .onHover { inside in
-                        if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-                    }
-                    .gesture(
-                        DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                            .updating($dragStartWidth) { _, start, _ in
-                                if start == nil { start = sidebarWidth }
-                            }
-                            .onChanged { value in
-                                let start = dragStartWidth ?? sidebarWidth
-                                sidebarWidth = min(max(start + value.translation.width, Self.widthRange.lowerBound),
-                                                   Self.widthRange.upperBound)
-                            }
-                    )
-            }
     }
 
     @ViewBuilder private var detail: some View {
@@ -140,16 +152,129 @@ struct RootView: View {
             SettingsView(store: store)
         case .conversation:
             ChatView(store: store)
-        case .workspace(.search):
-            SearchView(store: store)
+        case .project(let id):
+            ProjectWorkspaceView(store: store, projectID: id)
         case .workspace(.workflows):
             WorkflowsView(store: store)
         case .workspace(.agents):
             AgentsView(store: store)
+        case .workspace(.metrics):
+            MetricsView(store: store)
+        case .workspace(.brain):
+            BrainView(store: store, section: $brainSection)
         case .workspace(let destination) where destination.apiPath != nil:
             ResourceListView(destination: destination, value: store.resources[destination])
         default:
             ChatView(store: store)
+        }
+    }
+}
+
+private struct BrainSectionToggle: NSViewRepresentable {
+    @Binding var section: BrainSection
+
+    func makeNSView(context: Context) -> HostingView {
+        let view = HostingView(rootView: Content(section: $section))
+        view.safeAreaRegions = []
+        return view
+    }
+
+    func updateNSView(_ view: HostingView, context: Context) {
+        view.rootView = Content(section: $section)
+    }
+
+    final class HostingView: NSHostingView<Content> {
+        override var mouseDownCanMoveWindow: Bool { false }
+    }
+
+    struct Content: View {
+        @Binding var section: BrainSection
+
+        var body: some View {
+            HStack(spacing: 0) {
+                ForEach(BrainSection.allCases, id: \.self) { item in
+                    Button {
+                        section = item
+                    } label: {
+                        Text(item.rawValue)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(section == item ? Theme.ink : Theme.bone)
+                            .frame(width: 130, height: 28)
+                            .background {
+                                if section == item {
+                                    RoundedRectangle(cornerRadius: 5)
+                                        .fill(Theme.moss)
+                                        .padding(2)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(section == item ? .isSelected : [])
+                }
+            }
+            .background(Theme.ridge, in: RoundedRectangle(cornerRadius: 7))
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Brain section")
+        }
+    }
+}
+
+/// 1pt ridge line with a wider invisible grab area for resizing. `edge` is
+/// the side of the panel the handle sits on; dragging away from it grows the panel.
+private struct ResizeHandle: View {
+    @Binding var width: CGFloat
+    let range: ClosedRange<CGFloat>
+    let edge: HorizontalEdge
+
+    var body: some View {
+        Rectangle()
+            .fill(Theme.ridge)
+            .frame(width: 1)
+            .frame(maxHeight: .infinity)
+            .overlay {
+                ResizeGrabArea(width: $width, range: range, edge: edge)
+                    .frame(width: 8)
+            }
+    }
+}
+
+/// AppKit grab area: the window is movable by its background, so a SwiftUI
+/// drag gesture here would move the window instead of resizing the panel.
+private struct ResizeGrabArea: NSViewRepresentable {
+    @Binding var width: CGFloat
+    let range: ClosedRange<CGFloat>
+    let edge: HorizontalEdge
+
+    func makeNSView(context: Context) -> GrabView { GrabView() }
+
+    func updateNSView(_ view: GrabView, context: Context) {
+        view.onDrag = { start, delta in
+            let signed = edge == .trailing ? delta : -delta
+            width = min(max(start + signed, range.lowerBound), range.upperBound)
+        }
+        view.currentWidth = { width }
+    }
+
+    final class GrabView: NSView {
+        var onDrag: (CGFloat, CGFloat) -> Void = { _, _ in }
+        var currentWidth: () -> CGFloat = { 0 }
+        private var startX: CGFloat = 0
+        private var startWidth: CGFloat = 0
+
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: .resizeLeftRight)
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            startX = event.locationInWindow.x
+            startWidth = currentWidth()
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            onDrag(startWidth, event.locationInWindow.x - startX)
         }
     }
 }
@@ -167,6 +292,22 @@ struct SidebarToggle: View {
         }
         .buttonStyle(.borderless)
         .help("Toggle Sidebar (⌃⌘S)")
+    }
+}
+
+struct SearchToggle: View {
+    @Bindable var store: AppStore
+
+    var body: some View {
+        Button {
+            store.searchVisible.toggle()
+        } label: {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14))
+                .foregroundStyle(Theme.ash)
+        }
+        .buttonStyle(.borderless)
+        .help("Search (⌘K)")
     }
 }
 

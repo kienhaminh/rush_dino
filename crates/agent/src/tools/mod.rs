@@ -1,5 +1,6 @@
 pub mod agent_inbox;
 pub mod bash;
+pub mod coding_agent;
 pub mod conversation_history;
 pub mod cron_tools;
 pub mod delegate_to_agent;

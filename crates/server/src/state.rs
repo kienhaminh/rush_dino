@@ -235,6 +235,10 @@ impl AppState {
     pub fn runtime_status(&self) -> RuntimeStatus {
         self.runtime.status()
     }
+
+    pub fn pool(&self) -> Arc<sqlx::SqlitePool> {
+        self.runtime.pool()
+    }
 }
 
 #[cfg(test)]

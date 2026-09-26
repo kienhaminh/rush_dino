@@ -1,5 +1,5 @@
 use axum::{
-    extract::{Query, State},
+    extract::{Path, Query, State},
     Json,
 };
 use serde::Deserialize;
@@ -25,4 +25,18 @@ pub async fn facts(
     let limit = query.limit.unwrap_or(20).clamp(1, 100);
     let items = service.facts(&q, limit).await?;
     Ok(Json(serde_json::json!({ "items": items })))
+}
+
+pub async fn delete_fact(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>> {
+    let service = state.knowledge_graph().ok_or_else(|| {
+        AppError::Validation("Knowledge graph is disabled — enable it in Settings".to_owned())
+    })?;
+    if !service.delete_fact(&id).await? {
+        return Err(AppError::NotFound(format!("fact {id} not found")));
+    }
+
+    Ok(Json(serde_json::json!({ "deleted": true, "id": id })))
 }

@@ -70,6 +70,10 @@ public final class APIClient: Sendable {
         _ = try await request("POST", "/api/workflows/\(Self.pathSegment(workID))/commands", body: body)
     }
 
+    public func getMetrics(range: MetricsRange, tzOffsetMinutes: Int) async throws -> MetricsResponse {
+        try await get("/api/metrics?range=\(range.rawValue)&tzOffsetMinutes=\(tzOffsetMinutes)")
+    }
+
     public func getAgents() async throws -> AgentListResponse {
         try await get("/api/agents")
     }
@@ -94,6 +98,111 @@ public final class APIClient: Sendable {
 
     public func getSkills() async throws -> AvailableSkillsResponse {
         try await get("/api/skills")
+    }
+
+    public func getProjects() async throws -> ProjectListResponse {
+        try await get("/api/projects")
+    }
+
+    public func getProject(_ id: String) async throws -> ProjectDetail {
+        try await get("/api/projects/\(Self.pathSegment(id))")
+    }
+
+    public func createProject(_ request: CreateProjectRequest) async throws -> ProjectSummary {
+        let body = try JSONEncoder().encode(request)
+        let data = try await self.request("POST", "/api/projects", body: body)
+        return try JSONDecoder().decode(ProjectSummary.self, from: data)
+    }
+
+    public func updateProject(_ id: String, request: UpdateProjectRequest) async throws -> ProjectSummary {
+        let body = try JSONEncoder().encode(request)
+        let data = try await self.request("PATCH", "/api/projects/\(Self.pathSegment(id))", body: body)
+        return try JSONDecoder().decode(ProjectSummary.self, from: data)
+    }
+
+    public func deleteProject(_ id: String) async throws {
+        _ = try await request("DELETE", "/api/projects/\(Self.pathSegment(id))", body: nil)
+    }
+
+    public func getProjectWorkflows(_ id: String) async throws -> WorkflowListResponse {
+        try await get("/api/projects/\(Self.pathSegment(id))/workflows")
+    }
+
+    public func linkProjectWorkflow(projectID: String, workID: String) async throws {
+        let req = LinkWorkflowRequest(workId: workID)
+        let body = try JSONEncoder().encode(req)
+        _ = try await request("POST", "/api/projects/\(Self.pathSegment(projectID))/workflows", body: body)
+    }
+
+    public func unlinkProjectWorkflow(projectID: String, workID: String) async throws {
+        _ = try await request(
+            "DELETE",
+            "/api/projects/\(Self.pathSegment(projectID))/workflows/\(Self.pathSegment(workID))",
+            body: nil
+        )
+    }
+
+    public func getProjectFolders(_ id: String) async throws -> ProjectFolderListResponse {
+        try await get("/api/projects/\(Self.pathSegment(id))/folders")
+    }
+
+    public func addProjectFolder(projectID: String, path: String, name: String? = nil) async throws -> ProjectFolder {
+        let req = AddProjectFolderRequest(path: path, name: name)
+        let body = try JSONEncoder().encode(req)
+        let data = try await self.request("POST", "/api/projects/\(Self.pathSegment(projectID))/folders", body: body)
+        return try JSONDecoder().decode(ProjectFolder.self, from: data)
+    }
+
+    public func deleteProjectFolder(projectID: String, folderID: String) async throws {
+        _ = try await request(
+            "DELETE",
+            "/api/projects/\(Self.pathSegment(projectID))/folders/\(Self.pathSegment(folderID))",
+            body: nil
+        )
+    }
+
+    public func getBrainMemory() async throws -> BrainMemoryState {
+        try await get("/api/system/soul-memory")
+    }
+
+    public func saveBrainMemory(_ file: BrainMemoryFile, content: String) async throws -> BrainMemoryFile {
+        let body = try JSONEncoder().encode(BrainFileRequest(filename: file.name, content: content))
+        let path: String
+        let method: String
+        if file.isDaily {
+            let date = String(file.name.dropFirst("memory/daily/".count).dropLast(".md".count))
+            path = "/api/system/soul-memory/daily/\(Self.pathSegment(date))"
+            method = "PUT"
+        } else {
+            path = "/api/system/soul-memory/file"
+            method = "PATCH"
+        }
+        let data = try await request(method, path, body: body)
+        return try JSONDecoder().decode(BrainMemoryFile.self, from: data)
+    }
+
+    public func createTodayBrainNote() async throws -> BrainMemoryFile {
+        let date = Date().formatted(.iso8601.year().month().day().dateSeparator(.dash))
+        let path = "/api/system/soul-memory/daily/\(date)"
+        let body = try JSONEncoder().encode(BrainFileRequest(filename: nil, content: ""))
+        let data = try await request("PUT", path, body: body)
+        return try JSONDecoder().decode(BrainMemoryFile.self, from: data)
+    }
+
+    public func getBrainFacts(query: String) async throws -> BrainFactsResponse {
+        var components = URLComponents()
+        components.queryItems = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "limit", value: "100")]
+        return try await get("/api/graph/facts?\(components.percentEncodedQuery ?? "")")
+    }
+
+    public func deleteBrainFact(_ id: String) async throws {
+        _ = try await request("DELETE", "/api/graph/facts/\(Self.pathSegment(id))", body: nil)
+    }
+
+    public func setBrainGraphEnabled(_ enabled: Bool) async throws {
+        _ = try await send("PATCH", "/api/config", body: .object([
+            "knowledge_graph": .object(["enabled": .bool(enabled)])
+        ]))
     }
 
     public static func pathSegment(_ value: String) -> String {

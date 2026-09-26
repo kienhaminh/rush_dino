@@ -7,9 +7,7 @@ public enum ChatSocketEvent: Sendable, Equatable {
     case completed(content: String?, runId: String?)
     /// The live assistant reply restarted; drop the partial text.
     case reset
-    /// The server cleared every conversation (e.g. the default provider changed).
-    case sessionReset
-    case tool(name: String, completed: Bool)
+    case tool(ToolStep, runId: String?)
     case approval(PendingApproval)
     case approvalResolved(requestId: String)
     case inputRequest(InputRequest)
@@ -132,12 +130,24 @@ public final class ChatSocket: @unchecked Sendable {
             return .completed(content: payload["content"]?.stringValue, runId: runId)
         case "assistant_reset":
             return .reset
-        case "session_reset":
-            return .sessionReset
         case "tool_start":
-            return .tool(name: toolName, completed: false)
+            let step = ToolStep(
+                id: payload["tool_call_id"]?.stringValue ?? "",
+                name: toolName,
+                arguments: payload["args"],
+                state: .running
+            )
+            return .tool(step, runId: runId)
         case "tool_end":
-            return .tool(name: toolName, completed: true)
+            let result = payload["result"].map { $0.stringValue ?? $0.pretty }
+            let failed = payload["is_error"]?.boolValue ?? false
+            let step = ToolStep(
+                id: payload["tool_call_id"]?.stringValue ?? "",
+                name: toolName,
+                result: result,
+                state: failed ? .failed : .done
+            )
+            return .tool(step, runId: runId)
         case "approval_request":
             return .approval(PendingApproval(
                 requestId: requestId,

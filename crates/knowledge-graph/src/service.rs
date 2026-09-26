@@ -4,7 +4,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 
-use rushdino_common::{config::KnowledgeGraphConfig, Result};
+use rushdino_common::{config::KnowledgeGraphConfig, jev::JevClient, Result};
 use rushdino_providers::Provider;
 
 use crate::{
@@ -18,6 +18,7 @@ pub struct KnowledgeGraphService {
     repository: Arc<KnowledgeGraphRepository>,
     provider: Arc<Provider>,
     config: KnowledgeGraphConfig,
+    jev: Option<Arc<JevClient>>,
 }
 
 impl KnowledgeGraphService {
@@ -26,7 +27,13 @@ impl KnowledgeGraphService {
             repository: Arc::new(KnowledgeGraphRepository::new(pool)),
             provider,
             config,
+            jev: None,
         }
+    }
+
+    pub fn with_jev(mut self, jev: Arc<JevClient>) -> Self {
+        self.jev = Some(jev);
+        self
     }
 
     pub fn config(&self) -> &KnowledgeGraphConfig {
@@ -70,6 +77,23 @@ impl KnowledgeGraphService {
             return Ok(stats);
         }
 
+        if let Some(jev) = &self.jev {
+            match jev.has_durable_fact(&clipped).await {
+                Ok(false) => {
+                    stats.skipped = 1;
+                    return Ok(stats);
+                }
+                Ok(true) => {}
+                Err(err) => {
+                    tracing::warn!(
+                        source_type,
+                        source_ref,
+                        "Jev durable-fact check failed: {err}"
+                    );
+                }
+            }
+        }
+
         let triples = extract_triples(
             &self.provider,
             &clipped,
@@ -101,6 +125,10 @@ impl KnowledgeGraphService {
         self.repository.query_facts(query, limit).await
     }
 
+    pub async fn delete_fact(&self, id: &str) -> Result<bool> {
+        self.repository.delete_fact(id).await
+    }
+
     pub async fn facts_for_prompt(
         &self,
         query: &str,
@@ -111,37 +139,78 @@ impl KnowledgeGraphService {
             return Ok(Vec::new());
         }
 
-        let facts = self.facts(query, max_facts).await?;
-        Ok(facts
-            .into_iter()
-            .map(|fact| {
-                if fact.evidence.is_empty() {
-                    format!(
-                        "{} --{}--> {} (confidence {:.2}, support {})",
-                        fact.subject,
-                        fact.predicate,
-                        fact.object,
-                        fact.confidence,
-                        fact.support_count
-                    )
-                } else {
-                    format!(
-                        "{} --{}--> {} (confidence {:.2}, support {}, evidence: {})",
-                        fact.subject,
-                        fact.predicate,
-                        fact.object,
-                        fact.confidence,
-                        fact.support_count,
-                        fact.evidence[0]
-                    )
+        if max_facts == 0 {
+            return Ok(Vec::new());
+        }
+
+        let facts = if let Some(jev) = &self.jev {
+            let candidates = self.repository.jev_candidate_facts(query, 64).await?;
+            if candidates.is_empty() {
+                return Ok(Vec::new());
+            }
+
+            let candidate_texts: Vec<_> = candidates.iter().map(fact_for_ranking).collect();
+            match jev.rank(query, &candidate_texts).await {
+                Ok(scores) if scores.len() == candidates.len() => {
+                    let mut ranked: Vec<_> = scores
+                        .into_iter()
+                        .enumerate()
+                        .filter(|(_, score)| score.is_finite() && *score >= 0.5)
+                        .map(|(index, score)| (score, index))
+                        .collect();
+                    ranked.sort_by(|left, right| right.0.total_cmp(&left.0));
+                    ranked
+                        .into_iter()
+                        .take(max_facts)
+                        .map(|(_, index)| candidates[index].clone())
+                        .collect()
                 }
-            })
-            .collect())
+                Ok(scores) => {
+                    tracing::warn!(
+                        expected = candidates.len(),
+                        actual = scores.len(),
+                        "Jev fact ranking returned an unexpected number of scores; using lexical fact search"
+                    );
+                    self.facts(query, max_facts).await?
+                }
+                Err(err) => {
+                    tracing::warn!("Jev fact ranking failed; using lexical fact search: {err}");
+                    self.facts(query, max_facts).await?
+                }
+            }
+        } else {
+            self.facts(query, max_facts).await?
+        };
+
+        Ok(facts.iter().map(format_fact).collect())
     }
 
     pub async fn facts_as_json(&self, query: &str, limit: usize) -> Result<serde_json::Value> {
         let facts = self.facts(query, limit).await?;
         Ok(json!({ "facts": facts }))
+    }
+}
+
+fn fact_for_ranking(fact: &GraphFact) -> String {
+    format!("{} --{}--> {}", fact.subject, fact.predicate, fact.object)
+}
+
+fn format_fact(fact: &GraphFact) -> String {
+    if fact.evidence.is_empty() {
+        format!(
+            "{} --{}--> {} (confidence {:.2}, support {})",
+            fact.subject, fact.predicate, fact.object, fact.confidence, fact.support_count
+        )
+    } else {
+        format!(
+            "{} --{}--> {} (confidence {:.2}, support {}, evidence: {})",
+            fact.subject,
+            fact.predicate,
+            fact.object,
+            fact.confidence,
+            fact.support_count,
+            fact.evidence[0]
+        )
     }
 }
 

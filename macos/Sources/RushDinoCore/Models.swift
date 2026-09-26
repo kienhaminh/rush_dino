@@ -9,17 +9,29 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
     public var role: ChatRole
     public var content: String
     public var createdAt: String?
+    /// Calls an assistant message asked for; their results follow as tool messages.
+    public var toolCalls: [ToolCallInfo]?
+    /// Set on tool messages streamed live over the socket.
+    public var liveStep: ToolStep?
 
-    public init(role: ChatRole, content: String, id: String = UUID().uuidString, createdAt: String? = nil) {
+    public init(
+        role: ChatRole,
+        content: String,
+        id: String = UUID().uuidString,
+        createdAt: String? = nil,
+        liveStep: ToolStep? = nil
+    ) {
         self.id = id
         self.role = role
         self.content = content
         self.createdAt = createdAt
+        self.liveStep = liveStep
     }
 
     enum CodingKeys: String, CodingKey {
         case id, role, content
         case createdAt = "created_at"
+        case toolCalls = "tool_calls"
     }
 
     public init(from decoder: Decoder) throws {
@@ -30,7 +42,14 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
         role = try container.decode(ChatRole.self, forKey: .role)
         content = try container.decodeIfPresent(String.self, forKey: .content) ?? ""
         createdAt = try container.decodeIfPresent(String.self, forKey: .createdAt)
+        toolCalls = try? container.decodeIfPresent([ToolCallInfo].self, forKey: .toolCalls)
     }
+}
+
+public struct ToolCallInfo: Codable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public let arguments: JSONValue?
 }
 
 public struct ConversationDetail: Decodable, Sendable {
@@ -39,6 +58,30 @@ public struct ConversationDetail: Decodable, Sendable {
     /// Input requests still waiting on an answer, e.g. after the socket that
     /// first received them closed.
     public let pendingInputRequests: [InputRequest]?
+    public let latestMetrics: ConversationMetrics?
+}
+
+/// Token usage of the conversation's last recorded turn.
+public struct ConversationMetrics: Decodable, Equatable, Sendable {
+    public let model: String
+    public let promptTokens: Int
+    public let completionTokens: Int
+    /// `nil` when the provider does not report prompt caching.
+    public let cacheReadTokens: Int?
+    public let cacheWriteTokens: Int?
+    /// Prompt plus completion of the turn's last provider call.
+    public let contextTokens: Int?
+    public let limitTokens: Int?
+
+    public var cacheHitRatio: Double? {
+        guard let cacheReadTokens, promptTokens > 0 else { return nil }
+        return Double(cacheReadTokens) / Double(promptTokens)
+    }
+
+    public var contextFraction: Double? {
+        guard let contextTokens, let limitTokens, limitTokens > 0 else { return nil }
+        return min(Double(contextTokens) / Double(limitTokens), 1)
+    }
 }
 
 /// A conversation the signed-in desktop operator may select.
@@ -206,11 +249,11 @@ public struct InputRequest: Decodable, Identifiable, Hashable, Sendable {
 
 /// Sidebar navigation destinations (workspace sections).
 public enum Destination: String, CaseIterable, Hashable, Sendable {
-    case chat, search, automations, agents, sessions, workflows, knowledgeGraph, approvals, logs
+    case chat, search, automations, agents, sessions, workflows, brain, approvals, metrics
 
     /// Sections listed under the chat row, in sidebar order.
     public static let sections: [Destination] = [
-        .search, .workflows, .automations, .agents, .knowledgeGraph, .logs,
+        .workflows, .automations, .agents, .brain, .metrics,
     ]
 
     public var title: String {
@@ -221,9 +264,9 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         case .agents: "Agents"
         case .sessions: "Agent Sessions"
         case .workflows: "Workflows"
-        case .knowledgeGraph: "Knowledge Graph"
+        case .brain: "Brain"
         case .approvals: "Approvals"
-        case .logs: "Logs"
+        case .metrics: "Metrics"
         }
     }
 
@@ -236,9 +279,9 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         case .agents: "person.2"
         case .sessions: "tray"
         case .workflows: "arrow.triangle.branch"
-        case .knowledgeGraph: "point.3.connected.trianglepath.dotted"
+        case .brain: "brain.head.profile"
         case .approvals: "checkmark.shield"
-        case .logs: "terminal"
+        case .metrics: "chart.bar.xaxis"
         }
     }
 
@@ -248,9 +291,8 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         case .agents: "/api/agents"
         case .sessions: "/api/agent-sessions"
         case .workflows: "/api/workflows"
-        case .knowledgeGraph: "/api/graph/facts"
+        case .brain, .metrics: nil
         case .approvals: "/api/approvals"
-        case .logs: "/api/logs?limit=200"
         case .automations: "/api/cron"
         case .chat, .search: nil
         }

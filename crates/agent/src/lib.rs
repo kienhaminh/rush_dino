@@ -48,9 +48,10 @@ pub use runtime::{
 };
 pub use skill_manager::{Skill, SkillManager};
 pub use system_broker::{
-    InputFieldOption, InputFieldSpec, InputFieldType, InputRequest, InputRequestKind,
-    InputRequestPayload, InputRequestResult, InputRequestSpec, InputRequestStatus,
-    SharedSystemBroker, ShellExecRequest, ShellExecResult, SystemBroker, WorkToolContext,
+    CodingAgentOutcome, CodingAgentTask, InputFieldOption, InputFieldSpec, InputFieldType,
+    InputRequest, InputRequestKind, InputRequestPayload, InputRequestResult, InputRequestSpec,
+    InputRequestStatus, SharedSystemBroker, ShellExecRequest, ShellExecResult, SystemBroker,
+    WorkToolContext,
 };
 pub use tool_registry::{Tool, ToolRegistry};
 pub use usage_metrics_store::{UsageMetricRow, UsageMetricSnapshot, UsageMetricsStore};

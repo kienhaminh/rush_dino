@@ -7,7 +7,7 @@ extension AppStore {
     var showsChat: Bool {
         switch selection {
         case .conversation, .workspace(.chat), nil: true
-        case .workspace, .settings: false
+        case .workspace, .project, .settings: false
         }
     }
 
@@ -68,6 +68,7 @@ extension AppStore {
             pendingApprovals = []
             pendingInputRequests = []
             stoppedMessageIDs = []
+            latestMetrics = nil
             error = nil
             await reloadHistory()
         }
@@ -78,9 +79,9 @@ extension AppStore {
         composerText = text
     }
 
-    /// Switch the chat to another model: set the profile's default model,
-    /// make it the default profile, and start the conversation fresh so no
-    /// stale context runs on the previous model.
+    /// Switch the chat to another model: set the profile's default model and
+    /// make it the default profile. The conversation stays; the server sends
+    /// the new model only the recent exchanges.
     func switchChatModel(profileID: String, model: String) {
         guard let api, !profileSwitchPending else { return }
         if profileID == defaultProfileID, currentProfile?.defaultModel == model { return }
@@ -90,22 +91,13 @@ extension AppStore {
             do {
                 try await api.setProfileModel(id: profileID, model: model)
                 try await api.setDefaultProfile(id: profileID)
-                try await api.send(
-                    "POST",
-                    "/api/sessions/\(APIClient.pathSegment(selectedConversationID))/reset"
-                )
             } catch {
                 self.error = "Could not switch model: \(error.localizedDescription)"
                 return
             }
             provider = (try? await api.get("/healthz", as: HealthResponse.self))?.provider
             await loadProfiles()
-            messages = []
-            pendingApprovals = []
-            pendingInputRequests = []
-            stoppedMessageIDs = []
             error = nil
-            await reloadHistory()
         }
     }
 }

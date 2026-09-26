@@ -1,0 +1,164 @@
+import RushDinoCore
+import SwiftUI
+
+/// A run of consecutive tool calls folded into one "N steps" line.
+struct ToolStepsView: View {
+    let steps: [ToolStep]
+    let live: Bool
+    @State private var expanded = false
+
+    private var running: ToolStep? {
+        live ? steps.last { $0.state == .running } : nil
+    }
+
+    private var failures: Int { steps.filter { $0.state == .failed }.count }
+
+    private var title: String {
+        if let running { return "Running \(running.name)…" }
+        return steps.count == 1 ? "1 step" : "\(steps.count) steps"
+    }
+
+    private var names: String {
+        var unique: [String] = []
+        for step in steps where !unique.contains(step.name) { unique.append(step.name) }
+        let shown = unique.prefix(3).joined(separator: " · ")
+        return unique.count > 3 ? "\(shown) +\(unique.count - 3)" : shown
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Theme.ash)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .frame(width: 10)
+                    if running != nil {
+                        ProgressView().controlSize(.mini)
+                    }
+                    Text(title)
+                        .font(.system(size: Theme.secondary, weight: .medium))
+                        .foregroundStyle(Theme.bone)
+                    Meta(text: names)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if failures > 0 {
+                        Text("\(failures) failed")
+                            .font(.system(size: Theme.micro, design: .monospaced))
+                            .foregroundStyle(Theme.brick)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if expanded {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(steps) { StepRow(step: $0, live: live) }
+                }
+                .padding(.leading, 17)
+                .frame(maxWidth: Theme.turnWidth, alignment: .leading)
+            }
+        }
+    }
+}
+
+/// One tool call; click to see its arguments and result.
+private struct StepRow: View {
+    let step: ToolStep
+    let live: Bool
+    @State private var open = false
+    @State private var hovering = false
+
+    private var hasDetail: Bool { step.arguments != nil || !(step.result ?? "").isEmpty }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                if hasDetail { open.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    glyph.frame(width: 12)
+                    Text(step.name)
+                        .font(.system(size: Theme.secondary, design: .monospaced))
+                        .foregroundStyle(Theme.bone)
+                    if let summary = step.argumentSummary, !summary.isEmpty {
+                        Meta(text: summary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(hovering && hasDetail ? Theme.muted : .clear, in: RoundedRectangle(cornerRadius: 5))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            if open { detail }
+        }
+    }
+
+    @ViewBuilder private var glyph: some View {
+        switch step.state {
+        case .running where live:
+            ProgressView().controlSize(.mini)
+        case .running:
+            Mark(text: "–", color: Theme.ash)
+        case .done:
+            Mark(text: "✓", color: Theme.moss)
+        case .failed:
+            Mark(text: "✕", color: Theme.brick)
+        }
+    }
+
+    private var detail: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let arguments = step.arguments, arguments != .null {
+                DetailBlock(title: "Input", text: arguments.stringValue ?? arguments.pretty)
+            }
+            if let result = step.result, !result.isEmpty {
+                DetailBlock(title: step.state == .failed ? "Error" : "Output", text: result)
+            }
+        }
+        .padding(10)
+        .card(fill: Theme.muted)
+        .padding(.leading, 26)
+    }
+}
+
+private struct Mark: View {
+    let text: String
+    let color: Color
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: Theme.micro, weight: .semibold, design: .monospaced))
+            .foregroundStyle(color)
+    }
+}
+
+private struct DetailBlock: View {
+    let title: String
+    let text: String
+
+    private static let limit = 4000
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Eyebrow(text: title)
+            ScrollView {
+                Text(text.count > Self.limit ? String(text.prefix(Self.limit)) + "\n…" : text)
+                    .font(.system(size: Theme.micro, design: .monospaced))
+                    .foregroundStyle(Theme.bone.opacity(0.9))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 200)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}

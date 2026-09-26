@@ -445,6 +445,11 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                                 prompt_tokens: input,
                                 completion_tokens: output,
                                 total_tokens: input + output,
+                                cache_read_tokens: u
+                                    .pointer("/input_tokens_details/cached_tokens")
+                                    .and_then(Value::as_u64)
+                                    .map(|v| v as u32),
+                                ..Usage::default()
                             })
                         });
                         let _ = tx

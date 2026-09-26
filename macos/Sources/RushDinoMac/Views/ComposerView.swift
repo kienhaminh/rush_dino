@@ -1,9 +1,10 @@
+import AppKit
 import RushDinoCore
 import SwiftUI
 import UniformTypeIdentifiers
 
 /// Composer: the console field where the operator talks to the agent.
-/// Return inserts a newline; ⌘↩ sends. While a run is live the send button
+/// Return sends; ⇧↩ inserts a newline. While a run is live the send button
 /// becomes Stop (⌘.).
 ///
 /// Layout is a rectangular box: text area on top, action bar below
@@ -11,7 +12,6 @@ import UniformTypeIdentifiers
 struct ComposerView: View {
     @Bindable var store: AppStore
     var focused: FocusState<Bool>.Binding
-    @State private var pendingSwitch: PendingModelSwitch?
     @State private var showFileImporter = false
 
     private var canSend: Bool {
@@ -34,6 +34,9 @@ struct ComposerView: View {
                         .scrollContentBackground(.hidden)
                         .scrollIndicators(.never)
                         .focused(focused)
+                        .onKeyPress(.return, phases: .down) { press in
+                            handleReturn(press)
+                        }
                         .frame(minHeight: 22, maxHeight: 132)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -48,8 +51,11 @@ struct ComposerView: View {
 
                 HStack(spacing: 8) {
                     addMenu
+                    if let metrics = store.latestMetrics {
+                        ContextUsageView(metrics: metrics)
+                    }
                     Spacer(minLength: 8)
-                    Meta(text: store.isSending ? "⌘. stop" : "⌘↩ send")
+                    Meta(text: store.isSending ? "⌘. stop" : "↩ send · ⇧↩ newline")
                         .opacity(canSend || store.canStopRun ? 1 : 0)
                     profilePicker
                     sendButton
@@ -72,20 +78,6 @@ struct ComposerView: View {
                 insertToken(urls.map { quoted($0.path) }.joined(separator: " "))
                 focused.wrappedValue = true
             }
-        }
-        .confirmationDialog(
-            "Switch to \(pendingSwitch?.model.displayName ?? "this model")?",
-            isPresented: Binding(
-                get: { pendingSwitch != nil },
-                set: { if !$0 { pendingSwitch = nil } }
-            ),
-            presenting: pendingSwitch
-        ) { pending in
-            Button("Switch Model") {
-                store.switchChatModel(profileID: pending.profile.id, model: pending.model.id)
-            }
-        } message: { _ in
-            Text("Switching models clears the current conversation and starts fresh.")
         }
     }
 
@@ -127,18 +119,31 @@ struct ComposerView: View {
                 .help("Stop (⌘.)")
                 .disabled(!store.canStopRun)
             } else {
-                Button {
-                    store.sendMessage()
-                    focused.wrappedValue = true
-                } label: {
+                Button(action: send) {
                     ComposerButtonFace(symbol: "arrow.up", fill: Theme.moss, enabled: canSend)
                 }
                 .keyboardShortcut(.return, modifiers: .command)
-                .help("Send (⌘↩)")
+                .help("Send (↩)")
                 .disabled(!canSend)
             }
         }
         .buttonStyle(.plain)
+    }
+
+    private func send() {
+        store.sendMessage()
+        focused.wrappedValue = true
+    }
+
+    /// Plain Return sends; Shift+Return falls through to insert a newline.
+    /// Return while an input method is composing only commits the text.
+    private func handleReturn(_ press: KeyPress) -> KeyPress.Result {
+        if press.modifiers.contains(.shift) { return .ignored }
+        if let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.hasMarkedText() {
+            return .ignored
+        }
+        if canSend { send() }
+        return .handled
     }
 
     private func insertToken(_ token: String) {
@@ -180,9 +185,7 @@ struct ComposerView: View {
             ?? [AvailableModel(id: profile.defaultModel, name: nil)]
         ForEach(models) { model in
             Button {
-                if model.id != profile.defaultModel || profile.id != store.defaultProfileID {
-                    pendingSwitch = PendingModelSwitch(profile: profile, model: model)
-                }
+                store.switchChatModel(profileID: profile.id, model: model.id)
             } label: {
                 HStack {
                     Text(model.displayName)
@@ -250,12 +253,67 @@ struct ComposerView: View {
     }
 }
 
-/// A model awaiting switch confirmation in the picker dialog.
-private struct PendingModelSwitch: Identifiable {
-    let profile: ProviderProfileSummary
-    let model: AvailableModel
+/// Context fill and prompt-cache hit rate of the last turn.
+private struct ContextUsageView: View {
+    let metrics: ConversationMetrics
 
-    var id: String { "\(profile.id)/\(model.id)" }
+    var body: some View {
+        HStack(spacing: 8) {
+            if let contextTokens = metrics.contextTokens {
+                HStack(spacing: 4) {
+                    if let fraction = metrics.contextFraction {
+                        ContextRing(fraction: fraction)
+                    }
+                    Meta(text: metrics.limitTokens.map { "\(compact(contextTokens)) / \(compact($0))" }
+                        ?? compact(contextTokens))
+                }
+            }
+            Meta(text: metrics.cacheHitRatio.map { "cache \(Int(($0 * 100).rounded()))%" } ?? "cache —")
+        }
+        .lineLimit(1)
+        .help(details)
+    }
+
+    private var details: String {
+        var lines: [String] = []
+        if let contextTokens = metrics.contextTokens {
+            let limit = metrics.limitTokens.map { " of \($0.formatted())" } ?? ""
+            lines.append("Context: \(contextTokens.formatted())\(limit) tokens (\(metrics.model))")
+        }
+        lines.append("Last turn input: \(metrics.promptTokens.formatted()) tokens")
+        if let read = metrics.cacheReadTokens {
+            lines.append("Cache read: \(read.formatted())")
+            if let write = metrics.cacheWriteTokens { lines.append("Cache write: \(write.formatted())") }
+            lines.append("Uncached: \(max(metrics.promptTokens - read - (metrics.cacheWriteTokens ?? 0), 0).formatted())")
+        } else {
+            lines.append("Prompt caching not reported by this provider")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func compact(_ value: Int) -> String {
+        switch value {
+        case ..<1_000: return "\(value)"
+        case ..<10_000: return String(format: "%.1fk", Double(value) / 1_000)
+        case ..<1_000_000: return "\(value / 1_000)k"
+        default: return String(format: "%.2gM", Double(value) / 1_000_000)
+        }
+    }
+}
+
+private struct ContextRing: View {
+    let fraction: Double
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(Theme.ridge, lineWidth: 2)
+            Circle()
+                .trim(from: 0, to: fraction)
+                .stroke(fraction > 0.8 ? Color.orange : Theme.moss, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .frame(width: 11, height: 11)
+    }
 }
 
 private struct ComposerButtonFace: View {

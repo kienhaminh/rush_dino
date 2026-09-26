@@ -8,6 +8,7 @@ use rushdino_agent::{
     engine_deps::EngineBuildInput, AgentConfig, AgentEngine, KnowledgeGraphAccess,
 };
 use rushdino_auth::{refresh_access_token, refresh_anthropic_token};
+use rushdino_common::jev::JevClient;
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, AppError, CredentialsConfig, Result,
@@ -179,12 +180,28 @@ pub async fn refresh_runtime_from_disk(
             let pool = runtime.pool();
             let provider = Arc::new(ProviderService::from_config(&resolved.provider_config)?);
 
+            let jev = credentials
+                .typesafe_api_key
+                .clone()
+                .filter(|key| !key.trim().is_empty())
+                .or_else(|| {
+                    std::env::var("TYPESAFE_API_KEY")
+                        .ok()
+                        .filter(|key| !key.trim().is_empty())
+                })
+                .map(|key| JevClient::new(key).map(Arc::new))
+                .transpose()?;
             let knowledge_graph_service = config.knowledge_graph.enabled.then(|| {
-                Arc::new(KnowledgeGraphService::new(
+                let service = KnowledgeGraphService::new(
                     (*pool).clone(),
                     provider.clone(),
                     config.knowledge_graph.clone(),
-                ))
+                );
+                Arc::new(if let Some(jev) = &jev {
+                    service.with_jev(jev.clone())
+                } else {
+                    service
+                })
             });
             let knowledge_graph_bridge = knowledge_graph_service.as_ref().map(|gw| {
                 Arc::new(KnowledgeGraphBridge::new(gw.clone())) as Arc<dyn KnowledgeGraphAccess>
@@ -239,6 +256,7 @@ pub async fn refresh_runtime_from_disk(
                     runtime: runtime.agent_runtime(),
                     system_broker: runtime.system_broker(),
                     knowledge_graph: knowledge_graph_bridge,
+                    jev,
                     // No per-agent sandbox policy at global engine build time.
                     guardrail_pipeline: None,
                     broadcast_tx: runtime.broadcast_tx(),

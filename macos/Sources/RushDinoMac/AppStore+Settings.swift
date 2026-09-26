@@ -8,6 +8,7 @@ extension AppStore {
         selection = .settings
         settingsError = nil
         Task { await reloadSettings() }
+        Task { await refreshCodingAgents() }
     }
 
     func reloadSettings() async {
@@ -64,6 +65,12 @@ extension AppStore {
 
     func setCredential(_ key: CredentialKey, value: String?) async -> Bool {
         await runSettingsMutation { api in try await api.setCredential(key, value: value) }
+    }
+
+    /// Runs each agent CLI's `--version`, so it is kept out of `reloadSettings`.
+    func refreshCodingAgents() async {
+        guard let api else { return }
+        codingAgents = (try? await api.codingAgents()) ?? []
     }
 
     func dismissSettingsError() {

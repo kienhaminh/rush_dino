@@ -13,9 +13,7 @@ use rushdino_providers::{types::ChatResponse, Provider};
 
 use crate::{
     engine::{AgentConfig, AssistantRunJob, AssistantRunOverrides, WsStreamEvent},
-    engine_bootstrap::{
-        resolve_skills_for_prompt, session_title_from_id, system_message, title_from, user_message,
-    },
+    engine_bootstrap::{resolve_skills_for_prompt, system_message, title_from, user_message},
     react_loop::{run_react_loop, run_react_loop_streaming, StreamingEvent},
     runtime::{
         AgentRuntime, AssistantRunParams, RunCounts, RunDetail, RunListFilter, RunOriginMetadata,
@@ -59,6 +57,7 @@ impl crate::engine::AgentEngine {
                 conversation_id,
                 user_input: user_input.to_owned(),
                 provider_override: None,
+                provider_name: self.provider_name.clone(),
                 model: self.provider.model().to_owned(),
                 thinking_level_override: None,
                 ws_event_tx: None,
@@ -123,6 +122,7 @@ impl crate::engine::AgentEngine {
                 conversation_id,
                 user_input: user_input.to_owned(),
                 provider_override: overrides.provider,
+                provider_name,
                 model,
                 thinking_level_override: overrides.thinking_level,
                 ws_event_tx: Some(event_tx),
@@ -231,6 +231,7 @@ impl crate::engine::AgentEngine {
                     &conversation_id,
                     &user_input,
                     provider_override,
+                    &job.provider_name,
                     &model,
                     thinking_level_override,
                     ws_event_tx.clone(),
@@ -344,12 +345,13 @@ impl crate::engine::AgentEngine {
         conversation_id: &str,
         user_input: &str,
         provider_override: Option<Arc<Provider>>,
+        provider_name: &str,
         model: &str,
         thinking_level_override: Option<rushdino_providers::types::ThinkingLevel>,
         ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
     ) -> Result<ChatResponse> {
         let (messages, persist_offset) = self
-            .prepare_assistant_turn(conversation_id, user_input)
+            .prepare_assistant_turn(conversation_id, user_input, provider_name, model)
             .await?;
 
         let (internal_tx, internal_rx) = mpsc::channel(128);
@@ -433,12 +435,12 @@ impl crate::engine::AgentEngine {
         &self,
         conversation_id: &str,
         user_input: &str,
+        provider_name: &str,
+        model: &str,
     ) -> Result<(Vec<Message>, usize)> {
-        let title = session_title_from_id(conversation_id)
-            .unwrap_or_else(|| title_from(user_input).to_owned());
         let mut messages = self
             .conversation
-            .ensure_conversation(conversation_id, &title)
+            .context_messages(conversation_id, &format!("{provider_name}/{model}"))
             .await?;
 
         let skills = resolve_skills_for_prompt(self.skill_manager.as_ref(), user_input).await;
@@ -462,16 +464,20 @@ impl crate::engine::AgentEngine {
             .await;
         messages.push(user_msg);
 
-        let mut injected_graph_context = false;
-        if let Some(graph_message) = self
-            .build_graph_context_message(user_input, Some(conversation_id))
-            .await
-        {
-            messages.push(graph_message);
-            injected_graph_context = true;
+        let (graph_context, memory_context) = tokio::join!(
+            self.build_graph_context_message(user_input, Some(conversation_id)),
+            self.build_memory_context_message(user_input)
+        );
+        if let Some(graph_message) = graph_context {
+            messages[0].content.push_str("\n\n");
+            messages[0].content.push_str(&graph_message.content);
+        }
+        if let Some(memory_message) = memory_context {
+            messages[0].content.push_str("\n\n");
+            messages[0].content.push_str(&memory_message.content);
         }
 
-        Ok((messages, old_len + 1 + usize::from(injected_graph_context)))
+        Ok((messages, old_len + 1))
     }
 
     async fn persist_assistant_turn(

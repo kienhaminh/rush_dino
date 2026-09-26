@@ -40,14 +40,6 @@ pub async fn patch_config(
     updated.save_to_path(&state.config_path)?;
     if execution_runtime_reload_required_from_config(&current, &updated) {
         crate::refresh_engine_provider(&state).await?;
-
-        // Reset all sessions to avoid replaying stale context to the new provider.
-        if let Some(engine) = state.engine_opt() {
-            let _ = engine.reset_all_sessions().await;
-        }
-        let _ = state.runtime.broadcast_tx().send(serde_json::json!({
-            "type": "session_reset",
-        }));
     }
     if mcp_reload_required(&current, &updated) {
         if let Some(engine) = state.engine_opt() {
@@ -90,6 +82,7 @@ pub(super) fn mask_credentials_for_response(creds: &CredentialsConfig) -> serde_
         "openai_api_key",
         "anthropic_api_key",
         "brave_api_key",
+        "typesafe_api_key",
         "gemini_api_key",
         "api_secret",
     ];
@@ -154,12 +147,6 @@ pub async fn patch_credentials(
     updated.save_to_path(&state.credentials_path)?;
     if execution_runtime_reload_required_from_credentials(&current, &updated) {
         crate::refresh_engine_provider(&state).await?;
-        if let Some(engine) = state.engine_opt() {
-            let _ = engine.reset_all_sessions().await;
-        }
-        let _ = state.runtime.broadcast_tx().send(serde_json::json!({
-            "type": "session_reset",
-        }));
     }
 
     Ok(Json(mask_credentials_for_response(&updated)))
@@ -238,6 +225,7 @@ mod tests;
 
 fn execution_runtime_reload_required_from_config(current: &AppConfig, updated: &AppConfig) -> bool {
     current.default_profile_id != updated.default_profile_id
+        || current.knowledge_graph.enabled != updated.knowledge_graph.enabled
 }
 
 fn mcp_reload_required(current: &AppConfig, updated: &AppConfig) -> bool {
@@ -248,7 +236,8 @@ fn execution_runtime_reload_required_from_credentials(
     current: &CredentialsConfig,
     updated: &CredentialsConfig,
 ) -> bool {
-    current.openai_api_key != updated.openai_api_key
+    current.typesafe_api_key != updated.typesafe_api_key
+        || current.openai_api_key != updated.openai_api_key
         || current.anthropic_api_key != updated.anthropic_api_key
         || current.profiles != updated.profiles
         || current.brave_api_key != updated.brave_api_key

@@ -6,6 +6,7 @@ import RushDinoCore
 enum Selection: Hashable {
     case workspace(Destination)
     case conversation(String)
+    case project(String)
     case settings
 }
 
@@ -25,8 +26,21 @@ final class AppStore {
     var error: String?
     var booted = false
 
-    var selection: Selection? = .workspace(.chat)
+    var selection: Selection? = .workspace(.chat) {
+        didSet {
+            if case .project(let id) = selection {
+                if selectedProjectID != id {
+                    selectedProjectID = id
+                    projectDetail = nil
+                    projectWorkflows = []
+                }
+            } else if oldValue != selection {
+                selectedProjectID = nil
+            }
+        }
+    }
     var sidebarVisible = true
+    var searchVisible = false
     static let defaultDesktopConversationID = ConversationSelection.desktopDefaultID
     /// The desktop has one chat; other threads open only via deep links
     /// (e.g. a workflow's source), so every launch starts on the desktop chat.
@@ -57,12 +71,17 @@ final class AppStore {
 
     var pendingApprovals: [PendingApproval] = []
     var pendingInputRequests: [InputRequest] = []
+    var latestMetrics: ConversationMetrics?
     /// Loaded JSON payloads keyed by destination.
     var resources: [Destination: JSONValue] = [:]
+    /// Uncommitted Brain edits survive navigation between workspace sections.
+    var brainDrafts: [String: String] = [:]
     var settings: SettingsData?
     /// A settings mutation is in flight; controls are disabled meanwhile.
     var settingsBusy = false
     var settingsError: String?
+    /// Detected coding-agent CLIs; nil until the first detection finishes.
+    var codingAgents: [CodingAgent]?
 
     /// Model profiles for the chat picker, loaded at boot and after every
     /// settings mutation (credentials decide which profiles exist).
@@ -96,10 +115,28 @@ final class AppStore {
     /// The detail area shows the Agents screen.
     var showsAgents: Bool { selection == .workspace(.agents) }
 
+    var metricsReport: MetricsResponse?
+    var metricsRange: MetricsRange = .week
+    var metricsLoading = false
+    var metricsError: String?
+
+    var projects: [ProjectSummary] = []
+    var selectedProjectID: String?
+    var projectDetail: ProjectDetail?
+    var projectWorkflows: [WorkflowSummary] = []
+    var projectLoading = false
+    var projectDetailLoading = false
+    var projectCommandPending = false
+    var projectError: String?
+    var showingNewProjectSheet = false
+
     @ObservationIgnored private var workflowListRequestID = UUID()
     @ObservationIgnored private var workflowDetailRequestID = UUID()
     @ObservationIgnored var agentListRequestID = UUID()
     @ObservationIgnored var agentDetailRequestID = UUID()
+    @ObservationIgnored var metricsRequestID = UUID()
+    @ObservationIgnored var projectListRequestID = UUID()
+    @ObservationIgnored var projectDetailRequestID = UUID()
 
     @ObservationIgnored private var backend: BackendProcess?
     @ObservationIgnored private(set) var api: APIClient?
@@ -123,6 +160,7 @@ final class AppStore {
             provider = (try? await api.get("/healthz", as: HealthResponse.self))?.provider
             booted = true
             await reloadConversations()
+            await loadProjects()
             await loadProfiles()
             await reloadHistory()
 
@@ -150,6 +188,9 @@ final class AppStore {
         workflowDetailRequestID = UUID()
         agentListRequestID = UUID()
         agentDetailRequestID = UUID()
+        metricsRequestID = UUID()
+        projectListRequestID = UUID()
+        projectDetailRequestID = UUID()
         socket?.close()
         backend?.stop()
     }
@@ -163,7 +204,7 @@ final class AppStore {
         let conversationID = selectedConversationID
         if override == nil { composerText = "" }
         error = nil
-        messages.append(ChatMessage(role: .user, content: text))
+        messages.append(ChatMessage(role: .user, content: text, createdAt: Date().ISO8601Format()))
         let streaming = ChatMessage(role: .assistant, content: "")
         streamingMessageId = streaming.id
         messages.append(streaming)
@@ -182,6 +223,10 @@ final class AppStore {
     }
 
     func loadDestination(_ destination: Destination) {
+        if destination == .search {
+            searchVisible = true
+            return
+        }
         selection = .workspace(destination)
         if destination == .workflows {
             Task { await loadWorkflows() }
@@ -189,6 +234,10 @@ final class AppStore {
         }
         if destination == .agents {
             Task { await loadAgents() }
+            return
+        }
+        if destination == .metrics {
+            Task { await loadMetricsReport() }
             return
         }
         if destination == .chat {
@@ -228,6 +277,7 @@ final class AppStore {
         pendingInputRequests = []
         stoppedMessageIDs = []
         messages = []
+        latestMetrics = nil
         Task {
             await reloadHistory(conversationID: id, requestID: requestID)
             guard selectedConversationID == id, conversationSocketRequestID == requestID else { return }
@@ -374,6 +424,8 @@ final class AppStore {
             destination.title
         case .conversation:
             selectedConversation?.displayTitle ?? "Chat"
+        case .project(let id):
+            projects.first(where: { $0.id == id })?.name ?? "Project Workspace"
         case .settings:
             "Settings"
         case nil:
@@ -442,6 +494,7 @@ final class AppStore {
                   selectedConversationID == conversationID,
                   conversationSocketRequestID == requestID else { return }
             messages = detail.messages
+            latestMetrics = detail.latestMetrics
             for request in detail.pendingInputRequests ?? []
             where !pendingInputRequests.contains(where: { $0.requestId == request.requestId }) {
                 pendingInputRequests.append(request)
@@ -452,6 +505,14 @@ final class AppStore {
                   conversationSocketRequestID == requestID else { return }
             self.error = error.localizedDescription
         }
+    }
+
+    func reloadMetrics() async {
+        guard let api else { return }
+        let conversationID = selectedConversationID
+        guard let detail = try? await api.getConversation(conversationID),
+              selectedConversationID == conversationID else { return }
+        latestMetrics = detail.latestMetrics
     }
 
     /// True when a run-scoped event belongs to another channel's turn.
@@ -479,20 +540,24 @@ final class AppStore {
             if historyStale {
                 historyStale = false
                 Task { await reloadHistory() }
+            } else {
+                Task { await reloadMetrics() }
             }
         case .reset:
             removeStreaming()
-        case .sessionReset:
-            // History is gone server-side; any live run was reset with it.
-            removeStreaming()
-            messages = []
-            pendingApprovals = []
-            pendingInputRequests = []
-            stoppedMessageIDs = []
-            historyStale = false
-            Task { await reloadHistory() }
-        case .tool(let name, let completed):
-            messages.append(ChatMessage(role: .tool, content: "\(name) \(completed ? "completed" : "running")"))
+        case .tool(let step, let runId):
+            guard !isRemote(runId) else { return }
+            let started = messages.lastIndex { message in
+                guard let live = message.liveStep, live.state == .running else { return false }
+                return step.id.isEmpty ? live.name == step.name : live.id == step.id
+            }
+            if step.state != .running, let index = started {
+                messages[index].liveStep?.result = step.result
+                messages[index].liveStep?.state = step.state
+            } else {
+                let message = ChatMessage(role: .tool, content: "", liveStep: step)
+                messages.insert(message, at: streamingIndex ?? messages.endIndex)
+            }
         case .approval(let approval):
             if !pendingApprovals.contains(where: { $0.requestId == approval.requestId }) {
                 pendingApprovals.append(approval)
@@ -537,6 +602,7 @@ final class AppStore {
     }
 
     func finishStreaming() {
+        if let index = streamingIndex { messages[index].createdAt = Date().ISO8601Format() }
         localRunId = nil
         streamingMessageId = nil
         streamingStartedAt = nil

@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use chrono::Utc;
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
@@ -130,6 +132,90 @@ impl KnowledgeGraphRepository {
         }
 
         Ok(facts)
+    }
+
+    pub async fn recent_facts(&self, limit: usize) -> Result<Vec<GraphFact>> {
+        let rows = sqlx::query(
+            "SELECT r.id,
+                    s.canonical_name AS subject,
+                    r.predicate,
+                    o.canonical_name AS object,
+                    r.confidence,
+                    r.support_count,
+                    r.last_seen_at
+             FROM kg_relations r
+             INNER JOIN kg_entities s ON s.id = r.subject_entity_id
+             INNER JOIN kg_entities o ON o.id = r.object_entity_id
+             ORDER BY (r.confidence * r.support_count) DESC, r.last_seen_at DESC
+             LIMIT ?1",
+        )
+        .bind(limit as i64)
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut facts = Vec::with_capacity(rows.len());
+        for row in rows {
+            let relation_id: String = row.try_get("id")?;
+            let evidence = self.load_evidence(&relation_id, 3).await?;
+            facts.push(GraphFact {
+                id: relation_id,
+                subject: row.try_get("subject")?,
+                predicate: row.try_get("predicate")?,
+                object: row.try_get("object")?,
+                confidence: row.try_get::<f64, _>("confidence")? as f32,
+                support_count: row.try_get("support_count")?,
+                last_seen_at: row.try_get("last_seen_at")?,
+                evidence,
+            });
+        }
+
+        Ok(facts)
+    }
+
+    pub async fn jev_candidate_facts(&self, query: &str, limit: usize) -> Result<Vec<GraphFact>> {
+        let lexical_limit = limit / 2;
+        let mut facts = Vec::new();
+        let mut seen = HashSet::new();
+        let mut terms: Vec<String> = query
+            .split(|ch: char| !ch.is_alphanumeric())
+            .filter(|term| term.chars().count() >= 4)
+            .map(str::to_owned)
+            .collect();
+        terms.sort_by_key(|term| std::cmp::Reverse(term.chars().count()));
+        terms.truncate(6);
+        for term in terms {
+            for fact in self.query_facts(&term, lexical_limit).await? {
+                if seen.insert(fact.id.clone()) {
+                    facts.push(fact);
+                }
+                if facts.len() >= lexical_limit {
+                    break;
+                }
+            }
+            if facts.len() >= lexical_limit {
+                break;
+            }
+        }
+
+        for fact in self.recent_facts(limit).await? {
+            if seen.insert(fact.id.clone()) {
+                facts.push(fact);
+            }
+            if facts.len() >= limit {
+                break;
+            }
+        }
+
+        Ok(facts)
+    }
+
+    pub async fn delete_fact(&self, id: &str) -> Result<bool> {
+        let result = sqlx::query("DELETE FROM kg_relations WHERE id = ?1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+
+        Ok(result.rows_affected() > 0)
     }
 
     async fn upsert_entity(

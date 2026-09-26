@@ -103,6 +103,14 @@ private func chatControlsRoundTrip(_ api: APIClient) async throws {
     let pending = try await api.getJSON("/api/approvals")["pending"] ?? .null
     let queue = try JSONDecoder().decode([ApprovalQueueItem].self, from: JSONEncoder().encode(pending))
     print("smoke: decisions queue ok (\(queue.count) pending)")
+
+    for range in MetricsRange.allCases {
+        let report = try await api.getMetrics(range: range, tzOffsetMinutes: TimeZone.current.secondsFromGMT() / 60)
+        guard !report.timeline.isEmpty else {
+            throw APIError(message: "metrics: \(range.rawValue) report is empty")
+        }
+    }
+    print("smoke: metrics report ok")
     try await api.deleteProfile(id: profileID)
 }
 

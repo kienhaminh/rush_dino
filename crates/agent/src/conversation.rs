@@ -6,9 +6,12 @@ use uuid::Uuid;
 
 use crate::conversation_mapper::{map_conversation, map_message, role_to_str};
 use rushdino_common::{
-    models::{Conversation, ConversationKind, Message, ToolCall},
+    models::{Conversation, ConversationKind, Message, Role, ToolCall},
     AppError, Result,
 };
+
+/// User turns a newly selected model receives from the prior conversation.
+pub const SWITCH_CONTEXT_EXCHANGES: usize = 8;
 
 #[derive(Debug, Clone)]
 pub struct ConversationRecord {
@@ -140,6 +143,45 @@ impl ConversationManager {
     ) -> Result<Vec<rushdino_common::models::Message>> {
         self.get_conversation(id).await?;
         self.get_messages(id).await
+    }
+
+    /// History sent to `model` for the next turn. A model switch restarts the
+    /// context at the last `SWITCH_CONTEXT_EXCHANGES` user turns; the full
+    /// transcript stays stored.
+    pub async fn context_messages(&self, id: &str, model: &str) -> Result<Vec<Message>> {
+        let row =
+            sqlx::query("SELECT context_model, context_start_id FROM conversations WHERE id = ?1")
+                .bind(id)
+                .fetch_optional(self.pool.as_ref())
+                .await?
+                .ok_or_else(|| AppError::NotFound(format!("conversation {id} not found")))?;
+        let previous_model: Option<String> = row.get("context_model");
+        let mut start_id: Option<String> = row.get("context_start_id");
+        let mut messages = self.get_messages(id).await?;
+
+        if previous_model.as_deref() != Some(model) {
+            if previous_model.is_some() {
+                start_id = messages
+                    .iter()
+                    .filter(|m| m.role == Role::User)
+                    .rev()
+                    .nth(SWITCH_CONTEXT_EXCHANGES - 1)
+                    .map(|m| m.id.clone());
+            }
+            sqlx::query(
+                "UPDATE conversations SET context_model = ?1, context_start_id = ?2 WHERE id = ?3",
+            )
+            .bind(model)
+            .bind(&start_id)
+            .bind(id)
+            .execute(self.pool.as_ref())
+            .await?;
+        }
+
+        let start = start_id
+            .and_then(|start_id| messages.iter().position(|m| m.id == start_id))
+            .unwrap_or(0);
+        Ok(messages.split_off(start))
     }
 
     pub async fn list_conversations(&self) -> Result<Vec<Conversation>> {

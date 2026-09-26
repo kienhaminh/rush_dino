@@ -20,8 +20,10 @@ final class ChatSocketParseTests: XCTestCase {
             parse(#"{"type":"assistant_message","content":"done"}"#),
             .completed(content: "done", runId: nil)
         )
-        XCTAssertEqual(parse(#"{"type":"session_reset"}"#), .sessionReset)
-        XCTAssertEqual(parse(#"{"type":"tool_end","tool_name":"shell"}"#), .tool(name: "shell", completed: true))
+        XCTAssertEqual(
+            parse(#"{"type":"tool_end","tool_name":"shell","tool_call_id":"c1","result":"ok","run_id":"r1"}"#),
+            .tool(ToolStep(id: "c1", name: "shell", result: "ok", state: .done), runId: "r1")
+        )
         XCTAssertEqual(parse(#"{"type":"error","message":"boom"}"#), .failure("boom"))
         XCTAssertNil(parse(#"{"type":"unknown"}"#))
     }
