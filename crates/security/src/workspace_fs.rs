@@ -56,6 +56,7 @@ pub fn digest(bytes: &[u8]) -> String {
 
 /// True for names that are never exposed or written.
 pub fn is_protected_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
     name == ".git"
         || name == ".env"
         || name.starts_with(".env.")
@@ -82,14 +83,14 @@ impl RelPath {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Identity {
-    dev: u64,
+    dev: rustix::fs::Dev,
     ino: u64,
 }
 
 impl Identity {
     fn of(stat: &Stat) -> Self {
         Self {
-            dev: stat.st_dev as u64,
+            dev: stat.st_dev,
             ino: stat.st_ino,
         }
     }
@@ -352,7 +353,7 @@ impl WorkspaceRoot {
                     });
                 }
                 (
-                    Mode::from_raw_mode(stat.st_mode as _) & Mode::from_raw_mode(0o7777),
+                    Mode::from_raw_mode(stat.st_mode) & Mode::from_raw_mode(0o7777),
                     Some((read.digest, stat)),
                 )
             }

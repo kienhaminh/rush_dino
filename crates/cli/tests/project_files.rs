@@ -831,6 +831,55 @@ async fn project_files_are_read_and_edited_within_task_grants() {
             3,
         ),
         (
+            "git-upper-read",
+            vec![
+                "files",
+                "read",
+                "--workspace-id",
+                &w1,
+                "--path",
+                ".GIT/config",
+            ],
+            "path_denied",
+            3,
+        ),
+        (
+            "env-upper-read",
+            vec!["files", "read", "--workspace-id", &w1, "--path", ".ENV"],
+            "path_denied",
+            3,
+        ),
+        (
+            "git-mixed-hook",
+            vec![
+                "files",
+                "write",
+                "--workspace-id",
+                &w1,
+                "--path",
+                ".Git/hooks/x",
+                "--content",
+                "#!/bin/sh\n",
+                "--create-only",
+                "true",
+            ],
+            "path_denied",
+            3,
+        ),
+        (
+            "credentials-mixed",
+            vec![
+                "files",
+                "read",
+                "--workspace-id",
+                &w1,
+                "--path",
+                "Credentials.toml",
+            ],
+            "path_denied",
+            3,
+        ),
+        (
             "other-project",
             vec![
                 "files",
@@ -1434,17 +1483,15 @@ async fn project_files_are_read_and_edited_within_task_grants() {
         std::fs::read_to_string(ws1.join("README.md")).unwrap(),
         README
     );
-    // Without a command task the legacy tools keep working.
-    let (_, unbound) = http
-        .post("/api/conversations", &json!({"title": "plain"}))
-        .await;
+    // A project chat run without a command task keeps the legacy tools.
+    let plain_conversation = new_conversation(&http, &p1, "plain").await;
     let plain_calls =
         json!([{"tool": "read", "args": {"path": ws1.join("README.md").display().to_string()}}])
             .to_string();
     let (status, run) = http
         .post(
             "/api/runs",
-            &json!({"message": plain_calls, "conversationId": unbound["id"]}),
+            &json!({"message": plain_calls, "conversationId": plain_conversation, "projectId": p1}),
         )
         .await;
     assert!(status == 200 || status == 202, "{run}");
@@ -1457,11 +1504,118 @@ async fn project_files_are_read_and_edited_within_task_grants() {
     let plain = tool_outputs(&llm, &plain_calls);
     assert!(plain[0].contains("TODO: document"), "{plain:?}");
 
+    // Cursor pages are stable until the tree changes.
+    let paging_conversation = new_conversation(&http, &p1, "paging").await;
+    let (_, paging_run, paging_token) = admit(&http, &p1, &paging_conversation, "idle").await;
+    assert_eq!(wait_run(&http, &paging_run).await["state"], "completed");
+    let as_pager = Http::task(port, &paging_token);
+    let (_, first) = as_pager
+        .invoke(
+            "files.find",
+            1,
+            json!({"workspaceId": w1, "pattern": "src/*", "limit": 1}),
+        )
+        .await;
+    let cursor = first["data"]["nextCursor"]
+        .as_str()
+        .expect("next cursor")
+        .to_owned();
+    let (_, second) = as_pager
+        .invoke(
+            "files.find",
+            1,
+            json!({"workspaceId": w1, "pattern": "src/*", "limit": 1, "cursor": cursor}),
+        )
+        .await;
+    assert_eq!(second["status"], "succeeded", "{second}");
+    assert_ne!(first["data"]["entries"], second["data"]["entries"]);
+    let (_, created) = as_pager
+        .invoke(
+            "files.write",
+            1,
+            json!({"workspaceId": w1, "path": "src/paged.rs", "content": "", "createOnly": true}),
+        )
+        .await;
+    assert_eq!(created["status"], "succeeded", "{created}");
+    let (status, expired) = as_pager
+        .invoke(
+            "files.find",
+            1,
+            json!({"workspaceId": w1, "pattern": "src/*", "limit": 1, "cursor": cursor}),
+        )
+        .await;
+    assert_eq!(status, 409, "{expired}");
+    assert_error(&expired, "cursor_expired");
+    ev.record(
+        "pagination",
+        "http",
+        json!({"first": first["data"], "second": second["data"], "expired": expired["error"]}),
+    );
+
+    // A11: an effect applied but never settled is reported as unknown with
+    // its recorded intent; resending does not apply it again.
+    let cut_id = uuid::Uuid::new_v4().to_string();
+    sqlx::query(&format!(
+        "CREATE TRIGGER interrupt_settle BEFORE UPDATE ON command_invocations \
+         WHEN NEW.state = 'settled' AND OLD.request_id = '{cut_id}' \
+         BEGIN SELECT RAISE(ABORT, 'interrupted'); END"
+    ))
+    .execute(&db)
+    .await
+    .unwrap();
+    let cut = envelope(
+        "files.write",
+        &cut_id,
+        json!({"workspaceId": w1, "path": "interrupted.txt", "content": "applied\n", "createOnly": true}),
+    );
+    let (status, applied) = as_pager.post("/api/commands/v1/invoke", &cut).await;
+    assert_eq!(status, 200, "{applied}");
+    let cut_inode = inode(&ws1.join("interrupted.txt"));
+    let (status, unknown) = as_pager
+        .get(&format!("/api/commands/v1/receipts/{cut_id}"))
+        .await;
+    ev.record(
+        "A11.interrupted-receipt",
+        "http",
+        json!({"status": status, "body": unknown}),
+    );
+    assert_eq!(unknown["status"], "unknown", "{unknown}");
+    let outcome = &unknown["operationOutcomes"][0];
+    assert_eq!(outcome["kind"], "file_write", "{unknown}");
+    assert_eq!(outcome["path"], "interrupted.txt");
+    assert_eq!(outcome["newDigest"], sha(b"applied\n"));
+    assert_eq!(outcome["oldDigest"], Value::Null);
+    assert_eq!(outcome["state"], "unknown");
+    let (_, resent) = as_pager.post("/api/commands/v1/invoke", &cut).await;
+    ev.record("A11.interrupted-resend", "http", resent.clone());
+    assert_eq!(resent["status"], "failed", "{resent}");
+    assert_eq!(resent["error"]["details"]["state"], "unknown", "{resent}");
+    assert_eq!(
+        inode(&ws1.join("interrupted.txt")),
+        cut_inode,
+        "no second write"
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM command_invocations WHERE request_id = ?",
+            &cut_id
+        )
+        .await,
+        1
+    );
+    sqlx::query("DROP TRIGGER interrupt_settle")
+        .execute(&db)
+        .await
+        .unwrap();
+
     let final_state = json!({"ws1": tree(&ws1), "ws2": tree(&ws2), "outside": tree(&outside)});
     assert_eq!(tree(&outside), outside_before);
     let invocations: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT task_id, command_id, state FROM command_invocations ORDER BY created_at",
+        "SELECT task_id, command_id, state FROM command_invocations \
+         WHERE request_id != ? ORDER BY created_at",
     )
+    .bind(&cut_id)
     .fetch_all(&db)
     .await
     .unwrap();
@@ -1474,6 +1628,7 @@ async fn project_files_are_read_and_edited_within_task_grants() {
     let catalog = rushdino_common::commands::Catalog::compiled();
     let manifest = json!({
         "scenario": "H06 project file commands under task grants (A01, A04, A06, A11, A15)",
+        "interruption": "a SQLite trigger aborts settlement of one invocation after its effect",
         "commit": head_commit(),
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
