@@ -1077,7 +1077,11 @@ async fn dirty_workspaces_are_inspected_and_isolated_without_losing_edits() {
         ),
     ] {
         let (_, other) = as_other.invoke(command, 1, arguments).await;
-        ev.record(&format!("other-task.{command}"), "http", other.clone());
+        ev.record(
+            &format!("other-task.{command}"),
+            "http",
+            json!(redact(&other.to_string(), &base)),
+        );
         assert_error(&other, "not_found");
     }
     let (_, other_snapshot) = as_other
@@ -1115,6 +1119,16 @@ async fn dirty_workspaces_are_inspected_and_isolated_without_losing_edits() {
         "{plain_status}"
     );
     assert_eq!(plain_status["data"]["dirty"], Value::Null);
+    let nested_id = add_folder(&http, &p1, &repo.join("src")).await;
+    let nested = task
+        .run(
+            &mut ev,
+            "status.nested",
+            &["workspace", "status", "--workspace-id", &nested_id],
+        )
+        .await;
+    assert_eq!(nested["data"]["repository"], Value::Null, "{nested}");
+    assert_eq!(nested["data"]["dirty"], Value::Null);
     let plain_iso = task
         .run(
             &mut ev,
