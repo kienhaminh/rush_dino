@@ -1,0 +1,17 @@
+{
+  "name": "setuid-noise",
+  "nonce": "b4cb62107f87b118ca018e19",
+  "label": "org.rushdino.validation.label.b4cb62107f87b118ca018e19",
+  "control": "org.rushdino.validation.control.b4cb62107f87b118ca018e19",
+  "t0": 1790450205,
+  "directory": "/private/tmp/rushdino-label-gate2-6c2sjbs0/noise-0/setuid-noise",
+  "mode": "setuid-noise",
+  "confined": false,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s04/.scratch/seatbelt-supervisor/validation/s04/run-20260926T184843Z/development/gate2/noise-0/setuid-noise.sb",
+  "profile_sha256": "6270f82597d3dad014e05d3fdeb62718e7e9941866582f82dd3f97a4ee9be430",
+  "argv": [
+    "/private/tmp/rushdino-s04-package-development/RushDinoS04.app/Contents/Helpers/label_workload",
+    "setuid-noise",
+    "/private/tmp/rushdino-label-gate2-6c2sjbs0/noise-0/setuid-noise"
+  ]
+}

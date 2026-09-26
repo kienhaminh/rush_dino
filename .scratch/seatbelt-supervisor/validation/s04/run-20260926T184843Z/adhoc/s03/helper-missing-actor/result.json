@@ -1,0 +1,72 @@
+{
+  "case": "helper-missing-actor",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_workload": "94b18ae732d84e5bdc847b6f05bfbb7f9189e142e46b379e87b8ff2a9c7010c8"
+  },
+  "checks": {
+    "reply": {
+      "detail": "helper-missing",
+      "error": "sandbox_unavailable",
+      "mac": "3b03ad619e051a15c32d2898a95312af011b5c852141d003af6072e6d68f0f36",
+      "reply_to": "start",
+      "sup_gen": 1,
+      "v": 1
+    },
+    "prepares": 0,
+    "members": {},
+    "domain_dirs": [
+      "99c94ebcde703e4f2f94cbaf"
+    ]
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 63451,
+          "pidversion": 6931326,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            63451,
+            100023,
+            6931326
+          ],
+          "role": "sleeper",
+          "ppid": 52332
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 63449,
+          "pidversion": 6931321,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            63449,
+            100023,
+            6931321
+          ],
+          "role": "sleeper",
+          "ppid": 52332
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}

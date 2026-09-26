@@ -1,0 +1,151 @@
+{
+  "case": "loss-supervisor",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_workload": "94b18ae732d84e5bdc847b6f05bfbb7f9189e142e46b379e87b8ff2a9c7010c8"
+  },
+  "checks": {
+    "continued": true,
+    "root_ppid": 1,
+    "server_absent": [],
+    "info_spawned": 82021,
+    "adopted": [
+      {
+        "continuous": 148571.482554,
+        "execution": "ex-15c39b2b",
+        "kind": "adopted",
+        "members": 1,
+        "prev": "572ec63c1cfbb9512e800be29fda6e75dfe75ffc701a988ff98ebf38270f5fba",
+        "seq": 7,
+        "sup_gen": 2,
+        "wall": 1790449952.929487
+      }
+    ],
+    "stale_generation": "stale-generation",
+    "cursor_first": 400,
+    "resume_offset": 400,
+    "sequence_contiguous": true,
+    "root_name": "label_workload",
+    "stop": {
+      "reply": {
+        "mac": "7bfe1de7e5dfd6c1ef0ddeda790cf7a7ba3822f28a83c6d9423dc9575b77b73e",
+        "ok": true,
+        "receipt": {
+          "cursor": 800,
+          "directory": "/private/tmp/rushdino-s03-e2bqd0f_/loss-supervisor/home/domains/15c39b2b896b493b9a9486e4",
+          "durable": true,
+          "effects": "unknown",
+          "execution": "ex-15c39b2b",
+          "nonce": "15c39b2b896b493b9a9486e4",
+          "phase": "stopping",
+          "reason": "cancel",
+          "result": null,
+          "root_exit": null,
+          "root_pid": 81649,
+          "version": 4
+        },
+        "reply_to": "stop",
+        "started": true,
+        "sup_gen": 2,
+        "v": 1
+      },
+      "receipt": {
+        "cursor": 800,
+        "directory": "/private/tmp/rushdino-s03-e2bqd0f_/loss-supervisor/home/domains/15c39b2b896b493b9a9486e4",
+        "durable": true,
+        "effects": "unknown",
+        "execution": "ex-15c39b2b",
+        "nonce": "15c39b2b896b493b9a9486e4",
+        "phase": "stopped",
+        "reason": "cancel",
+        "result": "confirmed_stopped",
+        "root_exit": null,
+        "root_pid": 81649,
+        "version": 5
+      },
+      "stop_seconds": 0.16592670799582265,
+      "journal": [
+        {
+          "continuous": 148571.679148,
+          "elapsed": 0.135884667,
+          "execution": "ex-15c39b2b",
+          "kind": "stopped",
+          "prev": "4b388d05e156d69342366482cf1bc849d4bd800483dd8d6d75144bebbb433208",
+          "reason": "cancel",
+          "requested_wall": 1790449952.985164,
+          "result": "confirmed_stopped",
+          "scanner": {
+            "elapsed_ms": 133,
+            "final_passes": 1,
+            "kill_signals": 1,
+            "members_left": 0,
+            "seen": 1,
+            "seen_alive": 0,
+            "stop": "confirmed_stopped",
+            "stop_rounds": 2,
+            "uncertain": 0
+          },
+          "seq": 11,
+          "wall": 1790449953.126075
+        }
+      ],
+      "observation": {
+        "stable": true,
+        "members_left": 0,
+        "others_continue": true,
+        "samples": 47
+      },
+      "ok": true
+    }
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 81643,
+          "pidversion": 6965105,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            81643,
+            100023,
+            6965105
+          ],
+          "role": "sleeper",
+          "ppid": 80627
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 81642,
+          "pidversion": 6965103,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            81642,
+            100023,
+            6965103
+          ],
+          "role": "sleeper",
+          "ppid": 80627
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}

@@ -1,0 +1,175 @@
+{
+  "case": "trigger-kill-switch",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_workload": "94b18ae732d84e5bdc847b6f05bfbb7f9189e142e46b379e87b8ff2a9c7010c8"
+  },
+  "checks": {
+    "reply": {
+      "mac": "80b71c61e52e54130f7f7ed407427a00f0577cc3efc7432f64f5b6e5cfeb126f",
+      "ok": true,
+      "reply_to": "fence",
+      "stopping": [
+        "ex-1b0dae0c",
+        "ex-1500398d"
+      ],
+      "sup_gen": 1,
+      "v": 1
+    },
+    "records": {
+      "ex-1b0dae0c": {
+        "stopping": {
+          "continuous": 148107.171424,
+          "execution": "ex-1b0dae0c",
+          "kind": "stopping",
+          "prev": "c98c028c8cc581eeb4cf43508d5bb2e985fdba0f22f05015b8e0697fb36c3be0",
+          "reason": "kill_switch",
+          "seq": 8,
+          "wall": 1790449488.618364
+        },
+        "stopped": {
+          "continuous": 148107.317458,
+          "elapsed": 0.14097525,
+          "execution": "ex-1b0dae0c",
+          "kind": "stopped",
+          "prev": "90677d6f5dac6bcb730a82c8685b0a5382fec77e630b1f6e4ba2e8a049ce67f2",
+          "reason": "kill_switch",
+          "requested_wall": 1790449488.618356,
+          "result": "confirmed_stopped",
+          "scanner": {
+            "elapsed_ms": 132,
+            "final_passes": 1,
+            "kill_signals": 1,
+            "members_left": 0,
+            "seen": 1,
+            "seen_alive": 0,
+            "stop": "confirmed_stopped",
+            "stop_rounds": 2,
+            "uncertain": 0
+          },
+          "seq": 11,
+          "wall": 1790449488.764393
+        },
+        "stop_seconds": 0.14602899551391602
+      },
+      "ex-1500398d": {
+        "stopping": {
+          "continuous": 148107.176433,
+          "execution": "ex-1500398d",
+          "kind": "stopping",
+          "prev": "3eeddf041648943dfd29c73cc82eef4f8576f75d9ad7083156ca9a7e917ff8bb",
+          "reason": "kill_switch",
+          "seq": 9,
+          "wall": 1790449488.623374
+        },
+        "stopped": {
+          "continuous": 148107.31219,
+          "elapsed": 0.13075725,
+          "execution": "ex-1500398d",
+          "kind": "stopped",
+          "prev": "337d2cd3a3b6bf545327c66cf2d79f42c2febf5853dd6dafc57df04e29542dc8",
+          "reason": "kill_switch",
+          "requested_wall": 1790449488.623368,
+          "result": "confirmed_stopped",
+          "scanner": {
+            "elapsed_ms": 127,
+            "final_passes": 1,
+            "kill_signals": 1,
+            "members_left": 0,
+            "seen": 1,
+            "seen_alive": 0,
+            "stop": "confirmed_stopped",
+            "stop_rounds": 2,
+            "uncertain": 0
+          },
+          "seq": 10,
+          "wall": 1790449488.759123
+        },
+        "stop_seconds": 0.13574910163879395
+      }
+    },
+    "input_stopped": {
+      "error": "fenced",
+      "mac": "f30b64f14d42d0a04ce69f395590acb66f52f4e32e4e14d35a26d82918d5bce9",
+      "reply_to": "input",
+      "sup_gen": 1,
+      "v": 1
+    },
+    "input_other": {
+      "error": "fenced",
+      "mac": "f30b64f14d42d0a04ce69f395590acb66f52f4e32e4e14d35a26d82918d5bce9",
+      "reply_to": "input",
+      "sup_gen": 1,
+      "v": 1
+    },
+    "admission": {
+      "blocked": false,
+      "error": "fenced",
+      "fence": "kill_switch",
+      "mac": "62f830400e473e13f335bc0a081c123cc8f62aee2200bc55881a90fe338eab03",
+      "reply_to": "start",
+      "sup_gen": 1,
+      "v": 1
+    },
+    "observation": {
+      "stable": true,
+      "members_left": 0,
+      "others_continue": true,
+      "samples": 49
+    },
+    "trigger_to_stopping": {
+      "ex-1b0dae0c": 0.00531005859375,
+      "ex-1500398d": 0.010319948196411133
+    }
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 61113,
+          "pidversion": 6927100,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            61113,
+            100023,
+            6927100
+          ],
+          "role": "sleeper",
+          "ppid": 52332
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 61091,
+          "pidversion": 6927083,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            61091,
+            100023,
+            6927083
+          ],
+          "role": "sleeper",
+          "ppid": 52332
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}
