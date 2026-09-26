@@ -20,7 +20,12 @@ EVIDENCE = REPO / ".scratch/seatbelt-supervisor/validation/s04"
 def run(argv, env=None, log=None):
     with open(log, "w") as stream:
         proc = subprocess.run(list(map(str, argv)), env=env, stdout=stream, stderr=subprocess.STDOUT, cwd=REPO)
-    lines = [json.loads(l) for l in Path(log).read_text().splitlines() if l.startswith("{")]
+    lines = []
+    for line in Path(log).read_text().splitlines():
+        try:
+            lines.append(json.loads(line))
+        except ValueError:
+            continue
     return {"argv": list(map(str, argv)), "returncode": proc.returncode, "last": lines[-1] if lines else None}
 
 
