@@ -51,6 +51,7 @@ struct PlansView: View {
             } onCancel: {
                 revisionTarget = nil
             }
+            .hintHost()
             .frame(minWidth: 640, minHeight: 600)
         }
         .confirmationDialog(
@@ -92,7 +93,7 @@ struct PlansView: View {
                     Image(systemName: "arrow.clockwise")
                 }
                 .buttonStyle(.borderless)
-                .help("Refresh plans")
+                .hoverHint("Refresh plans")
             }
             .padding(.horizontal, 16)
             .padding(.top, 16)
@@ -529,7 +530,7 @@ private struct PlanNodeInspector: View {
                             .foregroundStyle(Theme.ash)
                     }
                     .buttonStyle(.plain)
-                    .help("Open this attempt's trace")
+                    .hoverHint("Open trace")
                 }
             }
             if let error = attempt.error, !error.isEmpty {
@@ -635,6 +636,7 @@ private struct PlanRevisionEditor: View {
                                     Image(systemName: "trash")
                                 }
                                 .buttonStyle(.borderless)
+                                .hoverHint("Remove node")
                             }
                             TextField("Instructions", text: $node.instructions, axis: .vertical)
                                 .lineLimit(2...6)

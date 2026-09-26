@@ -120,13 +120,16 @@ struct RootView: View {
         .animation(.easeInOut(duration: 0.16), value: store.searchVisible)
         .sheet(isPresented: $store.showingNewProjectSheet) {
             NewProjectSheet(store: store, isPresented: $store.showingNewProjectSheet)
+                .hintHost()
         }
         .sheet(item: $store.traceTarget) { target in
             if let api = store.api {
                 TracePanel(api: api, target: target) { store.traceTarget = nil }
+                    .hintHost()
                     .frame(minWidth: 1080, idealWidth: 1240, minHeight: 620, idealHeight: 760)
             }
         }
+        .hintHost()
         .enableHotReload()
     }
 
@@ -351,6 +354,7 @@ struct ErrorBanner: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(action: dismiss) { Image(systemName: "xmark") }
                 .buttonStyle(.borderless)
+                .hoverHint("Dismiss")
                 .padding(.trailing, 16)
         }
         .fixedSize(horizontal: false, vertical: true)

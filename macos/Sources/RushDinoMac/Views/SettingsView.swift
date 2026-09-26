@@ -33,7 +33,7 @@ struct SettingsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .disabled(store.settingsBusy)
-        .sheet(item: $secret) { SecretEntrySheet(store: store, key: $0.key, context: $0.context) }
+        .sheet(item: $secret) { SecretEntrySheet(store: store, key: $0.key, context: $0.context).hintHost() }
         .confirmationDialog(
             "Clear \(pendingClear?.title ?? "this key")?",
             isPresented: presented($pendingClear),
@@ -165,6 +165,7 @@ struct SettingsView: View {
                 Image(systemName: "xmark")
             }
             .buttonStyle(.borderless)
+            .hoverHint("Dismiss")
         }
         .padding(12)
         .card(fill: Theme.errorSurface)

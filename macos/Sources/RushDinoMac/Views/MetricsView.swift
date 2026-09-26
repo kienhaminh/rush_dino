@@ -70,7 +70,7 @@ struct MetricsView: View {
             }
             .buttonStyle(.borderless)
             .disabled(store.metricsLoading)
-            .help("Refresh")
+            .hoverHint("Refresh")
             .padding(6)
             .contentShape(Rectangle())
         }
