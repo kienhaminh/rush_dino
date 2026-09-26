@@ -1,6 +1,7 @@
 //! Durable plan authority: operator identity, graph dispatch ownership and Plan storage.
 #[path = "orchestration/activation.rs"]
 mod activation;
+mod plan_dispatch;
 mod plan_service;
 mod plan_store;
 pub(crate) mod plan_trace;
