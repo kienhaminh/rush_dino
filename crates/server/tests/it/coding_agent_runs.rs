@@ -133,6 +133,16 @@ fn read(dir: &Path, name: &str) -> String {
     std::fs::read_to_string(dir.join(name)).unwrap_or_default()
 }
 
+fn running(pid: &str) -> bool {
+    let output = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", pid])
+        .output()
+        .expect("ps");
+    let state = String::from_utf8_lossy(&output.stdout);
+    let state = state.trim();
+    !state.is_empty() && !state.starts_with('Z')
+}
+
 #[tokio::test]
 async fn coding_agent_tool_runs_claude_code_through_the_approval_gate() {
     let home = tempfile::tempdir().expect("home");
@@ -224,13 +234,8 @@ async fn coding_agent_tool_runs_claude_code_through_the_approval_gate() {
         !orphan.trim().is_empty(),
         "fake agent never started its child"
     );
-    let alive = std::process::Command::new("kill")
-        .args(["-0", orphan.trim()])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .expect("kill -0");
     assert!(
-        !alive.success(),
+        !running(orphan.trim()),
         "background child {orphan} outlived the run"
     );
 
