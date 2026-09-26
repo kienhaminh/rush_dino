@@ -121,6 +121,19 @@ impl crate::engine::AgentEngine {
         &self.tracer
     }
 
+    pub fn trace_identity(&self) -> crate::tracing::ModelIdentity {
+        crate::tracing::ModelIdentity {
+            provider: self.provider_name.clone(),
+            model: self.provider.model().to_owned(),
+            auth_method: match self.auth_method {
+                rushdino_common::config::AuthMethod::ApiKey => "apikey",
+                rushdino_common::config::AuthMethod::OAuth => "oauth",
+                rushdino_common::config::AuthMethod::None => "none",
+            }
+            .to_owned(),
+        }
+    }
+
     /// Ensure the desktop conversation exists.
     pub async fn ensure_app_conversations(&self) -> Result<rushdino_common::models::Conversation> {
         self.conversation

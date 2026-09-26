@@ -36,10 +36,12 @@ fn openai_oauth_profile() -> ProviderProfile {
 
 #[tokio::test]
 async fn resolves_valid_default_openai_profile_from_profile_secrets() {
-    let mut config = AppConfig::default();
-    config.default_profile_id = Some("primary".to_owned());
-    config.profiles = vec![openai_profile()];
-    config.active_provider = Provider::Ollama;
+    let config = AppConfig {
+        default_profile_id: Some("primary".to_owned()),
+        profiles: vec![openai_profile()],
+        active_provider: Provider::Ollama,
+        ..AppConfig::default()
+    };
 
     let mut credentials = CredentialsConfig::default();
     credentials.profiles.insert(
@@ -153,10 +155,12 @@ async fn prioritizes_openai_over_anthropic_when_both_present() {
 
 #[tokio::test]
 async fn refuses_uncredentialed_default_profile_even_with_legacy_keys() {
-    let mut config = AppConfig::default();
-    config.default_profile_id = Some("primary".to_owned());
-    config.profiles = vec![openai_profile()];
-    config.active_provider = Provider::OpenAI;
+    let config = AppConfig {
+        default_profile_id: Some("primary".to_owned()),
+        profiles: vec![openai_profile()],
+        active_provider: Provider::OpenAI,
+        ..AppConfig::default()
+    };
 
     let mut credentials = CredentialsConfig {
         openai_api_key: Some("sk-legacy".to_owned()),
@@ -174,9 +178,11 @@ async fn refuses_uncredentialed_default_profile_even_with_legacy_keys() {
 
 #[tokio::test]
 async fn resolves_openai_oauth_profile_from_stored_access_token() {
-    let mut config = AppConfig::default();
-    config.default_profile_id = Some("primary".to_owned());
-    config.profiles = vec![openai_oauth_profile()];
+    let config = AppConfig {
+        default_profile_id: Some("primary".to_owned()),
+        profiles: vec![openai_oauth_profile()],
+        ..AppConfig::default()
+    };
 
     let mut credentials = CredentialsConfig::default();
     credentials.profiles.insert(
@@ -210,9 +216,11 @@ async fn resolves_openai_oauth_profile_from_stored_access_token() {
 
 #[tokio::test]
 async fn rejects_oauth_profile_with_no_stored_credentials() {
-    let mut config = AppConfig::default();
-    config.default_profile_id = Some("primary".to_owned());
-    config.profiles = vec![openai_oauth_profile()];
+    let config = AppConfig {
+        default_profile_id: Some("primary".to_owned()),
+        profiles: vec![openai_oauth_profile()],
+        ..AppConfig::default()
+    };
 
     let mut credentials = CredentialsConfig::default();
     let temp_path = temp_credentials_path();

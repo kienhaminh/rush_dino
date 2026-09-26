@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::Row;
 
+use super::project_limits::{self, CapOverrides};
 use crate::state::AppState;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -19,6 +20,8 @@ pub struct ProjectSummary {
     pub description: String,
     pub path: String,
     pub plan_count: i64,
+    pub daily_usd_cap: Option<f64>,
+    pub daily_tokens_cap: Option<i64>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -39,6 +42,8 @@ pub struct CreateProjectRequest {
     pub name: String,
     pub description: Option<String>,
     pub path: Option<String>,
+    #[serde(flatten)]
+    pub caps: CapOverrides,
 }
 
 #[derive(Debug, Deserialize)]
@@ -47,6 +52,8 @@ pub struct UpdateProjectRequest {
     pub name: Option<String>,
     pub description: Option<String>,
     pub path: Option<String>,
+    #[serde(flatten)]
+    pub caps: CapOverrides,
 }
 
 #[derive(Debug, Deserialize)]
@@ -66,9 +73,10 @@ pub async fn list_projects(State(state): State<AppState>) -> Result<Json<Value>>
     let pool = state.pool();
     let rows = sqlx::query(
         "SELECT p.id, p.name, p.description, p.path, p.created_at, p.updated_at,
-                COUNT(pw.work_id) as workflow_count
+                COUNT(pw.work_id) as workflow_count, l.daily_usd, l.daily_tokens
          FROM projects p
          LEFT JOIN project_workflows pw ON pw.project_id = p.id
+         LEFT JOIN project_limits l ON l.project_id = p.id
          GROUP BY p.id
          ORDER BY p.updated_at DESC, p.created_at DESC",
     )
@@ -83,6 +91,8 @@ pub async fn list_projects(State(state): State<AppState>) -> Result<Json<Value>>
             description: r.get("description"),
             path: r.get("path"),
             plan_count: r.get("workflow_count"),
+            daily_usd_cap: r.get("daily_usd"),
+            daily_tokens_cap: r.get("daily_tokens"),
             created_at: r.get("created_at"),
             updated_at: r.get("updated_at"),
         })
@@ -99,6 +109,7 @@ pub async fn create_project(
     if name.is_empty() {
         return Err(AppError::Validation("project name cannot be empty".into()));
     }
+    payload.caps.validate()?;
     let description = payload.description.unwrap_or_default().trim().to_string();
     let path = payload.path.unwrap_or_default().trim().to_string();
     let id = format!(
@@ -144,12 +155,16 @@ pub async fn create_project(
         .await;
     }
 
+    let (daily_usd_cap, daily_tokens_cap) =
+        project_limits::store(pool.as_ref(), &id, &payload.caps).await?;
     let item = ProjectSummary {
         id,
         name,
         description,
         path,
         plan_count: 0,
+        daily_usd_cap,
+        daily_tokens_cap,
         created_at: now.clone(),
         updated_at: now,
     };
@@ -196,12 +211,15 @@ pub async fn get_project(
         })
         .collect();
 
+    let (daily_usd_cap, daily_tokens_cap) = project_limits::load(pool.as_ref(), &id).await?;
     let project = json!({
         "id": row.get::<String, _>("id"),
         "name": row.get::<String, _>("name"),
         "description": row.get::<String, _>("description"),
         "path": row.get::<String, _>("path"),
         "planCount": row.get::<i64, _>("workflow_count"),
+        "dailyUsdCap": daily_usd_cap,
+        "dailyTokensCap": daily_tokens_cap,
         "folders": folders,
         "createdAt": row.get::<String, _>("created_at"),
         "updatedAt": row.get::<String, _>("updated_at"),
@@ -250,6 +268,7 @@ pub async fn update_project(
     State(state): State<AppState>,
     Json(payload): Json<UpdateProjectRequest>,
 ) -> Result<Json<ProjectSummary>> {
+    payload.caps.validate()?;
     let pool = state.pool();
     let project = sqlx::query(
         "SELECT p.id, p.name, p.description, p.path, p.created_at, p.updated_at,
@@ -319,12 +338,16 @@ pub async fn update_project(
         .await;
     }
 
+    let (daily_usd_cap, daily_tokens_cap) =
+        project_limits::store(pool.as_ref(), &id, &payload.caps).await?;
     Ok(Json(ProjectSummary {
         id,
         name,
         description,
         path,
         plan_count,
+        daily_usd_cap,
+        daily_tokens_cap,
         created_at,
         updated_at: now,
     }))

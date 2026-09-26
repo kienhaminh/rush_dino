@@ -11,6 +11,7 @@ use crate::{
     conversation::ConversationManager,
     tool_registry::Tool,
     tools::agent_turn::{run_agent_turn, AgentTurnCtx},
+    tracing::{Attribution, SpanKind, SpanStart},
 };
 
 async fn run_session_turn(
@@ -35,11 +36,21 @@ async fn run_session_turn(
             .create_agent_conversation_with_id(conversation_id, input)
             .await?;
     }
+    let span_name = format!("session: {conversation_id}");
+    let span = SpanStart {
+        input_excerpt: Some(input),
+        attribution: Attribution {
+            conversation_id: Some(conversation_id.to_owned()),
+            ..Default::default()
+        },
+        ..SpanStart::new(SpanKind::Request, &span_name)
+    };
     run_agent_turn(
         ctx,
         conversation_id,
         input,
         crate::spend::Origin::Delegation,
+        span,
     )
     .await
 }

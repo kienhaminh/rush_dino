@@ -6,6 +6,7 @@
 //! - compaction applies them on the following turn and changes `epochId`;
 //! - a running Plan keeps its Epoch: node B still gets the agent definition
 //!   node A saw after the skill and agent file are edited mid-run.
+//!
 //! Writes the timeline to `$CARGO_TARGET_TMPDIR/prompt_epochs.json`.
 //!
 //! Failure modes this guards:

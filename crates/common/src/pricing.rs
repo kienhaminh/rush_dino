@@ -48,6 +48,10 @@ fn lookup(provider: &str, model: &str) -> Option<&'static ModelPrice> {
         .find_map(|models| models.get(model))
 }
 
+pub fn is_priced(provider: &str, model: &str) -> bool {
+    lookup(provider, model).is_some()
+}
+
 /// Cost of one usage record in micro-USD, or zero for unknown models.
 pub fn estimate_cost_micro_usd(
     provider: &str,

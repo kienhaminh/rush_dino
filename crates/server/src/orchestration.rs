@@ -3,6 +3,7 @@
 mod activation;
 mod plan_service;
 mod plan_store;
+pub(crate) mod plan_trace;
 pub(crate) mod plans_api;
 use axum::{
     http::StatusCode,

@@ -1,0 +1,21 @@
+{
+  "reviewedBaseline": "abaa491604c7e2341308c88e649a24f9e42d507f",
+  "issuesChecked": 42,
+  "updatedBodiesVerified": 33,
+  "headlessTickets": 30,
+  "headlessReady": [
+    91,
+    92
+  ],
+  "dependencyAdded": "#95 blocked by #85",
+  "checks": [
+    "remote bodies match prepared corrections",
+    "issue titles/states/labels preserved",
+    "all dependency links exist",
+    "dependency DAG acyclic",
+    "epic checklist complete",
+    "local links/source paths and whitespace valid",
+    "A01-A29 coverage preserved"
+  ],
+  "ciEvidence": "PR #89 rust and desktop-macos SUCCESS; not rerun for documentation-only audit"
+}

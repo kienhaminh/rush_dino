@@ -21,6 +21,7 @@ use crate::{
     tools::bash::{
         current_tool_execution_context, with_tool_execution_context, ToolExecutionContext,
     },
+    tracing::{SpanOpener, SpanStart},
 };
 
 #[derive(Clone)]
@@ -33,6 +34,7 @@ pub struct AgentTurnCtx {
     pub skill_manager: Arc<SkillManager>,
     pub config: AgentConfig,
     pub epochs: Arc<EpochStore>,
+    pub spans: SpanOpener,
 }
 
 /// Runs `input` in an existing conversation and saves the turn.
@@ -41,6 +43,7 @@ pub(crate) async fn run_agent_turn(
     conversation_id: &str,
     input: &str,
     origin: crate::spend::Origin,
+    span: SpanStart<'_>,
 ) -> Result<ChatResponse> {
     let registry = ctx
         .registry
@@ -82,7 +85,8 @@ pub(crate) async fn run_agent_turn(
         delegation_depth: parent_ctx.delegation_depth.saturating_add(1),
         ..parent_ctx
     };
-    let (response, all_messages, _timing) = crate::spend::rescope(
+    let trace = ctx.spans.nested(span);
+    let result = crate::spend::rescope(
         origin,
         Some(conversation_id.to_owned()),
         with_tool_execution_context(
@@ -95,11 +99,16 @@ pub(crate) async fn run_agent_turn(
                 &ctx.config,
                 None,
                 None,
-                None,
+                Some(&trace),
             ),
         ),
     )
-    .await?;
+    .await;
+    match &result {
+        Ok((response, _, _)) => trace.finish_ok(Some(&response.content)),
+        Err(err) => trace.finish_error(Some(&err.to_string())),
+    }
+    let (response, all_messages, _timing) = result?;
     let dropped: Vec<String> = persisted
         .into_iter()
         .filter(|id| !all_messages.iter().any(|m| &m.id == id))

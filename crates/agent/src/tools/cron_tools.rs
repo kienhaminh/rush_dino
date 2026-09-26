@@ -21,12 +21,14 @@ use crate::{
         agent_turn::{run_agent_turn, AgentTurnCtx},
         bash::current_tool_execution_context,
     },
+    tracing::{Attribution, SpanKind, SpanStart},
 };
 
 async fn run_cron_agent_turn(
     ctx: &AgentTurnCtx,
     conversation_id: &str,
     input: &str,
+    span: SpanStart<'_>,
 ) -> Result<String> {
     if conversation_id == DESKTOP_CONVERSATION_ID {
         return Err(AppError::Validation(
@@ -47,7 +49,14 @@ async fn run_cron_agent_turn(
         }
         Err(error) => return Err(error),
     }
-    let response = run_agent_turn(ctx, conversation_id, input, crate::spend::Origin::Cron).await?;
+    let response = run_agent_turn(
+        ctx,
+        conversation_id,
+        input,
+        crate::spend::Origin::Cron,
+        span,
+    )
+    .await?;
     Ok(response.content)
 }
 
@@ -221,7 +230,23 @@ pub fn cron_manage_tool(
                                             .await?;
                                         id
                                     };
-                                    let reply = run_cron_agent_turn(&ctx, &session_id, message).await?;
+                                    let span_name = format!("cron: {}", job.name);
+                                    let span = SpanStart {
+                                        input_excerpt: Some(message),
+                                        attributes: Some(json!({
+                                            "cronJobId": job.id,
+                                            "cronJobName": job.name,
+                                            "cronRunId": run_id,
+                                            "trigger": "manual",
+                                        })),
+                                        attribution: Attribution {
+                                            conversation_id: Some(session_id.clone()),
+                                            cron_job_id: Some(job.id.clone()),
+                                            ..Default::default()
+                                        },
+                                        ..SpanStart::new(SpanKind::Request, &span_name)
+                                    };
+                                    let reply = run_cron_agent_turn(&ctx, &session_id, message, span).await?;
                                     Ok((json!({"sessionId": session_id, "reply": reply}), Some(session_id), None, "agent turn completed"))
                                 }
                             }
