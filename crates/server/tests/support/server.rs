@@ -1,0 +1,58 @@
+//! A `rushdino-server` child process and polling/artifact helpers for E2E tests.
+use std::{path::Path, time::Duration};
+
+use serde_json::Value;
+
+use super::signed::Signed;
+
+pub async fn wait_until<T, F, Fut>(what: &str, mut probe: F) -> T
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Option<T>>,
+{
+    for _ in 0..300 {
+        if let Some(value) = probe().await {
+            return value;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("timed out waiting for {what}");
+}
+
+pub async fn open_db(home: &Path) -> sqlx::SqlitePool {
+    rushdino_common::db::init_pool(&home.join("data.db"))
+        .await
+        .expect("open database")
+}
+
+pub fn write_artifact(name: &str, artifact: &Value) {
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::write(&path, serde_json::to_string_pretty(artifact).unwrap()).expect("write artifact");
+}
+
+pub struct ServerProcess {
+    child: tokio::process::Child,
+    pub api: Signed,
+}
+
+/// Spawns `rushdino-server` on an initialized `home` and waits for `/healthz`.
+pub async fn start_server(home: &Path, port: u16, secret: &str) -> ServerProcess {
+    let child = tokio::process::Command::new(env!("CARGO_BIN_EXE_rushdino-server"))
+        .env("RUSHDINO_HOME", home)
+        .env("RUST_LOG", "warn")
+        .kill_on_drop(true)
+        .spawn()
+        .expect("spawn rushdino-server");
+    let api = Signed::new(format!("http://127.0.0.1:{port}"), secret);
+    wait_until("server to answer /healthz", || async {
+        api.healthy().await.then_some(())
+    })
+    .await;
+    ServerProcess { child, api }
+}
+
+impl ServerProcess {
+    pub async fn kill(mut self) {
+        self.child.kill().await.expect("kill server");
+    }
+}

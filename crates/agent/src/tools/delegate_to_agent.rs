@@ -77,33 +77,7 @@ pub struct DelegateToAgentTool {
     pub conversation: Arc<ConversationManager>,
     /// Home directory (~/.rushdino) used to create per-agent workspace dirs.
     pub home_dir: PathBuf,
-    pub safety: Option<Arc<crate::safety::Safety>>,
-}
-
-impl DelegateToAgentTool {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        agent_manager: Arc<AgentManager>,
-        provider: Arc<Provider>,
-        config: AgentConfig,
-        registry: Weak<ToolRegistry>,
-        session_ctx: Weak<SessionToolContext>,
-        task_memory: Arc<AgentTaskMemory>,
-        conversation: Arc<ConversationManager>,
-        home_dir: PathBuf,
-    ) -> Self {
-        Self {
-            agent_manager,
-            provider,
-            config,
-            registry,
-            session_ctx,
-            task_memory,
-            conversation,
-            home_dir,
-            safety: None,
-        }
-    }
+    pub safety: Arc<crate::safety::Safety>,
 }
 
 #[async_trait]
@@ -170,17 +144,16 @@ impl Tool for DelegateToAgentTool {
             .get(agent_name)
             .ok_or_else(|| AppError::Agent(format!("unknown agent: {agent_name}")))?;
 
-        if let Some(safety) = &self.safety {
-            if safety.kill_switch.engaged() {
-                return Err(crate::safety::halted());
-            }
-            if safety
-                .auto_pause
-                .is_paused(crate::safety::ItemKind::Agent, agent_name)
-                .await?
-            {
-                return Err(crate::safety::agent_paused(agent_name));
-            }
+        if self.safety.kill_switch.engaged() {
+            return Err(crate::safety::halted());
+        }
+        if self
+            .safety
+            .auto_pause
+            .is_paused(crate::safety::ItemKind::Agent, agent_name)
+            .await?
+        {
+            return Err(crate::safety::agent_paused(agent_name));
         }
 
         // Upgrade the Weak<ToolRegistry> — the registry must still be alive.
@@ -400,16 +373,10 @@ impl Tool for DelegateToAgentTool {
                 ),
             ),
         );
-        let result = match &self.safety {
-            Some(safety) => {
-                let outcome = safety.kill_switch.guard(delegation).await;
-                safety
-                    .record_agent_outcome(agent_name, &conv_id_str, &outcome)
-                    .await;
-                outcome
-            }
-            None => delegation.await,
-        };
+        let result = self.safety.kill_switch.guard(delegation).await;
+        self.safety
+            .record_agent_outcome(agent_name, &conv_id_str, &result)
+            .await;
         if let Some(trace) = &trace {
             match &result {
                 Ok((response, _, _)) => trace.finish_ok(Some(&response.content)),
@@ -501,7 +468,7 @@ mod tests {
             task_memory: Arc::new(AgentTaskMemory::new(dir.to_owned())),
             conversation: make_test_conversation().await,
             home_dir: dir.to_owned(),
-            safety: None,
+            safety: crate::safety::test_safety().await,
         }
     }
 
@@ -556,7 +523,7 @@ mod tests {
             task_memory: Arc::new(crate::agent_task_memory::AgentTaskMemory::new(dir.clone())),
             conversation: make_test_conversation().await,
             home_dir: dir.clone(),
-            safety: None,
+            safety: crate::safety::test_safety().await,
         };
 
         // Set the context to the maximum depth already reached.

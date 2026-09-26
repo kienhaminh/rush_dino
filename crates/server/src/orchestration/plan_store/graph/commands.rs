@@ -71,15 +71,9 @@ pub(super) async fn command_tx(
         if matches!(
             command.action,
             GraphAction::Start | GraphAction::Resume | GraphAction::Retry
-        ) {
-            let engaged: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM kill_switch WHERE singleton=1 AND engaged=1)",
-            )
-            .fetch_one(&mut **tx)
-            .await?;
-            if engaged {
-                return Err(StoreError::conflict("kill_switch_engaged"));
-            }
+        ) && rushdino_agent::safety::KillSwitch::engaged_tx(tx).await?
+        {
+            return Err(StoreError::conflict("kill_switch_engaged"));
         }
         let at = stamp(now());
         if command.action == GraphAction::Create {

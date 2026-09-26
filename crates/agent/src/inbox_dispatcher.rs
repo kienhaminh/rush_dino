@@ -45,7 +45,7 @@ pub struct InboxDispatcher {
     pub home_dir: PathBuf,
     pub message_notify: Arc<tokio::sync::Notify>,
     pub spend: Option<Arc<crate::spend::SpendLedger>>,
-    pub safety: Option<Arc<crate::safety::Safety>>,
+    pub safety: Arc<crate::safety::Safety>,
     pub spans: SpanOpener,
 }
 
@@ -63,6 +63,7 @@ impl InboxDispatcher {
         home_dir: PathBuf,
         message_notify: Arc<tokio::sync::Notify>,
         spans: SpanOpener,
+        safety: Arc<crate::safety::Safety>,
     ) -> Self {
         Self {
             store,
@@ -76,18 +77,13 @@ impl InboxDispatcher {
             home_dir,
             message_notify,
             spend: None,
-            safety: None,
+            safety,
             spans,
         }
     }
 
     pub fn with_spend(mut self, spend: Arc<crate::spend::SpendLedger>) -> Self {
         self.spend = Some(spend);
-        self
-    }
-
-    pub fn with_safety(mut self, safety: Arc<crate::safety::Safety>) -> Self {
-        self.safety = Some(safety);
         self
     }
 
@@ -123,32 +119,26 @@ impl InboxDispatcher {
 
         for agent in inbox_agents {
             loop {
-                if let Some(safety) = &self.safety {
-                    if safety.kill_switch.engaged()
-                        || safety
-                            .auto_pause
-                            .is_paused(crate::safety::ItemKind::Agent, &agent.name)
-                            .await?
-                    {
-                        break;
-                    }
+                if self.safety.kill_switch.engaged()
+                    || self
+                        .safety
+                        .auto_pause
+                        .is_paused(crate::safety::ItemKind::Agent, &agent.name)
+                        .await?
+                {
+                    break;
                 }
                 let Some(message) = self.store.claim_next_pending(&agent.name).await? else {
                     break;
                 };
-                let processed = match &self.safety {
-                    Some(safety) => {
-                        let processed = safety
-                            .kill_switch
-                            .guard(self.process_message(&agent.name, message.clone()))
-                            .await;
-                        safety
-                            .record_agent_outcome(&agent.name, &message.id, &processed)
-                            .await;
-                        processed
-                    }
-                    None => self.process_message(&agent.name, message.clone()).await,
-                };
+                let processed = self
+                    .safety
+                    .kill_switch
+                    .guard(self.process_message(&agent.name, message.clone()))
+                    .await;
+                self.safety
+                    .record_agent_outcome(&agent.name, &message.id, &processed)
+                    .await;
                 if let Err(err) = processed {
                     self.store
                         .mark_failed(&message.id, &err.to_string())
@@ -489,6 +479,7 @@ mod tests {
             temp_dir.clone(),
             Arc::new(tokio::sync::Notify::new()),
             test_spans(pool.clone()),
+            crate::safety::test_safety().await,
         );
 
         dispatcher.poll_once().await.unwrap();
@@ -546,6 +537,7 @@ mod tests {
             temp_dir.clone(),
             Arc::new(tokio::sync::Notify::new()),
             test_spans(pool.clone()),
+            crate::safety::test_safety().await,
         );
 
         dispatcher.poll_once().await.unwrap();
