@@ -45,7 +45,7 @@ struct SearchView: View {
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain)
-                .help("Close search")
+                .hoverHint("Close")
             }
             .padding(.horizontal, 20)
             .frame(height: 64)

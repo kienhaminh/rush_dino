@@ -105,7 +105,7 @@ struct ComposerView: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .disabled(!store.booted || store.isSending)
-        .help("Add a skill or file")
+        .hoverHint("Add skill or file")
     }
 
     private var sendButton: some View {
@@ -116,14 +116,14 @@ struct ComposerView: View {
                     ComposerButtonFace(symbol: "stop.fill", fill: Theme.bone, enabled: store.canStopRun)
                 }
                 .keyboardShortcut(".", modifiers: .command)
-                .help("Stop (⌘.)")
+                .hoverHint("Stop (⌘.)")
                 .disabled(!store.canStopRun)
             } else {
                 Button(action: send) {
                     ComposerButtonFace(symbol: "arrow.up", fill: Theme.moss, enabled: canSend)
                 }
                 .keyboardShortcut(.return, modifiers: .command)
-                .help("Send (↩)")
+                .hoverHint("Send (↩)")
                 .disabled(!canSend)
             }
         }

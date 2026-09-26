@@ -113,7 +113,7 @@ struct SidebarView: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Theme.ash)
-                    .help("New Project")
+                    .hoverHint("New project")
                 }
                 .padding(.top, 14)
                 .padding(.bottom, 4)

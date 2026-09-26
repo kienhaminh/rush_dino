@@ -64,7 +64,7 @@ struct TracePanel: View {
                 Image(systemName: "arrow.clockwise")
             }
             .buttonStyle(.borderless)
-            .help("Refresh")
+            .hoverHint("Refresh")
             Button("Done", action: close)
                 .keyboardShortcut(.cancelAction)
         }
@@ -273,7 +273,7 @@ private struct TraceSpanRow: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help(expanded ? "Collapse" : "Expand")
+                    .hoverHint(expanded ? "Collapse" : "Expand")
                 }
             }
             .frame(width: 14)

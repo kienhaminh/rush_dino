@@ -123,7 +123,7 @@ struct BrainView: View {
                     Image(systemName: "plus")
                 }
                 .buttonStyle(.borderless)
-                .help("Create today's note")
+                .hoverHint("New note for today")
                 .disabled(saving || loadingMemory)
             }
             .padding(.horizontal, 14)
@@ -264,7 +264,7 @@ struct BrainView: View {
                 if !factQuery.isEmpty {
                     Button { factQuery = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain)
-                        .help("Clear search")
+                        .hoverHint("Clear")
                         .foregroundStyle(Theme.ash)
                 }
             }

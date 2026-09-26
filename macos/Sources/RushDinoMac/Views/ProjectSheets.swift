@@ -27,7 +27,7 @@ struct NewProjectSheet: View {
                         .foregroundStyle(Theme.ash)
                 }
                 .buttonStyle(.plain)
-                .help("Close")
+                .hoverHint("Close")
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
@@ -181,7 +181,7 @@ struct EditProjectSheet: View {
                         .foregroundStyle(Theme.ash)
                 }
                 .buttonStyle(.plain)
-                .help("Close")
+                .hoverHint("Close")
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
@@ -377,7 +377,7 @@ struct LinkPlanSheet: View {
                         .foregroundStyle(Theme.ash)
                 }
                 .buttonStyle(.plain)
-                .help("Close")
+                .hoverHint("Close")
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
@@ -395,7 +395,7 @@ struct LinkPlanSheet: View {
                             .foregroundStyle(Theme.ash)
                     }
                     .buttonStyle(.plain)
-                    .help("Clear search")
+                    .hoverHint("Clear")
                 }
             }
             .padding(.horizontal, 14)

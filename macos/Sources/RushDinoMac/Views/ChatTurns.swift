@@ -17,7 +17,7 @@ struct UserTurn: View {
                 TurnActions(visible: hovering) {
                     CopyButton(text: message.content)
                     if let edit {
-                        TurnActionButton(symbol: "pencil", help: "Edit in composer", action: edit)
+                        TurnActionButton(symbol: "pencil", help: "Edit", action: edit)
                     }
                 }
                 Meta(text: message.createdAt.map { "you · \(shortTime($0))" } ?? "you")
@@ -88,7 +88,7 @@ struct AgentTurnView: View {
                         if let askAgain {
                             TurnActionButton(
                                 symbol: "arrow.clockwise",
-                                help: "Ask again (sends your last message as a new turn)",
+                                help: "Ask again",
                                 action: askAgain
                             )
                         }
