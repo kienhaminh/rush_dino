@@ -1138,6 +1138,33 @@ async fn artifacts_are_immutable_scoped_bounded_and_recoverable() {
     assert_eq!(settled["data"]["artifactId"], second_id);
     assert_eq!(settled["data"]["sha256"], sha(b"second\n"));
 
+    // Secrets in fields other than content never persist either.
+    for (field, arguments) in [
+        (
+            "encoding",
+            json!({"content": "x", "encoding": PROVIDER_KEY, "mimeType": "text/plain"}),
+        ),
+        (
+            "displayName",
+            json!({"content": "x", "encoding": "utf8", "mimeType": "text/plain", "displayName": PROVIDER_KEY}),
+        ),
+        (
+            "mimeType",
+            json!({"content": "x", "encoding": "utf8", "mimeType": format!("text/{PROVIDER_KEY}")}),
+        ),
+    ] {
+        let (status, refused) = call(&ah, "artifact.put", &rid(), arguments).await;
+        ev.record(
+            &format!("C2.secret-{field}"),
+            "http",
+            json!({"status": status, "body": refused}),
+        );
+        assert!(!refused.to_string().contains(PROVIDER_KEY), "{field}");
+        if status == 200 {
+            assert_eq!(refused["data"]["redacted"], true, "{field}: {refused}");
+        }
+    }
+
     // Criterion 2: no canary anywhere in the runtime home or evidence.
     let found = leaks(home, &canaries);
     assert!(found.is_empty(), "secrets persisted: {found:?}");
