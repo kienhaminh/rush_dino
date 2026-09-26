@@ -30,6 +30,8 @@
 //!   deadline or output flood leaves members running or starves stop;
 //! - the kill switch lets a new launch through, or a command-enabled project
 //!   conversation reaches the unrestricted bash or coding-agent path;
+//! - observations spend the task's admission budget, or run without a
+//!   bound of their own;
 //! - credentials appear in evidence.
 mod support;
 
@@ -1601,6 +1603,100 @@ async fn processes_launch_contained_once_with_durable_handles() {
         legacy_results[0]
     );
     assert!(!legacy_file.exists(), "the legacy shell ran");
+
+    // --- Box 6: observations take no admissions; a separate per-task
+    // concurrency bound limits them.
+    let (status, small) = http
+        .post(
+            "/api/commands/v1/tasks",
+            &json!({
+                "protocolVersion": 1, "commandId": "exec.task", "contractVersion": 1, "requestId": rid(),
+                "arguments": {
+                    "projectId": alpha,
+                    "conversationId": add_conversation(&http, &alpha, "alpha budget").await,
+                    "objective": "idle", "mode": "reasoning", "limits": {"maxAdmissions": 4},
+                },
+            }),
+        )
+        .await;
+    assert_eq!(status, 202, "{small}");
+    let small_token = small["data"]["credential"]["token"].as_str().unwrap().to_owned();
+    tokens.push(small_token.clone());
+    let small_id = small["data"]["taskId"].as_str().unwrap().to_owned();
+    wait_run(&http, small["data"]["runId"].as_str().unwrap()).await;
+    let sh_ = Http::task(port, &small_token);
+    let (status, sleeper) = launch(
+        &sh_,
+        &rid(),
+        json!({"workspaceId": ws, "argv": ["/bin/sleep", "3"], "mode": "oneshot"}),
+    )
+    .await;
+    assert_eq!(status, 202, "{sleeper}");
+    let sleeper_id = sleeper["executionId"].as_str().unwrap().to_owned();
+    for _ in 0..20 {
+        let (status, seen) = get_exec(&sh_, &sleeper_id, json!({})).await;
+        assert_eq!(status, 200, "{seen}");
+    }
+    for command in ["catalog.list", "system.health"] {
+        let (status, seen) = call(&sh_, command, &rid(), json!({})).await;
+        assert_eq!(status, 200, "{seen}");
+    }
+    let used = || async {
+        sqlx::query_scalar::<_, i64>("SELECT admissions_used FROM command_tasks WHERE id = ?")
+            .bind(&small_id)
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+    assert_eq!(used().await, 1, "22 observations consumed no admission");
+    let (_, current) = get_exec(&sh_, &sleeper_id, json!({})).await;
+    let version = current["data"]["version"].as_i64().unwrap();
+    let waits = futures::future::join_all((0..12).map(|_| {
+        let http = Http::task(port, &small_token);
+        let id = sleeper_id.clone();
+        async move { wait_exec(&http, &id, json!({"cursor": version, "timeoutMs": 1000})).await }
+    }))
+    .await;
+    let waited = waits.iter().filter(|(s, _)| *s == 200).count();
+    ev.record(
+        "box6.observation-concurrency",
+        "http",
+        json!(waits.iter().map(|(s, b)| json!({"status": s, "code": b["error"]["code"], "limit": b["error"]["details"]["limit"]})).collect::<Vec<_>>()),
+    );
+    assert_eq!(waited, 4, "four concurrent observations per task");
+    for (status, body) in waits.iter().filter(|(s, _)| *s != 200) {
+        assert_eq!(*status, 409, "{body}");
+        assert_error(body, "limit_exceeded");
+        assert_eq!(body["error"]["details"]["limit"], "observation_concurrency");
+    }
+    let (status, after) = get_exec(&sh_, &sleeper_id, json!({})).await;
+    assert_eq!(status, 200, "the bound frees when observations finish: {after}");
+    for _ in 0..3 {
+        let (status, body) = launch(
+            &sh_,
+            &rid(),
+            json!({"workspaceId": ws, "argv": ["/usr/bin/true"], "mode": "oneshot"}),
+        )
+        .await;
+        assert_eq!(status, 202, "{body}");
+    }
+    let (status, exhausted) = launch(
+        &sh_,
+        &rid(),
+        json!({"workspaceId": ws, "argv": ["/usr/bin/true"], "mode": "oneshot"}),
+    )
+    .await;
+    ev.record(
+        "box6.mutation-budget",
+        "http",
+        json!({"status": status, "body": exhausted, "admissionsUsed": used().await}),
+    );
+    assert_eq!(status, 409, "{exhausted}");
+    assert_error(&exhausted, "limit_exceeded");
+    assert_eq!(used().await, 4);
+    let (status, still) = get_exec(&sh_, &sleeper_id, json!({})).await;
+    assert_eq!(status, 200, "observation after the budget is spent: {still}");
+    settle(&sh_, &sleeper_id).await;
 
     // Helper availability: disabled, missing and modified helpers refuse.
     server.stop().await;

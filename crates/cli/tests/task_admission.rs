@@ -785,7 +785,14 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     let t2_token = token(&limited);
     let replies = futures::future::join_all((0..8).map(|_| {
         let http = Http::task(port, &t2_token);
-        async move { http.invoke("system.health", 1, json!({})).await }
+        async move {
+            http.invoke(
+                "artifact.put",
+                1,
+                json!({"content": "slot\n", "encoding": "utf8", "mimeType": "text/plain"}),
+            )
+            .await
+        }
     }))
     .await;
     let admitted = replies.iter().filter(|(s, _)| *s == 200).count();
@@ -987,7 +994,11 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     let open_config = write_home(home, port, false, SECRET, Some(&llm_base));
     let _server = start_server(home, open_config).await;
     let (status, survived) = Http::task(port, &t2_token)
-        .invoke("system.health", 1, json!({}))
+        .invoke(
+            "artifact.put",
+            1,
+            json!({"content": "slot\n", "encoding": "utf8", "mimeType": "text/plain"}),
+        )
         .await;
     ev.record(
         "A28.restart",
