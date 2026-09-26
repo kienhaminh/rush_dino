@@ -185,25 +185,24 @@ pub struct CodingAgentsConfig {
     pub bin_dirs: Vec<PathBuf>,
 }
 
-/// Spend caps and failure limits for autonomous work.
+/// Spend caps, failure limits and loop guards for autonomous work.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct LimitsConfig {
     /// USD per local calendar day across all work; `None` disables the cap.
-    #[serde(default)]
     pub daily_usd_global: Option<f64>,
     /// USD per local calendar day for each Project without its own override.
-    #[serde(default)]
     pub daily_usd_per_project: Option<f64>,
     /// Tokens per local calendar day across calls under subscription/OAuth
     /// auth or to unpriced models.
-    #[serde(default)]
     pub daily_tokens_global: Option<u64>,
     /// Token cap for each Project without its own override.
-    #[serde(default)]
     pub daily_tokens_per_project: Option<u64>,
     /// Consecutive failed runs after which a cron job or Agent is paused.
     #[serde(default = "default_consecutive_failures_before_pause")]
     pub consecutive_failures_before_pause: u32,
+    /// Identical tool calls in a row that stop a turn as `loop_stall`.
+    pub repeated_tool_calls: usize,
 }
 
 fn default_consecutive_failures_before_pause() -> u32 {
@@ -218,6 +217,7 @@ impl Default for LimitsConfig {
             daily_tokens_global: None,
             daily_tokens_per_project: None,
             consecutive_failures_before_pause: default_consecutive_failures_before_pause(),
+            repeated_tool_calls: 3,
         }
     }
 }

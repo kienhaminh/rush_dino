@@ -27,6 +27,7 @@ pub struct SpanFinish {
     pub status: SpanStatus,
     pub failure_class: Option<FailureClass>,
     pub caused_by: Option<String>,
+    pub attributes: Option<serde_json::Value>,
     pub output_excerpt: Option<String>,
     pub duration_ms: i64,
 }
@@ -276,8 +277,9 @@ async fn finish_span(pool: &SqlitePool, finish: &SpanFinish, ended_at: &str) -> 
         "UPDATE trace_spans SET status = ?1, output_excerpt = COALESCE(?2, output_excerpt), \
          ended_at = ?3, duration_ms = COALESCE(NULLIF(?4, 0), duration_ms), \
          failure_class = COALESCE(?5, failure_class), \
-         attributes_json = CASE WHEN ?6 IS NULL THEN attributes_json \
-           ELSE json_set(COALESCE(attributes_json, '{}'), '$.causedBySpanId', ?6) END \
+         attributes_json = CASE WHEN ?6 IS NULL AND ?8 IS NULL THEN attributes_json \
+           ELSE json_patch(json_patch(COALESCE(attributes_json, '{}'), COALESCE(?8, '{}')), \
+             CASE WHEN ?6 IS NULL THEN '{}' ELSE json_object('causedBySpanId', ?6) END) END \
          WHERE span_id = ?7",
     )
     .bind(finish.status.as_str())
@@ -287,6 +289,7 @@ async fn finish_span(pool: &SqlitePool, finish: &SpanFinish, ended_at: &str) -> 
     .bind(finish.failure_class.map(|class| class.as_str()))
     .bind(&finish.caused_by)
     .bind(&finish.span_id)
+    .bind(finish.attributes.as_ref().map(|a| a.to_string()))
     .execute(pool)
     .await?;
     Ok(())

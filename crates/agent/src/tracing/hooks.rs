@@ -58,19 +58,21 @@ pub fn note_tool_call(
     result: &str,
     duration_ms: i64,
     is_error: bool,
-) {
-    let Some(trace) = trace else { return };
+    loop_stall: bool,
+) -> Option<String> {
+    let trace = trace?;
     let args_excerpt: String = serde_json::to_string(args)
         .unwrap_or_default()
         .chars()
         .take(2000)
         .collect();
     let result_excerpt: String = result.chars().take(2000).collect();
-    trace.record_tool_call(
+    Some(trace.record_tool_call(
         tool_name,
         &args_excerpt,
         &result_excerpt,
         duration_ms,
         is_error,
-    );
+        loop_stall,
+    ))
 }
