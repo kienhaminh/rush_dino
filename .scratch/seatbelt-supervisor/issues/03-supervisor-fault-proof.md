@@ -13,6 +13,12 @@ Source: [Supervisor spec](../spec.md), §§3, 5–8, 10; lifetime L03–L05/L08�
 - #140 / S01 — positive resource-boundary evidence.
 - #141 / S02 — positive native membership/control proof with a viable owner-failure mechanism.
 
+Validation update (2026-09-26, PR #152): S01 has a
+[bounded resource PASS](../validation/s01/decision.md), pending review/merge. S02's
+[capability investigation](../validation/s02/decision.md) is NO-GO for the assessed
+candidates; its runtime proof remains unsatisfied. This ticket is still blocked and
+no S03 prototype or fault qualification has been started.
+
 ## Outcome and scope
 
 Build a bounded separate-Supervisor prototype using the qualified pair, a fixture

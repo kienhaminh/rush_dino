@@ -1,0 +1,145 @@
+{
+  "recordedAt": "2026-09-26T07:54:59.201114+00:00",
+  "classification": "SOURCE_AUDIT_ONLY",
+  "host": {
+    "os": "26.5.2",
+    "build": "25F84",
+    "kernel": "25.5.0",
+    "arch": "arm64",
+    "sdk": "26.2"
+  },
+  "upstreamRevision": "f6217f891ac0bb64f3d375211650a4c1ff8ca1ea",
+  "upstreamMatchesInstalledKernel": "not established",
+  "collector": {
+    "sha256": "b4d9bb3c5f1861e34e473bc58cd148f102bf19a7894d5ec29f3460ad6820a14d",
+    "bytes": 2879
+  },
+  "sources": [
+    {
+      "kind": "upstream",
+      "path": "bsd/kern/kern_event.c",
+      "url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/bsd/kern/kern_event.c",
+      "sha256": "d6bd6351f97713c24d05235179d67ec6947be0114dec1298f77e4deb457b618d",
+      "bytes": 265849
+    },
+    {
+      "kind": "upstream",
+      "path": "bsd/kern/sys_coalition.c",
+      "url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/bsd/kern/sys_coalition.c",
+      "sha256": "1f252b9329751286f670a8d6824117c2712b4bf20bbf82376fe12c3d39835545",
+      "bytes": 20870
+    },
+    {
+      "kind": "upstream",
+      "path": "osfmk/kern/coalition.c",
+      "url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/osfmk/kern/coalition.c",
+      "sha256": "244a162e8d29296b766c4dae07f7c8072bf67a742d8be5f233c71dae8e247976",
+      "bytes": 83468
+    },
+    {
+      "kind": "upstream",
+      "path": "bsd/kern/kern_exec.c",
+      "url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/bsd/kern/kern_exec.c",
+      "sha256": "89531d33618b8361064236189212c3c96be1b32e098690b17802b6b15d932d1a",
+      "bytes": 251651
+    },
+    {
+      "kind": "upstream",
+      "path": "bsd/kern/kern_fork.c",
+      "url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/bsd/kern/kern_fork.c",
+      "sha256": "73b578159deebc71434185d3638ab1468f995a19c882e1902d001994bb0391c3",
+      "bytes": 47686
+    },
+    {
+      "kind": "upstream",
+      "path": "bsd/kern/kern_exit.c",
+      "url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/bsd/kern/kern_exit.c",
+      "sha256": "fc38910a931d53441b4863c4fa2a463e680c5424b60d80ea79b0930d3d0fa747",
+      "bytes": 117454
+    },
+    {
+      "kind": "upstream",
+      "path": "bsd/sys/proc_internal.h",
+      "url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/bsd/sys/proc_internal.h",
+      "sha256": "574ab558cfc7e2cb843014f2b000b3f7eba3c8bf210e0baefa661c232ef5e5cc",
+      "bytes": 50147
+    },
+    {
+      "kind": "upstream",
+      "path": "bsd/sys/ptrace.h",
+      "url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/bsd/sys/ptrace.h",
+      "sha256": "fdbffcc0ca828b8762debf196df7441e4085d3916838a8ccdedda2ec3bd52ce8",
+      "bytes": 4857
+    },
+    {
+      "kind": "upstream",
+      "path": "bsd/sys/spawn.h",
+      "url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/bsd/sys/spawn.h",
+      "sha256": "2bab0146f4274a3aed928b58671ef81510a62268058d107d2246314077a86d96",
+      "bytes": 3952
+    },
+    {
+      "kind": "upstream",
+      "path": "libsyscall/wrappers/libproc/libproc.h",
+      "url": "https://raw.githubusercontent.com/apple-oss-distributions/xnu/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/libsyscall/wrappers/libproc/libproc.h",
+      "sha256": "37c7629819a18c5ef10d19a9bea00eb7e0bd31e0b127ecd2ae108c74f47c39e2",
+      "bytes": 7580
+    },
+    {
+      "kind": "installed-reference",
+      "path": "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/EndpointSecurity/ESClient.h",
+      "sha256": "621b5f7aa5a4f04c645a29f947b25d9210c44fb1411d2fe92bdc093afb7f1f4e",
+      "bytes": 35103
+    },
+    {
+      "kind": "installed-reference",
+      "path": "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/EndpointSecurity/ESTypes.h",
+      "sha256": "22b266b609ef2f959fe67bd63443d606795243b478455b2319a357aa704d3ea1",
+      "bytes": 23082
+    },
+    {
+      "kind": "installed-reference",
+      "path": "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/event.h",
+      "sha256": "b09a4fdd9e88a5c1c9a29bded36a6f8b96b39a3054f0075a07c19da587f0e062",
+      "bytes": 17873
+    },
+    {
+      "kind": "installed-reference",
+      "path": "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/ptrace.h",
+      "sha256": "35244257713265037ac448b342c70466ee7b227900aef4be827343dcf99ca1bc",
+      "bytes": 4821
+    },
+    {
+      "kind": "installed-reference",
+      "path": "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/spawn.h",
+      "sha256": "8e73a88c3f63dae77ebf831737942e82ee7c78a7af1446fdbb1ee7ac6804a7e4",
+      "bytes": 3492
+    },
+    {
+      "kind": "installed-reference",
+      "path": "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/share/man/man2/ptrace.2",
+      "sha256": "e96d2176c57479a73403b3038c18ae997d85f59484c7b1cdd9e954586613097a",
+      "bytes": 5562
+    },
+    {
+      "kind": "installed-reference",
+      "path": "/usr/share/man/man1/sandbox-exec.1",
+      "sha256": "0d264f72dc6a8e0db5474840f33b512542c469beb109ed146c17055da287336b",
+      "bytes": 1102
+    },
+    {
+      "kind": "installed-reference",
+      "path": "/usr/share/man/man5/launchd.plist.5",
+      "sha256": "1c5f5041c1d3492988bfa6f9dc6d969dfd072d20af2703c28d9a8f6ed6aaadcb",
+      "bytes": 33172
+    },
+    {
+      "kind": "installed-reference",
+      "path": "/usr/share/man/man7/sandbox.7",
+      "sha256": "9043d9296715714f95b4de6c5f88a5436c5cc3b83b62641327212078c5c69b04",
+      "bytes": 2495
+    }
+  ],
+  "workloadProcessesLaunched": 0,
+  "runtimeQualification": "NOT_RUN_NO_QUALIFIED_CANDIDATE"
+}

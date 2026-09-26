@@ -7,6 +7,10 @@ reset or merged for this documentation task. Local host: macOS 26.5.2 (25F84), a
 
 ## Conclusion
 
+Follow-up: [S02 capability matrix and bounded NO-GO](validation/s02/decision.md)
+records the source audit after PR #122 merged at `88fc1d4`. No assessed native
+primitive qualified; the original research context below is preserved as historical.
+
 The user selected native macOS Seatbelt for resource confinement and a separate
 Supervisor for execution management. This is a valid separation of responsibilities.
 It does **not** supply a proven native primitive for complete descendant ownership
