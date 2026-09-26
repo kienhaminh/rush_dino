@@ -6,7 +6,7 @@
   },
   "catalogHash": "sha256:701c923647537343a780033ba6c23c72c1d33b4c7bbfecc762cf795538e3ea5e",
   "catalogVersion": 1,
-  "commit": "bbbe27fce128e355be5a454ce88c10b6409087a3",
+  "commit": "cbf29fc33020488674729be7fe7f412dcc62e5fd",
   "events": 34,
   "model": "recorded OpenAI-compatible stream (no live inference)",
   "operatorViewHash": "sha256:52cbc031874e907ecdc43094089884762afc0eef1453b139f11873377c84e656",
