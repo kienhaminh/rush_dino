@@ -111,7 +111,7 @@ fn normalize_instant(key: &str, value: &str) -> Result<String> {
 }
 
 /// The cohort filter from `params`: unprefixed keys, overridden by `prefix` ones.
-fn filter_of(params: &HashMap<String, String>, prefix: &str) -> Result<RollupFilter> {
+pub(crate) fn filter_of(params: &HashMap<String, String>, prefix: &str) -> Result<RollupFilter> {
     let value = |key: &str| {
         params
             .get(&format!("{prefix}{key}"))
