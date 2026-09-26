@@ -30,6 +30,7 @@ use rushdino_common::{
 };
 use serde_json::{json, Value};
 use support::{
+    server::wait_until,
     signed::{serve, Signed},
     two_part_plan::{plan_graph, text_of, verification},
 };
@@ -238,14 +239,16 @@ async fn run(home: &Path) -> Value {
             .contains(&json!("resume")),
         "{paused}"
     );
-    let plan_trace = api.get(&format!("/api/traces/trace_{plan}")).await;
-    let pause_span = plan_trace["spans"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|span| span["kind"] == "control" && span["name"] == "plan_paused")
-        .cloned()
-        .unwrap_or_else(|| panic!("no plan_paused control span: {plan_trace}"));
+    let pause_span = wait_until("the plan_paused control span", || async {
+        let plan_trace = api.get(&format!("/api/traces/trace_{plan}")).await;
+        plan_trace["spans"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|span| span["kind"] == "control" && span["name"] == "plan_paused")
+            .cloned()
+    })
+    .await;
     assert_eq!(
         pause_span["attributes"]["reason"], "budget_exhausted",
         "{pause_span}"
