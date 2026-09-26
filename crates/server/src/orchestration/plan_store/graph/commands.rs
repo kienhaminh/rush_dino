@@ -5,15 +5,29 @@ use serde_json::json;
 use sqlx::Row;
 
 impl PlanStore {
+    /// Applies one graph command; a Start that admits the Run binds `epoch` to it.
     pub(crate) async fn graph_command(
         &self,
         owner: &str,
         work: &str,
         command: &GraphCommand,
         admission: Option<GraphAdmission<'_>>,
+        epoch: Option<&str>,
     ) -> Result<Value, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let response = command_tx(&mut tx, owner, work, command, admission).await?;
+        if let Some(epoch) = epoch.filter(|_| {
+            command.action == GraphAction::Start && response["replayed"] == json!(false)
+        }) {
+            sqlx::query(
+                "INSERT OR IGNORE INTO plan_run_epochs (plan_id, epoch_id, bound_at) VALUES (?, ?, ?)",
+            )
+            .bind(work)
+            .bind(epoch)
+            .bind(chrono::Utc::now().to_rfc3339())
+            .execute(&mut *tx)
+            .await?;
+        }
         tx.commit().await?;
         Ok(response)
     }

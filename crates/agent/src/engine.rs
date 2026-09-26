@@ -91,7 +91,6 @@ pub struct AgentEngine {
     pub(crate) spend: Arc<crate::spend::SpendLedger>,
     pub(crate) safety: Arc<crate::safety::Safety>,
     pub(crate) epochs: Arc<crate::epoch::EpochStore>,
-    pub(crate) epoch_window: Option<chrono::NaiveTime>,
 }
 
 #[derive(Debug, Clone)]
@@ -178,7 +177,6 @@ impl AgentEngine {
         let runtime = input.runtime.clone();
         let spend = input.spend.clone();
         let safety = input.safety.clone();
-        let epoch_window = crate::epoch::parse_window(&input.prompt_config.epoch_window);
         let deps = build_engine_deps(
             input,
             crate::tracing::ModelIdentity {
@@ -237,8 +235,7 @@ impl AgentEngine {
             tracer: deps.tracer,
             spend,
             safety,
-            epochs: Arc::new(crate::epoch::EpochStore::new(deps.pool.clone())),
-            epoch_window,
+            epochs: deps.epochs,
         })
     }
 

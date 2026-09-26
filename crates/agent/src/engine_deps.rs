@@ -23,10 +23,11 @@ use crate::{
     tool_registry::{SessionToolContext, ToolRegistry},
     tools::{
         agent_inbox::AgentInboxTool,
+        agent_turn::AgentTurnCtx,
         bash::ShellExecTool,
         coding_agent::CodingAgentTool,
         conversation_history::ConversationHistoryTool,
-        cron_tools::{cron_list_tool, cron_manage_tool, AgentTurnCtx},
+        cron_tools::{cron_list_tool, cron_manage_tool},
         delegate_to_agent::DelegateToAgentTool,
         file_edit::FileEditTool,
         file_read::FileReadTool,
@@ -85,6 +86,7 @@ pub struct EngineDeps {
     pub home_dir: std::path::PathBuf,
     pub broadcast_tx: tokio::sync::broadcast::Sender<serde_json::Value>,
     pub message_notify: Arc<tokio::sync::Notify>,
+    pub epochs: Arc<crate::epoch::EpochStore>,
     pub tracer: Arc<TraceStore>,
     pub spans: SpanOpener,
 }
@@ -110,8 +112,12 @@ pub fn build_engine_deps(
         trace_secrets,
         spend: _,
         safety,
-        prompt_config: _,
+        prompt_config,
     } = input;
+    let epochs = Arc::new(crate::epoch::EpochStore::new(
+        pool.clone(),
+        crate::epoch::parse_window(&prompt_config.epoch_window),
+    ));
     let tracer = TraceStore::new(
         pool.clone(),
         trace_secrets,
@@ -202,16 +208,18 @@ pub fn build_engine_deps(
     // closure without a retain cycle:
     //   SessionToolContext.pool → Arc<Tool> → Weak<SessionToolContext>
     let session_ctx = Arc::new_cyclic(|weak: &Weak<SessionToolContext>| {
-        registry.register(SessionSendTool::new(
-            conversation.clone(),
-            provider.clone(),
-            Arc::downgrade(&registry),
-            weak.clone(),
-            memory.clone(),
-            skills.clone(),
-            config.clone(),
-            spans.clone(),
-        ));
+        let turn_ctx = AgentTurnCtx {
+            conversation: conversation.clone(),
+            provider: provider.clone(),
+            registry: Arc::downgrade(&registry),
+            session_ctx: weak.clone(),
+            memory: memory.clone(),
+            skill_manager: skills.clone(),
+            config: config.clone(),
+            epochs: epochs.clone(),
+            spans: spans.clone(),
+        };
+        registry.register(SessionSendTool::new(turn_ctx.clone()));
         // DelegateToAgentTool needs both Weak<ToolRegistry> and Weak<SessionToolContext>.
         // Registered here (inside session_ctx's Arc::new_cyclic) so that `weak` is the
         // live back-reference rather than the permanently-dead Weak::new() sentinel that
@@ -229,16 +237,7 @@ pub fn build_engine_deps(
         });
         registry.register(cron_manage_tool(
             cron_manager.clone(),
-            AgentTurnCtx {
-                conversation: conversation.clone(),
-                provider: provider.clone(),
-                registry: Arc::downgrade(&registry),
-                session_ctx: weak.clone(),
-                memory: memory.clone(),
-                skill_manager: skills.clone(),
-                config: config.clone(),
-                spans: spans.clone(),
-            },
+            turn_ctx,
             system_broker.clone(),
         ));
         let pool = registry.all_tools();
@@ -260,6 +259,7 @@ pub fn build_engine_deps(
         home_dir,
         broadcast_tx,
         message_notify,
+        epochs,
         tracer,
         spans,
     })

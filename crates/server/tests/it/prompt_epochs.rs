@@ -4,6 +4,8 @@
 //!   system prompt byte-identical and set `pendingChanges`;
 //! - `POST /api/conversations/:id/epoch/refresh` applies them and changes `epochId`;
 //! - compaction applies them on the following turn and changes `epochId`;
+//! - compaction is persisted: later turns start at the stored summary, make no
+//!   summary call, keep `epochId`, and the transcript keeps every message;
 //! - a running Plan keeps its Epoch: node B still gets the agent definition
 //!   node A saw after the skill and agent file are edited mid-run.
 //!
@@ -15,7 +17,8 @@
 //! - refresh or compaction rebinds but the next request still sends stale layers;
 //! - `pendingChanges` compares against a different prompt variant and is always true;
 //! - Plan node prompts read the live agent file instead of the run's Epoch;
-//! - compaction in the WebSocket path fails the turn while persisting it.
+//! - compaction in the WebSocket path fails the turn while persisting it;
+//! - the desktop path compacts again on every turn and rebinds its Epoch each time.
 use crate::support;
 
 use std::{
@@ -80,6 +83,16 @@ fn system_of(body: &Value) -> String {
         .filter(|m| m["role"] == "system" || m["role"] == "developer")
         .map(text_of)
         .unwrap_or_default()
+}
+
+/// Role and text of each history message: everything but the system prompt
+/// and the new user message, without cache markers.
+fn history_of(body: &Value) -> Vec<Value> {
+    let messages = body["messages"].as_array().expect("messages");
+    messages[1..messages.len() - 1]
+        .iter()
+        .map(|m| json!({"role": m["role"], "text": text_of(m), "toolCalls": m["tool_calls"]}))
+        .collect()
 }
 
 fn plan_graph() -> Value {
@@ -507,12 +520,45 @@ async fn compaction_applies_edits(home: &Path) -> Value {
         has_new_content(&h.last_chat_system()),
         "compaction did not apply edits"
     );
+    h.turn("desktop", "second after compaction").await;
+    assert_eq!(
+        h.mock.labelled("summary").len(),
+        1,
+        "compaction was not persisted"
+    );
+    let chats = h.mock.labelled("chat");
+    let (third, fourth) = (
+        history_of(&chats[chats.len() - 2]),
+        history_of(&chats[chats.len() - 1]),
+    );
+    assert!(
+        third.len() < fourth.len() && fourth[..third.len()] == third[..],
+        "history prefix changed after compaction: {third:?} vs {fourth:?}"
+    );
+    assert!(
+        third[0]["text"]
+            .as_str()
+            .is_some_and(|t| t.starts_with("[Conversation history")),
+        "context does not start at the summary: {third:?}"
+    );
+    let settled = h.get("/api/conversations/desktop").await;
+    assert_eq!(settled["epochId"], epoch_two.as_str(), "{settled}");
+    let transcript = settled["messages"].as_array().expect("messages");
+    assert!(
+        transcript.iter().any(|m| m["content"]
+            .as_str()
+            .is_some_and(|c| c.starts_with("long note"))),
+        "transcript lost the compacted messages: {settled}"
+    );
 
     json!({
         "epochBeforeCompaction": epoch_one,
         "epochAfterCompaction": epoch_two,
+        "epochAfterTwoMoreTurns": settled["epochId"],
         "summaryCalls": h.mock.labelled("summary").len(),
         "newContentAfterCompaction": true,
+        "stableHistoryPrefix": third,
+        "transcriptMessages": transcript.len(),
     })
 }
 

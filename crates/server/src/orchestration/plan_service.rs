@@ -152,10 +152,27 @@ impl OrchestrationService {
         } else {
             None
         };
+        let epoch = self.admission_epoch(command.action).await?;
         self.store
-            .graph_command(owner, work, command, admission)
+            .graph_command(owner, work, command, admission, epoch.as_deref())
             .await
             .map_err(store_error)
+    }
+
+    /// The Epoch a Start admits the Run with: the prompts as they are now.
+    pub(crate) async fn admission_epoch(&self, action: GraphAction) -> Result<Option<String>> {
+        if action != GraphAction::Start {
+            return Ok(None);
+        }
+        let Some(engine) = self
+            .runtime
+            .get()
+            .and_then(Weak::upgrade)
+            .and_then(|runtime| runtime.engine_opt())
+        else {
+            return Ok(None);
+        };
+        Ok(Some(engine.capture_run_epoch().await?))
     }
 
     pub(crate) async fn graph_tool(
@@ -320,6 +337,7 @@ impl OrchestrationService {
         runtime: Weak<crate::runtime_state::RuntimeState>,
         broadcast: tokio::sync::broadcast::Sender<Value>,
     ) -> Result<()> {
+        let _ = self.runtime.set(runtime.clone());
         if self.graph_ownership.is_none() {
             return Ok(());
         }
@@ -468,7 +486,10 @@ impl OrchestrationService {
                                 }) {
                                 Ok(request) => request,
                                 Err(error) => {
-                                    let reason = error.to_string();
+                                    let reason = match error {
+                                        AppError::Validation(reason) => reason,
+                                        error => error.to_string(),
+                                    };
                                     if let Err(error) =
                                         service.store.graph_no_launch(&launch, &reason).await
                                     {

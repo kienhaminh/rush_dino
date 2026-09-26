@@ -66,11 +66,16 @@ pub(crate) async fn command(
             "Plan dispatcher is owned by another server.",
         ));
     }
+    let epoch = state
+        .orchestration
+        .admission_epoch(command.action)
+        .await
+        .map_err(PilotApiError::Application)?;
     Ok(Json(
         state
             .orchestration
             .store
-            .graph_command(&owner, &id, &command, None)
+            .graph_command(&owner, &id, &command, None, epoch.as_deref())
             .await?,
     ))
 }

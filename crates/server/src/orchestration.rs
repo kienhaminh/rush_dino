@@ -30,6 +30,7 @@ pub struct OrchestrationService {
     operator_id: Option<String>,
     graph_ownership: Option<Arc<activation::DispatchOwnership>>,
     graph_profile: std::sync::RwLock<Option<(String, String)>>,
+    runtime: std::sync::OnceLock<std::sync::Weak<crate::runtime_state::RuntimeState>>,
 }
 
 impl OrchestrationService {
@@ -75,6 +76,7 @@ impl OrchestrationService {
             operator_id,
             graph_ownership,
             graph_profile: std::sync::RwLock::new(None),
+            runtime: std::sync::OnceLock::new(),
         })
     }
 

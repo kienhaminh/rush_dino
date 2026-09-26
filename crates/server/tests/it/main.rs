@@ -4,6 +4,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod agent_conversation_epochs;
 mod agent_team;
 mod brain;
 mod coding_agent_runs;
@@ -14,6 +15,7 @@ mod kill_switch;
 mod mcp_tools_epoch;
 mod metrics;
 mod model_switch_context;
+mod plan_run_admission_epoch;
 mod project_caps;
 mod projects;
 mod prompt_caching_e2e;
