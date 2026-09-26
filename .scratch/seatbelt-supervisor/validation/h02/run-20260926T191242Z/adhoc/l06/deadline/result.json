@@ -1,0 +1,187 @@
+{
+  "case": "deadline",
+  "checks": {
+    "root_exited": true,
+    "handle_returned": true,
+    "owned_after_root_exit": true,
+    "descendants_mutating": true,
+    "no_terminal_record_while_live": true,
+    "deadline_stop": true,
+    "confirmed_stopped": true,
+    "zero_members_after": true,
+    "fixture_frozen": true,
+    "descendants_gone": true,
+    "sentinel_running": true,
+    "before_backstop": true
+  },
+  "times": {
+    "t0": 1790449992.9288142,
+    "root_exit": 1790449992.9803698,
+    "stop_request": 1790449998.974608,
+    "terminal": 1790449999.1244428
+  },
+  "execution": "ex-8edd41d9",
+  "root_pid": 84670,
+  "process_handle": "84674",
+  "after_root_exit": [
+    {
+      "t": 1790449992.984659,
+      "phase": "launched",
+      "members": [
+        84682,
+        84681,
+        84680,
+        84679,
+        84678,
+        84677,
+        84675,
+        84673,
+        84674
+      ],
+      "bytes": 2535
+    },
+    {
+      "t": 1790449993.19913,
+      "phase": "launched",
+      "members": [
+        84728,
+        84682,
+        84681,
+        84680,
+        84679,
+        84678,
+        84677,
+        84673,
+        84674
+      ],
+      "bytes": 4055
+    },
+    {
+      "t": 1790449993.42174,
+      "phase": "launched",
+      "members": [
+        84736,
+        84682,
+        84681,
+        84680,
+        84679,
+        84678,
+        84677,
+        84673,
+        84674
+      ],
+      "bytes": 5575
+    },
+    {
+      "t": 1790449993.638153,
+      "phase": "launched",
+      "members": [
+        84747,
+        84682,
+        84681,
+        84680,
+        84679,
+        84678,
+        84677,
+        84673,
+        84674
+      ],
+      "bytes": 7095
+    },
+    {
+      "t": 1790449993.859452,
+      "phase": "launched",
+      "members": [
+        84757,
+        84682,
+        84681,
+        84680,
+        84679,
+        84678,
+        84677,
+        84673,
+        84674
+      ],
+      "bytes": 8615
+    },
+    {
+      "t": 1790449994.074555,
+      "phase": "launched",
+      "members": [
+        84786,
+        84682,
+        84681,
+        84680,
+        84679,
+        84678,
+        84677,
+        84673,
+        84674
+      ],
+      "bytes": 10150
+    },
+    {
+      "t": 1790449994.298443,
+      "phase": "launched",
+      "members": [
+        84801,
+        84682,
+        84681,
+        84680,
+        84679,
+        84678,
+        84677,
+        84673,
+        84674
+      ],
+      "bytes": 11686
+    }
+  ],
+  "members_before": [
+    84673,
+    84674,
+    84675,
+    84677,
+    84678,
+    84679,
+    84680,
+    84681,
+    84682,
+    84728,
+    84736,
+    84747,
+    84757,
+    84786,
+    84801
+  ],
+  "member_table_before_stop": [
+    "84673     1 84670 S    /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-adhoc-mhr4eqjx/deadline-fixture/steady",
+    "84674     1 84670 S    /bin/sh /private/tmp/rushdino-h02-adhoc-mhr4eqjx/tools/l06_root.sh /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload /private/tmp/rushdino-h02-adhoc-mhr4eqjx/deadline-fixture hold",
+    "84677 84673 84677 S    /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-adhoc-mhr4eqjx/deadline-fixture/steady",
+    "84678     1 84676 S    /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-adhoc-mhr4eqjx/deadline-fixture/steady",
+    "84679 84673 84679 S    /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-adhoc-mhr4eqjx/deadline-fixture/steady",
+    "84680 84673 84680 S    /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-adhoc-mhr4eqjx/deadline-fixture/steady",
+    "84681 84673 84681 S    /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-adhoc-mhr4eqjx/deadline-fixture/steady",
+    "84682 84673 84682 S    /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-adhoc-mhr4eqjx/deadline-fixture/steady"
+  ],
+  "stop": {
+    "reason": "deadline",
+    "result": "confirmed_stopped"
+  },
+  "final_receipt": {
+    "cursor": 0,
+    "directory": "/private/tmp/rushdino-h02-adhoc-mhr4eqjx/deadline-home/domains/8edd41d92d5ba2f29666d644",
+    "durable": true,
+    "effects": "unknown",
+    "execution": "ex-8edd41d9",
+    "nonce": "8edd41d92d5ba2f29666d644",
+    "phase": "stopped",
+    "reason": "deadline",
+    "result": "confirmed_stopped",
+    "root_exit": null,
+    "root_pid": 84670,
+    "version": 4
+  },
+  "fixture_digest": "0d447f2964c21adc1741a4909284e1170642c8097d9b7c952fd01298595beef6",
+  "verdict": "PASS"
+}

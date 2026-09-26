@@ -1,0 +1,5 @@
+{"event":"ready","helper":"native","pid":213,"sup_gen":1,"t":1790450261.689119}
+{"error":"stale-generation","event":"rejected","t":1790450261.736099,"type":"probe"}
+{"bytes":2646,"event":"journal-fsize-limited","t":1790450268.487389}
+{"error":"journal_unavailable","event":"rejected","t":1790450268.992461,"type":"start"}
+{"error":"fenced","event":"rejected","t":1790450269.503014,"type":"start"}

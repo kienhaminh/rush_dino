@@ -1,0 +1,122 @@
+{
+  "case": "stale-boot",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_workload": "4804d704a8c118a469501ca0def897ae20fd72941aaef3255a72d8dc84faa254"
+  },
+  "checks": {
+    "status": {
+      "absent": false,
+      "blocked": true,
+      "mac": "8095402fd88dddbdc46fe9c16d13e006c9ae84136c96ca6524656af4a58ce569",
+      "receipt": {
+        "cursor": 0,
+        "directory": "/private/tmp/rushdino-s03-06479ebw/stale-boot/home/domains/1e782852b9ca26432b7c6834",
+        "durable": true,
+        "effects": "unknown",
+        "execution": "ex-1e782852",
+        "nonce": "1e782852b9ca26432b7c6834",
+        "phase": "stopped",
+        "reason": null,
+        "result": "unconfirmed",
+        "root_exit": null,
+        "root_pid": 2951,
+        "version": 3
+      },
+      "reply_to": "status",
+      "sup_gen": 2,
+      "v": 1
+    },
+    "old_identity_not_signalled": true,
+    "admission": {
+      "blocked": true,
+      "error": "fenced",
+      "fence": null,
+      "mac": "f8bfd35ade8c0b3e1074b996b635739723ff89cec7c70b56052b17f54268c957",
+      "reply_to": "start",
+      "sup_gen": 2,
+      "v": 1
+    },
+    "blocked": [
+      {
+        "continuous": 148929.231674,
+        "kind": "blocked",
+        "prev": "16854c9414b050a25b562d7015b593d989792410c041997453fa7188e0485814",
+        "reason": "stale-boot",
+        "seq": 7,
+        "wall": 1790450310.678614
+      }
+    ]
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "1e782852b9ca26432b7c6834",
+        "identity": {
+          "pid": 2951,
+          "pidversion": 6996552,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            2951,
+            100023,
+            6996552
+          ],
+          "role": "chatty",
+          "ppid": 2949
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 2944,
+          "pidversion": 6996536,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            2944,
+            100023,
+            6996536
+          ],
+          "role": "sleeper",
+          "ppid": 87171
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 2943,
+          "pidversion": 6996534,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            2943,
+            100023,
+            6996534
+          ],
+          "role": "sleeper",
+          "ppid": 87171
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}

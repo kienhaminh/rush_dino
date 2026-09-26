@@ -77,3 +77,28 @@ After whitespace-only source cleanup and integration of dev `60b7aef`, the
 [20260926T074041Z replay](evidence/20260926T074041Z/manifest.json) again produced
 NO-GO for R6/R8 with confirmed fixture cleanup. Its source hashes match the merge
 candidate. Earlier evidence remains immutable.
+
+## Seatbelt-label backend: L06/L14 and gate decision (2026-09-27)
+
+The NO-GO above rejects the process-group candidate only. The replacement backend (Seatbelt
+label + separate per-task Supervisor, #139) has S01–S04 evidence, and the two rows left
+partial there now pass through the packaged Supervisor in both signing modes (ad-hoc; Apple
+Development + hardened runtime):
+[decision](../../../seatbelt-supervisor/validation/h02/decision.md),
+[inventory](../../../seatbelt-supervisor/validation/h02/failure-inventory.md),
+[run-20260926T191242Z](../../../seatbelt-supervisor/validation/h02/run-20260926T191242Z/summary.json).
+
+| Row | Result |
+| --- | --- |
+| L01–L05, L07, L09–L13 | PASS (S01–S04) |
+| L06 root exits while descendants remain | PASS: cancel ×3, deadline, Supervisor SIGKILL + adoption, natural drain; per mode |
+| L08 | PASS (forced stop only; graceful grace not exercised) |
+| L11 | ad-hoc/development PASS; Developer ID/notarization HARNESS_LIMITED |
+| L14 confinement + useful coding in packaged mode | PASS: 49 checks + 11 controls per mode (H02 F02–F05, F07, F08, F13 and the F06 negative part; cargo red → edit → green, C edit/build/check) |
+| Sleep/resume | #142 C30 OPEN (not run) |
+
+**H02: GO for bounded fixture scope, not production.** The operator accepted two deferred
+risks on 2026-09-27: Developer ID/notarization (HARNESS_LIMITED, #118) and #142 C30
+sleep/resume (#107/#105). Also still open: protected-path exclusion inside granted roots
+(#98), SIGTERM grace before the label stop (#99), SwiftPM and other self-sandboxing tools
+incompatible, macOS 26.5.2 arm64 only, production E2E (#107).
