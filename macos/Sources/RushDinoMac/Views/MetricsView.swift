@@ -5,8 +5,16 @@ import SwiftUI
 struct MetricsView: View {
     @Bindable var store: AppStore
 
-    private let tiles = [GridItem(.adaptive(minimum: 170), spacing: 12)]
-    private let charts = [GridItem(.adaptive(minimum: 380), spacing: 16)]
+    private let tiles = [
+        GridItem(.flexible(minimum: 0), spacing: 12),
+        GridItem(.flexible(minimum: 0), spacing: 12),
+        GridItem(.flexible(minimum: 0), spacing: 12),
+    ]
+    private let charts = [
+        GridItem(.flexible(minimum: 0), spacing: 16),
+        GridItem(.flexible(minimum: 0), spacing: 16),
+        GridItem(.flexible(minimum: 0), spacing: 16),
+    ]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -54,10 +62,17 @@ struct MetricsView: View {
             Button {
                 Task { await store.loadMetricsReport() }
             } label: {
-                Image(systemName: "arrow.clockwise")
+                if store.metricsLoading {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                }
             }
             .buttonStyle(.borderless)
+            .disabled(store.metricsLoading)
             .help("Refresh")
+            .padding(6)
+            .contentShape(Rectangle())
         }
     }
 
