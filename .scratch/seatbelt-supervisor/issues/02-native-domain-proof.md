@@ -4,7 +4,7 @@
 
 GitHub: [#141](https://github.com/kienhaminh/rush_dino/issues/141). Specification: [#139](https://github.com/kienhaminh/rush_dino/issues/139).
 
-Status: ready-for-agent (bounded research/validation only).
+Status: investigation complete with NO-GO; positive proof blocked (not ready-for-agent).
 Kind: feasibility gate. Parent gate: #92; headless epic: #90.
 Source: [Supervisor spec](../spec.md), §§3, 5–7, 10–11; [research R2–R5](../research.md).
 
@@ -22,13 +22,13 @@ Current process groups and launchd/group-filter candidates are already NO-GO.
 
 ## Acceptance criteria
 
-- [ ] Produce a primary-source capability matrix for membership, fork/exec inheritance,
+- [x] Produce a primary-source capability matrix for membership, fork/exec inheritance,
   session/group changes, atomic identity/control, owner death, APIs and distribution.
   Treat absent documentation as unknown; name the actual enforcing owner.
-- [ ] Reject designs relying solely on PID/PPID scans, kqueue NOTE_TRACK, process groups,
+- [x] Reject designs relying solely on PID/PPID scans, kqueue NOTE_TRACK, process groups,
   inherited FDs, cooperative child exit, or check-PID-then-kill. Do not rerun the known
   rejected candidate without evidence that a concrete changed primitive addresses it.
-- [ ] If no viable in-scope primitive is identified, produce a bounded NO-GO report
+- [x] If no viable in-scope primitive is identified, produce a bounded NO-GO report
   naming the unsatisfied properties and stop; no placeholder ownership implementation,
   no scope change, no downstream release or inferred universal impossibility claim.
 - [ ] For a viable candidate, inventory failures first; test real fork/exec/double-fork,
@@ -48,6 +48,13 @@ Current process groups and launchd/group-filter candidates are already NO-GO.
   process/effect timeline and rescue cleanup separately. Classification is explicit.
 
 ## Verification and change surface
+
+2026-09-26 result: [S02 capability decision](../validation/s02/decision.md), with
+[pinned source hashes](../validation/s02/sources.json). No assessed candidate satisfies
+pre-effect descendant membership, complete identity-safe control and independent
+owner-failure cleanup together. Conditional runtime criteria above were not run and
+remain unsatisfied. Keep this issue open as a positive-proof blocker; #142/#143/#92
+remain blocked. A new candidate requires primitive-level evidence before another probe.
 
 Extend bounded fixtures under `scripts/headless-lifetime/`, retain new evidence under
 `.scratch/seatbelt-supervisor/validation/s02/`. Cover L01/L02/L06/L07/L08/L10's ownership

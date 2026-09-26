@@ -6,6 +6,7 @@ struct RushDinoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     init() {
+        UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 400])
         if CommandLine.arguments.contains("--smoke") {
             SmokeTest.runAndExit()
         }

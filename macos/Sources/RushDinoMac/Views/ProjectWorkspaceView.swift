@@ -75,10 +75,12 @@ struct ProjectWorkspaceView: View {
         .sheet(isPresented: $showingEditSheet) {
             if let project {
                 EditProjectSheet(store: store, project: project, isPresented: $showingEditSheet)
+                    .hintHost()
             }
         }
         .sheet(isPresented: $showingLinkSheet) {
             LinkPlanSheet(store: store, projectID: projectID, isPresented: $showingLinkSheet)
+                .hintHost()
         }
         .confirmationDialog(
             "Unlink this plan?",
@@ -123,7 +125,7 @@ struct ProjectWorkspaceView: View {
                 iconButton("gearshape", help: "Project settings") { showingEditSheet = true }
                 Button("Link Plan") { showingLinkSheet = true }
                     .buttonStyle(.bordered)
-                    .help("Link an existing plan to this project")
+                    .help("Link a plan")
                 Button {
                     startProjectChat(project)
                 } label: {
@@ -131,7 +133,7 @@ struct ProjectWorkspaceView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Theme.moss)
-                .help("Chat with this project's context")
+                .help("Chat about this project")
             }
 
             if !project.path.isEmpty, !folders.contains(where: { $0.path == project.path }) {
@@ -189,7 +191,7 @@ struct ProjectWorkspaceView: View {
             HStack {
                 Eyebrow(text: folders.isEmpty ? "Folders" : "Folders · \(folders.count)")
                 Spacer()
-                iconButton("plus", help: "Add folder to this project") { addFolderWithPicker() }
+                iconButton("plus", help: "Add folder") { addFolderWithPicker() }
             }
 
             if folders.isEmpty {
@@ -353,7 +355,7 @@ struct ProjectWorkspaceView: View {
     private func iconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: symbol) }
             .buttonStyle(.borderless)
-            .help(help)
+            .hoverHint(help)
     }
 
     private func startProjectChat(_ project: ProjectSummary) {
@@ -409,7 +411,7 @@ private struct FolderRow: View {
                 .foregroundStyle(Theme.ash)
         }
         .buttonStyle(.plain)
-        .help(help)
+        .hoverHint(help)
     }
 }
 

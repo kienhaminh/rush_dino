@@ -13,6 +13,7 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
     public var toolCalls: [ToolCallInfo]?
     /// Set on tool messages streamed live over the socket.
     public var liveStep: ToolStep?
+    public var traceId: String?
 
     public init(
         role: ChatRole,
@@ -32,6 +33,11 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
         case id, role, content
         case createdAt = "created_at"
         case toolCalls = "tool_calls"
+        case traceId
+    }
+
+    private enum ServerKeys: String, CodingKey {
+        case richContent = "rich_content"
     }
 
     public init(from decoder: Decoder) throws {
@@ -40,9 +46,13 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
         let id = try container.decodeIfPresent(String.self, forKey: .id) ?? ""
         self.id = id.isEmpty ? UUID().uuidString : id
         role = try container.decode(ChatRole.self, forKey: .role)
-        content = try container.decodeIfPresent(String.self, forKey: .content) ?? ""
+        let server = try decoder.container(keyedBy: ServerKeys.self)
+        let rich = try? server.decodeIfPresent(JSONValue.self, forKey: .richContent)
+        content = try RichContent.markdown(of: rich ?? nil)
+            ?? container.decodeIfPresent(String.self, forKey: .content) ?? ""
         createdAt = try container.decodeIfPresent(String.self, forKey: .createdAt)
         toolCalls = try? container.decodeIfPresent([ToolCallInfo].self, forKey: .toolCalls)
+        traceId = try container.decodeIfPresent(String.self, forKey: .traceId)
     }
 }
 

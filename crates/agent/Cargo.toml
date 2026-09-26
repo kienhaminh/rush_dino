@@ -28,4 +28,5 @@ rushdino-providers = { path = "../providers" }
 rushdino-security = { path = "../security" }
 
 [dev-dependencies]
+axum.workspace = true
 tempfile = "3"

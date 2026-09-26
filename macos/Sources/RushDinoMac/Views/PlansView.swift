@@ -51,6 +51,7 @@ struct PlansView: View {
             } onCancel: {
                 revisionTarget = nil
             }
+            .hintHost()
             .frame(minWidth: 640, minHeight: 600)
         }
         .confirmationDialog(
@@ -92,7 +93,7 @@ struct PlansView: View {
                     Image(systemName: "arrow.clockwise")
                 }
                 .buttonStyle(.borderless)
-                .help("Refresh plans")
+                .hoverHint("Refresh plans")
             }
             .padding(.horizontal, 16)
             .padding(.top, 16)
@@ -136,6 +137,7 @@ struct PlansView: View {
                 commandPending: store.planCommandPending,
                 sourceLabel: sourceLabel,
                 openSource: { id in store.selectConversation(id: id) },
+                openTrace: { attempt in store.openTrace(for: attempt, planID: plan.planId) },
                 action: requestAction
             )
         } else if store.planDetailLoading {
@@ -275,6 +277,7 @@ private struct PlanDetailView: View {
     let commandPending: Bool
     let sourceLabel: String
     let openSource: (String) -> Void
+    let openTrace: (PlanAttempt) -> Void
     let action: (String) -> Void
 
     private var selectedNode: PlanNode? {
@@ -310,7 +313,8 @@ private struct PlanDetailView: View {
                 if let selectedNode {
                     PlanNodeInspector(
                         node: selectedNode,
-                        attempts: plan.currentRevisionAttempts
+                        attempts: plan.currentRevisionAttempts,
+                        openTrace: openTrace
                     )
                         .frame(width: 330)
                 }
@@ -490,6 +494,7 @@ private struct PlanNodeRow: View {
 private struct PlanNodeInspector: View {
     let node: PlanNode
     let attempts: [PlanAttempt]
+    let openTrace: (PlanAttempt) -> Void
 
     private var nodeAttempts: [PlanAttempt] { attempts.filter { $0.nodeId == node.id } }
 
@@ -539,6 +544,15 @@ private struct PlanNodeInspector: View {
                 PlanStatus(state: attempt.status)
                 Spacer()
                 if let startedAt = attempt.startedAt { Meta(text: shortTime(startedAt)) }
+                if attempt.traceId != nil {
+                    Button { openTrace(attempt) } label: {
+                        Image(systemName: "point.3.connected.trianglepath.dotted")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Theme.ash)
+                    }
+                    .buttonStyle(.plain)
+                    .hoverHint("Open trace")
+                }
             }
             if let error = attempt.error, !error.isEmpty {
                 Label(error, systemImage: "exclamationmark.triangle")
@@ -643,6 +657,7 @@ private struct PlanRevisionEditor: View {
                                     Image(systemName: "trash")
                                 }
                                 .buttonStyle(.borderless)
+                                .hoverHint("Remove node")
                             }
                             TextField("Instructions", text: $node.instructions, axis: .vertical)
                                 .lineLimit(2...6)

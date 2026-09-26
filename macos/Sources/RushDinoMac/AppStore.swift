@@ -115,6 +115,9 @@ final class AppStore {
     /// The detail area shows the Agents screen.
     var showsAgents: Bool { selection == .workspace(.agents) }
 
+    /// Open trace panel; `nil` when closed.
+    var traceTarget: TraceTarget?
+
     var metricsReport: MetricsResponse?
     var metricsRange: MetricsRange = .week
     var metricsLoading = false
@@ -535,6 +538,7 @@ final class AppStore {
               selectedConversationID == conversationID else { return }
         latestMetrics = detail.latestMetrics
         applyEpoch(detail)
+        adoptLatestTraceID(from: detail.messages)
     }
 
     /// True when a run-scoped event belongs to another channel's turn.

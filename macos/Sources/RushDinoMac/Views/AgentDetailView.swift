@@ -125,7 +125,7 @@ struct AgentDetailView: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("More actions")
+            .hoverHint("More actions")
             .disabled(saving)
         }
     }

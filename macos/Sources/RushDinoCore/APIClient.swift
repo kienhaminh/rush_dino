@@ -85,6 +85,14 @@ public final class APIClient: Sendable {
         try await get("/api/metrics?range=\(range.rawValue)&tzOffsetMinutes=\(tzOffsetMinutes)")
     }
 
+    public func getTraces(_ query: TraceQuery) async throws -> TraceListResponse {
+        try await get(query.path)
+    }
+
+    public func getTrace(_ traceID: String) async throws -> TraceDetail {
+        try await get("/api/traces/\(Self.pathSegment(traceID))")
+    }
+
     public func getAgents() async throws -> AgentListResponse {
         try await get("/api/agents")
     }

@@ -137,7 +137,7 @@ struct AgentsView: View {
     private func iconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: symbol) }
             .buttonStyle(.borderless)
-            .help(help)
+            .hoverHint(help)
     }
 
     // MARK: Detail

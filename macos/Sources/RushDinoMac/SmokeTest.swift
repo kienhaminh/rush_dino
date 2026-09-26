@@ -5,14 +5,8 @@ import RushDinoCore
 /// the chat socket, and exit 0 on success. Used by `scripts/build-and-run.sh smoke`.
 enum SmokeTest {
     static func runAndExit() -> Never {
-        let semaphore = DispatchSemaphore(value: 0)
-        let status = LockedStatus()
-        Task.detached {
-            status.value = await run()
-            semaphore.signal()
-        }
-        semaphore.wait()
-        exit(status.value)
+        Task.detached { exit(await run()) }
+        dispatchMain()
     }
 
     private static func run() async -> Int32 {
@@ -91,6 +85,7 @@ private func chatControlsRoundTrip(_ api: APIClient) async throws {
         throw APIError(message: "chat: run not terminal after abort (\(state))")
     }
     print("smoke: chat stop ok (run \(runID) \(state))")
+    try await traceRoundTrip(api, conversationID: desktop)
 
     guard try await !api.getConversation(desktop).messages.isEmpty else {
         throw APIError(message: "chat: sent message missing from history before reset")
@@ -182,6 +177,74 @@ private func settingsRoundTrip(_ api: APIClient) async throws {
     print("smoke: settings profile delete ok")
 }
 
+/// Opens the stopped turn's trace the way the trace panel does: from the
+/// turn's `traceId`, through the recent-traces list, down to the span tree.
+/// Writes the decoded tree to `$RUSHDINO_HOME/smoke-trace.json`.
+private func traceRoundTrip(_ api: APIClient, conversationID: String) async throws {
+    func check(_ condition: Bool, _ message: String) throws {
+        if !condition { throw APIError(message: "trace: \(message)") }
+    }
+    let deadline = Date().addingTimeInterval(10)
+    var traceID: String?
+    var detail: TraceDetail?
+    while Date() < deadline {
+        let messages = try await api.getConversation(conversationID).messages
+        if case .agent(let turn)? = ChatTranscript.turns(messages).last, let id = turn.traceId {
+            traceID = id
+            let loaded = try? await api.getTrace(id)
+            if let loaded, let root = loaded.root, root.span.status != .running {
+                detail = loaded
+                break
+            }
+        }
+        try await Task.sleep(for: .milliseconds(200))
+    }
+    guard let traceID, let detail, let root = detail.root else {
+        throw APIError(message: "trace: stopped turn has no closed trace (traceId \(traceID ?? "none"))")
+    }
+    try check(root.span.kind == .request, "root kind is \(root.span.kind.rawValue)")
+    try check(root.children.contains { $0.span.kind == .llmCall }, "no llm_call under the request")
+    try check(detail.spans.count == detail.spans.filter { $0.traceId == traceID }.count, "foreign spans in tree")
+
+    let listed = try await api.getTraces(TraceQuery(conversationId: conversationID))
+    try check(listed.items.contains { $0.traceId == traceID }, "trace missing from the conversation's list")
+
+    let browser = await TraceBrowser(
+        api: api,
+        target: TraceTarget(traceID: traceID, scope: TraceQuery(conversationId: conversationID))
+    )
+    await browser.loadList()
+    await browser.loadDetail()
+    let (opened, selected, rows, recent) = await MainActor.run {
+        (browser.detail?.traceId, browser.selectedSpanID, browser.rows.map(\.node.id), browser.recent.map(\.traceId))
+    }
+    try check(opened == traceID, "panel opened \(opened ?? "nothing")")
+    try check(selected != nil, "panel selected no span")
+    try check(rows.count == detail.spans.count, "panel shows \(rows.count) of \(detail.spans.count) spans")
+    try check(recent.contains(traceID), "panel list is missing the trace")
+    await MainActor.run { browser.window = .day }
+    await browser.loadList()
+    let dayRecent = await MainActor.run { browser.recent.map(\.traceId) }
+    try check(dayRecent.contains(traceID), "24-hour window is missing the trace")
+
+    if let home = ProcessInfo.processInfo.environment["RUSHDINO_HOME"] {
+        let raw = try await api.getJSON("/api/traces/\(APIClient.pathSegment(traceID))")
+        let artifact: JSONValue = .object([
+            "traceId": .string(traceID),
+            "rootStatus": .string(root.span.status.rawValue),
+            "spanKinds": .array(detail.spans.map { .string($0.kind.rawValue) }),
+            "panelRows": .array(rows.map(JSONValue.string)),
+            "trace": raw,
+        ])
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let url = URL(fileURLWithPath: home).appendingPathComponent("smoke-trace.json")
+        try encoder.encode(artifact).write(to: url)
+        print("smoke: trace artifact \(url.path)")
+    }
+    print("smoke: trace panel opened \(traceID) (\(rows.count) spans, root \(root.span.status.rawValue))")
+}
+
 private func firstEvent(
     _ events: AsyncStream<ChatSocketEvent>,
     timeout: Duration,
@@ -201,8 +264,4 @@ private func firstEvent(
         guard let first else { throw APIError(message: "no reply to chat send") }
         return first
     }
-}
-
-private final class LockedStatus: @unchecked Sendable {
-    var value: Int32 = 1
 }

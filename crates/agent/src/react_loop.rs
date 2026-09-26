@@ -110,12 +110,9 @@ pub async fn run_react_loop(
         .await;
         match &response {
             Ok(ok) => crate::tracing::hooks::note_llm_ok(trace, &request_excerpt, ok, llm_started),
-            Err(err) => crate::tracing::hooks::note_llm_err(
-                trace,
-                &request_excerpt,
-                &err.to_string(),
-                llm_started,
-            ),
+            Err(err) => {
+                crate::tracing::hooks::note_llm_failure(trace, &request_excerpt, err, llm_started)
+            }
         }
         let response = response?;
         let iteration_usage = response.usage.clone().unwrap_or_else(|| {
@@ -200,12 +197,9 @@ pub async fn run_react_loop(
     let wrap_up_result = crate::spend::chat(&provider, wrap_up_request).await;
     match &wrap_up_result {
         Ok(ok) => crate::tracing::hooks::note_llm_ok(trace, &wrap_up_excerpt, ok, wrap_up_started),
-        Err(err) => crate::tracing::hooks::note_llm_err(
-            trace,
-            &wrap_up_excerpt,
-            &err.to_string(),
-            wrap_up_started,
-        ),
+        Err(err) => {
+            crate::tracing::hooks::note_llm_failure(trace, &wrap_up_excerpt, err, wrap_up_started)
+        }
     }
     let mut response = wrap_up_result?;
     let wrap_up_usage = response
@@ -274,10 +268,10 @@ pub async fn run_react_loop_streaming(
         {
             Ok(stream) => stream,
             Err(err) => {
-                crate::tracing::hooks::note_llm_err(
+                crate::tracing::hooks::note_llm_failure(
                     trace,
                     &stream_excerpt,
-                    &err.to_string(),
+                    &err,
                     stream_started,
                 );
                 return Err(err);
@@ -294,6 +288,16 @@ pub async fn run_react_loop_streaming(
         let mut stream_usage: Option<Usage> = None;
 
         while let Some(chunk) = stream.recv().await {
+            if let Some(failure) = chunk.error {
+                let err = AppError::ProviderFailed(failure);
+                crate::tracing::hooks::note_llm_failure(
+                    trace,
+                    &stream_excerpt,
+                    &err,
+                    stream_started,
+                );
+                return Err(err);
+            }
             if !chunk.tool_calls.is_empty() {
                 if emitted_text {
                     emitted_text = false;
@@ -315,6 +319,7 @@ pub async fn run_react_loop_streaming(
                         thinking_delta: Some(thinking_delta),
                         total_ms: None,
                         ttft_ms: None,
+                        error: None,
                     }))
                     .await;
             }
@@ -331,6 +336,7 @@ pub async fn run_react_loop_streaming(
                         thinking_delta: None,
                         total_ms: None,
                         ttft_ms: None,
+                        error: None,
                     }))
                     .await;
             }
@@ -398,6 +404,7 @@ pub async fn run_react_loop_streaming(
                     thinking_delta: None,
                     total_ms: None,
                     ttft_ms: None,
+                    error: None,
                 }))
                 .await;
             return Ok((final_response, messages, all_timing));
@@ -476,7 +483,18 @@ pub async fn run_react_loop_streaming(
     // ----------------------------------------
     let wrap_up_stream_started = Instant::now();
     let wrap_up_stream_excerpt = crate::tracing::excerpt_of_messages(&messages, 2000);
-    let mut stream = crate::spend::stream_chat(&provider, wrap_up_request).await?;
+    let mut stream = match crate::spend::stream_chat(&provider, wrap_up_request).await {
+        Ok(stream) => stream,
+        Err(err) => {
+            crate::tracing::hooks::note_llm_failure(
+                trace,
+                &wrap_up_stream_excerpt,
+                &err,
+                wrap_up_stream_started,
+            );
+            return Err(err);
+        }
+    };
     let mut content = String::new();
     let mut wrap_up_thinking = String::new();
     let mut wrap_up_ttft_ms: Option<i64> = None;
@@ -484,6 +502,16 @@ pub async fn run_react_loop_streaming(
     let mut wrap_up_stream_usage: Option<Usage> = None;
 
     while let Some(chunk) = stream.recv().await {
+        if let Some(failure) = chunk.error {
+            let err = AppError::ProviderFailed(failure);
+            crate::tracing::hooks::note_llm_failure(
+                trace,
+                &wrap_up_stream_excerpt,
+                &err,
+                wrap_up_stream_started,
+            );
+            return Err(err);
+        }
         if let Some(thinking_delta) = chunk.thinking_delta {
             wrap_up_thinking.push_str(&thinking_delta);
             let _ = event_tx
@@ -495,6 +523,7 @@ pub async fn run_react_loop_streaming(
                     thinking_delta: Some(thinking_delta),
                     total_ms: None,
                     ttft_ms: None,
+                    error: None,
                 }))
                 .await;
         }
@@ -509,6 +538,7 @@ pub async fn run_react_loop_streaming(
                     thinking_delta: None,
                     total_ms: None,
                     ttft_ms: None,
+                    error: None,
                 }))
                 .await;
         }
@@ -574,6 +604,7 @@ pub async fn run_react_loop_streaming(
             thinking_delta: None,
             total_ms: None,
             ttft_ms: None,
+            error: None,
         }))
         .await;
     Ok((final_response, messages, all_timing))
@@ -691,7 +722,8 @@ async fn append_tool_outputs(
             if *count >= max {
                 let msg = format!(
                     "Rate limit: {name} has been called {count} time(s) this turn (max {max}). \
-                     Use web_fetch to read specific URLs from previous results instead of searching again.",
+                     Batch every query into one call next time, and use web_fetch to read \
+                     specific URLs from previous results instead of searching again.",
                     name = call.name,
                 );
                 rate_limited.push((call, msg));
