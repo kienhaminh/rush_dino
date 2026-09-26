@@ -1,0 +1,1321 @@
+{
+  "catalogVersion": 1,
+  "scopes": [
+    {
+      "id": "catalog",
+      "purpose": "Discover scopes and command contracts.",
+      "resourceBoundary": "Contracts visible to the caller; no execution authority.",
+      "delivery": "coding",
+      "neighbors": [
+        {
+          "scope": "system",
+          "distinction": "system reports runtime health; catalog documents what commands exist."
+        },
+        {
+          "scope": "skill",
+          "distinction": "skill returns execution guidance; catalog returns command contracts."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Which commands can edit project files?",
+          "scope": "catalog"
+        },
+        {
+          "request": "Show the contract for files.patch",
+          "scope": "catalog"
+        }
+      ]
+    },
+    {
+      "id": "files",
+      "purpose": "Find, read, and edit project files.",
+      "resourceBoundary": "Selected workspace roots and explicitly granted paths.",
+      "delivery": "coding",
+      "neighbors": [
+        {
+          "scope": "workspace",
+          "distinction": "workspace inspects or isolates a whole checkout; files touches single files."
+        },
+        {
+          "scope": "plan",
+          "distinction": "plan.patch revises a task graph, files.patch edits source files."
+        },
+        {
+          "scope": "playbook",
+          "distinction": "playbook.patch revises an unpublished constraint draft, not a file."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Replace the typo in src/lib.rs",
+          "scope": "files"
+        },
+        {
+          "request": "Find every TODO in the project",
+          "scope": "files"
+        }
+      ]
+    },
+    {
+      "id": "workspace",
+      "purpose": "Inspect and isolate code changes.",
+      "resourceBoundary": "Assigned project checkout, isolated workspace, and integration target.",
+      "delivery": "coding",
+      "neighbors": [
+        {
+          "scope": "files",
+          "distinction": "files reads and edits individual files inside a workspace."
+        },
+        {
+          "scope": "exec",
+          "distinction": "exec runs builds or tests inside a workspace."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Show what changed in the checkout",
+          "scope": "workspace"
+        },
+        {
+          "request": "Apply the isolated diff to my checkout",
+          "scope": "workspace"
+        }
+      ]
+    },
+    {
+      "id": "exec",
+      "purpose": "Launch a program or agent-authored script.",
+      "resourceBoundary": "Task grants, working directory, environment, network scope, and execution limits.",
+      "delivery": "coding",
+      "neighbors": [
+        {
+          "scope": "execution",
+          "distinction": "execution observes or controls an execution that exec created."
+        },
+        {
+          "scope": "plan",
+          "distinction": "plan controls durable orchestration; exec never starts Plan nodes."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Run cargo test in the project",
+          "scope": "exec"
+        },
+        {
+          "request": "Run this script that composes file reads",
+          "scope": "exec"
+        }
+      ]
+    },
+    {
+      "id": "execution",
+      "purpose": "Observe and control an existing execution.",
+      "resourceBoundary": "Execution and process session IDs owned by or explicitly shared with the caller.",
+      "delivery": "coding",
+      "neighbors": [
+        {
+          "scope": "exec",
+          "distinction": "exec creates executions; execution only observes and controls them."
+        },
+        {
+          "scope": "plan",
+          "distinction": "cancelling an execution does not cancel its parent Plan."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Is the test run finished yet?",
+          "scope": "execution"
+        },
+        {
+          "request": "Stop the running build",
+          "scope": "execution"
+        }
+      ]
+    },
+    {
+      "id": "artifact",
+      "purpose": "Store and retrieve bounded outputs.",
+      "resourceBoundary": "Task and project artifacts, visibility, size limits, and retention.",
+      "delivery": "coding",
+      "neighbors": [
+        {
+          "scope": "files",
+          "distinction": "files edits project files; artifacts are immutable runtime evidence."
+        },
+        {
+          "scope": "execution",
+          "distinction": "execution reports lifecycle; artifacts hold its detailed output."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Fetch the full log of the failed test run",
+          "scope": "artifact"
+        },
+        {
+          "request": "Keep this report for later steps",
+          "scope": "artifact"
+        }
+      ]
+    },
+    {
+      "id": "project",
+      "purpose": "Read project context and manage project metadata or bindings.",
+      "resourceBoundary": "Authorized project IDs; folder and membership changes require separate authority.",
+      "delivery": "plan_playbook",
+      "neighbors": [
+        {
+          "scope": "plan",
+          "distinction": "plan coordinates work graphs within a project."
+        },
+        {
+          "scope": "files",
+          "distinction": "files reads project content; project manages its metadata."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Which Playbook is pinned to this project?",
+          "scope": "project"
+        },
+        {
+          "request": "List my projects",
+          "scope": "project"
+        }
+      ]
+    },
+    {
+      "id": "plan",
+      "purpose": "Create and coordinate dynamic Plans.",
+      "resourceBoundary": "Authorized project/conversation, Plan ID, expected version, pinned constraints, and PM role.",
+      "delivery": "plan_playbook",
+      "neighbors": [
+        {
+          "scope": "playbook",
+          "distinction": "playbook authors reusable constraints; plan applies them to one piece of work."
+        },
+        {
+          "scope": "files",
+          "distinction": "files.patch edits source files; plan.patch revises a task graph."
+        },
+        {
+          "scope": "execution",
+          "distinction": "execution controls a process; plan controls durable orchestration."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Retry the failed node in my Plan",
+          "scope": "plan"
+        },
+        {
+          "request": "Add a review step before deploy",
+          "scope": "plan"
+        }
+      ]
+    },
+    {
+      "id": "playbook",
+      "purpose": "Author and version reusable constraints.",
+      "resourceBoundary": "Global library visibility, draft ownership, version, and distinct publish authority.",
+      "delivery": "plan_playbook",
+      "neighbors": [
+        {
+          "scope": "plan",
+          "distinction": "plan instantiates work; playbook defines Stages and Gates."
+        },
+        {
+          "scope": "approval",
+          "distinction": "publishing a Playbook is a separate operator decision."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Draft a release Playbook with a QA Gate",
+          "scope": "playbook"
+        },
+        {
+          "request": "Diff the draft against the published version",
+          "scope": "playbook"
+        }
+      ]
+    },
+    {
+      "id": "agent",
+      "purpose": "Discover specialists and delegate tasks.",
+      "resourceBoundary": "Parent task, permitted agent roles, delegated grants, and allocated budget.",
+      "delivery": "expansion",
+      "neighbors": [
+        {
+          "scope": "execution",
+          "distinction": "delegation returns execution handles managed through execution."
+        },
+        {
+          "scope": "plan",
+          "distinction": "plan builds dependency graphs; agent delegates one task."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Which agent can review Swift code?",
+          "scope": "agent"
+        },
+        {
+          "request": "Delegate the migration to the backend agent",
+          "scope": "agent"
+        }
+      ]
+    },
+    {
+      "id": "conversation",
+      "purpose": "Recall and route messages.",
+      "resourceBoundary": "Authorized conversation IDs and separately granted send targets.",
+      "delivery": "expansion",
+      "neighbors": [
+        {
+          "scope": "memory",
+          "distinction": "memory holds durable facts; conversation holds message history."
+        },
+        {
+          "scope": "agent",
+          "distinction": "agent delegates work; conversation sends messages."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "What did I say about the API yesterday?",
+          "scope": "conversation"
+        },
+        {
+          "request": "Send the summary to the project chat",
+          "scope": "conversation"
+        }
+      ]
+    },
+    {
+      "id": "memory",
+      "purpose": "Recall and update durable facts and their graph.",
+      "resourceBoundary": "Project memory or explicitly granted shared memory and provenance.",
+      "delivery": "expansion",
+      "neighbors": [
+        {
+          "scope": "conversation",
+          "distinction": "conversation recalls messages; memory stores distilled facts."
+        },
+        {
+          "scope": "skill",
+          "distinction": "skill returns procedures; memory returns facts."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Remember that staging uses port 8443",
+          "scope": "memory"
+        },
+        {
+          "request": "What do we know about the billing service?",
+          "scope": "memory"
+        }
+      ]
+    },
+    {
+      "id": "web",
+      "purpose": "Retrieve external information.",
+      "resourceBoundary": "Network grants, allowed destinations, and bounded responses.",
+      "delivery": "expansion",
+      "neighbors": [
+        {
+          "scope": "browser",
+          "distinction": "browser operates an interactive session; web fetches documents."
+        },
+        {
+          "scope": "files",
+          "distinction": "files reads local project content."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Search for the latest tokio release notes",
+          "scope": "web"
+        },
+        {
+          "request": "Fetch this documentation page",
+          "scope": "web"
+        }
+      ]
+    },
+    {
+      "id": "browser",
+      "purpose": "Observe and operate browser sessions.",
+      "resourceBoundary": "Granted browser session, origins, and action permissions.",
+      "delivery": "expansion",
+      "neighbors": [
+        {
+          "scope": "web",
+          "distinction": "web fetches documents without a session."
+        },
+        {
+          "scope": "media",
+          "distinction": "media inspects images; browser navigates pages."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Log in to the dashboard and read the chart",
+          "scope": "browser"
+        },
+        {
+          "request": "Click the deploy button",
+          "scope": "browser"
+        }
+      ]
+    },
+    {
+      "id": "media",
+      "purpose": "Produce or inspect media.",
+      "resourceBoundary": "Granted inputs, output artifacts, provider access, and cost limits.",
+      "delivery": "expansion",
+      "neighbors": [
+        {
+          "scope": "artifact",
+          "distinction": "artifact stores outputs; media produces or inspects them."
+        },
+        {
+          "scope": "browser",
+          "distinction": "browser operates pages rather than producing images."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Generate an icon for the app",
+          "scope": "media"
+        },
+        {
+          "request": "Describe what this screenshot shows",
+          "scope": "media"
+        }
+      ]
+    },
+    {
+      "id": "cron",
+      "purpose": "Inspect and manage scheduled invocations.",
+      "resourceBoundary": "Schedule owner, target project/Plan, and explicit scheduled-run authority.",
+      "delivery": "expansion",
+      "neighbors": [
+        {
+          "scope": "plan",
+          "distinction": "plan runs work now; cron schedules later runs."
+        },
+        {
+          "scope": "execution",
+          "distinction": "execution controls running work, not schedules."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Run the report every Monday",
+          "scope": "cron"
+        },
+        {
+          "request": "Pause the nightly job",
+          "scope": "cron"
+        }
+      ]
+    },
+    {
+      "id": "skill",
+      "purpose": "Discover execution guidance.",
+      "resourceBoundary": "Visible skill versions and the run's prompt snapshot.",
+      "delivery": "expansion",
+      "neighbors": [
+        {
+          "scope": "catalog",
+          "distinction": "catalog documents commands; skill documents procedures."
+        },
+        {
+          "scope": "memory",
+          "distinction": "memory stores facts rather than procedures."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "How do we cut a release?",
+          "scope": "skill"
+        },
+        {
+          "request": "Show the plan-orchestration skill",
+          "scope": "skill"
+        }
+      ]
+    },
+    {
+      "id": "approval",
+      "purpose": "Request or inspect decisions; operators resolve them.",
+      "resourceBoundary": "Caller-owned requests; resolution requires an authenticated operator.",
+      "delivery": "coding_core_path",
+      "neighbors": [
+        {
+          "scope": "system",
+          "distinction": "system administration is operator-only and never requested through approval by a task."
+        },
+        {
+          "scope": "playbook",
+          "distinction": "publishing a Playbook is its own operator decision."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Ask the operator for network access",
+          "scope": "approval"
+        },
+        {
+          "request": "Was my request approved?",
+          "scope": "approval"
+        }
+      ]
+    },
+    {
+      "id": "system",
+      "purpose": "Inspect runtime health and perform administration.",
+      "resourceBoundary": "Redacted diagnostics; configuration and lifecycle mutations require operator authority.",
+      "delivery": "diagnostics_now_administration_with_background_lifecycle",
+      "neighbors": [
+        {
+          "scope": "catalog",
+          "distinction": "catalog documents commands; system reports whether the runtime can run them."
+        },
+        {
+          "scope": "execution",
+          "distinction": "execution reports one execution; system reports the runtime."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Is RushDino healthy?",
+          "scope": "system"
+        },
+        {
+          "request": "Can this runtime run processes right now?",
+          "scope": "system"
+        }
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "catalog.describe"
+      ],
+      "id": "catalog.list",
+      "scope": "catalog",
+      "purpose": "List command scopes, or the commands of one scope, visible to the caller.",
+      "fits": [
+        "You need to know which scopes or commands exist before choosing one.",
+        "You are routing a request and need the compact scope index."
+      ],
+      "doesNotFit": [
+        "You already know the command id and need its schema; use catalog.describe.",
+        "You want to know whether the runtime is healthy; use system.health."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "catalog.read"
+      ],
+      "resources": [
+        {
+          "resource": "catalog view",
+          "selector": "contracts visible to the authenticated caller"
+        }
+      ],
+      "preconditions": [
+        "the caller is an authenticated operator or an agent run",
+        "a cursor comes from the same caller view"
+      ],
+      "approval": "none; reading the catalog grants no capability",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "On cursor_expired, restart from the first page; on invalid_arguments, correct the input.",
+      "completionSignals": [
+        "status succeeded with data.items",
+        "data.nextCursor is null on the last page"
+      ],
+      "artifactPolicy": "Output is bounded inline; no artifacts.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "description": "List this scope's commands instead of scope summaries."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "nextCursor from the previous page of the same view."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Page size, 1-50 (default 20)."
+          },
+          "availableOnly": {
+            "type": "boolean",
+            "description": "Only executable entries (default true)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "catalogVersion": {
+            "type": "integer"
+          },
+          "catalogHash": {
+            "type": "string"
+          },
+          "viewHash": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "scopes",
+              "commands"
+            ]
+          },
+          "items": {
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "unknown field, wrong type, or limit outside 1-50"
+        },
+        {
+          "code": "unknown_scope",
+          "when": "the scope is not declared"
+        },
+        {
+          "code": "cursor_expired",
+          "when": "the cursor belongs to another view or catalog"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Scopes with executable commands",
+          "arguments": {}
+        },
+        {
+          "description": "Every command of the exec scope, including unavailable ones",
+          "arguments": {
+            "scope": "exec",
+            "availableOnly": false
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "catalog.list"
+      ],
+      "id": "catalog.describe",
+      "scope": "catalog",
+      "purpose": "Return the complete contract of one command, or the index of one scope, with its help and candidate description.",
+      "fits": [
+        "You chose a command and need its inputs, effects, preconditions and completion signals.",
+        "You need a scope's boundary and neighboring scopes to route a request."
+      ],
+      "doesNotFit": [
+        "You do not know which scope applies yet; use catalog.list.",
+        "You want to run the command; invoke it directly with the described contract version."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "catalog.read"
+      ],
+      "resources": [
+        {
+          "resource": "command contract",
+          "selector": "commandId or scope visible to the authenticated caller"
+        }
+      ],
+      "preconditions": [
+        "exactly one of commandId or scope is given",
+        "the command or scope is visible to the caller"
+      ],
+      "approval": "none; a description never grants the capability it declares",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "On unsupported_contract_version, describe without contractVersion to learn the supported one.",
+      "completionSignals": [
+        "status succeeded with data.contract or data.scope",
+        "data.candidate is null when the command cannot execute"
+      ],
+      "artifactPolicy": "Output is bounded inline; no artifacts.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "description": "Canonical command id, e.g. system.health."
+          },
+          "scope": {
+            "type": "string",
+            "description": "Scope id, e.g. files."
+          },
+          "contractVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Exact contract version to describe."
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "catalogVersion": {
+            "type": "integer"
+          },
+          "catalogHash": {
+            "type": "string"
+          },
+          "availability": {
+            "type": "string"
+          },
+          "unavailableReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "contract": {
+            "type": "object"
+          },
+          "scope": {
+            "type": "object"
+          },
+          "commands": {
+            "type": "array"
+          },
+          "help": {
+            "type": "string"
+          },
+          "candidate": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "neither or both of commandId and scope"
+        },
+        {
+          "code": "unknown_command",
+          "when": "the command does not exist or is not visible"
+        },
+        {
+          "code": "unknown_scope",
+          "when": "the scope is not declared"
+        },
+        {
+          "code": "unsupported_contract_version",
+          "when": "the requested version is not compiled in"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Contract of system.health",
+          "arguments": {
+            "commandId": "system.health"
+          }
+        },
+        {
+          "description": "Index of the files scope",
+          "arguments": {
+            "scope": "files"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "system.status"
+      ],
+      "id": "system.health",
+      "scope": "system",
+      "purpose": "Report runtime liveness and which command backends are available, without credentials.",
+      "fits": [
+        "You need to know whether the runtime answers and can run processes or scripts.",
+        "A command returned sandbox_unavailable and you want to confirm the backend state."
+      ],
+      "doesNotFit": [
+        "You need catalog or task status; use system.status.",
+        "You need a command's contract; use catalog.describe."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "system.read"
+      ],
+      "resources": [
+        {
+          "resource": "runtime diagnostics",
+          "selector": "redacted health of the runtime serving the caller"
+        }
+      ],
+      "preconditions": [
+        "the caller is an authenticated operator or an agent run"
+      ],
+      "approval": "none",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "If the transport is unavailable, the runtime is down; start it and retry with the same request.",
+      "completionSignals": [
+        "status succeeded with data.status",
+        "data.backends lists every command backend"
+      ],
+      "artifactPolicy": "Output is bounded inline; no artifacts.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "degraded"
+            ]
+          },
+          "startedAt": {
+            "type": "string"
+          },
+          "backends": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "available": {
+                  "type": "boolean"
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "any argument is supplied"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Check runtime health",
+          "arguments": {}
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "system.health",
+        "catalog.list"
+      ],
+      "id": "system.status",
+      "scope": "system",
+      "purpose": "Report the runtime mode, catalog and backend versions, and caller-visible task status; administration fields are operator-only.",
+      "fits": [
+        "You need the catalog hash or protocol version the runtime serves.",
+        "You need the status of tasks visible to you."
+      ],
+      "doesNotFit": [
+        "You only need liveness; use system.health.",
+        "You want to change configuration; system.configure is operator-only and reserved."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "system.read"
+      ],
+      "resources": [
+        {
+          "resource": "runtime status",
+          "selector": "redacted runtime state plus tasks visible to the caller"
+        }
+      ],
+      "preconditions": [
+        "the caller is an authenticated operator or an agent run"
+      ],
+      "approval": "none",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "On failure, check system.health; status has no side effects to reconcile.",
+      "completionSignals": [
+        "status succeeded with data.mode and data.catalogHash"
+      ],
+      "artifactPolicy": "Output is bounded inline; no artifacts.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "protocolVersion": {
+            "type": "integer"
+          },
+          "catalogVersion": {
+            "type": "integer"
+          },
+          "catalogHash": {
+            "type": "string"
+          },
+          "backends": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "available": {
+                  "type": "boolean"
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "tasks": {
+            "type": "array"
+          },
+          "administration": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "any argument is supplied"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Show runtime status",
+          "arguments": {}
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "reserved",
+      "audience": "operator",
+      "backend": null,
+      "followUps": [],
+      "id": "system.configure",
+      "scope": "system",
+      "purpose": "Change runtime configuration.",
+      "fits": [
+        "The operator administers the runtime from a trusted terminal."
+      ],
+      "doesNotFit": [
+        "An agent task wants more authority; administration is never a task candidate."
+      ],
+      "effects": [
+        "administration"
+      ],
+      "requiredCapabilities": [
+        "system.administer"
+      ],
+      "resources": [
+        {
+          "resource": "runtime",
+          "selector": "the runtime owned by the authenticated operator"
+        }
+      ],
+      "preconditions": [
+        "the background lifecycle is implemented",
+        "the caller is the authenticated operator"
+      ],
+      "approval": "operator only",
+      "idempotency": "reserved; not executable in this runtime",
+      "recovery": "Use the desktop app or rushdino start/stop until this command is delivered.",
+      "completionSignals": [
+        "reserved: invocation returns command_unavailable"
+      ],
+      "artifactPolicy": "none",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "command_unavailable",
+          "when": "always, until the lifecycle milestone"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Reserved",
+          "arguments": {}
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "reserved",
+      "audience": "operator",
+      "backend": null,
+      "followUps": [],
+      "id": "system.stop",
+      "scope": "system",
+      "purpose": "Stop the runtime service.",
+      "fits": [
+        "The operator administers the runtime from a trusted terminal."
+      ],
+      "doesNotFit": [
+        "An agent task wants more authority; administration is never a task candidate."
+      ],
+      "effects": [
+        "administration"
+      ],
+      "requiredCapabilities": [
+        "system.administer"
+      ],
+      "resources": [
+        {
+          "resource": "runtime",
+          "selector": "the runtime owned by the authenticated operator"
+        }
+      ],
+      "preconditions": [
+        "the background lifecycle is implemented",
+        "the caller is the authenticated operator"
+      ],
+      "approval": "operator only",
+      "idempotency": "reserved; not executable in this runtime",
+      "recovery": "Use the desktop app or rushdino start/stop until this command is delivered.",
+      "completionSignals": [
+        "reserved: invocation returns command_unavailable"
+      ],
+      "artifactPolicy": "none",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "command_unavailable",
+          "when": "always, until the lifecycle milestone"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Reserved",
+          "arguments": {}
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": "process_supervisor",
+      "followUps": [
+        "execution.get",
+        "execution.wait",
+        "execution.cancel"
+      ],
+      "id": "exec.process",
+      "scope": "exec",
+      "purpose": "Launch an exact argv inside a granted workspace under the confined process supervisor.",
+      "fits": [
+        "You need to build, test or run a project tool inside the task's workspace.",
+        "You need an interactive session with bounded input and output."
+      ],
+      "doesNotFit": [
+        "You only need to read or edit a file; use the files scope.",
+        "You want to change orchestration state; use the plan scope."
+      ],
+      "effects": [
+        "process_execution",
+        "project_modification"
+      ],
+      "requiredCapabilities": [
+        "exec.process"
+      ],
+      "resources": [
+        {
+          "resource": "workspace",
+          "selector": "workspaceId resolved against the task grant"
+        },
+        {
+          "resource": "process",
+          "selector": "argv, cwd, environment and limits within the grant"
+        }
+      ],
+      "preconditions": [
+        "a qualified confinement backend is available",
+        "the workspace belongs to the task grant",
+        "the requestId is journaled before sending"
+      ],
+      "approval": "additional authority beyond the task grant goes to the operator",
+      "idempotency": "same requestId and payload replays the launch receipt; a changed payload is a conflict",
+      "recovery": "On unknown outcome, look up the receipt by requestId; never relaunch with a new requestId.",
+      "completionSignals": [
+        "status accepted with executionId",
+        "execution.get reports the terminal state and exit status"
+      ],
+      "artifactPolicy": "Output beyond the inline bound is stored as task artifacts.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "argv": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "env": {
+            "type": "object"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "oneshot",
+              "session"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workspaceId",
+          "argv",
+          "mode"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limits": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "sandbox_unavailable",
+          "when": "no qualified confinement backend"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "argv, cwd or limits are invalid"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Run the test suite",
+          "arguments": {
+            "workspaceId": "ws-1",
+            "argv": [
+              "cargo",
+              "test"
+            ],
+            "mode": "oneshot"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": "script_worker",
+      "followUps": [
+        "execution.get",
+        "execution.wait"
+      ],
+      "id": "exec.script",
+      "scope": "exec",
+      "purpose": "Run a short agent-authored ECMAScript program in a fresh worker that composes documented commands.",
+      "fits": [
+        "You need several file or process commands with ordinary branching and filtered output.",
+        "You want one reasoning turn to cover a bounded sequence of operations."
+      ],
+      "doesNotFit": [
+        "A single documented command does the job; invoke it directly.",
+        "You need state kept between invocations; use files or artifacts."
+      ],
+      "effects": [
+        "process_execution",
+        "project_modification"
+      ],
+      "requiredCapabilities": [
+        "exec.script"
+      ],
+      "resources": [
+        {
+          "resource": "script",
+          "selector": "source or sourceArtifactId owned by the task"
+        },
+        {
+          "resource": "child commands",
+          "selector": "each call is checked against the same task grant"
+        }
+      ],
+      "preconditions": [
+        "a qualified script worker and confinement backend are available",
+        "the task grant covers every child command"
+      ],
+      "approval": "child commands follow their own approval rules",
+      "idempotency": "same requestId and payload replays the admission receipt; the script is never rerun automatically",
+      "recovery": "On partial failure, inspect completed child operations before resubmitting a new script.",
+      "completionSignals": [
+        "status accepted with executionId",
+        "execution.get reports child outcomes and the final value"
+      ],
+      "artifactPolicy": "Source, input and detailed logs are stored as immutable task artifacts.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "sourceArtifactId": {
+            "type": "string"
+          },
+          "input": {},
+          "limits": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "limits": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "sandbox_unavailable",
+          "when": "no qualified script worker"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "both or neither of source and sourceArtifactId"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Run an inline script",
+          "arguments": {
+            "source": "return 1;",
+            "input": {}
+          }
+        }
+      ]
+    }
+  ]
+}

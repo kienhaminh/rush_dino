@@ -14,6 +14,7 @@ pub mod memory;
 pub mod plan;
 pub mod release_updater;
 pub mod reset;
+pub mod scoped;
 pub mod sessions;
 pub mod start;
 pub mod status;

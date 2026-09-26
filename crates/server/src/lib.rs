@@ -1,6 +1,7 @@
 pub mod approval_gate;
 mod chat_broadcast;
 pub mod coding_agents;
+pub mod commands;
 mod cron_runtime;
 pub mod guardrail_broker;
 pub mod input_request_gate;
@@ -84,10 +85,16 @@ pub async fn build_app_with_state(
         credentials_path,
         pool,
         orchestration,
-    );
+    )?;
     let state = services.start().await?;
     let app = Router::new()
         .route("/healthz", get(routes::health::healthz))
+        .route("/api/commands/v1/catalog", get(commands::http::list))
+        .route(
+            "/api/commands/v1/catalog/:command_id",
+            get(commands::http::describe),
+        )
+        .route("/api/commands/v1/invoke", post(commands::http::invoke))
         .route("/api/chat", post(routes::chat::chat))
         .route("/api/ws/chat", get(ws::ws_chat))
         .route(

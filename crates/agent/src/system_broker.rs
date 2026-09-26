@@ -37,6 +37,14 @@ pub struct PlanToolContext {
     pub tool_call_id: String,
 }
 
+/// Trusted caller identity for a `command` tool call, taken from the run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandCallContext {
+    pub run_id: String,
+    pub tool_call_id: String,
+    pub delegated: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum InputRequestKind {
@@ -210,6 +218,12 @@ pub trait SystemBroker: Send + Sync {
     ) -> Result<Value> {
         Err(rushdino_common::AppError::Agent(
             "scheduled work is unavailable through this broker".to_owned(),
+        ))
+    }
+    /// Admit a documented command envelope; failures are envelopes too.
+    async fn command(&self, _context: CommandCallContext, _request: Value) -> Result<Value> {
+        Err(rushdino_common::AppError::Agent(
+            "commands are unavailable through this broker".to_owned(),
         ))
     }
     async fn run_coding_agent(&self, _task: CodingAgentTask) -> Result<CodingAgentOutcome> {

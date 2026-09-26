@@ -191,6 +191,12 @@ The CLI remains a recovery surface for:
 - hard repair
 - offline diagnostics
 
+Documented commands (ADR 0006) share one contract catalog in
+`crates/common/src/commands/catalog.json`: `rushdino <scope> <action>`,
+`/api/commands/v1/*` and the agent `command` tool return the same versioned
+envelope. Only `catalog.*` and `system.health`/`system.status` execute today;
+`exec.*` reports `sandbox_unavailable` until a confinement backend qualifies.
+
 Operators should not need terminal-only knowledge for normal administration.
 
 ## Reference Architecture

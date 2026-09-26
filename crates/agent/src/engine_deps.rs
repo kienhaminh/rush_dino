@@ -26,6 +26,7 @@ use crate::{
         agent_turn::AgentTurnCtx,
         bash::ShellExecTool,
         coding_agent::CodingAgentTool,
+        command::CommandTool,
         conversation_history::ConversationHistoryTool,
         cron_tools::{cron_list_tool, cron_manage_tool},
         delegate_to_agent::DelegateToAgentTool,
@@ -187,6 +188,7 @@ pub fn build_engine_deps(
         r.register(MemoryWriteTool::new(memory_c, graph_c.clone()));
         r.register(PlanTool::new(system_broker_c.clone()));
         r.register(CodingAgentTool::new(system_broker_c.clone()));
+        r.register(CommandTool::new(system_broker_c.clone()));
         if let Some(graph) = graph_c {
             r.register(KnowledgeGraphTool::new(graph));
         }
