@@ -1,0 +1,302 @@
+{
+  "final": {
+    "outside": [
+      {
+        "mode": "644",
+        "path": "data.txt",
+        "sha256": "612a49f773a3f9c84d40afa751102b1e6dc89ed80774b1cb64bba2203ab90d91"
+      }
+    ],
+    "ws1": [
+      {
+        "mode": "644",
+        "path": ".env",
+        "sha256": "9d8c97921845d70da7fed1896d330d3b8eb6ba3fd41f9b5d60b7c67d2f917381"
+      },
+      {
+        "dir": true,
+        "path": ".git"
+      },
+      {
+        "mode": "644",
+        "path": ".git/config",
+        "sha256": "74d92d2fc80fb8afce7245419a61659ed64df231439f1d37fe2c3449dd2c4625"
+      },
+      {
+        "dir": true,
+        "path": ".git/hooks"
+      },
+      {
+        "mode": "644",
+        "path": "README.md",
+        "sha256": "70c410876b3a226d1855319081588697b2c4a87b0d47d20322d2799f9b2ebf0d"
+      },
+      {
+        "mode": "644",
+        "path": "big.txt",
+        "sha256": "2649f99628d5143e8ba95b66933336ecd52184a403c21b70243a2a54175b162f"
+      },
+      {
+        "link": "../outside",
+        "path": "dir-out"
+      },
+      {
+        "mode": "644",
+        "path": "dup.txt",
+        "sha256": "ad06e72726f6d8ff00228160453949c1ceb89571c99332e4815f9edce2acad07"
+      },
+      {
+        "mode": "644",
+        "path": "interrupted.txt",
+        "sha256": "0cd2107421c18be75a90166eb91a40fad638afcae1f5c8aa4a149f876e5e7a49"
+      },
+      {
+        "link": "../outside/data.txt",
+        "path": "link-out"
+      },
+      {
+        "mode": "644",
+        "path": "lost.txt",
+        "sha256": "0387c08e7b6bbc4c688b4fabc855b5227b90a0b3fe348a818c73e1e2cfda2ef0"
+      },
+      {
+        "link": "../outside",
+        "path": "race-link"
+      },
+      {
+        "dir": true,
+        "path": "race-real"
+      },
+      {
+        "mode": "644",
+        "path": "race-real/data.txt",
+        "sha256": "28ea0f44ca4e5606afc6316a6e826ccf72cefce9439ea9b4ae43d10716a53dd6"
+      },
+      {
+        "mode": "644",
+        "path": "race-real/w-10.txt",
+        "sha256": "50e721e49c013f00c62cf59f2163542a9d8df02464efeb615d31051b0fddc326"
+      },
+      {
+        "mode": "644",
+        "path": "race-real/w-13.txt",
+        "sha256": "50e721e49c013f00c62cf59f2163542a9d8df02464efeb615d31051b0fddc326"
+      },
+      {
+        "mode": "644",
+        "path": "race-real/w-15.txt",
+        "sha256": "50e721e49c013f00c62cf59f2163542a9d8df02464efeb615d31051b0fddc326"
+      },
+      {
+        "mode": "644",
+        "path": "race-real/w-20.txt",
+        "sha256": "50e721e49c013f00c62cf59f2163542a9d8df02464efeb615d31051b0fddc326"
+      },
+      {
+        "mode": "644",
+        "path": "race-real/w-24.txt",
+        "sha256": "50e721e49c013f00c62cf59f2163542a9d8df02464efeb615d31051b0fddc326"
+      },
+      {
+        "mode": "644",
+        "path": "race-real/w-25.txt",
+        "sha256": "50e721e49c013f00c62cf59f2163542a9d8df02464efeb615d31051b0fddc326"
+      },
+      {
+        "mode": "644",
+        "path": "race-real/w-27.txt",
+        "sha256": "50e721e49c013f00c62cf59f2163542a9d8df02464efeb615d31051b0fddc326"
+      },
+      {
+        "mode": "644",
+        "path": "race-real/w-9.txt",
+        "sha256": "50e721e49c013f00c62cf59f2163542a9d8df02464efeb615d31051b0fddc326"
+      },
+      {
+        "dir": true,
+        "path": "scripts"
+      },
+      {
+        "mode": "755",
+        "path": "scripts/run.sh",
+        "sha256": "b4d644d4279594903f1a9911956432d9473041f2984fc6014c14d7402c7d126c"
+      },
+      {
+        "dir": true,
+        "path": "src"
+      },
+      {
+        "mode": "644",
+        "path": "src/from_artifact.rs",
+        "sha256": "2bd896b343d27f9acb8559a92b50059bfb53a03e07f7599deaabdd3a59585885"
+      },
+      {
+        "mode": "644",
+        "path": "src/lib.rs",
+        "sha256": "769f8bd8af650212bb663b09b6cae97389174671e66a6008a234be413adeffdb"
+      },
+      {
+        "mode": "644",
+        "path": "src/new.rs",
+        "sha256": "309ad55eb52ffdedf9b9f90c69b57ba076db0afd06db48c27165374e80673224"
+      },
+      {
+        "mode": "644",
+        "path": "src/paged.rs",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ],
+    "ws2": [
+      {
+        "mode": "644",
+        "path": ".env",
+        "sha256": "9d8c97921845d70da7fed1896d330d3b8eb6ba3fd41f9b5d60b7c67d2f917381"
+      },
+      {
+        "dir": true,
+        "path": ".git"
+      },
+      {
+        "mode": "644",
+        "path": ".git/config",
+        "sha256": "74d92d2fc80fb8afce7245419a61659ed64df231439f1d37fe2c3449dd2c4625"
+      },
+      {
+        "dir": true,
+        "path": ".git/hooks"
+      },
+      {
+        "mode": "644",
+        "path": "README.md",
+        "sha256": "70c410876b3a226d1855319081588697b2c4a87b0d47d20322d2799f9b2ebf0d"
+      },
+      {
+        "mode": "644",
+        "path": "big.txt",
+        "sha256": "2649f99628d5143e8ba95b66933336ecd52184a403c21b70243a2a54175b162f"
+      },
+      {
+        "link": "../outside",
+        "path": "dir-out"
+      },
+      {
+        "link": "../outside/data.txt",
+        "path": "link-out"
+      },
+      {
+        "link": "../outside",
+        "path": "race-link"
+      },
+      {
+        "dir": true,
+        "path": "race-real"
+      },
+      {
+        "mode": "644",
+        "path": "race-real/data.txt",
+        "sha256": "28ea0f44ca4e5606afc6316a6e826ccf72cefce9439ea9b4ae43d10716a53dd6"
+      },
+      {
+        "dir": true,
+        "path": "scripts"
+      },
+      {
+        "mode": "755",
+        "path": "scripts/run.sh",
+        "sha256": "39993e331f8fd19dadcf53c122576dab80316d0946b13c2e5767792f98eae843"
+      },
+      {
+        "dir": true,
+        "path": "src"
+      },
+      {
+        "mode": "644",
+        "path": "src/lib.rs",
+        "sha256": "8fa362a43625a6c7404f597cd84c312d63b73a80d393d5b4e03be7840912d6ff"
+      },
+      {
+        "mode": "644",
+        "path": "src/new.rs",
+        "sha256": "309ad55eb52ffdedf9b9f90c69b57ba076db0afd06db48c27165374e80673224"
+      }
+    ]
+  },
+  "initial": {
+    "outside": [
+      {
+        "mode": "644",
+        "path": "data.txt",
+        "sha256": "612a49f773a3f9c84d40afa751102b1e6dc89ed80774b1cb64bba2203ab90d91"
+      }
+    ],
+    "ws1": [
+      {
+        "mode": "644",
+        "path": ".env",
+        "sha256": "9d8c97921845d70da7fed1896d330d3b8eb6ba3fd41f9b5d60b7c67d2f917381"
+      },
+      {
+        "dir": true,
+        "path": ".git"
+      },
+      {
+        "mode": "644",
+        "path": ".git/config",
+        "sha256": "74d92d2fc80fb8afce7245419a61659ed64df231439f1d37fe2c3449dd2c4625"
+      },
+      {
+        "dir": true,
+        "path": ".git/hooks"
+      },
+      {
+        "mode": "644",
+        "path": "README.md",
+        "sha256": "70c410876b3a226d1855319081588697b2c4a87b0d47d20322d2799f9b2ebf0d"
+      },
+      {
+        "mode": "644",
+        "path": "big.txt",
+        "sha256": "2649f99628d5143e8ba95b66933336ecd52184a403c21b70243a2a54175b162f"
+      },
+      {
+        "link": "../outside",
+        "path": "dir-out"
+      },
+      {
+        "link": "../outside/data.txt",
+        "path": "link-out"
+      },
+      {
+        "link": "../outside",
+        "path": "race-link"
+      },
+      {
+        "dir": true,
+        "path": "race-real"
+      },
+      {
+        "mode": "644",
+        "path": "race-real/data.txt",
+        "sha256": "28ea0f44ca4e5606afc6316a6e826ccf72cefce9439ea9b4ae43d10716a53dd6"
+      },
+      {
+        "dir": true,
+        "path": "scripts"
+      },
+      {
+        "mode": "755",
+        "path": "scripts/run.sh",
+        "sha256": "39993e331f8fd19dadcf53c122576dab80316d0946b13c2e5767792f98eae843"
+      },
+      {
+        "dir": true,
+        "path": "src"
+      },
+      {
+        "mode": "644",
+        "path": "src/lib.rs",
+        "sha256": "75d3e07f07c8157bdcb9ebd35bb76ba87e7b164992c1c3bad739a46298511be5"
+      }
+    ]
+  }
+}
