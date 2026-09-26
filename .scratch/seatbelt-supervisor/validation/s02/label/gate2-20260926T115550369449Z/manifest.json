@@ -1,0 +1,222 @@
+{
+  "gate": "S02 Seatbelt-label gate 2",
+  "decision": "INTERRUPTED",
+  "sources": {
+    "gate1.py": "8994d8d4134141ef6c9e4c758244ec49e587babd16afd47336afc24d7d8cbf98",
+    "gate2.py": "50a8b7ba0bb1fa1156d5db027f5ba5e89fab9224491ec7dd3a122388fdcea0cb",
+    "gate2_owner.py": "71eff5408f2a0a37c1bd13dbbe39d44573a82557cf49ec3aa007bf99a78d4ce7",
+    "gate2_support.py": "5dbcd055874e15b0234da8df2f44c5fa8a45079d16f7fd7cabae8cc48fdc7a41",
+    "label_actor.c": "15def57ed3ed4172c527defade95035b0bc3132483b5b0d1e2201282d2b9c148",
+    "label_scan.c": "14cc2d82166a2c666bd4b8c56bb0636cd9b1adfc31f2bf6043e2badf07c8661f",
+    "label_scan_faults.c": "53025c3fbf7fa6ead38385e2831f12171fdd8afd2005f9b619cfe61d4ad185e9",
+    "label_workload.c": "141ceea9d96fe1cbfac7cd2609a28bb9c39720297e0c001e57597685724cd8e3",
+    "sb_child.c": "65c7935a472323eb11c7217d86a81e0b1cf82f4a3453e1ef3b0a7a70f047d788"
+  },
+  "scope": "bounded fixture evidence; not production Supervisor or distribution qualification",
+  "host": {
+    "macos": "26.5.2",
+    "machine": "arm64",
+    "build": "25F84",
+    "sdk": "26.2"
+  },
+  "bounds": {
+    "stop_seconds": 5,
+    "observe_seconds": 5,
+    "memory_mb": 128,
+    "repetitions": 1,
+    "workload_seconds": 30
+  },
+  "replay": [
+    "python3",
+    "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-label-lifetime/scripts/headless-lifetime/label/gate2.py",
+    "--case",
+    "race",
+    "--repetitions",
+    "1",
+    "--interrupt-after-ready"
+  ],
+  "results": [
+    {
+      "name": "race-0",
+      "verdict": "INTERRUPTED",
+      "cleanup": {
+        "confirmed": true,
+        "rescue": [
+          {
+            "attempt": 0,
+            "domain": "target",
+            "identity": {
+              "pid": 31722,
+              "pidversion": 5301923,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                31722,
+                100023,
+                5301923
+              ],
+              "role": "busy",
+              "ppid": 31596
+            },
+            "returncode": 0
+          },
+          {
+            "attempt": 0,
+            "domain": "target",
+            "identity": {
+              "pid": 31724,
+              "pidversion": 5301925,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                31724,
+                100023,
+                5301925
+              ],
+              "role": "detached-writer",
+              "ppid": 1
+            },
+            "returncode": 0
+          },
+          {
+            "attempt": 0,
+            "domain": "target",
+            "identity": {
+              "pid": 31725,
+              "pidversion": 5301926,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                31725,
+                100023,
+                5301926
+              ],
+              "role": "busy-fork",
+              "ppid": 31722
+            },
+            "returncode": 0
+          },
+          {
+            "attempt": 0,
+            "domain": "target",
+            "identity": {
+              "pid": 31728,
+              "pidversion": 5301932,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                31728,
+                100023,
+                5301932
+              ],
+              "role": "busy-fork",
+              "ppid": 31722
+            },
+            "returncode": 0
+          },
+          {
+            "attempt": 0,
+            "domain": "target",
+            "identity": {
+              "pid": 31729,
+              "pidversion": 5301933,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                31729,
+                100023,
+                5301933
+              ],
+              "role": "busy-fork",
+              "ppid": 31722
+            },
+            "returncode": 0
+          },
+          {
+            "attempt": 0,
+            "domain": "target",
+            "identity": {
+              "pid": 31730,
+              "pidversion": 5301934,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                31730,
+                100023,
+                5301934
+              ],
+              "role": "busy-fork",
+              "ppid": 31722
+            },
+            "returncode": 0
+          },
+          {
+            "attempt": 0,
+            "domain": "controls-sentinel",
+            "identity": {
+              "pid": 31720,
+              "pidversion": 5301918,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                31720,
+                100023,
+                5301918
+              ],
+              "role": "sleeper",
+              "ppid": 31596
+            },
+            "returncode": 0
+          },
+          {
+            "attempt": 0,
+            "domain": "controls-other",
+            "identity": {
+              "pid": 31646,
+              "pidversion": 5301781,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                31646,
+                100023,
+                5301781
+              ],
+              "role": "sleeper",
+              "ppid": 31596
+            },
+            "returncode": 0
+          }
+        ],
+        "failures": []
+      },
+      "evidence": "race-0/result.json"
+    }
+  ],
+  "work": "/private/tmp/rushdino-label-gate2-9zzq5v5o",
+  "complete_suite": false,
+  "cleanup_confirmed": true
+}

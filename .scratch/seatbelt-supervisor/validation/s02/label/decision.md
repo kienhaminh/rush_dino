@@ -36,3 +36,10 @@ Consequences:
   payload tried.
 
 Next: fork-in-flight stop race, uncertain noise, delegation and adoption cases.
+
+## Gate 2 follow-up
+
+Gate 2 is now implemented and measured. See [Gate 2 decision](gate2-decision.md):
+NO-GO for complete membership/empty confirmation, with separate positive observations
+for known-member stop, adoption and isolation. The final scanner also has a retained
+[Gate 1 regression PASS](20260926T115107Z/manifest.json). Neither result closes #141.

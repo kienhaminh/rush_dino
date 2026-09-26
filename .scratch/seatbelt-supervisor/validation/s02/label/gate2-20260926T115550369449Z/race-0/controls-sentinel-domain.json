@@ -1,0 +1,17 @@
+{
+  "name": "controls-sentinel",
+  "nonce": "598d20246e50cf630725d500",
+  "label": "org.rushdino.validation.label.598d20246e50cf630725d500",
+  "control": "org.rushdino.validation.control.598d20246e50cf630725d500",
+  "t0": 1790423751,
+  "directory": "/private/tmp/rushdino-label-gate2-9zzq5v5o/race-0/controls-sentinel",
+  "mode": "sleeper",
+  "confined": false,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-label-lifetime/.scratch/seatbelt-supervisor/validation/s02/label/gate2-20260926T115550369449Z/race-0/controls-sentinel.sb",
+  "profile_sha256": "4e9037fc62e673094558218ebfaf2792e48424783aa2713ad103a252b4036cef",
+  "argv": [
+    "/private/tmp/rushdino-label-gate2-9zzq5v5o/race-0/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-label-gate2-9zzq5v5o/race-0/controls-sentinel"
+  ]
+}

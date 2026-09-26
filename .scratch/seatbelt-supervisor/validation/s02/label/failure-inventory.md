@@ -41,3 +41,48 @@ Each run writes a new directory with the profile, nonce, source and binary hashe
 exact commands, per-sample process observations (pid, pidversion, ppid, uid, status,
 classification), effect markers and rescue cleanup. Rescue signals never count as a
 pass. No root, launchd job, entitlement or real runtime home is used.
+
+## Gate 2 implementation inventory and bounds
+
+Prepared before Gate 2 implementation. A fixture PASS is measured evidence only;
+source/API compatibility and full Supervisor protocol qualification remain S03/S04.
+
+- Scanner API failures, missing birth time, truncated enumeration, failed allocation,
+  stale PID generations and inaccessible remembered members must never confirm stop.
+  Enumeration must retry a full buffer; unresolved failure blocks confirmation.
+- Fork pressure must allocate and touch real memory at the actual optimization level;
+  allocation failure is a fixture failure. Record allocation size and resident memory.
+- Fork/setsid/double-fork children record their own audit identities before effects.
+  An external observer records marker hashes and scanner rows before, during and after
+  candidate stop. Cooperative self-reporting supplements, not replaces, kernel labels.
+- Use two independently labelled domains plus an unrelated live sentinel. Stop A must
+  leave B and the sentinel running; stale labels and stale audit generations must not
+  signal/adopt anything. Persist original domain creation time with nonce for adoption.
+- Kill disposable controller/Supervisor stand-ins (separately and together), then start
+  a fresh scanner from persisted metadata. This covers kernel rediscovery only, not
+  production authentication, journals, output replay, or deadline enforcement.
+- Attempt launchctl delegation and every concrete allowed Mach service; the synthetic
+  domain label has no registered service. An unavailable extension issuer or denied
+  extension consumption is recorded explicitly, not a successful mutation of the label.
+- Race child SIGCONT with SIGSTOP using a profile that grants child signalling. Use
+  an external rescue owner: a stopped workload cannot enforce its own time limit.
+- Noise includes a live setuid attempt outside the domain and an unreaped zombie.
+  Fault-injected API failures are separate from real-kernel qualification results.
+- Errors, interruption, output blockage, timeout or failed cleanup must retain evidence
+  and return nonzero. No fixture rescue can turn candidate failure into PASS.
+- Bound each workload to 30 seconds, at most 300 sequential forks and 128 MiB touched
+  memory by default. Candidate stop bound is 5 seconds; observe effects for 5 seconds
+  after stop. Default race count is 3 with staggered deterministic start delays.
+- Harness rescue uses recorded fixture audit tokens; unknown or unreaped survivors keep
+  cleanup unconfirmed. No numeric-PID rescue of previously exited processes.
+- Retain source/binary/profile hashes, exact commands, original nonce/T0, raw scanner
+  samples, workload identity/effect logs, timing, individual verdicts, cleanup and
+  checksums in a new run directory. Interrupted runs retain the same artifact shape.
+
+Gate 2's extension fixture uses the three-argument Mach issuer declared in
+[WebKit SandboxSPI.h](https://github.com/WebKit/WebKit/blob/main/Source/WTF/wtf/spi/darwin/SandboxSPI.h),
+not the two-argument generic issuer. The candidate policy contains no extension-based
+Mach grant; an issued/consumed extension must not turn its denied control name into an
+allow. API availability and this one extension class remain bounded host observations.
+The outside setuid fixture uses `su -Z` with `/dev/null` stdin, never a login attempt;
+if no live changed-uid process is sampled, the report must preserve that coverage gap.

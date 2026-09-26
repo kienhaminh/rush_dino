@@ -60,3 +60,46 @@ Evidence goes to `.scratch/seatbelt-supervisor/validation/s02/label/`. See
 `failure-inventory.md` and `decision.md` there. The gate starts no fork loops, samples for
 3 seconds per case and kills every tracked process afterwards; rescue kills never count
 as a pass.
+
+Gate 2 exercises the stop and adoption candidate with real bounded workloads:
+
+```sh
+python3 scripts/headless-lifetime/label/gate2.py
+```
+
+The default suite runs three staggered fork races (128 MiB touched memory), three
+child-SIGCONT races, zombie/setuid noise, controller/Supervisor/combined loss followed
+by kernel-label rediscovery, delegation, a Mach extension attempt, and SwiftPM
+compatibility. `--case race --repetitions 1` selects a development slice. Owner-loss
+cases use disposable stand-ins; they do not qualify the production recovery protocol.
+
+Each stop has a five-second candidate bound and five seconds of external effect
+observation. A separate labelled domain and an unsandboxed sentinel must keep running.
+Workloads have 30-second backstops and an external audit-token rescue owner. Never rely
+on a stopped workload's own timer. No operator runtime or credentials are used.
+
+The runner retains manifests, raw scanner traces, process audit identities, marker
+files, exact commands, source/binary/profile hashes and recursive `SHA256SUMS` in a new
+`gate2-<timestamp>` evidence directory. `FIXTURE_PASS` is bounded case evidence; an
+unavailable required experiment is `UNRESOLVED`, an invalid fixture is `HARNESS_LIMITED`,
+and candidate failure is `NO-GO`. Rescue cleanup is separate from candidate success.
+
+Interruption replay (expected nonzero exit with `INTERRUPTED` and confirmed rescue):
+
+```sh
+python3 scripts/headless-lifetime/label/gate2.py --case race --repetitions 1 --interrupt-after-ready
+```
+
+The suite also runs `label_scan_faults.c` before the real-process cases. It stubs the
+process APIs to exercise failed/truncated enumeration, missing metadata, changed
+identity and inaccessible remembered members without sending real signals. A PASS
+there is a logic regression result, not kernel ownership proof.
+
+Large JSONL traces are stored as deterministic `.gz` archives. Each case's
+`compressed_logs` lists the original path, uncompressed hash and archive; use
+`gzip -dc <archive>` to read the exact log. Source snapshots are retained under
+`sources/`; the top-level checksums cover every retained file.
+
+A safe invalid-option setuid attempt is recorded, but it does not qualify a live
+changed-euid process. SwiftPM must reach the specific nested `sandbox_apply` denial;
+loader, working-directory, SDK or license-check errors remain `UNRESOLVED`.

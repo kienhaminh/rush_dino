@@ -1,0 +1,20 @@
+{
+  "case": "compatibility",
+  "iteration": 0,
+  "fault": null,
+  "verdict": "UNRESOLVED",
+  "binaries": {
+    "label_scan": "3dc03fa96d2ff09a581974df293b50ba4d767ba09a235124a270e4e5926e43b2",
+    "label_workload": "1a60b5ef7c05fff5fdeee108b3e9de59660bdcd68bd93b910e01d84b2a1d3f5a"
+  },
+  "scope": "compatibility observation, not membership or lifetime qualification",
+  "returncode": 1,
+  "stdout": "",
+  "stderr": "error: terminated(69): /usr/bin/xcrun --sdk macosx --show-sdk-path output:\n    You have not agreed to the Xcode license agreements. Please run 'sudo xcodebuild -license' from within a Terminal window to review and agree to the Xcode and Apple SDKs license.\n",
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [],
+    "failures": []
+  },
+  "compressed_logs": []
+}

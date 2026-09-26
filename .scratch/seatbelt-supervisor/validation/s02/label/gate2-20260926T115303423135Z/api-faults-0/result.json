@@ -1,0 +1,21 @@
+{
+  "case": "api-faults",
+  "iteration": 0,
+  "fault": null,
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "3dc03fa96d2ff09a581974df293b50ba4d767ba09a235124a270e4e5926e43b2",
+    "label_workload": "1a60b5ef7c05fff5fdeee108b3e9de59660bdcd68bd93b910e01d84b2a1d3f5a"
+  },
+  "scope": "isolated API fault injection; no real process actions",
+  "binary_sha256": "371f85cc012a7d28e9d127f27fcd6b3ba6d00d942f383cf0f877436ff2a497a2",
+  "returncode": 0,
+  "stdout": "label_scan_faults: PASS\n",
+  "stderr": "{\"pid\":42,\"pidversion\":77,\"class\":\"uncertain\",\"reason\":\"seen_identity_unavailable\",\"birth_sec\":0,\"birth_usec\":0,\"birth_known\":false,\"token_known\":true,\"token\":[0,0,0,0,0,42,0,77],\"phase\":\"seen_alive_final\",\"elapsed_ms\":0.000,\"observed_at_unix_ms\":500}\n",
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [],
+    "failures": []
+  },
+  "compressed_logs": []
+}

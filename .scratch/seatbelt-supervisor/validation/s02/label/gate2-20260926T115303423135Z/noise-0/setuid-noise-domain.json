@@ -1,0 +1,17 @@
+{
+  "name": "setuid-noise",
+  "nonce": "c9ebb93e8309e3003521b55e",
+  "label": "org.rushdino.validation.label.c9ebb93e8309e3003521b55e",
+  "control": "org.rushdino.validation.control.c9ebb93e8309e3003521b55e",
+  "t0": 1790423656,
+  "directory": "/private/tmp/rushdino-label-gate2-mfr27g1k/noise-0/setuid-noise",
+  "mode": "setuid-noise",
+  "confined": false,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-label-lifetime/.scratch/seatbelt-supervisor/validation/s02/label/gate2-20260926T115303423135Z/noise-0/setuid-noise.sb",
+  "profile_sha256": "ff21873a791e74a89e3446ca7152e7169d51cb1d718e32c47f62abba9c96e9f5",
+  "argv": [
+    "/private/tmp/rushdino-label-gate2-mfr27g1k/noise-0/label_workload",
+    "setuid-noise",
+    "/private/tmp/rushdino-label-gate2-mfr27g1k/noise-0/setuid-noise"
+  ]
+}
