@@ -152,9 +152,11 @@ Prototype qualification targets, to be pinned or explicitly revised with evidenc
 before #92 passes: authenticated server heartbeat every 2 seconds; detect loss within
 6 seconds of last valid heartbeat; graceful stop up to 2 seconds; force/confirmation up
 to 3 additional seconds; externally observe for 5 seconds after the shutdown bound.
-Thus explicit stop aims at confirmed stoppage within 5 seconds, server loss within 11
-seconds of the last valid heartbeat. Actual Supervisor/owner death must also have an
-independently enforced, predeclared bound no greater than 11 seconds for this candidate.
+Thus explicit stop aims at confirmed stoppage within 5 seconds. Owner loss is not a stop
+trigger (see Owner-loss decision): server, Supervisor or combined loss leaves the
+execution running under its Seatbelt policy and task deadline. The Supervisor enforces
+the deadline while it is alive; after combined loss, recovery enforces it at next start.
+No bound is claimed while no RushDino process runs.
 These are acceptance targets, not measured current guarantees. Invalid heartbeats
 never extend authority. Task/process expiry is never extended by a healthy heartbeat.
 
@@ -173,8 +175,10 @@ does not establish the required invariant.
 Recovery treats trusted domain evidence as authoritative for liveness and the server
 ledger as authoritative for admission/business outcome. Reconnect only to an
 authenticated identity/generation; revoke old task credentials. In M1 a domain already
-stopping due to server loss cannot be revived by recovery. Reattach for observation and
-cleanup, never automatic continuation or replay. Host reboot ends old host processes
+stopping cannot be revived by recovery. Recovery adopts every still-running domain by its
+persisted domain label, verified against kernel evidence, and continues managing it:
+output (written to domain-private files, not pipes owned by the dead process), deadline,
+cancel and completion. A pending intent is never relaunched or replayed. Host reboot ends old host processes
 but does not prove their earlier effects succeeded; old handles cannot address new PIDs.
 
 `execution.reconcile` remains operator/trusted-runtime only, with expected version and
@@ -306,3 +310,14 @@ Out of scope: VM/container/remote execution, Linux, root or system-extension ins
 new entitlements, a restricted no-fork tool catalog, M5 background service enablement,
 new agent scopes, PTYs, rollback of completed effects, redesigning Plan/Playbook,
 automatic replay of uncertain work, or a promise that all macOS configurations work.
+
+## Owner-loss decision (2026-09-26)
+
+Operator decision after the #141 follow-up: RushDino does **not** require a bounded kill after server/Supervisor death. Reason: no unprivileged in-scope macOS 26 primitive kills a process set on owner death (XNU review in #141); only launchd survives combined loss, and no native macOS agent tool provides this guarantee.
+
+- Owner loss (server, Supervisor, or both) is not a stop trigger. The execution continues under its Seatbelt policy and task deadline.
+- If only the server dies, the Supervisor keeps running and enforcing deadlines; the restarted server re-authenticates and adopts.
+- After combined loss, the next start adopts every still-running domain via its persisted domain label and continues managing it (output, deadline, cancel). Expired deadlines and pending cancels are enforced at adoption. Nothing is enforced while no RushDino process runs.
+- Output goes to domain-private files so adoption can resume it.
+- Unchanged: membership before first effect, identity-safe stop, explicit stop ≤5 s, no replay of pending intents, no revival of stopping domains, `unconfirmed` + holds when evidence is absent.
+- No launchd agent, background service or entitlement is added by this decision.
