@@ -1,0 +1,343 @@
+{
+  "gate": "S04 packaged Supervisor",
+  "package": {
+    "mode": "development",
+    "identity": "Apple Development: minhkien2208@gmail.com (87GWQX7ZS3)",
+    "bundle": "/private/tmp/rushdino-s04-package-development/RushDinoS04.app",
+    "bundle_verify": {
+      "returncode": 0,
+      "stderr": ""
+    },
+    "helper": {
+      "path": "/private/tmp/rushdino-s04-package-development/RushDinoS04.app/Contents/MacOS/rushdino-supervisor-probe",
+      "sha256": "4ad830defce597c6059c4a7083d16397337231fec997226791e06d4e62a72c4e",
+      "cdhash": "9335f7bdeac3a21a5cec51e57b49cab3ef51bb93",
+      "identifier": "org.rushdino.validation.s04",
+      "flags": "20500 size=1703 flags=0x10000(runtime) hashes=46+3 location=embedded",
+      "authority": [
+        "Apple Development: minhkien2208@gmail.com (87GWQX7ZS3)",
+        "Apple Worldwide Developer Relations Certification Authority",
+        "Apple Root CA"
+      ],
+      "team": "57WB2VNF87",
+      "requirement": "identifier \"org.rushdino.validation.s04\" and anchor apple generic and certificate leaf[subject.CN] = \"Apple Development: minhkien2208@gmail.com (87GWQX7ZS3)\" and certificate 1[field.1.2.840.113635.100.6.2.1] /* exists */"
+    },
+    "scan": {
+      "path": "/private/tmp/rushdino-s04-package-development/RushDinoS04.app/Contents/Helpers/label_scan",
+      "sha256": "99896e6d7494f295e81514a318f591bbbe290dfa8d97cd8439834a44d7e76f1c",
+      "cdhash": "a74a2e8055e0a449bb3fb6df2c293edc00a7f748",
+      "identifier": "org.rushdino.validation.s04.label-scan",
+      "flags": "20500 size=306 flags=0x10000(runtime) hashes=3+2 location=embedded",
+      "authority": [
+        "Apple Development: minhkien2208@gmail.com (87GWQX7ZS3)",
+        "Apple Worldwide Developer Relations Certification Authority",
+        "Apple Root CA"
+      ],
+      "team": "57WB2VNF87",
+      "requirement": "identifier \"org.rushdino.validation.s04.label-scan\" and anchor apple generic and certificate leaf[subject.CN] = \"Apple Development: minhkien2208@gmail.com (87GWQX7ZS3)\" and certificate 1[field.1.2.840.113635.100.6.2.1] /* exists */"
+    },
+    "actor": {
+      "path": "/private/tmp/rushdino-s04-package-development/RushDinoS04.app/Contents/Helpers/label_workload",
+      "sha256": "b189748c430994381cb5b1493799ba054ea3c31f61e60f90807f19ce6a492f41",
+      "cdhash": "37562e7dd4e10a966e512e06ee90b0b63df7b69c",
+      "identifier": "org.rushdino.validation.s04.label-workload",
+      "flags": "20500 size=374 flags=0x10000(runtime) hashes=5+2 location=embedded",
+      "authority": [
+        "Apple Development: minhkien2208@gmail.com (87GWQX7ZS3)",
+        "Apple Worldwide Developer Relations Certification Authority",
+        "Apple Root CA"
+      ],
+      "team": "57WB2VNF87",
+      "requirement": "identifier \"org.rushdino.validation.s04.label-workload\" and anchor apple generic and certificate leaf[subject.CN] = \"Apple Development: minhkien2208@gmail.com (87GWQX7ZS3)\" and certificate 1[field.1.2.840.113635.100.6.2.1] /* exists */"
+    },
+    "sources": {
+      "Cargo.toml": "31875582e2990a11db411fd173c61e9e9fc760decc72737713c73ba991cae558",
+      "main.rs": "7fc82808751fe811424f26683834c3d7d405b8f65a0bef55a529c210a8de0625",
+      "protocol.rs": "828676b0e653882617e29dfa6a9672d6cfdb0a4301387b8669da397bb66d0d06",
+      "label_scan.c": "c8b720dd7f70043be66026e02cb0ada59181f08212b9a8400ec1e78a62ad5418",
+      "label_workload.c": "24f5ece8d207e7f939c41d06b6009c00936912a38cb0c1aed0026d4fcf3efad2",
+      "package.py": "2c2b755f0c5ec3d8764aa95cc1260d1d1da9e4e0c46e96f1b18796105ba51ed8"
+    },
+    "rustc": "rustc 1.93.1 (01f6ddf75 2026-02-11)",
+    "cc": "Apple clang version 17.0.0 (clang-1700.6.3.2)"
+  },
+  "host": {
+    "macos": "26.5.2",
+    "machine": "arm64",
+    "build": "25F84",
+    "sdk": "26.2",
+    "cpu": "Apple M1 Pro"
+  },
+  "sources": {
+    "s04.py": "c223dcb414785b9d296737ade66eac4b746818207aee7c9741ece420b435952d",
+    "controller.py": "33c411373af2e1fbc93bb39f8fd5e5233caa2d0ee0283cac2ee11dd1fa366b7a",
+    "protocol.py": "c31f50a600bf748a399886dbd7043bd8960553905ad50bafba7687db28f2ecf3",
+    "gate2_support.py": "d62c11f5fcd4e7a44073019859a4d5f802a8cd38184be49a2a52f1be5fd7dbb0"
+  },
+  "replay": [
+    "python3",
+    "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s04/scripts/headless-lifetime/supervisor-native/s04.py",
+    "--package",
+    "/private/tmp/rushdino-s04-package-development/package.json",
+    "--output",
+    "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s04/.scratch/seatbelt-supervisor/validation/s04/run-20260926T162847Z/development/s04"
+  ],
+  "results": {
+    "identity": {
+      "replaced-helper": {
+        "verdict": "PASS",
+        "ready": {
+          "ready": false,
+          "error": "sandbox_unavailable",
+          "detail": "helper-signature: /private/tmp/rushdino-s04-6zbzz76b/identity/replaced-helper/RushDinoS04.app/Contents/MacOS/rushdino-supervisor-probe: code has no resources but signature indicates they must be present"
+        },
+        "helper_started": false,
+        "prepares": 0
+      },
+      "modified-helper": {
+        "verdict": "PASS",
+        "ready": {
+          "ready": false,
+          "error": "sandbox_unavailable",
+          "detail": "helper-signature: /private/tmp/rushdino-s04-6zbzz76b/identity/modified-helper/RushDinoS04.app/Contents/MacOS/rushdino-supervisor-probe: invalid signature (code or signature have been modified)\nIn architecture: arm64"
+        },
+        "helper_started": false,
+        "prepares": 0
+      },
+      "missing-helper": {
+        "verdict": "PASS",
+        "ready": {
+          "ready": false,
+          "error": "sandbox_unavailable",
+          "detail": "helper-missing"
+        },
+        "helper_started": false,
+        "prepares": 0
+      },
+      "path-helper": {
+        "verdict": "PASS",
+        "ready": {
+          "ready": false,
+          "error": "sandbox_unavailable",
+          "detail": "helper-missing"
+        },
+        "helper_started": false,
+        "prepares": 0
+      },
+      "protocol-mismatch": {
+        "verdict": "PASS",
+        "ready": {
+          "ready": false,
+          "error": "sandbox_unavailable",
+          "detail": "protocol-mismatch: 2"
+        }
+      },
+      "replaced-scanner-before-start": {
+        "verdict": "PASS",
+        "ready": {
+          "ready": false,
+          "error": "sandbox_unavailable",
+          "detail": "helper-signature: /private/tmp/rushdino-s04-6zbzz76b/identity/replaced-scanner-before-start/RushDinoS04.app/Contents/MacOS/rushdino-supervisor-probe: nested code is modified or invalid"
+        },
+        "helper_started": false,
+        "prepares": 0
+      },
+      "replaced-scanner-running": {
+        "verdict": "PASS",
+        "reply": {
+          "detail": "scanner-mismatch",
+          "error": "sandbox_unavailable",
+          "mac": "2c40f0a769a059abaebd7e5f651a9320a9bb28e38de46154f98e20717a09e70d",
+          "reply_to": "start",
+          "sup_gen": 1,
+          "v": 1
+        }
+      },
+      "path-untrusted": {
+        "verdict": "PASS",
+        "controller": [
+          {
+            "ready": true,
+            "gen": 1,
+            "reconciled": {}
+          }
+        ],
+        "stop": [
+          0.14413866700488143,
+          "confirmed_stopped"
+        ],
+        "fake_used": false
+      },
+      "verified-helper": {
+        "verdict": "PASS",
+        "verified": {
+          "path": "/private/tmp/rushdino-s04-package-development/RushDinoS04.app/Contents/MacOS/rushdino-supervisor-probe",
+          "cdhash": "9335f7bdeac3a21a5cec51e57b49cab3ef51bb93"
+        },
+        "hello": {
+          "boot": "35514757-E4B0-4DB6-B094-28137872087B",
+          "executions": [],
+          "helper": "native",
+          "mac": "55a3750a84b7513e780896e0f359f6a8f2527c09bcc6c57e7c334e324f0c4237",
+          "protocol": 1,
+          "reply_to": "hello",
+          "sup_gen": 1,
+          "v": 1
+        },
+        "timing": {
+          "verify_s": 0.032553541008383036,
+          "ready_s": 0.049344750004820526
+        },
+        "stop": [
+          0.13442262497846968,
+          "confirmed_stopped"
+        ]
+      }
+    },
+    "launch": {
+      "loadavg_before": "{ 4.95 6.59 7.89 }",
+      "direct": {
+        "n": 30,
+        "p50_ms": 3.84,
+        "p95_ms": 5.12,
+        "max_ms": 5.7
+      },
+      "seatbelt": {
+        "n": 30,
+        "p50_ms": 12.68,
+        "p95_ms": 18.36,
+        "max_ms": 32.56
+      },
+      "supervisor_warm": {
+        "n": 30,
+        "p50_ms": 30.78,
+        "p95_ms": 38.76,
+        "max_ms": 82.18
+      },
+      "stop_one_task": {
+        "n": 30,
+        "p50_ms": 146.47,
+        "p95_ms": 154.91,
+        "max_ms": 202.27
+      },
+      "supervisor_fresh": {
+        "n": 5,
+        "p50_ms": 78.32,
+        "p95_ms": 82.02,
+        "max_ms": 82.2
+      },
+      "helper_verify_and_start": {
+        "n": 5,
+        "p50_ms": 48.18,
+        "p95_ms": 50.09,
+        "max_ms": 50.35
+      },
+      "supervisor_two_tasks": {
+        "n": 60,
+        "p50_ms": 31.41,
+        "p95_ms": 37.36,
+        "max_ms": 44.48
+      },
+      "stop_two_tasks": {
+        "n": 60,
+        "p50_ms": 148.68,
+        "p95_ms": 161.3,
+        "max_ms": 165.09
+      },
+      "loadavg_after": "{ 4.89 6.53 7.85 }"
+    },
+    "resources": {
+      "idle_rss_mib": 1.890625,
+      "idle_cpu_s_per_s": 0.002,
+      "busy_rss_max_mib": 2.734375,
+      "busy_cpu_s_per_s": 0.018000000000000002,
+      "loadavg": "{ 5.16 6.51 7.82 }"
+    },
+    "throughput": {
+      "direct": {
+        "mib_per_s": 1448.6
+      },
+      "seatbelt": {
+        "mib_per_s": 982.8
+      },
+      "supervisor": {
+        "mib_per_s": 864.6,
+        "stop_s": 0.1522933749947697,
+        "stop_result": "confirmed_stopped"
+      }
+    },
+    "build": {
+      "files": 161,
+      "calibration_s": 11.332851749990368,
+      "runs": {
+        "direct": [
+          [
+            11.331551624985877,
+            true,
+            "1517357082670290176"
+          ],
+          [
+            11.303951459005475,
+            true,
+            "1517357082670290176"
+          ],
+          [
+            11.099905916984426,
+            true,
+            "1517357082670290176"
+          ]
+        ],
+        "seatbelt": [
+          [
+            10.975890708010411,
+            true,
+            "1517357082670290176"
+          ],
+          [
+            10.896400750003522,
+            true,
+            "1517357082670290176"
+          ],
+          [
+            11.314800791995367,
+            true,
+            "1517357082670290176"
+          ]
+        ],
+        "supervisor": [
+          [
+            11.183937208988937,
+            true,
+            "1517357082670290176"
+          ],
+          [
+            11.209742665989324,
+            true,
+            "1517357082670290176"
+          ],
+          [
+            11.12282058398705,
+            true,
+            "1517357082670290176"
+          ]
+        ]
+      },
+      "medians_s": {
+        "direct": 11.303951459005475,
+        "seatbelt": 10.975890708010411,
+        "supervisor": 11.183937208988937
+      },
+      "all_ok": true,
+      "same_output": true,
+      "overhead_vs_direct": {
+        "seatbelt": -0.029021776339433036,
+        "supervisor": -0.010617017460821332
+      },
+      "loadavg": "{ 7.53 6.85 7.77 }"
+    }
+  },
+  "cleanup": {
+    "confirmed": true,
+    "left": []
+  }
+}

@@ -1,0 +1,2 @@
+{"event":"probe","open_fds":[0,1,2],"connect_errno":1,"key_read_errno":1,"journal_read_errno":1,"journal_write_errno":1}
+{"event":"ready","pid":85055,"role":"probe","touched_bytes":0,"resident_size":1376256}

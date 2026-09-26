@@ -1,0 +1,20 @@
+{
+  "name": "controls-other",
+  "nonce": "a9f277a710588a9d232ed1a8",
+  "label": "org.rushdino.validation.label.a9f277a710588a9d232ed1a8",
+  "control": "org.rushdino.validation.control.a9f277a710588a9d232ed1a8",
+  "t0": 1790440325,
+  "directory": "/private/tmp/rushdino-s03-wv_ahj8b/crash-controller-after-reply/controls-other",
+  "mode": "sleeper",
+  "confined": true,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s04/.scratch/seatbelt-supervisor/validation/s04/run-20260926T162847Z/adhoc/s03/crash-controller-after-reply/controls-other.sb",
+  "profile_sha256": "984cf3d3c315c5af8f11f883667f896da0ef69767d15124b6cdf15cd740bf823",
+  "argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s04/.scratch/seatbelt-supervisor/validation/s04/run-20260926T162847Z/adhoc/s03/crash-controller-after-reply/controls-other.sb",
+    "/private/tmp/rushdino-s03-wv_ahj8b/crash-controller-after-reply/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-s03-wv_ahj8b/crash-controller-after-reply/controls-other"
+  ]
+}

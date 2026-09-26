@@ -1,0 +1,81 @@
+{
+  "case": "deadline-while-down",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_workload": "4804d704a8c118a469501ca0def897ae20fd72941aaef3255a72d8dc84faa254"
+  },
+  "checks": {
+    "members_while_down": 1,
+    "restart_to_stopped": 0.26112212499720044,
+    "receipt": {
+      "cursor": 0,
+      "directory": "/private/tmp/rushdino-s03-wv_ahj8b/deadline-while-down/home/domains/47ec29d87543f6b496d4167a",
+      "durable": true,
+      "effects": "unknown",
+      "execution": "ex-47ec29d8",
+      "nonce": "47ec29d87543f6b496d4167a",
+      "phase": "stopped",
+      "reason": "deadline",
+      "result": "confirmed_stopped",
+      "root_exit": null,
+      "root_pid": 81775,
+      "version": 5
+    },
+    "observation": {
+      "stable": true,
+      "members_left": 0,
+      "others_continue": true,
+      "samples": 48
+    }
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 81767,
+          "pidversion": 6159697,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            81767,
+            100023,
+            6159697
+          ],
+          "role": "sleeper",
+          "ppid": 78965
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 81754,
+          "pidversion": 6159681,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            81754,
+            100023,
+            6159681
+          ],
+          "role": "sleeper",
+          "ppid": 78965
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}

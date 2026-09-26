@@ -1,0 +1,151 @@
+{
+  "case": "loss-combined",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_workload": "4804d704a8c118a469501ca0def897ae20fd72941aaef3255a72d8dc84faa254"
+  },
+  "checks": {
+    "continued": true,
+    "root_ppid": 1,
+    "server_absent": [],
+    "info_spawned": 81602,
+    "adopted": [
+      {
+        "continuous": 138994.43675,
+        "execution": "ex-2ffab54a",
+        "kind": "adopted",
+        "members": 1,
+        "prev": "d4016e64afa470ff32b8baafc708bb1fc913b46d347ccc9b77e1df6c489b4304",
+        "seq": 7,
+        "sup_gen": 2,
+        "wall": 1790440373.822699
+      }
+    ],
+    "stale_generation": "stale-generation",
+    "cursor_first": 400,
+    "resume_offset": 400,
+    "sequence_contiguous": true,
+    "root_name": "label_workload",
+    "stop": {
+      "reply": {
+        "mac": "59ed8e3ed7ac51e72787e08e2c600049508487a5ac253213f7dcc3def929b486",
+        "ok": true,
+        "receipt": {
+          "cursor": 800,
+          "directory": "/private/tmp/rushdino-s03-wv_ahj8b/loss-combined/home/domains/2ffab54a4be988f6954ea429",
+          "durable": true,
+          "effects": "unknown",
+          "execution": "ex-2ffab54a",
+          "nonce": "2ffab54a4be988f6954ea429",
+          "phase": "stopping",
+          "reason": "cancel",
+          "result": null,
+          "root_exit": null,
+          "root_pid": 81320,
+          "version": 4
+        },
+        "reply_to": "stop",
+        "started": true,
+        "sup_gen": 2,
+        "v": 1
+      },
+      "receipt": {
+        "cursor": 800,
+        "directory": "/private/tmp/rushdino-s03-wv_ahj8b/loss-combined/home/domains/2ffab54a4be988f6954ea429",
+        "durable": true,
+        "effects": "unknown",
+        "execution": "ex-2ffab54a",
+        "nonce": "2ffab54a4be988f6954ea429",
+        "phase": "stopped",
+        "reason": "cancel",
+        "result": "confirmed_stopped",
+        "root_exit": null,
+        "root_pid": 81320,
+        "version": 5
+      },
+      "stop_seconds": 0.16561945801367983,
+      "journal": [
+        {
+          "continuous": 138994.614861,
+          "elapsed": 0.124082916,
+          "execution": "ex-2ffab54a",
+          "kind": "stopped",
+          "prev": "c66b5adca5cbb915bbe91047c303877980a9b0c078424735d6e267ffd1a30da4",
+          "reason": "cancel",
+          "requested_wall": 1790440373.871483,
+          "result": "confirmed_stopped",
+          "scanner": {
+            "elapsed_ms": 121,
+            "final_passes": 1,
+            "kill_signals": 1,
+            "members_left": 0,
+            "seen": 1,
+            "seen_alive": 0,
+            "stop": "confirmed_stopped",
+            "stop_rounds": 2,
+            "uncertain": 0
+          },
+          "seq": 11,
+          "wall": 1790440374.000808
+        }
+      ],
+      "observation": {
+        "stable": true,
+        "members_left": 0,
+        "others_continue": true,
+        "samples": 48
+      },
+      "ok": true
+    }
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 81314,
+          "pidversion": 6159140,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            81314,
+            100023,
+            6159140
+          ],
+          "role": "sleeper",
+          "ppid": 78965
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 81312,
+          "pidversion": 6159135,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            81312,
+            100023,
+            6159135
+          ],
+          "role": "sleeper",
+          "ppid": 78965
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}

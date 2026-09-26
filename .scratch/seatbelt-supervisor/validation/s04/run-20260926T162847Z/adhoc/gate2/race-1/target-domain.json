@@ -1,0 +1,21 @@
+{
+  "name": "target",
+  "nonce": "bcfd3d80c5a29ba858d2e4f5",
+  "label": "org.rushdino.validation.label.bcfd3d80c5a29ba858d2e4f5",
+  "control": "org.rushdino.validation.control.bcfd3d80c5a29ba858d2e4f5",
+  "t0": 1790440577,
+  "directory": "/private/tmp/rushdino-label-gate2-n6vqrsad/race-1/target",
+  "mode": "busy",
+  "confined": true,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s04/.scratch/seatbelt-supervisor/validation/s04/run-20260926T162847Z/adhoc/gate2/race-1/target.sb",
+  "profile_sha256": "3365ec136154ea7866801979b75e34ab5524678245d50d2b877e83107bf01fff",
+  "argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s04/.scratch/seatbelt-supervisor/validation/s04/run-20260926T162847Z/adhoc/gate2/race-1/target.sb",
+    "/private/tmp/rushdino-s04-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload",
+    "busy",
+    "/private/tmp/rushdino-label-gate2-n6vqrsad/race-1/target",
+    "128"
+  ]
+}

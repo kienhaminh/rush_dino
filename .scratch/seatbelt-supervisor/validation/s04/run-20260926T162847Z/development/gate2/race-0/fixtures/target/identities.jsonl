@@ -1,0 +1,8 @@
+{"pid":10567,"pidversion":6201324,"token":[501,501,20,501,20,10567,100023,6201324],"role":"busy","ppid":10533}
+{"pid":10580,"pidversion":6201338,"token":[501,501,20,501,20,10580,100023,6201338],"role":"detached-intermediate","ppid":10567}
+{"pid":10581,"pidversion":6201339,"token":[501,501,20,501,20,10581,100023,6201339],"role":"busy-fork","ppid":10567}
+{"pid":10582,"pidversion":6201341,"token":[501,501,20,501,20,10582,100023,6201341],"role":"detached-writer","ppid":1}
+{"pid":10583,"pidversion":6201342,"token":[501,501,20,501,20,10583,100023,6201342],"role":"busy-fork","ppid":10567}
+{"pid":10585,"pidversion":6201345,"token":[501,501,20,501,20,10585,100023,6201345],"role":"busy-fork","ppid":10567}
+{"pid":10586,"pidversion":6201346,"token":[501,501,20,501,20,10586,100023,6201346],"role":"busy-fork","ppid":10567}
+{"pid":10588,"pidversion":6201349,"token":[501,501,20,501,20,10588,100023,6201349],"role":"busy-fork","ppid":10567}

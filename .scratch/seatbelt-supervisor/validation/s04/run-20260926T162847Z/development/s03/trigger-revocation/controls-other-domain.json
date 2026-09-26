@@ -1,0 +1,20 @@
+{
+  "name": "controls-other",
+  "nonce": "7730ed75d09b5e94bc0f1509",
+  "label": "org.rushdino.validation.label.7730ed75d09b5e94bc0f1509",
+  "control": "org.rushdino.validation.control.7730ed75d09b5e94bc0f1509",
+  "t0": 1790440970,
+  "directory": "/private/tmp/rushdino-s03-cpe5n0ud/trigger-revocation/controls-other",
+  "mode": "sleeper",
+  "confined": true,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s04/.scratch/seatbelt-supervisor/validation/s04/run-20260926T162847Z/development/s03/trigger-revocation/controls-other.sb",
+  "profile_sha256": "740c592b3d0f37968f67e4c1a0b7bd86b31d18666e15f705d37705aa2c9132b1",
+  "argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s04/.scratch/seatbelt-supervisor/validation/s04/run-20260926T162847Z/development/s03/trigger-revocation/controls-other.sb",
+    "/private/tmp/rushdino-s03-cpe5n0ud/trigger-revocation/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-s03-cpe5n0ud/trigger-revocation/controls-other"
+  ]
+}

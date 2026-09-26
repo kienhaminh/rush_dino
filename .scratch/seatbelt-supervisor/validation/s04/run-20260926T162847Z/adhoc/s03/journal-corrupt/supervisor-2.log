@@ -1,0 +1,4 @@
+{"event":"ready","helper":"native","pid":86169,"sup_gen":2,"t":1790440517.467058}
+{"error":"stale-generation","event":"rejected","t":1790440517.490189,"type":"probe"}
+{"error":"unknown-execution","event":"rejected","t":1790440517.496869,"type":"status"}
+{"error":"fenced","event":"rejected","t":1790440517.497539,"type":"start"}

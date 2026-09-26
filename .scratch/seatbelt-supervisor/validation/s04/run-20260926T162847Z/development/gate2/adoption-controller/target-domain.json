@@ -1,0 +1,20 @@
+{
+  "name": "target",
+  "nonce": "7e710b617c9e719fa5eac0fd",
+  "label": "org.rushdino.validation.label.7e710b617c9e719fa5eac0fd",
+  "control": "org.rushdino.validation.control.7e710b617c9e719fa5eac0fd",
+  "t0": 1790441142,
+  "directory": "/private/tmp/rushdino-label-gate2-bst1u9gw/adoption-controller/target",
+  "mode": "steady",
+  "confined": true,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s04/.scratch/seatbelt-supervisor/validation/s04/run-20260926T162847Z/development/gate2/adoption-controller/target.sb",
+  "profile_sha256": "df00dd0de5beaf67993111ab493f2b88b0419409e02447b2391535fc0c95ca98",
+  "argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s04/.scratch/seatbelt-supervisor/validation/s04/run-20260926T162847Z/development/gate2/adoption-controller/target.sb",
+    "/private/tmp/rushdino-s04-package-development/RushDinoS04.app/Contents/Helpers/label_workload",
+    "steady",
+    "/private/tmp/rushdino-label-gate2-bst1u9gw/adoption-controller/target"
+  ]
+}

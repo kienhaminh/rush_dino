@@ -1,0 +1,8 @@
+{"pid":89416,"pidversion":6169794,"token":[501,501,20,501,20,89416,100023,6169794],"role":"steady","ppid":89415}
+{"pid":89417,"pidversion":6169795,"token":[501,501,20,501,20,89417,100023,6169795],"role":"detached-intermediate","ppid":89416}
+{"pid":89418,"pidversion":6169796,"token":[501,501,20,501,20,89418,100023,6169796],"role":"steady-worker-0","ppid":89416}
+{"pid":89419,"pidversion":6169797,"token":[501,501,20,501,20,89419,100023,6169797],"role":"steady-worker-1","ppid":89416}
+{"pid":89420,"pidversion":6169798,"token":[501,501,20,501,20,89420,100023,6169798],"role":"detached-writer","ppid":89417}
+{"pid":89421,"pidversion":6169799,"token":[501,501,20,501,20,89421,100023,6169799],"role":"steady-worker-2","ppid":89416}
+{"pid":89422,"pidversion":6169800,"token":[501,501,20,501,20,89422,100023,6169800],"role":"steady-worker-3","ppid":89416}
+{"pid":89423,"pidversion":6169801,"token":[501,501,20,501,20,89423,100023,6169801],"role":"steady-worker-4","ppid":89416}
