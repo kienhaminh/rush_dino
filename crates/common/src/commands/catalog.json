@@ -1509,6 +1509,519 @@
           "cli": "rushdino exec task --task-id task_1 --mode reasoning"
         }
       ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "artifact.get",
+        "artifact.list"
+      ],
+      "id": "artifact.put",
+      "scope": "artifact",
+      "purpose": "Store bounded content as an immutable artifact owned by the calling task.",
+      "fits": [
+        "You need to keep evidence, notes or output for later steps of this task.",
+        "You need a stable SHA-256 and handle to cite content in a result."
+      ],
+      "doesNotFit": [
+        "You want to edit a project file; use the files scope.",
+        "You want to replace an existing artifact; artifacts are immutable, store a new one."
+      ],
+      "effects": [
+        "orchestration_mutation"
+      ],
+      "requiredCapabilities": [
+        "artifact.write"
+      ],
+      "resources": [
+        {
+          "resource": "artifact",
+          "selector": "a new opaque artifact owned by the calling task and its project"
+        }
+      ],
+      "preconditions": [
+        "the call runs under a live task",
+        "the content fits the per-artifact and task limits"
+      ],
+      "approval": "none within the task grant",
+      "idempotency": "same requestId and payload replays the stored artifact; a changed payload is a request_conflict",
+      "recovery": "On unknown outcome, look up the receipt by requestId; an interrupted put reports stored false and is sent again under a new requestId.",
+      "completionSignals": [
+        "status succeeded with data.artifactId and data.sha256",
+        "artifacts lists the new reference"
+      ],
+      "artifactPolicy": "Credentials and secret patterns are redacted before hashing; data.redacted reports it. Bytes are kept until expiresAt unless an open recovery or Issue pin holds them.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "Content in the stated encoding"
+          },
+          "encoding": {
+            "type": "string",
+            "enum": [
+              "utf8",
+              "base64"
+            ],
+            "description": "utf8 or base64"
+          },
+          "mimeType": {
+            "type": "string",
+            "description": "type/subtype, e.g. text/plain"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Label only; never a path"
+          }
+        },
+        "required": [
+          "content",
+          "encoding",
+          "mimeType"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "artifactId": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer"
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "encoding": {
+            "type": "string",
+            "enum": [
+              "utf8",
+              "base64"
+            ]
+          },
+          "displayName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "redacted": {
+            "type": "boolean"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "invocationId": {
+            "type": "string"
+          },
+          "producer": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "unknown fields, invalid base64, MIME type or display name"
+        },
+        {
+          "code": "payload_too_large",
+          "when": "the content exceeds the per-artifact limit"
+        },
+        {
+          "code": "limit_exceeded",
+          "when": "the task's live artifacts would exceed its aggregate limit"
+        },
+        {
+          "code": "task_not_found",
+          "when": "no task is bound to the call"
+        },
+        {
+          "code": "request_conflict",
+          "when": "the requestId was used with other content"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Store a test log excerpt",
+          "arguments": {
+            "content": "test result: ok\n",
+            "encoding": "utf8",
+            "mimeType": "text/plain",
+            "displayName": "test-log"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "artifact.list"
+      ],
+      "id": "artifact.get",
+      "scope": "artifact",
+      "purpose": "Read a byte range of an artifact owned by the calling task, with its metadata and hash.",
+      "fits": [
+        "You need content from an artifact handle returned by a command.",
+        "You need the next page of a large artifact."
+      ],
+      "doesNotFit": [
+        "You need to find artifacts; use artifact.list.",
+        "You need a project file; use the files scope."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "artifact.read"
+      ],
+      "resources": [
+        {
+          "resource": "artifact",
+          "selector": "artifactId owned by the calling task"
+        }
+      ],
+      "preconditions": [
+        "the call runs under a live task"
+      ],
+      "approval": "none",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "not_found means no artifact of this task has the ID; expired means its bytes passed retention. Neither is retried.",
+      "completionSignals": [
+        "status succeeded with data.content and data.range",
+        "data.nextOffsetBytes is null at the end"
+      ],
+      "artifactPolicy": "Ranges are clamped to the inline bound; truncated and nextOffsetBytes report the remainder.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "artifactId": {
+            "type": "string",
+            "description": "Opaque artifact ID"
+          },
+          "offsetBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "First byte, default 0"
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Requested length; clamped to the inline bound"
+          }
+        },
+        "required": [
+          "artifactId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "artifact": {
+            "type": "object",
+            "properties": {
+              "artifactId": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "sizeBytes": {
+                "type": "integer"
+              },
+              "mimeType": {
+                "type": "string"
+              },
+              "encoding": {
+                "type": "string",
+                "enum": [
+                  "utf8",
+                  "base64"
+                ]
+              },
+              "displayName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "redacted": {
+                "type": "boolean"
+              },
+              "taskId": {
+                "type": "string"
+              },
+              "projectId": {
+                "type": "string"
+              },
+              "invocationId": {
+                "type": "string"
+              },
+              "producer": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "expiresAt": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "range": {
+            "type": "object",
+            "properties": {
+              "offsetBytes": {
+                "type": "integer"
+              },
+              "lengthBytes": {
+                "type": "integer"
+              },
+              "sizeBytes": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": false
+          },
+          "content": {
+            "type": "string"
+          },
+          "contentEncoding": {
+            "type": "string",
+            "enum": [
+              "utf8",
+              "base64"
+            ]
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "nextOffsetBytes": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "no artifact of the calling task has this ID"
+        },
+        {
+          "code": "expired",
+          "when": "the task's artifact passed retention and its bytes were removed"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "offsetBytes is beyond the artifact size"
+        },
+        {
+          "code": "task_not_found",
+          "when": "no task is bound to the call"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Read the first page",
+          "arguments": {
+            "artifactId": "art_0123456789abcdef0123456789abcdef"
+          }
+        },
+        {
+          "description": "Read the next page",
+          "arguments": {
+            "artifactId": "art_0123456789abcdef0123456789abcdef",
+            "offsetBytes": 24576
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "artifact.get"
+      ],
+      "id": "artifact.list",
+      "scope": "artifact",
+      "purpose": "List the calling task's live artifacts with provenance and its storage usage.",
+      "fits": [
+        "You need the handles this task has stored.",
+        "You need artifacts produced by one invocation."
+      ],
+      "doesNotFit": [
+        "You need artifact content; use artifact.get.",
+        "You need another task's artifacts; they are not visible."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "artifact.read"
+      ],
+      "resources": [
+        {
+          "resource": "artifact",
+          "selector": "live artifacts owned by the calling task"
+        }
+      ],
+      "preconditions": [
+        "the call runs under a live task"
+      ],
+      "approval": "none",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "An invalid cursor is dropped and the listing restarted without it.",
+      "completionSignals": [
+        "status succeeded with data.items",
+        "data.nextCursor is null on the last page"
+      ],
+      "artifactPolicy": "Pages are bounded by limit and the inline bound; usage reports stored and permitted bytes.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invocationId": {
+            "type": "string",
+            "description": "Only artifacts produced by this invocation"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "nextCursor of the previous page"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Page size, default 50"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "artifactId": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string"
+                },
+                "sizeBytes": {
+                  "type": "integer"
+                },
+                "mimeType": {
+                  "type": "string"
+                },
+                "encoding": {
+                  "type": "string",
+                  "enum": [
+                    "utf8",
+                    "base64"
+                  ]
+                },
+                "displayName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "redacted": {
+                  "type": "boolean"
+                },
+                "taskId": {
+                  "type": "string"
+                },
+                "projectId": {
+                  "type": "string"
+                },
+                "invocationId": {
+                  "type": "string"
+                },
+                "producer": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "expiresAt": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "usage": {
+            "type": "object",
+            "properties": {
+              "storedBytes": {
+                "type": "integer"
+              },
+              "limitBytes": {
+                "type": "integer"
+              },
+              "artifactLimitBytes": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "the cursor is malformed or belongs to another listing"
+        },
+        {
+          "code": "task_not_found",
+          "when": "no task is bound to the call"
+        }
+      ],
+      "examples": [
+        {
+          "description": "List this task's artifacts",
+          "arguments": {}
+        }
+      ]
     }
   ]
 }

@@ -177,6 +177,27 @@ impl Default for TracingConfig {
     }
 }
 
+/// Bounds on command outputs and task artifacts (ADR 0006).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct CommandsConfig {
+    pub artifact_max_bytes: u64,
+    /// Live artifact bytes one task may hold.
+    pub task_artifact_max_bytes: u64,
+    /// Larger result data is stored as a task artifact.
+    pub inline_result_max_bytes: usize,
+}
+
+impl Default for CommandsConfig {
+    fn default() -> Self {
+        Self {
+            artifact_max_bytes: 20 << 20,
+            task_artifact_max_bytes: 200 << 20,
+            inline_result_max_bytes: 32 << 10,
+        }
+    }
+}
+
 /// Local coding-agent CLIs (Claude Code, Codex, ...).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CodingAgentsConfig {
@@ -368,6 +389,8 @@ pub struct AppConfig {
     pub capabilities: CapabilitiesConfig,
     #[serde(default)]
     pub compaction: CompactionConfig,
+    #[serde(default)]
+    pub commands: CommandsConfig,
 }
 
 impl Default for AppConfig {
@@ -407,6 +430,7 @@ impl Default for AppConfig {
             experiments: ExperimentsConfig::default(),
             capabilities: CapabilitiesConfig::default(),
             compaction: CompactionConfig::default(),
+            commands: CommandsConfig::default(),
         }
     }
 }

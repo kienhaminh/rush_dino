@@ -1,7 +1,10 @@
 //! Command admission shared by the HTTP routes, the CLI and the agent tool.
 mod admission;
+mod artifact_commands;
+mod artifact_store;
 mod catalog_commands;
 pub(crate) mod http;
+mod redaction;
 mod system_commands;
 mod task_commands;
 pub mod tasks;
@@ -11,6 +14,7 @@ use std::{
     sync::Arc,
 };
 
+pub use artifact_store::ArtifactStore;
 use async_trait::async_trait;
 use rushdino_common::commands::{
     Audience, Catalog, CommandContract, CommandError, CommandRequest, CommandResult, Declared,
@@ -21,12 +25,14 @@ pub use tasks::{TaskBinding, TaskStore};
 
 const MAX_ARGUMENT_BYTES: usize = 64 * 1024;
 const MAX_REQUEST_ID_LEN: usize = 128;
-pub(crate) const AGENT_CAPABILITIES: [&str; 5] = [
+pub(crate) const AGENT_CAPABILITIES: [&str; 7] = [
     "catalog.read",
     "system.read",
     "exec.process",
     "exec.script",
     "exec.task",
+    "artifact.read",
+    "artifact.write",
 ];
 const DELEGATED_CAPABILITIES: [&str; 2] = ["catalog.read", "system.read"];
 
@@ -125,12 +131,16 @@ impl Availability {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct Invocation<'a> {
     pub caller: &'a Caller,
     pub task: Option<&'a TaskBinding>,
     pub registry: &'a Registry,
     pub runtime: &'a RuntimeFacts,
     pub tasks: &'a TaskStore,
+    pub artifacts: &'a ArtifactStore,
+    /// The recorded invocation, once a task admitted it.
+    pub invocation_id: Option<&'a str>,
 }
 
 impl Invocation<'_> {
@@ -177,6 +187,11 @@ pub trait CommandHandler: Send + Sync {
     fn command_id(&self) -> &'static str;
     fn contract_version(&self) -> u32;
     async fn run(&self, call: &Invocation<'_>, arguments: Value) -> Result<Value, CommandError>;
+
+    /// Artifact references the result lists for `data`.
+    fn artifacts(&self, _data: &Value) -> Vec<Value> {
+        Vec::new()
+    }
 }
 
 /// Compiled contracts paired with their handlers.
@@ -292,12 +307,14 @@ pub struct CommandService {
     registry: Registry,
     runtime: RuntimeFacts,
     tasks: TaskStore,
+    artifacts: ArtifactStore,
 }
 
 impl CommandService {
     pub fn new(
         runtime: RuntimeFacts,
         pool: Arc<sqlx::SqlitePool>,
+        artifacts: ArtifactStore,
     ) -> rushdino_common::Result<Self> {
         let handlers: Vec<Arc<dyn CommandHandler>> = vec![
             Arc::new(catalog_commands::List),
@@ -305,6 +322,9 @@ impl CommandService {
             Arc::new(system_commands::Health),
             Arc::new(system_commands::Status),
             Arc::new(task_commands::Task),
+            Arc::new(artifact_commands::Put),
+            Arc::new(artifact_commands::Get),
+            Arc::new(artifact_commands::List),
         ];
         let registry = Registry::build(
             Arc::new(Catalog::compiled().clone()),
@@ -316,11 +336,30 @@ impl CommandService {
             registry,
             runtime,
             tasks: TaskStore::new(pool),
+            artifacts,
         })
     }
 
     pub fn tasks(&self) -> &TaskStore {
         &self.tasks
+    }
+
+    /// Sweeps artifact residue before the server serves, then keeps
+    /// enforcing retention in the background.
+    pub async fn start_artifact_retention(self: &Arc<Self>) {
+        match self.artifacts.sweep(true).await {
+            Ok(report) => tracing::info!(%report, "artifact sweep finished"),
+            Err(error) => tracing::warn!(%error, "artifact sweep failed"),
+        }
+        let service = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(60 * 60)).await;
+                if let Err(error) = service.artifacts.sweep(false).await {
+                    tracing::warn!(%error, "artifact sweep failed");
+                }
+            }
+        });
     }
 
     /// The agent principal, attributed to its conversation's persisted
@@ -401,6 +440,8 @@ impl CommandService {
             registry: &self.registry,
             runtime: &self.runtime,
             tasks: &self.tasks,
+            artifacts: &self.artifacts,
+            invocation_id: None,
         };
         let mut result = match self.admit(&call, &parsed).await {
             Ok(result) => result,
@@ -550,7 +591,9 @@ impl CommandService {
         })?;
         let Some(task) = call.task else {
             let data = handler.run(call, request.arguments.clone()).await?;
-            let mut result = CommandResult::succeeded(request, data);
+            let mut result = self
+                .bounded(call, contract, handler.as_ref(), request, data)
+                .await;
             result.invocation_id = Some(uuid::Uuid::new_v4().to_string());
             return Ok(result);
         };
@@ -568,8 +611,15 @@ impl CommandService {
             tasks::Begin::Replay(result) => return Ok(*result),
             tasks::Begin::Fresh(invocation) => invocation,
         };
-        let mut result = match handler.run(call, request.arguments.clone()).await {
-            Ok(data) => CommandResult::succeeded(request, data),
+        let call = Invocation {
+            invocation_id: Some(&invocation),
+            ..*call
+        };
+        let mut result = match handler.run(&call, request.arguments.clone()).await {
+            Ok(data) => {
+                self.bounded(&call, contract, handler.as_ref(), request, data)
+                    .await
+            }
             Err(error) => CommandResult::failed(
                 Some(request.command_id.clone()),
                 Some(request.contract_version),
@@ -577,12 +627,69 @@ impl CommandService {
                 error,
             ),
         };
-        result.invocation_id = Some(invocation);
+        if let Some(error) = &mut result.error {
+            self.artifacts.redactor().redact_value(&mut error.details);
+        }
+        result.invocation_id = Some(invocation.clone());
         result.trace = call.trace();
         self.tasks
             .settle_invocation(&task.task_id, &request.request_id, &result)
             .await;
         Ok(result)
+    }
+}
+
+impl CommandService {
+    /// A succeeded result whose data fits the inline bound; larger data is
+    /// stored as a task artifact and referenced. Status and error stay inline.
+    async fn bounded(
+        &self,
+        call: &Invocation<'_>,
+        contract: &CommandContract,
+        handler: &dyn CommandHandler,
+        request: &CommandRequest,
+        mut data: Value,
+    ) -> CommandResult {
+        self.artifacts.redactor().redact_value(&mut data);
+        let mut result = CommandResult::succeeded(request, Value::Null);
+        result.artifacts = handler.artifacts(&data);
+        result.truncated = data["truncated"] == Value::Bool(true);
+        let size = data.to_string().len();
+        if contract.scope == "artifact" || size <= self.artifacts.inline_max() {
+            result.data = data;
+            return result;
+        }
+        result.truncated = true;
+        let (Some(task), Some(invocation)) = (call.task, call.invocation_id) else {
+            result.data = json!({"truncated": true, "originalBytes": size, "artifact": null, "reason": "no_task"});
+            return result;
+        };
+        let stored = self
+            .artifacts
+            .put(artifact_store::NewArtifact {
+                task,
+                invocation_id: invocation,
+                producer: &contract.id,
+                bytes: data.to_string().into_bytes(),
+                mime_type: "application/json",
+                encoding: artifact_store::Encoding::Utf8,
+                display_name: Some(&format!("{} result", contract.id)),
+            })
+            .await;
+        result.data = match stored {
+            Ok(stored) => {
+                let reference = artifact_store::reference(&stored.row);
+                result.artifacts.push(reference.clone());
+                json!({"truncated": true, "originalBytes": size, "artifact": reference})
+            }
+            Err(error) => json!({
+                "truncated": true,
+                "originalBytes": size,
+                "artifact": null,
+                "reason": error.code,
+            }),
+        };
+        result
     }
 }
 

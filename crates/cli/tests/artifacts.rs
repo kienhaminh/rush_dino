@@ -121,14 +121,14 @@ fn tool_results(llm: &Llm, objective: &str) -> Vec<Value> {
 /// Test home with lowered artifact limits so they are reachable through
 /// the 64 KiB argument bound and 64 admissions per task.
 fn configure(home: &Path, port: u16, llm: &str) -> AppConfig {
-    write_home(home, port, true, SECRET, Some(llm));
-    let path = home.join("config.toml");
-    let mut text = std::fs::read_to_string(&path).expect("config");
-    text.push_str(&format!(
-        "\n[commands]\nartifact_max_bytes = {ARTIFACT_MAX}\ntask_artifact_max_bytes = {TASK_MAX}\ninline_result_max_bytes = {INLINE_MAX}\n"
-    ));
-    std::fs::write(&path, text).expect("write config");
-    AppConfig::load_from_path(&path).expect("reload config")
+    let mut config = write_home(home, port, true, SECRET, Some(llm));
+    config.commands.artifact_max_bytes = ARTIFACT_MAX as u64;
+    config.commands.task_artifact_max_bytes = TASK_MAX as u64;
+    config.commands.inline_result_max_bytes = INLINE_MAX;
+    config
+        .save_to_path(&home.join("config.toml"))
+        .expect("save config");
+    config
 }
 
 fn envelope(command: &str, request_id: &str, arguments: Value) -> Value {
@@ -884,7 +884,8 @@ async fn artifacts_are_immutable_scoped_bounded_and_recoverable() {
 
     // A10.spill: a result above the inline cap becomes an artifact
     // reference; status and error fields stay inline.
-    let (status, spilled) = call(&ah, "catalog.list", &rid(), json!({})).await;
+    let (status, spilled) =
+        call(&ah, "catalog.list", &rid(), json!({"availableOnly": false})).await;
     ev.record(
         "A10.spill",
         "http",
@@ -911,7 +912,7 @@ async fn artifacts_are_immutable_scoped_bounded_and_recoverable() {
     let (status, no_owner) = http
         .post(
             "/api/commands/v1/invoke",
-            &envelope("catalog.list", &rid(), json!({})),
+            &envelope("catalog.list", &rid(), json!({"availableOnly": false})),
         )
         .await;
     assert_eq!(status, 200, "{no_owner}");
@@ -919,7 +920,8 @@ async fn artifacts_are_immutable_scoped_bounded_and_recoverable() {
     assert_eq!(no_owner["data"]["artifact"], Value::Null);
     assert_eq!(no_owner["data"]["reason"], "no_task");
     assert_eq!(no_owner["data"]["originalBytes"], original);
-    let (status, full_quota) = call(&dh, "catalog.list", &rid(), json!({})).await;
+    let (status, full_quota) =
+        call(&dh, "catalog.list", &rid(), json!({"availableOnly": false})).await;
     assert_eq!(status, 200, "{full_quota}");
     assert_eq!(full_quota["status"], "succeeded");
     assert_eq!(full_quota["truncated"], true);
@@ -942,7 +944,7 @@ async fn artifacts_are_immutable_scoped_bounded_and_recoverable() {
         {"commandId": "artifact.put", "contractVersion": 1, "arguments": {"content": "tool evidence\n", "encoding": "utf8", "mimeType": "text/plain"}},
         {"commandId": "artifact.list", "contractVersion": 1, "arguments": {}},
         {"commandId": "artifact.get", "contractVersion": 1, "arguments": {"artifactId": hello_id}},
-        {"commandId": "catalog.list", "contractVersion": 1, "arguments": {}},
+        {"commandId": "catalog.list", "contractVersion": 1, "arguments": {"availableOnly": false}},
     ])
     .to_string();
     let alpha_c5 = add_conversation(&http, &alpha, "alpha tool").await;
@@ -1080,7 +1082,7 @@ async fn artifacts_are_immutable_scoped_bounded_and_recoverable() {
         "expired bytes swept"
     );
     assert!(
-        blob_path(home, &large_put["data"]["sha256"].as_str().unwrap()).exists(),
+        blob_path(home, large_put["data"]["sha256"].as_str().unwrap()).exists(),
         "issue pin kept"
     );
     assert!(
