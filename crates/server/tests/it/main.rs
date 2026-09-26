@@ -20,6 +20,7 @@ mod provider_routes;
 mod spend_cap;
 mod system_smoke;
 mod trace_autonomous;
+mod trace_background;
 mod traces;
 mod usage_cache_metrics;
 mod ws_chat_overrides;
