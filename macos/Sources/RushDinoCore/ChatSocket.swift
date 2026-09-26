@@ -127,7 +127,10 @@ public final class ChatSocket: @unchecked Sendable {
         case "chat_chunk":
             return .chunk(delta: payload["delta"]?.stringValue ?? "", runId: runId)
         case "assistant_message":
-            return .completed(content: payload["content"]?.stringValue, runId: runId)
+            return .completed(
+                content: RichContent.markdown(of: payload["rich_content"]) ?? payload["content"]?.stringValue,
+                runId: runId
+            )
         case "assistant_reset":
             return .reset
         case "tool_start":
