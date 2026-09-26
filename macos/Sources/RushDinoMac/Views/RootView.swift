@@ -183,6 +183,8 @@ struct RootView: View {
             AgentsView(store: store)
         case .workspace(.metrics):
             MetricsView(store: store)
+        case .workspace(.experiments):
+            ExperimentsView(store: store)
         case .workspace(.brain):
             BrainView(store: store, section: $brainSection)
         case .workspace(.automations):

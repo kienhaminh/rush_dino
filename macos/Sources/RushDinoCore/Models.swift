@@ -263,11 +263,11 @@ public struct InputRequest: Decodable, Identifiable, Hashable, Sendable {
 
 /// Sidebar navigation destinations (workspace sections).
 public enum Destination: String, CaseIterable, Hashable, Sendable {
-    case chat, search, automations, agents, sessions, plans, brain, approvals, metrics
+    case chat, search, automations, agents, sessions, plans, brain, approvals, metrics, experiments
 
     /// Sections listed under the chat row, in sidebar order.
     public static let sections: [Destination] = [
-        .plans, .automations, .agents, .brain, .metrics,
+        .plans, .automations, .agents, .brain, .metrics, .experiments,
     ]
 
     public var title: String {
@@ -281,6 +281,7 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         case .brain: "Brain"
         case .approvals: "Approvals"
         case .metrics: "Metrics"
+        case .experiments: "Experiments"
         }
     }
 
@@ -296,6 +297,7 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         case .brain: "brain.head.profile"
         case .approvals: "checkmark.shield"
         case .metrics: "chart.bar.xaxis"
+        case .experiments: "flask"
         }
     }
 
@@ -305,7 +307,7 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         case .agents: "/api/agents"
         case .sessions: "/api/agent-sessions"
         case .plans: "/api/plans"
-        case .brain, .metrics: nil
+        case .brain, .metrics, .experiments: nil
         case .approvals: "/api/approvals"
         case .automations: "/api/cron"
         case .chat, .search: nil

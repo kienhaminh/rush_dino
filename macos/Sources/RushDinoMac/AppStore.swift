@@ -123,6 +123,7 @@ final class AppStore {
     var metricsLoading = false
     var metricsError: String?
     let tokenAnalytics = TokenAnalytics()
+    let experiments = Experiments()
 
     var projects: [ProjectSummary] = []
     var selectedProjectID: String?
