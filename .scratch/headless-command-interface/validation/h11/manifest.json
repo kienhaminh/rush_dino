@@ -1,0 +1,20 @@
+{
+  "arch": "aarch64",
+  "backends": {
+    "process_supervisor": "sandbox_unavailable",
+    "workspace": "in-process read-only Git plumbing and descriptor-relative copies"
+  },
+  "baseSnapshotId": "wss_9b2bdecec50e4e758bd63c738b96f6c7",
+  "catalogHash": "sha256:9aa877eb90d51cd185cc456cf4d985821fe51e5f8334dfa43da2fe4d56a56916",
+  "catalogVersion": 1,
+  "commit": "e87c59671c720d7ce405c49eeef8e79fe150c5f3",
+  "events": 27,
+  "fixtureTreeSha256": "b6dfbb49e414fa0798193fef8451e9cc6126bc31b917819d5b64584d584a1399",
+  "git": "git version 2.50.1 (Apple Git-155)",
+  "isolatedWorkspace": "iws_c5cca00ffd324220b7f89c67722d7ab8",
+  "model": "recorded OpenAI-compatible stream (no live inference)",
+  "os": "macos",
+  "runtimeHome": "disposable tempdir, removed after the test",
+  "scenario": "H11 inspect and isolate a dirty coding workspace (A12 part, A01 status arm)",
+  "taskId": "task_b799357d273347f5a52e9a1fb3b8aca0"
+}
