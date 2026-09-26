@@ -1,5 +1,6 @@
 //! Redaction of configured credentials, task tokens and secret patterns
 //! before command output or artifact bytes are persisted.
+use rushdino_common::commands::CommandResult;
 use rushdino_security::{grants::TASK_TOKEN_PREFIX, guardrail::pattern_registry::PatternRegistry};
 use serde_json::Value;
 
@@ -52,6 +53,17 @@ impl Redactor {
             Value::Array(items) => items.iter_mut().for_each(|item| self.redact_value(item)),
             Value::Object(map) => map.values_mut().for_each(|item| self.redact_value(item)),
             _ => {}
+        }
+    }
+
+    /// Everything a result carries that a caller or command could echo.
+    pub fn redact_result(&self, result: &mut CommandResult) {
+        self.redact_value(&mut result.data);
+        if let Some(error) = &mut result.error {
+            let mut message = Value::String(std::mem::take(&mut error.message));
+            self.redact_value(&mut message);
+            error.message = message.as_str().unwrap_or_default().to_owned();
+            self.redact_value(&mut error.details);
         }
     }
 

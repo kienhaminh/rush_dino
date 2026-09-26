@@ -454,6 +454,7 @@ impl CommandService {
         if result.trace.is_none() {
             result.trace = call.trace();
         }
+        self.artifacts.redactor().redact_result(&mut result);
         result
     }
 
@@ -627,9 +628,7 @@ impl CommandService {
                 error,
             ),
         };
-        if let Some(error) = &mut result.error {
-            self.artifacts.redactor().redact_value(&mut error.details);
-        }
+        self.artifacts.redactor().redact_result(&mut result);
         result.invocation_id = Some(invocation.clone());
         result.trace = call.trace();
         self.tasks
@@ -648,9 +647,8 @@ impl CommandService {
         contract: &CommandContract,
         handler: &dyn CommandHandler,
         request: &CommandRequest,
-        mut data: Value,
+        data: Value,
     ) -> CommandResult {
-        self.artifacts.redactor().redact_value(&mut data);
         let mut result = CommandResult::succeeded(request, Value::Null);
         result.artifacts = handler.artifacts(&data);
         result.truncated = data["truncated"] == Value::Bool(true);

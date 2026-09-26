@@ -187,7 +187,12 @@ impl ArtifactStore {
     }
 
     pub async fn put(&self, new: NewArtifact<'_>) -> Result<Stored, CommandError> {
-        let (bytes, redacted) = self.redactor.redact_bytes(new.bytes);
+        let (bytes, mut redacted) = self.redactor.redact_bytes(new.bytes);
+        let display_name = new.display_name.map(|name| {
+            let (name, changed) = self.redactor.redact_bytes(name.as_bytes().to_vec());
+            redacted |= changed;
+            String::from_utf8_lossy(&name).into_owned()
+        });
         let size = bytes.len() as u64;
         if size > self.limits.artifact_max_bytes {
             return Err(CommandError::new(
@@ -239,7 +244,7 @@ impl ArtifactStore {
         .bind(size as i64)
         .bind(new.mime_type)
         .bind(new.encoding.label())
-        .bind(new.display_name)
+        .bind(display_name)
         .bind(redacted)
         .bind(&created)
         .bind(&expires)

@@ -69,7 +69,11 @@ impl CommandHandler for Put {
     async fn run(&self, call: &Invocation<'_>, arguments: Value) -> Result<Value, CommandError> {
         let task = owner(call)?;
         let args: PutArgs = parse_arguments(arguments)?;
-        if !valid_mime(&args.mime_type) {
+        let (_, secret_mime) = call
+            .artifacts
+            .redactor()
+            .redact_bytes(args.mime_type.as_bytes().to_vec());
+        if secret_mime || !valid_mime(&args.mime_type) {
             return Err(CommandError::invalid("mimeType must be type/subtype"));
         }
         if args.display_name.as_deref().is_some_and(|name| {
