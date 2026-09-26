@@ -1,0 +1,1479 @@
+{
+  "ticket": 91,
+  "binding": "rquickjs 0.11.0",
+  "engine": "QuickJS-NG 0.11.0",
+  "platform": "macOS-26.5.2-arm64-arm-64bit-Mach-O",
+  "machine": "arm64",
+  "rustc": "rustc 1.93.1 (01f6ddf75 2026-02-11)",
+  "limits": {
+    "heapBytes": 67108864,
+    "stackBytes": 524288,
+    "sampledRssBytes": 134217728,
+    "sourceBytes": 65536,
+    "outputBytes": 32768,
+    "admissions": 64,
+    "cpuMs": 10000
+  },
+  "hashes": {
+    "Cargo.toml": "7061227e57ef271a48bfc530456df3395107c61ab9ac7168a77d44b67b2664ad",
+    "Cargo.lock": "20a952abf7507ead9b87065715028a76204d5ed0860dba3fd09d3d0ce6cf1931",
+    "src/main.rs": "7a97ceb5a85880733aa347cd6ebcf6969821ba438c0361449db17b8672953abe",
+    "src/bridge.js": "720f956b786e3e3ddcec47f6a495f9285afba3b60727a6bddc0f41b43e8ea6a1",
+    "probe.py": "349d165b009376e8021d6bc540c6029ab4db34ca701f402a394c340bbb99f655",
+    "target/debug/rushdino-js-feasibility": "ed9d1205f166f846d6e449edc524ce5c3a8b237de968c26a593f1c598b7ab367"
+  },
+  "cases": [
+    {
+      "name": "coding_fixture",
+      "passed": true,
+      "success": true,
+      "reason": null,
+      "returnCode": 0,
+      "durationMs": 1126,
+      "maximumSampledRss": 180224,
+      "events": [
+        {
+          "kind": "call",
+          "id": 1,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 2,
+          "commandId": "fixture.write",
+          "arguments": {
+            "text": "def answer():\n    return 42\n"
+          }
+        },
+        {
+          "kind": "call",
+          "id": 3,
+          "commandId": "fixture.check",
+          "arguments": {}
+        },
+        {
+          "kind": "emit",
+          "value": {
+            "exitCode": 0,
+            "status": "succeeded"
+          }
+        },
+        {
+          "kind": "complete",
+          "failed": false,
+          "failure": null
+        }
+      ],
+      "receipts": [
+        {
+          "requestId": "child-1",
+          "correlation": 1,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-2",
+          "correlation": 2,
+          "commandId": "fixture.write",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-3",
+          "correlation": 3,
+          "commandId": "fixture.check",
+          "status": "succeeded"
+        }
+      ],
+      "stderr": "",
+      "fixture": "def answer():\n    return 42\n"
+    },
+    {
+      "name": "global_first",
+      "passed": true,
+      "success": true,
+      "reason": null,
+      "returnCode": 0,
+      "durationMs": 10,
+      "maximumSampledRss": 1654784,
+      "events": [
+        {
+          "kind": "emit",
+          "value": 123
+        },
+        {
+          "kind": "complete",
+          "failed": false,
+          "failure": null
+        }
+      ],
+      "receipts": [],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "global_second",
+      "passed": true,
+      "success": true,
+      "reason": null,
+      "returnCode": 0,
+      "durationMs": 8,
+      "maximumSampledRss": 1654784,
+      "events": [
+        {
+          "kind": "emit",
+          "value": "undefined"
+        },
+        {
+          "kind": "complete",
+          "failed": false,
+          "failure": null
+        }
+      ],
+      "receipts": [],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "immutable_input",
+      "passed": true,
+      "success": true,
+      "reason": null,
+      "returnCode": 0,
+      "durationMs": 11,
+      "maximumSampledRss": 1654784,
+      "events": [
+        {
+          "kind": "emit",
+          "value": {
+            "denied": 3,
+            "value": 1,
+            "owner": "fixture"
+          }
+        },
+        {
+          "kind": "complete",
+          "failed": false,
+          "failure": null
+        }
+      ],
+      "receipts": [],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "no_ambient_api",
+      "passed": true,
+      "success": true,
+      "reason": null,
+      "returnCode": 0,
+      "durationMs": 14,
+      "maximumSampledRss": 1654784,
+      "events": [
+        {
+          "kind": "emit",
+          "value": [
+            "undefined",
+            "undefined",
+            "undefined",
+            "undefined",
+            "undefined",
+            "undefined",
+            "undefined",
+            "undefined"
+          ]
+        },
+        {
+          "kind": "complete",
+          "failed": false,
+          "failure": null
+        }
+      ],
+      "receipts": [],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "bridge_intrinsics_protected",
+      "passed": true,
+      "success": true,
+      "reason": null,
+      "returnCode": 0,
+      "durationMs": 10,
+      "maximumSampledRss": 1654784,
+      "events": [
+        {
+          "kind": "emit",
+          "value": "intact"
+        },
+        {
+          "kind": "complete",
+          "failed": false,
+          "failure": null
+        }
+      ],
+      "receipts": [],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "no_module_loader",
+      "passed": true,
+      "success": true,
+      "reason": null,
+      "returnCode": 0,
+      "durationMs": 6,
+      "maximumSampledRss": 1654784,
+      "events": [
+        {
+          "kind": "emit",
+          "value": "denied"
+        },
+        {
+          "kind": "complete",
+          "failed": false,
+          "failure": null
+        }
+      ],
+      "receipts": [],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "caught_failure_visible",
+      "passed": true,
+      "success": true,
+      "reason": null,
+      "returnCode": 0,
+      "durationMs": 8,
+      "maximumSampledRss": 1654784,
+      "events": [
+        {
+          "kind": "call",
+          "id": 1,
+          "commandId": "fixture.denied",
+          "arguments": {}
+        },
+        {
+          "kind": "emit",
+          "value": "handled"
+        },
+        {
+          "kind": "complete",
+          "failed": false,
+          "failure": null
+        }
+      ],
+      "receipts": [
+        {
+          "requestId": "child-1",
+          "correlation": 1,
+          "commandId": "fixture.denied",
+          "status": "failed"
+        }
+      ],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "concurrent_calls",
+      "passed": true,
+      "success": true,
+      "reason": null,
+      "returnCode": 0,
+      "durationMs": 90,
+      "maximumSampledRss": 1654784,
+      "events": [
+        {
+          "kind": "call",
+          "id": 1,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 2,
+          "commandId": "fixture.check",
+          "arguments": {}
+        },
+        {
+          "kind": "emit",
+          "value": [
+            {
+              "status": "succeeded",
+              "text": "def answer():\n    return 41\n"
+            },
+            {
+              "exitCode": 1,
+              "status": "failed"
+            }
+          ]
+        },
+        {
+          "kind": "complete",
+          "failed": false,
+          "failure": null
+        }
+      ],
+      "receipts": [
+        {
+          "requestId": "child-1",
+          "correlation": 1,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-2",
+          "correlation": 2,
+          "commandId": "fixture.check",
+          "status": "failed"
+        }
+      ],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "unawaited_call_settles",
+      "passed": true,
+      "success": true,
+      "reason": null,
+      "returnCode": 0,
+      "durationMs": 413,
+      "maximumSampledRss": 3260416,
+      "events": [
+        {
+          "kind": "call",
+          "id": 1,
+          "commandId": "fixture.delay",
+          "arguments": {}
+        },
+        {
+          "kind": "emit",
+          "value": "returned"
+        },
+        {
+          "kind": "complete",
+          "failed": false,
+          "failure": null
+        }
+      ],
+      "receipts": [
+        {
+          "requestId": "child-1",
+          "correlation": 1,
+          "commandId": "fixture.delay",
+          "status": "succeeded"
+        }
+      ],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "unawaited_chain_settles",
+      "passed": true,
+      "success": true,
+      "reason": null,
+      "returnCode": 0,
+      "durationMs": 826,
+      "maximumSampledRss": 3276800,
+      "events": [
+        {
+          "kind": "call",
+          "id": 1,
+          "commandId": "fixture.delay",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 2,
+          "commandId": "fixture.delay",
+          "arguments": {}
+        },
+        {
+          "kind": "complete",
+          "failed": false,
+          "failure": null
+        }
+      ],
+      "receipts": [
+        {
+          "requestId": "child-1",
+          "correlation": 1,
+          "commandId": "fixture.delay",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-2",
+          "correlation": 2,
+          "commandId": "fixture.delay",
+          "status": "succeeded"
+        }
+      ],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "host_wait_excluded_from_cpu",
+      "passed": true,
+      "success": true,
+      "reason": null,
+      "returnCode": 0,
+      "durationMs": 413,
+      "maximumSampledRss": 3227648,
+      "events": [
+        {
+          "kind": "call",
+          "id": 1,
+          "commandId": "fixture.delay",
+          "arguments": {}
+        },
+        {
+          "kind": "emit",
+          "value": 49995000
+        },
+        {
+          "kind": "complete",
+          "failed": false,
+          "failure": null
+        }
+      ],
+      "receipts": [
+        {
+          "requestId": "child-1",
+          "correlation": 1,
+          "commandId": "fixture.delay",
+          "status": "succeeded"
+        }
+      ],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "loop_interrupted",
+      "passed": true,
+      "success": false,
+      "reason": null,
+      "returnCode": 1,
+      "durationMs": 257,
+      "maximumSampledRss": 3194880,
+      "events": [
+        {
+          "kind": "worker_error",
+          "message": "Exception generated by QuickJS"
+        }
+      ],
+      "receipts": [],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "microtask_loop",
+      "passed": true,
+      "success": false,
+      "reason": null,
+      "returnCode": -6,
+      "durationMs": 257,
+      "maximumSampledRss": 3325952,
+      "events": [],
+      "receipts": [],
+      "stderr": "Assertion failed: (p->ref_count > 0), function gc_decref_child, file quickjs.c, line 6183.\n",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "heap_limit",
+      "passed": true,
+      "success": false,
+      "reason": null,
+      "returnCode": 0,
+      "durationMs": 121,
+      "maximumSampledRss": 48660480,
+      "events": [
+        {
+          "kind": "complete",
+          "failed": true,
+          "failure": "script_exception"
+        }
+      ],
+      "receipts": [],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "stack_limit",
+      "passed": true,
+      "success": false,
+      "reason": null,
+      "returnCode": 0,
+      "durationMs": 5,
+      "maximumSampledRss": 1654784,
+      "events": [
+        {
+          "kind": "complete",
+          "failed": true,
+          "failure": "script_exception"
+        }
+      ],
+      "receipts": [],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "unresolved_promise",
+      "passed": true,
+      "success": false,
+      "reason": "wall_deadline",
+      "returnCode": -9,
+      "durationMs": 506,
+      "maximumSampledRss": 3211264,
+      "events": [],
+      "receipts": [],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "unresolved_host",
+      "passed": true,
+      "success": false,
+      "reason": "wall_deadline",
+      "returnCode": -9,
+      "durationMs": 502,
+      "maximumSampledRss": 3276800,
+      "events": [
+        {
+          "kind": "call",
+          "id": 1,
+          "commandId": "fixture.never",
+          "arguments": {}
+        }
+      ],
+      "receipts": [
+        {
+          "requestId": "child-1",
+          "correlation": 1,
+          "commandId": "fixture.never",
+          "status": "unknown"
+        }
+      ],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "worker_crash",
+      "passed": true,
+      "success": false,
+      "reason": "injected_worker_crash",
+      "returnCode": -9,
+      "durationMs": 104,
+      "maximumSampledRss": 1654784,
+      "events": [],
+      "receipts": [],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "supervisor_survives",
+      "passed": true,
+      "success": true,
+      "reason": null,
+      "returnCode": 0,
+      "durationMs": 6,
+      "maximumSampledRss": 1654784,
+      "events": [
+        {
+          "kind": "emit",
+          "value": "alive"
+        },
+        {
+          "kind": "complete",
+          "failed": false,
+          "failure": null
+        }
+      ],
+      "receipts": [],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "source_limit",
+      "passed": true,
+      "success": false,
+      "reason": null,
+      "returnCode": 1,
+      "durationMs": 16,
+      "maximumSampledRss": 1654784,
+      "events": [
+        {
+          "kind": "worker_error",
+          "message": "source_limit"
+        }
+      ],
+      "receipts": [],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "output_limit",
+      "passed": true,
+      "success": false,
+      "reason": null,
+      "returnCode": 0,
+      "durationMs": 23,
+      "maximumSampledRss": 1441792,
+      "events": [
+        {
+          "kind": "limit",
+          "reason": "output_limit"
+        },
+        {
+          "kind": "complete",
+          "failed": true,
+          "failure": "script_exception"
+        }
+      ],
+      "receipts": [],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "admission_limit",
+      "passed": true,
+      "success": false,
+      "reason": null,
+      "returnCode": 0,
+      "durationMs": 19,
+      "maximumSampledRss": 1654784,
+      "events": [
+        {
+          "kind": "call",
+          "id": 1,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 2,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 3,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 4,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 5,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 6,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 7,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 8,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 9,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 10,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 11,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 12,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 13,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 14,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 15,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 16,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 17,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 18,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 19,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 20,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 21,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 22,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 23,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 24,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 25,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 26,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 27,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 28,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 29,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 30,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 31,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 32,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 33,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 34,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 35,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 36,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 37,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 38,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 39,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 40,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 41,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 42,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 43,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 44,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 45,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 46,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 47,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 48,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 49,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 50,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 51,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 52,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 53,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 54,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 55,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 56,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 57,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 58,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 59,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 60,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 61,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 62,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 63,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "call",
+          "id": 64,
+          "commandId": "fixture.read",
+          "arguments": {}
+        },
+        {
+          "kind": "limit",
+          "reason": "admission_limit"
+        },
+        {
+          "kind": "complete",
+          "failed": true,
+          "failure": "script_exception"
+        }
+      ],
+      "receipts": [
+        {
+          "requestId": "child-1",
+          "correlation": 1,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-2",
+          "correlation": 2,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-3",
+          "correlation": 3,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-4",
+          "correlation": 4,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-5",
+          "correlation": 5,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-6",
+          "correlation": 6,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-7",
+          "correlation": 7,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-8",
+          "correlation": 8,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-9",
+          "correlation": 9,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-10",
+          "correlation": 10,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-11",
+          "correlation": 11,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-12",
+          "correlation": 12,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-13",
+          "correlation": 13,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-14",
+          "correlation": 14,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-15",
+          "correlation": 15,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-16",
+          "correlation": 16,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-17",
+          "correlation": 17,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-18",
+          "correlation": 18,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-19",
+          "correlation": 19,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-20",
+          "correlation": 20,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-21",
+          "correlation": 21,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-22",
+          "correlation": 22,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-23",
+          "correlation": 23,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-24",
+          "correlation": 24,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-25",
+          "correlation": 25,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-26",
+          "correlation": 26,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-27",
+          "correlation": 27,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-28",
+          "correlation": 28,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-29",
+          "correlation": 29,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-30",
+          "correlation": 30,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-31",
+          "correlation": 31,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-32",
+          "correlation": 32,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-33",
+          "correlation": 33,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-34",
+          "correlation": 34,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-35",
+          "correlation": 35,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-36",
+          "correlation": 36,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-37",
+          "correlation": 37,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-38",
+          "correlation": 38,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-39",
+          "correlation": 39,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-40",
+          "correlation": 40,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-41",
+          "correlation": 41,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-42",
+          "correlation": 42,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-43",
+          "correlation": 43,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-44",
+          "correlation": 44,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-45",
+          "correlation": 45,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-46",
+          "correlation": 46,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-47",
+          "correlation": 47,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-48",
+          "correlation": 48,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-49",
+          "correlation": 49,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-50",
+          "correlation": 50,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-51",
+          "correlation": 51,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-52",
+          "correlation": 52,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-53",
+          "correlation": 53,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-54",
+          "correlation": 54,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-55",
+          "correlation": 55,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-56",
+          "correlation": 56,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-57",
+          "correlation": 57,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-58",
+          "correlation": 58,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-59",
+          "correlation": 59,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-60",
+          "correlation": 60,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-61",
+          "correlation": 61,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-62",
+          "correlation": 62,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-63",
+          "correlation": 63,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-64",
+          "correlation": 64,
+          "commandId": "fixture.read",
+          "status": "succeeded"
+        }
+      ],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "nested_script_denied",
+      "passed": true,
+      "success": false,
+      "reason": null,
+      "returnCode": 0,
+      "durationMs": 6,
+      "maximumSampledRss": 1654784,
+      "events": [
+        {
+          "kind": "denied",
+          "id": 1,
+          "reason": "invalid_or_nested_command"
+        },
+        {
+          "kind": "complete",
+          "failed": true,
+          "failure": "script_exception"
+        }
+      ],
+      "receipts": [],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "default_cpu_limit",
+      "passed": true,
+      "success": false,
+      "reason": null,
+      "returnCode": 1,
+      "durationMs": 10007,
+      "maximumSampledRss": 3194880,
+      "events": [
+        {
+          "kind": "worker_error",
+          "message": "Exception generated by QuickJS"
+        }
+      ],
+      "receipts": [],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    }
+  ],
+  "passed": true,
+  "productionReady": false,
+  "limitsOfEvidence": [
+    "Fixture host commands only; no production authority or receipts.",
+    "RSS is sampled, not a kernel hard address-space guarantee.",
+    "Signed/notarized helper and H02 OS confinement remain separate gates."
+  ]
+}
