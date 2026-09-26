@@ -70,6 +70,8 @@ class Supervisor:
                       root_exit=None, durable=True)
             self.executions[ex["execution"]] = ex
             self.requests[ex["request"]] = ex["execution"]
+        elif ex is not None and kind == "root_exit":
+            ex["root_exit"] = body["code"]
         elif ex is not None and kind == "cursor":
             ex["cursor"] = body["offset"]
         elif ex is not None and kind in ("launch", "adopted", "stopping", "stopped", "exited", "unknown"):
@@ -312,7 +314,11 @@ class Supervisor:
                     with self.lock:
                         if ex["phase"] in ("launched", "running"):
                             self.safe_record("exited", execution=ex["execution"], result="exited",
-                                             root_exit=proc.returncode if proc else None)
+                                             root_exit=proc.returncode if proc else ex["root_exit"])
+                elif members and proc is not None and ex["root_exit"] is None:
+                    with self.lock:
+                        self.safe_record("root_exit", execution=ex["execution"], code=proc.returncode,
+                                         live_members=len(members))
 
     def safe_record(self, kind, **fields):
         try:

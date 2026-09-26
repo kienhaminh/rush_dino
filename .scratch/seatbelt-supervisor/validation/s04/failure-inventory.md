@@ -51,3 +51,21 @@ designated requirements, signing identity names without secrets), source and bin
 hashes, host (`sw_vers`, arch, SDK), exact commands, per-case verdicts, raw timings,
 outer rescue recorded separately and `SHA256SUMS`. Synthetic credentials and temporary
 runtime homes only; no install, no production launch, no M5 service registration.
+
+## L06 and L14 follow-up
+
+Prepared before the code, after the S04 run left L06 and L14 partial in the #92 matrix.
+
+| # | Row | Scenario | Failure | Required evidence |
+| --- | --- | --- | --- | --- |
+| O1 | L06 | Root forks a `setsid` child that keeps writing effects, then exits 0 | Execution reported `exited`/done, or the slot released, while the child runs | Phase stays active; root exit recorded separately (`root_exit` 0) while the label still has members; effects keep growing |
+| O2 | L06 | Stop after root exit | Child survives because the root is gone | Stop confirms, child identity gone, effects stable for 5 s |
+| O3 | L06 | Child exits on its own after root exit | Execution never completes | `exited` once the label has no members |
+C1–C6 were not executed in this session; L14 stays partial and is handed off (see decision.md).
+
+| C1 | L14 | Overbroad write grant covering the helper's runtime home | Workload reads or writes the journal, key, control socket or profiles | Helper appends a deny for its home after grants and re-allows only the domain directory; every access denied |
+| C2 | L14 | Protected credential path inside a granted project, reached directly, through a symlink and after renaming its parent | Credential read | `deny_paths` enforced for each route |
+| C3 | L14 | Read or write outside every grant | Access allowed | Denied |
+| C4 | L14 | Loopback TCP to a harness listener and to an unrelated Unix socket | Connection | Denied (no network grant); the same connections succeed outside the sandbox |
+| C5 | L14 | Keychain lookup through `security` | Item returned | No item; result differs from the unsandboxed control |
+| C6 | L14 | Useful coding in the project: edit a source file, rebuild with clang, run the program | Useful work blocked | Edit, build and run succeed and the output reflects the edit |

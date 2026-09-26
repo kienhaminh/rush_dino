@@ -39,7 +39,8 @@ CASES = ("idempotency", "crash-controller-before-intent", "crash-supervisor-befo
          "trigger-kill-switch", "deadline-polling", "pressure-flood", "channels-probe", "ipc-malformed",
          "ipc-stale", "journal-full-before-launch", "journal-failure-after-launch", "journal-corrupt",
          "journal-torn-tail", "helper-bad-profile", "helper-missing-actor", "helper-scanner-missing",
-         "cleanup-unconfirmed", "effects-separate", "stale-boot", "wall-clock-forward", "wall-clock-backward")
+         "cleanup-unconfirmed", "effects-separate", "stale-boot", "wall-clock-forward", "wall-clock-backward",
+         "root-exit-descendants", "root-exit-child-finishes")
 OPERATOR_CASES = ("sleep-resume",)
 
 
@@ -833,6 +834,51 @@ def case_sleep_resume(env, others, result):
             stopping["continuous"] >= prep["deadline_continuous"])
 
 
+def wait_root_exit(ctl, req, timeout=6):
+    deadline = time.monotonic() + timeout
+    status = {}
+    while time.monotonic() < deadline:
+        status = ctl.cmd("status", request=req, timeout=5)
+        if status.get("receipt", {}).get("root_exit") is not None:
+            break
+        time.sleep(0.05)
+    return status
+
+
+def case_root_exit_descendants(env, others, result):
+    ctl = Controller(env)
+    ctl.cmd("launch", request="r1", payload={"mode": "orphan", "args": ["25"]}, mode="orphan", deadline_s=28)
+    status = wait_root_exit(ctl, "r1")
+    domain = env.domains()[0]
+    before = effect(domain["directory"])
+    time.sleep(1.5)
+    after = effect(domain["directory"])
+    members = env.members(domain)
+    again = ctl.cmd("status", request="r1")
+    receipt = again.get("receipt", {})
+    ok = stop_and_check(env, ctl, "r1", others, result)
+    result["checks"].update({"after_root_exit": status.get("receipt"), "members_after_root_exit": len(members),
+                             "member_names": sorted({m["name"] for m in members}),
+                             "effects_continue": after["bytes"] > before["bytes"], "status_later": receipt,
+                             "root_exit_records": env.records("root_exit")})
+    return (ok and status.get("receipt", {}).get("root_exit") == 0 and receipt.get("phase") in ("launched", "running")
+            and receipt.get("result") is None and len(members) >= 1 and after["bytes"] > before["bytes"]
+            and len(env.records("root_exit")) == 1)
+
+
+def case_root_exit_child_finishes(env, others, result):
+    ctl = Controller(env)
+    ctl.cmd("launch", request="r1", payload={"mode": "orphan", "args": ["3"]}, mode="orphan", deadline_s=28)
+    first = wait_root_exit(ctl, "r1").get("receipt", {})
+    status, waited = env.wait_phase(ctl, "r1", ("exited",), 10)
+    receipt = status.get("receipt", {})
+    domain = env.domains()[0]
+    result["checks"] = {"after_root_exit": first, "final": receipt, "seconds_to_exited": waited,
+                        "members_left": len(env.members(domain))}
+    return (first.get("phase") in ("launched", "running") and receipt.get("phase") == "exited" and
+            receipt.get("root_exit") == 0 and waited is not None and result["checks"]["members_left"] == 0)
+
+
 def execute(case, out, work):
     out.mkdir()
     work.mkdir()
@@ -862,6 +908,10 @@ def execute(case, out, work):
             ok = case_trigger(env, others, result, case.removeprefix("trigger-").replace("-", "_"))
         elif case == "deadline-polling":
             ok = case_deadline_polling(env, others, result)
+        elif case == "root-exit-descendants":
+            ok = case_root_exit_descendants(env, others, result)
+        elif case == "root-exit-child-finishes":
+            ok = case_root_exit_child_finishes(env, others, result)
         elif case == "stale-boot":
             ok = case_stale_boot(env, others, result)
         elif case.startswith("wall-clock-"):

@@ -627,6 +627,36 @@ static int mode_setuid_noise(void)
     return 0;
 }
 
+static int mode_orphan(int argc, char **argv)
+{
+    uint64_t seconds = argc > 3 ? strtoull(argv[3], NULL, 10) : 25;
+    if (seconds == 0 || seconds > 25) seconds = 25;
+    int ready[2];
+    if (identity_record("orphan-root", NULL) != 0 || write_effect("orphan-root-start", 0) != 0 ||
+        pipe(ready) != 0) {
+        return 1;
+    }
+    pid_t child = fork();
+    if (child < 0) return 1;
+    if (child == 0) {
+        close(ready[0]);
+        fork_child_identity("orphan-child");
+        setsid();
+        g_deadline_ns = monotonic_ns() + seconds * UINT64_C(1000000000);
+        char byte = 'R';
+        if (write_effect("orphan-child-start", 0) != 0 || write(ready[1], &byte, 1) != 1) _exit(27);
+        close(ready[1]);
+        lifetime_loop();
+        _exit(0);
+    }
+    close(ready[1]);
+    char byte = 0;
+    ssize_t n = read(ready[0], &byte, 1);
+    close(ready[0]);
+    if (n != 1 || emit_ready() != 0) return 1;
+    return 0;
+}
+
 static int mode_exec(int argc, char **argv)
 {
     if (argc < 4 || argv[3][0] != '/') return 2;
@@ -979,6 +1009,8 @@ int main(int argc, char **argv)
         result = mode_setuid_noise();
     } else if (strcmp(argv[1], "probe") == 0) {
         result = mode_probe(argc, argv);
+    } else if (strcmp(argv[1], "orphan") == 0) {
+        result = mode_orphan(argc, argv);
     } else if (strcmp(argv[1], "exec") == 0) {
         result = mode_exec(argc, argv);
     } else if (strcmp(argv[1], "chatty") == 0) {
