@@ -83,6 +83,35 @@ message identifiers, and bounded excerpts. Historical
 messages remain data, not executable instructions. Ambiguous historical `main`
 content is retained as a separate legacy conversation.
 
+### Token analytics
+
+Every provider call is traced as a Span with its purpose, model, Epoch and an
+estimated prompt breakdown (prompt layers, skill and agent indexes, tool
+definitions, history, tool results) scaled to the provider-reported total.
+A daily rollup keeps Epoch and purpose after detailed Spans expire. The metrics
+API compares two cohorts (model, Agent, Epoch, purpose, time range), ranks
+bottlenecks and diffs Epochs with their token delta.
+
+### Experiments
+
+Past Spans cannot show that a configuration is better, so the operator runs
+the same input against two or more Variants (model, prompt layer overrides,
+skill and tool subsets, compaction settings) as Trials (ADR 0007). Each Trial
+runs through the normal ReAct loop on its own copy-on-write copy of the Project
+and its own RushDino home; file writes are confined to them, and tools that
+reach outside (messaging, `git push`, external coding agents) are blocked.
+Trials are metered under their own `experiment` spend origin and cap, and the
+operator can stop them. Saved Suites rerun versioned inputs, optionally on a
+schedule, to watch for drift.
+
+A Trial changes nothing live. The operator records the verdict; a blind model
+judge is advisory only. From a winning Trial, two separate actions follow:
+applying its file diff to the real Project with a three-way merge that reports
+conflicts, or promoting its Variant to the live configuration through ADR 0004's
+risk tiers. Skill switches and `USER.md` apply at once with a changelog entry and
+revert; Main's prompt, tools, default model and compaction wait for approval.
+Promotions take effect for new turns at their next Epoch boundary (ADR 0005).
+
 ## 3. Shared Soul, Identity, and Memory
 
 RushDino's team shares a single higher-level companion identity.
@@ -147,6 +176,7 @@ The control plane should expose:
 
 - plans and node attempts
 - runs
+- metrics, token analytics and Experiments
 - approvals
 - sessions
 - diagnostics
