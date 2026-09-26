@@ -104,3 +104,18 @@ The noise case runs a live `/usr/bin/top -l 32 -s 1` (set-id, no authentication)
 and kills it by pid after the stop; an interrupted run leaves it to exit within 32
 seconds. SwiftPM must reach the specific nested `sandbox_apply` denial;
 loader, working-directory, SDK or license-check errors remain `UNRESOLVED`.
+
+## S03 separate Supervisor prototype
+
+`supervisor/` holds a bounded Supervisor, a server stand-in and the S03 runner:
+
+```sh
+python3 scripts/headless-lifetime/supervisor/s03.py [--case NAME]
+```
+
+Each case uses a temporary runtime home under `/private/tmp`, the S02 label scanner and
+bounded `label_workload` modes (`chatty` writes numbered stdout lines, `flood` writes up
+to 64 MiB). Named crash points kill the controller or Supervisor between intent,
+prepare, spawn, launch record and receipt. Evidence goes to
+`.scratch/seatbelt-supervisor/validation/s03/`; see `failure-inventory.md` and
+`decision.md` there.

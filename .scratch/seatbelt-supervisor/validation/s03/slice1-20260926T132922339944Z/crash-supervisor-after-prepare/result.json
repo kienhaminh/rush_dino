@@ -1,0 +1,86 @@
+{
+  "case": "crash-supervisor-after-prepare",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "bfe8ca4cdf849522e6dc530c63c2bb5855d67e04a530246196ed44b715f7250f",
+    "label_workload": "dbba7e4eb39a9857a93470c3a6fc2c45c503511ae8d0e48d15e4d4d218954587"
+  },
+  "checks": {
+    "first": {
+      "error": "exception",
+      "detail": "FrameError('truncated')"
+    },
+    "before_restart": {
+      "supervisors": [],
+      "prepares": 1,
+      "launches": 0
+    },
+    "reconciled": {
+      "r1": "unknown"
+    },
+    "ledger_state": "unknown",
+    "retry": {
+      "state": "unknown",
+      "error": "uncertain"
+    },
+    "prepares": 1,
+    "roots": [],
+    "journal_kinds": [
+      "generation",
+      "server",
+      "prepare",
+      "generation",
+      "unknown",
+      "server"
+    ]
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 50978,
+          "pidversion": 5588779,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            50978,
+            100023,
+            5588779
+          ],
+          "role": "sleeper",
+          "ppid": 49839
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 50976,
+          "pidversion": 5588770,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            50976,
+            100023,
+            5588770
+          ],
+          "role": "sleeper",
+          "ppid": 49839
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}

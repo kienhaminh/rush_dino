@@ -625,6 +625,41 @@ static int mode_setuid_noise(void)
     return 0;
 }
 
+static int mode_chatty(void)
+{
+    if (identity_record("chatty", NULL) != 0 || write_effect("chatty-start", 0) != 0 || emit_ready() != 0) {
+        return 1;
+    }
+    uint64_t sequence = 1;
+    while (monotonic_ns() < g_deadline_ns) {
+        if (printf("{\"event\":\"line\",\"seq\":%llu}\n", (unsigned long long)sequence) < 0 ||
+            fflush(stdout) != 0 || write_effect("tick", sequence) != 0) {
+            return 1;
+        }
+        sequence++;
+        if (sleep_ns(UINT64_C(50000000)) != 0) return 1;
+    }
+    return 0;
+}
+
+static int mode_flood(void)
+{
+    if (identity_record("flood", NULL) != 0 || write_effect("flood-start", 0) != 0 || emit_ready() != 0) {
+        return 1;
+    }
+    static char chunk[65536];
+    memset(chunk, 'x', sizeof(chunk) - 1);
+    chunk[sizeof(chunk) - 1] = '\n';
+    uint64_t written = 0;
+    while (written < UINT64_C(64) * 1024 * 1024 && monotonic_ns() < g_deadline_ns) {
+        ssize_t n = write(STDOUT_FILENO, chunk, sizeof(chunk));
+        if (n < 0 && errno != EINTR) break;
+        if (n > 0) written += (uint64_t)n;
+    }
+    lifetime_loop();
+    return 0;
+}
+
 static int mode_lookup(int argc, char **argv)
 {
     if (argc < 4 || *argv[3] == '\0') {
@@ -888,6 +923,10 @@ int main(int argc, char **argv)
         result = mode_zombie();
     } else if (strcmp(argv[1], "setuid-noise") == 0) {
         result = mode_setuid_noise();
+    } else if (strcmp(argv[1], "chatty") == 0) {
+        result = mode_chatty();
+    } else if (strcmp(argv[1], "flood") == 0) {
+        result = mode_flood();
     } else if (strcmp(argv[1], "lookup") == 0) {
         result = mode_lookup(argc, argv);
     } else {

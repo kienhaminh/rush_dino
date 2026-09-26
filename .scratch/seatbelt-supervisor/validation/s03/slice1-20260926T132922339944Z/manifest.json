@@ -1,0 +1,104 @@
+{
+  "gate": "S03 slice 1: launch transaction and owner-loss adoption",
+  "s02_base": "264a12f",
+  "sources": {
+    "controller.py": "b1d8b3d322bf52ca237ddea15f5fb4ca5aae76cc63f38da86f21298f41d81888",
+    "gate2_support.py": "5dbcd055874e15b0234da8df2f44c5fa8a45079d16f7fd7cabae8cc48fdc7a41",
+    "label_scan.c": "ebbe441442993959b576c89c2aabeb39f7fdb59f621959d1504b81ae7da3b32a",
+    "label_workload.c": "f63d362296be21b15893ba4e3d5deb996b5b6bed0b23def76e0a23337a38e778",
+    "protocol.py": "a81311543f6d70de7c6c55a17d777503597085d968d267747280052471b86267",
+    "s03.py": "f2f719e82a196f221567afef04c29ae1c7da9b007afc2c2633d70a196f2b5d2b",
+    "supervisor.py": "188f9553a954d857cdd8d9f2cbf62c1ad5b7ac667024ce9eba3823aa02ce23f2"
+  },
+  "host": {
+    "macos": "26.5.2",
+    "machine": "arm64",
+    "build": "25F84"
+  },
+  "limits": {
+    "stop_seconds": 5.0,
+    "observe_seconds": 5.0,
+    "heartbeat_seconds": 2,
+    "absent_seconds": 6,
+    "grace_seconds": 0
+  },
+  "replay": [
+    "python3",
+    "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s03/scripts/headless-lifetime/supervisor/s03.py"
+  ],
+  "results": [
+    {
+      "case": "idempotency",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "idempotency/result.json"
+    },
+    {
+      "case": "crash-controller-before-intent",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "crash-controller-before-intent/result.json"
+    },
+    {
+      "case": "crash-supervisor-before-prepare",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "crash-supervisor-before-prepare/result.json"
+    },
+    {
+      "case": "crash-supervisor-after-prepare",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "crash-supervisor-after-prepare/result.json"
+    },
+    {
+      "case": "crash-supervisor-after-spawn",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "crash-supervisor-after-spawn/result.json"
+    },
+    {
+      "case": "crash-controller-after-reply",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "crash-controller-after-reply/result.json"
+    },
+    {
+      "case": "loss-controller",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "loss-controller/result.json"
+    },
+    {
+      "case": "loss-supervisor",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "loss-supervisor/result.json"
+    },
+    {
+      "case": "loss-combined",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "loss-combined/result.json"
+    },
+    {
+      "case": "deadline-while-down",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "deadline-while-down/result.json"
+    },
+    {
+      "case": "cancel-while-down",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "cancel-while-down/result.json"
+    },
+    {
+      "case": "loss-during-stop",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "loss-during-stop/result.json"
+    }
+  ],
+  "decision": "PASS"
+}

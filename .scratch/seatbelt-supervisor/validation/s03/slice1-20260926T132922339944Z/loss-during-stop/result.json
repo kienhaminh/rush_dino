@@ -1,0 +1,82 @@
+{
+  "case": "loss-during-stop",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "bfe8ca4cdf849522e6dc530c63c2bb5855d67e04a530246196ed44b715f7250f",
+    "label_workload": "dbba7e4eb39a9857a93470c3a6fc2c45c503511ae8d0e48d15e4d4d218954587"
+  },
+  "checks": {
+    "receipt": {
+      "cursor": 0,
+      "directory": "/private/tmp/rushdino-s03-hshixfg_/loss-during-stop/home/domains/99853b53d96fd5e1ee79e8dd",
+      "execution": "ex-99853b53",
+      "nonce": "99853b53d96fd5e1ee79e8dd",
+      "phase": "stopped",
+      "reason": "cancel",
+      "result": "confirmed_stopped",
+      "root_pid": 53556,
+      "version": 4
+    },
+    "kinds": [
+      "prepare",
+      "launch",
+      "stopping",
+      "stopped"
+    ],
+    "observation": {
+      "stable": true,
+      "members_left": 0,
+      "others_continue": true,
+      "samples": 48
+    }
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 53552,
+          "pidversion": 5591992,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            53552,
+            100023,
+            5591992
+          ],
+          "role": "sleeper",
+          "ppid": 49839
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 53465,
+          "pidversion": 5591899,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            53465,
+            100023,
+            5591899
+          ],
+          "role": "sleeper",
+          "ppid": 49839
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}

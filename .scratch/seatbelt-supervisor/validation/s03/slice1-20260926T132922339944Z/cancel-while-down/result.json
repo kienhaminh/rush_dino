@@ -1,0 +1,107 @@
+{
+  "case": "cancel-while-down",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "bfe8ca4cdf849522e6dc530c63c2bb5855d67e04a530246196ed44b715f7250f",
+    "label_workload": "dbba7e4eb39a9857a93470c3a6fc2c45c503511ae8d0e48d15e4d4d218954587"
+  },
+  "checks": {
+    "stop_while_down": {
+      "error": "exception",
+      "detail": "ConnectionRefusedError(61, 'Connection refused')"
+    },
+    "members_while_down": 1,
+    "reconciled": {
+      "ready": true,
+      "gen": 2,
+      "reconciled": {
+        "r1:cancel": {
+          "mac": "33b7f6649113df98526404dd9699819b0f2285b098a2cf754edefd48654dd42a",
+          "ok": true,
+          "receipt": {
+            "cursor": 0,
+            "directory": "/private/tmp/rushdino-s03-hshixfg_/cancel-while-down/home/domains/5124716635cdd03c5160b5d6",
+            "execution": "ex-51247166",
+            "nonce": "5124716635cdd03c5160b5d6",
+            "phase": "stopping",
+            "reason": "cancel",
+            "result": null,
+            "root_pid": 53114,
+            "version": 4
+          },
+          "reply_to": "stop",
+          "started": true,
+          "sup_gen": 2,
+          "v": 1
+        }
+      }
+    },
+    "restart_to_stopped": 0.32880037499126047,
+    "receipt": {
+      "cursor": 0,
+      "directory": "/private/tmp/rushdino-s03-hshixfg_/cancel-while-down/home/domains/5124716635cdd03c5160b5d6",
+      "execution": "ex-51247166",
+      "nonce": "5124716635cdd03c5160b5d6",
+      "phase": "stopped",
+      "reason": "cancel",
+      "result": "confirmed_stopped",
+      "root_pid": 53114,
+      "version": 5
+    },
+    "observation": {
+      "stable": true,
+      "members_left": 0,
+      "others_continue": true,
+      "samples": 48
+    }
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 53099,
+          "pidversion": 5591458,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            53099,
+            100023,
+            5591458
+          ],
+          "role": "sleeper",
+          "ppid": 49839
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 53086,
+          "pidversion": 5591441,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            53086,
+            100023,
+            5591441
+          ],
+          "role": "sleeper",
+          "ppid": 49839
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}
