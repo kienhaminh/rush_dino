@@ -3,14 +3,15 @@
 Branch: `feat/headless-command-interface`.
 Worktree: `.worktrees/headless-command-interface`.
 Base: `cff44b3` (current origin/dev at worktree creation).
-Draft PR: <https://github.com/kienhaminh/rush_dino/pull/122>.
+Merged PR: <https://github.com/kienhaminh/rush_dino/pull/122>, merge commit `88fc1d4`.
 
 ## Authorized scope
 
 Issues #91–#120, on this single worktree/branch. The user explicitly chose to
 leave Phase 1 prerequisites blocked until they merge; this branch does not implement
 #79–#88. [Machine-readable status](implementation-status.json) records all 30 tickets
-and their direct dependencies.
+and their direct dependencies. The user subsequently authorized Seatbelt/Supervisor
+validation #140/#141 after reviewing and merging PR #122.
 
 ## Completed checks
 
@@ -39,11 +40,12 @@ acceptance scenarios. It is a specification change, not a new backend validation
   including the actual C edit/build/check fixture, private channel and network scope.
 - **#93–#120:** remain blocked by the task graph while H02 is unresolved. No production
   registry, task execution, JEV or background service has been enabled in this branch.
-- As of 2026-09-26, #81/#83 are closed and their migrations are on local dev `6721079`;
-  this worktree still needs integration and verification of the required hooks.
+- As of 2026-09-26, #81/#83 are closed. PR #122 integrated dev `60b7aef` and passed
+  all three workspace gates (422 tests), then merged into dev at `88fc1d4`.
+  This selected worktree fast-forwarded to that merge before starting #140/#141.
   #84/#85/#86/#88 remain open. Phase 1 implementation stays outside this branch.
 
-No target issue is closed by this draft PR. The H02 result rejects the measured
+No target issue was closed by PR #122. The H02 result rejects the measured
 candidate, not every possible macOS implementation. A replacement ownership boundary
 must pass the gate before M1; missing confinement stays `sandbox_unavailable`.
 
@@ -85,3 +87,12 @@ cover resource policy, native membership/control, separate-owner failure and pac
 performance. Existing #98/#99/#105/#106/#107 remain the production implementation owners.
 No process probe was rerun and no production behavior changed in this documentation
 pass. Prior runtime test counts above describe earlier commits, not a fresh test run.
+
+## Validation after PR #122
+
+[#141 / S02](../seatbelt-supervisor/validation/s02/decision.md) completed the bounded
+primary-source investigation with NO-GO for the assessed candidates. The report covers
+membership, identity/control, owner death and distribution constraints; it explicitly
+leaves conditional runtime proof unsatisfied. #141 stays open as a positive-proof
+blocker, and #142/#143/#92 remain blocked. This result neither enables production nor
+claims that every possible native design is impossible.
