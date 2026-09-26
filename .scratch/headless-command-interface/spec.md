@@ -1,6 +1,9 @@
 # Headless command interface and bounded JEV execution
 
-Status: ready-for-agent, staged implementation
+Status: approved specification, staged implementation
+
+Current execution gate: M0 is blocked by H02 confinement/lifetime validation.
+See [implementation progress](implementation-progress.md) and [H02 evidence](validation/h02/decision.md).
 
 Decision: [ADR 0006](../../docs/adr/0006-headless-runtime-and-agent-command-interface.md), accepted.
 Baseline inspected: merged `dev` commit `abaa491604c7e2341308c88e649a24f9e42d507f`

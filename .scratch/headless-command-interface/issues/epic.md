@@ -83,8 +83,8 @@ Reuse #81 (unified ledger), #83 (Epoch snapshots), #84 (kill switch), #85 (Proje
 
 | Ticket | Blocked by |
 | --- | --- |
-| #91 | None — ready-for-agent |
-| #92 | None — ready-for-agent |
+| #91 | Feasibility passed; pending PR review |
+| #92 | M0 candidate NO-GO; lifetime boundary unresolved |
 | #93 | #91, #92 |
 | #94 | #93 |
 | #95 | #94, #81, #83, #85 |
@@ -145,3 +145,14 @@ Reuse #81 (unified ledger), #83 (Epoch snapshots), #84 (kill switch), #85 (Proje
 - **A27**: #94, #95, #104, #107, #116
 - **A28**: #95, #107
 - **A29**: #105, #107, #120
+
+## Implementation progress — M0 validation
+
+Work is isolated on `feat/headless-command-interface`, draft [PR #122](https://github.com/kienhaminh/rush_dino/pull/122), based on dev `cff44b3`.
+
+- #91: QuickJS feasibility validated with **30 passing process cases**, including real fixture edits/checks, resource exhaustion, asynchronous response ordering, supervisor cancellation/setup cleanup and concurrent Axum health requests. [Decision and replay evidence](https://github.com/kienhaminh/rush_dino/blob/db2335e9fd1db439e9fde785cdf894acf244e062/.scratch/headless-command-interface/validation/h01/decision.md).
+- #92: **NO-GO for the measured Seatbelt/process-group candidate.** A `setsid()` descendant kept mutating the fixture after the original group was signalled and after supervisor SIGKILL. Filesystem/credential/network/channel/build/package fixtures passed, but the lifetime boundary did not. [Measured decision](https://github.com/kienhaminh/rush_dino/blob/db2335e9fd1db439e9fde785cdf894acf244e062/.scratch/headless-command-interface/validation/h02/decision.md).
+- #93–#120 remain blocked by M0/task dependencies. No production command runtime, JEV controller or background mode is enabled.
+- The user explicitly chose to leave Phase 1 #79–#88 outside this branch. Their required dependencies stay open until they merge.
+
+No target issue is closed by this draft. The H02 result rejects this candidate, not every possible macOS backend; validate a lifetime/ownership boundary that survives group escape and supervisor failure before M1.

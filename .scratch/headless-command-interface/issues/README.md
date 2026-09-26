@@ -4,7 +4,8 @@ Source: [spec](../spec.md), [contracts](../command-contracts.md), accepted ADR 0
 
 Published: [epic #90](https://github.com/kienhaminh/rush_dino/issues/90), 30 tickets #91–#120.
 
-30 bounded tickets. H01/H02 are ready; all other tickets wait on their explicit prerequisites.
+30 bounded tickets. H01 feasibility passed; H02 produced a measured candidate NO-GO.
+H03–H30 remain blocked. See [implementation progress](../implementation-progress.md).
 Existing Phase 1 tickets #79–#88 remain their source of truth. Revalidated against merged dev `abaa491`; no implementation ticket is complete merely because the baseline merged. See the post-merge review in the parent directory.
 
 No preparatory refactor blocker is justified: SystemBroker, existing Plan domain handlers and CLI/API seams already provide the integration points. Local extractions belong to the relevant behavior slice.

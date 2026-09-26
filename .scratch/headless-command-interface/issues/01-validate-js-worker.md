@@ -2,7 +2,7 @@
 
 <!-- rushdino-headless-adr0006:H01 -->
 
-Status: ready-for-agent
+Status: validation passed; pending PR review
 Milestone: M0
 Ticket kind: validation
 
@@ -58,3 +58,11 @@ Revalidated against `abaa491604c7e2341308c88e649a24f9e42d507f` (PR #89). The sou
 - Keep each PR to this vertical slice. Name new migrations `<UTC YYYYMMDDHHMMSS>_description.sql` (the current `sqlx migrate add` format), one semantic change per file; never edit merged migrations. Extend the supported baseline schema and existing `works`/`work_*`/`workflow_*` Plan tables. Preserve concurrent edits; coordinate shared registration, startup and macOS model files with prerequisite owners.
 - Retain evidence outside cleaned temporary homes: environment/commit/backend/model/catalog manifest, redacted events/receipts, relevant before/after digests and diff, check/cleanup output, SHA-256 checksums and one replay instruction.
 - For production changes run cargo check --workspace, cargo clippy --workspace -- -D warnings, cargo test --workspace and format touched crates only. Run swift test and packaged smoke when desktop/helper packaging changes. Validation/planning-only tickets report their applicable checks and limits instead of claiming an implementation gate.
+
+## Validation result — PR #122
+
+**Feasibility passed; implementation awaits PR review/merge.** The standalone prototype has 30 passing process cases and pinned source/lock/binary hashes. It now includes a real single-threaded Axum/Tokio supervisor for concurrent health/worker-timeout evidence, distinct from production build_app integration.
+
+[Decision, limits and replay](https://github.com/kienhaminh/rush_dino/blob/db2335e9fd1db439e9fde785cdf894acf244e062/.scratch/headless-command-interface/validation/h01/decision.md) · [Machine-readable evidence](https://github.com/kienhaminh/rush_dino/blob/db2335e9fd1db439e9fde785cdf894acf244e062/.scratch/headless-command-interface/validation/h01/evidence.json).
+
+Review corrections cover malformed IPC, SIGTERM across spawn/setup, explicit heap/stack failure classification and reversed host-response ordering. Workspace check/clippy/test passed (403 tests); standalone build/clippy/fmt and process replay passed. Production integration remains blocked by #92. No production handler is registered by this prototype.

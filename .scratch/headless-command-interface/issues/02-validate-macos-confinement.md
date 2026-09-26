@@ -2,7 +2,7 @@
 
 <!-- rushdino-headless-adr0006:H02 -->
 
-Status: ready-for-agent
+Status: blocked — M0 candidate NO-GO
 Milestone: M0
 Ticket kind: validation
 
@@ -58,3 +58,16 @@ Revalidated against `abaa491604c7e2341308c88e649a24f9e42d507f` (PR #89). The sou
 - Keep each PR to this vertical slice. Name new migrations `<UTC YYYYMMDDHHMMSS>_description.sql` (the current `sqlx migrate add` format), one semantic change per file; never edit merged migrations. Extend the supported baseline schema and existing `works`/`work_*`/`workflow_*` Plan tables. Preserve concurrent edits; coordinate shared registration, startup and macOS model files with prerequisite owners.
 - Retain evidence outside cleaned temporary homes: environment/commit/backend/model/catalog manifest, redacted events/receipts, relevant before/after digests and diff, check/cleanup output, SHA-256 checksums and one replay instruction.
 - For production changes run cargo check --workspace, cargo clippy --workspace -- -D warnings, cargo test --workspace and format touched crates only. Run swift test and packaged smoke when desktop/helper packaging changes. Validation/planning-only tickets report their applicable checks and limits instead of claiming an implementation gate.
+
+## Validation result — PR #122
+
+**Blocked: M0 candidate NO-GO.** [Decision and exact replay](https://github.com/kienhaminh/rush_dino/blob/db2335e9fd1db439e9fde785cdf894acf244e062/.scratch/headless-command-interface/validation/h02/decision.md) · [Manifest](https://github.com/kienhaminh/rush_dino/blob/db2335e9fd1db439e9fde785cdf894acf244e062/.scratch/headless-command-interface/validation/h02/evidence/20260926T054030Z/manifest.json).
+
+The confined C edit/build/check, outside-file/symlink/credential denials, inherited private channel, narrow loopback grant, observed graceful/expiry cleanup and ad hoc package smoke passed their fixtures. Two hard lifetime requirements failed:
+
+1. A `setsid()` grandchild survived cancellation of the original process group and continued writing (marker 4 → 10 bytes).
+2. After SIGKILL of its supervisor, both root and detached descendant remained live; the marker grew 3 → 10 bytes.
+
+The outer harness subsequently stopped its known fixture processes and confirmed mutation ceased, deleted the synthetic keychain and removed temporary homes. No real RushDino home or credential was used. This rejects the tested candidate based on measured behavior, not solely API deprecation. Developer ID/notarized distribution and general PID-reuse-safe ownership remain unproven.
+
+Before this issue can close, validate a backend/lifetime boundary that owns every descendant despite reparenting, session changes and control-process failure. Keep dependent execution unavailable with `sandbox_unavailable`; do not weaken the accepted cleanup contract or add an unrestricted fallback.
