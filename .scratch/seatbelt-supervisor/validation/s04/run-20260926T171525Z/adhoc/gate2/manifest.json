@@ -1,0 +1,759 @@
+{
+  "gate": "S02 Seatbelt-label gate 2",
+  "decision": "FIXTURE_PASS",
+  "sources": {
+    "gate1.py": "8994d8d4134141ef6c9e4c758244ec49e587babd16afd47336afc24d7d8cbf98",
+    "gate2.py": "121e627f87fe21a2cfc56794df17ddf9969c358d1c6ec51f5eb3df00fe0c59f5",
+    "gate2_owner.py": "71eff5408f2a0a37c1bd13dbbe39d44573a82557cf49ec3aa007bf99a78d4ce7",
+    "gate2_support.py": "d62c11f5fcd4e7a44073019859a4d5f802a8cd38184be49a2a52f1be5fd7dbb0",
+    "label_actor.c": "15def57ed3ed4172c527defade95035b0bc3132483b5b0d1e2201282d2b9c148",
+    "label_scan.c": "c8b720dd7f70043be66026e02cb0ada59181f08212b9a8400ec1e78a62ad5418",
+    "label_scan_faults.c": "9f908b948cf3594438ef7f525073245a696a740b8675c5812164777bbb1a2947",
+    "label_workload.c": "24f5ece8d207e7f939c41d06b6009c00936912a38cb0c1aed0026d4fcf3efad2",
+    "sb_child.c": "65c7935a472323eb11c7217d86a81e0b1cf82f4a3453e1ef3b0a7a70f047d788"
+  },
+  "scope": "bounded fixture evidence; not production Supervisor or distribution qualification",
+  "host": {
+    "macos": "26.5.2",
+    "machine": "arm64",
+    "build": "25F84",
+    "sdk": "26.2"
+  },
+  "bounds": {
+    "stop_seconds": 5,
+    "observe_seconds": 5,
+    "memory_mb": 128,
+    "repetitions": 3,
+    "workload_seconds": 30
+  },
+  "replay": [
+    "python3",
+    "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s04/scripts/headless-lifetime/label/gate2.py",
+    "--output",
+    "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s04/.scratch/seatbelt-supervisor/validation/s04/run-20260926T171525Z/adhoc/gate2"
+  ],
+  "results": [
+    {
+      "name": "api-faults-0",
+      "verdict": "PASS",
+      "cleanup": {
+        "confirmed": true,
+        "rescue": [],
+        "failures": []
+      },
+      "evidence": "api-faults-0/result.json"
+    },
+    {
+      "name": "race-0",
+      "verdict": "PASS",
+      "cleanup": {
+        "confirmed": true,
+        "rescue": [
+          {
+            "attempt": 0,
+            "domain": "controls-sentinel",
+            "identity": {
+              "pid": 68265,
+              "pidversion": 6527734,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                68265,
+                100023,
+                6527734
+              ],
+              "role": "sleeper",
+              "ppid": 68244
+            },
+            "returncode": 0
+          },
+          {
+            "attempt": 0,
+            "domain": "controls-other",
+            "identity": {
+              "pid": 68264,
+              "pidversion": 6527732,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                68264,
+                100023,
+                6527732
+              ],
+              "role": "sleeper",
+              "ppid": 68244
+            },
+            "returncode": 0
+          }
+        ],
+        "failures": []
+      },
+      "evidence": "race-0/result.json"
+    },
+    {
+      "name": "race-1",
+      "verdict": "PASS",
+      "cleanup": {
+        "confirmed": true,
+        "rescue": [
+          {
+            "attempt": 0,
+            "domain": "controls-sentinel",
+            "identity": {
+              "pid": 68565,
+              "pidversion": 6528180,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                68565,
+                100023,
+                6528180
+              ],
+              "role": "sleeper",
+              "ppid": 68244
+            },
+            "returncode": 0
+          },
+          {
+            "attempt": 0,
+            "domain": "controls-other",
+            "identity": {
+              "pid": 68553,
+              "pidversion": 6528166,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                68553,
+                100023,
+                6528166
+              ],
+              "role": "sleeper",
+              "ppid": 68244
+            },
+            "returncode": 0
+          }
+        ],
+        "failures": []
+      },
+      "evidence": "race-1/result.json"
+    },
+    {
+      "name": "race-2",
+      "verdict": "PASS",
+      "cleanup": {
+        "confirmed": true,
+        "rescue": [
+          {
+            "attempt": 0,
+            "domain": "controls-sentinel",
+            "identity": {
+              "pid": 68767,
+              "pidversion": 6528477,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                68767,
+                100023,
+                6528477
+              ],
+              "role": "sleeper",
+              "ppid": 68244
+            },
+            "returncode": 0
+          },
+          {
+            "attempt": 0,
+            "domain": "controls-other",
+            "identity": {
+              "pid": 68755,
+              "pidversion": 6528475,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                68755,
+                100023,
+                6528475
+              ],
+              "role": "sleeper",
+              "ppid": 68244
+            },
+            "returncode": 0
+          }
+        ],
+        "failures": []
+      },
+      "evidence": "race-2/result.json"
+    },
+    {
+      "name": "sigcont-0",
+      "verdict": "PASS",
+      "cleanup": {
+        "confirmed": true,
+        "rescue": [
+          {
+            "attempt": 0,
+            "domain": "controls-sentinel",
+            "identity": {
+              "pid": 69040,
+              "pidversion": 6528914,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                69040,
+                100023,
+                6528914
+              ],
+              "role": "sleeper",
+              "ppid": 68244
+            },
+            "returncode": 0
+          },
+          {
+            "attempt": 0,
+            "domain": "controls-other",
+            "identity": {
+              "pid": 69039,
+              "pidversion": 6528912,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                69039,
+                100023,
+                6528912
+              ],
+              "role": "sleeper",
+              "ppid": 68244
+            },
+            "returncode": 0
+          }
+        ],
+        "failures": []
+      },
+      "evidence": "sigcont-0/result.json"
+    },
+    {
+      "name": "sigcont-1",
+      "verdict": "PASS",
+      "cleanup": {
+        "confirmed": true,
+        "rescue": [
+          {
+            "attempt": 0,
+            "domain": "controls-sentinel",
+            "identity": {
+              "pid": 69166,
+              "pidversion": 6529103,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                69166,
+                100023,
+                6529103
+              ],
+              "role": "sleeper",
+              "ppid": 68244
+            },
+            "returncode": 0
+          },
+          {
+            "attempt": 0,
+            "domain": "controls-other",
+            "identity": {
+              "pid": 69165,
+              "pidversion": 6529089,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                69165,
+                100023,
+                6529089
+              ],
+              "role": "sleeper",
+              "ppid": 68244
+            },
+            "returncode": 0
+          }
+        ],
+        "failures": []
+      },
+      "evidence": "sigcont-1/result.json"
+    },
+    {
+      "name": "sigcont-2",
+      "verdict": "PASS",
+      "cleanup": {
+        "confirmed": true,
+        "rescue": [
+          {
+            "attempt": 0,
+            "domain": "controls-sentinel",
+            "identity": {
+              "pid": 69302,
+              "pidversion": 6529277,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                69302,
+                100023,
+                6529277
+              ],
+              "role": "sleeper",
+              "ppid": 68244
+            },
+            "returncode": 0
+          },
+          {
+            "attempt": 0,
+            "domain": "controls-other",
+            "identity": {
+              "pid": 69301,
+              "pidversion": 6529275,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                69301,
+                100023,
+                6529275
+              ],
+              "role": "sleeper",
+              "ppid": 68244
+            },
+            "returncode": 0
+          }
+        ],
+        "failures": []
+      },
+      "evidence": "sigcont-2/result.json"
+    },
+    {
+      "name": "noise-0",
+      "verdict": "PASS",
+      "cleanup": {
+        "confirmed": true,
+        "rescue": [
+          {
+            "attempt": 0,
+            "domain": "setuid-noise",
+            "identity": {
+              "pid": 69495,
+              "pidversion": 6529541,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                69495,
+                100023,
+                6529541
+              ],
+              "role": "setuid-noise",
+              "ppid": 68244
+            },
+            "returncode": 0
+          },
+          {
+            "attempt": 0,
+            "domain": "zombie-noise",
+            "identity": {
+              "pid": 69485,
+              "pidversion": 6529528,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                69485,
+                100023,
+                6529528
+              ],
+              "role": "zombie-parent",
+              "ppid": 68244
+            },
+            "returncode": 0
+          },
+          {
+            "attempt": 0,
+            "domain": "controls-sentinel",
+            "identity": {
+              "pid": 69484,
+              "pidversion": 6529526,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                69484,
+                100023,
+                6529526
+              ],
+              "role": "sleeper",
+              "ppid": 68244
+            },
+            "returncode": 0
+          },
+          {
+            "attempt": 0,
+            "domain": "controls-other",
+            "identity": {
+              "pid": 69472,
+              "pidversion": 6529524,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                69472,
+                100023,
+                6529524
+              ],
+              "role": "sleeper",
+              "ppid": 68244
+            },
+            "returncode": 0
+          }
+        ],
+        "failures": []
+      },
+      "evidence": "noise-0/result.json"
+    },
+    {
+      "name": "adoption-controller",
+      "verdict": "PASS",
+      "cleanup": {
+        "confirmed": true,
+        "rescue": [
+          {
+            "attempt": 0,
+            "domain": "controls-sentinel",
+            "identity": {
+              "pid": 70387,
+              "pidversion": 6530629,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                70387,
+                100023,
+                6530629
+              ],
+              "role": "sleeper",
+              "ppid": 68244
+            },
+            "returncode": 0
+          },
+          {
+            "attempt": 0,
+            "domain": "controls-other",
+            "identity": {
+              "pid": 70386,
+              "pidversion": 6530627,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                70386,
+                100023,
+                6530627
+              ],
+              "role": "sleeper",
+              "ppid": 68244
+            },
+            "returncode": 0
+          }
+        ],
+        "failures": []
+      },
+      "evidence": "adoption-controller/result.json"
+    },
+    {
+      "name": "adoption-supervisor",
+      "verdict": "PASS",
+      "cleanup": {
+        "confirmed": true,
+        "rescue": [
+          {
+            "attempt": 0,
+            "domain": "controls-sentinel",
+            "identity": {
+              "pid": 70555,
+              "pidversion": 6530876,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                70555,
+                100023,
+                6530876
+              ],
+              "role": "sleeper",
+              "ppid": 68244
+            },
+            "returncode": 0
+          },
+          {
+            "attempt": 0,
+            "domain": "controls-other",
+            "identity": {
+              "pid": 70554,
+              "pidversion": 6530874,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                70554,
+                100023,
+                6530874
+              ],
+              "role": "sleeper",
+              "ppid": 68244
+            },
+            "returncode": 0
+          }
+        ],
+        "failures": []
+      },
+      "evidence": "adoption-supervisor/result.json"
+    },
+    {
+      "name": "adoption-combined",
+      "verdict": "PASS",
+      "cleanup": {
+        "confirmed": true,
+        "rescue": [
+          {
+            "attempt": 0,
+            "domain": "controls-sentinel",
+            "identity": {
+              "pid": 70747,
+              "pidversion": 6531144,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                70747,
+                100023,
+                6531144
+              ],
+              "role": "sleeper",
+              "ppid": 68244
+            },
+            "returncode": 0
+          },
+          {
+            "attempt": 0,
+            "domain": "controls-other",
+            "identity": {
+              "pid": 70746,
+              "pidversion": 6531142,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                70746,
+                100023,
+                6531142
+              ],
+              "role": "sleeper",
+              "ppid": 68244
+            },
+            "returncode": 0
+          }
+        ],
+        "failures": []
+      },
+      "evidence": "adoption-combined/result.json"
+    },
+    {
+      "name": "delegation-0",
+      "verdict": "PASS",
+      "cleanup": {
+        "confirmed": true,
+        "rescue": [
+          {
+            "attempt": 0,
+            "domain": "allowed-lookup",
+            "identity": {
+              "pid": 70934,
+              "pidversion": 6531421,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                70934,
+                100023,
+                6531421
+              ],
+              "role": "lookup",
+              "ppid": 68244
+            },
+            "returncode": 0
+          },
+          {
+            "attempt": 0,
+            "domain": "controls-sentinel",
+            "identity": {
+              "pid": 70928,
+              "pidversion": 6531406,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                70928,
+                100023,
+                6531406
+              ],
+              "role": "sleeper",
+              "ppid": 68244
+            },
+            "returncode": 0
+          },
+          {
+            "attempt": 0,
+            "domain": "controls-other",
+            "identity": {
+              "pid": 70927,
+              "pidversion": 6531404,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                70927,
+                100023,
+                6531404
+              ],
+              "role": "sleeper",
+              "ppid": 68244
+            },
+            "returncode": 0
+          }
+        ],
+        "failures": []
+      },
+      "evidence": "delegation-0/result.json"
+    },
+    {
+      "name": "extension-0",
+      "verdict": "PASS",
+      "cleanup": {
+        "confirmed": true,
+        "rescue": [
+          {
+            "attempt": 0,
+            "domain": "controls-sentinel",
+            "identity": {
+              "pid": 71061,
+              "pidversion": 6531591,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                71061,
+                100023,
+                6531591
+              ],
+              "role": "sleeper",
+              "ppid": 68244
+            },
+            "returncode": 0
+          },
+          {
+            "attempt": 0,
+            "domain": "controls-other",
+            "identity": {
+              "pid": 71060,
+              "pidversion": 6531589,
+              "token": [
+                501,
+                501,
+                20,
+                501,
+                20,
+                71060,
+                100023,
+                6531589
+              ],
+              "role": "sleeper",
+              "ppid": 68244
+            },
+            "returncode": 0
+          }
+        ],
+        "failures": []
+      },
+      "evidence": "extension-0/result.json"
+    },
+    {
+      "name": "compatibility-0",
+      "verdict": "PASS",
+      "cleanup": {
+        "confirmed": true,
+        "rescue": [],
+        "failures": []
+      },
+      "evidence": "compatibility-0/result.json"
+    }
+  ],
+  "work": "/private/tmp/rushdino-label-gate2-ttv6rkp7",
+  "complete_suite": true,
+  "cleanup_confirmed": true
+}

@@ -1,0 +1,175 @@
+{
+  "case": "crash-supervisor-before-prepare",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_workload": "4804d704a8c118a469501ca0def897ae20fd72941aaef3255a72d8dc84faa254"
+  },
+  "checks": {
+    "first": {
+      "error": "exception",
+      "detail": "FrameError('truncated')"
+    },
+    "before_restart": {
+      "supervisors": [],
+      "prepares": 0,
+      "launches": 0
+    },
+    "reconciled": {
+      "r1": "not_started"
+    },
+    "ledger_state": "not_started",
+    "retry": {
+      "mac": "6e98fb66d4de2739a14e3ba11056d0f9cbc9feb7662aa39be528798e4632528b",
+      "receipt": {
+        "cursor": 0,
+        "directory": "/private/tmp/rushdino-s03-eny66k7e/crash-supervisor-before-prepare/home/domains/85a4508cc5cfffddf88f094d",
+        "durable": true,
+        "effects": null,
+        "execution": "ex-85a4508c",
+        "nonce": "85a4508cc5cfffddf88f094d",
+        "phase": "launched",
+        "reason": null,
+        "result": null,
+        "root_exit": null,
+        "root_pid": 5001,
+        "version": 2
+      },
+      "reply_to": "start",
+      "sup_gen": 2,
+      "v": 1
+    },
+    "prepares": 1,
+    "roots": [
+      5001
+    ],
+    "journal_kinds": [
+      "generation",
+      "server",
+      "generation",
+      "server",
+      "prepare",
+      "launch"
+    ],
+    "stop": {
+      "reply": {
+        "mac": "a66272d277a93b2a23523172ae5f2733dda185fd75eff890583b3d94a0e2623a",
+        "ok": true,
+        "receipt": {
+          "cursor": 0,
+          "directory": "/private/tmp/rushdino-s03-eny66k7e/crash-supervisor-before-prepare/home/domains/85a4508cc5cfffddf88f094d",
+          "durable": true,
+          "effects": "unknown",
+          "execution": "ex-85a4508c",
+          "nonce": "85a4508cc5cfffddf88f094d",
+          "phase": "stopping",
+          "reason": "cancel",
+          "result": null,
+          "root_exit": null,
+          "root_pid": 5001,
+          "version": 3
+        },
+        "reply_to": "stop",
+        "started": true,
+        "sup_gen": 2,
+        "v": 1
+      },
+      "receipt": {
+        "cursor": 0,
+        "directory": "/private/tmp/rushdino-s03-eny66k7e/crash-supervisor-before-prepare/home/domains/85a4508cc5cfffddf88f094d",
+        "durable": true,
+        "effects": "unknown",
+        "execution": "ex-85a4508c",
+        "nonce": "85a4508cc5cfffddf88f094d",
+        "phase": "stopped",
+        "reason": "cancel",
+        "result": "confirmed_stopped",
+        "root_exit": null,
+        "root_pid": 5001,
+        "version": 4
+      },
+      "stop_seconds": 0.16351737501099706,
+      "journal": [
+        {
+          "continuous": 143335.774573,
+          "elapsed": 0.128374458,
+          "execution": "ex-85a4508c",
+          "kind": "stopped",
+          "prev": "b6d6e94563048a6fc466cf3c6ce26a72306bad293ab0f8b834f3ffad8f0c925d",
+          "reason": "cancel",
+          "requested_wall": 1790444717.089155,
+          "result": "confirmed_stopped",
+          "scanner": {
+            "elapsed_ms": 125,
+            "final_passes": 1,
+            "kill_signals": 1,
+            "members_left": 0,
+            "seen": 1,
+            "seen_alive": 0,
+            "stop": "confirmed_stopped",
+            "stop_rounds": 2,
+            "uncertain": 0
+          },
+          "seq": 8,
+          "wall": 1790444717.221495
+        }
+      ],
+      "observation": {
+        "stable": true,
+        "members_left": 0,
+        "others_continue": true,
+        "samples": 49
+      },
+      "ok": true
+    }
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 4646,
+          "pidversion": 6577507,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            4646,
+            100023,
+            6577507
+          ],
+          "role": "sleeper",
+          "ppid": 3678
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 4633,
+          "pidversion": 6577490,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            4633,
+            100023,
+            6577490
+          ],
+          "role": "sleeper",
+          "ppid": 3678
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}

@@ -1,14 +1,16 @@
 # S04 packaged Supervisor: results
 
 Date: 2026-09-26/27. Host: macOS 26.5.2 (25F84), arm64 (Apple silicon, 8 cores), Xcode
-SDK 26.2, rustc and clang as recorded in each `package.json`. Scenarios and budgets were
-declared in [failure-inventory.md](failure-inventory.md) before the code. Evidence:
-[run-20260926T162847Z](run-20260926T162847Z/summary.json) at commit `a328dbfa` (clean
-`scripts/`), 12 MiB with checksums.
+SDK 26.2, rustc 1.93.1, Apple clang 17.0.0. Scenarios and budgets were declared in
+[failure-inventory.md](failure-inventory.md) before the code. Evidence:
+[run-20260926T171525Z](run-20260926T171525Z/summary.json) at commit `69dc9ea9` (clean
+`scripts/`), 12 MiB, 2,300 checksummed files.
 
 **Decision: FIXTURE_PASS for ad-hoc and Apple Development + hardened runtime on this
 host; Developer ID/notarized is HARNESS_LIMITED (no Developer ID certificate or notary
-profile).** All review budgets are met with wide margins. Recommendation below.
+profile).** Launch and memory budgets are met with wide margins; the build budget is met
+in three of four measurements, the one miss coinciding with an equal Seatbelt-only
+slowdown under high host load. Recommendation below.
 
 ## What was packaged
 
@@ -21,7 +23,8 @@ binaries then the bundle, and records cdhashes and designated requirements.
 
 Trust chain tested:
 
-- The controller only spawns the helper from an absolute path after
+- The controller refuses to run off macOS 26 arm64, then only spawns the helper from an
+  absolute path after
   `codesign --verify --strict -R=<pinned designated requirement>` and a pinned cdhash,
   then requires protocol version 1 in `hello`. Because the helper is the bundle's main
   executable, strict verification also seals the nested scanner and workload.
@@ -33,11 +36,11 @@ Trust chain tested:
 Both modes: package verify `codesign --verify --strict --deep` OK; S03 suite against the
 native helper **34/34 PASS**; S02 Gate 2 with the bundled scanner **14/14 FIXTURE_PASS**
 (race and child-SIGCONT ×3 each, noise with live set-id `top`, adoption, delegation,
-extension, SwiftPM); identity cases **9/9 PASS**; outer cleanup confirmed.
+extension, SwiftPM); identity cases **11/11 PASS**; outer cleanup confirmed.
 
 | Identity case | Inventory | Result (both modes) |
 | --- | --- | --- |
-| verified-helper | P1 | Strict verification, cdhash and protocol OK; launch + confirmed stop |
+| verified-helper | P1, P8 | Strict verification, cdhash and protocol OK (verify 17 ms ad-hoc, 39 ms development); launch with grants + confirmed stop; the prepare record's `profile_sha256` matches the profile file and lists the granted read/write paths |
 | replaced-helper (`/usr/bin/true` copied over) | P2 | `sandbox_unavailable: helper-signature`, no helper process, no journal, no domain |
 | modified-helper (one flipped byte) | P2 | Same |
 | missing-helper / relative helper path | P3 | `sandbox_unavailable: helper-missing`, nothing spawned |
@@ -45,6 +48,7 @@ extension, SwiftPM); identity cases **9/9 PASS**; outer cleanup confirmed.
 | replaced-scanner-before-start | P5 | Bundle seal broken: `helper-signature` before the helper runs |
 | replaced-scanner-running | P5 | Scanner swapped after start: `sandbox_unavailable: scanner-mismatch`, no prepare |
 | path-untrusted | P6 | Fake `label_scan`, `sandbox-exec`, `codesign`, `ps`, `true` first on PATH: never executed; launch and stop confirmed |
+| unsupported-host-version / -arch | Q1 | Injected host `25.6/arm64` and `26.5.2/x86_64`: `sandbox_unavailable: unsupported-host`, no helper spawned, no journal |
 
 Hardened runtime (P7): every private or undocumented API used by the scanner and helper
 (`sandbox_check_by_audit_token`, `sandbox_check` by pid, `proc_pidinfo` flavor 17,
@@ -53,32 +57,39 @@ Hardened runtime (P7): every private or undocumented API used by the scanner and
 
 ## Measurements
 
-Host load: a local VM and other sessions kept the 1-minute load average at 4.9–9.2 during
-the runs (inventory target: below 4). The host was not idled because the load came from
-the operator's own work; every number below is therefore measured under contention and
-is conservative. A quiet-host rerun is a replay of `qualify.py`.
+Host load: the operator paused a local VM for the run; browser and system daemons still
+kept the 1-minute load average at 3.8–6.2 during the measurement sections (inventory
+target: below 4; the runner waited up to 10 minutes for it and then proceeded). Launch
+and memory margins are far larger than this noise; build overhead is within it.
 
 | Metric | ad-hoc | development (hardened) | Budget |
 | --- | --- | --- | --- |
-| Warm launch to first workload effect, p50 / p95: direct | 4.2 / 7.4 ms | 3.8 / 5.1 ms | — |
-| Seatbelt only | 12.6 / 16.2 ms | 12.7 / 18.4 ms | — |
-| Seatbelt + Supervisor (warm helper) | 29.0 / 36.6 ms | 30.8 / 38.8 ms | — |
-| **Added p95 vs direct** | **29.2 ms** | **33.6 ms** | ≤ 100 ms |
-| Fresh helper (verify + spawn + hello + launch), p50 / p95 | 65.8 / 93.3 ms | 78.3 / 82.0 ms | — |
-| of which verify + start, p50 | 37.1 ms | 48.2 ms | — |
-| Two concurrent tasks, launch p50 / p95 | 31.9 / 40.1 ms | 31.4 / 37.4 ms | — |
-| Stop to confirmed, one task p50 / p95 | 134 / 143 ms | 146 / 155 ms | ≤ 5 s |
-| Stop, two concurrent tasks p50 / p95 | 141 / 200 ms | 149 / 161 ms | ≤ 5 s |
-| **Helper idle RSS** | **1.6 MiB** | **1.9 MiB** | ≤ 30 MiB |
-| Helper busy RSS max / CPU (2 executions, observe loop) | 2.5 MiB / 1.4 % | 2.7 MiB / 1.8 % | — |
-| Idle CPU | < 0.2 % | 0.2 % | — |
-| 64 MiB stdout: direct / Seatbelt / Supervisor | 975 / 742 / 563 MiB/s | 1449 / 983 / 865 MiB/s | — |
-| Offline clang build (161–162 files, 3 runs, median): direct / Seatbelt / Supervisor | 11.00 / 11.22 / 11.22 s | 11.30 / 10.98 / 11.18 s | — |
-| **Build overhead vs direct** | **+2.0 %** | **−1.1 %** (noise) | ≤ 10 % |
+| Warm launch to first workload effect, p50 / p95: direct | 3.5 / 4.5 ms | 3.8 / 5.4 ms | — |
+| Seatbelt only | 10.8 / 15.0 ms | 13.0 / 19.3 ms | — |
+| Seatbelt + Supervisor (warm helper) | 27.5 / 31.3 ms | 28.1 / 33.6 ms | — |
+| **Added p95 vs direct** | **26.8 ms** | **28.2 ms** | ≤ 100 ms |
+| Fresh helper (verify + spawn + hello + launch), p50 / p95 | 59.0 / 60.9 ms | 78.5 / 81.6 ms | — |
+| of which verify + start, p50 | 32.2 ms | 49.4 ms | — |
+| Two concurrent tasks, launch p50 / p95 | 28.7 / 34.3 ms | 35.2 / 68.2 ms | — |
+| Stop to confirmed, one task p50 / p95 | 123 / 132 ms | 130 / 135 ms | ≤ 5 s |
+| Stop, two concurrent tasks p50 / p95 | 129 / 138 ms | 140 / 190 ms | ≤ 5 s |
+| **Helper idle RSS** | **1.8 MiB** | **1.9 MiB** | ≤ 30 MiB |
+| Helper busy RSS max / CPU (2 executions, observe loop) | 2.7 MiB / 2.0 % | 2.8 MiB / 1.2 % | — |
+| Idle CPU | < 0.1 % | 0.2 % | — |
+| 64 MiB stdout: direct / Seatbelt / Supervisor | 1720 / 1166 / 921 MiB/s | 2005 / 1437 / 693 MiB/s | — |
+| Offline clang build, median of 3: direct / Seatbelt / Supervisor | 11.15 / 11.00 / 11.05 s (178 files, load 5.1) | 10.45 / 11.44 / 11.52 s (146 files, load 9.5) | — |
+| **Build overhead vs direct** | **−0.9 %** | **+10.2 %** (Seatbelt-only +9.4 %) | ≤ 10 % |
+| Development build rerun ([s04-build-rerun](run-20260926T171525Z/development/s04-build-rerun/manifest.json)) | — | 9.99 / 10.04 / 9.92 s (142 files): **−0.7 %** | ≤ 10 % |
+
+The one build miss (+10.2 %) ran at load 9.5 and Seatbelt-only was slowed by the same
+amount in that run, so it is attributed to host contention rather than the Supervisor;
+the rerun on the same package is −0.7 %. Recorded per the inventory as a miss that needs
+no tuning decision unless a quiet-host rerun reproduces it. The rerun's direct median is
+9.99 s, marginally under the ≥ 10 s build target.
 
 The build runs inside the same deny-default profile as every other case, plus read access
 to the Xcode developer directory and the build script and read/write access to the
-project; all 18 builds produced the same program output. The supervised build's time
+project; every build in both modes and the rerun produced the same program output. The supervised build's time
 includes completion detection by the monitor (up to 0.1 s plus a scan).
 
 Launch cost is dominated by `sandbox-exec` (~8 ms) and the helper's per-launch preflight

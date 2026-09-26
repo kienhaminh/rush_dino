@@ -1,0 +1,20 @@
+{
+  "name": "allowed-lookup",
+  "nonce": "d010b35ccd79c3a2ede2e61e",
+  "label": "org.rushdino.validation.label.d010b35ccd79c3a2ede2e61e",
+  "control": "org.rushdino.validation.control.d010b35ccd79c3a2ede2e61e",
+  "t0": 1790445044,
+  "directory": "/private/tmp/rushdino-label-gate2-tyeldp2r/delegation-0/allowed-lookup",
+  "mode": "lookup",
+  "confined": true,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s04/.scratch/seatbelt-supervisor/validation/s04/run-20260926T171525Z/development/gate2/delegation-0/allowed-lookup.sb",
+  "profile_sha256": "4eaf9ff5a1b1a08c4c8ed263057976dd82cf02d3fa585f9a83a4522d970b042d",
+  "argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s04/.scratch/seatbelt-supervisor/validation/s04/run-20260926T171525Z/development/gate2/delegation-0/allowed-lookup.sb",
+    "/private/tmp/rushdino-s04-package-development/RushDinoS04.app/Contents/Helpers/label_workload",
+    "lookup",
+    "/private/tmp/rushdino-label-gate2-tyeldp2r/delegation-0/allowed-lookup"
+  ]
+}

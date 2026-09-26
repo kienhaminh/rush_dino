@@ -1,0 +1,7 @@
+{"pid":17204,"pidversion":6594647,"token":[501,501,20,501,20,17204,100023,6594647],"role":"busy","ppid":17171}
+{"pid":17205,"pidversion":6594648,"token":[501,501,20,501,20,17205,100023,6594648],"role":"detached-intermediate","ppid":17204}
+{"pid":17206,"pidversion":6594649,"token":[501,501,20,501,20,17206,100023,6594649],"role":"busy-fork","ppid":17204}
+{"pid":17207,"pidversion":6594650,"token":[501,501,20,501,20,17207,100023,6594650],"role":"detached-writer","ppid":17205}
+{"pid":17208,"pidversion":6594651,"token":[501,501,20,501,20,17208,100023,6594651],"role":"busy-fork","ppid":17204}
+{"pid":17209,"pidversion":6594652,"token":[501,501,20,501,20,17209,100023,6594652],"role":"busy-fork","ppid":17204}
+{"pid":17212,"pidversion":6594656,"token":[501,501,20,501,20,17212,100023,6594656],"role":"busy-fork","ppid":17204}
