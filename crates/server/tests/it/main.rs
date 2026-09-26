@@ -17,6 +17,7 @@ mod prompt_caching_e2e;
 mod provider_routes;
 mod spend_cap;
 mod system_smoke;
+mod trace_autonomous;
 mod traces;
 mod usage_cache_metrics;
 mod ws_chat_overrides;

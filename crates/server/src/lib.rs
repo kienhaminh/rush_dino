@@ -16,6 +16,7 @@ pub mod secret_vault;
 mod startup;
 pub mod state;
 mod system_broker;
+mod trace_retention;
 mod usage_pricing;
 pub mod ws;
 

@@ -19,6 +19,7 @@ impl PlanStore {
     }
 
     pub(crate) async fn graph_get(&self, owner: &str, work: &str) -> Result<Value, StoreError> {
+        let trace_id = crate::orchestration::plan_trace::trace_id(work);
         let mut tx = self.pool.begin().await?;
         let row=sqlx::query("SELECT w.* FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.owner_id=? AND w.work_id=?").bind(owner).bind(work).fetch_optional(&mut *tx).await?.ok_or(StoreError::NotFound)?;
         let revision: String = row.get("revision_id");
@@ -77,8 +78,8 @@ impl PlanStore {
             }
             _ => {}
         }
-        let attempts:Vec<Value>=rows.iter().map(|r|json!({"attemptId":r.get::<String,_>("attempt_id"),"revisionId":r.get::<String,_>("revision_id"),"nodeId":r.get::<String,_>("node_id"),"ordinal":r.get::<i64,_>("ordinal"),"status":r.get::<String,_>("status"),"output":r.get::<Option<String>,_>("output"),"error":r.get::<Option<String>,_>("error"),"outputDigest":r.get::<Option<String>,_>("output_digest"),"startedAt":r.get::<String,_>("started_at"),"completedAt":r.get::<Option<String>,_>("completed_at")})).collect();
-        let result = json!({"planId":work,"objective":graph.objective,"state":state,"reason":reason,"planVersion":row.get::<i64,_>("work_version"),"eventCursor":row.get::<i64,_>("event_cursor"),"revisionId":revision,"conversationId":row.get::<Option<String>,_>("conversation_id"),"createdAt":row.get::<String,_>("created_at"),"updatedAt":row.get::<String,_>("updated_at"),"graph":graph,"verificationMethod":"model_assessed_with_source_quotes","attempts":attempts,"availableActions":actions,"uiTarget":format!("rushdino://plans/{work}")});
+        let attempts:Vec<Value>=rows.iter().map(|r|json!({"attemptId":r.get::<String,_>("attempt_id"),"revisionId":r.get::<String,_>("revision_id"),"nodeId":r.get::<String,_>("node_id"),"ordinal":r.get::<i64,_>("ordinal"),"status":r.get::<String,_>("status"),"output":r.get::<Option<String>,_>("output"),"error":r.get::<Option<String>,_>("error"),"outputDigest":r.get::<Option<String>,_>("output_digest"),"startedAt":r.get::<String,_>("started_at"),"completedAt":r.get::<Option<String>,_>("completed_at"),"traceId":trace_id})).collect();
+        let result = json!({"planId":work,"objective":graph.objective,"state":state,"reason":reason,"planVersion":row.get::<i64,_>("work_version"),"eventCursor":row.get::<i64,_>("event_cursor"),"revisionId":revision,"conversationId":row.get::<Option<String>,_>("conversation_id"),"createdAt":row.get::<String,_>("created_at"),"updatedAt":row.get::<String,_>("updated_at"),"graph":graph,"verificationMethod":"model_assessed_with_source_quotes","attempts":attempts,"traceId":(!rows.is_empty()).then_some(&trace_id),"availableActions":actions,"uiTarget":format!("rushdino://plans/{work}")});
         tx.commit().await?;
         Ok(result)
     }
@@ -88,6 +89,7 @@ impl PlanStore {
     /// terminal attempt decides between `running`, `unknown`, `failed` and
     /// `pending`. Output blobs stay with `graph_get` and `graph_node_attempts`.
     pub(crate) async fn graph_nodes(&self, owner: &str, work: &str) -> Result<Value, StoreError> {
+        let trace_id = crate::orchestration::plan_trace::trace_id(work);
         let mut tx = self.pool.begin().await?;
         let row = sqlx::query("SELECT revision_id FROM works WHERE owner_id=? AND work_id=?")
             .bind(owner)
@@ -134,7 +136,7 @@ impl PlanStore {
                     .iter()
                     .rev()
                     .find_map(|row| row.get::<Option<String>, _>("error"));
-                json!({"nodeId":node.id,"capability":node.capability,"agentId":node.agent_id,"dependsOn":node.depends_on,"inputs":node.inputs,"outputs":node.outputs,"status":status,"attempts":node_attempts.len(),"lastError":last_error})
+                json!({"nodeId":node.id,"capability":node.capability,"agentId":node.agent_id,"dependsOn":node.depends_on,"inputs":node.inputs,"outputs":node.outputs,"status":status,"attempts":node_attempts.len(),"lastError":last_error,"traceId":(!node_attempts.is_empty()).then_some(&trace_id)})
             })
             .collect::<Vec<_>>();
         tx.commit().await?;
@@ -170,9 +172,10 @@ impl PlanStore {
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;
+        let trace_id = crate::orchestration::plan_trace::trace_id(work);
         let items = rows
             .iter()
-            .map(|row| json!({"attemptId":row.get::<String,_>("attempt_id"),"revisionId":row.get::<String,_>("revision_id"),"nodeId":row.get::<String,_>("node_id"),"ordinal":row.get::<i64,_>("ordinal"),"status":row.get::<String,_>("status"),"output":row.get::<Option<String>,_>("output"),"error":row.get::<Option<String>,_>("error"),"outputDigest":row.get::<Option<String>,_>("output_digest"),"startedAt":row.get::<String,_>("started_at"),"completedAt":row.get::<Option<String>,_>("completed_at")}))
+            .map(|row| json!({"attemptId":row.get::<String,_>("attempt_id"),"revisionId":row.get::<String,_>("revision_id"),"nodeId":row.get::<String,_>("node_id"),"ordinal":row.get::<i64,_>("ordinal"),"status":row.get::<String,_>("status"),"output":row.get::<Option<String>,_>("output"),"error":row.get::<Option<String>,_>("error"),"outputDigest":row.get::<Option<String>,_>("output_digest"),"startedAt":row.get::<String,_>("started_at"),"completedAt":row.get::<Option<String>,_>("completed_at"),"traceId":trace_id}))
             .collect::<Vec<_>>();
         Ok(json!({"planId":work,"nodeId":node,"attempts":items}))
     }

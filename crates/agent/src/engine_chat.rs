@@ -20,6 +20,17 @@ impl crate::engine::AgentEngine {
     /// conversations; the desktop conversation only runs through the queued
     /// `submit_*_run` paths so turns never interleave.
     pub async fn chat(&self, conversation_id: &str, user_input: &str) -> Result<ChatResponse> {
+        self.chat_traced(conversation_id, user_input, None).await
+    }
+
+    /// Runs the turn under `trace` when given (the caller owns its close);
+    /// otherwise the turn opens and closes its own request root.
+    pub async fn chat_traced(
+        &self,
+        conversation_id: &str,
+        user_input: &str,
+        trace: Option<std::sync::Arc<crate::tracing::TraceContext>>,
+    ) -> Result<ChatResponse> {
         if conversation_id == DESKTOP_CONVERSATION_ID {
             return Err(AppError::Validation(
                 "the desktop conversation only accepts queued runs".to_owned(),
@@ -132,15 +143,18 @@ impl crate::engine::AgentEngine {
             rushdino_common::config::AuthMethod::OAuth => "oauth",
             rushdino_common::config::AuthMethod::None => "none",
         };
-        let trace = crate::tracing::TraceContext::new(
-            self.tracer.clone(),
-            uuid::Uuid::new_v4().to_string(),
-            Some(conversation_id.to_owned()),
-            self.provider_name.clone(),
-            self.provider.model().to_owned(),
-            auth_method_db,
-            Some(user_input),
-        );
+        let owns_trace = trace.is_none();
+        let trace = trace.unwrap_or_else(|| {
+            crate::tracing::TraceContext::new(
+                self.tracer.clone(),
+                uuid::Uuid::new_v4().to_string(),
+                Some(conversation_id.to_owned()),
+                self.provider_name.clone(),
+                self.provider.model().to_owned(),
+                auth_method_db,
+                Some(user_input),
+            )
+        });
         let loop_result = crate::spend::ensure(
             &self.spend,
             crate::spend::Origin::Background,
@@ -155,14 +169,15 @@ impl crate::engine::AgentEngine {
                     &effective_config,
                     None,
                     None,
-                    Some(trace.as_ref()),
+                    Some(&trace),
                 ),
             ),
         )
         .await;
         match &loop_result {
-            Ok((response, _, _)) => trace.finish_ok(Some(&response.content)),
-            Err(err) => trace.finish_error(Some(&err.to_string())),
+            Ok((response, _, _)) if owns_trace => trace.finish_ok(Some(&response.content)),
+            Err(err) if owns_trace => trace.finish_error(Some(&err.to_string())),
+            _ => {}
         }
         let (response, all_messages, timing_records) = loop_result?;
 

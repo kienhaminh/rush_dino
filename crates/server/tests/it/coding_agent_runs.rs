@@ -248,12 +248,75 @@ async fn coding_agent_tool_runs_claude_code_through_the_approval_gate() {
         "{refused}"
     );
 
+    let spans = coding_agent_spans(&base, 4).await;
+    let by_prompt = |prompt: &str| {
+        spans
+            .iter()
+            .find(|span| span["inputExcerpt"] == prompt)
+            .unwrap_or_else(|| panic!("coding_agent_run for {prompt:?}: {spans:?}"))
+    };
+    let approved_span = by_prompt("print 42");
+    assert_eq!(approved_span["status"], "ok", "{approved_span}");
+    assert_eq!(approved_span["name"], "claude-code");
+    assert!(
+        approved_span["durationMs"].as_i64().is_some(),
+        "{approved_span}"
+    );
+    let hang_span = by_prompt("HANG");
+    assert_eq!(hang_span["status"], "error", "{hang_span}");
+    assert_eq!(hang_span["failureClass"], "timeout", "{hang_span}");
+    assert!(
+        hang_span["durationMs"].as_i64().unwrap_or(0) >= 2_000,
+        "{hang_span}"
+    );
+    let refused_span = by_prompt("edit everything");
+    assert_eq!(refused_span["status"], "error", "{refused_span}");
+    assert_eq!(refused_span["failureClass"], "tool_error", "{refused_span}");
+
     let artifact = json!({
         "approved": approved,
         "denied": denied,
         "timed_out": timed_out,
         "refused": refused,
+        "spans": spans,
     });
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("coding_agent_runs.json");
     std::fs::write(&path, serde_json::to_string_pretty(&artifact).unwrap()).expect("artifact");
+}
+
+/// `coding_agent_run` spans from desktop turn traces, each parented to its turn root.
+async fn coding_agent_spans(base: &str, expected: usize) -> Vec<Value> {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let list: Value =
+                reqwest::get(format!("{base}/api/traces?conversationId=desktop&limit=50"))
+                    .await
+                    .expect("list traces")
+                    .json()
+                    .await
+                    .expect("traces json");
+            let mut spans = Vec::new();
+            for root in list["items"].as_array().cloned().unwrap_or_default() {
+                let trace_id = root["traceId"].as_str().unwrap_or_default();
+                let detail: Value = reqwest::get(format!("{base}/api/traces/{trace_id}"))
+                    .await
+                    .expect("get trace")
+                    .json()
+                    .await
+                    .expect("trace json");
+                for span in detail["spans"].as_array().cloned().unwrap_or_default() {
+                    if span["kind"] == "coding_agent_run" {
+                        assert_eq!(span["parentSpanId"], root["rootSpanId"], "{span}");
+                        spans.push(span);
+                    }
+                }
+            }
+            if spans.len() == expected && spans.iter().all(|s| s["status"] != "running") {
+                return spans;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("coding agent spans close")
 }

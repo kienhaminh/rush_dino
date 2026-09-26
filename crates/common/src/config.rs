@@ -157,10 +157,13 @@ pub struct McpServerConfig {
 
 /// Local span store and trace API settings (P1-A1).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct TracingConfig {
     pub enabled: bool,
     pub max_excerpt_bytes: usize,
     pub channel_capacity: usize,
+    /// Days to keep detailed spans before rollup deletes them.
+    pub retention_days: u32,
 }
 
 impl Default for TracingConfig {
@@ -169,6 +172,7 @@ impl Default for TracingConfig {
             enabled: true,
             max_excerpt_bytes: 4096,
             channel_capacity: 1024,
+            retention_days: 30,
         }
     }
 }

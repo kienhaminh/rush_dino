@@ -49,8 +49,11 @@ pub struct TreeNode {
 pub struct TraceRootDto {
     pub trace_id: String,
     pub root_span_id: String,
+    pub kind: String,
     pub name: String,
     pub status: String,
+    pub failure_class: Option<String>,
+    pub cron_job_id: Option<String>,
     pub conversation_id: Option<String>,
     pub plan_id: Option<String>,
     pub agent_id: Option<String>,
@@ -73,6 +76,7 @@ pub struct TraceListFilter {
     pub conversation_id: Option<String>,
     pub plan_id: Option<String>,
     pub agent_id: Option<String>,
+    pub cron_job_id: Option<String>,
     pub from: Option<String>,
     pub to: Option<String>,
     pub limit: i64,
@@ -124,7 +128,8 @@ pub async fn list_roots(
     let offset = filter.offset.max(0);
     let rows = sqlx::query(
         "SELECT \
-           r.trace_id AS trace_id, r.span_id AS root_span_id, r.name AS name, r.status AS status, \
+           r.trace_id AS trace_id, r.span_id AS root_span_id, r.kind AS kind, r.name AS name, \
+           r.status AS status, r.failure_class AS failure_class, r.cron_job_id AS cron_job_id, \
            r.conversation_id AS conversation_id, r.plan_id AS plan_id, r.agent_id AS agent_id, \
            r.provider AS provider, r.model AS model, r.duration_ms AS duration_ms, \
            r.started_at AS started_at, r.ended_at AS ended_at, \
@@ -142,6 +147,7 @@ pub async fn list_roots(
            AND (?4 IS NULL OR r.agent_id = ?4) \
            AND (?5 IS NULL OR r.started_at >= ?5) \
            AND (?6 IS NULL OR r.started_at < ?6) \
+           AND (?9 IS NULL OR r.cron_job_id = ?9) \
          ORDER BY r.created_at DESC, r.span_id DESC \
          LIMIT ?7 OFFSET ?8",
     )
@@ -153,6 +159,7 @@ pub async fn list_roots(
     .bind(filter.to.as_deref())
     .bind(limit)
     .bind(offset)
+    .bind(filter.cron_job_id.as_deref())
     .fetch_all(pool)
     .await?;
     let total: i64 = sqlx::query_scalar(
@@ -163,7 +170,8 @@ pub async fn list_roots(
            AND (?3 IS NULL OR r.plan_id = ?3) \
            AND (?4 IS NULL OR r.agent_id = ?4) \
            AND (?5 IS NULL OR r.started_at >= ?5) \
-           AND (?6 IS NULL OR r.started_at < ?6)",
+           AND (?6 IS NULL OR r.started_at < ?6) \
+           AND (?7 IS NULL OR r.cron_job_id = ?7)",
     )
     .bind(filter.status.as_deref())
     .bind(filter.conversation_id.as_deref())
@@ -171,6 +179,7 @@ pub async fn list_roots(
     .bind(filter.agent_id.as_deref())
     .bind(filter.from.as_deref())
     .bind(filter.to.as_deref())
+    .bind(filter.cron_job_id.as_deref())
     .fetch_one(pool)
     .await?;
     let items = rows
@@ -178,8 +187,11 @@ pub async fn list_roots(
         .map(|row| TraceRootDto {
             trace_id: row.get("trace_id"),
             root_span_id: row.get("root_span_id"),
+            kind: row.get("kind"),
             name: row.get("name"),
             status: row.get("status"),
+            failure_class: row.get("failure_class"),
+            cron_job_id: row.get("cron_job_id"),
             conversation_id: row.get("conversation_id"),
             plan_id: row.get("plan_id"),
             agent_id: row.get("agent_id"),

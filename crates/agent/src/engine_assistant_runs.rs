@@ -436,7 +436,7 @@ impl crate::engine::AgentEngine {
                     &effective_config,
                     internal_tx,
                     Some(run_id.as_str()),
-                    Some(trace.as_ref()),
+                    Some(&trace),
                 ),
             )
             .await
@@ -451,7 +451,7 @@ impl crate::engine::AgentEngine {
                     &effective_config,
                     Some(internal_tx),
                     Some(run_id.as_str()),
-                    Some(trace.as_ref()),
+                    Some(&trace),
                 ),
             )
             .await

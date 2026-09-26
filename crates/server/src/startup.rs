@@ -137,6 +137,7 @@ impl ServerServices {
             }
         });
         spawn_cron_runtime(runtime_state.clone());
+        crate::trace_retention::spawn_trace_retention(runtime_state.clone());
 
         // Always enable rate limiting
         let rate_limiters = Some(Arc::new(EndpointLimiters::new()));
