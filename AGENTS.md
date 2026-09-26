@@ -31,7 +31,7 @@ RushDino is a local AI assistant platform: a Rust workspace with an Axum API ser
   mkdir -p .worktrees/<topic>/.cargo && cp .cargo/config.toml .worktrees/<topic>/.cargo/
   cp -c -R target .worktrees/<topic>/target   # APFS clone: third-party crates are not rebuilt
   ```
-  A worktree adds about 1.2 GB once built. Keep at most three at a time and run `git worktree remove .worktrees/<topic>` after the branch merges.
+  A worktree adds about 1.2 GB once built. Keep at most five at a time and run `git worktree remove .worktrees/<topic>` after the branch merges.
 - CI gate, all three must be green before calling work done:
   ```bash
   cargo check --workspace
