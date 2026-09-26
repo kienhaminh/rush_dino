@@ -14,7 +14,7 @@ use reqwest::Response;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use rushdino_common::models::ToolCall;
+use rushdino_common::{models::ToolCall, ProviderFailure};
 
 use crate::types::{ChatChunk, ToolDefinition, Usage};
 
@@ -226,7 +226,14 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
     let mut item_to_call: HashMap<String, String> = HashMap::new();
 
     while let Some(item) = stream.next().await {
-        let Ok(chunk) = item else { break };
+        let chunk = match item {
+            Ok(chunk) => chunk,
+            Err(e) => {
+                let failure = ProviderFailure::stream(format!("stream dropped: {e}"));
+                let _ = tx.send(ChatChunk::failed(failure)).await;
+                return;
+            }
+        };
         buffer.push_str(&String::from_utf8_lossy(&chunk));
 
         // Split on double-newline (SSE event delimiter)
@@ -249,6 +256,7 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                             thinking_delta: None,
                             total_ms: None,
                             ttft_ms: None,
+                            error: None,
                         })
                         .await;
                     return;
@@ -315,6 +323,7 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                                     thinking_delta: None,
                                     total_ms: None,
                                     ttft_ms: None,
+                                    error: None,
                                 })
                                 .await;
                         }
@@ -337,6 +346,7 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                                     thinking_delta: None,
                                     total_ms: None,
                                     ttft_ms: None,
+                                    error: None,
                                 })
                                 .await;
                         }
@@ -424,6 +434,7 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                                             thinking_delta: None,
                                             total_ms: None,
                                             ttft_ms: None,
+                                            error: None,
                                         })
                                         .await;
                                 }
@@ -461,6 +472,7 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                                 thinking_delta: None,
                                 total_ms: None,
                                 ttft_ms: None,
+                                error: None,
                             })
                             .await;
                         return;
@@ -476,32 +488,19 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                             .get("message")
                             .and_then(Value::as_str)
                             .unwrap_or("Unknown error");
-                        let _ = tx
-                            .send(ChatChunk {
-                                delta: format!("Error {code}: {msg}"),
-                                tool_calls: vec![],
-                                done: true,
-                                usage: None,
-                                thinking_delta: None,
-                                total_ms: None,
-                                ttft_ms: None,
-                            })
-                            .await;
+                        let failure =
+                            ProviderFailure::stream(format!("stream error {code}: {msg}"));
+                        let _ = tx.send(ChatChunk::failed(failure)).await;
                         return;
                     }
 
                     "response.failed" => {
-                        let _ = tx
-                            .send(ChatChunk {
-                                delta: "Response failed".to_owned(),
-                                tool_calls: vec![],
-                                done: true,
-                                usage: None,
-                                thinking_delta: None,
-                                total_ms: None,
-                                ttft_ms: None,
-                            })
-                            .await;
+                        let message = event
+                            .pointer("/response/error/message")
+                            .and_then(Value::as_str)
+                            .unwrap_or("response failed");
+                        let failure = ProviderFailure::stream(format!("stream error: {message}"));
+                        let _ = tx.send(ChatChunk::failed(failure)).await;
                         return;
                     }
 
@@ -517,6 +516,7 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                                     thinking_delta: Some(text.to_owned()),
                                     total_ms: None,
                                     ttft_ms: None,
+                                    error: None,
                                 })
                                 .await;
                         }
@@ -528,18 +528,8 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
         }
     }
 
-    // Stream ended without explicit done / completed event
-    let _ = tx
-        .send(ChatChunk {
-            delta: String::new(),
-            tool_calls: vec![],
-            done: true,
-            usage: None,
-            thinking_delta: None,
-            total_ms: None,
-            ttft_ms: None,
-        })
-        .await;
+    let failure = ProviderFailure::stream("stream ended before the response completed");
+    let _ = tx.send(ChatChunk::failed(failure)).await;
 }
 
 #[cfg(test)]

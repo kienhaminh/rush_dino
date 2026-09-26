@@ -4,15 +4,26 @@ use rushdino_providers::types::ChatResponse;
 
 use super::{context::TraceContext, types::SpanStatus};
 
-pub fn note_llm_call<E: std::fmt::Display>(
+pub fn note_llm_call(
     trace: Option<&std::sync::Arc<TraceContext>>,
     request_excerpt: &str,
-    result: &std::result::Result<ChatResponse, E>,
+    result: &rushdino_common::Result<ChatResponse>,
     started: Instant,
 ) {
     match result {
         Ok(resp) => note_llm_ok(trace, request_excerpt, resp, started),
-        Err(err) => note_llm_err(trace, request_excerpt, &err.to_string(), started),
+        Err(err) => note_llm_failure(trace, request_excerpt, err, started),
+    }
+}
+
+pub fn note_llm_failure(
+    trace: Option<&std::sync::Arc<TraceContext>>,
+    request_excerpt: &str,
+    error: &rushdino_common::AppError,
+    started: Instant,
+) {
+    if let Some(trace) = trace {
+        trace.record_llm_failure(request_excerpt, error, started.elapsed().as_millis() as i64);
     }
 }
 

@@ -22,6 +22,7 @@ mod project_caps;
 mod projects;
 mod prompt_caching_e2e;
 mod prompt_epochs;
+mod provider_errors;
 mod provider_routes;
 mod spend_cap;
 mod system_smoke;

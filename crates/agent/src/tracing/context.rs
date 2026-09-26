@@ -320,6 +320,44 @@ impl TraceContext {
         self.store.record(span);
     }
 
+    /// Records a failed LLM call; a provider failure also tags this span.
+    pub fn record_llm_failure(
+        &self,
+        request_excerpt: &str,
+        error: &rushdino_common::AppError,
+        duration_ms: i64,
+    ) {
+        let message = format!("llm error: {error}");
+        let mut span = self.leaf(SpanKind::LlmCall, "llm_call", SpanStatus::Error);
+        let class = match error {
+            rushdino_common::AppError::ProviderFailed(failure) => {
+                let attributes = serde_json::json!({
+                    "errorKind": failure.kind.as_str(),
+                    "httpStatus": failure.http_status,
+                });
+                span.attributes_json = Some(attributes.to_string());
+                self.set_attribute("errorKind", attributes["errorKind"].clone());
+                if let Some(status) = failure.http_status {
+                    self.set_attribute("httpStatus", status.into());
+                }
+                Some(match failure.kind {
+                    rushdino_common::ProviderErrorKind::Timeout => FailureClass::Timeout,
+                    _ => FailureClass::ProviderError,
+                })
+            }
+            _ => classify(&message, Some(FailureClass::ProviderError)),
+        };
+        span.failure_class = class.map(|class| class.as_str().to_owned());
+        self.note_child_failure(&span.span_id, class);
+        span.provider = Some(self.provider.clone());
+        span.model = Some(self.model.clone());
+        span.auth_method = Some(self.auth_method.clone());
+        span.duration_ms = Some(duration_ms);
+        span.input_excerpt = Some(request_excerpt.to_owned());
+        span.output_excerpt = Some(message);
+        self.store.record(span);
+    }
+
     pub fn record_tool_call(
         &self,
         tool_name: &str,
