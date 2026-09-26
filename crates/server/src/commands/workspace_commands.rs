@@ -217,17 +217,19 @@ impl CommandHandler for Status {
                     };
                     let scan = scan_git(&open, &repo)?;
                     let mut changes = compare(&scan);
+                    let digest = identity(&json!({"head": scan.head}), &changes);
+                    let total = changes.len();
+                    changes.truncate(limit);
                     fill_head_digests(&repo, &mut changes)?;
-                    let anchor = json!({"head": scan.head});
                     Ok(json!({
                         "kind": "project_folder",
                         "repository": repository(&scan.head, &scan.branch),
-                        "dirty": !changes.is_empty(),
-                        "changes": changes.iter().take(limit).map(change_json).collect::<Vec<_>>(),
-                        "totalChanges": changes.len(),
-                        "truncated": changes.len() > limit,
+                        "dirty": total > 0,
+                        "changes": changes.iter().map(change_json).collect::<Vec<_>>(),
+                        "totalChanges": total,
+                        "truncated": total > limit,
                         "excluded": excluded_json(&scan.excluded, limit),
-                        "snapshot": {"digest": identity(&anchor, &changes)},
+                        "snapshot": {"digest": digest},
                     }))
                 })
                 .await?
