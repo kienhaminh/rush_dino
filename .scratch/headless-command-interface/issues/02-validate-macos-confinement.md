@@ -24,6 +24,12 @@ Relevant sections: §§6–7, 9, 14. Public terminology is Plan; command tasks/p
 
 Issue closure with NO-GO does not satisfy these prerequisites.
 
+Validation update (2026-09-26, PR #152): #140 has a
+[bounded resource PASS](../../seatbelt-supervisor/validation/s01/decision.md), pending
+review/merge. #141 completed its [capability investigation](../../seatbelt-supervisor/validation/s02/decision.md)
+with NO-GO for the assessed candidates. Positive native lifetime proof is still absent;
+#142/#143 and this gate remain blocked. Original lifetime counterexamples are unchanged.
+
 ## Outcome and scope
 
 Prototype the actual supported macOS confinement backend, private supervisor/CLI channel and process ownership/termination path using real shell/toolchain children and grandchildren. Prove a useful edit/build/test workload can run with explicit roots, scratch, read-only toolchains and denied ambient authority.

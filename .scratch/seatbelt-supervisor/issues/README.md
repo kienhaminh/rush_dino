@@ -26,7 +26,9 @@ code. S00 is an index only, not a blocker that requires its children to be compl
 Ticket closure with NO-GO never satisfies a positive-evidence dependency. S02 stops
 with an explicit blocker if no viable native primitive can be justified.
 
-Initially only S01/S02 received `ready-for-agent`. S02's
+Initially only S01/S02 received `ready-for-agent`. S01 now has a
+[bounded resource PASS](../validation/s01/decision.md), pending PR #152 review/merge.
+S02's
 [bounded capability investigation](../validation/s02/decision.md) is now NO-GO and
 its readiness is removed; conditional runtime proof remains unsatisfied. New tickets do not implement Phase 1, enable
 background operation (#118–#120), replace Plan/Playbook, or modify other worktrees.

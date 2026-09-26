@@ -90,9 +90,18 @@ pass. Prior runtime test counts above describe earlier commits, not a fresh test
 
 ## Validation after PR #122
 
+Follow-up PR: <https://github.com/kienhaminh/rush_dino/pull/152>.
+
 [#141 / S02](../seatbelt-supervisor/validation/s02/decision.md) completed the bounded
 primary-source investigation with NO-GO for the assessed candidates. The report covers
 membership, identity/control, owner death and distribution constraints; it explicitly
 leaves conditional runtime proof unsatisfied. #141 stays open as a positive-proof
 blocker, and #142/#143/#92 remain blocked. This result neither enables production nor
 claims that every possible native design is impossible.
+
+[#140 / S01](../seatbelt-supervisor/validation/s01/decision.md) passes eight bounded
+resource groups on the recorded arm64 host, including real edit/build/check, protected
+roots inside the project, inherited authority, Keychain, network and ambient launchd
+delegation. The final replay includes 1,000 concurrent symlink reads and confirmed
+fixture cleanup. Production channel integration and packaged qualification are separate;
+S01 does not change S02's NO-GO or unblock #142/#143/#92.

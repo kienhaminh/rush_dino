@@ -431,6 +431,17 @@
       "evidence": "../seatbelt-supervisor/validation/s02/decision.md",
       "runtimeProof": "not_run_no_qualified_candidate",
       "productionEnabled": false
+    },
+    "validationPullRequest": "https://github.com/kienhaminh/rush_dino/pull/152",
+    "S01": {
+      "issue": 140,
+      "status": "resource_validation_passed_pending_pr_merge",
+      "evidence": "../seatbelt-supervisor/validation/s01/decision.md",
+      "manifest": "../seatbelt-supervisor/validation/s01/20260926T085140445306Z/manifest.json",
+      "passedGroups": 8,
+      "productionEnabled": false,
+      "interruptionCheck": "../seatbelt-supervisor/validation/s01/interruption/20260926T085145470587Z/interruption-check.json",
+      "startupInterruptionCheck": "../seatbelt-supervisor/validation/s01/interruption/20260926T085107748155Z/interruption-check.json"
     }
   },
   "externalPrerequisiteStatus": {
