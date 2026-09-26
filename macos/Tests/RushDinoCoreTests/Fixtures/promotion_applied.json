@@ -1,0 +1,42 @@
+{
+ "changes": [
+  {
+   "disable": [
+    "plan-orchestration"
+   ],
+   "enable": [],
+   "kind": "skills"
+  },
+  {
+   "kind": "userPreferences",
+   "to": "# User\n\nPrefers terse answers with numbers first.\n"
+  }
+ ],
+ "createdAt": "2026-09-26T17:16:01.954454+00:00",
+ "decidedAt": "2026-09-26T17:16:01.957618+00:00",
+ "digestAfter": "f165fa83644e10e6470415f4e9d71510596e1b03370cb3d6488471e0131b7a3a",
+ "digestBefore": "fd3093bdc75b98585212624674abb358d2876b72671a4d516f618b06d97a842e",
+ "experimentId": "exp_9379436623c448d48ce99d22a97bc9b7",
+ "files": [
+  {
+   "after": "host = \"127.0.0.1\"\nport = 28847\nlog_level = \"info\"\nactive_provider = \"ollama\"\ndefault_profile_id = \"mock-a\"\nfallback_profile_ids = []\ndata_dir = \"/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/.tmpvc6TOm\"\ndb_path = \"/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/.tmpvc6TOm/data.db\"\nbrave_search_endpoint = \"https://api.search.brave.com/res/v1/web/search\"\nmcp_servers = []\n\n[[profiles]]\nid = \"mock-a\"\nname = \"mock-a\"\nprovider_kind = \"openai\"\nauth_method = \"apikey\"\ndefault_model = \"gpt-6-astra\"\nbase_url = \"http://127.0.0.1:61236/v1\"\n\n[ollama]\nbase_url = \"http://localhost:11434/v1\"\nmodel = \"llama3.2:latest\"\n\n[openai]\nmodel = \"gpt-5.6-terra\"\n\n[anthropic]\nmodel = \"claude-sonnet-5\"\n\n[security]\ntls_mode = \"proxy\"\nallowed_origins = [\"http://localhost:3000\", \"http://localhost:28847\"]\nhmac_auth_enabled = false\nallowed_external_hosts = []\ntrusted_proxies = []\n\n[execution.shell_exec_sandbox]\nenabled = true\nworkspace_root = \"workspaces\"\nallow_network = false\nextra_write_roots = []\n\n[knowledge_graph]\nenabled = false\nauto_context = true\nmax_context_facts = 12\nmax_extraction_chars = 4000\n\n[bootstrap]\n\n[agent]\n\n[coding_agents]\nbin_dirs = []\n\n[tracing]\nenabled = true\nmax_excerpt_bytes = 4096\nchannel_capacity = 1024\nretention_days = 30\n\n[limits]\nconsecutive_failures_before_pause = 3\nrepeated_tool_calls = 3\n\n[prompt]\nepoch_window = \"04:00\"\n\n[experiments]\ndaily_usd = 5.0\ndaily_tokens = 2000000\nrepeats = 3\nmax_parallel = 2\nmax_workspace_bytes = 1073741824\nmax_workspace_files = 20000\nartifact_retention_days = 7\n\n[capabilities]\ndisabled_skills = [\"plan-orchestration\"]\ndisabled_tools = []\n\n[compaction]\nthreshold = 0.75\nkeep_recent = 0.4\n",
+   "before": "host = \"127.0.0.1\"\nport = 28847\nlog_level = \"info\"\nactive_provider = \"ollama\"\ndefault_profile_id = \"mock-a\"\nfallback_profile_ids = []\ndata_dir = \"/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/.tmpvc6TOm\"\ndb_path = \"/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/.tmpvc6TOm/data.db\"\nbrave_search_endpoint = \"https://api.search.brave.com/res/v1/web/search\"\nmcp_servers = []\n\n[[profiles]]\nid = \"mock-a\"\nname = \"mock-a\"\nprovider_kind = \"openai\"\nauth_method = \"apikey\"\ndefault_model = \"gpt-6-astra\"\nbase_url = \"http://127.0.0.1:61236/v1\"\n\n[ollama]\nbase_url = \"http://localhost:11434/v1\"\nmodel = \"llama3.2:latest\"\n\n[openai]\nmodel = \"gpt-5.6-terra\"\n\n[anthropic]\nmodel = \"claude-sonnet-5\"\n\n[security]\ntls_mode = \"proxy\"\nallowed_origins = [\"http://localhost:3000\", \"http://localhost:28847\"]\nhmac_auth_enabled = false\nallowed_external_hosts = []\ntrusted_proxies = []\n\n[execution.shell_exec_sandbox]\nenabled = true\nworkspace_root = \"workspaces\"\nallow_network = false\nextra_write_roots = []\n\n[knowledge_graph]\nenabled = false\nauto_context = true\nmax_context_facts = 12\nmax_extraction_chars = 4000\n\n[bootstrap]\n\n[agent]\n\n[coding_agents]\nbin_dirs = []\n\n[tracing]\nenabled = true\nmax_excerpt_bytes = 4096\nchannel_capacity = 1024\nretention_days = 30\n\n[limits]\nconsecutive_failures_before_pause = 3\nrepeated_tool_calls = 3\n\n[prompt]\nepoch_window = \"04:00\"\n\n[experiments]\ndaily_usd = 5.0\ndaily_tokens = 2000000\nrepeats = 3\nmax_parallel = 2\nmax_workspace_bytes = 1073741824\nmax_workspace_files = 20000\nartifact_retention_days = 7\n\n[capabilities]\ndisabled_skills = []\ndisabled_tools = []\n\n[compaction]\nthreshold = 0.75\nkeep_recent = 0.4\n",
+   "path": "/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/.tmpvc6TOm/config.toml"
+  },
+  {
+   "after": "# User\n\nPrefers terse answers with numbers first.\n",
+   "before": "# USER.md - About Your Human\n\n_Learn about the person you're helping. Update this as you go._\n\n- **Name:**\n- **What to call them:**\n- **Pronouns:** _(optional)_\n- **Timezone:**\n- **Language:** _(preferred language for responses, e.g. Vietnamese, English)_\n- **Notes:**\n\n## Context\n\n_(What do they care about? What projects are they working on? What annoys them? What makes them laugh? Build this over time.)_\n\n## Language Rule\n\nAlways respond in the user's preferred language listed above. If no language is set, match whatever language they write in. Never switch languages mid-conversation unless they do first.\n\n---\n\nThe more you know, the better you can help. But remember \u2014 you're learning about a person, not building a dossier. Respect the difference.\n",
+   "path": "/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/.tmpvc6TOm/USER.md"
+  }
+ ],
+ "id": "prm_dc3a7eecc8974947a3fdb3ce7fb76924",
+ "liveDigest": "f165fa83644e10e6470415f4e9d71510596e1b03370cb3d6488471e0131b7a3a",
+ "resultsPath": "/api/experiments/exp_9379436623c448d48ce99d22a97bc9b7/results",
+ "revertedAt": null,
+ "status": "applied",
+ "tier": "low",
+ "variantId": "var_b1a12ff17bce88383d85ad6e",
+ "verdictInputIds": [
+  "inp_1cccb0b2e17c4c33bbf3a58dd1d1295e"
+ ]
+}

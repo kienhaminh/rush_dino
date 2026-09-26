@@ -279,6 +279,10 @@ pub async fn build_app_with_state(
             post(routes::experiments::archive_variant),
         )
         .route(
+            "/api/experiments/:id/stop",
+            post(routes::experiments::stop_trials),
+        )
+        .route(
             "/api/experiments/:id/trials",
             post(routes::trials::run_trials),
         )

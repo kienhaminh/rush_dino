@@ -65,18 +65,24 @@ pub struct AgentRuntime {
     lanes: Mutex<HashMap<String, ConversationLane>>,
     waiters: Mutex<HashMap<String, Arc<Notify>>>,
     /// Background Trial runs by Experiment.
-    trial_tasks: std::sync::Mutex<HashMap<String, Vec<tokio::task::JoinHandle<()>>>>,
+    trial_tasks: std::sync::Mutex<HashMap<String, Vec<TrialBatch>>>,
+}
+
+/// One background run of an input's Trials and the signal that stops it.
+pub(crate) struct TrialBatch {
+    pub task: tokio::task::JoinHandle<()>,
+    pub stop: tokio::sync::watch::Sender<Option<&'static str>>,
 }
 
 impl AgentRuntime {
-    pub(crate) fn track_trials(&self, experiment_id: &str, task: tokio::task::JoinHandle<()>) {
+    pub(crate) fn track_trials(&self, experiment_id: &str, batch: TrialBatch) {
         let mut tasks = self.trial_tasks.lock().unwrap_or_else(|e| e.into_inner());
         let running = tasks.entry(experiment_id.to_owned()).or_default();
-        running.retain(|task| !task.is_finished());
-        running.push(task);
+        running.retain(|batch| !batch.task.is_finished());
+        running.push(batch);
     }
 
-    pub(crate) fn take_trials(&self, experiment_id: &str) -> Vec<tokio::task::JoinHandle<()>> {
+    pub(crate) fn take_trials(&self, experiment_id: &str) -> Vec<TrialBatch> {
         self.trial_tasks
             .lock()
             .unwrap_or_else(|e| e.into_inner())

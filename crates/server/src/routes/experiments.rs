@@ -71,6 +71,17 @@ pub async fn archive_experiment(
     Ok(Json(state.engine()?.discard_experiment(&id).await?))
 }
 
+/// Stops the Experiment's running and queued Trials; finished ones keep their results.
+pub async fn stop_trials(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<StatusCode> {
+    let engine = state.engine()?;
+    engine.experiments().experiment(&id).await?;
+    engine.stop_trials(&id, rushdino_agent::TRIAL_STOPPED).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub async fn create_variant(
     Path(id): Path<String>,
     State(state): State<AppState>,

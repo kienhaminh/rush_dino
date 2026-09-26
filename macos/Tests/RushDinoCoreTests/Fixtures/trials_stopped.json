@@ -1,0 +1,60 @@
+{
+ "input": {
+  "createdAt": "2026-09-26T17:16:01.979371+00:00",
+  "experimentId": "exp_2c46b3f4e9c244699efcd89a6112c0db",
+  "fixtures": {},
+  "id": "inp_6736e96f6e5f46d88eecbf04198cfc76",
+  "input": "single: edit the project",
+  "projectId": "proj_31d94923a4fd4dd9"
+ },
+ "trials": [
+  {
+   "conversationId": "trial:trial_f1889e8a894f4803b1c85d2bf1aa52d8",
+   "createdAt": "2026-09-26T17:15:46.648760+00:00",
+   "error": null,
+   "experimentId": "exp_6960a0dbdf8e43368b4b6e37e56ae230",
+   "finishedAt": "2026-09-26T17:15:46.761864+00:00",
+   "id": "trial_f1889e8a894f4803b1c85d2bf1aa52d8",
+   "inputId": "inp_66d8ebbee9de4073a5913b8a6c4e9cb0",
+   "output": "done",
+   "repeatIndex": 0,
+   "startedAt": "2026-09-26T17:15:46.711110+00:00",
+   "status": "completed",
+   "traceId": "94106e70-9a62-437b-9df8-92a13c8e02a7",
+   "variantId": "var_7d27e660ee756b33a8b9661e",
+   "workspacePath": "/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/.tmp24BKAg/trials/trial_f1889e8a894f4803b1c85d2bf1aa52d8/workspace"
+  },
+  {
+   "conversationId": "trial:trial_bb7f7f85eec643e7af1611711ea178f5",
+   "createdAt": "2026-09-26T17:15:46.650116+00:00",
+   "error": "operator_stopped",
+   "experimentId": "exp_6960a0dbdf8e43368b4b6e37e56ae230",
+   "finishedAt": "2026-09-26T17:15:46.869903+00:00",
+   "id": "trial_bb7f7f85eec643e7af1611711ea178f5",
+   "inputId": "inp_66d8ebbee9de4073a5913b8a6c4e9cb0",
+   "output": null,
+   "repeatIndex": 0,
+   "startedAt": null,
+   "status": "stopped",
+   "traceId": "71a10a51-afc8-4411-9a78-93299f982b90",
+   "variantId": "var_8758298f61b094c0f3ebaaa8",
+   "workspacePath": null
+  },
+  {
+   "conversationId": "trial:trial_3bb20d0ee79248d59a8a4decf278afda",
+   "createdAt": "2026-09-26T17:15:46.649431+00:00",
+   "error": "operator_stopped",
+   "experimentId": "exp_6960a0dbdf8e43368b4b6e37e56ae230",
+   "finishedAt": "2026-09-26T17:15:46.869363+00:00",
+   "id": "trial_3bb20d0ee79248d59a8a4decf278afda",
+   "inputId": "inp_66d8ebbee9de4073a5913b8a6c4e9cb0",
+   "output": null,
+   "repeatIndex": 0,
+   "startedAt": "2026-09-26T17:15:46.805938+00:00",
+   "status": "stopped",
+   "traceId": "0291775d-d1f1-4c15-8dd8-e0a55923982d",
+   "variantId": "var_da5c717cf8b01435865c2ac2",
+   "workspacePath": "/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/.tmp24BKAg/trials/trial_3bb20d0ee79248d59a8a4decf278afda/workspace"
+  }
+ ]
+}

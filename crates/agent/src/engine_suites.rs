@@ -51,6 +51,7 @@ impl AgentEngine {
     ) {
         let engine = self.clone();
         let experiment_id = run.experiment_id.clone();
+        let (stop, signal) = tokio::sync::watch::channel(None);
         let task = tokio::spawn(async move {
             for SuiteInputRun {
                 position,
@@ -59,8 +60,12 @@ impl AgentEngine {
                 runs,
             } in inputs
             {
+                if signal.borrow().is_some() {
+                    break;
+                }
                 let input_id = input.id.clone();
-                let trials = engine.run_trials(input, workspace, runs, settings.clone());
+                let trials =
+                    engine.run_trials(input, workspace, runs, settings.clone(), signal.clone());
                 if run.schedule_id.is_some() {
                     purpose::within(Purpose::Drift, trials).await;
                 } else {
@@ -75,7 +80,8 @@ impl AgentEngine {
                 }
             }
         });
-        self.runtime.track_trials(&experiment_id, task);
+        self.runtime
+            .track_trials(&experiment_id, crate::runtime::TrialBatch { task, stop });
     }
 
     pub async fn suite_run_results(&self, run_id: &str) -> Result<SuiteRunResults> {

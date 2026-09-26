@@ -1,0 +1,642 @@
+{
+ "experimentId": "exp_2c46b3f4e9c244699efcd89a6112c0db",
+ "inputs": [
+  {
+   "input": {
+    "createdAt": "2026-09-26T17:16:01.979371+00:00",
+    "experimentId": "exp_2c46b3f4e9c244699efcd89a6112c0db",
+    "fixtures": {},
+    "id": "inp_6736e96f6e5f46d88eecbf04198cfc76",
+    "input": "single: edit the project",
+    "projectId": "proj_31d94923a4fd4dd9"
+   },
+   "judgements": [
+    {
+     "createdAt": "2026-09-26T17:16:03.045371+00:00",
+     "error": null,
+     "experimentId": "exp_2c46b3f4e9c244699efcd89a6112c0db",
+     "flag": null,
+     "id": "jdg_e1aa1eb06ab043799450694b3b066e60",
+     "inputId": "inp_6736e96f6e5f46d88eecbf04198cfc76",
+     "model": "gpt-6-arbiter",
+     "order": [
+      "trial_2977e5e6d86944adb9e7c6e40646ff44",
+      "trial_bd49e4b28e53417896eb1b13f4bf9f0d"
+     ],
+     "preferredTrialId": "trial_2977e5e6d86944adb9e7c6e40646ff44",
+     "profileId": "mock-judge",
+     "reason": "candidate 1 is clearer",
+     "request": "Task:\nsingle: edit the project\n\nCandidate 1:\nAnswer from [redacted] ([redacted]): done\n\nCandidate 2:\nAnswer from [redacted] ([redacted]): done\n",
+     "response": "{\"preferred\": 1, \"reason\": \"candidate 1 is clearer\"}",
+     "status": "completed",
+     "tie": false,
+     "traceId": "eb2540bd-f1f3-408d-8880-18ae771672b1"
+    },
+    {
+     "createdAt": "2026-09-26T17:16:03.335808+00:00",
+     "error": null,
+     "experimentId": "exp_2c46b3f4e9c244699efcd89a6112c0db",
+     "flag": null,
+     "id": "jdg_0c57713a6db34486a321b19f04b1c967",
+     "inputId": "inp_6736e96f6e5f46d88eecbf04198cfc76",
+     "model": "gpt-6-arbiter",
+     "order": [
+      "trial_bd49e4b28e53417896eb1b13f4bf9f0d",
+      "trial_2977e5e6d86944adb9e7c6e40646ff44"
+     ],
+     "preferredTrialId": "trial_bd49e4b28e53417896eb1b13f4bf9f0d",
+     "profileId": "mock-judge",
+     "reason": "candidate 1 is clearer",
+     "request": "Task:\nsingle: edit the project\n\nCandidate 1:\nAnswer from [redacted] ([redacted]): done\n\nCandidate 2:\nAnswer from [redacted] ([redacted]): done\n",
+     "response": "{\"preferred\": 1, \"reason\": \"candidate 1 is clearer\"}",
+     "status": "completed",
+     "tie": false,
+     "traceId": "8ed8ac3e-e7a4-4665-9b64-ad19da1b8ffc"
+    }
+   ],
+   "variants": [
+    {
+     "name": "Astra variant",
+     "spread": {
+      "cacheHitRate": {
+       "max": 0.4,
+       "mean": 0.4,
+       "min": 0.4,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "cacheReadTokens": {
+       "max": 800.0,
+       "mean": 800.0,
+       "min": 800.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "cacheWriteTokens": {
+       "max": 0.0,
+       "mean": 0.0,
+       "min": 0.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "completionTokens": {
+       "max": 200.0,
+       "mean": 200.0,
+       "min": 200.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "costMicroUsd": {
+       "max": 22800.0,
+       "mean": 22800.0,
+       "min": 22800.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "durationMs": {
+       "max": 535.0,
+       "mean": 535.0,
+       "min": 535.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "failures": {
+       "max": 0.0,
+       "mean": 0.0,
+       "min": 0.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "filesChanged": {
+       "max": 1.0,
+       "mean": 1.0,
+       "min": 1.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "latencyP50Ms": {
+       "max": 0.0,
+       "mean": 0.0,
+       "min": 0.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "latencyP95Ms": {
+       "max": 1.0,
+       "mean": 1.0,
+       "min": 1.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "linesAdded": {
+       "max": 2.0,
+       "mean": 2.0,
+       "min": 2.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "linesRemoved": {
+       "max": 1.0,
+       "mean": 1.0,
+       "min": 1.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "llmCalls": {
+       "max": 2.0,
+       "mean": 2.0,
+       "min": 2.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "promptTokens": {
+       "max": 2000.0,
+       "mean": 2000.0,
+       "min": 2000.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "toolCalls": {
+       "max": 1.0,
+       "mean": 1.0,
+       "min": 1.0,
+       "n": 1,
+       "stddev": 0.0
+      }
+     },
+     "statusCounts": {
+      "completed": 1
+     },
+     "trials": [
+      {
+       "conversationId": "trial:trial_2977e5e6d86944adb9e7c6e40646ff44",
+       "createdAt": "2026-09-26T17:16:01.980930+00:00",
+       "diff": {
+        "applyPreview": {
+         "applied": [],
+         "conflicts": [
+          "README.md"
+         ],
+         "unchanged": []
+        },
+        "excludedChanged": [],
+        "files": [
+         {
+          "binary": false,
+          "kind": "modified",
+          "linesAdded": 2,
+          "linesRemoved": 1,
+          "path": "README.md"
+         }
+        ],
+        "filesChanged": 1,
+        "linesAdded": 2,
+        "linesRemoved": 1
+       },
+       "durationMs": 535,
+       "error": null,
+       "experimentId": "exp_2c46b3f4e9c244699efcd89a6112c0db",
+       "figures": {
+        "cacheHitRate": 0.4,
+        "calls": 2,
+        "costMicroUsd": 22800,
+        "costPerTurnMicroUsd": 22800.0,
+        "failureRate": 0.0,
+        "failureRateByClass": {},
+        "failures": 0,
+        "latencyP50Ms": 0.0,
+        "latencyP95Ms": 1.0,
+        "llmIterationsPerTurn": 2.0,
+        "meanPromptBreakdown": {
+         "agentIndex": 33.0,
+         "ephemeralContext": 0.0,
+         "history": 10.5,
+         "l1Static": 435.0,
+         "l2Slow": 155.5,
+         "l3Fast": 155.5,
+         "skillIndex": 79.5,
+         "toolDefinitions": 220.0,
+         "toolResults": 13.5,
+         "unattributed": 10.0
+        },
+        "sampleTraceIds": [
+         "cfe33200-26f6-4045-80f5-a8e63f73806a"
+        ],
+        "tokens": {
+         "cacheRead": 800,
+         "cacheWrite": 0,
+         "completion": 200,
+         "prompt": 2000
+        },
+        "tokensPerTurn": {
+         "cacheRead": 800.0,
+         "cacheWrite": 0.0,
+         "completion": 200.0,
+         "prompt": 2000.0
+        },
+        "toolCalls": 1,
+        "toolCallsPerTurn": 1.0,
+        "turns": 1
+       },
+       "finishedAt": "2026-09-26T17:16:02.565774+00:00",
+       "id": "trial_2977e5e6d86944adb9e7c6e40646ff44",
+       "inputId": "inp_6736e96f6e5f46d88eecbf04198cfc76",
+       "output": "Answer from gpt-6-astra (Astra variant): done",
+       "repeatIndex": 0,
+       "startedAt": "2026-09-26T17:16:02.029926+00:00",
+       "status": "completed",
+       "traceId": "cfe33200-26f6-4045-80f5-a8e63f73806a",
+       "variantId": "var_f16ee00bcf1f58ad502ec725",
+       "workspacePath": "/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/.tmplLxkx5/trials/trial_2977e5e6d86944adb9e7c6e40646ff44/workspace"
+      }
+     ],
+     "variantId": "var_f16ee00bcf1f58ad502ec725"
+    },
+    {
+     "name": "Sol variant",
+     "spread": {
+      "cacheHitRate": {
+       "max": 0.0,
+       "mean": 0.0,
+       "min": 0.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "cacheReadTokens": {
+       "max": 0.0,
+       "mean": 0.0,
+       "min": 0.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "cacheWriteTokens": {
+       "max": 0.0,
+       "mean": 0.0,
+       "min": 0.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "completionTokens": {
+       "max": 100.0,
+       "mean": 100.0,
+       "min": 100.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "costMicroUsd": {
+       "max": 9000.0,
+       "mean": 9000.0,
+       "min": 9000.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "durationMs": {
+       "max": 532.0,
+       "mean": 532.0,
+       "min": 532.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "failures": {
+       "max": 0.0,
+       "mean": 0.0,
+       "min": 0.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "filesChanged": {
+       "max": 1.0,
+       "mean": 1.0,
+       "min": 1.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "latencyP50Ms": {
+       "max": 2.0,
+       "mean": 2.0,
+       "min": 2.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "latencyP95Ms": {
+       "max": 2.0,
+       "mean": 2.0,
+       "min": 2.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "linesAdded": {
+       "max": 3.0,
+       "mean": 3.0,
+       "min": 3.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "linesRemoved": {
+       "max": 0.0,
+       "mean": 0.0,
+       "min": 0.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "llmCalls": {
+       "max": 2.0,
+       "mean": 2.0,
+       "min": 2.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "promptTokens": {
+       "max": 4000.0,
+       "mean": 4000.0,
+       "min": 4000.0,
+       "n": 1,
+       "stddev": 0.0
+      },
+      "toolCalls": {
+       "max": 1.0,
+       "mean": 1.0,
+       "min": 1.0,
+       "n": 1,
+       "stddev": 0.0
+      }
+     },
+     "statusCounts": {
+      "completed": 1
+     },
+     "trials": [
+      {
+       "conversationId": "trial:trial_bd49e4b28e53417896eb1b13f4bf9f0d",
+       "createdAt": "2026-09-26T17:16:01.981171+00:00",
+       "diff": {
+        "applyPreview": {
+         "applied": [
+          "notes.md"
+         ],
+         "conflicts": [],
+         "unchanged": []
+        },
+        "excludedChanged": [],
+        "files": [
+         {
+          "binary": false,
+          "kind": "added",
+          "linesAdded": 3,
+          "linesRemoved": 0,
+          "path": "notes.md"
+         }
+        ],
+        "filesChanged": 1,
+        "linesAdded": 3,
+        "linesRemoved": 0
+       },
+       "durationMs": 532,
+       "error": null,
+       "experimentId": "exp_2c46b3f4e9c244699efcd89a6112c0db",
+       "figures": {
+        "cacheHitRate": 0.0,
+        "calls": 2,
+        "costMicroUsd": 9000,
+        "costPerTurnMicroUsd": 9000.0,
+        "failureRate": 0.0,
+        "failureRateByClass": {},
+        "failures": 0,
+        "latencyP50Ms": 2.0,
+        "latencyP95Ms": 2.0,
+        "llmIterationsPerTurn": 2.0,
+        "meanPromptBreakdown": {
+         "agentIndex": 65.5,
+         "ephemeralContext": 0.0,
+         "history": 18.5,
+         "l1Static": 872.0,
+         "l2Slow": 311.5,
+         "l3Fast": 311.5,
+         "skillIndex": 159.0,
+         "toolDefinitions": 440.0,
+         "toolResults": 27.5,
+         "unattributed": 19.0
+        },
+        "sampleTraceIds": [
+         "8c5b5fde-3a8e-4119-ad84-611697725b0d"
+        ],
+        "tokens": {
+         "cacheRead": 0,
+         "cacheWrite": 0,
+         "completion": 100,
+         "prompt": 4000
+        },
+        "tokensPerTurn": {
+         "cacheRead": 0.0,
+         "cacheWrite": 0.0,
+         "completion": 100.0,
+         "prompt": 4000.0
+        },
+        "toolCalls": 1,
+        "toolCallsPerTurn": 1.0,
+        "turns": 1
+       },
+       "finishedAt": "2026-09-26T17:16:02.562714+00:00",
+       "id": "trial_bd49e4b28e53417896eb1b13f4bf9f0d",
+       "inputId": "inp_6736e96f6e5f46d88eecbf04198cfc76",
+       "output": "Answer from gpt-6-sol (Sol variant): done",
+       "repeatIndex": 0,
+       "startedAt": "2026-09-26T17:16:02.029790+00:00",
+       "status": "completed",
+       "traceId": "8c5b5fde-3a8e-4119-ad84-611697725b0d",
+       "variantId": "var_2053ff4e24821c9c6d6f9887",
+       "workspacePath": "/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/.tmplLxkx5/trials/trial_bd49e4b28e53417896eb1b13f4bf9f0d/workspace"
+      }
+     ],
+     "variantId": "var_2053ff4e24821c9c6d6f9887"
+    }
+   ],
+   "verdict": {
+    "decidedAt": "2026-09-26T17:16:02.599415+00:00",
+    "experimentId": "exp_2c46b3f4e9c244699efcd89a6112c0db",
+    "inputId": "inp_6736e96f6e5f46d88eecbf04198cfc76",
+    "note": "B keeps the README",
+    "rejectedTrialIds": [
+     "trial_2977e5e6d86944adb9e7c6e40646ff44"
+    ],
+    "tie": false,
+    "winnerTrialId": "trial_bd49e4b28e53417896eb1b13f4bf9f0d",
+    "winnerVariantId": "var_2053ff4e24821c9c6d6f9887"
+   }
+  },
+  {
+   "input": {
+    "createdAt": "2026-09-26T17:16:01.979371+00:00",
+    "experimentId": "exp_2c46b3f4e9c244699efcd89a6112c0db",
+    "fixtures": {},
+    "id": "inp_stopped",
+    "input": "typed without a project",
+    "projectId": null
+   },
+   "judgements": [],
+   "variants": [
+    {
+     "name": "Astra variant",
+     "spread": {},
+     "statusCounts": {
+      "stopped": 1
+     },
+     "trials": [
+      {
+       "conversationId": "trial:trial_2977e5e6d86944adb9e7c6e40646ff44",
+       "createdAt": "2026-09-26T17:16:01.980930+00:00",
+       "diff": null,
+       "durationMs": null,
+       "error": "operator_stopped",
+       "experimentId": "exp_2c46b3f4e9c244699efcd89a6112c0db",
+       "figures": {
+        "cacheHitRate": null,
+        "calls": 0,
+        "costMicroUsd": 0,
+        "costPerTurnMicroUsd": null,
+        "failureRate": null,
+        "failureRateByClass": {},
+        "failures": 0,
+        "latencyP50Ms": null,
+        "latencyP95Ms": null,
+        "llmIterationsPerTurn": null,
+        "meanPromptBreakdown": {},
+        "sampleTraceIds": [],
+        "tokens": {
+         "prompt": 0,
+         "completion": 0,
+         "cacheRead": 0,
+         "cacheWrite": 0
+        },
+        "tokensPerTurn": {
+         "prompt": null,
+         "completion": null,
+         "cacheRead": null,
+         "cacheWrite": null
+        },
+        "toolCalls": 0,
+        "toolCallsPerTurn": null,
+        "turns": 0
+       },
+       "finishedAt": "2026-09-26T17:16:02.565774+00:00",
+       "id": "trial_stopped",
+       "inputId": "inp_stopped",
+       "output": null,
+       "repeatIndex": 0,
+       "startedAt": null,
+       "status": "stopped",
+       "traceId": "cfe33200-26f6-4045-80f5-a8e63f73806a",
+       "variantId": "var_f16ee00bcf1f58ad502ec725",
+       "workspacePath": null
+      }
+     ],
+     "variantId": "var_f16ee00bcf1f58ad502ec725"
+    }
+   ],
+   "verdict": null
+  }
+ ],
+ "variants": [
+  {
+   "figures": {
+    "cacheHitRate": 0.4,
+    "calls": 2,
+    "costMicroUsd": 22800,
+    "costPerTurnMicroUsd": 22800.0,
+    "failureRate": 0.0,
+    "failureRateByClass": {},
+    "failures": 0,
+    "latencyP50Ms": 0.0,
+    "latencyP95Ms": 1.0,
+    "llmIterationsPerTurn": 2.0,
+    "meanPromptBreakdown": {
+     "agentIndex": 33.0,
+     "ephemeralContext": 0.0,
+     "history": 10.5,
+     "l1Static": 435.0,
+     "l2Slow": 155.5,
+     "l3Fast": 155.5,
+     "skillIndex": 79.5,
+     "toolDefinitions": 220.0,
+     "toolResults": 13.5,
+     "unattributed": 10.0
+    },
+    "sampleTraceIds": [
+     "cfe33200-26f6-4045-80f5-a8e63f73806a"
+    ],
+    "tokens": {
+     "cacheRead": 800,
+     "cacheWrite": 0,
+     "completion": 200,
+     "prompt": 2000
+    },
+    "tokensPerTurn": {
+     "cacheRead": 800.0,
+     "cacheWrite": 0.0,
+     "completion": 200.0,
+     "prompt": 2000.0
+    },
+    "toolCalls": 1,
+    "toolCallsPerTurn": 1.0,
+    "turns": 1
+   },
+   "model": {
+    "model": "gpt-6-astra",
+    "profileId": "mock-a"
+   },
+   "name": "Astra variant",
+   "trials": 1,
+   "variantId": "var_f16ee00bcf1f58ad502ec725"
+  },
+  {
+   "figures": {
+    "cacheHitRate": 0.0,
+    "calls": 2,
+    "costMicroUsd": 9000,
+    "costPerTurnMicroUsd": 9000.0,
+    "failureRate": 0.0,
+    "failureRateByClass": {},
+    "failures": 0,
+    "latencyP50Ms": 2.0,
+    "latencyP95Ms": 2.0,
+    "llmIterationsPerTurn": 2.0,
+    "meanPromptBreakdown": {
+     "agentIndex": 65.5,
+     "ephemeralContext": 0.0,
+     "history": 18.5,
+     "l1Static": 872.0,
+     "l2Slow": 311.5,
+     "l3Fast": 311.5,
+     "skillIndex": 159.0,
+     "toolDefinitions": 440.0,
+     "toolResults": 27.5,
+     "unattributed": 19.0
+    },
+    "sampleTraceIds": [
+     "8c5b5fde-3a8e-4119-ad84-611697725b0d"
+    ],
+    "tokens": {
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "completion": 100,
+     "prompt": 4000
+    },
+    "tokensPerTurn": {
+     "cacheRead": 0.0,
+     "cacheWrite": 0.0,
+     "completion": 100.0,
+     "prompt": 4000.0
+    },
+    "toolCalls": 1,
+    "toolCallsPerTurn": 1.0,
+    "turns": 1
+   },
+   "model": {
+    "model": "gpt-6-sol",
+    "profileId": "mock-b"
+   },
+   "name": "Sol variant",
+   "trials": 1,
+   "variantId": "var_2053ff4e24821c9c6d6f9887"
+  }
+ ]
+}

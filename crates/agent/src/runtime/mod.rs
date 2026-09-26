@@ -1,4 +1,5 @@
 mod service;
+pub(crate) use service::TrialBatch;
 mod store;
 mod types;
 

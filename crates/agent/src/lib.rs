@@ -60,7 +60,7 @@ pub use engine::{AgentConfig, AgentEngine, AssistantRunOutput};
 pub use engine_promotions::revert_files;
 pub use engine_suites::SuiteInputRun;
 pub use engine_trial_results::{VerdictSaved, WinnerOffer};
-pub use engine_trial_workspace::{sweep_trials, TRIAL_DISCARDED, TRIAL_INTERRUPTED};
+pub use engine_trial_workspace::{sweep_trials, TRIAL_DISCARDED, TRIAL_INTERRUPTED, TRIAL_STOPPED};
 pub use engine_trials::TrialRun;
 pub use knowledge_graph::KnowledgeGraphAccess;
 pub use runtime::{

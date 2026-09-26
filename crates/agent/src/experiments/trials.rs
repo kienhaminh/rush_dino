@@ -122,7 +122,7 @@ impl TrialStore {
 
     pub async fn start(&self, id: &str, workspace_path: &str) -> Result<()> {
         sqlx::query(
-            "UPDATE trials SET status = 'running', workspace_path = ?2, started_at = ?3 WHERE id = ?1",
+            "UPDATE trials SET status = 'running', workspace_path = ?2, started_at = ?3 WHERE id = ?1 AND status = 'queued'",
         )
         .bind(id)
         .bind(workspace_path)
@@ -132,7 +132,8 @@ impl TrialStore {
         Ok(())
     }
 
-    /// `status` is `completed`, `failed` or `stopped`.
+    /// `status` is `completed`, `failed` or `stopped`. A Trial already ended,
+    /// by a discard or the startup sweep, keeps its row.
     pub async fn finish(
         &self,
         id: &str,
@@ -141,7 +142,7 @@ impl TrialStore {
         error: Option<&str>,
     ) -> Result<()> {
         sqlx::query(
-            "UPDATE trials SET status = ?2, output = ?3, error = ?4, finished_at = ?5 WHERE id = ?1",
+            "UPDATE trials SET status = ?2, output = ?3, error = ?4, finished_at = ?5 WHERE id = ?1 AND status IN ('queued', 'running')",
         )
         .bind(id)
         .bind(status)

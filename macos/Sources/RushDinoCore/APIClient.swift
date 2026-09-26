@@ -293,8 +293,13 @@ public final class APIClient: Sendable {
         let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            // Response bodies can contain provider, workspace, or user data.
-            throw APIError(message: "Server returned HTTP \(status)", statusCode: status, code: APIError.code(from: data))
+            // Response bodies can contain provider, workspace, or user data;
+            // only a refused workspace keeps its measured size.
+            let code = APIError.code(from: data)
+            let message = code == WorkspaceRefusal.code
+                ? JSONValue.parse(data)["error"]?.stringValue ?? "Server returned HTTP \(status)"
+                : "Server returned HTTP \(status)"
+            throw APIError(message: message, statusCode: status, code: code)
         }
         return data
     }
