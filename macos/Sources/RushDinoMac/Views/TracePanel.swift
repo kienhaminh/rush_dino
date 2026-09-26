@@ -273,6 +273,7 @@ private struct TraceSpanRow: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .help(expanded ? "Collapse" : "Expand")
                 }
             }
             .frame(width: 14)

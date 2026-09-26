@@ -121,6 +121,7 @@ private struct TurnActions<Content: View>: View {
 
     var body: some View {
         HStack(spacing: 2) { content }
+            .id(visible)
             .opacity(visible ? 1 : 0)
             .allowsHitTesting(visible)
             .animation(.easeOut(duration: 0.12), value: visible)
@@ -141,7 +142,7 @@ private struct TurnActionButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(help)
+        .hoverHint(help)
     }
 }
 

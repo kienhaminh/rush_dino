@@ -351,6 +351,7 @@ struct ErrorBanner: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(action: dismiss) { Image(systemName: "xmark") }
                 .buttonStyle(.borderless)
+                .help("Dismiss")
                 .padding(.trailing, 16)
         }
         .fixedSize(horizontal: false, vertical: true)

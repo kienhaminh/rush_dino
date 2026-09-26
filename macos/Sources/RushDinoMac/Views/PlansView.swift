@@ -529,7 +529,7 @@ private struct PlanNodeInspector: View {
                             .foregroundStyle(Theme.ash)
                     }
                     .buttonStyle(.plain)
-                    .help("Open this attempt's trace")
+                    .hoverHint("Open this attempt's trace")
                 }
             }
             if let error = attempt.error, !error.isEmpty {
@@ -635,6 +635,7 @@ private struct PlanRevisionEditor: View {
                                     Image(systemName: "trash")
                                 }
                                 .buttonStyle(.borderless)
+                                .help("Remove this node")
                             }
                             TextField("Instructions", text: $node.instructions, axis: .vertical)
                                 .lineLimit(2...6)

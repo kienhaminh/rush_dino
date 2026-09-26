@@ -165,6 +165,7 @@ struct SettingsView: View {
                 Image(systemName: "xmark")
             }
             .buttonStyle(.borderless)
+            .help("Dismiss")
         }
         .padding(12)
         .card(fill: Theme.errorSurface)

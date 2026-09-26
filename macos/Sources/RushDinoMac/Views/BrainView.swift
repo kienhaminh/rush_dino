@@ -264,6 +264,7 @@ struct BrainView: View {
                 if !factQuery.isEmpty {
                     Button { factQuery = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain)
+                        .help("Clear search")
                         .foregroundStyle(Theme.ash)
                 }
             }
