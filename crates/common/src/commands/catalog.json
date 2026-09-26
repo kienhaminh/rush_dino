@@ -1445,7 +1445,8 @@
               "maxAdmissions": {
                 "type": "integer",
                 "minimum": 1,
-                "maximum": 64
+                "maximum": 64,
+                "description": "Commands with effects beyond observation the task may admit; observations are bounded by concurrency instead"
               },
               "deadlineMs": {
                 "type": "integer",

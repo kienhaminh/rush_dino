@@ -26,7 +26,7 @@ pub use artifact_store::ArtifactStore;
 use async_trait::async_trait;
 use rushdino_common::commands::{
     Audience, Catalog, CommandContract, CommandError, CommandRequest, CommandResult, Declared,
-    ErrorCode, PROTOCOL_VERSION,
+    Effect, ErrorCode, PROTOCOL_VERSION,
 };
 use serde_json::{json, Value};
 pub use tasks::{TaskBinding, TaskStore};
@@ -345,6 +345,73 @@ pub struct CommandService {
     tasks: TaskStore,
     artifacts: ArtifactStore,
     processes: Arc<process::ProcessService>,
+    observations: Observations,
+}
+
+/// Observations take no admission; this bounds how many distinct requests
+/// one task may have in flight instead. Retries of an in-flight request ID
+/// share its slot.
+#[derive(Default)]
+struct Observations {
+    in_flight: InFlight,
+}
+
+type InFlight = Arc<std::sync::Mutex<HashMap<String, HashMap<String, usize>>>>;
+
+struct ObservationSlot {
+    in_flight: InFlight,
+    task_id: String,
+    request_id: String,
+}
+
+const OBSERVATIONS_IN_FLIGHT: usize = 4;
+
+impl Observations {
+    fn acquire(&self, task_id: &str, request_id: &str) -> Result<ObservationSlot, CommandError> {
+        let mut in_flight = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let requests = in_flight.entry(task_id.to_owned()).or_default();
+        if !requests.contains_key(request_id) && requests.len() >= OBSERVATIONS_IN_FLIGHT {
+            return Err(CommandError::new(
+                ErrorCode::LimitExceeded,
+                "the task already has the maximum number of observations in flight",
+            )
+            .with_details(json!({
+                "taskId": task_id,
+                "limit": "observation_concurrency",
+                "max": OBSERVATIONS_IN_FLIGHT,
+            })));
+        }
+        *requests.entry(request_id.to_owned()).or_default() += 1;
+        Ok(ObservationSlot {
+            in_flight: self.in_flight.clone(),
+            task_id: task_id.to_owned(),
+            request_id: request_id.to_owned(),
+        })
+    }
+}
+
+impl Drop for ObservationSlot {
+    fn drop(&mut self) {
+        let mut in_flight = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(requests) = in_flight.get_mut(&self.task_id) else {
+            return;
+        };
+        if let Some(count) = requests.get_mut(&self.request_id) {
+            *count -= 1;
+            if *count == 0 {
+                requests.remove(&self.request_id);
+            }
+        }
+        if requests.is_empty() {
+            in_flight.remove(&self.task_id);
+        }
+    }
 }
 
 impl CommandService {
@@ -387,6 +454,7 @@ impl CommandService {
             tasks: TaskStore::new(pool),
             artifacts,
             processes: Arc::new(processes),
+            observations: Observations::default(),
         })
     }
 
@@ -669,6 +737,15 @@ impl CommandService {
             result.invocation_id = Some(uuid::Uuid::new_v4().to_string());
             return Ok(result);
         };
+        let observation = contract.effects == [Effect::Observation];
+        let _slot = if observation {
+            Some(
+                self.observations
+                    .acquire(&task.task_id, &request.request_id)?,
+            )
+        } else {
+            None
+        };
         let invocation = match self
             .tasks
             .begin_invocation(
@@ -677,6 +754,7 @@ impl CommandService {
                 (&contract.id, contract.contract_version),
                 digest.as_deref().unwrap_or_default(),
                 call.caller.label(),
+                !observation,
             )
             .await?
         {
