@@ -187,13 +187,13 @@ pub fn build_lanes_from_events(
         .map(|mut builder| {
             builder
                 .now
-                .sort_by(|a, b| b.completed_at.cmp(&a.completed_at));
+                .sort_by_key(|event| std::cmp::Reverse(event.completed_at));
             builder
                 .recent
-                .sort_by(|a, b| b.completed_at.cmp(&a.completed_at));
+                .sort_by_key(|event| std::cmp::Reverse(event.completed_at));
             builder
                 .blocked
-                .sort_by(|a, b| b.completed_at.cmp(&a.completed_at));
+                .sort_by_key(|event| std::cmp::Reverse(event.completed_at));
 
             builder.now.truncate(per_column);
             builder.recent.truncate(per_column);

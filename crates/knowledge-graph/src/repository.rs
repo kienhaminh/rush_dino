@@ -1,10 +1,12 @@
+use std::collections::HashSet;
+
 use chrono::Utc;
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
-use rushdino_common::{AppError, Result};
+use rushdino_common::Result;
 
-use crate::models::{ExtractedTriple, GraphEntity, GraphFact, GraphNode, GraphStats};
+use crate::models::{ExtractedTriple, GraphFact};
 
 pub struct KnowledgeGraphRepository {
     pool: SqlitePool,
@@ -13,10 +15,6 @@ pub struct KnowledgeGraphRepository {
 impl KnowledgeGraphRepository {
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
-    }
-
-    pub fn pool(&self) -> &SqlitePool {
-        &self.pool
     }
 
     pub async fn upsert_source(
@@ -94,32 +92,6 @@ impl KnowledgeGraphRepository {
         Ok(count)
     }
 
-    pub async fn search_entities(&self, query: &str, limit: usize) -> Result<Vec<GraphEntity>> {
-        let needle = format!("%{}%", normalize_name(query));
-        let rows = sqlx::query(
-            "SELECT id, canonical_name, entity_type, last_seen_at
-             FROM kg_entities
-             WHERE normalized_name LIKE ?1
-             ORDER BY last_seen_at DESC
-             LIMIT ?2",
-        )
-        .bind(needle)
-        .bind(limit as i64)
-        .fetch_all(&self.pool)
-        .await?;
-
-        rows.into_iter()
-            .map(|row| {
-                Ok(GraphEntity {
-                    id: row.try_get("id")?,
-                    canonical_name: row.try_get("canonical_name")?,
-                    entity_type: row.try_get("entity_type")?,
-                    last_seen_at: row.try_get("last_seen_at")?,
-                })
-            })
-            .collect()
-    }
-
     pub async fn query_facts(&self, query: &str, limit: usize) -> Result<Vec<GraphFact>> {
         let needle = format!("%{}%", normalize_name(query));
         let rows = sqlx::query(
@@ -162,45 +134,88 @@ impl KnowledgeGraphRepository {
         Ok(facts)
     }
 
-    pub async fn get_node(&self, entity_id: &str, limit: usize) -> Result<GraphNode> {
-        let entity_row = sqlx::query(
-            "SELECT id, canonical_name, entity_type, last_seen_at
-             FROM kg_entities
-             WHERE id = ?1",
+    pub async fn recent_facts(&self, limit: usize) -> Result<Vec<GraphFact>> {
+        let rows = sqlx::query(
+            "SELECT r.id,
+                    s.canonical_name AS subject,
+                    r.predicate,
+                    o.canonical_name AS object,
+                    r.confidence,
+                    r.support_count,
+                    r.last_seen_at
+             FROM kg_relations r
+             INNER JOIN kg_entities s ON s.id = r.subject_entity_id
+             INNER JOIN kg_entities o ON o.id = r.object_entity_id
+             ORDER BY (r.confidence * r.support_count) DESC, r.last_seen_at DESC
+             LIMIT ?1",
         )
-        .bind(entity_id)
-        .fetch_optional(&self.pool)
-        .await?
-        .ok_or_else(|| AppError::NotFound(format!("graph node {entity_id} not found")))?;
+        .bind(limit as i64)
+        .fetch_all(&self.pool)
+        .await?;
 
-        let entity = GraphEntity {
-            id: entity_row.try_get("id")?,
-            canonical_name: entity_row.try_get("canonical_name")?,
-            entity_type: entity_row.try_get("entity_type")?,
-            last_seen_at: entity_row.try_get("last_seen_at")?,
-        };
+        let mut facts = Vec::with_capacity(rows.len());
+        for row in rows {
+            let relation_id: String = row.try_get("id")?;
+            let evidence = self.load_evidence(&relation_id, 3).await?;
+            facts.push(GraphFact {
+                id: relation_id,
+                subject: row.try_get("subject")?,
+                predicate: row.try_get("predicate")?,
+                object: row.try_get("object")?,
+                confidence: row.try_get::<f64, _>("confidence")? as f32,
+                support_count: row.try_get("support_count")?,
+                last_seen_at: row.try_get("last_seen_at")?,
+                evidence,
+            });
+        }
 
-        let outgoing = self.load_node_relations(entity_id, true, limit).await?;
-        let incoming = self.load_node_relations(entity_id, false, limit).await?;
-
-        Ok(GraphNode {
-            entity,
-            outgoing,
-            incoming,
-        })
+        Ok(facts)
     }
 
-    pub async fn stats(&self) -> Result<GraphStats> {
-        let sources = count_table(&self.pool, "kg_sources").await?;
-        let entities = count_table(&self.pool, "kg_entities").await?;
-        let relations = count_table(&self.pool, "kg_relations").await?;
-        let evidence = count_table(&self.pool, "kg_relation_evidence").await?;
-        Ok(GraphStats {
-            sources,
-            entities,
-            relations,
-            evidence,
-        })
+    pub async fn jev_candidate_facts(&self, query: &str, limit: usize) -> Result<Vec<GraphFact>> {
+        let lexical_limit = limit / 2;
+        let mut facts = Vec::new();
+        let mut seen = HashSet::new();
+        let mut terms: Vec<String> = query
+            .split(|ch: char| !ch.is_alphanumeric())
+            .filter(|term| term.chars().count() >= 4)
+            .map(str::to_owned)
+            .collect();
+        terms.sort_by_key(|term| std::cmp::Reverse(term.chars().count()));
+        terms.truncate(6);
+        for term in terms {
+            for fact in self.query_facts(&term, lexical_limit).await? {
+                if seen.insert(fact.id.clone()) {
+                    facts.push(fact);
+                }
+                if facts.len() >= lexical_limit {
+                    break;
+                }
+            }
+            if facts.len() >= lexical_limit {
+                break;
+            }
+        }
+
+        for fact in self.recent_facts(limit).await? {
+            if seen.insert(fact.id.clone()) {
+                facts.push(fact);
+            }
+            if facts.len() >= limit {
+                break;
+            }
+        }
+
+        Ok(facts)
+    }
+
+    pub async fn delete_fact(&self, id: &str) -> Result<bool> {
+        let result = sqlx::query("DELETE FROM kg_relations WHERE id = ?1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+
+        Ok(result.rows_affected() > 0)
     }
 
     async fn upsert_entity(
@@ -350,64 +365,6 @@ impl KnowledgeGraphRepository {
         }
         Ok(out)
     }
-
-    async fn load_node_relations(
-        &self,
-        entity_id: &str,
-        outgoing: bool,
-        limit: usize,
-    ) -> Result<Vec<GraphFact>> {
-        let filter_col = if outgoing {
-            "r.subject_entity_id"
-        } else {
-            "r.object_entity_id"
-        };
-
-        let query = format!(
-            "SELECT r.id,
-                    s.canonical_name AS subject,
-                    r.predicate,
-                    o.canonical_name AS object,
-                    r.confidence,
-                    r.support_count,
-                    r.last_seen_at
-             FROM kg_relations r
-             INNER JOIN kg_entities s ON s.id = r.subject_entity_id
-             INNER JOIN kg_entities o ON o.id = r.object_entity_id
-             WHERE {filter_col} = ?1
-             ORDER BY (r.confidence * r.support_count) DESC, r.last_seen_at DESC
-             LIMIT ?2"
-        );
-
-        let rows = sqlx::query(&query)
-            .bind(entity_id)
-            .bind(limit as i64)
-            .fetch_all(&self.pool)
-            .await?;
-
-        let mut facts = Vec::with_capacity(rows.len());
-        for row in rows {
-            let relation_id: String = row.try_get("id")?;
-            facts.push(GraphFact {
-                id: relation_id.clone(),
-                subject: row.try_get("subject")?,
-                predicate: row.try_get("predicate")?,
-                object: row.try_get("object")?,
-                confidence: row.try_get::<f64, _>("confidence")? as f32,
-                support_count: row.try_get("support_count")?,
-                last_seen_at: row.try_get("last_seen_at")?,
-                evidence: self.load_evidence(&relation_id, 3).await?,
-            });
-        }
-
-        Ok(facts)
-    }
-}
-
-async fn count_table(pool: &SqlitePool, table: &str) -> Result<i64> {
-    let query = format!("SELECT COUNT(*) AS count FROM {table}");
-    let row = sqlx::query(&query).fetch_one(pool).await?;
-    Ok(row.try_get("count")?)
 }
 
 pub fn normalize_name(input: &str) -> String {
@@ -428,4 +385,45 @@ pub fn normalize_predicate(input: &str) -> String {
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join("_")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn repeated_triples_merge_and_are_queryable_with_evidence() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        rushdino_common::db::run_migrations(&pool).await.unwrap();
+        let repository = KnowledgeGraphRepository::new(pool);
+        let (source, changed) = repository
+            .upsert_source("conversation_message", "m1", "hash-1")
+            .await
+            .unwrap();
+        assert!(changed);
+        let triple = ExtractedTriple {
+            subject: "Kien".into(),
+            predicate: "works on".into(),
+            object: "RushDino".into(),
+            subject_type: Some("person".into()),
+            object_type: Some("project".into()),
+            confidence: Some(0.9),
+            evidence_snippet: Some("Kien is building RushDino".into()),
+        };
+        repository
+            .upsert_triples(&source, &[triple.clone(), triple])
+            .await
+            .unwrap();
+        let (_, unchanged) = repository
+            .upsert_source("conversation_message", "m1", "hash-1")
+            .await
+            .unwrap();
+        assert!(!unchanged, "same content is not extracted twice");
+
+        let facts = repository.query_facts("rushdino", 10).await.unwrap();
+        assert_eq!(facts.len(), 1);
+        assert_eq!(facts[0].predicate, "works_on");
+        assert_eq!(facts[0].support_count, 2);
+        assert_eq!(facts[0].evidence[0], "Kien is building RushDino");
+    }
 }

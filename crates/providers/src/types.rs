@@ -13,11 +13,20 @@ pub struct ToolDefinition {
     pub parameters: Value,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Usage {
+    /// All input tokens, cached ones included.
     pub prompt_tokens: u32,
     pub completion_tokens: u32,
     pub total_tokens: u32,
+    /// `None` when the provider does not report prompt caching.
+    #[serde(default)]
+    pub cache_read_tokens: Option<u32>,
+    #[serde(default)]
+    pub cache_write_tokens: Option<u32>,
+    /// Prompt plus completion of the last provider call in a turn.
+    #[serde(default)]
+    pub context_tokens: Option<u32>,
 }
 
 /// Unified thinking/reasoning level across all providers.
@@ -84,6 +93,10 @@ pub struct ChatRequest {
     pub max_tokens: Option<u32>,
     pub model: Option<String>,
     pub thinking_level: Option<ThinkingLevel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_cache_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_layers: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -93,6 +106,12 @@ pub struct ChatResponse {
     pub rich_content: Option<RichContent>,
     pub usage: Option<Usage>,
     pub finish_reason: String,
+    /// Wall-clock milliseconds for the entire provider call. Set by each provider after response completes.
+    #[serde(default)]
+    pub total_ms: Option<i64>,
+    /// Milliseconds from request sent to first token received (streaming only).
+    #[serde(default)]
+    pub ttft_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -104,6 +123,12 @@ pub struct ChatChunk {
     pub usage: Option<Usage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thinking_delta: Option<String>,
+    /// Wall-clock milliseconds for the entire provider call (set on the final done chunk).
+    #[serde(default)]
+    pub total_ms: Option<i64>,
+    /// Milliseconds from request sent to first token received (set on the final done chunk, streaming only).
+    #[serde(default)]
+    pub ttft_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -151,5 +176,6 @@ pub enum ProviderConfig {
     Anthropic {
         auth: AnthropicAuth,
         model: String,
+        base_url: Option<String>,
     },
 }

@@ -23,7 +23,6 @@ pub trait Tool: Send + Sync {
     async fn execute(&self, args: Value) -> Result<String>;
 }
 
-#[derive(Default)]
 pub struct ToolRegistry {
     tools: RwLock<HashMap<String, Arc<dyn Tool>>>,
 }
@@ -36,10 +35,11 @@ impl ToolRegistry {
     }
 
     pub fn register<T: Tool + 'static>(&self, tool: T) {
+        let tool: Arc<dyn Tool> = Arc::new(tool);
         self.tools
             .write()
             .expect("tool registry lock poisoned")
-            .insert(tool.name().to_owned(), Arc::new(tool));
+            .insert(tool.name().to_owned(), tool);
     }
 
     pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
@@ -79,6 +79,12 @@ impl ToolRegistry {
             .values()
             .cloned()
             .collect()
+    }
+}
+
+impl Default for ToolRegistry {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -134,14 +140,25 @@ mod session_ctx_tests {
     use super::*;
     use async_trait::async_trait;
     use serde_json::{json, Value};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    struct FakeTool { n: &'static str }
+    struct FakeTool {
+        n: &'static str,
+    }
     #[async_trait]
     impl Tool for FakeTool {
-        fn name(&self) -> &str { self.n }
-        fn description(&self) -> &str { "fake" }
-        fn parameters(&self) -> Value { json!({}) }
-        async fn execute(&self, _: Value) -> rushdino_common::Result<String> { Ok(String::new()) }
+        fn name(&self) -> &str {
+            self.n
+        }
+        fn description(&self) -> &str {
+            "fake"
+        }
+        fn parameters(&self) -> Value {
+            json!({})
+        }
+        async fn execute(&self, _: Value) -> rushdino_common::Result<String> {
+            Ok(String::new())
+        }
     }
 
     fn make_pool() -> Vec<Arc<dyn Tool>> {
@@ -150,6 +167,45 @@ mod session_ctx_tests {
             Arc::new(FakeTool { n: "cron_create" }),
             Arc::new(FakeTool { n: "web_search" }),
         ]
+    }
+
+    struct SentinelTool(Arc<AtomicUsize>);
+
+    #[async_trait]
+    impl Tool for SentinelTool {
+        fn name(&self) -> &str {
+            "sentinel"
+        }
+
+        fn description(&self) -> &str {
+            "increments a counter when executed"
+        }
+
+        fn parameters(&self) -> Value {
+            json!({"type": "object", "properties": {}})
+        }
+
+        async fn execute(&self, _: Value) -> Result<String> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok("executed".to_owned())
+        }
+    }
+
+    #[tokio::test]
+    async fn normal_registry_preserves_tool_execution() {
+        let registry = ToolRegistry::new();
+        let executions = Arc::new(AtomicUsize::new(0));
+        registry.register(SentinelTool(executions.clone()));
+
+        let result = registry
+            .get("sentinel")
+            .expect("registered tool")
+            .execute(json!({}))
+            .await
+            .expect("normal execution should work");
+
+        assert_eq!(result, "executed");
+        assert_eq!(executions.load(Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -162,7 +218,11 @@ mod session_ctx_tests {
     fn scoped_filters_pool() {
         let pool = make_pool();
         let ctx = SessionToolContext::scoped(&pool, &["read", "web_search"]);
-        let names: Vec<String> = ctx.pool_tools().iter().map(|t| t.name().to_owned()).collect();
+        let names: Vec<String> = ctx
+            .pool_tools()
+            .iter()
+            .map(|t| t.name().to_owned())
+            .collect();
         assert_eq!(names.len(), 2);
         assert!(names.contains(&"read".to_owned()));
         assert!(names.contains(&"web_search".to_owned()));

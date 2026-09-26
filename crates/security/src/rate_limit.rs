@@ -74,8 +74,6 @@ pub struct EndpointLimiters {
     pub chat: IpRateLimiter,
     /// GET /api/ws/chat — 5 connections/min
     pub ws_chat: IpRateLimiter,
-    /// POST /api/documents/ingest — 3 req/min
-    pub documents_ingest: IpRateLimiter,
     /// GET /api/conversations/* — 60 req/min
     pub conversations: IpRateLimiter,
 }
@@ -85,7 +83,6 @@ impl EndpointLimiters {
         Self {
             chat: IpRateLimiter::new(2, 10),
             ws_chat: IpRateLimiter::new(1, 5),
-            documents_ingest: IpRateLimiter::new(1, 3),
             conversations: IpRateLimiter::new(60, 60),
         }
     }

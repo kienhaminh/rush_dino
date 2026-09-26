@@ -1,0 +1,22 @@
+//! Server integration tests, linked into one binary so the workspace builds a
+//! single test executable instead of one per file.
+
+#[path = "../support/mod.rs"]
+mod support;
+
+mod agent_team;
+mod brain;
+mod coding_agent_runs;
+mod coding_agents;
+mod compaction_e2e;
+mod jev_memory;
+mod metrics;
+mod model_switch_context;
+mod projects;
+mod prompt_caching_e2e;
+mod provider_routes;
+mod spend_cap;
+mod system_smoke;
+mod traces;
+mod usage_cache_metrics;
+mod ws_chat_overrides;

@@ -4,6 +4,7 @@ use axum::{extract::State, Json};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use rushdino_common::models::{DESKTOP_CONVERSATION_ID, LOCAL_CONVERSATION_OWNER_ID};
 use rushdino_common::{AppError, Result};
 use rushdino_security::{
     taint::TaintLevel,
@@ -14,8 +15,9 @@ use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
 pub struct ChatRequest {
-    pub conversation_id: Option<String>,
     pub message: String,
+    #[serde(default)]
+    pub conversation_id: Option<String>,
 }
 
 /// Normal completed response.
@@ -33,6 +35,8 @@ pub struct ChatResponse {
     /// Present when `status == "pending_approval"`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending_approval: Option<PendingApprovalInfo>,
+    #[serde(rename = "budgetExceeded")]
+    pub budget_exceeded: bool,
 }
 
 /// Information returned to the REST client so it can resolve a pending approval.
@@ -48,6 +52,14 @@ pub async fn chat(
     Json(request): Json<ChatRequest>,
 ) -> Result<Json<ChatResponse>> {
     let engine = state.engine()?;
+    let conversation_id = request
+        .conversation_id
+        .as_deref()
+        .filter(|id| !id.trim().is_empty())
+        .unwrap_or(DESKTOP_CONVERSATION_ID);
+    engine
+        .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, conversation_id)
+        .await?;
     // Layer 4d: enforce message size limit.
     check_body_size(request.message.len())
         .map_err(|e| AppError::Validation(format!("message too large: {e}")))?;
@@ -81,7 +93,7 @@ pub async fn chat(
     let gate = state.gate.clone();
     let message = request.message.clone();
     let (run, mut result_rx) = engine
-        .submit_http_run(&session_id, request.conversation_id.clone(), &message)
+        .submit_http_run(&session_id, conversation_id, &message)
         .await?;
 
     tokio::select! {
@@ -121,25 +133,28 @@ pub async fn chat(
                     session_id,
                     tool: approval_request.tool,
                 }),
+                budget_exceeded: false,
             }))
         }
         result = &mut result_rx => {
             gate.unregister_session(&session_id).await;
-            let response = result
+            let output = result
                 .map_err(|err| AppError::Agent(format!("run result channel dropped: {err}")))?
                 .map_err(AppError::Agent)?;
+            let response = output.response;
 
             Ok(Json(ChatResponse {
                 run_id: run.id,
-                conversation_id: run
-                    .conversation_id
-                    .unwrap_or_else(|| Uuid::new_v4().to_string()),
+            conversation_id: run
+                .conversation_id
+                .unwrap_or_else(|| conversation_id.to_owned()),
                 content: response.content,
                 rich_content: response.rich_content,
                 finish_reason: response.finish_reason,
                 tool_calls: response.tool_calls,
                 status: "completed".to_owned(),
                 pending_approval: None,
+                budget_exceeded: output.budget_exceeded,
             }))
         }
     }

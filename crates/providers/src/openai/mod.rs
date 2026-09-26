@@ -77,7 +77,10 @@ impl OpenAIHybridProvider {
     pub async fn chat(&self, request: ChatRequest) -> Result<ChatResponse> {
         match &self.backend {
             OpenAIBackend::Codex(p) => p.chat(request).await,
-            OpenAIBackend::ApiKey { completions, responses } => {
+            OpenAIBackend::ApiKey {
+                completions,
+                responses,
+            } => {
                 let model = request
                     .model
                     .as_deref()
@@ -94,7 +97,10 @@ impl OpenAIHybridProvider {
     pub async fn stream_chat(&self, request: ChatRequest) -> Result<mpsc::Receiver<ChatChunk>> {
         match &self.backend {
             OpenAIBackend::Codex(p) => p.stream_chat(request).await,
-            OpenAIBackend::ApiKey { completions, responses } => {
+            OpenAIBackend::ApiKey {
+                completions,
+                responses,
+            } => {
                 let model = request
                     .model
                     .as_deref()

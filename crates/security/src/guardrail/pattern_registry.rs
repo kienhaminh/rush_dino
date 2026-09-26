@@ -44,7 +44,8 @@ impl PatternRegistry {
             // Private keys — use (?s) flag to allow . to match newlines
             PatternEntry {
                 name: "private_key".into(),
-                regex: r"(?s)-----BEGIN[A-Z ]*PRIVATE KEY-----.*?-----END[A-Z ]*PRIVATE KEY-----".into(),
+                regex: r"(?s)-----BEGIN[A-Z ]*PRIVATE KEY-----.*?-----END[A-Z ]*PRIVATE KEY-----"
+                    .into(),
                 pattern_type: SecretType::PrivateKey,
             },
             // OpenAI API keys
@@ -102,12 +103,7 @@ impl PatternRegistry {
         let entries = if sensitivity == Sensitivity::Relaxed {
             entries
                 .into_iter()
-                .filter(|e| {
-                    matches!(
-                        e.pattern_type,
-                        SecretType::PrivateKey | SecretType::ApiKey
-                    )
-                })
+                .filter(|e| matches!(e.pattern_type, SecretType::PrivateKey | SecretType::ApiKey))
                 .collect()
         } else {
             entries
@@ -164,9 +160,9 @@ impl PatternRegistry {
         // Greedy selection: earlier-registered patterns claim their range first
         let mut accepted: Vec<PatternMatch> = Vec::new();
         for (_, candidate) in raw {
-            let overlaps = accepted.iter().any(|m| {
-                candidate.start < m.end && candidate.end > m.start
-            });
+            let overlaps = accepted
+                .iter()
+                .any(|m| candidate.start < m.end && candidate.end > m.start);
             if !overlaps {
                 accepted.push(candidate);
             }
@@ -182,7 +178,7 @@ impl PatternRegistry {
         let mut result = text.to_string();
         // Process matches in reverse order to preserve byte indices
         let mut matches = self.scan(text);
-        matches.sort_by(|a, b| b.start.cmp(&a.start));
+        matches.sort_by_key(|m| std::cmp::Reverse(m.start));
 
         for m in matches {
             let hash = short_hash(&m.matched_text);

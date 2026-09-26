@@ -1,10 +1,10 @@
 use std::{path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use rushdino_common::Result;
 use rushdino_security::guardrail::types::SourceTag;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShellExecRequest {
@@ -25,6 +25,16 @@ pub struct ShellExecResult {
     /// Indicates where the command output originated, used by the guardrail
     /// pipeline to determine whether PromptShield scanning is warranted.
     pub source_tag: SourceTag,
+}
+
+/// Trusted provenance for a command issued by the main agent's `work` tool.
+/// These values come from the persisted chat/run and provider tool call, never
+/// from model supplied tool arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanToolContext {
+    pub conversation_id: String,
+    pub run_id: String,
+    pub tool_call_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -146,10 +156,67 @@ impl InputRequestResult {
     }
 }
 
+/// A task handed to a local coding-agent CLI such as Claude Code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodingAgentTask {
+    pub agent: String,
+    pub prompt: String,
+    pub cwd: PathBuf,
+    /// The agent's own session id from an earlier outcome, to continue it.
+    pub resume_session_id: Option<String>,
+    pub timeout_secs: u64,
+    pub session_id: Option<String>,
+    pub conversation_id: Option<String>,
+    pub run_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodingAgentOutcome {
+    pub agent_session_id: Option<String>,
+    pub is_error: bool,
+    pub result: String,
+    /// One line per tool the agent used, e.g. `Bash: cargo test`.
+    pub activity: Vec<String>,
+}
+
 #[async_trait]
 pub trait SystemBroker: Send + Sync {
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult>;
     async fn request_user_input(&self, request: InputRequest) -> Result<InputRequestResult>;
+    /// Execute a Plan command through the orchestration authority.
+    ///
+    /// The default keeps broker mocks and non-server embeddings source
+    /// compatible while ensuring an unwired broker fails explicitly.
+    async fn plan(&self, _context: PlanToolContext, _args: Value) -> Result<Value> {
+        Err(rushdino_common::AppError::Agent(
+            "work commands are unavailable through this broker".to_owned(),
+        ))
+    }
+    /// Read a durable Plan record through the orchestration authority.
+    ///
+    /// Cron jobs use this to inspect their referenced Plan without depending
+    /// on the retired plan runner.
+    async fn inspect_plan(&self, _plan_id: &str) -> Result<Value> {
+        Err(rushdino_common::AppError::Agent(
+            "work inspection is unavailable through this broker".to_owned(),
+        ))
+    }
+    /// Start a scheduled Plan run through the orchestration authority.
+    async fn start_scheduled_plan(
+        &self,
+        _plan_id: &str,
+        _cron_run_id: &str,
+        _input: Option<&str>,
+    ) -> Result<Value> {
+        Err(rushdino_common::AppError::Agent(
+            "scheduled work is unavailable through this broker".to_owned(),
+        ))
+    }
+    async fn run_coding_agent(&self, _task: CodingAgentTask) -> Result<CodingAgentOutcome> {
+        Err(rushdino_common::AppError::Agent(
+            "coding agents are unavailable through this broker".to_owned(),
+        ))
+    }
     /// Substitute any `secret://uuid` tokens in `input` with their stored values.
     /// Used by file-writing tools so secrets flow into files without passing through the LLM.
     async fn resolve_secrets(&self, input: String) -> String;

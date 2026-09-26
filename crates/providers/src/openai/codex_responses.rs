@@ -46,9 +46,7 @@ fn extract_account_id(token: &str) -> Result<String> {
         .and_then(|v| v.get("chatgpt_account_id"))
         .and_then(Value::as_str)
         .map(str::to_owned)
-        .ok_or_else(|| {
-            AppError::Provider("Failed to extract accountId from token".to_owned())
-        })
+        .ok_or_else(|| AppError::Provider("Failed to extract accountId from token".to_owned()))
 }
 
 #[derive(Clone)]
@@ -90,6 +88,8 @@ impl CodexResponsesProvider {
             rich_content: None,
             usage,
             finish_reason: "stop".to_owned(),
+            ttft_ms: None,
+            total_ms: None,
         })
     }
 
@@ -192,6 +192,8 @@ impl CodexResponsesProvider {
                             done: true,
                             usage: None,
                             thinking_delta: None,
+                            total_ms: None,
+                            ttft_ms: None,
                         })
                         .await;
                     return;
@@ -208,6 +210,8 @@ impl CodexResponsesProvider {
                         done: true,
                         usage: None,
                         thinking_delta: None,
+                        total_ms: None,
+                        ttft_ms: None,
                     })
                     .await;
                 return;

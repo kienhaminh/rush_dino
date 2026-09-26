@@ -58,7 +58,8 @@ fn redacts_detected_secret() {
 #[test]
 fn redact_preserves_non_secret_text() {
     let registry = PatternRegistry::default();
-    let input = "export NAME=hello\nexport OPENAI_API_KEY=sk-abc123def456ghi789jkl012\nexport FOO=bar";
+    let input =
+        "export NAME=hello\nexport OPENAI_API_KEY=sk-abc123def456ghi789jkl012\nexport FOO=bar";
     let redacted = registry.redact(input);
     assert!(redacted.contains("export NAME=hello"));
     assert!(redacted.contains("export FOO=bar"));
@@ -68,11 +69,13 @@ fn redact_preserves_non_secret_text() {
 #[test]
 fn custom_pattern_works() {
     let mut registry = PatternRegistry::default();
-    registry.add_pattern(PatternEntry {
-        name: "internal_token".to_string(),
-        regex: r"RUSH_[A-Za-z0-9]{32}".to_string(),
-        pattern_type: SecretType::ApiKey,
-    }).unwrap();
+    registry
+        .add_pattern(PatternEntry {
+            name: "internal_token".to_string(),
+            regex: r"RUSH_[A-Za-z0-9]{32}".to_string(),
+            pattern_type: SecretType::ApiKey,
+        })
+        .unwrap();
     let input = "token=RUSH_ABCDEFGHIJKLMNOPQRSTUVWXYZabcd";
     let matches = registry.scan(input);
     assert_eq!(matches.len(), 1);

@@ -4,19 +4,20 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use ipnet::IpNet;
+
 use axum::{
     extract::{ConnectInfo, Request},
     http::{header, HeaderValue, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
-    Json,
 };
 use tower_http::cors::CorsLayer;
 
 use rushdino_common::AppConfig;
 use rushdino_security::auth_hmac::{verify_request, AuthError, NonceCache};
 
-use crate::routes::dashboard_auth::dashboard_session_cookie_from_headers;
+use crate::routes::providers::{MODEL_SOURCE_HEADER, REMOTE_VERIFIED_HEADER};
 use crate::state::AppState;
 
 // ---------------------------------------------------------------------------
@@ -28,13 +29,14 @@ use crate::state::AppState;
 /// If the `security.allowed_origins` list is empty, falls back to a
 /// localhost-only policy (safe default for local dev).
 pub fn cors_layer(config: &AppConfig) -> CorsLayer {
+    let cors = CorsLayer::new()
+        .allow_methods(tower_http::cors::Any)
+        .allow_headers(tower_http::cors::Any)
+        .expose_headers([MODEL_SOURCE_HEADER, REMOTE_VERIFIED_HEADER]);
     let origins = &config.security.allowed_origins;
     if origins.is_empty() {
         let localhost: HeaderValue = "http://localhost:3000".parse().expect("valid origin");
-        return CorsLayer::new()
-            .allow_methods(tower_http::cors::Any)
-            .allow_headers(tower_http::cors::Any)
-            .allow_origin(localhost);
+        return cors.allow_origin(localhost);
     }
 
     let parsed: Vec<HeaderValue> = origins
@@ -43,14 +45,16 @@ pub fn cors_layer(config: &AppConfig) -> CorsLayer {
         .collect();
 
     if parsed.is_empty() {
-        tracing::warn!("cors: no valid allowed_origins configured; using permissive fallback");
-        return CorsLayer::permissive();
+        tracing::error!(
+            "cors: allowed_origins is non-empty but all entries failed to parse as valid \
+             HTTP origin headers — falling back to localhost-only policy. \
+             Fix the values in security.allowed_origins."
+        );
+        let localhost: HeaderValue = "http://localhost:3000".parse().expect("valid origin");
+        return cors.allow_origin(localhost);
     }
 
-    CorsLayer::new()
-        .allow_methods(tower_http::cors::Any)
-        .allow_headers(tower_http::cors::Any)
-        .allow_origin(parsed)
+    cors.allow_origin(parsed)
 }
 
 // ---------------------------------------------------------------------------
@@ -106,7 +110,7 @@ pub async fn hmac_auth_middleware(
     let method = request.method().as_str().to_owned();
 
     // Buffer the body so we can hash it, then reconstruct the request
-    let (parts, body) = request.into_parts();
+    let (mut parts, body) = request.into_parts();
     let body_bytes = match axum::body::to_bytes(body, 1024 * 1024).await {
         Ok(b) => b,
         Err(_) => return (StatusCode::BAD_REQUEST, "failed to read request body").into_response(),
@@ -129,6 +133,9 @@ pub async fn hmac_auth_middleware(
 
     match result {
         Ok(()) => {
+            if let Some(principal) = state.orchestration.principal() {
+                parts.extensions.insert(principal);
+            }
             let request = Request::from_parts(parts, axum::body::Body::from(body_bytes));
             next.run(request).await
         }
@@ -141,50 +148,6 @@ pub async fn hmac_auth_middleware(
                 _ => "unauthorized",
             };
             (StatusCode::UNAUTHORIZED, msg).into_response()
-        }
-    }
-}
-
-pub async fn dashboard_auth_middleware(
-    axum::extract::State(state): axum::extract::State<AppState>,
-    request: Request,
-    next: Next,
-) -> Response {
-    let path = request.uri().path().to_owned();
-    let config = AppConfig::load_from_path(&state.config_path)
-        .unwrap_or_else(|_| state.config().as_ref().clone());
-    if !config.security.dashboard_auth_enabled || !dashboard_auth_required_path(&path) {
-        return next.run(request).await;
-    }
-
-    let Some(token) = dashboard_session_cookie_from_headers(request.headers()) else {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(JsonErrorBody {
-                error: "dashboard_auth_required",
-            }),
-        )
-            .into_response();
-    };
-
-    match state.dashboard_auth.validate_session(&token).await {
-        Ok(Some(_)) => next.run(request).await,
-        Ok(None) => (
-            StatusCode::UNAUTHORIZED,
-            Json(JsonErrorBody {
-                error: "dashboard_auth_required",
-            }),
-        )
-            .into_response(),
-        Err(err) => {
-            tracing::warn!("dashboard auth validation failed: {err}");
-            (
-                StatusCode::UNAUTHORIZED,
-                Json(JsonErrorBody {
-                    error: "dashboard_auth_required",
-                }),
-            )
-                .into_response()
         }
     }
 }
@@ -208,14 +171,18 @@ pub async fn rate_limit_middleware(
     };
 
     let path = request.uri().path().to_owned();
-    let ip = extract_ip(&request);
+    let trusted: Vec<IpNet> = state
+        .config()
+        .security
+        .trusted_proxies
+        .iter()
+        .filter_map(|s| s.parse().ok())
+        .collect();
+    let ip = extract_ip(&request, &trusted);
 
     let result = match path.as_str() {
         "/api/chat" => limiters.chat.check(ip),
         "/api/ws/chat" => limiters.ws_chat.check(ip),
-        "/api/channels/mobile/connect" => limiters.chat.check(ip),
-        "/api/channels/mobile/ws" => limiters.ws_chat.check(ip),
-        "/api/documents/ingest" => limiters.documents_ingest.check(ip),
         p if p.starts_with("/api/conversations") => limiters.conversations.check(ip),
         _ => Ok(()),
     };
@@ -240,63 +207,33 @@ pub async fn rate_limit_middleware(
     }
 }
 
-/// Extract the client IP from `X-Forwarded-For` (proxy mode) or the TCP peer address.
-fn extract_ip(request: &Request) -> IpAddr {
-    if let Some(forwarded) = request
-        .headers()
-        .get("X-Forwarded-For")
-        .and_then(|v| v.to_str().ok())
-    {
-        if let Some(first) = forwarded.split(',').next() {
-            if let Ok(ip) = first.trim().parse::<IpAddr>() {
-                return ip;
+/// Extract the client IP address, honoring `X-Forwarded-For` only when the
+/// TCP peer address belongs to a configured trusted proxy CIDR.
+///
+/// When `trusted_proxies` is empty (the default), `X-Forwarded-For` is never
+/// trusted and the raw TCP peer address is always returned — preventing IP
+/// spoofing by any client that can set arbitrary headers.
+fn extract_ip(request: &Request, trusted_proxies: &[IpNet]) -> IpAddr {
+    let peer_ip = request
+        .extensions()
+        .get::<ConnectInfo<std::net::SocketAddr>>()
+        .map(|ci| ci.0.ip())
+        .unwrap_or_else(|| "0.0.0.0".parse().unwrap());
+
+    // Only honor XFF when the peer is a configured trusted proxy.
+    if !trusted_proxies.is_empty() && trusted_proxies.iter().any(|net| net.contains(&peer_ip)) {
+        if let Some(forwarded) = request
+            .headers()
+            .get("X-Forwarded-For")
+            .and_then(|v| v.to_str().ok())
+        {
+            if let Some(first) = forwarded.split(',').next() {
+                if let Ok(ip) = first.trim().parse::<IpAddr>() {
+                    return ip;
+                }
             }
         }
     }
 
-    request
-        .extensions()
-        .get::<ConnectInfo<std::net::SocketAddr>>()
-        .map(|ci| ci.0.ip())
-        .unwrap_or_else(|| "0.0.0.0".parse().unwrap())
-}
-
-#[derive(serde::Serialize)]
-struct JsonErrorBody {
-    error: &'static str,
-}
-
-fn dashboard_auth_required_path(path: &str) -> bool {
-    match path {
-        "/api/dashboard-auth/status"
-        | "/api/dashboard-auth/exchange"
-        | "/api/dashboard-auth/logout"
-        | "/api/channels/mobile/connect"
-        | "/api/channels/mobile/ws"
-        | "/healthz" => false,
-        "/api/ws/chat" => true,
-        _ => path.starts_with("/api/"),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::dashboard_auth_required_path;
-
-    #[test]
-    fn dashboard_auth_path_guard_skips_public_auth_routes() {
-        assert!(!dashboard_auth_required_path("/healthz"));
-        assert!(!dashboard_auth_required_path("/api/dashboard-auth/status"));
-        assert!(!dashboard_auth_required_path(
-            "/api/dashboard-auth/exchange"
-        ));
-        assert!(!dashboard_auth_required_path("/api/dashboard-auth/logout"));
-    }
-
-    #[test]
-    fn dashboard_auth_path_guard_protects_dashboard_api_and_ws_routes() {
-        assert!(dashboard_auth_required_path("/api/chat"));
-        assert!(dashboard_auth_required_path("/api/conversations"));
-        assert!(dashboard_auth_required_path("/api/ws/chat"));
-    }
+    peer_ip
 }

@@ -25,7 +25,7 @@ use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 
 use crate::agents::AGENT_NAMES;
-use crate::skills::SKILL_PATHS;
+use crate::skills::{PLAN_ORCHESTRATION_SKILL, PLAN_ORCHESTRATION_SKILL_PATH, SKILL_PATHS};
 
 /// Base URL for raw file access on GitHub. Points to the `main` branch of the
 /// canonical repository. Override with the `RUSHDINO_ASSETS_BASE` environment
@@ -35,6 +35,7 @@ const DEFAULT_GITHUB_RAW_BASE: &str =
 
 /// Path of the manifest file relative to `~/.rushdino/skills/`.
 const MANIFEST_FILENAME: &str = ".bundled_manifest.json";
+const RETIRED_WORKFLOW_SKILL_PATH: &str = "workflow-orchestration/SKILL.md";
 
 fn assets_base() -> String {
     std::env::var("RUSHDINO_ASSETS_BASE").unwrap_or_else(|_| DEFAULT_GITHUB_RAW_BASE.to_owned())
@@ -78,11 +79,64 @@ impl BundledManifest {
 /// Agent templates are synced with the legacy existence-only strategy because
 /// they are personal identity files the user is expected to customise.
 pub async fn sync_bundled_assets(home: &Path) -> crate::error::Result<()> {
+    ensure_bundled_core_skills(home)?;
+
     // Agent templates: download only when missing (never overwrite).
     seed_agent_templates(home).await;
 
     // Skills: version + hash-aware sync.
     sync_bundled_skills(home).await
+}
+
+/// Install core skills from the running binary before any network sync. Existing
+/// untracked files are treated as user-owned; a tracked pristine file is updated
+/// to the embedded version while a tracked modification is preserved.
+pub fn ensure_bundled_core_skills(home: &Path) -> crate::error::Result<()> {
+    let skills_dir = home.join("skills");
+    let destination = skills_dir.join(PLAN_ORCHESTRATION_SKILL_PATH);
+    std::fs::create_dir_all(
+        destination
+            .parent()
+            .expect("core skill path always has a parent directory"),
+    )?;
+
+    let bundled_hash = sha256_bytes(PLAN_ORCHESTRATION_SKILL.as_bytes());
+    let mut manifest = BundledManifest::load(&skills_dir);
+    let mut manifest_changed = false;
+
+    if let Some(retired_hash) = manifest.files.remove(RETIRED_WORKFLOW_SKILL_PATH) {
+        let retired = skills_dir.join(RETIRED_WORKFLOW_SKILL_PATH);
+        if retired.exists() && sha256_file(&retired) == retired_hash {
+            std::fs::remove_file(&retired)?;
+            if let Some(parent) = retired.parent() {
+                let _ = std::fs::remove_dir(parent);
+            }
+        }
+        manifest_changed = true;
+    }
+
+    let stored_hash = manifest
+        .files
+        .get(PLAN_ORCHESTRATION_SKILL_PATH)
+        .map(String::as_str)
+        .unwrap_or("");
+
+    if !destination.exists()
+        || (!stored_hash.is_empty()
+            && sha256_file(&destination) == stored_hash
+            && stored_hash != bundled_hash)
+    {
+        std::fs::write(&destination, PLAN_ORCHESTRATION_SKILL)?;
+        manifest
+            .files
+            .insert(PLAN_ORCHESTRATION_SKILL_PATH.to_owned(), bundled_hash);
+        manifest_changed = true;
+    }
+
+    if manifest_changed {
+        manifest.save(&skills_dir)?;
+    }
+    Ok(())
 }
 
 // ── Agent templates (existence-only) ─────────────────────────────────────────
@@ -153,7 +207,11 @@ async fn sync_bundled_skills(home: &Path) -> crate::error::Result<()> {
 
         if dest.exists() {
             let on_disk_hash = sha256_file(&dest);
-            let stored_hash = manifest.files.get(*rel_path).map(String::as_str).unwrap_or("");
+            let stored_hash = manifest
+                .files
+                .get(*rel_path)
+                .map(String::as_str)
+                .unwrap_or("");
 
             if !stored_hash.is_empty() && on_disk_hash != stored_hash {
                 // User modified this file — preserve it.
@@ -167,9 +225,7 @@ async fn sync_bundled_skills(home: &Path) -> crate::error::Result<()> {
     }
 
     for path in &skipped_modified {
-        warn!(
-            "asset_sync: skipping modified skill file (user changes preserved): {path}"
-        );
+        warn!("asset_sync: skipping modified skill file (user changes preserved): {path}");
     }
 
     if pending.is_empty() && skipped_modified.len() == SKILL_PATHS.len() {
@@ -224,6 +280,12 @@ fn sha256_file(path: &Path) -> String {
     let bytes = std::fs::read(path).unwrap_or_default();
     let mut hasher = Sha256::new();
     hasher.update(&bytes);
+    hex::encode(hasher.finalize())
+}
+
+fn sha256_bytes(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
     hex::encode(hasher.finalize())
 }
 
@@ -299,4 +361,29 @@ async fn fetch_and_write(
         dest.file_name().unwrap_or_default().to_string_lossy()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn core_plan_skill_is_seeded_offline_and_user_edits_are_preserved() {
+        let home = tempfile::tempdir().unwrap();
+        ensure_bundled_core_skills(home.path()).unwrap();
+
+        let skill_path = home
+            .path()
+            .join("skills")
+            .join(PLAN_ORCHESTRATION_SKILL_PATH);
+        assert_eq!(
+            std::fs::read_to_string(&skill_path).unwrap(),
+            PLAN_ORCHESTRATION_SKILL
+        );
+
+        let customized = "---\nname: plan-orchestration\ndescription: local\n---\ncustom";
+        std::fs::write(&skill_path, customized).unwrap();
+        ensure_bundled_core_skills(home.path()).unwrap();
+        assert_eq!(std::fs::read_to_string(skill_path).unwrap(), customized);
+    }
 }

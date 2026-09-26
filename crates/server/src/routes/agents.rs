@@ -20,15 +20,16 @@ pub struct AgentListItem {
     pub id: String,
     pub name: String,
     pub emoji: String,
-    pub is_default: bool,
     pub workspace: String,
     pub description: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sandbox_policy: Option<SandboxPolicy>,
-    pub claim_tags: Vec<String>,
-    pub claims_tasks: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<String>,
+    pub inbox_enabled: bool,
+    pub data_capable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claim_tags: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -128,22 +129,12 @@ pub async fn list_agents(State(state): State<AppState>) -> Result<Json<serde_jso
     let mut items = engine.list_agent_templates();
     items.sort_by(|a, b| a.name.cmp(&b.name));
 
+    let agents_dir = config.data_dir.join("agents");
     let mapped = items
         .into_iter()
-        .enumerate()
-        .map(|(idx, agent)| AgentListItem {
-            id: agent.name.clone(),
-            name: humanize_agent_name(&agent.name),
-            emoji: agent.icon.unwrap_or_else(|| "🤖".to_owned()),
-            is_default: idx == 0,
-            workspace: agent_definition_path(&config.data_dir.join("agents"), &agent.name)
-                .display()
-                .to_string(),
-            description: agent.description,
-            sandbox_policy: agent.sandbox_policy,
-            claim_tags: agent.claim_tags.clone(),
-            claims_tasks: agent.claims_tasks,
-            tools: agent.tools.clone(),
+        .map(|agent| {
+            let workspace = agent_workspace(&agents_dir, &agent.name);
+            agent_to_list_item(agent, workspace)
         })
         .collect::<Vec<_>>();
 
@@ -297,7 +288,7 @@ pub async fn delete_agent(
     Ok(Json(serde_json::json!({ "deleted": true, "id": agent_id })))
 }
 
-/// Map tool IDs to canonical section IDs that match the frontend's CORE_TOOL_SECTION_ORDER.
+/// Map tool IDs to stable section IDs shared with the desktop UI.
 fn tool_section_id(tool_id: &str) -> &'static str {
     match tool_id {
         "read" | "write" | "edit" => "fs",
@@ -309,14 +300,14 @@ fn tool_section_id(tool_id: &str) -> &'static str {
         "list_agents" | "delegate" | "spawn_agents" => "agents",
         "list_skills" | "read_skill" | "create_skill" => "skills",
         "message" | "agent_inbox" => "messaging",
-        "cron" | "workflow" => "automation",
+        "cron" | "plan" => "automation",
         _ => "registered",
     }
 }
 
 /// Group a flat list of tool records into ordered sections.
 fn build_tool_sections(tools: Vec<AgentToolRecord>) -> Vec<AgentToolSection> {
-    // Section order mirrors CORE_TOOL_SECTION_ORDER in frontend/src/lib/tool-catalog.ts
+    // Keep this order stable for the desktop UI and other API consumers.
     let section_order: &[(&str, &str)] = &[
         ("fs", "Files"),
         ("runtime", "Runtime"),
@@ -443,7 +434,32 @@ fn is_valid_agent_id(id: &str) -> bool {
     !id.is_empty() && !id.starts_with('.') && !id.contains('/') && !id.contains('\\')
 }
 
-fn humanize_agent_name(raw: &str) -> String {
+pub(crate) fn agent_workspace(agents_dir: &FsPath, agent_id: &str) -> String {
+    agent_definition_path(agents_dir, agent_id)
+        .display()
+        .to_string()
+}
+
+pub(crate) fn agent_to_list_item(
+    agent: rushdino_agent::AgentTemplate,
+    workspace: String,
+) -> AgentListItem {
+    let data_capable = rushdino_agent::teammate_is_data_capable(&agent);
+    AgentListItem {
+        id: agent.name.clone(),
+        name: humanize_agent_name(&agent.name),
+        emoji: agent.icon.unwrap_or_else(|| "🤖".to_owned()),
+        workspace,
+        description: agent.description,
+        sandbox_policy: agent.sandbox_policy,
+        tools: agent.tools,
+        inbox_enabled: agent.inbox_enabled,
+        data_capable,
+        claim_tags: agent.claim_tags,
+    }
+}
+
+pub(crate) fn humanize_agent_name(raw: &str) -> String {
     raw.split('-')
         .filter(|part| !part.is_empty())
         .map(|part| {
@@ -555,45 +571,6 @@ fn read_workspace_file_record(
     }
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentHealthResponse {
-    pub success_rate: f64,
-    pub total_tasks: i64,
-    pub circuit_open: bool,
-}
-
-pub async fn get_agent_health(
-    Path(agent_id): Path<String>,
-    State(state): State<AppState>,
-) -> Result<Json<AgentHealthResponse>> {
-    let engine = state.engine()?;
-    if !is_valid_agent_id(&agent_id) {
-        return Err(AppError::Validation("invalid agent id".to_owned()));
-    }
-    let health_store = engine.health_store();
-    let success_rate = health_store.get_success_rate(&agent_id).await?;
-    let circuit_open = health_store.is_circuit_open(&agent_id).await?;
-    let total_tasks = health_store.get_total_tasks(&agent_id).await?;
-    Ok(Json(AgentHealthResponse {
-        success_rate,
-        total_tasks,
-        circuit_open,
-    }))
-}
-
-pub async fn reset_agent_health(
-    Path(agent_id): Path<String>,
-    State(state): State<AppState>,
-) -> Result<Json<serde_json::Value>> {
-    let engine = state.engine()?;
-    if !is_valid_agent_id(&agent_id) {
-        return Err(AppError::Validation("invalid agent id".to_owned()));
-    }
-    engine.health_store().reset(&agent_id).await?;
-    Ok(Json(serde_json::json!({ "success": true })))
-}
-
 fn format_bytes(bytes: u64) -> String {
     const KB: u64 = 1024;
     const MB: u64 = 1024 * KB;
@@ -624,12 +601,11 @@ mod tests {
             id: "agent-1".to_owned(),
             name: "Agent 1".to_owned(),
             emoji: "🤖".to_owned(),
-            is_default: false,
             workspace: "/tmp/agent-1".to_owned(),
             description: "test".to_owned(),
-            claim_tags: vec![],
-            claims_tasks: true,
             tools: None,
+            inbox_enabled: true,
+            data_capable: false,
             sandbox_policy: Some(SandboxPolicy {
                 version: "1".to_owned(),
                 sandbox: SandboxConfig {
@@ -658,6 +634,7 @@ mod tests {
                     inject: Default::default(),
                 }],
             }),
+            claim_tags: None,
         };
 
         let value = serde_json::to_value(item).expect("agent list item should serialize");
@@ -670,17 +647,21 @@ mod tests {
             id: "agent-1".to_owned(),
             name: "Agent 1".to_owned(),
             emoji: "🤖".to_owned(),
-            is_default: false,
             workspace: "/tmp/agent-1".to_owned(),
             description: "test".to_owned(),
-            claim_tags: vec![],
-            claims_tasks: true,
             tools: None,
+            inbox_enabled: true,
+            data_capable: false,
             sandbox_policy: None,
+            claim_tags: None,
         };
 
         let value = serde_json::to_value(item).expect("agent list item should serialize");
         assert!(value.get("model").is_none());
+        assert!(value.get("claimTags").is_none());
+        assert!(value.get("claimsTasks").is_none());
+        assert_eq!(value["dataCapable"], false);
+        assert_eq!(value["inboxEnabled"], true);
     }
 
     #[test]

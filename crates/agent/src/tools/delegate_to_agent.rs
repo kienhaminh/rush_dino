@@ -13,13 +13,15 @@ use rushdino_common::{
 };
 use rushdino_providers::Provider;
 
+use tokio::sync::mpsc;
+
 use crate::{
     agent_manager::AgentManager,
     agent_task_memory::AgentTaskMemory,
     conversation::ConversationManager,
-    engine::AgentConfig,
+    engine::{AgentConfig, WsStreamEvent},
     engine_bootstrap::title_from,
-    react_loop::run_react_loop,
+    react_loop::{run_react_loop, StreamingEvent},
     tool_registry::{SessionToolContext, Tool, ToolRegistry},
     tools::bash::{
         current_tool_execution_context, with_tool_execution_context, ToolExecutionContext,
@@ -38,13 +40,7 @@ pub const MAX_DELEGATION_DEPTH: u8 = 3;
 /// `ToolRegistry → DelegateToAgentTool → ToolRegistry`.
 /// Tools that are always available to every delegated agent, regardless of
 /// the agent template's `tools` field.
-const AGENT_BASE_TOOLS: &[&str] = &[
-    "delegate",
-    "message",
-    "post_task",
-    "claim_task",
-    "update_task",
-];
+const AGENT_BASE_TOOLS: &[&str] = &["delegate", "message"];
 
 /// Parses the agent template's `tools` field (comma-separated) into a list of
 /// tool names, merging in the always-available base tools.
@@ -81,6 +77,31 @@ pub struct DelegateToAgentTool {
     pub conversation: Arc<ConversationManager>,
     /// Home directory (~/.rushdino) used to create per-agent workspace dirs.
     pub home_dir: PathBuf,
+}
+
+impl DelegateToAgentTool {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        agent_manager: Arc<AgentManager>,
+        provider: Arc<Provider>,
+        config: AgentConfig,
+        registry: Weak<ToolRegistry>,
+        session_ctx: Weak<SessionToolContext>,
+        task_memory: Arc<AgentTaskMemory>,
+        conversation: Arc<ConversationManager>,
+        home_dir: PathBuf,
+    ) -> Self {
+        Self {
+            agent_manager,
+            provider,
+            config,
+            registry,
+            session_ctx,
+            task_memory,
+            conversation,
+            home_dir,
+        }
+    }
 }
 
 #[async_trait]
@@ -130,6 +151,7 @@ impl Tool for DelegateToAgentTool {
             delegation_depth: 0,
             workspace_override: None,
             parent_context: None,
+            ws_event_tx: None,
         });
         let current_depth = parent_ctx.delegation_depth;
 
@@ -234,7 +256,7 @@ impl Tool for DelegateToAgentTool {
         let conv_id_str = agent_name.to_lowercase().replace(' ', "-");
         let conv_title = format!("{agent_name}: {}", title_from(task));
         self.conversation
-            .create_agent_conversation(&conv_id_str, &conv_title)
+            .create_agent_conversation_with_id(&conv_id_str, &conv_title)
             .await?;
 
         // Build the initial message list: target system prompt followed by the task.
@@ -256,6 +278,8 @@ impl Tool for DelegateToAgentTool {
         // Use the sub-agent's own conv_id as its session_id so that tool calls
         // (sandbox approvals, usage metrics) are attributed to the sub-agent's
         // session rather than leaking into the main session.
+        // Propagate ws_event_tx so nested delegations also stream events.
+        let parent_ws_tx = parent_ctx.ws_event_tx.clone();
         let child_ctx = ToolExecutionContext {
             session_id: Some(conv_id_str.clone()),
             conversation_id: Some(conv_id_str.clone()),
@@ -263,17 +287,87 @@ impl Tool for DelegateToAgentTool {
             delegation_depth: current_depth + 1,
             workspace_override: Some(agent_workspace),
             parent_context: child_parent_context,
+            ws_event_tx: parent_ws_tx.clone(),
         };
 
-        let (response, all_messages) = with_tool_execution_context(
-            child_ctx,
-            run_react_loop(
-                self.provider.clone(),
-                registry,
-                scoped_ctx,
-                messages,
-                &child_config,
-                None,
+        // Create a streaming channel for the delegate's react loop. If the
+        // parent has a ws_event_tx, spawn a forwarder task that wraps each
+        // child event in a DelegateEvent and sends it upstream. Otherwise
+        // pass None so the loop runs silently (same as before).
+        let child_event_tx = if let Some(ref ws_tx) = parent_ws_tx {
+            let (child_tx, mut child_rx) = mpsc::channel::<StreamingEvent>(128);
+            let ws_tx = ws_tx.clone();
+            let delegate_conv_id = conv_id_str.clone();
+            let delegate_agent_name = agent_name.to_owned();
+            let depth = current_depth + 1;
+            tokio::spawn(async move {
+                while let Some(event) = child_rx.recv().await {
+                    let inner = match event {
+                        StreamingEvent::ChatChunk(chunk) => WsStreamEvent::ChatChunk {
+                            run_id: String::new(),
+                            conversation_id: delegate_conv_id.clone(),
+                            chunk,
+                        },
+                        StreamingEvent::AssistantReset => WsStreamEvent::AssistantReset {
+                            run_id: String::new(),
+                            conversation_id: delegate_conv_id.clone(),
+                        },
+                        StreamingEvent::ToolStart {
+                            tool_call_id,
+                            tool_name,
+                            args,
+                        } => WsStreamEvent::ToolStart {
+                            run_id: String::new(),
+                            conversation_id: delegate_conv_id.clone(),
+                            tool_call_id,
+                            tool_name,
+                            args,
+                        },
+                        StreamingEvent::ToolEnd {
+                            tool_call_id,
+                            tool_name,
+                            result,
+                            is_error,
+                        } => WsStreamEvent::ToolEnd {
+                            run_id: String::new(),
+                            conversation_id: delegate_conv_id.clone(),
+                            tool_call_id,
+                            tool_name,
+                            result,
+                            is_error,
+                        },
+                    };
+                    let delegate_event = WsStreamEvent::DelegateEvent {
+                        delegate_conversation_id: delegate_conv_id.clone(),
+                        agent_name: delegate_agent_name.clone(),
+                        delegation_depth: depth,
+                        inner: Box::new(inner),
+                    };
+                    if ws_tx.send(delegate_event).await.is_err() {
+                        break;
+                    }
+                }
+            });
+            Some(child_tx)
+        } else {
+            None
+        };
+
+        let (response, all_messages, _timing) = crate::spend::rescope(
+            crate::spend::Origin::Delegation,
+            Some(conv_id_str.clone()),
+            with_tool_execution_context(
+                child_ctx,
+                run_react_loop(
+                    self.provider.clone(),
+                    registry,
+                    scoped_ctx,
+                    messages,
+                    &child_config,
+                    child_event_tx,
+                    None,
+                    None,
+                ),
             ),
         )
         .await?;
@@ -399,8 +493,8 @@ mod tests {
                 skills: None,
                 color: None,
                 model: None,
-                claims_tasks: true,
-                claim_tags: Vec::new(),
+                inbox_enabled: false,
+                claim_tags: None,
                 sandbox_policy: None,
             })
             .unwrap();
@@ -425,6 +519,7 @@ mod tests {
             run_id: None,
             workspace_override: None,
             parent_context: None,
+            ws_event_tx: None,
         };
 
         let result = with_tool_execution_context(
@@ -445,34 +540,31 @@ mod tests {
     }
 
     #[test]
-    fn parse_tool_list_none_returns_empty() {
-        let result = parse_tool_list(&None);
-        assert!(result.is_empty(), "None tools should mean unrestricted");
-    }
+    fn parse_tool_list_contract() {
+        let none_result = parse_tool_list(&None);
+        assert!(
+            none_result.is_empty(),
+            "None tools should mean unrestricted"
+        );
 
-    #[test]
-    fn parse_tool_list_parses_csv() {
-        let result = parse_tool_list(&Some("read, write, bash".to_owned()));
-        assert!(result.contains(&"read".to_owned()));
-        assert!(result.contains(&"write".to_owned()));
-        assert!(result.contains(&"bash".to_owned()));
-    }
+        let csv_result = parse_tool_list(&Some("read, write, bash".to_owned()));
+        assert!(csv_result.contains(&"read".to_owned()));
+        assert!(csv_result.contains(&"write".to_owned()));
+        assert!(csv_result.contains(&"bash".to_owned()));
 
-    #[test]
-    fn parse_tool_list_includes_base_tools() {
-        let result = parse_tool_list(&Some("read".to_owned()));
+        let base_tools_result = parse_tool_list(&Some("read".to_owned()));
         for base in AGENT_BASE_TOOLS {
             assert!(
-                result.contains(&base.to_string()),
+                base_tools_result.contains(&base.to_string()),
                 "base tool {base} should always be included"
             );
         }
-    }
 
-    #[test]
-    fn parse_tool_list_no_duplicates_when_base_already_present() {
-        let result = parse_tool_list(&Some("delegate, read".to_owned()));
-        let delegate_count = result.iter().filter(|n| n.as_str() == "delegate").count();
+        let no_duplicates_result = parse_tool_list(&Some("delegate, read".to_owned()));
+        let delegate_count = no_duplicates_result
+            .iter()
+            .filter(|n| n.as_str() == "delegate")
+            .count();
         assert_eq!(delegate_count, 1, "delegate should not be duplicated");
     }
 }

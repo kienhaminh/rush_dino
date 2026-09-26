@@ -138,7 +138,6 @@ next_beta_tag() {
 
     break
   done
-  return 0
 
   printf '%s\n' "$tag"
 }
@@ -250,7 +249,7 @@ run_release() {
     update_workspace_version "$cargo_toml" "$next_version"
   fi
 
-  "$repo_root/scripts/build-release.sh"
+  cargo build --manifest-path "$cargo_toml" --release -p rushdino-cli
 
   if [[ "$BUMP_MODE" != "none" ]]; then
     git -C "$repo_root" add Cargo.toml Cargo.lock

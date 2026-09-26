@@ -1,0 +1,134 @@
+//! Durable plan authority: operator identity, graph dispatch ownership and Plan storage.
+#[path = "orchestration/activation.rs"]
+mod activation;
+mod plan_service;
+mod plan_store;
+pub(crate) mod plans_api;
+use axum::{
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    Extension, Json,
+};
+pub use plan_store::{BudgetReservation, NoLaunchProof, ReservationRequest, ReservationSettlement};
+use rushdino_common::{AppConfig, AppError, Result};
+use serde_json::{json, Value};
+use sqlx::SqlitePool;
+use std::sync::Arc;
+
+/// Constructed only after the request HMAC has been verified; never from actor fields.
+#[derive(Clone)]
+pub struct AuthenticatedOperator {
+    pub(crate) id: String,
+}
+
+/// Operator identity, plan dispatch ownership and the Plan store.
+pub struct OrchestrationService {
+    store: plan_store::PlanStore,
+    pub(crate) spend: Arc<rushdino_agent::spend::SpendLedger>,
+    operator_id: Option<String>,
+    graph_ownership: Option<Arc<activation::DispatchOwnership>>,
+    graph_profile: std::sync::RwLock<Option<(String, String)>>,
+}
+
+impl OrchestrationService {
+    pub(crate) async fn new(config: &AppConfig, pool: &SqlitePool) -> Result<Self> {
+        let operator_id = if config.security.hmac_auth_enabled {
+            sqlx::query("INSERT OR IGNORE INTO operator (singleton, operator_id) VALUES (1, ?)")
+                .bind(uuid::Uuid::new_v4().to_string())
+                .execute(pool)
+                .await?;
+            Some(
+                sqlx::query_scalar("SELECT operator_id FROM operator WHERE singleton = 1")
+                    .fetch_one(pool)
+                    .await?,
+            )
+        } else {
+            None
+        };
+        let graph_ownership = activation::DispatchOwnership::acquire_graph(
+            &config.data_dir,
+            pool.connect_options().get_filename(),
+        )
+        .ok()
+        .map(Arc::new);
+        let spend = Arc::new(rushdino_agent::spend::SpendLedger::new(
+            pool.clone(),
+            config.limits.clone(),
+            crate::usage_pricing::usage_cost_usd,
+        ));
+        Ok(Self {
+            store: plan_store::PlanStore::new(pool.clone()).with_spend(spend.clone()),
+            spend,
+            operator_id,
+            graph_ownership,
+            graph_profile: std::sync::RwLock::new(None),
+        })
+    }
+
+    pub(crate) fn principal(&self) -> Option<AuthenticatedOperator> {
+        self.operator_id
+            .as_ref()
+            .map(|id| AuthenticatedOperator { id: id.clone() })
+    }
+
+    /// Resolve the authenticated operator that owns every plan.
+    pub(crate) fn owner(
+        &self,
+        principal: Option<Extension<AuthenticatedOperator>>,
+    ) -> std::result::Result<String, PilotApiError> {
+        match principal {
+            Some(Extension(principal)) if self.operator_id.as_deref() == Some(&principal.id) => {
+                Ok(principal.id)
+            }
+            _ => Err(PilotApiError::new(
+                StatusCode::UNAUTHORIZED,
+                "operator_auth_required",
+                "Sign the request with the configured operator credential.",
+            )),
+        }
+    }
+}
+
+/// Structured auth/validation errors alongside unchanged application error responses.
+pub enum PilotApiError {
+    Setup { status: StatusCode, body: Value },
+    Application(AppError),
+}
+
+impl PilotApiError {
+    pub(crate) fn new(status: StatusCode, code: &str, message: &str) -> Self {
+        Self::Setup {
+            status,
+            body: json!({"error": code, "message": message}),
+        }
+    }
+}
+
+impl IntoResponse for PilotApiError {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Setup { status, body } => (status, Json(body)).into_response(),
+            Self::Application(error) => error.into_response(),
+        }
+    }
+}
+
+impl From<plan_store::StoreError> for PilotApiError {
+    fn from(error: plan_store::StoreError) -> Self {
+        let status = error.status();
+        if status == StatusCode::SERVICE_UNAVAILABLE {
+            tracing::error!(error=%error, "plan persistence unavailable");
+        }
+        Self::new(
+            status,
+            error.code(),
+            "The plan operation could not be completed; inspect its error code before retrying.",
+        )
+    }
+}
+
+impl From<AppError> for PilotApiError {
+    fn from(error: AppError) -> Self {
+        Self::Application(error)
+    }
+}

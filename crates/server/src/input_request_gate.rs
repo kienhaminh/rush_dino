@@ -74,7 +74,10 @@ impl InputRequestGate {
 
         if let Some(sender) = self.sessions.lock().await.get(session_id).cloned() {
             if sender.send(request).await.is_err() {
-                tracing::warn!(session_id = session_id, "failed to deliver input request to live session");
+                tracing::warn!(
+                    session_id = session_id,
+                    "failed to deliver input request to live session"
+                );
             }
         }
 
@@ -105,7 +108,7 @@ impl InputRequestGate {
             .values()
             .map(|entry| (entry.created_at, entry.request.clone()))
             .collect::<Vec<_>>();
-        pending.sort_by(|a, b| b.0.cmp(&a.0));
+        pending.sort_by_key(|entry| std::cmp::Reverse(entry.0));
         pending.into_iter().map(|(_, request)| request).collect()
     }
 
@@ -118,7 +121,7 @@ impl InputRequestGate {
             .filter(|entry| entry.request.conversation_id == conversation_id)
             .map(|entry| (entry.created_at, entry.request.clone()))
             .collect::<Vec<_>>();
-        pending.sort_by(|a, b| a.0.cmp(&b.0));
+        pending.sort_by_key(|entry| entry.0);
         pending.into_iter().map(|(_, request)| request).collect()
     }
 
@@ -239,7 +242,10 @@ mod tests {
             .expect("request should resolve");
         assert_eq!(resolved.request_id, request.request_id);
 
-        let result = waiter.await.expect("waiter should complete").expect("request should succeed");
+        let result = waiter
+            .await
+            .expect("waiter should complete")
+            .expect("request should succeed");
         assert_eq!(result, resolution);
     }
 
@@ -272,7 +278,10 @@ mod tests {
             .await
             .expect("reload recovery should still resolve");
 
-        let waited = waiter.await.expect("waiter should complete").expect("request should succeed");
+        let waited = waiter
+            .await
+            .expect("waiter should complete")
+            .expect("request should succeed");
         assert_eq!(waited, result);
     }
 

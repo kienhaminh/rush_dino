@@ -131,8 +131,7 @@ impl TrustState {
 
     /// Serialize and persist trust state to a JSON file at the given path.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        let json = serde_json::to_string_pretty(self)
-            .map_err(std::io::Error::other)?;
+        let json = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -142,8 +141,7 @@ impl TrustState {
     /// Load and deserialize trust state from a JSON file at the given path.
     pub fn load(path: &Path) -> std::io::Result<Self> {
         let json = std::fs::read_to_string(path)?;
-        serde_json::from_str(&json)
-            .map_err(std::io::Error::other)
+        serde_json::from_str(&json).map_err(std::io::Error::other)
     }
 
     /// Load trust state from file, or create a fresh state if the file doesn't exist.
@@ -156,4 +154,3 @@ impl TrustState {
         &self.agent_id
     }
 }
-

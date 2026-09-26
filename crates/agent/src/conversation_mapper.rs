@@ -2,19 +2,32 @@ use chrono::{DateTime, Utc};
 use sqlx::Row;
 
 use rushdino_common::{
-    models::{Conversation, Message, Role, ToolCall},
+    models::{Conversation, ConversationKind, Message, Role, ToolCall},
     AppError, Result,
 };
 
 pub fn map_conversation(row: sqlx::sqlite::SqliteRow) -> Result<Conversation> {
     let created_at = row.try_get::<String, _>("created_at")?;
     let updated_at = row.try_get::<String, _>("updated_at")?;
+    let kind = row.try_get::<String, _>("kind")?;
+    let kind = match kind.as_str() {
+        "user" => ConversationKind::User,
+        "agent" => ConversationKind::Agent,
+        value => {
+            return Err(AppError::Validation(format!(
+                "invalid conversation kind {value:?}"
+            )));
+        }
+    };
 
     Ok(Conversation {
         id: row.try_get("id")?,
         title: row.try_get("title")?,
         created_at: parse_ts(&created_at)?,
         updated_at: parse_ts(&updated_at)?,
+        owner_id: row.try_get("owner_id")?,
+        source: row.try_get("source")?,
+        kind,
     })
 }
 
@@ -42,6 +55,10 @@ pub fn map_message(row: sqlx::sqlite::SqliteRow) -> Result<Message> {
         tool_calls,
         rich_content,
         thinking,
+        trace_id: None,
+        cache_breakpoint: None,
+        is_ephemeral: None,
+        system_layers: None,
         created_at: parse_ts(&row.try_get::<String, _>("created_at")?)?,
     })
 }

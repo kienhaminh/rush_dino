@@ -10,11 +10,11 @@ use uuid::Uuid;
 
 use rushdino_common::Result;
 
-use crate::system_broker::InputRequestStatus;
 use crate::runtime::{
     store::{FieldUpdate, RunPatch, RunStore},
     RunDetail, RunKind, RunListFilter, RunOriginMetadata, RunPolicySnapshot, RunSnapshot, RunState,
 };
+use crate::system_broker::InputRequestStatus;
 
 /// Parameters for submitting an assistant run with full origin metadata.
 pub struct AssistantRunParams<'a> {
@@ -24,6 +24,7 @@ pub struct AssistantRunParams<'a> {
     pub input_text: &'a str,
     pub provider: &'a str,
     pub model: &'a str,
+    pub fallback_profile_id: Option<&'a str>,
     pub origin: RunOriginMetadata,
 }
 
@@ -42,13 +43,15 @@ pub struct AbortRunOutcome {
     pub removed_from_queue: bool,
 }
 
+/// Assistant runs execute one at a time per conversation so concurrent ingress
+/// (desktop, channels, mobile) cannot interleave writes to the same history.
 #[derive(Debug)]
-struct SessionLane {
+struct ConversationLane {
     active_run_id: Option<String>,
     queue: VecDeque<String>,
 }
 
-impl SessionLane {
+impl ConversationLane {
     fn new() -> Self {
         Self {
             active_run_id: None,
@@ -59,7 +62,7 @@ impl SessionLane {
 
 pub struct AgentRuntime {
     store: RunStore,
-    lanes: Mutex<HashMap<String, SessionLane>>,
+    lanes: Mutex<HashMap<String, ConversationLane>>,
     waiters: Mutex<HashMap<String, Arc<Notify>>>,
 }
 
@@ -92,6 +95,7 @@ impl AgentRuntime {
             input_text,
             provider,
             model,
+            fallback_profile_id: None,
             origin: RunOriginMetadata::default(),
         })
         .await
@@ -111,18 +115,18 @@ impl AgentRuntime {
                 origin: p.origin,
                 session_id: Some(p.session_id.to_owned()),
                 conversation_id: Some(p.conversation_id.to_owned()),
-                workflow_id: None,
                 title: p.title.to_owned(),
                 input_text: Some(p.input_text.to_owned()),
                 provider: p.provider.to_owned(),
                 model: p.model.to_owned(),
-                fallback_profile_id: None,
+                fallback_profile_id: p.fallback_profile_id.map(ToOwned::to_owned),
                 queue_position: None,
                 policy: RunPolicySnapshot::default(),
+                trace_id: Some(Uuid::new_v4().to_string()),
             })
             .await?;
 
-        let (start_now, queue_position) = self.enqueue_run(p.session_id, &run_id).await;
+        let (start_now, queue_position) = self.enqueue_run(p.conversation_id, &run_id).await;
         let next = if start_now {
             self.mark_running(&run_id, "Run entered active execution.")
                 .await?
@@ -134,7 +138,7 @@ impl AgentRuntime {
                         queue_position: FieldUpdate::Set(queue_position as i64),
                         event_type: Some("queued".to_owned()),
                         event_message: Some(format!(
-                            "Run queued behind {} active item(s) in this session.",
+                            "Run queued behind {} active item(s) in this conversation.",
                             queue_position.saturating_sub(1)
                         )),
                         ..RunPatch::default()
@@ -144,38 +148,6 @@ impl AgentRuntime {
         };
         self.notify_run(&run_id).await;
         Ok((next, start_now))
-    }
-
-    pub async fn register_workflow_run(
-        &self,
-        run_id: &str,
-        workflow_id: &str,
-        title: &str,
-        input_text: Option<&str>,
-        provider: &str,
-        model: &str,
-    ) -> Result<RunSnapshot> {
-        let snapshot = self
-            .store
-            .insert_run(NewRunRecord {
-                id: run_id.to_owned(),
-                kind: RunKind::Workflow,
-                state: RunState::Queued,
-                origin: RunOriginMetadata::default(),
-                session_id: None,
-                conversation_id: None,
-                workflow_id: Some(workflow_id.to_owned()),
-                title: title.to_owned(),
-                input_text: input_text.map(ToOwned::to_owned),
-                provider: provider.to_owned(),
-                model: model.to_owned(),
-                fallback_profile_id: None,
-                queue_position: None,
-                policy: RunPolicySnapshot::default(),
-            })
-            .await?;
-        self.notify_run(run_id).await;
-        Ok(snapshot)
     }
 
     pub async fn mark_running(&self, run_id: &str, message: &str) -> Result<RunSnapshot> {
@@ -330,11 +302,7 @@ impl AgentRuntime {
         Ok(snapshot)
     }
 
-    pub async fn mark_awaiting_input(
-        &self,
-        run_id: &str,
-        tool_name: &str,
-    ) -> Result<RunSnapshot> {
+    pub async fn mark_awaiting_input(&self, run_id: &str, tool_name: &str) -> Result<RunSnapshot> {
         let snapshot = self
             .store
             .patch_run(
@@ -544,12 +512,12 @@ impl AgentRuntime {
 
     pub async fn finish_assistant_run(&self, run_id: &str) -> Result<Option<String>> {
         let current = self.store.get_run(run_id).await?;
-        let Some(session_id) = current.session_id.as_deref() else {
+        let Some(conversation_id) = current.conversation_id.as_deref() else {
             self.notify_run(run_id).await;
             return Ok(None);
         };
 
-        let next_run = self.advance_lane(session_id, run_id).await?;
+        let next_run = self.advance_lane(conversation_id, run_id).await?;
         self.notify_run(run_id).await;
         Ok(next_run)
     }
@@ -564,8 +532,8 @@ impl AgentRuntime {
         }
 
         if snapshot.state == RunState::Queued {
-            let removed = if let Some(session_id) = snapshot.session_id.as_deref() {
-                self.remove_queued_run(session_id, run_id).await?
+            let removed = if let Some(conversation_id) = snapshot.conversation_id.as_deref() {
+                self.remove_queued_run(conversation_id, run_id).await?
             } else {
                 false
             };
@@ -594,8 +562,10 @@ impl AgentRuntime {
             });
         }
 
-        let patch = if matches!(snapshot.state, RunState::AwaitingApproval | RunState::AwaitingInput)
-        {
+        let patch = if matches!(
+            snapshot.state,
+            RunState::AwaitingApproval | RunState::AwaitingInput
+        ) {
             let waiting_message = if snapshot.state == RunState::AwaitingInput {
                 "Run aborted while input was pending.".to_owned()
             } else {
@@ -729,11 +699,11 @@ impl AgentRuntime {
         })
     }
 
-    async fn enqueue_run(&self, session_id: &str, run_id: &str) -> (bool, usize) {
+    async fn enqueue_run(&self, conversation_id: &str, run_id: &str) -> (bool, usize) {
         let mut lanes = self.lanes.lock().await;
         let lane = lanes
-            .entry(session_id.to_owned())
-            .or_insert_with(SessionLane::new);
+            .entry(conversation_id.to_owned())
+            .or_insert_with(ConversationLane::new);
         if lane.active_run_id.is_none() {
             lane.active_run_id = Some(run_id.to_owned());
             return (true, 0);
@@ -745,12 +715,12 @@ impl AgentRuntime {
 
     async fn advance_lane(
         &self,
-        session_id: &str,
+        conversation_id: &str,
         completed_run_id: &str,
     ) -> Result<Option<String>> {
         let next_run = {
             let mut lanes = self.lanes.lock().await;
-            let Some(lane) = lanes.get_mut(session_id) else {
+            let Some(lane) = lanes.get_mut(conversation_id) else {
                 return Ok(None);
             };
 
@@ -762,12 +732,12 @@ impl AgentRuntime {
             if let Some(next_run_id) = next_run.clone() {
                 lane.active_run_id = Some(next_run_id);
             } else if lane.active_run_id.is_none() {
-                lanes.remove(session_id);
+                lanes.remove(conversation_id);
             }
             next_run
         };
 
-        self.renumber_queue(session_id).await?;
+        self.renumber_queue(conversation_id).await?;
 
         if let Some(next_run_id) = next_run.clone() {
             self.mark_running(
@@ -780,31 +750,31 @@ impl AgentRuntime {
         Ok(next_run)
     }
 
-    async fn remove_queued_run(&self, session_id: &str, run_id: &str) -> Result<bool> {
+    async fn remove_queued_run(&self, conversation_id: &str, run_id: &str) -> Result<bool> {
         let removed = {
             let mut lanes = self.lanes.lock().await;
-            let Some(lane) = lanes.get_mut(session_id) else {
+            let Some(lane) = lanes.get_mut(conversation_id) else {
                 return Ok(false);
             };
             let before = lane.queue.len();
             lane.queue.retain(|candidate| candidate != run_id);
             let removed = before != lane.queue.len();
             if lane.queue.is_empty() && lane.active_run_id.is_none() {
-                lanes.remove(session_id);
+                lanes.remove(conversation_id);
             }
             removed
         };
         if removed {
-            self.renumber_queue(session_id).await?;
+            self.renumber_queue(conversation_id).await?;
         }
         Ok(removed)
     }
 
-    async fn renumber_queue(&self, session_id: &str) -> Result<()> {
+    async fn renumber_queue(&self, conversation_id: &str) -> Result<()> {
         let queue = {
             let lanes = self.lanes.lock().await;
             lanes
-                .get(session_id)
+                .get(conversation_id)
                 .map(|lane| lane.queue.iter().cloned().collect::<Vec<_>>())
                 .unwrap_or_default()
         };

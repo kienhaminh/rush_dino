@@ -3,17 +3,11 @@ members = [
   "crates/common",
   "crates/providers",
   "crates/agent",
-  "crates/gateway",
   "crates/security",
   "crates/server",
-  "crates/extensions/telegram",
-  "crates/extensions/discord",
-  "crates/extensions/slack",
   "crates/cli",
   "crates/auth",
   "crates/knowledge-graph",
-  "crates/skill-graph",
-  "crates/desktop-native",
 ]
 resolver = "2"
 
@@ -39,11 +33,11 @@ dirs = "5"
 figment = { version = "0.10", features = ["env", "toml"] }
 futures = "0.3"
 hex = "0.4"
+ipnet = "2"
 open = "5"
 pulldown-cmark = "0.13.0"
 rand = "0.9"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "blocking"] }
-rust-embed = "8"
 self_update = { version = "0.41", default-features = false, features = ["archive-zip", "compression-zip-deflate", "rustls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -58,18 +52,24 @@ tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.5", features = ["cors", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-neo4rs = "0.9.0-rc.9"
 url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 walkdir = "2"
-eframe = "0.30"
 
 [workspace.lints.clippy]
 pedantic = "warn"
 
+[profile.dev.package."*"]
+# Compile all external crates (crates.io deps) without debug info.
+# Cuts deps/ directory size by ~60-70% (e.g. serenity drops from 74 MB to ~15 MB).
+# Workspace crates still get full debug info from [profile.dev].
+debug = false
+opt-level = 1
+
 [profile.release]
-opt-level = 3     # Optimize for speed
-lto = true          # Enable Link Time Optimization
-codegen-units = 1   # Maximize LTO impact
-panic = "abort"     # Remove unwinding infrastructure
-strip = true        # Remove symbols
+opt-level = 3         # Optimize for speed
+lto = true            # Enable Link Time Optimization
+codegen-units = 1     # Maximize LTO impact
+panic = "abort"       # Remove unwinding infrastructure
+strip = true          # Remove symbols from final binary
+debug = false         # Skip generating debug info — strip = true would discard it anyway

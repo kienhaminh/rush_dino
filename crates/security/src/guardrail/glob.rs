@@ -23,7 +23,8 @@ pub fn glob_match(pattern: &str, text: &str) -> bool {
     // "prefix/*" — path with wildcard child
     if let Some(prefix) = pattern.strip_suffix("/*") {
         let prefix_with_slash = format!("{prefix}/");
-        return text.starts_with(&prefix_with_slash) && !text[prefix_with_slash.len()..].contains('/');
+        return text.starts_with(&prefix_with_slash)
+            && !text[prefix_with_slash.len()..].contains('/');
     }
     // "cmd *" — command with arguments: text must equal cmd or start with "cmd "
     if let Some(prefix) = pattern.strip_suffix(" *") {

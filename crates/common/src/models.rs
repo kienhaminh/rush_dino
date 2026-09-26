@@ -38,6 +38,14 @@ pub struct Message {
     pub rich_content: Option<RichContent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "traceId")]
+    pub trace_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_breakpoint: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_ephemeral: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_layers: Option<Vec<String>>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -58,17 +66,46 @@ impl Message {
             tool_calls: None,
             rich_content: None,
             thinking: None,
+            trace_id: None,
+            cache_breakpoint: None,
+            is_ephemeral: None,
+            system_layers: None,
             created_at: Utc::now(),
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+/// The operator's conversation in the macOS app. The schema seeds it.
+pub const DESKTOP_CONVERSATION_ID: &str = "desktop";
+
+pub const LOCAL_CONVERSATION_OWNER_ID: &str = "local";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ConversationKind {
+    User,
+    Agent,
+}
+
+impl ConversationKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Agent => "agent",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Conversation {
     pub id: String,
     pub title: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    pub owner_id: String,
+    pub source: String,
+    pub kind: ConversationKind,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]

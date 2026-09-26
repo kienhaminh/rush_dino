@@ -32,6 +32,7 @@ fn openai_tool_call_providers() -> HashSet<String> {
 // ---------------------------------------------------------------------------
 
 /// Cache retention preference.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum CacheRetention {
     None,
@@ -163,6 +164,8 @@ impl ResponsesProvider {
             rich_content: None,
             usage,
             finish_reason: "stop".to_owned(),
+            ttft_ms: None,
+            total_ms: None,
         })
     }
 
@@ -182,12 +185,18 @@ impl ResponsesProvider {
             .or_else(|| self.api_key.clone())
             .unwrap_or_default();
 
-        // Extract system prompt
+        // Extract system prompt from system_layers or messages
         let system_prompt: Option<String> = request
-            .messages
-            .iter()
-            .find(|m| m.role == rushdino_common::models::Role::System)
-            .map(|m| m.content.clone());
+            .system_layers
+            .as_ref()
+            .map(|layers| layers.join("\n\n"))
+            .or_else(|| {
+                request
+                    .messages
+                    .iter()
+                    .find(|m| m.role == rushdino_common::models::Role::System)
+                    .map(|m| m.content.clone())
+            });
 
         // Filter out system messages — they're handled via the prompt header
         let conversation: Vec<rushdino_common::models::Message> = request
@@ -233,10 +242,12 @@ impl ResponsesProvider {
         });
 
         // Prompt cache key (session affinity)
-        if cache_retention != CacheRetention::None {
-            if let Some(sid) = &stream_opts.session_id {
-                body["prompt_cache_key"] = json!(sid);
-            }
+        if let Some(sid) = request
+            .prompt_cache_key
+            .as_ref()
+            .or(stream_opts.session_id.as_ref())
+        {
+            body["prompt_cache_key"] = json!(sid);
         }
 
         // Prompt cache retention
@@ -332,6 +343,8 @@ impl ResponsesProvider {
                             done: true,
                             usage: None,
                             thinking_delta: None,
+                            total_ms: None,
+                            ttft_ms: None,
                         })
                         .await;
                     return;
@@ -348,6 +361,8 @@ impl ResponsesProvider {
                         done: true,
                         usage: None,
                         thinking_delta: None,
+                        total_ms: None,
+                        ttft_ms: None,
                     })
                     .await;
                 return;
@@ -424,6 +439,8 @@ mod tests {
             max_tokens: None,
             model: None,
             thinking_level: None,
+            prompt_cache_key: None,
+            system_layers: None,
         };
 
         let _ = provider.chat(request).await;
@@ -437,7 +454,10 @@ mod tests {
             let body: serde_json::Value =
                 serde_json::from_str(json_str).expect("request body must be valid JSON");
             let input = body["input"].as_array().expect("input must be an array");
-            assert!(!input.is_empty(), "input must not be empty — guard should inject a user turn");
+            assert!(
+                !input.is_empty(),
+                "input must not be empty — guard should inject a user turn"
+            );
             // The injected turn must be a user role with "Continue." text.
             let injected = &input[0];
             assert_eq!(injected["role"], "user");
@@ -483,6 +503,8 @@ mod tests {
             max_tokens: None,
             model: None,
             thinking_level: None,
+            prompt_cache_key: None,
+            system_layers: None,
         };
 
         let _ = provider.chat(request).await;
@@ -502,7 +524,10 @@ mod tests {
                     .and_then(|b| b["text"].as_str())
                     == Some("Continue.")
             });
-            assert!(!has_continue, "real conversation must not contain synthetic Continue. turn");
+            assert!(
+                !has_continue,
+                "real conversation must not contain synthetic Continue. turn"
+            );
         }
     }
 }

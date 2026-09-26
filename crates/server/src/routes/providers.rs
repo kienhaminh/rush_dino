@@ -1,17 +1,18 @@
 use std::time::{Duration, Instant};
 
 use crate::state::AppState;
+use crate::state::{PendingOAuthSession, PendingOAuthStore};
 use axum::{
     extract::{Path, State},
+    http::{header::HeaderName, HeaderValue},
+    response::{IntoResponse, Response},
     Json,
 };
-use crate::state::{PendingOAuthSession, PendingOAuthStore};
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, AppError, CredentialsConfig, Result,
 };
-use rushdino_providers::types::{AnthropicAuth, ModelInfo, OpenAIAuth, ProviderConfig};
-use rushdino_providers::ProviderService;
+use rushdino_providers::types::ModelInfo;
 use serde::{Deserialize, Serialize};
 
 const OAUTH_PENDING_TTL: Duration = Duration::from_secs(300);
@@ -41,6 +42,22 @@ pub struct StartOAuthResponse {
     pub auth_url: String,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifyProviderResponse {
+    pub ok: bool,
+    pub source: String,
+    pub verification: String,
+    pub remote_verified: bool,
+    pub message: String,
+    pub model_count: usize,
+}
+
+pub(crate) const MODEL_SOURCE_HEADER: HeaderName =
+    HeaderName::from_static("x-rushdino-model-source");
+pub(crate) const REMOTE_VERIFIED_HEADER: HeaderName =
+    HeaderName::from_static("x-rushdino-remote-verified");
+
 #[derive(Debug, Deserialize)]
 pub struct CompleteOAuthRequest {
     pub session_id: String,
@@ -49,12 +66,59 @@ pub struct CompleteOAuthRequest {
 
 fn profile_supports_oauth_connect(profile: &ProviderProfile) -> bool {
     profile.auth_method == AuthMethod::OAuth
-        && matches!(profile.provider_kind, Provider::OpenAI | Provider::Anthropic)
+        && matches!(
+            profile.provider_kind,
+            Provider::OpenAI | Provider::Anthropic
+        )
 }
 
 pub async fn list_profiles(State(state): State<AppState>) -> Result<Json<Vec<ProviderProfile>>> {
     let config = AppConfig::load_from_path(&state.config_path)?;
-    Ok(Json(config.profiles.clone()))
+    if !config.profiles.is_empty() {
+        return Ok(Json(config.profiles.clone()));
+    }
+
+    let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
+    let mut profiles = Vec::new();
+
+    if credentials.effective_openai_key().is_some()
+        || credentials.effective_openai_oauth().is_some()
+    {
+        profiles.push(ProviderProfile {
+            id: "openai".to_owned(),
+            name: "OpenAI".to_owned(),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::ApiKey,
+            default_model: config.openai.model.clone(),
+            base_url: None,
+        });
+    }
+
+    if credentials.effective_anthropic_key().is_some()
+        || credentials.effective_anthropic_oauth().is_some()
+    {
+        profiles.push(ProviderProfile {
+            id: "anthropic".to_owned(),
+            name: "Anthropic".to_owned(),
+            provider_kind: Provider::Anthropic,
+            auth_method: AuthMethod::ApiKey,
+            default_model: config.anthropic.model.clone(),
+            base_url: None,
+        });
+    }
+
+    if !config.ollama.base_url.trim().is_empty() {
+        profiles.push(ProviderProfile {
+            id: "ollama".to_owned(),
+            name: "Ollama".to_owned(),
+            provider_kind: Provider::Ollama,
+            auth_method: AuthMethod::None,
+            default_model: config.ollama.model.clone(),
+            base_url: Some(config.ollama.base_url.clone()),
+        });
+    }
+
+    Ok(Json(profiles))
 }
 
 pub async fn create_profile(
@@ -62,6 +126,7 @@ pub async fn create_profile(
     Json(payload): Json<CreateProfileRequest>,
 ) -> Result<Json<ProviderProfile>> {
     tracing::info!("POST /api/profiles - creating profile: {}", payload.name);
+    validate_create_profile_request(&payload)?;
     let mut config = AppConfig::load_from_path(&state.config_path)?;
     let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
 
@@ -97,6 +162,40 @@ pub async fn create_profile(
     let _ = crate::refresh_engine_provider(&state).await;
 
     Ok(Json(profile))
+}
+
+fn validate_create_profile_request(payload: &CreateProfileRequest) -> Result<()> {
+    if payload.default_model.trim().is_empty() {
+        return Err(AppError::Validation("default_model is required".to_owned()));
+    }
+
+    match payload.provider_kind {
+        Provider::Ollama => {
+            if payload.auth_method == AuthMethod::OAuth {
+                return Err(AppError::Validation(
+                    "ollama profiles do not support OAuth".to_owned(),
+                ));
+            }
+        }
+        Provider::OpenAI | Provider::Anthropic => match payload.auth_method {
+            AuthMethod::ApiKey => {
+                let api_key = payload.api_key.as_deref().map(str::trim).unwrap_or("");
+                if api_key.is_empty() {
+                    return Err(AppError::Validation(
+                        "API key is required for API-key profiles".to_owned(),
+                    ));
+                }
+            }
+            AuthMethod::OAuth => {}
+            AuthMethod::None => {
+                return Err(AppError::Validation(
+                    "provider profiles must use API key or OAuth authentication".to_owned(),
+                ));
+            }
+        },
+    }
+
+    Ok(())
 }
 
 pub async fn update_profile(
@@ -287,150 +386,128 @@ pub async fn delete_profile(
 
     Ok(Json(serde_json::json!({ "status": "deleted" })))
 }
+
 pub async fn list_provider_models(
     State(state): State<AppState>,
     Path(profile_id): Path<String>,
-) -> Result<Json<Vec<ModelInfo>>> {
-    let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
+) -> Result<Response> {
     let config = AppConfig::load_from_path(&state.config_path)?;
+    let (_, models) = load_profile_catalog(&config, &profile_id)?;
+    Ok(catalog_response(models))
+}
+
+pub async fn verify_provider_connection(
+    State(state): State<AppState>,
+    Path(profile_id): Path<String>,
+) -> Result<Json<VerifyProviderResponse>> {
+    let config = AppConfig::load_from_path(&state.config_path)?;
+    let (_, models) = load_profile_catalog(&config, &profile_id)?;
+
+    Ok(Json(VerifyProviderResponse {
+        // `ok` remains false for compatibility with callers that used it as a
+        // readiness signal. Loading a local catalog does not verify a provider.
+        ok: false,
+        source: "static_catalog".to_owned(),
+        verification: "not_performed".to_owned(),
+        remote_verified: false,
+        message: "The local model catalog is available. No provider request or credential validation was performed; catalog entries do not establish remote availability, account entitlement, or inference readiness.".to_owned(),
+        model_count: models.len(),
+    }))
+}
+
+fn load_profile_catalog(
+    config: &AppConfig,
+    profile_id: &str,
+) -> Result<(ProviderProfile, Vec<ModelInfo>)> {
+    if profile_id.eq_ignore_ascii_case("openai") {
+        let profile = ProviderProfile {
+            id: "openai".to_owned(),
+            name: "OpenAI".to_owned(),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::ApiKey,
+            default_model: config.openai.model.clone(),
+            base_url: None,
+        };
+        let defaults = rushdino_providers::catalog::get_static_models_for_auth(
+            profile.provider_kind.clone(),
+            &profile.auth_method,
+        );
+        return Ok((profile, defaults));
+    }
+    if profile_id.eq_ignore_ascii_case("anthropic") {
+        let profile = ProviderProfile {
+            id: "anthropic".to_owned(),
+            name: "Anthropic".to_owned(),
+            provider_kind: Provider::Anthropic,
+            auth_method: AuthMethod::ApiKey,
+            default_model: config.anthropic.model.clone(),
+            base_url: None,
+        };
+        let defaults = rushdino_providers::catalog::get_static_models_for_auth(
+            profile.provider_kind.clone(),
+            &profile.auth_method,
+        );
+        return Ok((profile, defaults));
+    }
+    if profile_id.eq_ignore_ascii_case("ollama") {
+        let profile = ProviderProfile {
+            id: "ollama".to_owned(),
+            name: "Ollama".to_owned(),
+            provider_kind: Provider::Ollama,
+            auth_method: AuthMethod::None,
+            default_model: config.ollama.model.clone(),
+            base_url: Some(config.ollama.base_url.clone()),
+        };
+        let defaults = rushdino_providers::catalog::get_static_models_for_auth(
+            profile.provider_kind.clone(),
+            &profile.auth_method,
+        );
+        return Ok((profile, defaults));
+    }
 
     let profile = config
         .profiles
         .iter()
         .find(|p| p.id == profile_id)
-        .ok_or_else(|| AppError::Validation(format!("Profile not found: {}", profile_id)))?;
-
-    let secrets = credentials
-        .profiles
-        .get(&profile_id)
         .cloned()
-        .unwrap_or_default();
+        .ok_or_else(|| AppError::Validation(format!("Profile not found: {}", profile_id)))?;
 
     let defaults = rushdino_providers::catalog::get_static_models_for_auth(
         profile.provider_kind.clone(),
         &profile.auth_method,
     );
 
-    let provider_config = match profile.provider_kind {
-        Provider::Ollama => {
-            let mut base_url = profile
-                .base_url
-                .clone()
-                .unwrap_or_else(|| "http://localhost:11434/v1".to_owned());
-            if !base_url.ends_with("/v1") && !base_url.ends_with("/v1/") {
-                base_url = format!("{}/v1", base_url.trim_end_matches('/'));
-            }
-            ProviderConfig::Ollama {
-                base_url,
-                model: profile.default_model.clone(),
-                api_key: None,
-            }
-        }
-        Provider::OpenAI => {
-            let bearer = secrets
-                .api_key
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned);
-            let Some(bearer) = bearer else {
-                return Ok(Json(defaults));
-            };
-            ProviderConfig::OpenAI {
-                auth: OpenAIAuth::ApiKey { api_key: bearer },
-                model: profile.default_model.clone(),
-                base_url: profile.base_url.clone(),
-            }
-        }
-        Provider::Anthropic => {
-            let auth = if profile.auth_method == AuthMethod::OAuth {
-                let token = secrets
-                    .access_token
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned);
-                let Some(access_token) = token else {
-                    return Ok(Json(defaults));
-                };
-                AnthropicAuth::OAuth { access_token }
-            } else {
-                let key = secrets
-                    .api_key
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned);
-                let Some(api_key) = key else {
-                    return Ok(Json(defaults));
-                };
-                AnthropicAuth::ApiKey { api_key }
-            };
-            ProviderConfig::Anthropic {
-                auth,
-                model: profile.default_model.clone(),
-            }
-        }
-    };
+    Ok((profile, defaults))
+}
 
-    let provider = ProviderService::from_config(&provider_config)?;
-    match provider.list_models().await {
-        Ok(mut models) if !models.is_empty() => {
-            // Filter returned models to those that match our static catalog selection
-            // for the profile's authentication method.
-            //
-            // (This avoids relying on a fragile `id.contains("codex")` heuristic,
-            // since Codex models can now include IDs like `gpt-5.4`.)
-            models.retain(|m| defaults.iter().any(|d| d.id == m.id));
-
-            for m in models.iter_mut() {
-                if let Some(d) = defaults.iter().find(|d| d.id == m.id) {
-                    if m.name.is_none() {
-                        m.name = d.name.clone();
-                    }
-                    if m.description.is_none() {
-                        m.description = d.description.clone();
-                    }
-                    if m.context_window.is_none() {
-                        m.context_window = d.context_window;
-                    }
-                    if m.is_reasoning.is_none() || m.is_reasoning == Some(false) {
-                        m.is_reasoning = d.is_reasoning;
-                    }
-                }
-            }
-
-            // Sort: Known models (with descriptions) first, then alphabetically by ID
-            models.sort_by(
-                |a, b| match (a.description.is_some(), b.description.is_some()) {
-                    (true, false) => std::cmp::Ordering::Less,
-                    (false, true) => std::cmp::Ordering::Greater,
-                    _ => a.id.cmp(&b.id),
-                },
-            );
-
-            Ok(Json(models))
-        }
-        Err(e) => {
-            tracing::error!("Failed to fetch models from API: {e}");
-            Ok(Json(defaults))
-        }
-        _ => {
-            tracing::error!("API returned empty models list, falling back to defaults.");
-            Ok(Json(defaults))
-        }
-    }
+fn catalog_response(models: Vec<ModelInfo>) -> Response {
+    let mut response = Json(models).into_response();
+    response.headers_mut().insert(
+        MODEL_SOURCE_HEADER.clone(),
+        HeaderValue::from_static("static_catalog"),
+    );
+    response.headers_mut().insert(
+        REMOTE_VERIFIED_HEADER.clone(),
+        HeaderValue::from_static("false"),
+    );
+    response
 }
 
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
 
-    use rushdino_common::config::{AuthMethod, Provider, ProviderProfile};
+    use rushdino_common::{
+        config::{AuthMethod, Provider, ProviderProfile},
+        AppError,
+    };
 
     use crate::state::PendingOAuthStore;
 
-    use super::{consume_pending_oauth_session, profile_supports_oauth_connect};
+    use super::{
+        consume_pending_oauth_session, profile_supports_oauth_connect,
+        validate_create_profile_request, CreateProfileRequest,
+    };
 
     fn profile(provider_kind: Provider, auth_method: AuthMethod) -> ProviderProfile {
         ProviderProfile {
@@ -467,6 +544,49 @@ mod tests {
         )));
     }
 
+    #[test]
+    fn create_profile_requires_api_key_for_api_key_auth() {
+        let err = validate_create_profile_request(&CreateProfileRequest {
+            name: "OpenAI".to_owned(),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::ApiKey,
+            default_model: "gpt-5.4".to_owned(),
+            base_url: None,
+            api_key: None,
+        })
+        .expect_err("missing API key should be rejected");
+
+        assert!(matches!(err, AppError::Validation(_)));
+    }
+
+    #[test]
+    fn create_profile_allows_oauth_without_api_key() {
+        validate_create_profile_request(&CreateProfileRequest {
+            name: "OpenAI OAuth".to_owned(),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::OAuth,
+            default_model: "gpt-5.4".to_owned(),
+            base_url: None,
+            api_key: None,
+        })
+        .expect("OAuth profiles should not require an API key");
+    }
+
+    #[test]
+    fn create_profile_rejects_oauth_for_ollama() {
+        let err = validate_create_profile_request(&CreateProfileRequest {
+            name: "Ollama".to_owned(),
+            provider_kind: Provider::Ollama,
+            auth_method: AuthMethod::OAuth,
+            default_model: "llama3.2".to_owned(),
+            base_url: Some("http://localhost:11434".to_owned()),
+            api_key: None,
+        })
+        .expect_err("Ollama should not accept OAuth");
+
+        assert!(matches!(err, AppError::Validation(_)));
+    }
+
     #[tokio::test]
     async fn oauth_complete_rejects_unknown_pending_session() {
         let store = PendingOAuthStore::new();
@@ -481,5 +601,4 @@ mod tests {
 
         assert!(error.to_string().contains("expired"));
     }
-
 }

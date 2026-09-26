@@ -3,10 +3,13 @@ use serde::Serialize;
 use tracing::debug;
 
 use rushdino_agent::{InputRequest, RunSnapshot, RunState};
-use rushdino_common::Result;
+use rushdino_common::{
+    models::{Conversation, LOCAL_CONVERSATION_OWNER_ID},
+    AppError, Result,
+};
 use rushdino_providers::catalog::context_window_for_model;
 
-use crate::{routes::usage_metrics::compute_usage_costs, state::AppState};
+use crate::{state::AppState, usage_pricing::compute_usage_costs};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,6 +19,9 @@ pub struct ConversationMetrics {
     pub prompt_tokens: i64,
     pub completion_tokens: i64,
     pub total_tokens: i64,
+    pub cache_read_tokens: Option<i64>,
+    pub cache_write_tokens: Option<i64>,
+    pub context_tokens: Option<i64>,
     pub limit_tokens: Option<i64>,
     pub input_cost: f64,
     pub output_cost: f64,
@@ -34,10 +40,42 @@ pub struct ConversationDetail {
     pub active_run: Option<RunSnapshot>,
 }
 
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateConversationRequest {
+    pub title: Option<String>,
+    pub source: Option<String>,
+}
+
 pub async fn list_conversations(State(state): State<AppState>) -> Result<Json<serde_json::Value>> {
     let engine = state.engine()?;
-    let items = engine.list_conversations().await?;
+    let items = engine
+        .list_owned_conversations(LOCAL_CONVERSATION_OWNER_ID)
+        .await?;
     Ok(Json(serde_json::json!({"items": items})))
+}
+
+pub async fn create_conversation(
+    State(state): State<AppState>,
+    Json(request): Json<CreateConversationRequest>,
+) -> Result<Json<Conversation>> {
+    let source = request.source.as_deref().unwrap_or("desktop").trim();
+    if source != "desktop" && source != "mobile" {
+        return Err(AppError::Validation(
+            "operator conversations must use the desktop or mobile source".to_owned(),
+        ));
+    }
+    let title = request
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .unwrap_or("New conversation");
+    let engine = state.engine()?;
+    let conversation = engine
+        .create_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, source, title)
+        .await?;
+    Ok(Json(conversation))
 }
 
 pub async fn get_conversation(
@@ -45,6 +83,9 @@ pub async fn get_conversation(
     State(state): State<AppState>,
 ) -> Result<Json<ConversationDetail>> {
     let engine = state.engine()?;
+    let _conversation = engine
+        .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &id)
+        .await?;
     let messages = engine.get_conversation_messages(&id).await?;
     let pending_input_requests = state.input_gate.list_pending_for_conversation(&id).await;
     let latest_metrics = build_latest_metrics(&engine, &id).await.ok().flatten();
@@ -94,6 +135,9 @@ async fn build_latest_metrics(
         prompt_tokens: usage.prompt_tokens,
         completion_tokens: usage.completion_tokens,
         total_tokens: usage.total_tokens,
+        cache_read_tokens: usage.cache_read_tokens,
+        cache_write_tokens: usage.cache_write_tokens,
+        context_tokens: usage.context_tokens,
         limit_tokens,
         input_cost,
         output_cost,
@@ -101,13 +145,4 @@ async fn build_latest_metrics(
         response_time_ms,
         measured_at: usage.created_at,
     }))
-}
-
-pub async fn delete_conversation(
-    Path(id): Path<String>,
-    State(state): State<AppState>,
-) -> Result<Json<serde_json::Value>> {
-    let engine = state.engine()?;
-    engine.delete_conversation(&id).await?;
-    Ok(Json(serde_json::json!({"deleted": true})))
 }

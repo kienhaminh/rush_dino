@@ -1,18 +1,49 @@
 use rushdino_providers::types::ToolDefinition;
+use serde::{Deserialize, Serialize};
 
 use crate::memory_bootstrap::BootstrapContextFile;
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptLayers {
+    pub l1_static: String,
+    pub l2_slow: String,
+    pub l3_fast: String,
+}
+
+impl PromptLayers {
+    pub fn as_vec(&self) -> Vec<String> {
+        let mut layers = Vec::new();
+        if !self.l1_static.trim().is_empty() {
+            layers.push(self.l1_static.clone());
+        }
+        if !self.l2_slow.trim().is_empty() {
+            layers.push(self.l2_slow.clone());
+        }
+        if !self.l3_fast.trim().is_empty() {
+            layers.push(self.l3_fast.clone());
+        }
+        layers
+    }
+
+    pub fn full_prompt(&self) -> String {
+        self.as_vec().join("\n\n")
+    }
+}
+
+#[derive(Clone)]
 pub struct SkillEntry {
     pub name: String,
     pub description: String,
 }
 
+#[derive(Clone)]
 pub struct AgentEntry {
     pub name: String,
     pub description: String,
     pub icon: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct SystemPromptParams {
     pub agent_prompt: String,
     pub tool_defs: Vec<ToolDefinition>,
@@ -21,6 +52,7 @@ pub struct SystemPromptParams {
     pub ctx_files: Vec<BootstrapContextFile>,
     pub truncation_warnings: Vec<String>,
     pub workspace_dir: Option<String>,
+    pub user_preference_summary: Option<String>,
 }
 
 fn build_language_section() -> Vec<String> {
@@ -63,7 +95,7 @@ fn build_agents_section(agents: &[AgentEntry]) -> Vec<String> {
     }
     let mut lines = vec![
         "## Available Agents".to_owned(),
-        "Use `post_task` to delegate complex work. Use `delegate` for quick synchronous tasks."
+        "Use `work` for durable multi-step plans. Use `delegate` for a short synchronous specialist task."
             .to_owned(),
         String::new(),
     ];
@@ -122,31 +154,80 @@ fn build_workspace_section(workspace_dir: Option<&str>) -> Vec<String> {
     ]
 }
 
-pub fn build_system_prompt(params: SystemPromptParams) -> String {
-    let mut lines = vec![params.agent_prompt, String::new()];
-
-    lines.extend(build_language_section());
-    lines.extend(build_tooling_section(&params.tool_defs));
-    lines.extend(build_safety_section());
-    if !params.skills.is_empty() {
-        lines.push("## Skills".to_owned());
-        for skill in &params.skills {
-            lines.push(format!("- {}: {}", skill.name, skill.description));
-        }
-        lines.push(String::new());
+pub fn build_prompt_layers(params: SystemPromptParams) -> PromptLayers {
+    // L1 static: agent prompt, language, tooling, safety, built-in plan guidance.
+    let mut l1_lines = vec![params.agent_prompt, String::new()];
+    l1_lines.extend(build_language_section());
+    let mut sorted_tools = params.tool_defs.clone();
+    sorted_tools.sort_by(|a, b| a.name.cmp(&b.name));
+    l1_lines.extend(build_tooling_section(&sorted_tools));
+    l1_lines.extend(build_safety_section());
+    if sorted_tools.iter().any(|tool| tool.name == "plan") {
+        // Core plan guidance must remain usable before first-run assets are downloaded.
+        l1_lines.push("## Built-in plan guidance (already loaded)".to_owned());
+        l1_lines.push("The plan-orchestration skill below is already loaded. You do not need a file-read tool call to use it.".to_owned());
+        l1_lines.push(rushdino_common::skills::PLAN_ORCHESTRATION_SKILL.to_owned());
+        l1_lines.push(String::new());
     }
-    lines.extend(build_agents_section(&params.agents));
-    lines.extend(build_workspace_section(params.workspace_dir.as_deref()));
+    while l1_lines.last().is_some_and(|l| l.is_empty()) {
+        l1_lines.pop();
+    }
+    let l1_static = l1_lines.join("\n");
 
-    lines.extend(build_project_context_section(
+    // L2 slow: full skill index sorted by name, agent index, workspace, project context files.
+    let mut l2_lines = Vec::new();
+    if !params.skills.is_empty() {
+        let mut sorted_skills = params.skills.clone();
+        sorted_skills.sort_by(|a, b| a.name.cmp(&b.name));
+        l2_lines.push("## Skills".to_owned());
+        l2_lines.push(
+            "Use `read` to open a listed skill's SKILL.md before following its workflow, unless its content is already loaded above."
+                .to_owned(),
+        );
+        for skill in &sorted_skills {
+            l2_lines.push(format!("- {}: {}", skill.name, skill.description));
+        }
+        l2_lines.push(String::new());
+    }
+    let mut sorted_agents = params.agents.clone();
+    sorted_agents.sort_by(|a, b| a.name.cmp(&b.name));
+    l2_lines.extend(build_agents_section(&sorted_agents));
+    l2_lines.extend(build_workspace_section(params.workspace_dir.as_deref()));
+    l2_lines.extend(build_project_context_section(
         &params.ctx_files,
         &params.truncation_warnings,
     ));
-
-    while lines.last().is_some_and(|l| l.is_empty()) {
-        lines.pop();
+    while l2_lines.last().is_some_and(|l| l.is_empty()) {
+        l2_lines.pop();
     }
-    lines.join("\n")
+    let l2_slow = l2_lines.join("\n");
+
+    // L3 fast: a stable user-preference summary.
+    let mut l3_lines = Vec::new();
+    if let Some(user_pref) = params
+        .user_preference_summary
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        l3_lines.push("## User Preferences".to_owned());
+        l3_lines.push(user_pref.to_owned());
+        l3_lines.push(String::new());
+    }
+    while l3_lines.last().is_some_and(|l| l.is_empty()) {
+        l3_lines.pop();
+    }
+    let l3_fast = l3_lines.join("\n");
+
+    PromptLayers {
+        l1_static,
+        l2_slow,
+        l3_fast,
+    }
+}
+
+pub fn build_system_prompt(params: SystemPromptParams) -> String {
+    build_prompt_layers(params).full_prompt()
 }
 
 #[cfg(test)]
@@ -169,7 +250,24 @@ mod tests {
             ctx_files: vec![],
             truncation_warnings: vec![],
             workspace_dir: Some("/home/user/.rushdino".to_owned()),
+            user_preference_summary: None,
         }
+    }
+
+    #[test]
+    fn plan_guidance_is_available_without_the_file_reader_or_downloaded_skills() {
+        let mut params = make_params();
+        params.tool_defs = vec![ToolDefinition {
+            name: "plan".into(),
+            description: "Operate Plans".into(),
+            parameters: serde_json::Value::Null,
+        }];
+        let prompt = build_system_prompt(params);
+        assert!(prompt.contains("plan-orchestration skill below is already loaded"));
+        assert!(prompt.contains(
+            "Current graph agents make provider calls without file, shell, or web tools"
+        ));
+        assert!(prompt.contains("After `start` succeeds"));
     }
 
     #[test]
@@ -241,6 +339,21 @@ mod tests {
     }
 
     #[test]
+    fn agent_guidance_uses_plans_for_durable_multistep_tasks() {
+        let mut params = make_params();
+        params.agents.push(AgentEntry {
+            name: "researcher".to_owned(),
+            description: "Research specialist".to_owned(),
+            icon: None,
+        });
+        let prompt = build_system_prompt(params);
+
+        assert!(prompt.contains("Use `work` for durable multi-step plans"));
+        assert!(!prompt.contains("post_task"));
+        assert!(!prompt.contains("kanban"));
+    }
+
+    #[test]
     fn indexes_all_skills_by_name_and_description() {
         let mut params = make_params();
         params.skills = vec![
@@ -255,9 +368,59 @@ mod tests {
         ];
         let prompt = build_system_prompt(params);
         assert!(prompt.contains("## Skills"));
+        assert!(prompt.contains("Use `read` to open a listed skill's SKILL.md"));
         assert!(prompt.contains("- skill-creator: Create and improve skills"));
         assert!(prompt.contains("- rushdino-cli: Manage RushDino via CLI"));
         assert!(!prompt.contains("## Skills (mandatory)"));
         assert!(!prompt.contains("read_skill"));
+    }
+
+    #[test]
+    fn build_prompt_layers_orders_and_isolates_layers() {
+        let mut params = make_params();
+        params.skills = vec![
+            SkillEntry {
+                name: "b-skill".to_owned(),
+                description: "Skill B".to_owned(),
+            },
+            SkillEntry {
+                name: "a-skill".to_owned(),
+                description: "Skill A".to_owned(),
+            },
+        ];
+        params.tool_defs = vec![
+            ToolDefinition {
+                name: "z_tool".to_owned(),
+                description: "Tool Z".to_owned(),
+                parameters: serde_json::Value::Null,
+            },
+            ToolDefinition {
+                name: "a_tool".to_owned(),
+                description: "Tool A".to_owned(),
+                parameters: serde_json::Value::Null,
+            },
+        ];
+        params.user_preference_summary = Some("Prefers concise responses.".to_owned());
+
+        let layers = build_prompt_layers(params);
+        // L1 static contains tools sorted by name
+        assert!(layers.l1_static.contains("a_tool"));
+        assert!(layers.l1_static.contains("z_tool"));
+        let a_pos = layers.l1_static.find("a_tool").unwrap();
+        let z_pos = layers.l1_static.find("z_tool").unwrap();
+        assert!(a_pos < z_pos);
+
+        // L2 slow contains skills sorted by name
+        assert!(layers.l2_slow.contains("a-skill"));
+        assert!(layers.l2_slow.contains("b-skill"));
+        let a_skill_pos = layers.l2_slow.find("a-skill").unwrap();
+        let b_skill_pos = layers.l2_slow.find("b-skill").unwrap();
+        assert!(a_skill_pos < b_skill_pos);
+
+        // L3 fast contains user preference summary
+        assert!(layers.l3_fast.contains("## User Preferences"));
+        assert!(layers.l3_fast.contains("Prefers concise responses."));
+        assert!(!layers.l1_static.contains("Prefers concise responses."));
+        assert!(!layers.l2_slow.contains("Prefers concise responses."));
     }
 }

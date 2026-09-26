@@ -14,11 +14,36 @@ use crate::{
 };
 
 impl crate::engine::AgentEngine {
+    pub async fn list_owned_conversations(
+        &self,
+        owner_id: &str,
+    ) -> Result<Vec<rushdino_common::models::Conversation>> {
+        self.conversation.list_owned_conversations(owner_id).await
+    }
+    pub async fn get_owned_conversation(
+        &self,
+        owner_id: &str,
+        id: &str,
+    ) -> Result<rushdino_common::models::Conversation> {
+        self.conversation.get_owned_conversation(owner_id, id).await
+    }
+    pub async fn create_owned_conversation(
+        &self,
+        owner_id: &str,
+        source: &str,
+        title: &str,
+    ) -> Result<rushdino_common::models::Conversation> {
+        self.conversation
+            .create_owned_conversation(owner_id, source, title)
+            .await
+    }
     pub async fn list_conversations(&self) -> Result<Vec<rushdino_common::models::Conversation>> {
         self.conversation.list_conversations().await
     }
 
-    pub async fn list_agent_conversations(&self) -> Result<Vec<rushdino_common::models::Conversation>> {
+    pub async fn list_agent_conversations(
+        &self,
+    ) -> Result<Vec<rushdino_common::models::Conversation>> {
         self.conversation.list_agent_conversations().await
     }
 
@@ -81,25 +106,25 @@ impl crate::engine::AgentEngine {
     }
 
     pub async fn get_conversation_messages(&self, id: &str) -> Result<Vec<Message>> {
-        self.conversation.get_messages(id).await
+        let mut messages = self.conversation.get_messages(id).await?;
+        let ids = messages.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+        let links = self.tracer.traces_for_messages(&ids).await;
+        for message in &mut messages {
+            if let Some(trace_id) = links.get(&message.id) {
+                message.trace_id = Some(trace_id.clone());
+            }
+        }
+        Ok(messages)
     }
 
-    pub async fn delete_conversation(&self, id: &str) -> Result<()> {
-        self.conversation.delete_conversation(id).await
+    pub fn trace_store(&self) -> &Arc<crate::tracing::TraceStore> {
+        &self.tracer
     }
 
-    pub async fn create_session(
-        &self,
-        title: &str,
-    ) -> Result<rushdino_common::models::Conversation> {
-        self.conversation.create_conversation(title).await
-    }
-
-    /// Creates the main workspace session with the fixed ID `"main"` if it does
-    /// not yet exist. Safe to call on every startup (uses INSERT OR IGNORE).
-    pub async fn ensure_main_session(&self) -> Result<rushdino_common::models::Conversation> {
+    /// Ensure the desktop conversation exists.
+    pub async fn ensure_app_conversations(&self) -> Result<rushdino_common::models::Conversation> {
         self.conversation
-            .create_conversation_with_id("main", "Main")
+            .create_user_conversation_with_id("desktop", "Desktop", "local", "desktop")
             .await
     }
 
@@ -110,25 +135,9 @@ impl crate::engine::AgentEngine {
         self.conversation.get_conversation_record(id).await
     }
 
-    pub async fn archive_session(
-        &self,
-        id: &str,
-    ) -> Result<crate::conversation::ConversationRecord> {
-        self.conversation.archive_conversation(id).await
-    }
-
     pub async fn reset_session(&self, id: &str) -> Result<()> {
         self.conversation.reset_conversation(id).await?;
         self.runtime.delete_session_runs(id).await
-    }
-
-    /// Reset all user sessions (clears messages and runs for every conversation).
-    pub async fn reset_all_sessions(&self) -> Result<()> {
-        let conversations = self.conversation.list_conversations().await?;
-        for conv in &conversations {
-            let _ = self.reset_session(&conv.id).await;
-        }
-        Ok(())
     }
 
     pub fn config(&self) -> &crate::engine::AgentConfig {
@@ -163,14 +172,6 @@ impl crate::engine::AgentEngine {
         &self.agent_manager
     }
 
-    pub fn kanban_store(&self) -> &crate::kanban_store::KanbanStore {
-        &self.kanban_store
-    }
-
-    pub fn health_store(&self) -> &crate::agent_health_store::AgentHealthStore {
-        &self.health_store
-    }
-
     pub fn message_store(&self) -> &crate::agent_message_store::AgentMessageStore {
         &self.message_store
     }
@@ -188,11 +189,38 @@ impl crate::engine::AgentEngine {
     }
 
     pub fn list_agent_templates(&self) -> Vec<AgentTemplate> {
-        self.agent_manager.list()
+        crate::team_ops::list_teammates(&self.agent_manager)
     }
 
     pub fn get_agent_template(&self, name: &str) -> Option<AgentTemplate> {
         self.agent_manager.get(name)
+    }
+
+    pub fn persist_teammate(
+        &self,
+        input: crate::team_ops::PersistTeammateInput,
+    ) -> Result<AgentTemplate> {
+        crate::team_ops::persist_teammate(&self.agent_manager, input)
+    }
+
+    pub async fn assign_work_to_agent(
+        &self,
+        input: crate::team_ops::AssignWorkInput,
+    ) -> Result<crate::team_ops::AssignmentRecord> {
+        crate::team_ops::assign_work(
+            &self.agent_manager,
+            &self.message_store,
+            &self.conversation,
+            input,
+        )
+        .await
+    }
+
+    pub async fn handoff_between_agents(
+        &self,
+        input: crate::team_ops::HandoffInput,
+    ) -> Result<crate::agent_message_store::AgentMessage> {
+        crate::team_ops::handoff(&self.agent_manager, &self.message_store, input).await
     }
 
     pub fn delete_agent_template(&self, name: &str) -> Result<()> {

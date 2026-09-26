@@ -1,0 +1,415 @@
+//! Version 2 plan graph contract.
+//!
+//! This module owns the immutable graph shape and its structural validation.
+//! It does not own Plan persistence, activation, node state, or scheduling.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+pub const MAX_PLAN_GRAPH_BYTES: usize = 65_536;
+pub const MAX_PLAN_GRAPH_NODES: usize = 32;
+pub const MAX_PLAN_GRAPH_CONCURRENCY: u32 = 4;
+pub const MAX_PLAN_GRAPH_CRITERIA: usize = 128;
+pub const MAX_PLAN_GRAPH_REFERENCES_PER_NODE: usize = 64;
+pub const MAX_PLAN_GRAPH_TEXT_BYTES: usize = 8_192;
+pub const MAX_PLAN_GRAPH_CRITERION_BYTES: usize = 4_096;
+pub const MAX_PLAN_GRAPH_NODE_TIMEOUT_SECONDS: u64 = 86_400;
+pub const MAX_PLAN_GRAPH_NODE_ATTEMPTS: u32 = 10;
+pub const MAX_PLAN_GRAPH_DIAGNOSTICS: usize = 32;
+
+/// A content-free validation finding. Paths contain schema keys and indices only.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct PlanGraphDiagnostic {
+    pub code: &'static str,
+    pub path: String,
+}
+
+impl PlanGraphDiagnostic {
+    fn new(code: &'static str, path: impl Into<String>) -> Self {
+        Self {
+            code,
+            path: path.into(),
+        }
+    }
+}
+
+/// Immutable revision content for plan graph schema version 2.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlanGraph {
+    pub schema_version: u32,
+    pub objective: String,
+    pub criteria: Vec<String>,
+    pub nodes: Vec<PlanNode>,
+    pub max_concurrency: u32,
+}
+
+/// A node is an agent task. `agentId` is a routing hint resolved by trusted server
+/// policy; it does not grant authority or select arbitrary credentials.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlanNode {
+    pub id: String,
+    pub capability: PlanGraphCapability,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    pub instructions: String,
+    pub depends_on: Vec<String>,
+    pub inputs: Vec<String>,
+    pub outputs: Vec<String>,
+    pub timeout_seconds: u64,
+    pub max_attempts: u32,
+}
+
+/// The only capability admitted by schema v2. Adding capabilities requires an
+/// explicit schema and executor contract change.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanGraphCapability {
+    Agent,
+}
+
+/// Backward-compatible descriptive name for graph nodes.
+pub type PlanGraphNode = PlanNode;
+
+/// Parse and structurally validate a serialized v2 graph.
+pub fn parse_plan_graph(bytes: &[u8]) -> Result<PlanGraph, Vec<PlanGraphDiagnostic>> {
+    if bytes.len() > MAX_PLAN_GRAPH_BYTES {
+        return Err(vec![PlanGraphDiagnostic::new(
+            "graph_size_exceeded",
+            "graph",
+        )]);
+    }
+    let graph: PlanGraph = serde_json::from_slice(bytes)
+        .map_err(|_| vec![PlanGraphDiagnostic::new("graph_malformed", "graph")])?;
+    validate_plan_graph(&graph)?;
+    Ok(graph)
+}
+
+/// Return bounded diagnostics for shape, identifier, reference, DAG, and budget
+/// violations. `Ok(())` means the graph is safe to admit as a revision.
+pub fn validate_plan_graph(graph: &PlanGraph) -> Result<(), Vec<PlanGraphDiagnostic>> {
+    let mut out = Vec::new();
+    if graph.schema_version != 2 {
+        push(&mut out, "unsupported_graph_schema", "graph.schemaVersion");
+    }
+    if graph.objective.len() > MAX_PLAN_GRAPH_TEXT_BYTES || graph.objective.trim().is_empty() {
+        push(&mut out, "objective_invalid", "graph.objective");
+    }
+    if graph.criteria.len() > MAX_PLAN_GRAPH_CRITERIA {
+        push(&mut out, "graph_size_exceeded", "graph.criteria");
+        return Err(out);
+    }
+    if graph.criteria.is_empty() {
+        push(&mut out, "criteria_required", "graph.criteria");
+    }
+    let mut criteria = HashSet::new();
+    for (index, criterion) in graph.criteria.iter().enumerate() {
+        if !criteria.insert(criterion.trim()) {
+            push(
+                &mut out,
+                "criterion_duplicate",
+                format!("graph.criteria[{index}]"),
+            );
+        }
+        if criterion.len() > MAX_PLAN_GRAPH_CRITERION_BYTES || criterion.trim().is_empty() {
+            push(
+                &mut out,
+                "criterion_invalid",
+                format!("graph.criteria[{index}]"),
+            );
+        }
+    }
+    if graph.nodes.is_empty() {
+        push(&mut out, "graph_empty", "graph.nodes");
+        return Err(out);
+    }
+    if graph.nodes.len() > MAX_PLAN_GRAPH_NODES {
+        push(&mut out, "graph_size_exceeded", "graph.nodes");
+        return Err(out);
+    }
+    if graph.max_concurrency == 0 || graph.max_concurrency > MAX_PLAN_GRAPH_CONCURRENCY {
+        push(
+            &mut out,
+            "concurrency_limit_invalid",
+            "graph.maxConcurrency",
+        );
+    }
+
+    if graph
+        .nodes
+        .iter()
+        .map(|n| u64::from(n.max_attempts))
+        .sum::<u64>()
+        > 126
+    {
+        push(&mut out, "attempt_budget_exceeded", "graph.nodes");
+    }
+    let mut node_index = HashMap::with_capacity(graph.nodes.len());
+    for (index, node) in graph.nodes.iter().enumerate() {
+        let path = format!("graph.nodes[{index}]");
+        if node.id.starts_with("__") {
+            push(&mut out, "node_id_reserved", format!("{path}.id"));
+        } else if !is_graph_id(&node.id) {
+            push(&mut out, "node_id_invalid", format!("{path}.id"));
+        } else if node_index.insert(node.id.as_str(), index).is_some() {
+            push(&mut out, "node_id_duplicate", format!("{path}.id"));
+        }
+        if node
+            .agent_id
+            .as_deref()
+            .is_some_and(|agent_id| !is_graph_id(agent_id))
+        {
+            push(&mut out, "agent_id_invalid", format!("{path}.agentId"));
+        }
+        if node.instructions.len() > MAX_PLAN_GRAPH_TEXT_BYTES
+            || node.instructions.trim().is_empty()
+        {
+            push(
+                &mut out,
+                "instructions_invalid",
+                format!("{path}.instructions"),
+            );
+        }
+        if node.timeout_seconds == 0 || node.timeout_seconds > MAX_PLAN_GRAPH_NODE_TIMEOUT_SECONDS {
+            push(
+                &mut out,
+                "timeout_invalid",
+                format!("{path}.timeoutSeconds"),
+            );
+        }
+        if node.max_attempts == 0 || node.max_attempts > MAX_PLAN_GRAPH_NODE_ATTEMPTS {
+            push(
+                &mut out,
+                "attempt_limit_invalid",
+                format!("{path}.maxAttempts"),
+            );
+        }
+        if node.depends_on.len() > MAX_PLAN_GRAPH_REFERENCES_PER_NODE
+            || node.inputs.len() > MAX_PLAN_GRAPH_REFERENCES_PER_NODE
+            || node.outputs.len() > MAX_PLAN_GRAPH_REFERENCES_PER_NODE
+        {
+            push(&mut out, "graph_size_exceeded", path.clone());
+        }
+        validate_unique_ids(
+            &node.depends_on,
+            "dependency_id_invalid",
+            "dependency_duplicate",
+            &format!("{path}.dependsOn"),
+            &mut out,
+        );
+        validate_unique_ids(
+            &node.inputs,
+            "input_id_invalid",
+            "input_duplicate",
+            &format!("{path}.inputs"),
+            &mut out,
+        );
+        validate_unique_ids(
+            &node.outputs,
+            "output_id_invalid",
+            "output_duplicate",
+            &format!("{path}.outputs"),
+            &mut out,
+        );
+    }
+
+    let mut outputs: HashMap<&str, usize> = HashMap::new();
+    for (node_index, node) in graph.nodes.iter().enumerate() {
+        for (output_index, output) in node.outputs.iter().enumerate() {
+            if is_graph_id(output) && outputs.insert(output.as_str(), node_index).is_some() {
+                push(
+                    &mut out,
+                    "output_id_duplicate",
+                    format!("graph.nodes[{node_index}].outputs[{output_index}]"),
+                );
+            }
+        }
+    }
+
+    let mut ancestors = vec![HashSet::new(); graph.nodes.len()];
+    let mut indegree = vec![0_usize; graph.nodes.len()];
+    let mut children = vec![Vec::new(); graph.nodes.len()];
+    for (index, node) in graph.nodes.iter().enumerate() {
+        let mut seen_dependencies = HashSet::new();
+        for (dependency_index, dependency) in node.depends_on.iter().enumerate() {
+            if !seen_dependencies.insert(dependency.as_str()) {
+                continue;
+            }
+            let path = format!("graph.nodes[{index}].dependsOn[{dependency_index}]");
+            match node_index.get(dependency.as_str()).copied() {
+                None => push(&mut out, "dependency_missing", path),
+                Some(parent) if parent == index => push(&mut out, "dependency_cycle", path),
+                Some(parent) => {
+                    indegree[index] += 1;
+                    children[parent].push(index);
+                    ancestors[index].insert(parent);
+                }
+            }
+        }
+    }
+
+    let mut ready = VecDeque::new();
+    for (index, degree) in indegree.iter().enumerate() {
+        if *degree == 0 {
+            ready.push_back(index);
+        }
+    }
+    let mut topological_order = Vec::with_capacity(graph.nodes.len());
+    while let Some(index) = ready.pop_front() {
+        topological_order.push(index);
+        for child in &children[index] {
+            for ancestor in ancestors[index].clone() {
+                ancestors[*child].insert(ancestor);
+            }
+            ancestors[*child].insert(index);
+            indegree[*child] -= 1;
+            if indegree[*child] == 0 {
+                ready.push_back(*child);
+            }
+        }
+    }
+    if topological_order.len() != graph.nodes.len() {
+        push(&mut out, "dependency_cycle", "graph.nodes");
+    }
+
+    if topological_order.len() == graph.nodes.len() {
+        for (node_index, node) in graph.nodes.iter().enumerate() {
+            for (input_index, input) in node.inputs.iter().enumerate() {
+                let path = format!("graph.nodes[{node_index}].inputs[{input_index}]");
+                match outputs.get(input.as_str()) {
+                    None => push(&mut out, "input_output_missing", path),
+                    Some(&producer) if !ancestors[node_index].contains(&producer) => {
+                        push(&mut out, "input_not_dependency_ancestor", path)
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+    }
+
+    // The serialized limit applies to the admitted typed value as well as input
+    // bytes, so callers that construct values directly receive the same bound.
+    if serde_json::to_vec(graph).is_ok_and(|bytes| bytes.len() > MAX_PLAN_GRAPH_BYTES) {
+        push(&mut out, "graph_size_exceeded", "graph");
+    }
+    out.truncate(MAX_PLAN_GRAPH_DIAGNOSTICS);
+    if out.is_empty() {
+        Ok(())
+    } else {
+        Err(out)
+    }
+}
+
+/// Return ready node IDs in stable order, capped by `maxConcurrency`.
+/// The caller must also exclude nodes already running or otherwise reserved.
+pub fn ready_plan_node_ids(graph: &PlanGraph, completed_node_ids: &HashSet<String>) -> Vec<String> {
+    let mut ready: Vec<_> = graph
+        .nodes
+        .iter()
+        .filter(|node| {
+            !completed_node_ids.contains(&node.id)
+                && node
+                    .depends_on
+                    .iter()
+                    .all(|dependency| completed_node_ids.contains(dependency))
+        })
+        .map(|node| node.id.clone())
+        .collect();
+    ready.sort();
+    ready.truncate(graph.max_concurrency as usize);
+    ready
+}
+
+/// Digest a validated typed revision using the common canonical command format.
+pub fn plan_graph_digest(graph: &PlanGraph) -> Result<String, serde_json::Error> {
+    super::command_digest("workflow_graph_v2", graph)
+}
+
+/// JSON Schema for request/tool consumers. Runtime validation remains authoritative.
+pub fn plan_graph_schema() -> Value {
+    let id = json!({
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[a-z0-9][a-z0-9_.-]*$"
+    });
+    json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["schemaVersion", "objective", "criteria", "nodes", "maxConcurrency"],
+        "properties": {
+            "schemaVersion": {"const": 2},
+            "objective": {"type": "string", "minLength": 1, "maxLength": MAX_PLAN_GRAPH_TEXT_BYTES},
+            "criteria": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "maxItems": MAX_PLAN_GRAPH_CRITERIA,
+                "items": {"type": "string", "minLength": 1, "maxLength": MAX_PLAN_GRAPH_CRITERION_BYTES}
+            },
+            "maxConcurrency": {"type": "integer", "minimum": 1, "maximum": MAX_PLAN_GRAPH_CONCURRENCY},
+            "nodes": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": MAX_PLAN_GRAPH_NODES,
+                "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["id", "capability", "instructions", "dependsOn", "inputs", "outputs", "timeoutSeconds", "maxAttempts"],
+                    "properties": {
+                        "id": id,
+                        "capability": {"const": "agent"},
+                        "agentId": id,
+                        "instructions": {"type": "string", "minLength": 1, "maxLength": MAX_PLAN_GRAPH_TEXT_BYTES},
+                        "dependsOn": {"type": "array", "maxItems": MAX_PLAN_GRAPH_REFERENCES_PER_NODE, "uniqueItems": true, "items": id},
+                        "inputs": {"type": "array", "maxItems": MAX_PLAN_GRAPH_REFERENCES_PER_NODE, "uniqueItems": true, "items": id},
+                        "outputs": {"type": "array", "maxItems": MAX_PLAN_GRAPH_REFERENCES_PER_NODE, "uniqueItems": true, "items": id},
+                        "timeoutSeconds": {"type": "integer", "minimum": 1, "maximum": MAX_PLAN_GRAPH_NODE_TIMEOUT_SECONDS},
+                        "maxAttempts": {"type": "integer", "minimum": 1, "maximum": MAX_PLAN_GRAPH_NODE_ATTEMPTS}
+                    }
+                }
+            }
+        }
+    })
+}
+
+fn validate_unique_ids(
+    ids: &[String],
+    invalid_code: &'static str,
+    duplicate_code: &'static str,
+    path: &str,
+    out: &mut Vec<PlanGraphDiagnostic>,
+) {
+    if ids.len() > MAX_PLAN_GRAPH_REFERENCES_PER_NODE {
+        return;
+    }
+    let mut seen = HashSet::new();
+    for (index, id) in ids.iter().enumerate() {
+        if !is_graph_id(id) {
+            push(out, invalid_code, format!("{path}[{index}]"));
+        } else if !seen.insert(id.as_str()) {
+            push(out, duplicate_code, format!("{path}[{index}]"));
+        }
+    }
+}
+
+fn is_graph_id(value: &str) -> bool {
+    if value.is_empty() || value.len() > 64 {
+        return false;
+    }
+    let mut bytes = value.bytes();
+    matches!(bytes.next(), Some(byte) if byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        && bytes.all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-' | b'.')
+        })
+}
+
+fn push(out: &mut Vec<PlanGraphDiagnostic>, code: &'static str, path: impl Into<String>) {
+    if out.len() < MAX_PLAN_GRAPH_DIAGNOSTICS {
+        out.push(PlanGraphDiagnostic::new(code, path));
+    }
+}

@@ -116,10 +116,7 @@ impl Tool for FileReadTool {
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::Validation("path is required".to_owned()))?;
 
-        let offset = args
-            .get("offset")
-            .and_then(Value::as_u64)
-            .unwrap_or(0) as usize;
+        let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
 
         let limit = args
             .get("limit")
@@ -238,7 +235,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn credentials_toml_denied_absolute() {
+    async fn sensitive_files_are_denied_for_absolute_and_relative_paths() {
         let home_dir = tempfile::tempdir().unwrap();
         // Create the file so the path exists (denial should happen before open).
         let creds_path = home_dir.path().join("credentials.toml");
@@ -251,22 +248,19 @@ mod tests {
 
         assert!(result.is_err(), "credentials.toml must be denied");
         assert!(result.unwrap_err().to_string().contains("Access denied"));
-    }
 
-    #[tokio::test]
-    async fn credentials_toml_denied_relative() {
         let home_dir = tempfile::tempdir().unwrap();
         fs::write(home_dir.path().join("credentials.toml"), "secret = \"x\"").unwrap();
 
         let tool = make_tool(home_dir.path().to_path_buf());
         let result = tool.execute(json!({"path": "credentials.toml"})).await;
 
-        assert!(result.is_err(), "credentials.toml must be denied via relative path");
+        assert!(
+            result.is_err(),
+            "credentials.toml must be denied via relative path"
+        );
         assert!(result.unwrap_err().to_string().contains("Access denied"));
-    }
 
-    #[tokio::test]
-    async fn env_file_denied_absolute() {
         let home_dir = tempfile::tempdir().unwrap();
         let env_path = home_dir.path().join(".env");
         fs::write(&env_path, "SECRET=value").unwrap();
@@ -307,7 +301,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn offset_and_limit_work() {
+    async fn offset_and_limit_plans() {
         let mut tmp = NamedTempFile::new().expect("create temp file");
         write!(tmp, "a\nb\nc\nd\ne").unwrap();
 

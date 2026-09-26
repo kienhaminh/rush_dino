@@ -36,7 +36,6 @@ impl Tool for ImageTool {
         and returns the file path."
     }
 
-
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
@@ -227,80 +226,50 @@ mod tests {
     use serde_json::json;
     use tempfile::tempdir;
 
-    fn tool_with_key(key: &str) -> ImageTool {
-        let dir = tempdir().unwrap();
-        ImageTool::new(Some(key.to_owned()), dir.path().to_path_buf())
-    }
-
-    fn tool_no_key() -> ImageTool {
-        let dir = tempdir().unwrap();
-        ImageTool::new(None, dir.path().to_path_buf())
-    }
-
     #[tokio::test]
-    async fn rejects_missing_api_key() {
-        let tool = tool_no_key();
-        let err = tool
-            .execute(json!({"prompt": "a cat", "filename": "test_cat"}))
-            .await;
-        assert!(err.is_err());
-        let msg = err.unwrap_err().to_string();
-        assert!(msg.contains("GEMINI_API_KEY missing"), "got: {msg}");
-    }
+    async fn rejects_invalid_inputs() {
+        let cases = [
+            (
+                None,
+                json!({"prompt": "a cat", "filename": "test_cat"}),
+                "GEMINI_API_KEY missing",
+            ),
+            (
+                Some("   "),
+                json!({"prompt": "a cat", "filename": "test_cat"}),
+                "GEMINI_API_KEY missing",
+            ),
+            (
+                Some("fake-key"),
+                json!({"prompt": "x", "filename": "foo/bar"}),
+                "invalid filename",
+            ),
+            (
+                Some("fake-key"),
+                json!({"prompt": "x", "filename": "../etc/passwd"}),
+                "invalid filename",
+            ),
+            (
+                Some("fake-key"),
+                json!({"prompt": "x", "filename": "test_img", "resolution": "8K"}),
+                "invalid resolution",
+            ),
+            (
+                Some("fake-key"),
+                json!({"prompt": "x", "filename": "test_img", "aspect_ratio": "5:3"}),
+                "invalid aspect_ratio",
+            ),
+        ];
 
-    #[tokio::test]
-    async fn rejects_empty_api_key() {
-        let dir = tempdir().unwrap();
-        let tool = ImageTool::new(Some("   ".to_owned()), dir.path().to_path_buf());
-        let err = tool
-            .execute(json!({"prompt": "a cat", "filename": "test_cat"}))
-            .await;
-        assert!(err.is_err());
-        let msg = err.unwrap_err().to_string();
-        assert!(msg.contains("GEMINI_API_KEY missing"), "got: {msg}");
-    }
-
-    #[tokio::test]
-    async fn rejects_filename_with_slash() {
-        let tool = tool_with_key("fake-key");
-        let err = tool
-            .execute(json!({"prompt": "x", "filename": "foo/bar"}))
-            .await;
-        assert!(err.is_err());
-        let msg = err.unwrap_err().to_string();
-        assert!(msg.contains("invalid filename"), "got: {msg}");
-    }
-
-    #[tokio::test]
-    async fn rejects_filename_with_dotdot() {
-        let tool = tool_with_key("fake-key");
-        let err = tool
-            .execute(json!({"prompt": "x", "filename": "../etc/passwd"}))
-            .await;
-        assert!(err.is_err());
-        let msg = err.unwrap_err().to_string();
-        assert!(msg.contains("invalid filename"), "got: {msg}");
-    }
-
-    #[tokio::test]
-    async fn rejects_invalid_resolution() {
-        let tool = tool_with_key("fake-key");
-        let err = tool
-            .execute(json!({"prompt": "x", "filename": "test_img", "resolution": "8K"}))
-            .await;
-        assert!(err.is_err());
-        let msg = err.unwrap_err().to_string();
-        assert!(msg.contains("invalid resolution"), "got: {msg}");
-    }
-
-    #[tokio::test]
-    async fn rejects_invalid_aspect_ratio() {
-        let tool = tool_with_key("fake-key");
-        let err = tool
-            .execute(json!({"prompt": "x", "filename": "test_img", "aspect_ratio": "5:3"}))
-            .await;
-        assert!(err.is_err());
-        let msg = err.unwrap_err().to_string();
-        assert!(msg.contains("invalid aspect_ratio"), "got: {msg}");
+        for (api_key, input, expected_error) in cases {
+            let dir = tempdir().unwrap();
+            let tool = ImageTool::new(api_key.map(str::to_owned), dir.path().to_path_buf());
+            let err = tool.execute(input).await.unwrap_err();
+            let msg = err.to_string();
+            assert!(
+                msg.contains(expected_error),
+                "expected {expected_error:?}, got: {msg}"
+            );
+        }
     }
 }

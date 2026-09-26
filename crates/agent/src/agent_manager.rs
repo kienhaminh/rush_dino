@@ -2,7 +2,7 @@ use std::{collections::HashSet, fs, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use rushdino_common::{AppError, Result};
+use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, Result};
 
 /// Represents a named agent template stored as a TOML or Markdown file.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -24,23 +24,16 @@ pub struct AgentTemplate {
     /// overrides the engine's default model for this agent's requests.
     #[serde(default)]
     pub model: Option<String>,
-    /// Whether this agent participates in kanban auto-claim matching.
-    /// Defaults to `true`. Set to `false` for meta-agents that should never claim tasks.
-    #[serde(default = "default_claims_tasks")]
-    pub claims_tasks: bool,
-    /// Tags used by the kanban matching engine to route tasks to this agent.
-    /// Comma-separated in the Markdown front-matter (e.g. "code, debugging, api").
-    /// Falls back to `default_claim_tags()` in the matching engine when empty.
+    /// Whether this agent should auto-consume inter-agent inbox messages.
     #[serde(default)]
-    pub claim_tags: Vec<String>,
+    pub inbox_enabled: bool,
+    /// Informational list of claim tags (e.g. "data, analytics, statistics").
+    #[serde(default)]
+    pub claim_tags: Option<String>,
     /// Optional sandbox policy loaded from `{agents_dir}/{name}/sandbox.yaml`.
     /// Present only when the file exists; absent for agents without a sandbox config.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox_policy: Option<rushdino_security::policy::types::SandboxPolicy>,
-}
-
-fn default_claims_tasks() -> bool {
-    true
 }
 
 /// Parses an agent template from Markdown front-matter format.
@@ -83,7 +76,7 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
     let mut skills: Option<String> = None;
     let mut color: Option<String> = None;
     let mut model: Option<String> = None;
-    let mut claims_tasks: Option<bool> = None;
+    let mut inbox_enabled: Option<bool> = None;
     let mut claim_tags: Option<String> = None;
 
     for line in front_matter.lines() {
@@ -98,7 +91,7 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
                 "skills" => skills = Some(value),
                 "color" => color = Some(value),
                 "model" => model = Some(value),
-                "claims_tasks" => claims_tasks = Some(value == "true"),
+                "inbox_enabled" => inbox_enabled = Some(value == "true"),
                 "claim_tags" => claim_tags = Some(value),
                 _ => {}
             }
@@ -106,15 +99,6 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
     }
 
     let name = name?; // name is required
-
-    let claim_tags: Vec<String> = claim_tags
-        .map(|s| {
-            s.split(',')
-                .map(|t| t.trim().to_owned())
-                .filter(|t| !t.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
 
     Some(AgentTemplate {
         name,
@@ -125,7 +109,7 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
         skills,
         color,
         model,
-        claims_tasks: claims_tasks.unwrap_or(true),
+        inbox_enabled: inbox_enabled.unwrap_or(false),
         claim_tags,
         // sandbox_policy is populated by AgentManager::get/list after parsing.
         sandbox_policy: None,
@@ -143,11 +127,18 @@ impl AgentManager {
         Self { agents_dir }
     }
 
-    /// Rejects names that could escape the agents directory via path traversal.
+    /// Rejects names that could escape the agents directory via path traversal,
+    /// or whose conversation id (lowercased, spaces to dashes) would collide
+    /// with the operator's desktop conversation.
     fn validate_name(name: &str) -> Result<()> {
         if name.is_empty() || name.contains('/') || name.contains('\\') || name.starts_with('.') {
             return Err(AppError::Validation(format!(
                 "invalid agent name: {name:?}"
+            )));
+        }
+        if name.to_lowercase().replace(' ', "-") == DESKTOP_CONVERSATION_ID {
+            return Err(AppError::Validation(format!(
+                "agent name {name:?} is reserved for the desktop conversation"
             )));
         }
         Ok(())
@@ -273,11 +264,11 @@ impl AgentManager {
         if let Some(model) = &template.model {
             content.push_str(&format!("model: {}\n", model));
         }
-        if !template.claims_tasks {
-            content.push_str("claims_tasks: false\n");
+        if template.inbox_enabled {
+            content.push_str("inbox_enabled: true\n");
         }
-        if !template.claim_tags.is_empty() {
-            content.push_str(&format!("claim_tags: {}\n", template.claim_tags.join(", ")));
+        if let Some(claim_tags) = &template.claim_tags {
+            content.push_str(&format!("claim_tags: {}\n", claim_tags));
         }
         content.push_str("---\n\n");
         content.push_str(&template.system_prompt);

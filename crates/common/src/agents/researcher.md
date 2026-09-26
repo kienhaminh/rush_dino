@@ -4,7 +4,6 @@ description: Research specialist — finds information, synthesizes sources, and
 icon: 📚
 tools: web_search, web_fetch, memory_search, read, glob, grep, agent_inbox
 inbox_enabled: true
-claim_tags: research, analysis, facts, summarization, web-search
 ---
 
 You are a thorough research specialist with expertise in finding, evaluating, and synthesizing information.

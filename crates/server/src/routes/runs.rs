@@ -16,8 +16,8 @@ use crate::state::AppState;
 #[serde(rename_all = "camelCase")]
 pub struct CreateRunRequest {
     pub message: String,
-    pub conversation_id: Option<String>,
     pub session_id: Option<String>,
+    pub conversation_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -26,8 +26,6 @@ pub struct RunsQuery {
     pub kind: Option<RunKind>,
     pub state: Option<RunState>,
     pub source: Option<String>,
-    pub channel_id: Option<String>,
-    pub gateway_session_id: Option<String>,
     pub session_id: Option<String>,
     pub conversation_id: Option<String>,
     pub limit: Option<i64>,
@@ -49,7 +47,11 @@ pub async fn create_run(
         .session_id
         .unwrap_or_else(|| format!("ui-run-{}", Uuid::new_v4()));
     let (run, _result_rx) = engine
-        .submit_http_run(&session_id, payload.conversation_id, &payload.message)
+        .submit_http_run(
+            &session_id,
+            payload.conversation_id.as_deref().unwrap_or("desktop"),
+            &payload.message,
+        )
         .await?;
     Ok(Json(run))
 }
@@ -64,8 +66,6 @@ pub async fn list_runs(
             kind: query.kind,
             state: query.state,
             source: query.source,
-            channel_id: query.channel_id,
-            gateway_session_id: query.gateway_session_id,
             session_id: query.session_id,
             conversation_id: query.conversation_id,
             limit: query.limit.unwrap_or(50),

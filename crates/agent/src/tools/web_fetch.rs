@@ -90,7 +90,6 @@ impl Tool for WebFetchTool {
         "Fetch and extract readable content from a URL (HTML, JSON, or plain text). Use for lightweight page access without browser automation."
     }
 
-
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
@@ -361,7 +360,11 @@ async fn extract_with_llm(provider: &Provider, url: &str, text: &str) -> Result<
 
     let request = ChatRequest {
         messages: vec![
-            Message::new(Uuid::new_v4().to_string(), Role::System, system_instructions.to_owned()),
+            Message::new(
+                Uuid::new_v4().to_string(),
+                Role::System,
+                system_instructions.to_owned(),
+            ),
             Message::new(Uuid::new_v4().to_string(), Role::User, user_prompt),
         ],
         tools: None,
@@ -369,9 +372,11 @@ async fn extract_with_llm(provider: &Provider, url: &str, text: &str) -> Result<
         max_tokens: Some(LLM_EXTRACT_MAX_TOKENS),
         model: None,
         thinking_level: Some(ThinkingLevel::Off),
+        prompt_cache_key: None,
+        system_layers: None,
     };
 
-    let response = provider.chat(request).await?;
+    let response = crate::spend::chat(provider, request).await?;
     Ok(response.content)
 }
 
@@ -380,32 +385,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn extract_main_tag_preferred_over_body() {
+    fn extract_main_content_selection_cases() {
         let html = r#"<html><body><nav>Menu</nav><main><h1>Article</h1><p>Content</p></main><footer>Foot</footer></body></html>"#;
         let result = extract_main_content(html);
         assert!(result.contains("<h1>Article</h1>"));
         assert!(result.contains("<p>Content</p>"));
         assert!(!result.contains("Menu"), "nav should be excluded");
         assert!(!result.contains("Foot"), "footer should be excluded");
-    }
 
-    #[test]
-    fn extract_falls_back_to_body() {
         let html = r#"<html><body><h1>Title</h1><p>Body content</p></body></html>"#;
         let result = extract_main_content(html);
         assert!(result.contains("<h1>Title</h1>"));
         assert!(result.contains("Body content"));
-    }
 
-    #[test]
-    fn extract_returns_full_html_when_no_tags() {
         let html = "<h1>No body or main</h1><p>Just fragments</p>";
         let result = extract_main_content(html);
         assert_eq!(result, html);
-    }
 
-    #[test]
-    fn extract_main_case_insensitive() {
         let html = r#"<HTML><BODY><MAIN class="content"><p>Hello</p></MAIN></BODY></HTML>"#;
         let result = extract_main_content(html);
         assert!(result.contains("<p>Hello</p>"));

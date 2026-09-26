@@ -1,5 +1,5 @@
-mod commands;
 mod api_client;
+mod commands;
 mod service;
 
 use clap::{Parser, Subcommand};
@@ -11,12 +11,6 @@ use rushdino_common::Result;
 struct Cli {
     #[command(subcommand)]
     command: Command,
-}
-
-#[derive(Subcommand, Debug)]
-enum DashboardAction {
-    IssueCode,
-    Logout,
 }
 
 #[derive(Subcommand, Debug)]
@@ -40,26 +34,18 @@ enum Command {
         version: String,
     },
     Configure(commands::configure::ConfigureArgs),
-    Dashboard {
-        #[command(subcommand)]
-        action: Option<DashboardAction>,
-        #[arg(long)]
-        no_open: bool,
-    },
     Health,
     Doctor(commands::doctor::DoctorArgs),
     Reset,
     Uninstall,
     Config,
-    Message,
     Sessions(commands::sessions::SessionsArgs),
     Memory,
     Agent,
     Agents(commands::agents::AgentsArgs),
     Browser,
-    Workflow(commands::workflow::WorkflowArgs),
+    Plan(commands::plan::PlanArgs),
     Cron(commands::cron::CronArgs),
-    Kanban(commands::kanban::KanbanArgs),
     Approvals(commands::approval::ApprovalsArgs),
 }
 
@@ -90,21 +76,18 @@ async fn run() -> Result<()> {
         Command::Upgrade { beta, version } => commands::upgrade::run(beta, version).await,
         Command::Downgrade { version } => commands::downgrade::run(version).await,
         Command::Configure(args) => commands::configure::run(args).await,
-        Command::Dashboard { action, no_open } => commands::dashboard::run(action, no_open).await,
         Command::Health => commands::health::run().await,
         Command::Doctor(args) => commands::doctor::run(args).await,
         Command::Reset => commands::reset::run().await,
         Command::Uninstall => commands::uninstall::run().await,
         Command::Config => commands::config::run().await,
-        Command::Message => commands::message::run().await,
         Command::Sessions(args) => commands::sessions::run(args).await,
         Command::Memory => commands::memory::run().await,
         Command::Agent => commands::agent::run().await,
         Command::Agents(args) => commands::agents::run(args).await,
         Command::Browser => commands::browser::run().await,
-        Command::Workflow(args) => commands::workflow::run(args).await,
+        Command::Plan(args) => commands::plan::run(args).await,
         Command::Cron(args) => commands::cron::run(args).await,
-        Command::Kanban(args) => commands::kanban::run(args).await,
         Command::Approvals(args) => commands::approval::run(args).await,
     }
 }

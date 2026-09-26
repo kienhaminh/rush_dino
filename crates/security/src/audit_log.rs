@@ -281,8 +281,7 @@ mod tests {
             let quoted = format!("\"{expected}\"");
             assert_eq!(json_str, quoted);
 
-            let deserialized: AuditCategory =
-                serde_json::from_str(&json_str).expect("deserialize");
+            let deserialized: AuditCategory = serde_json::from_str(&json_str).expect("deserialize");
             assert_eq!(deserialized.to_string(), *expected);
         }
     }
@@ -303,8 +302,7 @@ mod tests {
             let quoted = format!("\"{expected}\"");
             assert_eq!(json_str, quoted);
 
-            let deserialized: AuditDecision =
-                serde_json::from_str(&json_str).expect("deserialize");
+            let deserialized: AuditDecision = serde_json::from_str(&json_str).expect("deserialize");
             assert_eq!(deserialized.to_string(), *expected);
         }
     }

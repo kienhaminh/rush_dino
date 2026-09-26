@@ -85,14 +85,13 @@ pub struct SecurityConfig {
     /// Whether HMAC-SHA256 authentication is required on all API requests.
     /// Defaults to `false` so existing installs keep working until they opt in.
     pub hmac_auth_enabled: bool,
-    /// Whether the browser dashboard requires a login-code-issued session.
-    /// Defaults to `false` so existing installs keep working until they opt in.
-    pub dashboard_auth_enabled: bool,
     /// SSRF: hosts explicitly allowed even if their IPs are in private ranges.
     pub allowed_external_hosts: Vec<String>,
-    /// Allowed root paths for document/file operations (path traversal guard).
-    /// Defaults to the `data_dir` configured in `AppConfig`.
-    pub allowed_read_roots: Vec<PathBuf>,
+    /// CIDR ranges of trusted reverse proxies whose X-Forwarded-For header is
+    /// honored for rate limiting. Empty list (default) means X-Forwarded-For
+    /// is never trusted — the raw TCP peer address is always used.
+    #[serde(default)]
+    pub trusted_proxies: Vec<String>,
 }
 
 impl Default for SecurityConfig {
@@ -106,96 +105,8 @@ impl Default for SecurityConfig {
                 "http://localhost:28847".to_owned(),
             ],
             hmac_auth_enabled: false,
-            dashboard_auth_enabled: false,
             allowed_external_hosts: Vec::new(),
-            allowed_read_roots: Vec::new(),
-        }
-    }
-}
-
-/// Per-channel enable/disable flag.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum DmPolicy {
-    #[default]
-    Open,
-    Pairing,
-    Allowlist,
-    Disabled,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ChannelAccessConfig {
-    #[serde(default)]
-    pub dm_policy: DmPolicy,
-    #[serde(default)]
-    pub allow_from: Vec<String>,
-}
-
-/// Per-channel enable/disable flag.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ChannelConfig {
-    pub enabled: bool,
-    #[serde(default)]
-    pub access: ChannelAccessConfig,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct TelegramChannelConfig {
-    pub enabled: bool,
-    #[serde(default)]
-    pub access: ChannelAccessConfig,
-    #[serde(default)]
-    pub native_streaming: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct MobileGatewayConfig {
-    pub enabled: bool,
-    #[serde(default)]
-    pub publish_host: String,
-}
-
-/// Gateway configuration: controls which channels are active.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GatewayConfig {
-    pub telegram: TelegramChannelConfig,
-    pub discord: ChannelConfig,
-    pub slack: ChannelConfig,
-    pub webchat: ChannelConfig,
-    pub mobile: MobileGatewayConfig,
-}
-
-impl Default for GatewayConfig {
-    fn default() -> Self {
-        Self {
-            telegram: TelegramChannelConfig {
-                enabled: true,
-                access: ChannelAccessConfig {
-                    dm_policy: DmPolicy::Pairing,
-                    allow_from: Vec::new(),
-                },
-                native_streaming: false,
-            },
-            discord: ChannelConfig {
-                enabled: false,
-                access: ChannelAccessConfig {
-                    dm_policy: DmPolicy::Pairing,
-                    allow_from: Vec::new(),
-                },
-            },
-            slack: ChannelConfig {
-                enabled: false,
-                access: ChannelAccessConfig::default(),
-            },
-            webchat: ChannelConfig {
-                enabled: true,
-                access: ChannelAccessConfig::default(),
-            },
-            mobile: MobileGatewayConfig {
-                enabled: false,
-                publish_host: String::new(),
-            },
+            trusted_proxies: Vec::new(),
         }
     }
 }
@@ -244,6 +155,40 @@ pub struct McpServerConfig {
     pub auth_header: Option<String>,
 }
 
+/// Local span store and trace API settings (P1-A1).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TracingConfig {
+    pub enabled: bool,
+    pub max_excerpt_bytes: usize,
+    pub channel_capacity: usize,
+}
+
+impl Default for TracingConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_excerpt_bytes: 4096,
+            channel_capacity: 1024,
+        }
+    }
+}
+
+/// Local coding-agent CLIs (Claude Code, Codex, ...).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CodingAgentsConfig {
+    /// Searched before `PATH` and the usual install directories.
+    #[serde(default)]
+    pub bin_dirs: Vec<PathBuf>,
+}
+
+/// Spend caps enforced on every LLM call.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct LimitsConfig {
+    /// USD per local calendar day across all work; `None` disables the cap.
+    #[serde(default)]
+    pub daily_usd_global: Option<f64>,
+}
+
 /// Bootstrap file injection limits for the system prompt.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BootstrapConfig {
@@ -253,51 +198,23 @@ pub struct BootstrapConfig {
     pub max_total_chars: Option<usize>,
 }
 
-/// Credentials for connecting to an external knowledge graph endpoint.
-/// Stored in `credentials.toml` under `[knowledge_graph]`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct KgCredentials {
-    /// Username for Bolt/Cypher (Neo4j, Memgraph) or HTTP Basic auth.
-    pub username: Option<String>,
-    /// Password for Bolt/Cypher or HTTP Basic auth.
-    pub password: Option<String>,
-    /// Bearer token for SPARQL endpoints that use API-key auth.
-    pub api_key: Option<String>,
-}
-
-/// External knowledge graph gateway settings.
-///
-/// Set `enabled = true` and provide a `uri` to connect to an external KG.
-/// The protocol adapter is inferred from the URI scheme:
-/// - `bolt://`, `neo4j://`, `neo4j+s://` → Bolt/Cypher (Neo4j, Memgraph, …)
-/// - `http://`, `https://`               → SPARQL 1.1 HTTP
+/// Local knowledge graph settings. Facts are extracted by the active provider
+/// and stored in the application database.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KnowledgeGraphConfig {
     pub enabled: bool,
-    /// Connection URI for the external knowledge graph endpoint.
-    /// The URI scheme selects the protocol adapter automatically.
-    pub uri: Option<String>,
     pub auto_context: bool,
     pub max_context_facts: u32,
     pub max_extraction_chars: u32,
-    pub backfill_on_startup: bool,
-    pub extract_from_conversations: bool,
-    pub extract_from_memory: bool,
-    pub extract_from_documents: bool,
 }
 
 impl Default for KnowledgeGraphConfig {
     fn default() -> Self {
         Self {
             enabled: false,
-            uri: None,
             auto_context: true,
             max_context_facts: 12,
             max_extraction_chars: 4_000,
-            backfill_on_startup: true,
-            extract_from_conversations: true,
-            extract_from_memory: true,
-            extract_from_documents: true,
         }
     }
 }
@@ -315,11 +232,9 @@ pub struct AppConfig {
     pub data_dir: PathBuf,
     pub db_path: PathBuf,
     pub brave_search_endpoint: String,
-    pub allowed_chat_ids: Vec<i64>,
     pub ollama: OllamaConfig,
     pub openai: ProviderModelConfig,
     pub anthropic: ProviderModelConfig,
-    pub gateway: GatewayConfig,
     pub security: SecurityConfig,
     pub execution: ExecutionConfig,
     pub knowledge_graph: KnowledgeGraphConfig,
@@ -331,6 +246,12 @@ pub struct AppConfig {
     /// Tools discovered from these servers are available to all agents automatically.
     #[serde(default)]
     pub mcp_servers: Vec<McpServerConfig>,
+    #[serde(default)]
+    pub coding_agents: CodingAgentsConfig,
+    #[serde(default)]
+    pub tracing: TracingConfig,
+    #[serde(default)]
+    pub limits: LimitsConfig,
 }
 
 impl Default for AppConfig {
@@ -347,46 +268,125 @@ impl Default for AppConfig {
             db_path: home.join("data.db"),
             data_dir: home,
             brave_search_endpoint: "https://api.search.brave.com/res/v1/web/search".to_owned(),
-            allowed_chat_ids: Vec::new(),
             ollama: OllamaConfig {
                 base_url: "http://localhost:11434/v1".to_owned(),
                 model: "llama3.2:latest".to_owned(),
             },
             openai: ProviderModelConfig {
-                model: "gpt-4.1-mini".to_owned(),
+                model: "gpt-5.6-terra".to_owned(),
             },
             anthropic: ProviderModelConfig {
-                model: "claude-3-5-sonnet-latest".to_owned(),
+                model: "claude-sonnet-5".to_owned(),
             },
-            gateway: GatewayConfig::default(),
             security: SecurityConfig::default(),
             execution: ExecutionConfig::default(),
             knowledge_graph: KnowledgeGraphConfig::default(),
             bootstrap: BootstrapConfig::default(),
             agent: AgentSection::default(),
             mcp_servers: Vec::new(),
+            coding_agents: CodingAgentsConfig::default(),
+            tracing: TracingConfig::default(),
+            limits: LimitsConfig::default(),
         }
     }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CredentialsConfig {
+    #[serde(default)]
     pub profiles: HashMap<String, ProfileSecrets>,
     pub openai_api_key: Option<String>,
     pub anthropic_api_key: Option<String>,
     pub brave_api_key: Option<String>,
+    pub typesafe_api_key: Option<String>,
     /// Gemini API key for image generation.
     pub gemini_api_key: Option<String>,
-    pub telegram_bot_token: Option<String>,
-    pub discord_bot_token: Option<String>,
-    pub slack_bot_token: Option<String>,
-    /// Slack Socket Mode app-level token (xapp-...)
-    pub slack_app_token: Option<String>,
     /// HMAC-SHA256 API secret (hex-encoded 256-bit key).  Generated on `rushdino init`.
     pub api_secret: Option<String>,
-    /// Credentials for the external knowledge graph endpoint.
-    #[serde(default)]
-    pub knowledge_graph: KgCredentials,
+}
+
+impl CredentialsConfig {
+    pub fn effective_openai_key(&self) -> Option<&str> {
+        if let Some(key) = self
+            .openai_api_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+        {
+            return Some(key);
+        }
+        for secret in self.profiles.values() {
+            if let Some(key) = secret
+                .api_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|k| !k.is_empty())
+            {
+                if key.starts_with("sk-proj-")
+                    || (key.starts_with("sk-") && !key.starts_with("sk-ant-"))
+                {
+                    return Some(key);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn effective_anthropic_key(&self) -> Option<&str> {
+        if let Some(key) = self
+            .anthropic_api_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+        {
+            return Some(key);
+        }
+        for secret in self.profiles.values() {
+            if let Some(key) = secret
+                .api_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|k| !k.is_empty())
+            {
+                if key.starts_with("sk-ant-") {
+                    return Some(key);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn effective_openai_oauth(&self) -> Option<&str> {
+        for secret in self.profiles.values() {
+            if let Some(token) = secret
+                .access_token
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+            {
+                if token.split('.').count() == 3 {
+                    return Some(token);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn effective_anthropic_oauth(&self) -> Option<&str> {
+        for secret in self.profiles.values() {
+            if let Some(token) = secret
+                .access_token
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+            {
+                if token.starts_with("sk-ant-oat") {
+                    return Some(token);
+                }
+            }
+        }
+        None
+    }
 }
 
 impl AppConfig {
@@ -399,6 +399,17 @@ impl AppConfig {
     pub fn load_and_reconcile() -> Result<Self> {
         let home = init::canonical_home_dir();
         let config_path = home.join("config.toml");
+
+        if std::env::var_os("RUSH_DINO_TRANSIENT_CONFIG").is_some() {
+            let mut persisted = Self::load_from_path_without_environment(&config_path)?;
+            reconcile_storage_paths(&mut persisted, &home)?;
+            persisted.save_to_path(&config_path)?;
+
+            let mut runtime = Self::load_from_path(&config_path)?;
+            reconcile_storage_paths(&mut runtime, &home)?;
+            return Ok(runtime);
+        }
+
         let mut config = Self::load_from_path(&config_path)?;
         reconcile_storage_paths(&mut config, &home)?;
         config.save_to_path(&config_path)?;
@@ -406,13 +417,23 @@ impl AppConfig {
     }
 
     pub fn load_from_path(path: &Path) -> Result<Self> {
+        Self::load_from_path_with_environment(path, true)
+    }
+
+    fn load_from_path_without_environment(path: &Path) -> Result<Self> {
+        Self::load_from_path_with_environment(path, false)
+    }
+
+    fn load_from_path_with_environment(path: &Path, include_environment: bool) -> Result<Self> {
         let mut figment = Figment::from(Serialized::defaults(Self::default()));
         if path.exists() {
             let raw = fs::read_to_string(path)?;
             let normalized = normalize_legacy_config_toml(&raw);
             figment = figment.merge(Toml::string(&normalized));
         }
-        let figment = figment.merge(Env::prefixed("RUSHDINO_").split("__"));
+        if include_environment {
+            figment = figment.merge(Env::prefixed("RUSHDINO_").split("__"));
+        }
         Ok(figment.extract()?)
     }
 
@@ -528,9 +549,15 @@ impl CredentialsConfig {
             }
         };
         env_fallback(&mut self.brave_api_key, "BRAVE_API_KEY");
+        env_fallback(&mut self.typesafe_api_key, "TYPESAFE_API_KEY");
         env_fallback(&mut self.openai_api_key, "OPENAI_API_KEY");
         env_fallback(&mut self.anthropic_api_key, "ANTHROPIC_API_KEY");
         env_fallback(&mut self.gemini_api_key, "GEMINI_API_KEY");
+        if let Ok(secret) = std::env::var("RUSH_DINO_API_SECRET") {
+            if !secret.is_empty() {
+                self.api_secret = Some(secret);
+            }
+        }
         self
     }
 
@@ -543,7 +570,21 @@ impl CredentialsConfig {
             crate::AppError::Validation(format!("failed to serialize credentials: {e}"))
         })?;
         let tmp_path = path.with_extension("tmp");
-        fs::write(&tmp_path, serialized)?;
+        // The rename replaces the owner-only file created by `init`, so the
+        // replacement must be owner-only from creation or secrets become
+        // readable by other local users.
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            options.mode(0o600);
+            // `mode` only applies on creation; tighten a leftover tmp file too.
+            if tmp_path.exists() {
+                fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600))?;
+            }
+        }
+        std::io::Write::write_all(&mut options.open(&tmp_path)?, serialized.as_bytes())?;
         fs::rename(tmp_path, path)?;
         Ok(())
     }

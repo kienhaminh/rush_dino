@@ -148,7 +148,7 @@ impl ApprovalGate {
             .values()
             .map(|entry| (entry.created_at, entry.request.clone()))
             .collect::<Vec<_>>();
-        requests.sort_by(|a, b| b.0.cmp(&a.0));
+        requests.sort_by_key(|entry| std::cmp::Reverse(entry.0));
         requests.into_iter().map(|(_, request)| request).collect()
     }
 

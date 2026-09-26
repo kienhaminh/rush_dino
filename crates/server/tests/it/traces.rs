@@ -1,0 +1,335 @@
+//! P1-A1 span store, trace API, and chat-turn instrumentation.
+//!
+//! A chat turn against a mock provider (one tool call) records a
+//! request → llm_call/tool_call tree with tokens, cache tokens, and cost;
+//! credential values never appear in excerpts; and a saturated span buffer
+//! never fails the turn. Writes `traces.json`, `traces_redaction.json`, and
+//! `traces_backpressure.json` to `$CARGO_TARGET_TMPDIR`.
+use crate::support;
+
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use axum::{extract::State, routing::post, Json, Router};
+use rushdino_common::{
+    config::{AuthMethod, Provider, ProviderProfile},
+    AppConfig, CredentialsConfig,
+};
+use serde_json::{json, Value};
+use tokio::net::TcpListener;
+
+type Counter = Arc<Mutex<usize>>;
+
+fn sse_tool_call() -> String {
+    let args = json!({
+        "fallbackText": "hello from tool",
+        "blocks": [{"type": "formatted_text", "text": "hello from tool", "format": "plain_text"}],
+    });
+    let call = json!({
+        "index": 0,
+        "id": "call_1",
+        "type": "function",
+        "function": {"name": "message", "arguments": args.to_string()},
+    });
+    let chunk = json!({"choices": [{"index": 0, "delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}]});
+    let usage = json!({
+        "choices": [],
+        "usage": {
+            "prompt_tokens": 1200,
+            "completion_tokens": 30,
+            "total_tokens": 1230,
+            "prompt_tokens_details": {"cached_tokens": 1024},
+        },
+    });
+    format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
+}
+
+fn sse_text() -> String {
+    let chunk = json!({"choices": [{"index": 0, "delta": {"content": "all done"}, "finish_reason": "stop"}]});
+    let usage = json!({
+        "choices": [],
+        "usage": {
+            "prompt_tokens": 800,
+            "completion_tokens": 20,
+            "total_tokens": 820,
+            "prompt_tokens_details": {"cached_tokens": 512},
+        },
+    });
+    format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
+}
+
+async fn mock_tool_then_text(State(count): State<Counter>, Json(_): Json<Value>) -> String {
+    let mut count = count.lock().unwrap();
+    *count += 1;
+    if *count == 1 {
+        sse_tool_call()
+    } else {
+        sse_text()
+    }
+}
+
+async fn mock_text_only(Json(_): Json<Value>) -> String {
+    sse_text()
+}
+
+async fn serve(app: Router) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+    format!("http://{addr}")
+}
+
+fn profile(mock: &str) -> ProviderProfile {
+    ProviderProfile {
+        id: "trace-mock".to_owned(),
+        name: "trace-mock".to_owned(),
+        provider_kind: Provider::Ollama,
+        auth_method: AuthMethod::None,
+        default_model: "gpt-5.4".to_owned(),
+        base_url: Some(mock.to_owned()),
+    }
+}
+
+async fn post_chat(base: &str, message: &str) -> Value {
+    let response = reqwest::Client::new()
+        .post(format!("{base}/api/chat"))
+        .json(&json!({"message": message}))
+        .timeout(Duration::from_secs(60))
+        .send()
+        .await
+        .expect("post chat");
+    assert!(response.status().is_success(), "chat status");
+    response.json().await.expect("chat json")
+}
+
+async fn poll_list(base: &str, query: &str) -> Value {
+    tokio::time::timeout(Duration::from_secs(25), async {
+        loop {
+            let list: Value = reqwest::get(format!("{base}/api/traces{query}"))
+                .await
+                .expect("list traces")
+                .json()
+                .await
+                .expect("traces json");
+            if list["total"].as_i64().unwrap_or(0) > 0 {
+                return list;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("traces appear")
+}
+
+fn excerpts(spans: &[Value]) -> Vec<String> {
+    spans
+        .iter()
+        .flat_map(|span| {
+            [
+                span["inputExcerpt"].as_str().unwrap_or_default(),
+                span["outputExcerpt"].as_str().unwrap_or_default(),
+            ]
+        })
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn write_artifact(name: &str, payload: &Value) {
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::write(&path, serde_json::to_string_pretty(payload).unwrap()).expect("write artifact");
+}
+
+#[tokio::test]
+async fn chat_turn_records_parent_child_tree_with_tokens_and_cost() {
+    let home = tempfile::tempdir().expect("temp home");
+    let mock = serve(
+        Router::new()
+            .route("/v1/chat/completions", post(mock_tool_then_text))
+            .with_state(Arc::new(Mutex::new(0usize))),
+    )
+    .await;
+    let app = support::create_test_app(home.path(), vec![profile(&mock)]).await;
+    let base = serve(app).await;
+
+    let chat = post_chat(&base, "please greet me").await;
+    assert_eq!(chat["status"], "completed", "{chat}");
+
+    let list = poll_list(&base, "?conversationId=desktop&limit=10").await;
+    let trace_id = list["items"][0]["traceId"]
+        .as_str()
+        .expect("traceId")
+        .to_owned();
+    let root = &list["items"][0];
+    assert_eq!(root["promptTokens"], 2000, "{root}");
+    assert_eq!(root["completionTokens"], 50, "{root}");
+    assert_eq!(root["cacheReadTokens"], 1536, "{root}");
+    assert_eq!(root["costMicroUsd"], 2294, "{root}");
+    assert_eq!(root["spanCount"], 4, "{root}");
+
+    let detail: Value = reqwest::get(format!("{base}/api/traces/{trace_id}"))
+        .await
+        .expect("get trace")
+        .json()
+        .await
+        .expect("trace json");
+    assert_eq!(detail["traceId"], trace_id);
+    let tree = &detail["root"];
+    assert_eq!(tree["span"]["kind"], "request", "{tree}");
+    assert_eq!(tree["span"]["status"], "ok", "{tree}");
+    assert!(
+        tree["span"]["inputExcerpt"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("please greet me"),
+        "{tree}",
+    );
+    let kinds: Vec<&str> = tree["children"]
+        .as_array()
+        .expect("children")
+        .iter()
+        .map(|child| child["span"]["kind"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(kinds, vec!["llm_call", "tool_call", "llm_call"], "{tree}");
+
+    let children = tree["children"].as_array().expect("children");
+    let llm_first = &children[0]["span"];
+    assert_eq!(llm_first["promptTokens"], 1200, "{llm_first}");
+    assert_eq!(llm_first["completionTokens"], 30, "{llm_first}");
+    assert_eq!(llm_first["cacheReadTokens"], 1024, "{llm_first}");
+    assert_eq!(llm_first["costMicroUsd"], 1146, "{llm_first}");
+    let tool = &children[1]["span"];
+    assert_eq!(tool["name"], "message", "{tool}");
+    assert_eq!(tool["status"], "ok", "{tool}");
+    assert!(
+        tool["inputExcerpt"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("fallbackText"),
+        "{tool}",
+    );
+    let llm_second = &children[2]["span"];
+    assert_eq!(llm_second["promptTokens"], 800, "{llm_second}");
+    assert_eq!(llm_second["cacheReadTokens"], 512, "{llm_second}");
+    assert_eq!(llm_second["costMicroUsd"], 1148, "{llm_second}");
+
+    for text in excerpts(detail["spans"].as_array().expect("spans")) {
+        assert!(text.len() <= 4096, "excerpt over budget: {text}");
+    }
+
+    let conversation: Value = reqwest::get(format!("{base}/api/conversations/desktop"))
+        .await
+        .expect("get conversation")
+        .json()
+        .await
+        .expect("conversation json");
+    let linked = conversation["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .any(|message| message.get("traceId").and_then(Value::as_str) == Some(trace_id.as_str()));
+    assert!(linked, "assistant message exposes traceId");
+
+    let ok_only: Value = reqwest::get(format!("{base}/api/traces?status=ok"))
+        .await
+        .expect("filter ok")
+        .json()
+        .await
+        .expect("filter json");
+    assert!(ok_only["total"].as_i64().unwrap_or(0) >= 1, "{ok_only}");
+    let err_only: Value = reqwest::get(format!("{base}/api/traces?status=error"))
+        .await
+        .expect("filter error")
+        .json()
+        .await
+        .expect("filter json");
+    assert_eq!(err_only["total"], 0, "{err_only}");
+
+    write_artifact(
+        "traces.json",
+        &json!({"traceId": trace_id, "detail": detail}),
+    );
+}
+
+#[tokio::test]
+async fn credential_values_never_appear_in_excerpts() {
+    let secret = "sk-test-trace-secret-ABCDEF1234567890";
+    let home = tempfile::tempdir().expect("temp home");
+    let mock = serve(Router::new().route("/v1/chat/completions", post(mock_text_only))).await;
+    rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("home");
+    let mut config = AppConfig::load_from_path(&home.path().join("config.toml")).expect("config");
+    config.profiles = vec![profile(&mock)];
+    config.default_profile_id = Some("trace-mock".to_owned());
+    let app = support::build_test_app(
+        home.path(),
+        config,
+        CredentialsConfig {
+            openai_api_key: Some(secret.to_owned()),
+            ..Default::default()
+        },
+    )
+    .await;
+    let base = serve(app).await;
+
+    let chat = post_chat(&base, &format!("my key is {secret} please proceed")).await;
+    assert_eq!(chat["status"], "completed", "{chat}");
+
+    let list = poll_list(&base, "?conversationId=desktop&limit=10").await;
+    let trace_id = list["items"][0]["traceId"]
+        .as_str()
+        .expect("traceId")
+        .to_owned();
+    let detail: Value = reqwest::get(format!("{base}/api/traces/{trace_id}"))
+        .await
+        .expect("get trace")
+        .json()
+        .await
+        .expect("trace json");
+    let all = excerpts(detail["spans"].as_array().expect("spans")).join("\n");
+    assert!(!all.contains(secret), "credential leaked into excerpts");
+    assert!(all.contains("[REDACTED"), "redaction marker missing: {all}");
+
+    write_artifact("traces_redaction.json", &json!({"traceId": trace_id}));
+}
+
+#[tokio::test]
+async fn saturated_span_buffer_never_fails_the_turn() {
+    let home = tempfile::tempdir().expect("temp home");
+    let mock = serve(
+        Router::new()
+            .route("/v1/chat/completions", post(mock_tool_then_text))
+            .with_state(Arc::new(Mutex::new(0usize))),
+    )
+    .await;
+    rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("home");
+    let mut config = AppConfig::load_from_path(&home.path().join("config.toml")).expect("config");
+    config.profiles = vec![profile(&mock)];
+    config.default_profile_id = Some("trace-mock".to_owned());
+    config.tracing.channel_capacity = 1;
+    let app = support::build_test_app(home.path(), config, CredentialsConfig::default()).await;
+    let base = serve(app).await;
+
+    let chat = post_chat(&base, "hello under backpressure").await;
+    assert_eq!(chat["status"], "completed", "{chat}");
+
+    let list = poll_list(&base, "?conversationId=desktop&limit=10").await;
+    let trace_id = list["items"][0]["traceId"]
+        .as_str()
+        .expect("traceId")
+        .to_owned();
+    let detail: Value = reqwest::get(format!("{base}/api/traces/{trace_id}"))
+        .await
+        .expect("get trace")
+        .json()
+        .await
+        .expect("trace json");
+    assert!(
+        detail["spans"].as_array().expect("spans").len() >= 1,
+        "{detail}",
+    );
+
+    write_artifact("traces_backpressure.json", &json!({"traceId": trace_id}));
+}

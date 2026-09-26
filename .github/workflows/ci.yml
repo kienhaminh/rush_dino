@@ -2,28 +2,37 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # Populate base-branch caches that subsequent pull requests can restore.
+    branches: [main, dev]
   pull_request:
+
+env:
+  # Reduce CI artifacts and linker work without changing local debug profiles.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
 
 jobs:
   rust:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
       - uses: dtolnay/rust-toolchain@stable
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
-      - name: Frontend build
-        run: |
-          cd frontend
-          npm install
-          npm run build
       - name: Check
         run: cargo check --workspace
       - name: Clippy
         run: cargo clippy --workspace -- -D warnings
       - name: Test
         run: cargo test --workspace
+
+  desktop-macos:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build native macOS app
+        working-directory: macos
+        run: swift build
+      - name: Test native macOS app
+        working-directory: macos
+        run: swift test

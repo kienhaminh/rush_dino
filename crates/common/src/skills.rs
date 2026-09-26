@@ -23,3 +23,8 @@ pub const SKILL_PATHS: &[&str] = &[
     "image-generator/SKILL.md",
     "rushdino-cli/SKILL.md",
 ];
+
+/// A core skill embedded in the binary so first-turn plan guidance is
+/// available before any background asset download completes.
+pub const PLAN_ORCHESTRATION_SKILL_PATH: &str = "plan-orchestration/SKILL.md";
+pub const PLAN_ORCHESTRATION_SKILL: &str = include_str!("skills/plan-orchestration/SKILL.md");

@@ -5,9 +5,8 @@ set -euo pipefail
 # RushDino Installer
 #
 # Modes (auto-detected, can be overridden with env vars):
-#   Source mode  – when Cargo.toml + frontend/ exist relative to this script.
-#                  Checks Rust toolchain + Node.js, builds frontend, builds
-#                  the Rust binary, then installs it.
+#   Source mode  – when Cargo.toml exists relative to this script. Checks the
+#                  Rust toolchain, builds the CLI binary, then installs it.
 #   Binary mode  – downloads the pre-built binary from GitHub Releases,
 #                  verifies its checksum, and installs it.
 #
@@ -95,7 +94,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-./install.sh}")" 2>/dev/null && p
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." 2>/dev/null && pwd || pwd)"
 
 source_available=false
-if [[ -f "${REPO_ROOT}/Cargo.toml" ]] && [[ -d "${REPO_ROOT}/frontend" ]]; then
+if [[ -f "${REPO_ROOT}/Cargo.toml" ]]; then
   source_available=true
 fi
 
@@ -286,15 +285,6 @@ if [[ "$build_from_source" == "true" ]]; then
     success "Rust toolchain installed: $(cargo --version)"
   fi
 
-  # --- Node.js / npm check ---
-  if ! command -v node >/dev/null 2>&1; then
-    error "Node.js not found.\n  Install it from https://nodejs.org or via your system package manager (brew, apt, etc.)."
-  fi
-  if ! command -v npm >/dev/null 2>&1; then
-    error "npm not found. It is bundled with Node.js — please reinstall from https://nodejs.org"
-  fi
-  success "Node.js found: $(node --version), npm $(npm --version)"
-
 else
   # Binary mode only needs a download tool (already handled inside download())
   if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
@@ -356,16 +346,8 @@ workdir="$(mktemp -d)"
 trap 'rm -rf "$workdir"' EXIT
 
 if [[ "$build_from_source" == "true" ]]; then
-  # --- 4a: Build frontend ---
-  step "Step 4a: Building Frontend..."
-  info "  Running npm install..."
-  ( cd "${REPO_ROOT}/frontend" && npm install --prefer-offline )
-  info "  Running npm run build..."
-  ( cd "${REPO_ROOT}/frontend" && npm run build )
-  success "Frontend built successfully."
-
-  # --- 4b: Build Rust binary ---
-  step "Step 4b: Building Rust Binary..."
+  # --- 4a: Build Rust binary ---
+  step "Step 4a: Building Rust Binary..."
   # Evaluate memory-aware flags before invoking cargo
   # shellcheck disable=SC2046
   extra_flags="$(cargo_build_flags)"

@@ -149,7 +149,6 @@ impl Tool for GlobSearchTool {
          `{a,b}` (alternation), `[abc]` (character class)."
     }
 
-
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
@@ -178,10 +177,7 @@ impl Tool for GlobSearchTool {
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::Validation("pattern is required".to_owned()))?;
 
-        let limit = args
-            .get("limit")
-            .and_then(Value::as_u64)
-            .unwrap_or(100) as usize;
+        let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
 
         let effective_workspace = current_tool_execution_context()
             .and_then(|ctx| ctx.workspace_override)
@@ -206,11 +202,7 @@ impl Tool for GlobSearchTool {
         for entry in WalkDir::new(&search_root)
             .follow_links(false)
             .into_iter()
-            .filter_entry(|e| {
-                e.file_name()
-                    .to_str()
-                    .is_none_or(|name| !should_skip(name))
-            })
+            .filter_entry(|e| e.file_name().to_str().is_none_or(|name| !should_skip(name)))
         {
             let entry = match entry {
                 Ok(e) => e,
@@ -238,7 +230,7 @@ impl Tool for GlobSearchTool {
         }
 
         // Sort by modification time descending (newest first).
-        matches.sort_by(|a, b| b.1.cmp(&a.1));
+        matches.sort_by_key(|entry| std::cmp::Reverse(entry.1));
 
         let total = matches.len();
         let truncated = total > limit;
@@ -268,43 +260,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn basic_star_pattern() {
-        assert!(glob_matches("*.rs", "main.rs"));
-        assert!(!glob_matches("*.rs", "src/main.rs"));
-    }
+    fn glob_syntax_patterns() {
+        let cases = [
+            ("*.rs", "main.rs", true),
+            ("*.rs", "src/main.rs", false),
+            ("**/*.rs", "main.rs", true),
+            ("**/*.rs", "src/main.rs", true),
+            ("**/*.rs", "a/b/c/main.rs", true),
+            ("**/*.rs", "main.ts", false),
+            ("*.{ts,tsx}", "app.ts", true),
+            ("*.{ts,tsx}", "app.tsx", true),
+            ("*.{ts,tsx}", "app.js", false),
+            ("[abc].txt", "a.txt", true),
+            ("[abc].txt", "d.txt", false),
+            ("?.txt", "a.txt", true),
+            ("?.txt", "ab.txt", false),
+            ("src/**/*.ts", "src/app.ts", true),
+            ("src/**/*.ts", "src/components/App.ts", true),
+            ("src/**/*.ts", "lib/app.ts", false),
+        ];
 
-    #[test]
-    fn double_star_pattern() {
-        assert!(glob_matches("**/*.rs", "main.rs"));
-        assert!(glob_matches("**/*.rs", "src/main.rs"));
-        assert!(glob_matches("**/*.rs", "a/b/c/main.rs"));
-        assert!(!glob_matches("**/*.rs", "main.ts"));
-    }
-
-    #[test]
-    fn brace_expansion() {
-        assert!(glob_matches("*.{ts,tsx}", "app.ts"));
-        assert!(glob_matches("*.{ts,tsx}", "app.tsx"));
-        assert!(!glob_matches("*.{ts,tsx}", "app.js"));
-    }
-
-    #[test]
-    fn character_class() {
-        assert!(glob_matches("[abc].txt", "a.txt"));
-        assert!(!glob_matches("[abc].txt", "d.txt"));
-    }
-
-    #[test]
-    fn question_mark() {
-        assert!(glob_matches("?.txt", "a.txt"));
-        assert!(!glob_matches("?.txt", "ab.txt"));
-    }
-
-    #[test]
-    fn prefix_path_pattern() {
-        assert!(glob_matches("src/**/*.ts", "src/app.ts"));
-        assert!(glob_matches("src/**/*.ts", "src/components/App.ts"));
-        assert!(!glob_matches("src/**/*.ts", "lib/app.ts"));
+        for (pattern, path, expected) in cases {
+            assert_eq!(
+                glob_matches(pattern, path),
+                expected,
+                "pattern {pattern:?}, path {path:?}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -317,10 +299,7 @@ mod tests {
         std::fs::write(dir.path().join("readme.md"), "# README").unwrap();
 
         let tool = GlobSearchTool::new(dir.path().to_path_buf());
-        let result = tool
-            .execute(json!({"pattern": "**/*.rs"}))
-            .await
-            .unwrap();
+        let result = tool.execute(json!({"pattern": "**/*.rs"})).await.unwrap();
 
         let parsed: Value = serde_json::from_str(&result).unwrap();
         assert_eq!(parsed["total"], 2);

@@ -1,9 +1,12 @@
 use chrono::Utc;
-use rushdino_common::Result;
+use rushdino_common::{
+    models::{ConversationKind, DESKTOP_CONVERSATION_ID},
+    AppError, Result,
+};
 
 use crate::cron_manager::{
-    CompleteRunParams, CreateCronJobInput, CronJobRecord, CronRunRecord, CronRunStatus,
-    CronTargetInput, UpdateCronJobInput,
+    CompletePlanRunParams, CompleteRunParams, CreateCronJobInput, CronJobRecord, CronRunRecord,
+    CronRunStatus, CronTargetInput, UpdateCronJobInput,
 };
 
 impl crate::engine::AgentEngine {
@@ -16,9 +19,7 @@ impl crate::engine::AgentEngine {
     }
 
     pub async fn create_cron_job(&self, input: CreateCronJobInput) -> Result<CronJobRecord> {
-        if let CronTargetInput::WorkflowRun { workflow_id, .. } = &input.target {
-            let _ = self.get_workflow(workflow_id).await?;
-        }
+        self.validate_cron_target(&input.target).await?;
         self.cron_manager.create_job(input).await
     }
 
@@ -27,10 +28,45 @@ impl crate::engine::AgentEngine {
         id: &str,
         input: UpdateCronJobInput,
     ) -> Result<CronJobRecord> {
-        if let Some(CronTargetInput::WorkflowRun { workflow_id, .. }) = input.target.as_ref() {
-            let _ = self.get_workflow(workflow_id).await?;
+        if let Some(target) = input.target.as_ref() {
+            self.validate_cron_target(target).await?;
         }
         self.cron_manager.update_job(id, input).await
+    }
+
+    async fn validate_cron_target(&self, target: &CronTargetInput) -> Result<()> {
+        match target {
+            CronTargetInput::PlanRun { plan_id, .. } => {
+                let _ = self.plan_broker.inspect_plan(plan_id).await?;
+                Ok(())
+            }
+            CronTargetInput::AgentTurn {
+                conversation_id, ..
+            } => {
+                if let Some(conversation_id) = conversation_id {
+                    self.validate_agent_turn_conversation(conversation_id)
+                        .await?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    async fn validate_agent_turn_conversation(&self, conversation_id: &str) -> Result<()> {
+        if conversation_id == DESKTOP_CONVERSATION_ID {
+            return Err(AppError::Validation(
+                "scheduled agent turns cannot target the desktop conversation".into(),
+            ));
+        }
+        match self.conversation.get_conversation(conversation_id).await {
+            Ok(conversation) if conversation.kind == ConversationKind::User => {
+                Err(AppError::Validation(
+                    "scheduled agent turns cannot target user conversations".into(),
+                ))
+            }
+            Ok(_) | Err(AppError::NotFound(_)) => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 
     pub async fn pause_cron_job(&self, id: &str) -> Result<CronJobRecord> {
@@ -50,7 +86,85 @@ impl crate::engine::AgentEngine {
     }
 
     pub async fn claim_due_cron_jobs(&self, limit: i64) -> Result<Vec<CronJobRecord>> {
+        self.reconcile_scheduled_plan_runs().await?;
         self.cron_manager.claim_due_jobs(limit, Utc::now()).await
+    }
+
+    async fn reconcile_scheduled_plan_runs(&self) -> Result<()> {
+        for pending in self.cron_manager.pending_plan_runs().await? {
+            let plan_id = if let Some(plan_id) = pending.plan_id {
+                plan_id
+            } else {
+                let result = self
+                    .plan_broker
+                    .start_scheduled_plan(
+                        &pending.template_plan_id,
+                        &pending.run_id,
+                        pending.input.as_deref(),
+                    )
+                    .await?;
+                let plan_id = result
+                    .get("planId")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or_else(|| {
+                        AppError::Agent("scheduled Plan response omitted planId".to_owned())
+                    })?
+                    .to_owned();
+                self.cron_manager
+                    .record_plan_dispatch(&pending.job_id, &pending.run_id, &plan_id, Utc::now())
+                    .await?;
+                plan_id
+            };
+            let detail = self.plan_broker.inspect_plan(&plan_id).await?;
+            let Some(state) = detail.get("state").and_then(serde_json::Value::as_str) else {
+                return Err(AppError::Agent(
+                    "scheduled Plan inspection response omitted state".to_owned(),
+                ));
+            };
+            let terminal = matches!(state, "completed" | "failed" | "cancelled");
+            if !terminal {
+                continue;
+            }
+            let attempts = detail["attempts"].as_array().ok_or_else(|| {
+                AppError::Agent("scheduled Plan inspection response omitted attempts".to_owned())
+            })?;
+            if attempts.iter().any(|attempt| {
+                matches!(
+                    attempt.get("status").and_then(serde_json::Value::as_str),
+                    Some("running" | "unknown")
+                )
+            }) {
+                // A terminal graph can still be waiting for an unresolved provider
+                // attempt. Keep the cron receipt open until an operator resolves it.
+                continue;
+            }
+            let reason = detail
+                .get("reason")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(state);
+            let successful = state == "completed";
+            let error = (!successful).then(|| format!("scheduled Plan ended in {state}: {reason}"));
+            self.cron_manager
+                .complete_plan_run(CompletePlanRunParams {
+                    job_id: &pending.job_id,
+                    run_id: &pending.run_id,
+                    status: if successful {
+                        CronRunStatus::Ok
+                    } else {
+                        CronRunStatus::Error
+                    },
+                    summary: Some(if successful {
+                        "scheduled Plan completed"
+                    } else {
+                        "scheduled Plan ended without successful verification"
+                    }),
+                    error: error.as_deref(),
+                    plan_id: &plan_id,
+                    now: Utc::now(),
+                })
+                .await?;
+        }
+        Ok(())
     }
 
     pub async fn run_cron_job(
@@ -59,85 +173,118 @@ impl crate::engine::AgentEngine {
         trigger_kind: &str,
     ) -> Result<(CronJobRecord, Option<String>, Option<String>)> {
         let job = self.cron_manager.get_job(job_id).await?;
+        match &job.target {
+            CronTargetInput::PlanRun { .. } => {}
+            CronTargetInput::AgentTurn {
+                conversation_id, ..
+            } => {
+                if let Some(id) = conversation_id {
+                    self.validate_agent_turn_conversation(id).await?;
+                }
+            }
+        }
+
         let run_id = self
             .cron_manager
             .begin_run(job_id, trigger_kind, Utc::now())
             .await?;
-        let result: Result<(CronJobRecord, Option<String>, Option<String>)> = match &job.target {
-            CronTargetInput::WorkflowRun {
-                workflow_id,
-                input,
-                triggered_by,
-            } => {
-                let workflow_run = self
-                    .start_workflow_run(
-                        workflow_id,
-                        triggered_by.as_deref().unwrap_or("cron"),
-                        input.as_deref().unwrap_or(""),
-                    )
-                    .await?;
-                let updated = self
-                    .cron_manager
-                    .complete_run(CompleteRunParams {
-                        job_id,
-                        run_id: &run_id,
-                        status: CronRunStatus::Ok,
-                        summary: Some("workflow run started"),
-                        error: None,
-                        session_id: None,
-                        workflow_run_id: Some(&workflow_run.run_id),
-                        now: Utc::now(),
-                    })
-                    .await?;
-                Ok((updated, None, Some(workflow_run.run_id)))
-            }
-            CronTargetInput::AgentTurn {
-                message,
-                conversation_id,
-                title,
-                ..
-            } => {
-                let conversation = if let Some(existing_id) = conversation_id.clone() {
-                    existing_id
-                } else {
-                    self.create_session(title.as_deref().unwrap_or("Scheduled task"))
-                        .await?
-                        .id
-                };
-                let _ = self.chat(&conversation, message).await?;
-                let updated = self
-                    .cron_manager
-                    .complete_run(CompleteRunParams {
-                        job_id,
-                        run_id: &run_id,
-                        status: CronRunStatus::Ok,
-                        summary: Some("agent turn completed"),
-                        error: None,
-                        session_id: Some(&conversation),
-                        workflow_run_id: None,
-                        now: Utc::now(),
-                    })
-                    .await?;
-                Ok((updated, Some(conversation), None))
-            }
-        };
-
-        if let Err(err) = &result {
-            let _ = self
+        if self.spend.check(crate::spend::Origin::Cron).await? == crate::spend::Decision::Deny {
+            let reason = crate::spend::budget_exceeded().to_string();
+            let updated = self
                 .cron_manager
                 .complete_run(CompleteRunParams {
                     job_id,
                     run_id: &run_id,
-                    status: CronRunStatus::Error,
-                    summary: None,
-                    error: Some(&err.to_string()),
+                    status: CronRunStatus::Blocked,
+                    summary: Some("skipped: daily spend cap reached"),
+                    error: Some(&reason),
                     session_id: None,
-                    workflow_run_id: None,
+                    plan_id: None,
                     now: Utc::now(),
                 })
-                .await;
+                .await?;
+            return Ok((updated, None, None));
         }
+        let scope = crate::spend::SpendScope::new(
+            self.spend.clone(),
+            crate::spend::Origin::Cron,
+            Some(job_id.to_owned()),
+        );
+        let execution: Result<(Option<String>, Option<String>, &'static str)> =
+            crate::spend::scoped(scope, async {
+                match &job.target {
+                    CronTargetInput::PlanRun { plan_id, input } => {
+                        let result = self
+                            .plan_broker
+                            .start_scheduled_plan(plan_id, &run_id, input.as_deref())
+                            .await?;
+                        let launched_plan_id = result
+                            .get("planId")
+                            .and_then(serde_json::Value::as_str)
+                            .ok_or_else(|| {
+                                AppError::Agent("scheduled Plan response omitted planId".to_owned())
+                            })?
+                            .to_owned();
+                        Ok((None, Some(launched_plan_id), "scheduled Plan started"))
+                    }
+                    CronTargetInput::AgentTurn {
+                        message,
+                        conversation_id,
+                        title,
+                        ..
+                    } => {
+                        let conversation = if let Some(existing_id) = conversation_id.clone() {
+                            existing_id
+                        } else {
+                            let id = uuid::Uuid::new_v4().to_string();
+                            self.conversation
+                                .create_agent_conversation_with_id(
+                                    &id,
+                                    title.as_deref().unwrap_or("Scheduled task"),
+                                )
+                                .await?;
+                            id
+                        };
+                        let _ = self.chat(&conversation, message).await?;
+                        Ok((Some(conversation), None, "agent turn completed"))
+                    }
+                }
+            })
+            .await;
 
-        result
+        let error_message = execution.as_ref().err().map(ToString::to_string);
+        let now = Utc::now();
+        let (session_id, plan_id, summary) = match &execution {
+            Ok((session_id, plan_id, summary)) => {
+                (session_id.as_deref(), plan_id.as_deref(), Some(*summary))
+            }
+            Err(_) => (None, None, None),
+        };
+        let updated = if let Some(plan_id) = plan_id.filter(|_| execution.is_ok()) {
+            self.cron_manager
+                .record_plan_dispatch(job_id, &run_id, plan_id, now)
+                .await?;
+            self.cron_manager.get_job(job_id).await?
+        } else {
+            self.cron_manager
+                .complete_run(CompleteRunParams {
+                    job_id,
+                    run_id: &run_id,
+                    status: if execution.is_ok() {
+                        CronRunStatus::Ok
+                    } else {
+                        CronRunStatus::Error
+                    },
+                    summary,
+                    error: error_message.as_deref(),
+                    session_id,
+                    plan_id: None,
+                    now,
+                })
+                .await?
+        };
+
+        let (session_id, plan_id, _) = execution?;
+        Ok((updated, session_id, plan_id))
     }
 }

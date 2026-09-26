@@ -1,0 +1,242 @@
+import Foundation
+
+// MARK: - Settings vocabulary
+
+/// Provider kinds as serialized by the server (`rename_all = "lowercase"`).
+public enum ProviderKind: String, CaseIterable, Identifiable, Sendable {
+    case anthropic, openai, ollama
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .anthropic: "Anthropic"
+        case .openai: "OpenAI"
+        case .ollama: "Ollama"
+        }
+    }
+
+    /// Hosted providers reject profiles without an API key; Ollama runs locally.
+    public var requiresAPIKey: Bool { self != .ollama }
+}
+
+/// Top-level secret fields in `credentials.toml`.
+public enum CredentialKey: String, CaseIterable, Identifiable, Sendable {
+    case openaiAPIKey = "openai_api_key"
+    case anthropicAPIKey = "anthropic_api_key"
+    case braveAPIKey = "brave_api_key"
+    case geminiAPIKey = "gemini_api_key"
+    case typesafeAPIKey = "typesafe_api_key"
+
+    public var id: String { rawValue }
+
+    /// AI provider credential keys managed directly.
+    public static let aiProviderKeys: [CredentialKey] = [.openaiAPIKey, .anthropicAPIKey]
+
+    /// Service keys shown in the search and tools group.
+    public static let serviceKeys: [CredentialKey] = [.braveAPIKey, .geminiAPIKey, .typesafeAPIKey]
+
+    public var title: String {
+        switch self {
+        case .openaiAPIKey: "OpenAI API key"
+        case .anthropicAPIKey: "Anthropic API key"
+        case .braveAPIKey: "Brave Search API key"
+        case .geminiAPIKey: "Gemini API key (images)"
+        case .typesafeAPIKey: "TypeSafe API key"
+        }
+    }
+
+    public var settingsContext: String {
+        switch self {
+        case .typesafeAPIKey:
+            "Jev sends conversation text and Memory and Knowledge Graph candidates to TypeSafe to select what to keep and use. The key is stored in credentials.toml."
+        default:
+            "Stored in credentials.toml, never shown again."
+        }
+    }
+}
+
+/// Editable fields of a model profile. `apiKey == nil` leaves the stored key
+/// untouched on update (an empty string would clear it server-side).
+public struct ProfileDraft: Sendable, Equatable {
+    public var name: String
+    public var providerKind: ProviderKind
+    public var defaultModel: String
+    public var baseURL: String
+    public var apiKey: String?
+    /// Auth method of a saved profile (`apikey`, `oauth`, `none`); nil for a new one.
+    public private(set) var storedAuthMethod: String?
+
+    public init(name: String = "", providerKind: ProviderKind = .anthropic, defaultModel: String = "",
+                baseURL: String = "", apiKey: String? = nil) {
+        self.name = name
+        self.providerKind = providerKind
+        self.defaultModel = defaultModel
+        self.baseURL = baseURL
+        self.apiKey = apiKey
+    }
+
+    /// OAuth profiles authenticate through the connect flow, not a pasted key.
+    public var usesOAuth: Bool { storedAuthMethod == "oauth" }
+
+    /// Draft prefilled from a `/api/profiles` item; the key is never readable.
+    public init(profile: JSONValue) {
+        self.init(
+            name: profile["name"]?.stringValue ?? "",
+            providerKind: profile["provider_kind"]?.stringValue.flatMap(ProviderKind.init(rawValue:)) ?? .anthropic,
+            defaultModel: profile["default_model"]?.stringValue ?? "",
+            baseURL: profile["base_url"]?.stringValue ?? ""
+        )
+        storedAuthMethod = profile["auth_method"]?.stringValue
+    }
+
+    /// Keeps a saved profile's method; a key added to a keyless profile switches it to `apikey`.
+    fileprivate var authMethod: String {
+        let hasNewKey = !(apiKey ?? "").isEmpty
+        if let storedAuthMethod, !(storedAuthMethod == "none" && hasNewKey) {
+            return storedAuthMethod
+        }
+        return providerKind.requiresAPIKey || hasNewKey ? "apikey" : "none"
+    }
+
+    fileprivate var baseURLValue: JSONValue {
+        let trimmed = baseURL.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? .null : .string(trimmed)
+    }
+}
+
+// MARK: - Profiles
+
+/// A model profile from `GET /api/profiles` (snake_case). Extra fields the
+/// UI does not need are ignored on decode.
+public struct ProviderProfileSummary: Decodable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public let providerKind: String
+    public let defaultModel: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, name
+        case providerKind = "provider_kind"
+        case defaultModel = "default_model"
+    }
+
+    public var providerTitle: String {
+        ProviderKind(rawValue: providerKind)?.title ?? providerKind.capitalized
+    }
+}
+
+/// One entry of a profile's model catalog (`GET /api/providers/:id/models`).
+public struct AvailableModel: Decodable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let name: String?
+
+    public init(id: String, name: String?) {
+        self.id = id
+        self.name = name
+    }
+
+    public var displayName: String { name?.isEmpty == false ? name! : id }
+}
+
+// MARK: - Requests
+
+extension APIClient {
+    public func getProfiles() async throws -> [ProviderProfileSummary] {
+        try await get("/api/profiles")
+    }
+
+    /// Masked credentials: set fields read `"***"`, unset fields are null.
+    public func credentials() async throws -> JSONValue {
+        try await getJSON("/api/credentials")
+    }
+
+    @discardableResult
+    public func createProfile(_ draft: ProfileDraft) async throws -> JSONValue {
+        var body: [String: JSONValue] = [
+            "name": .string(draft.name),
+            "provider_kind": .string(draft.providerKind.rawValue),
+            "auth_method": .string(draft.authMethod),
+            "default_model": .string(draft.defaultModel),
+            "base_url": draft.baseURLValue,
+        ]
+        if let key = draft.apiKey, !key.isEmpty { body["api_key"] = .string(key) }
+        return try await send("POST", "/api/profiles", body: .object(body))
+    }
+
+    /// The provider kind is fixed after creation; the server ignores it here.
+    public func updateProfile(id: String, _ draft: ProfileDraft) async throws {
+        var body: [String: JSONValue] = [
+            "name": .string(draft.name),
+            "auth_method": .string(draft.authMethod),
+            "default_model": .string(draft.defaultModel),
+            "base_url": draft.baseURLValue,
+        ]
+        if let key = draft.apiKey, !key.isEmpty, !draft.usesOAuth { body["api_key"] = .string(key) }
+        try await send("PUT", "/api/profiles/\(Self.pathSegment(id))", body: .object(body))
+    }
+
+    public func deleteProfile(id: String) async throws {
+        try await send("DELETE", "/api/profiles/\(Self.pathSegment(id))")
+    }
+
+    /// Switching the default provider resets every chat session server-side.
+    public func setDefaultProfile(id: String) async throws {
+        try await send("PATCH", "/api/config", body: .object(["default_profile_id": .string(id)]))
+    }
+
+    /// Changes only a profile's default model, keeping its name, auth
+    /// method, and base URL untouched.
+    public func setProfileModel(id: String, model: String) async throws {
+        let list = try await getJSON("/api/profiles")
+        guard let raw = list.arrayValue?.first(where: { $0["id"]?.stringValue == id }) else {
+            throw APIError(message: "Profile no longer exists.")
+
+        }
+        let body: [String: JSONValue] = [
+            "name": raw["name"] ?? .string(""),
+            "auth_method": raw["auth_method"] ?? .string("apikey"),
+            "default_model": .string(model),
+            "base_url": raw["base_url"] ?? .null,
+        ]
+        try await send("PUT", "/api/profiles/\(Self.pathSegment(id))", body: .object(body))
+    }
+
+    /// Model catalog for a saved profile.
+    public func profileModels(id: String) async throws -> [String] {
+        try await profileModelInfos(id: id).map(\.id)
+    }
+
+    /// Model catalog entries (id + display name) for a saved profile.
+    public func profileModelInfos(id: String) async throws -> [AvailableModel] {
+        try await get("/api/providers/\(Self.pathSegment(id))/models")
+    }
+
+    /// Store a secret, or clear it with `nil`.
+    public func setCredential(_ key: CredentialKey, value: String?) async throws {
+        try await send("PATCH", "/api/credentials", body: .object([key.rawValue: value.map(JSONValue.string) ?? .null]))
+    }
+}
+
+// MARK: - Coding agents
+
+/// A coding-agent CLI from `GET /api/coding-agents`.
+public struct CodingAgent: Decodable, Identifiable, Hashable, Sendable {
+    public enum Status: String, Decodable, Sendable {
+        case notInstalled = "not_installed"
+        case signedOut = "signed_out"
+        case connected
+    }
+
+    public let id: String
+    public let name: String
+    public let status: Status
+    public let path: String?
+    public let version: String?
+}
+
+extension APIClient {
+    public func codingAgents() async throws -> [CodingAgent] {
+        try await get("/api/coding-agents")
+    }
+}

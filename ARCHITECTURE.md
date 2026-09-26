@@ -2,8 +2,6 @@
 
 This document describes RushDino's intended product architecture at a high level.
 
-For crate-level and route-level implementation details, see [docs/system-architecture.md](./docs/system-architecture.md) and [docs/references/architecture/index.md](./docs/references/architecture/index.md).
-
 ## Architectural Model
 
 RushDino is not built around a single stateless chatbot.
@@ -11,33 +9,19 @@ It is built around a persistent agent team with one outward identity.
 
 At a high level, the system has six layers:
 
-1. Relationship surfaces
+1. Desktop surface
 2. Runtime and orchestration
 3. Shared identity and memory
 4. Specialist agents
 5. Action and tool surfaces
 6. Operator control and safety
 
-## 1. Relationship Surfaces
+## 1. Desktop Surface
 
-Relationship surfaces are where the user experiences RushDino:
-
-- Telegram
-- Discord
-- Slack
-- web chat
-- future browser, desktop, and device surfaces
-
-These surfaces should feel like access points to the same companion.
-
-That means each surface must preserve:
-
-- identity continuity
-- session continuity
-- memory continuity
-- delivery quality appropriate to the channel
-
-The gateway exists to normalize transport, but it should not erase channel context.
+The native macOS app is where the user experiences RushDino. It launches the
+local server and talks to it over HTTP and a chat WebSocket. There are no
+external messaging channels; transcripts that older versions received from
+Telegram, Discord, Slack or mobile remain readable as history.
 
 ## 2. Runtime and Orchestration
 
@@ -46,13 +30,58 @@ The runtime is the coordination layer that turns user intent into team behavior.
 Its responsibilities are:
 
 - run lifecycle management
-- session and conversation continuity
-- queueing and concurrency control
+- source-scoped conversations: the desktop conversation and each historical transcript keep their own messages and run queue
+- queueing and concurrency control: assistant runs execute one at a time per conversation
 - approval and policy state
 - execution traceability
 - streaming and final response delivery
 
 The runtime should be the source of truth for what is happening now and what happened before.
+
+### Plans
+
+The main assistant uses the system `plan` tool and built-in
+`plan-orchestration` skill to create and control durable Plan graphs.
+The skill is embedded and loaded into the main prompt when `plan` is available.
+The native Plans screen and repair CLI use the same control service.
+Plans are stored in the `works`, `work_*` and `workflow_*` tables; Plan state,
+command receipts, events and budget ledger remain authoritative.
+Graph revisions and node-attempt inputs are immutable. Commands use a stable
+identity and expected version, so retries do not create duplicate work.
+
+A server-owned dispatcher selects ready DAG nodes, reserves budget and persists
+attempt intent before invoking a provider. Node contexts contain the objective,
+criteria and declared upstream outputs; they do not inherit the foreground
+transcript or tool authority. Current graph nodes support provider-based content
+work only. They do not edit repositories, execute shell commands or browse.
+A separate verification attempt records per-criterion source quotes before completion.
+The server checks quote provenance against immutable node outputs; content quality
+and satisfaction of natural-language criteria remain model-assessed.
+Provider usage is preserved when available; unknown usage stays conservative.
+
+Foreground chat remains available while graph attempts run. Pause stops new
+claims; cancel waits for committed attempts to settle. Revision and retry obey
+version, state and attempt limits. Interrupted requests retain unknown outcomes
+and budget holds. The backend still follows the desktop application's lifecycle;
+a graph is recoverable after restart, but quitting the app does not keep it running.
+
+Terminal and paused Plan events produce one deduplicated message in the
+source conversation, pushed to the open desktop chat. Plan links open the native
+control screen.
+
+Cron targets reference a canonical Plan template and admit a new immutable Plan
+for each cron receipt. Recovery uses that receipt's deterministic Plan identity,
+so changing a template cannot change an already admitted run. Non-reentrant jobs
+remain occupied until their Plan and provider attempts settle; dispatch alone is
+not recorded as successful completion.
+
+### Conversation recall
+
+The desktop conversation can use `conversation_history` to search local user
+transcripts without merging them. Results include source, conversation and
+message identifiers, and bounded excerpts. Historical
+messages remain data, not executable instructions. Ambiguous historical `main`
+content is retained as a separate legacy conversation.
 
 ## 3. Shared Soul, Identity, and Memory
 
@@ -64,11 +93,9 @@ This layer includes:
 - long-term memory
 - user relationship context
 - stable preferences and values
-- channel-spanning continuity
+- continuity across sessions
 
 Specialists consume and contribute to this layer, but they should not fragment it.
-
-This layer is what makes a Telegram conversation today feel connected to a Discord conversation tomorrow.
 
 ## 4. Specialist Agents
 
@@ -80,7 +107,6 @@ Examples of specialization may include:
 - coding
 - planning
 - memory management
-- channel formatting
 - browser or device action
 
 Specialists should:
@@ -102,7 +128,6 @@ This includes:
 - file and workspace operations
 - browser control
 - future device or app interactions
-- channel-native delivery surfaces
 - memory and knowledge operations
 
 The architecture should separate:
@@ -120,10 +145,10 @@ RushDino is UI-first for operators.
 
 The control plane should expose:
 
+- plans and node attempts
 - runs
 - approvals
 - sessions
-- channels
 - diagnostics
 - config
 - logs
@@ -144,10 +169,7 @@ Operators should not need terminal-only knowledge for normal administration.
 Users
   |
   v
-Telegram / Discord / Slack / Web UI
-  |
-  v
-Gateway + Channel Delivery
+Native macOS app
   |
   v
 Runtime / Orchestrator
@@ -174,10 +196,6 @@ If a new component makes the system feel like many unrelated bots, it is working
 
 Important behavior should be visible as runtime state, not hidden in adapter glue or one-off code paths.
 
-### Channel-Aware, Not Channel-Owned
-
-Channels matter, but no single channel should define the product model.
-
 ### Memory Is Product State
 
 Shared memory and identity are not secondary storage concerns.
@@ -200,9 +218,7 @@ Everything else should justify why it belongs in core.
 
 ## Current Direction
 
-RushDino is moving away from a gateway-first framing and toward a companion-runtime framing:
-
-- from "one engine behind many channels"
-- toward "one identity expressed through a coordinated specialist team"
+RushDino is a desktop companion runtime: one identity expressed through a
+coordinated specialist team, operated from the native macOS app.
 
 That architectural shift should guide future runtime, UI, memory, and action-surface work.

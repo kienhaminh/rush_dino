@@ -1,48 +1,60 @@
 use std::collections::HashSet;
 
-use tokio::sync::mpsc;
-
-use rushdino_common::Result;
-use rushdino_providers::types::{ChatChunk, ChatResponse};
+use rushdino_common::{
+    models::{Message, Role, DESKTOP_CONVERSATION_ID},
+    AppError, Result,
+};
+use rushdino_providers::types::ChatResponse;
 
 use crate::{
-    engine::{AgentConfig, WsStreamEvent},
-    engine_bootstrap::{resolve_skills_for_prompt, session_title_from_id, system_message, title_from, user_message},
-    react_loop::{run_react_loop, run_react_loop_streaming, StreamingEvent},
+    engine::AgentConfig,
+    engine_bootstrap::{
+        resolve_skills_for_prompt, session_title_from_id, system_message, title_from, user_message,
+    },
+    react_loop::run_react_loop,
     tools::bash::{with_tool_execution_context, ToolExecutionContext},
 };
 
 impl crate::engine::AgentEngine {
-    pub async fn chat_or_create(
-        &self,
-        conversation_id: Option<String>,
-        user_input: &str,
-    ) -> Result<(String, ChatResponse)> {
-        let conversation_id = if let Some(id) = conversation_id {
-            id
-        } else {
-            self.conversation
-                .create_conversation(title_from(user_input))
-                .await?
-                .id
-        };
-        let response = self.chat(&conversation_id, user_input).await?;
-        Ok((conversation_id, response))
-    }
-
+    /// Run a turn outside the assistant run queue. Reserved for internal agent
+    /// conversations; the desktop conversation only runs through the queued
+    /// `submit_*_run` paths so turns never interleave.
     pub async fn chat(&self, conversation_id: &str, user_input: &str) -> Result<ChatResponse> {
+        if conversation_id == DESKTOP_CONVERSATION_ID {
+            return Err(AppError::Validation(
+                "the desktop conversation only accepts queued runs".to_owned(),
+            ));
+        }
         let title = session_title_from_id(conversation_id)
             .unwrap_or_else(|| title_from(user_input).to_owned());
-        let mut messages = self.conversation.ensure_conversation(conversation_id, &title).await?;
+        match self.conversation.get_conversation(conversation_id).await {
+            Ok(existing) if existing.kind == rushdino_common::models::ConversationKind::User => {
+                return Err(AppError::Validation(
+                    "user conversations only accept queued runs".into(),
+                ));
+            }
+            Ok(_) => {}
+            Err(AppError::NotFound(_)) => {
+                self.conversation
+                    .create_agent_conversation_with_id(conversation_id, &title)
+                    .await?;
+            }
+            Err(error) => return Err(error),
+        }
+        let mut messages = self
+            .conversation
+            .ensure_conversation(conversation_id, &title)
+            .await?;
+
+        // 1 rolling breakpoint on the last persisted history message.
+        if let Some(last) = messages.last_mut() {
+            last.cache_breakpoint = Some(true);
+        }
 
         // Always prepend the system message at position 0. It is never stored in
         // the DB (dynamic memory/soul files can change between turns), so it must
         // be reconstructed and injected fresh on every request.
-        let skills = resolve_skills_for_prompt(
-            self.skill_manager.as_ref(),
-            user_input,
-        )
-        .await;
+        let skills = resolve_skills_for_prompt(self.skill_manager.as_ref()).await;
         messages.insert(
             0,
             system_message(
@@ -58,8 +70,35 @@ impl crate::engine::AgentEngine {
         // compaction (messages that disappear) and new messages (messages to save).
         // The system prompt is ephemeral (rebuilt each turn) and never stored.
         let sys_prompt_id = messages[0].id.clone();
-        let persisted_ids: HashSet<String> =
-            messages[1..].iter().map(|m| m.id.clone()).collect();
+        let persisted_ids: HashSet<String> = messages[1..].iter().map(|m| m.id.clone()).collect();
+
+        let (graph_context, memory_context) = tokio::join!(
+            self.build_graph_context_message(user_input, Some(conversation_id)),
+            self.build_memory_context_message(user_input)
+        );
+
+        let mut ephemeral_parts = Vec::new();
+        if let Some(graph_message) = graph_context {
+            if !graph_message.content.trim().is_empty() {
+                ephemeral_parts.push(graph_message.content);
+            }
+        }
+        if let Some(memory_message) = memory_context {
+            if !memory_message.content.trim().is_empty() {
+                ephemeral_parts.push(memory_message.content);
+            }
+        }
+        let mut ephemeral_id = None;
+        if !ephemeral_parts.is_empty() {
+            let mut ephem_msg = Message::new(
+                uuid::Uuid::new_v4().to_string(),
+                Role::User,
+                ephemeral_parts.join("\n\n"),
+            );
+            ephem_msg.is_ephemeral = Some(true);
+            ephemeral_id = Some(ephem_msg.id.clone());
+            messages.push(ephem_msg);
+        }
 
         let user_msg = user_message(user_input);
         self.conversation
@@ -74,16 +113,6 @@ impl crate::engine::AgentEngine {
         let mut all_pre_loop_db_ids = persisted_ids;
         all_pre_loop_db_ids.insert(user_msg_id);
 
-        let mut graph_ctx_id: Option<String> = None;
-        if let Some(graph_message) = self
-            .build_graph_context_message(user_input, Some(conversation_id))
-            .await
-        {
-            // Graph context is ephemeral — injected for LLM context only, never stored.
-            graph_ctx_id = Some(graph_message.id.clone());
-            messages.push(graph_message);
-        }
-
         let context = ToolExecutionContext {
             session_id: None,
             conversation_id: Some(conversation_id.to_owned()),
@@ -91,24 +120,51 @@ impl crate::engine::AgentEngine {
             delegation_depth: 0,
             workspace_override: None,
             parent_context: None,
+            ws_event_tx: None,
         };
 
         let effective_config = AgentConfig {
             thinking_level: self.effective_thinking_level(),
             ..self.config.clone()
         };
-        let (response, all_messages) = with_tool_execution_context(
-            context,
-            run_react_loop(
-                self.provider.clone(),
-                self.tool_registry.clone(),
-                self.session_ctx.clone(),
-                messages,
-                &effective_config,
-                None,
+        let auth_method_db = match self.auth_method {
+            rushdino_common::config::AuthMethod::ApiKey => "apikey",
+            rushdino_common::config::AuthMethod::OAuth => "oauth",
+            rushdino_common::config::AuthMethod::None => "none",
+        };
+        let trace = crate::tracing::TraceContext::new(
+            self.tracer.clone(),
+            uuid::Uuid::new_v4().to_string(),
+            Some(conversation_id.to_owned()),
+            self.provider_name.clone(),
+            self.provider.model().to_owned(),
+            auth_method_db,
+            Some(user_input),
+        );
+        let loop_result = crate::spend::ensure(
+            &self.spend,
+            crate::spend::Origin::Background,
+            Some(conversation_id.to_owned()),
+            with_tool_execution_context(
+                context,
+                run_react_loop(
+                    self.provider.clone(),
+                    self.tool_registry.clone(),
+                    self.session_ctx.clone(),
+                    messages,
+                    &effective_config,
+                    None,
+                    None,
+                    Some(trace.as_ref()),
+                ),
             ),
         )
-        .await?;
+        .await;
+        match &loop_result {
+            Ok((response, _, _)) => trace.finish_ok(Some(&response.content)),
+            Err(err) => trace.finish_error(Some(&err.to_string())),
+        }
+        let (response, all_messages, timing_records) = loop_result?;
 
         // Delete BOOTSTRAP.md once onboarding is complete, indicated by the presence
         // of IDENTITY.md (written by the agent during the onboarding ritual).
@@ -121,8 +177,7 @@ impl crate::engine::AgentEngine {
         // Persist compaction: if any previously-saved message ID is absent from
         // all_messages, the react loop compacted it away. Delete those rows so the DB
         // matches what the agent actually used as context.
-        let current_ids: HashSet<&str> =
-            all_messages.iter().map(|m| m.id.as_str()).collect();
+        let current_ids: HashSet<&str> = all_messages.iter().map(|m| m.id.as_str()).collect();
         let dropped: Vec<String> = all_pre_loop_db_ids
             .iter()
             .filter(|id| !current_ids.contains(id.as_str()))
@@ -136,192 +191,48 @@ impl crate::engine::AgentEngine {
 
         // Save every message that is not already in the DB and not an ephemeral
         // message (system prompt or graph context).
-        let is_ephemeral = |id: &str| -> bool {
-            id == sys_prompt_id || graph_ctx_id.as_deref() == Some(id)
-        };
+        let is_ephemeral =
+            |id: &str| -> bool { id == sys_prompt_id || ephemeral_id.as_deref() == Some(id) };
         for message in &all_messages {
-            if !all_pre_loop_db_ids.contains(&message.id) && !is_ephemeral(&message.id) {
+            if !all_pre_loop_db_ids.contains(&message.id)
+                && !is_ephemeral(&message.id)
+                && message.is_ephemeral != Some(true)
+            {
                 self.conversation
                     .save_message(conversation_id, message)
                     .await?;
                 self.maybe_ingest_message("conversation_message", message)
                     .await;
+                self.tracer
+                    .link_message(&trace.trace_id, &message.id, conversation_id)
+                    .await;
             }
         }
+
+        // Persist tool timing records after messages are saved (message_id FK must exist first).
+        for record in timing_records {
+            if let Err(e) = self
+                .conversation
+                .save_tool_log(
+                    &record.tool_call_id,
+                    &rushdino_common::models::ToolCall {
+                        id: record.tool_call_id.clone(),
+                        name: record.tool_name.clone(),
+                        arguments: record.arguments,
+                    },
+                    &record.result,
+                    record.is_error,
+                    record.duration_ms,
+                    !record.is_error,
+                )
+                .await
+            {
+                tracing::warn!("failed to persist tool timing: {e}");
+            }
+        }
+
         self.persist_usage_metric(conversation_id, &response).await;
 
         Ok(response)
-    }
-
-    pub async fn stream_chat(
-        &self,
-        conversation_id: Option<String>,
-        user_input: &str,
-    ) -> Result<(String, mpsc::Receiver<ChatChunk>)> {
-        let (conv_id, response) = self.chat_or_create(conversation_id, user_input).await?;
-        let (tx, rx) = mpsc::channel(8);
-        tokio::spawn(async move {
-            let _ = tx
-                .send(ChatChunk {
-                    delta: response.content,
-                    tool_calls: response.tool_calls,
-                    done: false,
-                    usage: response.usage,
-                    thinking_delta: None,
-                })
-                .await;
-            let _ = tx
-                .send(ChatChunk {
-                    delta: String::new(),
-                    tool_calls: Vec::new(),
-                    done: true,
-                    usage: None,
-                    thinking_delta: None,
-                })
-                .await;
-        });
-        Ok((conv_id, rx))
-    }
-
-    pub async fn stream_chat_via_ws(
-        &self,
-        session_id: &str,
-        conversation_id: Option<String>,
-        user_input: &str,
-        event_tx: mpsc::Sender<WsStreamEvent>,
-    ) -> Result<String> {
-        let conversation_id = if let Some(id) = conversation_id {
-            id
-        } else {
-            self.conversation
-                .create_conversation(title_from(user_input))
-                .await?
-                .id
-        };
-
-        let title = session_title_from_id(&conversation_id)
-            .unwrap_or_else(|| title_from(user_input).to_owned());
-        let mut messages = self.conversation.ensure_conversation(&conversation_id, &title).await?;
-
-        // Always prepend the system message at position 0. It is never stored in
-        // the DB (dynamic memory/soul files can change between turns), so it must
-        // be reconstructed and injected fresh on every request.
-        let skills = resolve_skills_for_prompt(
-            self.skill_manager.as_ref(),
-            user_input,
-        )
-        .await;
-        messages.insert(
-            0,
-            system_message(
-                &self.config,
-                self.memory.as_ref(),
-                skills,
-                self.session_ctx.as_ref(),
-                &self.agent_manager.list(),
-            ),
-        );
-
-        let old_len = messages.len();
-        let user_msg = user_message(user_input);
-        self.conversation
-            .save_message(&conversation_id, &user_msg)
-            .await?;
-        self.maybe_ingest_message("conversation_message", &user_msg)
-            .await;
-        messages.push(user_msg);
-        let mut injected_graph_context = false;
-        if let Some(graph_message) = self
-            .build_graph_context_message(user_input, Some(&conversation_id))
-            .await
-        {
-            messages.push(graph_message);
-            injected_graph_context = true;
-        }
-
-        let (internal_tx, mut internal_rx) = mpsc::channel(128);
-        let event_forward_tx = event_tx.clone();
-        let conversation_id_for_events = conversation_id.clone();
-        tokio::spawn(async move {
-            while let Some(event) = internal_rx.recv().await {
-                let ws_event = match event {
-                    StreamingEvent::ChatChunk(chunk) => WsStreamEvent::ChatChunk {
-                        run_id: "legacy-ws".to_owned(),
-                        conversation_id: conversation_id_for_events.clone(),
-                        chunk,
-                    },
-                    StreamingEvent::AssistantReset => WsStreamEvent::AssistantReset {
-                        run_id: "legacy-ws".to_owned(),
-                        conversation_id: conversation_id_for_events.clone(),
-                    },
-                    StreamingEvent::ToolStart { tool_name, args } => WsStreamEvent::ToolStart {
-                        run_id: "legacy-ws".to_owned(),
-                        conversation_id: conversation_id_for_events.clone(),
-                        tool_name,
-                        args,
-                    },
-                    StreamingEvent::ToolEnd {
-                        tool_name,
-                        result,
-                        is_error,
-                    } => WsStreamEvent::ToolEnd {
-                        run_id: "legacy-ws".to_owned(),
-                        conversation_id: conversation_id_for_events.clone(),
-                        tool_name,
-                        result,
-                        is_error,
-                    },
-                };
-                if event_forward_tx.send(ws_event).await.is_err() {
-                    break;
-                }
-            }
-        });
-
-        let context = ToolExecutionContext {
-            session_id: Some(session_id.to_owned()),
-            conversation_id: Some(conversation_id.clone()),
-            run_id: None,
-            delegation_depth: 0,
-            workspace_override: None,
-            parent_context: None,
-        };
-
-        let effective_config = AgentConfig {
-            thinking_level: self.effective_thinking_level(),
-            ..self.config.clone()
-        };
-        let (response, all_messages) = with_tool_execution_context(
-            context,
-            run_react_loop_streaming(
-                self.provider.clone(),
-                self.tool_registry.clone(),
-                self.session_ctx.clone(),
-                messages,
-                &effective_config,
-                internal_tx,
-            ),
-        )
-        .await?;
-
-        // Delete BOOTSTRAP.md once onboarding is complete, indicated by the presence
-        // of IDENTITY.md (written by the agent during the onboarding ritual).
-        // This keeps BOOTSTRAP.md injected across the full multi-turn onboarding
-        // conversation rather than removing it after just the first response.
-        if self.memory.read_named("IDENTITY.md").is_ok() {
-            self.memory.delete_named("BOOTSTRAP.md");
-        }
-
-        let persist_offset = old_len + 1 + usize::from(injected_graph_context);
-        for message in all_messages.iter().skip(persist_offset) {
-            self.conversation
-                .save_message(&conversation_id, message)
-                .await?;
-            self.maybe_ingest_message("conversation_message", message)
-                .await;
-        }
-        self.persist_usage_metric(&conversation_id, &response).await;
-
-        Ok(conversation_id)
     }
 }

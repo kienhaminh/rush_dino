@@ -1,23 +1,19 @@
 use uuid::Uuid;
 
-use rushdino_common::models::{Message, Role};
+use rushdino_common::models::{Message, Role, DESKTOP_CONVERSATION_ID};
 
 use crate::{
     engine::AgentConfig,
     memory::MemoryManager,
     memory_bootstrap::clamp_to_char_boundary,
     skill_manager::SkillManager,
-    system_prompt::{build_system_prompt, SkillEntry, SystemPromptParams},
+    system_prompt::{build_prompt_layers, PromptLayers, SkillEntry, SystemPromptParams},
     tool_registry::SessionToolContext,
 };
 
-/// Resolve skills for the system prompt: flat list of all registered skills.
-pub async fn resolve_skills_for_prompt(
-    skill_manager: &SkillManager,
-    _user_input: &str,
-) -> Vec<SkillEntry> {
-    // Flat list of all skills
-    skill_manager
+/// Resolve skills for the system prompt: flat list of all registered skills sorted by name.
+pub async fn resolve_skills_for_prompt(skill_manager: &SkillManager) -> Vec<SkillEntry> {
+    let mut skills: Vec<SkillEntry> = skill_manager
         .list()
         .unwrap_or_default()
         .into_iter()
@@ -25,7 +21,9 @@ pub async fn resolve_skills_for_prompt(
             name: s.name,
             description: s.description,
         })
-        .collect()
+        .collect();
+    skills.sort_by(|a, b| a.name.cmp(&b.name));
+    skills
 }
 
 pub fn title_from(input: &str) -> &str {
@@ -39,9 +37,7 @@ pub fn title_from(input: &str) -> &str {
 /// Returns `None` for opaque UUIDs (fall back to first-message title).
 ///
 /// Examples:
-///   "main"                    → "Main"
-///   "main::telegram"          → "Telegram"
-///   "main::mobile::842UGSWI"  → "Mobile · 842UGSWI"
+///   "desktop"                 → "Desktop"
 ///   "writer"                  → "Writer"
 ///   "code-reviewer"           → "Code Reviewer"
 pub fn session_title_from_id(id: &str) -> Option<String> {
@@ -49,16 +45,8 @@ pub fn session_title_from_id(id: &str) -> Option<String> {
     if id.len() == 36 && id.chars().filter(|c| *c == '-').count() == 4 {
         return None;
     }
-    if id == "main" {
-        return Some("Main".to_owned());
-    }
-    if let Some(rest) = id.strip_prefix("main::") {
-        let parts: Vec<&str> = rest.split("::").collect();
-        let channel = capitalize_word(parts[0]);
-        if parts.len() > 1 {
-            return Some(format!("{} · {}", channel, parts[1..].join(" · ")));
-        }
-        return Some(channel);
+    if id == DESKTOP_CONVERSATION_ID {
+        return Some("Desktop".to_owned());
     }
     // Agent name: "code-reviewer" → "Code Reviewer"
     Some(
@@ -77,16 +65,13 @@ fn capitalize_word(s: &str) -> String {
     }
 }
 
-pub fn system_message(
+pub fn system_prompt_layers(
     config: &AgentConfig,
     memory: &MemoryManager,
     skills: Vec<SkillEntry>,
     session_ctx: &SessionToolContext,
     agents: &[crate::agent_manager::AgentTemplate],
-) -> Message {
-    // BOOTSTRAP.md, if present, replaces the agent prompt but still gets the full
-    // system prompt (tooling, skills) so the agent can use tools — including
-    // shell_exec to delete BOOTSTRAP.md once first-run setup is complete.
+) -> PromptLayers {
     let agent_prompt = memory
         .read_named("BOOTSTRAP.md")
         .or_else(|_| memory.read_named("AGENTS.md"))
@@ -94,7 +79,6 @@ pub fn system_message(
 
     let tool_defs = session_ctx.active_definitions(); // already sorted
 
-    // Map AgentTemplate slice → AgentEntry vec for the system prompt renderer.
     use crate::system_prompt::AgentEntry;
     let agent_entries: Vec<AgentEntry> = agents
         .iter()
@@ -105,7 +89,9 @@ pub fn system_message(
         })
         .collect();
 
-    let content = build_system_prompt(SystemPromptParams {
+    let user_preference_summary = memory.read_named("USER.md").ok();
+
+    build_prompt_layers(SystemPromptParams {
         agent_prompt,
         tool_defs,
         skills,
@@ -113,9 +99,22 @@ pub fn system_message(
         ctx_files: vec![],
         truncation_warnings: vec![],
         workspace_dir: Some(memory.root().display().to_string()),
-    });
+        user_preference_summary,
+    })
+}
 
-    Message::new(Uuid::new_v4().to_string(), Role::System, content)
+pub fn system_message(
+    config: &AgentConfig,
+    memory: &MemoryManager,
+    skills: Vec<SkillEntry>,
+    session_ctx: &SessionToolContext,
+    agents: &[crate::agent_manager::AgentTemplate],
+) -> Message {
+    let layers = system_prompt_layers(config, memory, skills, session_ctx, agents);
+    let content = layers.full_prompt();
+    let mut msg = Message::new(Uuid::new_v4().to_string(), Role::System, content);
+    msg.system_layers = Some(layers.as_vec());
+    msg
 }
 
 pub fn user_message(input: &str) -> Message {
@@ -142,8 +141,8 @@ mod tests {
             skills: None,
             color: None,
             model: None,
-            claims_tasks: true,
-            claim_tags: Vec::new(),
+            inbox_enabled: false,
+            claim_tags: None,
             sandbox_policy: None,
         }];
         let msg = system_message(&config, &memory, vec![], &session_ctx, &agents);
@@ -172,5 +171,35 @@ mod tests {
         let s = "a".repeat(80);
         let result = title_from(&s);
         assert_eq!(result.len(), 60);
+    }
+
+    #[tokio::test]
+    async fn freshly_initialized_home_discovers_embedded_plan_skill() {
+        let home = tempfile::tempdir().unwrap();
+        rushdino_common::init::ensure_rushdino_dir_at(home.path()).unwrap();
+        let skill_manager = SkillManager::new(home.path().join("skills"));
+
+        let listed = resolve_skills_for_prompt(&skill_manager).await;
+        assert!(listed.iter().any(|skill| {
+            skill.name == "plan-orchestration" && skill.description.contains("durable")
+        }));
+        let loaded = skill_manager.load("plan-orchestration").unwrap();
+        assert!(loaded.instructions.contains("Graph shape"));
+        assert_eq!(
+            loaded.tools.unwrap(),
+            vec!["plan", "read", "conversation_history"]
+        );
+    }
+
+    #[test]
+    fn system_message_sets_system_layers() {
+        let config = AgentConfig::default();
+        let temp = tempfile::tempdir().unwrap();
+        let memory = MemoryManager::new(temp.path().to_owned());
+        let session_ctx = SessionToolContext::new(vec![]);
+        let msg = system_message(&config, &memory, vec![], &session_ctx, &[]);
+        assert!(msg.system_layers.is_some());
+        let layers = msg.system_layers.unwrap();
+        assert!(!layers.is_empty());
     }
 }

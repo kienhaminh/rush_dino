@@ -8,7 +8,7 @@ use sqlx::SqlitePool;
 
 use rushdino_agent::{AgentEngine, AgentRuntime, SharedSystemBroker};
 use rushdino_common::{config::Provider, AppConfig, AppError, Result};
-use rushdino_knowledge_graph::KgGateway;
+use rushdino_knowledge_graph::KnowledgeGraphService;
 use rushdino_providers::types::ThinkingLevel;
 #[derive(Debug, Clone, Default)]
 pub struct RuntimeStatus {
@@ -17,10 +17,17 @@ pub struct RuntimeStatus {
     pub unavailable_error: Option<String>,
 }
 
+pub struct RuntimeConfigPaths {
+    pub config: PathBuf,
+    pub credentials: PathBuf,
+}
+
 pub struct RuntimeState {
+    // Held by every background owner, so dispatch ownership outlives the HTTP router.
+    orchestration: Arc<crate::orchestration::OrchestrationService>,
     engine: Arc<ArcSwapOption<AgentEngine>>,
     config: Arc<ArcSwap<AppConfig>>,
-    knowledge_graph: Arc<ArcSwapOption<KgGateway>>,
+    knowledge_graph: Arc<ArcSwapOption<KnowledgeGraphService>>,
     status: Arc<ArcSwap<RuntimeStatus>>,
     pool: Arc<SqlitePool>,
     runtime: Arc<AgentRuntime>,
@@ -30,21 +37,29 @@ pub struct RuntimeState {
     /// Runtime-only override for the agent's thinking level.
     /// Shared with the engine via Arc so it survives engine swaps.
     pub thinking_level_override: Arc<RwLock<Option<ThinkingLevel>>>,
-    /// Broadcast channel sender for pushing events (e.g. kanban completions) to WebSocket clients.
+    /// Broadcast channel sender for pushing runtime events to WebSocket clients.
     pub broadcast_tx: tokio::sync::broadcast::Sender<serde_json::Value>,
 }
 
 impl RuntimeState {
+    pub(crate) fn spend(&self) -> Arc<rushdino_agent::spend::SpendLedger> {
+        self.orchestration.spend.clone()
+    }
+
+    pub(crate) fn set_graph_profile(&self, profile: Option<(String, String)>) {
+        self.orchestration.set_graph_profile(profile);
+    }
     pub fn new(
         initial_config: Arc<AppConfig>,
         pool: Arc<SqlitePool>,
         runtime: Arc<AgentRuntime>,
         system_broker: SharedSystemBroker,
-        config_path: PathBuf,
-        credentials_path: PathBuf,
+        paths: RuntimeConfigPaths,
         broadcast_tx: tokio::sync::broadcast::Sender<serde_json::Value>,
+        orchestration: Arc<crate::orchestration::OrchestrationService>,
     ) -> Self {
         Self {
+            orchestration,
             engine: Arc::new(ArcSwapOption::new(None)),
             config: Arc::new(ArcSwap::new(initial_config)),
             knowledge_graph: Arc::new(ArcSwapOption::new(None)),
@@ -52,8 +67,8 @@ impl RuntimeState {
             pool,
             runtime,
             system_broker,
-            config_path,
-            credentials_path,
+            config_path: paths.config,
+            credentials_path: paths.credentials,
             thinking_level_override: Arc::new(RwLock::new(None)),
             broadcast_tx,
         }
@@ -76,7 +91,7 @@ impl RuntimeState {
         self.engine.load_full()
     }
 
-    pub fn knowledge_graph(&self) -> Option<Arc<KgGateway>> {
+    pub fn knowledge_graph(&self) -> Option<Arc<KnowledgeGraphService>> {
         self.knowledge_graph.load_full()
     }
 
@@ -116,7 +131,7 @@ impl RuntimeState {
         &self,
         config: Arc<AppConfig>,
         engine: Arc<AgentEngine>,
-        knowledge_graph: Option<Arc<KgGateway>>,
+        knowledge_graph: Option<Arc<KnowledgeGraphService>>,
         status: RuntimeStatus,
     ) {
         self.config.store(config);

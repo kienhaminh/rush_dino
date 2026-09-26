@@ -37,7 +37,6 @@ yarn-error.log*
 # package manager
 package-lock.json
 yarn.lock
-pnpm-lock.yaml
 
 # semantic-release
 .nyc_output
@@ -63,8 +62,6 @@ repomix-output.xml
 plans/**/*
 !plans/templates/*
 screenshots/*
-docs/screenshots/*
-docs/research/*
 logs.txt
 test-ck
 __pycache__
@@ -79,6 +76,7 @@ __tests__
 
 # Rust / RushDino
 /target
+dist/
 *.db
 *.db-shm
 *.db-wal
@@ -86,5 +84,6 @@ __tests__
 # Git worktrees
 .worktrees/
 tasks/
-.gitnexus
 .superpowers
+# Local cargo config (machine-specific target-dir path)
+.cargo/

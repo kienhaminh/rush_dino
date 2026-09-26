@@ -6,12 +6,14 @@ use serde_json::json;
 use tokio::process::Command;
 
 use rushdino_agent::{
-    tools::bash::is_dangerous_command, AgentRuntime, InputRequest, InputRequestResult,
-    RunPolicySnapshot, ShellExecRequest, ShellExecResult, SystemBroker,
+    tools::bash::is_dangerous_command, AgentRuntime, CodingAgentOutcome, CodingAgentTask,
+    InputRequest, InputRequestResult, RunPolicySnapshot, ShellExecRequest, ShellExecResult,
+    SystemBroker,
 };
 use rushdino_common::{init, AppError, Result};
 
 use crate::approval_gate::ApprovalGate;
+use crate::coding_agents::{self, CodingAgentProbe, PermissionHandler};
 use crate::input_request_gate::InputRequestGate;
 use crate::secret_vault::SharedSecretVault;
 
@@ -20,6 +22,8 @@ pub struct LocalSystemBroker {
     input_request_gate: Arc<InputRequestGate>,
     runtime: Arc<AgentRuntime>,
     secret_vault: SharedSecretVault,
+    work: Option<Arc<crate::orchestration::OrchestrationService>>,
+    coding_agents: CodingAgentProbe,
 }
 
 impl LocalSystemBroker {
@@ -34,7 +38,22 @@ impl LocalSystemBroker {
             input_request_gate,
             runtime,
             secret_vault,
+            work: None,
+            coding_agents: CodingAgentProbe::from_config(&Default::default()),
         }
+    }
+
+    pub(crate) fn with_coding_agents(mut self, probe: CodingAgentProbe) -> Self {
+        self.coding_agents = probe;
+        self
+    }
+
+    pub(crate) fn with_plan(
+        mut self,
+        work: Arc<crate::orchestration::OrchestrationService>,
+    ) -> Self {
+        self.work = Some(work);
+        self
     }
 
     async fn ensure_approval(&self, request: &ShellExecRequest, cwd: &Path) -> Result<()> {
@@ -65,81 +84,165 @@ impl LocalSystemBroker {
             AppError::Agent("shell_exec blocked: missing conversation context".to_owned())
         })?;
 
-        if let Some(run_id) = request.run_id.as_deref() {
-            let _ = self
-                .runtime
-                .mark_awaiting_approval(
-                    run_id,
-                    "bash",
-                    RunPolicySnapshot {
-                        decision: "ask".to_owned(),
-                        approval_state: "pending".to_owned(),
-                        sandbox_state: "host".to_owned(),
-                        effective_scope: "host".to_owned(),
-                        reason: Some(
-                            "Dangerous shell execution requires explicit operator approval."
-                                .to_owned(),
-                        ),
-                    },
-                )
-                .await;
-        }
-
-        let approval_result = self
-            .approval_gate
-            .request_approval(
+        gated_approval(
+            &self.approval_gate,
+            &self.runtime,
+            ApprovalScope {
                 session_id,
                 conversation_id,
-                request.run_id.as_deref(),
-                "bash",
-                json!({
-                    "command": request.command,
-                    "cwd": cwd.display().to_string(),
-                }),
+                run_id: request.run_id.as_deref(),
+            },
+            "bash",
+            json!({
+                "command": request.command,
+                "cwd": cwd.display().to_string(),
+            }),
+            "Dangerous shell execution requires explicit operator approval.",
+        )
+        .await
+    }
+}
+
+struct ApprovalScope<'a> {
+    session_id: &'a str,
+    conversation_id: &'a str,
+    run_id: Option<&'a str>,
+}
+
+async fn gated_approval(
+    gate: &ApprovalGate,
+    runtime: &AgentRuntime,
+    scope: ApprovalScope<'_>,
+    tool: &str,
+    args: serde_json::Value,
+    reason: &str,
+) -> Result<()> {
+    if let Some(run_id) = scope.run_id {
+        let _ = runtime
+            .mark_awaiting_approval(
+                run_id,
+                tool,
+                RunPolicySnapshot {
+                    decision: "ask".to_owned(),
+                    approval_state: "pending".to_owned(),
+                    sandbox_state: "host".to_owned(),
+                    effective_scope: "host".to_owned(),
+                    reason: Some(reason.to_owned()),
+                },
             )
             .await;
+    }
 
-        // If the originating session disconnected while the agent was running,
-        // auto-approve rather than hard-failing the tool call. The user initiated
-        // the run and a disconnection should not abort in-progress work.
-        let approval_result = match approval_result {
-            Err(AppError::Agent(ref msg))
-                if msg.contains("no active session")
-                    || msg.contains("websocket session unavailable") =>
-            {
-                tracing::warn!(
-                    session_id = session_id,
-                    command = request.command,
-                    "session disconnected — auto-approving command"
-                );
-                Ok(())
-            }
-            other => other,
+    let approval_result = gate
+        .request_approval(
+            scope.session_id,
+            scope.conversation_id,
+            scope.run_id,
+            tool,
+            args,
+        )
+        .await;
+
+    if let Some(run_id) = scope.run_id {
+        let _ = runtime
+            .record_approval_resolution(
+                run_id,
+                approval_result.is_ok(),
+                approval_result
+                    .as_ref()
+                    .err()
+                    .map(ToString::to_string)
+                    .or_else(|| Some(format!("Operator approved {tool}."))),
+            )
+            .await;
+    }
+
+    approval_result
+}
+
+/// The agent's tool input plus the directory it runs in.
+fn approval_args(input: &serde_json::Value, cwd: &Path) -> serde_json::Value {
+    let mut args = match input {
+        serde_json::Value::Object(map) => map.clone(),
+        other => serde_json::Map::from_iter([("input".to_owned(), other.clone())]),
+    };
+    args.insert("cwd".to_owned(), json!(cwd.display().to_string()));
+    serde_json::Value::Object(args)
+}
+
+/// Routes a coding agent's permission prompts to the operator's chat session.
+struct GatePermission {
+    gate: Arc<ApprovalGate>,
+    runtime: Arc<AgentRuntime>,
+    agent: String,
+    cwd: PathBuf,
+    session_id: Option<String>,
+    conversation_id: Option<String>,
+    run_id: Option<String>,
+}
+
+#[async_trait]
+impl PermissionHandler for GatePermission {
+    async fn decide(
+        &self,
+        tool: &str,
+        input: &serde_json::Value,
+    ) -> std::result::Result<(), String> {
+        let (Some(session_id), Some(conversation_id)) =
+            (self.session_id.as_deref(), self.conversation_id.as_deref())
+        else {
+            return Err("No operator session is available to approve this tool call.".to_owned());
         };
-
-        if let Some(run_id) = request.run_id.as_deref() {
-            let _ = self
-                .runtime
-                .record_approval_resolution(
-                    run_id,
-                    approval_result.is_ok(),
-                    approval_result
-                        .as_ref()
-                        .err()
-                        .map(ToString::to_string)
-                        .or_else(|| {
-                            Some("Operator approved dangerous shell execution.".to_owned())
-                        }),
-                )
-                .await;
-        }
-
-        approval_result
+        gated_approval(
+            &self.gate,
+            &self.runtime,
+            ApprovalScope {
+                session_id,
+                conversation_id,
+                run_id: self.run_id.as_deref(),
+            },
+            &format!("{}:{tool}", self.agent),
+            approval_args(input, &self.cwd),
+            "Coding agent tool call requires explicit operator approval.",
+        )
+        .await
+        .map_err(|err| err.to_string())
     }
 }
 
 #[async_trait]
 impl SystemBroker for LocalSystemBroker {
+    async fn inspect_plan(&self, plan_id: &str) -> Result<serde_json::Value> {
+        self.work
+            .as_ref()
+            .ok_or_else(|| AppError::Agent("plan service unavailable".into()))?
+            .inspect_scheduled_plan(plan_id)
+            .await
+    }
+
+    async fn start_scheduled_plan(
+        &self,
+        plan_id: &str,
+        cron_run_id: &str,
+        input: Option<&str>,
+    ) -> Result<serde_json::Value> {
+        self.work
+            .as_ref()
+            .ok_or_else(|| AppError::Agent("plan service unavailable".into()))?
+            .start_scheduled_plan(plan_id, cron_run_id, input)
+            .await
+    }
+    async fn plan(
+        &self,
+        context: rushdino_agent::PlanToolContext,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        self.work
+            .as_ref()
+            .ok_or_else(|| AppError::Agent("plan service unavailable".into()))?
+            .graph_tool(context, args)
+            .await
+    }
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult> {
         let cwd = resolve_cwd(request.host_cwd.as_deref())?;
         // Approval check uses the original command (tokens visible, not raw secrets).
@@ -166,6 +269,19 @@ impl SystemBroker for LocalSystemBroker {
             cwd,
             source_tag: rushdino_security::guardrail::types::SourceTag::LocalFile,
         })
+    }
+
+    async fn run_coding_agent(&self, task: CodingAgentTask) -> Result<CodingAgentOutcome> {
+        let permissions = Arc::new(GatePermission {
+            gate: self.approval_gate.clone(),
+            runtime: self.runtime.clone(),
+            agent: task.agent.clone(),
+            cwd: task.cwd.clone(),
+            session_id: task.session_id.clone(),
+            conversation_id: task.conversation_id.clone(),
+            run_id: task.run_id.clone(),
+        });
+        coding_agents::run(&self.coding_agents, &task, permissions).await
     }
 
     async fn resolve_secrets(&self, input: String) -> String {

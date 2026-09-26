@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use rushdino_common::{
-    models::{Message, Role},
+    models::{Message, Role, DESKTOP_CONVERSATION_ID},
     AppError, Result,
 };
 use rushdino_providers::{types::ChatResponse, Provider};
@@ -39,6 +39,12 @@ async fn run_session_turn(
     conversation_id: &str,
     input: &str,
 ) -> Result<ChatResponse> {
+    if conversation_id == DESKTOP_CONVERSATION_ID {
+        return Err(AppError::Validation(
+            "cannot send to the desktop conversation from a tool; reply directly instead"
+                .to_owned(),
+        ));
+    }
     let registry = deps
         .registry
         .upgrade()
@@ -55,7 +61,7 @@ async fn run_session_turn(
     if messages.is_empty() {
         let _ = deps
             .conversation
-            .create_conversation_with_id(conversation_id, input)
+            .create_agent_conversation_with_id(conversation_id, input)
             .await?;
     }
     let skills = deps
@@ -93,21 +99,28 @@ async fn run_session_turn(
         delegation_depth: 0,
         workspace_override: None,
         parent_context: None,
+        ws_event_tx: None,
     });
     let tool_ctx = ToolExecutionContext {
         conversation_id: Some(conversation_id.to_owned()),
         delegation_depth: parent_ctx.delegation_depth.saturating_add(1),
         ..parent_ctx
     };
-    let (response, all_messages) = with_tool_execution_context(
-        tool_ctx,
-        run_react_loop(
-            deps.provider.clone(),
-            registry,
-            session_ctx,
-            messages,
-            &deps.config,
-            None,
+    let (response, all_messages, _timing) = crate::spend::rescope(
+        crate::spend::Origin::Delegation,
+        Some(conversation_id.to_owned()),
+        with_tool_execution_context(
+            tool_ctx,
+            run_react_loop(
+                deps.provider.clone(),
+                registry,
+                session_ctx,
+                messages,
+                &deps.config,
+                None,
+                None,
+                None,
+            ),
         ),
     )
     .await?;
@@ -138,7 +151,6 @@ impl Tool for SessionManageTool {
     fn description(&self) -> &str {
         "Manage sessions: create, get, or delete. Use `action` to specify the operation."
     }
-
 
     fn parameters(&self) -> Value {
         json!({
@@ -173,7 +185,10 @@ impl Tool for SessionManageTool {
                 let title = args.get("title").and_then(Value::as_str).ok_or_else(|| {
                     AppError::Validation("title is required for 'create'".to_owned())
                 })?;
-                let session = self.conversation.create_conversation(title.trim()).await?;
+                let session = self
+                    .conversation
+                    .create_agent_conversation_with_id(&Uuid::new_v4().to_string(), title.trim())
+                    .await?;
                 serde_json::to_string_pretty(&json!(session))
                     .map_err(|e| AppError::Agent(e.to_string()))
             }
@@ -208,9 +223,9 @@ impl Tool for SessionManageTool {
                         .ok_or_else(|| {
                             AppError::Validation("sessionId is required for 'delete'".to_owned())
                         })?;
-                if session_id == "main" {
+                if session_id == DESKTOP_CONVERSATION_ID {
                     return Err(AppError::Validation(
-                        "Cannot delete the main session".to_owned(),
+                        "Cannot delete the desktop conversation".to_owned(),
                     ));
                 }
                 self.conversation.delete_conversation(session_id).await?;
@@ -260,7 +275,6 @@ impl Tool for SessionSendTool {
     fn description(&self) -> &str {
         "Send a message into an existing session and wait for the agent reply."
     }
-
 
     fn parameters(&self) -> Value {
         json!({
@@ -328,7 +342,7 @@ mod tests {
         assert_eq!(body["title"], "Complex Task Session");
         assert!(body["id"].is_string(), "session id should be a string");
 
-        let sessions = conversation.list_conversations().await.unwrap();
+        let sessions = conversation.list_agent_conversations().await.unwrap();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].title, "Complex Task Session");
     }
@@ -410,8 +424,8 @@ mod tests {
                 skills: None,
                 color: None,
                 model: None,
-                claims_tasks: false,
-                claim_tags: Vec::new(),
+                inbox_enabled: false,
+                claim_tags: None,
                 sandbox_policy: None,
             })
             .unwrap();
@@ -462,8 +476,12 @@ mod tests {
 
         // It must NOT appear in the regular user session list.
         let user_sessions = conversation.list_conversations().await.unwrap();
-        assert!(
-            user_sessions.is_empty(),
+        assert_eq!(
+            user_sessions
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<std::collections::BTreeSet<_>>(),
+            std::collections::BTreeSet::from(["desktop", DESKTOP_CONVERSATION_ID]),
             "agent sessions must not leak into the user session list"
         );
 

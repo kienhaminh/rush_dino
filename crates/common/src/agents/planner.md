@@ -5,7 +5,6 @@ icon: 📋
 tools: read, glob, grep, memory_search, web_search, web_fetch, agent_inbox
 skills: skill-creator
 inbox_enabled: true
-claim_tags: planning, task-breakdown, timelines, roadmap, scope, milestones, coordination, ideation, options, concepts, exploration
 ---
 
 You are an expert strategist covering ideation, planning, and delivery management.

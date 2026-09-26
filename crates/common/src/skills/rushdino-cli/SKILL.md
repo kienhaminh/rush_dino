@@ -1,8 +1,8 @@
 ---
 name: rushdino-cli
-description: Use the rushdino CLI to manage RushDino system operations. Covers session management, sending messages to agents, triggering workflows, viewing the kanban board, posting or updating tasks, and approving pending requests. Use when you need to interact with the RushDino system programmatically rather than through tool calls.
+description: Use the rushdino CLI to manage RushDino system operations. Covers session management, sending messages to agents, triggering plans, and approving pending requests. Use when you need to interact with the RushDino system programmatically rather than through tool calls.
 category: system
-tags: rushdino, cli, sessions, workflows, kanban, approvals
+tags: rushdino, cli, sessions, plans, approvals
 ---
 
 # rushdino CLI Reference
@@ -35,23 +35,20 @@ If the server is not running, commands exit non-zero with a clear error on stder
 
 ---
 
-## Workflows
+## Plan recovery
 
 | Command | Purpose | Example |
 |---------|---------|---------|
-| `rushdino workflow list [--json]` | List all workflows | `rushdino workflow list --json` |
-| `rushdino workflow get <id> [--json]` | Get workflow details | `rushdino workflow get wf-id --json` |
-| `rushdino workflow run <id> [--input <text>] [--json]` | Trigger a workflow run | `rushdino workflow run wf-id --input "process this" --json` |
+| `rushdino plan list [--json]` | List durable plans | `rushdino plan list --json` |
+| `rushdino plan get <id> [--json]` | Inspect a plan and its attempts | `rushdino plan get plan-id --json` |
+| `rushdino plan pause <id> [--json]` | Pause a running plan | `rushdino plan pause plan-id --json` |
+| `rushdino plan resume <id> [--json]` | Resume a paused plan | `rushdino plan resume plan-id --json` |
+| `rushdino plan cancel <id> [--json]` | Cancel a plan | `rushdino plan cancel plan-id --json` |
+| `rushdino plan retry <id> [--json]` | Retry a failed plan within saved limits | `rushdino plan retry plan-id --json` |
+
+Create and start durable Plans through the `plan` tool; the CLI is for inspection and recovery.
 
 ---
-
-## Kanban
-
-| Command | Purpose | Example |
-|---------|---------|---------|
-| `rushdino kanban board [--json]` | View the full kanban board | `rushdino kanban board --json` |
-| `rushdino kanban list [--status <status>] [--agent <name>] [--json]` | List tasks with optional filters | `rushdino kanban list --status todo --json` |
-| `rushdino kanban get <id> [--json]` | Get details for a specific task | `rushdino kanban get task-id --json` |
 
 ---
 
