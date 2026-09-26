@@ -11,6 +11,7 @@ use rushdino_common::{
 use rushdino_providers::{types::ChatResponse, Provider};
 
 use crate::{
+    agent_manager::AgentManager,
     conversation::ConversationManager,
     engine::AgentConfig,
     epoch::{history_ids, prompt_snapshot, EpochSnapshot, EpochStore, PromptVariant},
@@ -26,6 +27,7 @@ use crate::{
 
 #[derive(Clone)]
 pub struct AgentTurnCtx {
+    pub agent_manager: Arc<AgentManager>,
     pub conversation: Arc<ConversationManager>,
     pub provider: Arc<Provider>,
     pub registry: Weak<ToolRegistry>,
@@ -58,7 +60,7 @@ pub(crate) async fn run_agent_turn(
         .get_messages(conversation_id)
         .await
         .unwrap_or_default();
-    let fresh = snapshot(ctx, &session_ctx).await;
+    let fresh = agent_turn_snapshot(ctx, &session_ctx).await;
     let epoch = ctx
         .epochs
         .conversation_epoch(conversation_id, PromptVariant::AgentTurn, fresh)
@@ -127,7 +129,7 @@ pub(crate) async fn run_agent_turn(
             .delete_messages_by_ids(conversation_id, &dropped)
             .await?;
         if let Some(session_ctx) = ctx.session_ctx.upgrade() {
-            let fresh = snapshot(ctx, &session_ctx).await;
+            let fresh = agent_turn_snapshot(ctx, &session_ctx).await;
             ctx.epochs
                 .rebind_conversation(conversation_id, PromptVariant::AgentTurn, fresh)
                 .await?;
@@ -145,13 +147,17 @@ pub(crate) async fn run_agent_turn(
     Ok(response)
 }
 
-async fn snapshot(ctx: &AgentTurnCtx, session_ctx: &SessionToolContext) -> EpochSnapshot {
+pub(crate) async fn agent_turn_snapshot(
+    ctx: &AgentTurnCtx,
+    session_ctx: &SessionToolContext,
+) -> EpochSnapshot {
     prompt_snapshot(
         &ctx.config,
         ctx.memory.as_ref(),
         ctx.skill_manager.as_ref(),
         session_ctx,
-        Vec::new(),
+        ctx.agent_manager.list(),
+        PromptVariant::AgentTurn,
     )
     .await
 }

@@ -3,7 +3,10 @@ pub mod diff;
 mod store;
 
 use chrono::{DateTime, Local, NaiveTime, Utc};
-use rushdino_common::models::{Message, Role};
+use rushdino_common::{
+    models::{Message, Role},
+    AppError, Result,
+};
 use rushdino_providers::types::ToolDefinition;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -44,21 +47,27 @@ impl PromptVariant {
     }
 }
 
-/// The prompt a new Epoch would freeze now, with the agent index built from `agents`.
+/// The prompt a new Epoch would freeze now. Every variant keeps the agents'
+/// prompts; only the operator variant lists them in the agent index.
 pub(crate) async fn prompt_snapshot(
     config: &AgentConfig,
     memory: &MemoryManager,
     skill_manager: &SkillManager,
     session_ctx: &SessionToolContext,
     agents: Vec<AgentTemplate>,
+    variant: PromptVariant,
 ) -> EpochSnapshot {
     let skills = resolve_skills_for_prompt(skill_manager).await;
+    let index = match variant {
+        PromptVariant::Operator => agents.as_slice(),
+        PromptVariant::AgentTurn => &[],
+    };
     let params = system_prompt_params(
         config,
         memory,
         skills,
         session_ctx.active_definitions(),
-        &agents,
+        index,
     );
     EpochSnapshot::build(params, agents)
 }
@@ -127,6 +136,11 @@ impl Epoch {
             .iter()
             .find(|agent| agent.name == name)
             .map(|agent| agent.system_prompt.as_str())
+    }
+
+    pub fn require_agent_prompt(&self, name: &str) -> Result<&str> {
+        self.agent_prompt(name)
+            .ok_or_else(|| AppError::Validation(format!("agent_not_in_epoch: {name}")))
     }
 }
 

@@ -208,17 +208,11 @@ impl AgentEngine {
 
         let inbox_dispatcher = Arc::new(
             crate::inbox_dispatcher::InboxDispatcher::new(
+                deps.turn_ctx.clone(),
                 deps.message_store.clone(),
-                deps.agent_manager.clone(),
-                provider.clone(),
-                config.clone(),
-                Arc::downgrade(&deps.tool_registry),
-                Arc::downgrade(&deps.session_ctx),
-                deps.conversation.clone(),
                 deps.task_memory.clone(),
                 deps.home_dir.clone(),
                 deps.message_notify.clone(),
-                deps.spans.clone(),
                 safety.clone(),
             )
             .with_spend(spend.clone()),

@@ -1,84 +1,59 @@
 //! Background worker that auto-processes pending inter-agent inbox messages.
 
-use std::{
-    path::PathBuf,
-    sync::{Arc, Weak},
-    time::Duration,
-};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use chrono::Utc;
 use tokio::time;
 use uuid::Uuid;
 
-use rushdino_common::{
-    models::{Message, Role},
-    AppError, Result,
-};
-use rushdino_providers::Provider;
-
 use crate::{
-    agent_manager::AgentManager,
     agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore},
+    agent_run_prompt::agent_run_messages,
     agent_task_memory::AgentTaskMemory,
-    conversation::ConversationManager,
     engine::AgentConfig,
+    epoch::{history_compacted, history_ids, PromptVariant},
     react_loop::run_react_loop,
-    tool_registry::{SessionToolContext, ToolRegistry},
+    tool_registry::SessionToolContext,
     tools::{
+        agent_turn::{agent_turn_snapshot, AgentTurnCtx},
         bash::{with_tool_execution_context, ToolExecutionContext},
         delegate_to_agent::parse_tool_list,
     },
-    tracing::{Attribution, SpanKind, SpanOpener, SpanStart},
+    tracing::{Attribution, SpanKind, SpanStart},
+};
+use rushdino_common::{
+    models::{Message, Role},
+    AppError, Result,
 };
 
 pub const HEARTBEAT_INTERVAL_SECS: u64 = 15;
 
 pub struct InboxDispatcher {
+    pub turn: AgentTurnCtx,
     pub store: Arc<AgentMessageStore>,
-    pub agent_manager: Arc<AgentManager>,
-    pub provider: Arc<Provider>,
-    pub config: AgentConfig,
-    pub registry: Weak<ToolRegistry>,
-    pub session_ctx: Weak<SessionToolContext>,
-    pub conversation: Arc<ConversationManager>,
     pub task_memory: Arc<AgentTaskMemory>,
     pub home_dir: PathBuf,
     pub message_notify: Arc<tokio::sync::Notify>,
     pub spend: Option<Arc<crate::spend::SpendLedger>>,
     pub safety: Arc<crate::safety::Safety>,
-    pub spans: SpanOpener,
 }
 
 impl InboxDispatcher {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
+        turn: AgentTurnCtx,
         store: Arc<AgentMessageStore>,
-        agent_manager: Arc<AgentManager>,
-        provider: Arc<Provider>,
-        config: AgentConfig,
-        registry: Weak<ToolRegistry>,
-        session_ctx: Weak<SessionToolContext>,
-        conversation: Arc<ConversationManager>,
         task_memory: Arc<AgentTaskMemory>,
         home_dir: PathBuf,
         message_notify: Arc<tokio::sync::Notify>,
-        spans: SpanOpener,
         safety: Arc<crate::safety::Safety>,
     ) -> Self {
         Self {
+            turn,
             store,
-            agent_manager,
-            provider,
-            config,
-            registry,
-            session_ctx,
-            conversation,
             task_memory,
             home_dir,
             message_notify,
             spend: None,
             safety,
-            spans,
         }
     }
 
@@ -104,13 +79,15 @@ impl InboxDispatcher {
 
     async fn poll_once(&self) -> Result<()> {
         if let Some(spend) = &self.spend {
-            if crate::spend::precheck(spend, crate::spend::Origin::Inbox, &self.provider).await?
+            if crate::spend::precheck(spend, crate::spend::Origin::Inbox, &self.turn.provider)
+                .await?
                 == crate::spend::Decision::Deny
             {
                 return Ok(());
             }
         }
         let inbox_agents: Vec<_> = self
+            .turn
             .agent_manager
             .list()
             .into_iter()
@@ -158,14 +135,17 @@ impl InboxDispatcher {
 
     async fn process_message(&self, agent_name: &str, message: AgentMessage) -> Result<()> {
         let template = self
+            .turn
             .agent_manager
             .get(agent_name)
             .ok_or_else(|| AppError::Agent(format!("unknown agent: {agent_name}")))?;
         let registry = self
+            .turn
             .registry
             .upgrade()
             .ok_or_else(|| AppError::Agent("tool registry unavailable".to_owned()))?;
         let session_ctx = self
+            .turn
             .session_ctx
             .upgrade()
             .ok_or_else(|| AppError::Agent("session context unavailable".to_owned()))?;
@@ -181,10 +161,10 @@ impl InboxDispatcher {
         let child_config = if template.model.is_some() {
             AgentConfig {
                 model_override: template.model.clone(),
-                ..self.config.clone()
+                ..self.turn.config.clone()
             }
         } else {
-            self.config.clone()
+            self.turn.config.clone()
         };
 
         let agent_workspace = self
@@ -195,35 +175,32 @@ impl InboxDispatcher {
         std::fs::create_dir_all(&agent_workspace)
             .map_err(|e| AppError::Agent(format!("failed to create agent workspace: {e}")))?;
 
-        let conv_id = Uuid::new_v4().to_string();
-        let conv_title = format!("{agent_name}: inbox reply");
-        self.conversation
-            .create_agent_conversation_with_id(&conv_id, &conv_title)
+        let conv_id = inbox_conversation_id(agent_name);
+        self.turn
+            .conversation
+            .create_agent_conversation_with_id(&conv_id, &format!("{agent_name}: inbox"))
             .await?;
-
-        let mut system_content = template.system_prompt.clone();
-        system_content.push_str(&format!(
-            "\n\n## Workspace\nYour working directory is: {}\n\
-             Confine all file operations to this directory unless explicitly instructed otherwise.",
-            agent_workspace.display()
-        ));
+        let fresh = agent_turn_snapshot(&self.turn, &session_ctx).await;
+        let epoch = self
+            .turn
+            .epochs
+            .conversation_epoch(&conv_id, PromptVariant::AgentTurn, fresh)
+            .await?;
 
         let tool_names: Vec<String> = scoped_ctx
             .active_definitions()
             .iter()
             .map(|d| d.name.clone())
             .collect();
-        if !tool_names.is_empty() {
-            system_content.push_str(&format!(
-                "\n\n## Available Tools\nYou have access to: {}.\n\
-                 Do not attempt to call tools not in this list.",
-                tool_names.join(", ")
-            ));
-        }
-
-        if let Some(log) = self.task_memory.load_task_log(agent_name) {
-            system_content.push_str(&format!("\n\n## Your Task History\n\n{log}"));
-        }
+        let mut messages = agent_run_messages(
+            epoch.require_agent_prompt(agent_name)?,
+            &agent_workspace,
+            &tool_names,
+            &[(
+                "Your Task History",
+                self.task_memory.load_task_log(agent_name),
+            )],
+        );
 
         let user_content = format!(
             "You received an inter-agent inbox message.\n\n\
@@ -234,36 +211,20 @@ impl InboxDispatcher {
              Reply directly to the sender. Be concise unless the message asks for detail.",
             message.from_agent, message.id, message.created_at, message.content
         );
-
-        let sys_msg = Message {
-            id: Uuid::new_v4().to_string(),
-            role: Role::System,
-            content: system_content,
-            tool_calls: None,
-            rich_content: None,
-            thinking: None,
-            trace_id: None,
-            cache_breakpoint: None,
-            is_ephemeral: None,
-            system_layers: None,
-            created_at: Utc::now(),
-        };
-        let user_msg = Message {
-            id: Uuid::new_v4().to_string(),
-            role: Role::User,
-            content: user_content.clone(),
-            tool_calls: None,
-            rich_content: None,
-            thinking: None,
-            trace_id: None,
-            cache_breakpoint: None,
-            is_ephemeral: None,
-            system_layers: None,
-            created_at: Utc::now(),
-        };
-
-        self.conversation.save_message(&conv_id, &sys_msg).await?;
-        self.conversation.save_message(&conv_id, &user_msg).await?;
+        messages.push(Message::new(
+            Uuid::new_v4().to_string(),
+            Role::User,
+            user_content.clone(),
+        ));
+        let opening = history_ids(&messages);
+        let mut saved = Vec::new();
+        for opened in messages.iter().filter(|m| m.is_ephemeral != Some(true)) {
+            self.turn
+                .conversation
+                .save_message(&conv_id, opened)
+                .await?;
+            saved.push(opened.id.clone());
+        }
 
         let child_ctx = ToolExecutionContext {
             session_id: Some(conv_id.clone()),
@@ -280,6 +241,7 @@ impl InboxDispatcher {
 
         let span_name = format!("inbox: {agent_name}");
         let trace = self
+            .turn
             .spans
             .with_model(template.model.as_deref())
             .root(SpanStart {
@@ -295,13 +257,14 @@ impl InboxDispatcher {
                 },
                 ..SpanStart::new(SpanKind::Request, &span_name)
             });
+        trace.bind_epoch(&epoch.id);
         let run = with_tool_execution_context(
             child_ctx,
             run_react_loop(
-                self.provider.clone(),
+                self.turn.provider.clone(),
                 registry,
                 scoped_ctx,
-                vec![sys_msg, user_msg],
+                messages,
                 &child_config,
                 None,
                 None,
@@ -325,8 +288,19 @@ impl InboxDispatcher {
         }
         let (response, all_messages, _timing) = result?;
 
-        for conversation_message in all_messages.iter().skip(2) {
+        if history_compacted(&opening, &all_messages) {
+            let fresh = agent_turn_snapshot(&self.turn, &session_ctx).await;
+            self.turn
+                .epochs
+                .rebind_conversation(&conv_id, PromptVariant::AgentTurn, fresh)
+                .await?;
+        }
+        for conversation_message in all_messages
+            .iter()
+            .filter(|m| m.is_ephemeral != Some(true) && !saved.contains(&m.id))
+        {
             if let Err(e) = self
+                .turn
                 .conversation
                 .save_message(&conv_id, conversation_message)
                 .await
@@ -358,7 +332,7 @@ impl InboxDispatcher {
             tracing::warn!(agent = agent_name, error = %e, "failed to write inbox task log");
         }
 
-        if let Err(e) = self.conversation.archive_conversation(&conv_id).await {
+        if let Err(e) = self.turn.conversation.archive_conversation(&conv_id).await {
             tracing::warn!(
                 agent = agent_name,
                 conv_id = %conv_id,
@@ -369,6 +343,10 @@ impl InboxDispatcher {
 
         Ok(())
     }
+}
+
+fn inbox_conversation_id(agent_name: &str) -> String {
+    format!("inbox-{}", agent_name.to_lowercase().replace(' ', "-"))
 }
 
 #[cfg(test)]
@@ -391,11 +369,28 @@ mod tests {
 
     use super::InboxDispatcher;
 
-    fn test_spans(pool: Arc<SqlitePool>) -> crate::tracing::SpanOpener {
-        crate::tracing::SpanOpener::new(
-            crate::tracing::TraceStore::disabled(pool),
-            Default::default(),
-        )
+    fn turn_ctx(
+        pool: &Arc<SqlitePool>,
+        dir: &std::path::Path,
+        provider: Arc<Provider>,
+        registry: std::sync::Weak<ToolRegistry>,
+        session_ctx: std::sync::Weak<SessionToolContext>,
+    ) -> crate::tools::agent_turn::AgentTurnCtx {
+        crate::tools::agent_turn::AgentTurnCtx {
+            agent_manager: Arc::new(AgentManager::new(dir.to_owned())),
+            conversation: Arc::new(ConversationManager::new(pool.clone())),
+            provider,
+            registry,
+            session_ctx,
+            memory: Arc::new(crate::memory::MemoryManager::new(dir.to_owned())),
+            skill_manager: Arc::new(crate::skill_manager::SkillManager::new(dir.join("skills"))),
+            config: AgentConfig::default(),
+            epochs: Arc::new(crate::epoch::EpochStore::new(pool.clone(), None)),
+            spans: crate::tracing::SpanOpener::new(
+                crate::tracing::TraceStore::disabled(pool.clone()),
+                Default::default(),
+            ),
+        }
     }
 
     async fn spawn_sse_provider(response_text: &str) -> Arc<Provider> {
@@ -468,17 +463,17 @@ mod tests {
         let registry = Arc::new(ToolRegistry::new());
         let session_ctx = Arc::new(SessionToolContext::new(vec![]));
         let dispatcher = InboxDispatcher::new(
+            turn_ctx(
+                &pool,
+                &temp_dir,
+                spawn_sse_provider("da nhan").await,
+                Arc::downgrade(&registry),
+                Arc::downgrade(&session_ctx),
+            ),
             store.clone(),
-            Arc::new(AgentManager::new(temp_dir.clone())),
-            spawn_sse_provider("da nhan").await,
-            AgentConfig::default(),
-            Arc::downgrade(&registry),
-            Arc::downgrade(&session_ctx),
-            Arc::new(ConversationManager::new(pool.clone())),
             Arc::new(AgentTaskMemory::new(temp_dir.clone())),
             temp_dir.clone(),
             Arc::new(tokio::sync::Notify::new()),
-            test_spans(pool.clone()),
             crate::safety::test_safety().await,
         );
 
@@ -521,22 +516,22 @@ mod tests {
             .unwrap();
 
         let dispatcher = InboxDispatcher::new(
+            turn_ctx(
+                &pool,
+                &temp_dir,
+                Arc::new(Provider::Ollama(CompletionsProvider::new(
+                    "http://127.0.0.1:0".to_owned(),
+                    "mock-model".to_owned(),
+                    None,
+                    Some("ollama".to_owned()),
+                ))),
+                std::sync::Weak::new(),
+                std::sync::Weak::new(),
+            ),
             store.clone(),
-            Arc::new(AgentManager::new(temp_dir.clone())),
-            Arc::new(Provider::Ollama(CompletionsProvider::new(
-                "http://127.0.0.1:0".to_owned(),
-                "mock-model".to_owned(),
-                None,
-                Some("ollama".to_owned()),
-            ))),
-            AgentConfig::default(),
-            std::sync::Weak::new(),
-            std::sync::Weak::new(),
-            Arc::new(ConversationManager::new(pool.clone())),
             Arc::new(AgentTaskMemory::new(temp_dir.clone())),
             temp_dir.clone(),
             Arc::new(tokio::sync::Notify::new()),
-            test_spans(pool.clone()),
             crate::safety::test_safety().await,
         );
 
