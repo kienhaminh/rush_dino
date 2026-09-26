@@ -27,6 +27,8 @@ pub struct SpanFinish {
     pub status: SpanStatus,
     pub failure_class: Option<FailureClass>,
     pub caused_by: Option<String>,
+    /// Merged into the span's attributes.
+    pub attributes: Option<serde_json::Value>,
     pub output_excerpt: Option<String>,
     pub duration_ms: i64,
 }
@@ -277,7 +279,7 @@ async fn finish_span(pool: &SqlitePool, finish: &SpanFinish, ended_at: &str) -> 
          ended_at = ?3, duration_ms = COALESCE(NULLIF(?4, 0), duration_ms), \
          failure_class = COALESCE(?5, failure_class), \
          attributes_json = CASE WHEN ?6 IS NULL THEN attributes_json \
-           ELSE json_set(COALESCE(attributes_json, '{}'), '$.causedBySpanId', ?6) END \
+           ELSE json_patch(COALESCE(attributes_json, '{}'), ?6) END \
          WHERE span_id = ?7",
     )
     .bind(finish.status.as_str())
@@ -285,11 +287,22 @@ async fn finish_span(pool: &SqlitePool, finish: &SpanFinish, ended_at: &str) -> 
     .bind(ended_at)
     .bind(finish.duration_ms)
     .bind(finish.failure_class.map(|class| class.as_str()))
-    .bind(&finish.caused_by)
+    .bind(finish_patch(finish))
     .bind(&finish.span_id)
     .execute(pool)
     .await?;
     Ok(())
+}
+
+fn finish_patch(finish: &SpanFinish) -> Option<String> {
+    let mut patch = match &finish.attributes {
+        Some(serde_json::Value::Object(attributes)) => attributes.clone(),
+        _ => serde_json::Map::new(),
+    };
+    if let Some(caused_by) = &finish.caused_by {
+        patch.insert("causedBySpanId".to_owned(), caused_by.clone().into());
+    }
+    (!patch.is_empty()).then(|| serde_json::Value::Object(patch).to_string())
 }
 
 async fn reopen_span(pool: &SqlitePool, span_id: &str) -> Result<()> {

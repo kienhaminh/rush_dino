@@ -204,9 +204,16 @@ pub struct LimitsConfig {
     /// Consecutive failed runs after which a cron job or Agent is paused.
     #[serde(default = "default_consecutive_failures_before_pause")]
     pub consecutive_failures_before_pause: u32,
+    /// Identical tool calls in a row after which a turn stops as `loop_stall`.
+    #[serde(default = "default_repeated_tool_calls_before_stall")]
+    pub repeated_tool_calls_before_stall: u32,
 }
 
 fn default_consecutive_failures_before_pause() -> u32 {
+    3
+}
+
+fn default_repeated_tool_calls_before_stall() -> u32 {
     3
 }
 
@@ -218,6 +225,7 @@ impl Default for LimitsConfig {
             daily_tokens_global: None,
             daily_tokens_per_project: None,
             consecutive_failures_before_pause: default_consecutive_failures_before_pause(),
+            repeated_tool_calls_before_stall: default_repeated_tool_calls_before_stall(),
         }
     }
 }

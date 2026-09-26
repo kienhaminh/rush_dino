@@ -18,7 +18,7 @@ pub fn classify(message: &str, fallback: Option<FailureClass>) -> Option<Failure
         Some(FailureClass::Timeout)
     } else if has(&["attempt_limit", "attempt limit", "retries exhausted"]) {
         Some(FailureClass::RetriesExhausted)
-    } else if has(&["loop detected", "stalled", "stall detected"]) {
+    } else if has(&["loop_stall", "loop detected", "stalled", "stall detected"]) {
         Some(FailureClass::LoopStall)
     } else if has(&["provider error"]) {
         Some(FailureClass::ProviderError)

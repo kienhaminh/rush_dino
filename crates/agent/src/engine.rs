@@ -41,6 +41,8 @@ pub struct AgentConfig {
     /// Delay in milliseconds between react loop iterations (after tool execution,
     /// before the next LLM call). Prevents rapid-fire tool cycling.
     pub turn_delay_ms: u64,
+    /// Identical tool calls in a row that stop a turn as `loop_stall`.
+    pub repeated_tool_calls_before_stall: usize,
 }
 
 impl Default for AgentConfig {
@@ -55,6 +57,7 @@ impl Default for AgentConfig {
             bootstrap_max_chars: crate::memory_bootstrap::DEFAULT_BOOTSTRAP_MAX_CHARS,
             bootstrap_total_max_chars: crate::memory_bootstrap::DEFAULT_BOOTSTRAP_TOTAL_MAX_CHARS,
             turn_delay_ms: 500,
+            repeated_tool_calls_before_stall: 3,
         }
     }
 }

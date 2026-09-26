@@ -248,6 +248,14 @@ async fn start_app(home: &Path) -> String {
 }
 
 pub(crate) async fn start_app_with(home: &Path, mock: Router) -> String {
+    start_app_configured(home, mock, |_| {}).await
+}
+
+pub(crate) async fn start_app_configured(
+    home: &Path,
+    mock: Router,
+    configure: impl FnOnce(&mut AppConfig),
+) -> String {
     let mock = serve(mock).await;
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("create home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
@@ -261,6 +269,7 @@ pub(crate) async fn start_app_with(home: &Path, mock: Router) -> String {
     }];
     config.default_profile_id = Some("trace-mock".to_owned());
     config.security.hmac_auth_enabled = true;
+    configure(&mut config);
     let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.to_owned()),
         ..Default::default()
