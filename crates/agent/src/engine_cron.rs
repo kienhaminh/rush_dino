@@ -74,14 +74,9 @@ impl crate::engine::AgentEngine {
     }
 
     pub async fn resume_cron_job(&self, id: &str) -> Result<CronJobRecord> {
-        self.safety
-            .auto_pause
-            .reset(crate::safety::ItemKind::CronJob, id)
-            .await?;
         self.cron_manager.resume_job(id).await
     }
 
-    /// Kill-switch and budget blocks are not failures.
     async fn record_cron_outcome(&self, job_id: &str, run_id: &str, failed: bool) -> Result<()> {
         let kind = crate::safety::ItemKind::CronJob;
         if !failed {

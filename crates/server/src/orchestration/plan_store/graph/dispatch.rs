@@ -401,7 +401,7 @@ impl PlanStore {
     pub(crate) async fn graph_recover(&self) -> Result<(), StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let rows = sqlx::query(
-            "SELECT owner_id,work_id,attempt_id FROM workflow_attempts WHERE status='running'",
+            "SELECT a.owner_id,a.work_id,a.attempt_id,a.node_id,w.reason FROM workflow_attempts a JOIN works w ON w.work_id=a.work_id WHERE a.status='running'",
         )
         .fetch_all(&mut *tx)
         .await?;
@@ -409,6 +409,18 @@ impl PlanStore {
             let owner: String = row.get("owner_id");
             let work: String = row.get("work_id");
             let attempt: String = row.get("attempt_id");
+            if row.get::<String, _>("reason") == PauseReason::KillSwitch.as_str() {
+                super::kill_switch::close_killed_tx(
+                    &mut tx,
+                    self.spend.as_deref(),
+                    &owner,
+                    &work,
+                    &attempt,
+                    &row.get::<String, _>("node_id"),
+                )
+                .await?;
+                continue;
+            }
             sqlx::query("UPDATE workflow_attempts SET status='unknown',error='server restarted before result commit' WHERE attempt_id=?").bind(&attempt).execute(&mut *tx).await?;
             budget_settlement::settle_tx(
                 &mut tx,

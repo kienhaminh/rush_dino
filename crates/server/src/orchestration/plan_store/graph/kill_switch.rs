@@ -1,7 +1,7 @@
 use super::super::{budget_settlement, PlanStore, ReservationSettlement};
 use super::dispatch::{system_pause, KILLED};
 use super::*;
-use rushdino_agent::spend::Settlement;
+use rushdino_agent::spend::{Settlement, SpendLedger};
 use serde_json::json;
 
 impl PlanStore {
@@ -42,43 +42,54 @@ impl PlanStore {
         Ok(plans.into_iter().map(|(_, plan, _)| plan).collect())
     }
 
-    /// Closes an attempt whose provider call the kill switch aborted. The call was
-    /// launched, so spend stays held as unknown; the Plan state is left to the pause.
+    /// Closes an attempt the kill switch aborted; spend stays held and the Plan state is unchanged.
     pub(crate) async fn graph_killed(&self, launch: &GraphLaunch) -> Result<(), StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let at = stamp(now());
-        let changed = sqlx::query("UPDATE workflow_attempts SET status='failed',error=?,completed_at=? WHERE attempt_id=? AND owner_id=? AND status='running'")
-            .bind(KILLED)
-            .bind(&at)
-            .bind(&launch.attempt_id)
-            .bind(&launch.owner)
-            .execute(&mut *tx)
-            .await?;
-        if changed.rows_affected() == 1 {
-            budget_settlement::settle_tx(
-                &mut tx,
-                &launch.owner,
-                &launch.plan_id,
-                &launch.attempt_id,
-                ReservationSettlement::Unknown,
-            )
-            .await?;
-            if let Some(spend) = &self.spend {
-                spend
-                    .settle_tx(&mut tx, &launch.attempt_id, Settlement::Unknown)
-                    .await?;
-            }
-            events::bump_plan(
-                &mut tx,
-                &launch.owner,
-                &launch.plan_id,
-                "workflow_node_finished",
-                &json!({"nodeId":launch.node.id,"attemptId":launch.attempt_id,"status":"failed","error":KILLED}),
-                &at,
-            )
-            .await?;
-        }
+        close_killed_tx(
+            &mut tx,
+            self.spend.as_deref(),
+            &launch.owner,
+            &launch.plan_id,
+            &launch.attempt_id,
+            &launch.node.id,
+        )
+        .await?;
         tx.commit().await?;
         Ok(())
     }
+}
+
+pub(super) async fn close_killed_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    spend: Option<&SpendLedger>,
+    owner: &str,
+    plan: &str,
+    attempt: &str,
+    node: &str,
+) -> Result<(), StoreError> {
+    let at = stamp(now());
+    let changed = sqlx::query("UPDATE workflow_attempts SET status='failed',error=?,completed_at=? WHERE attempt_id=? AND owner_id=? AND status='running'")
+        .bind(KILLED)
+        .bind(&at)
+        .bind(attempt)
+        .bind(owner)
+        .execute(&mut **tx)
+        .await?;
+    if changed.rows_affected() == 0 {
+        return Ok(());
+    }
+    budget_settlement::settle_tx(tx, owner, plan, attempt, ReservationSettlement::Unknown).await?;
+    if let Some(spend) = spend {
+        spend.settle_tx(tx, attempt, Settlement::Unknown).await?;
+    }
+    events::bump_plan(
+        tx,
+        owner,
+        plan,
+        "workflow_node_finished",
+        &json!({"nodeId":node,"attemptId":attempt,"status":"failed","error":KILLED}),
+        &at,
+    )
+    .await?;
+    Ok(())
 }

@@ -310,7 +310,6 @@ impl OrchestrationService {
         if self.graph_ownership.is_none() {
             return Ok(());
         }
-        // The switch may have changed while the server was down (recovery CLI).
         self.apply_kill_switch(self.safety.kill_switch.engaged())
             .await?;
         self.store.graph_recover().await.map_err(store_error)?;

@@ -15,7 +15,6 @@ const DEFAULT_COMPLETION_ESTIMATE: u64 = 4_096;
 struct Reservation {
     ledger: Arc<SpendLedger>,
     id: String,
-    /// Background calls abort when the kill switch engages.
     kill: Option<Arc<KillSwitch>>,
 }
 

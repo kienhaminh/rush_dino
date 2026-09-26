@@ -2,8 +2,9 @@
 //! provider. Engaging the switch pauses the executing Plan with `kill_switch`,
 //! drops the in-flight provider call, keeps cron from firing and leaves
 //! interactive turns answering; releasing resumes only that Plan and lets the
-//! due cron job fire. The switch survives a real server restart, and a release
-//! written to the database while the server is down resumes the Plan at start.
+//! due cron job fire. Engaging in the database while the server is down after a
+//! crash pauses the interrupted Plan at start, the switch survives a real
+//! restart, and a release written while down resumes the Plan at start.
 //! A cron job and an Agent whose provider always fails are paused after the
 //! configured number of failures, and resuming resets them.
 //! Each test writes a JSON artifact to `$CARGO_TARGET_TMPDIR`.
@@ -17,6 +18,8 @@
 //! - interactive turns are refused while engaged;
 //! - the switch is kept only in memory and resets on restart;
 //! - a state change made while the server was down is not applied to Plans;
+//! - crash recovery turns a `kill_switch` pause into `unknown`;
+//! - re-enabling a cron job by update keeps its auto-pause;
 //! - kill-switch blocks count as cron failures;
 //! - auto-pause never triggers, triggers early, or resume keeps the counter.
 use crate::support;
@@ -39,6 +42,7 @@ use axum::{
     routing::post,
     Json, Router,
 };
+use rushdino_agent::safety::KillSwitch;
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
@@ -633,59 +637,67 @@ async fn kill_switch_stays_engaged_across_a_server_restart() {
         (mock.hung.load(Ordering::SeqCst) == 1).then_some(())
     })
     .await;
-    let engaged = first.api.kill_switch(true).await;
-    assert_eq!(engaged["pausedPlans"], json!([plan]), "{engaged}");
-    wait_until("in-flight call to be dropped", || async {
-        (mock.cancelled.load(Ordering::SeqCst) == 1).then_some(())
-    })
-    .await;
-    wait_until("the killed attempt to be closed", || async {
-        let detail = first.api.plan(&plan).await;
-        (detail["attempts"][0]["error"] == "kill_switch").then_some(())
-    })
-    .await;
     first.kill().await;
 
+    let db = open_db(home.path()).await;
+    let engaged = KillSwitch::write(&db, true, "operator:cli")
+        .await
+        .expect("engage while down");
+    db.close().await;
+
     let second = start_server(home.path(), port).await;
-    let after_restart = second.api.get("/api/system/kill-switch").await;
-    assert_eq!(after_restart["engaged"], true, "{after_restart}");
-    assert_eq!(
-        after_restart["changedBy"], "operator:api",
-        "{after_restart}"
-    );
-    assert_eq!(
-        after_restart["changedAt"], engaged["changedAt"],
-        "{after_restart}"
-    );
-    let still_paused = second
+    let after_crash = second.api.get("/api/system/kill-switch").await;
+    assert_eq!(after_crash["engaged"], true, "{after_crash}");
+    assert_eq!(after_crash["changedBy"], "operator:cli", "{after_crash}");
+    let recovered = second
         .api
         .wait_for_plan(&plan, "waiting_for_input", "kill_switch")
         .await;
+    assert_eq!(recovered["attempts"][0]["status"], "failed", "{recovered}");
+    assert_eq!(
+        recovered["attempts"][0]["error"], "kill_switch",
+        "{recovered}"
+    );
     second.kill().await;
 
-    // A release written while the server is down, as the recovery CLI does.
+    let third = start_server(home.path(), port).await;
+    let after_restart = third.api.get("/api/system/kill-switch").await;
+    assert_eq!(after_restart["engaged"], true, "{after_restart}");
+    assert_eq!(
+        after_restart["changedAt"],
+        json!(engaged.changed_at),
+        "{after_restart}"
+    );
+    let still_paused = third
+        .api
+        .wait_for_plan(&plan, "waiting_for_input", "kill_switch")
+        .await;
+    third.kill().await;
+
     let db = open_db(home.path()).await;
-    rushdino_agent::safety::KillSwitch::write(&db, false, "operator:cli")
+    KillSwitch::write(&db, false, "operator:cli")
         .await
-        .expect("release in database");
+        .expect("release while down");
     db.close().await;
     mock.hang.store(false, Ordering::SeqCst);
 
-    let third = start_server(home.path(), port).await;
-    let released = third.api.get("/api/system/kill-switch").await;
+    let fourth = start_server(home.path(), port).await;
+    let released = fourth.api.get("/api/system/kill-switch").await;
     assert_eq!(released["engaged"], false, "{released}");
-    let completed = third
+    let completed = fourth
         .api
         .wait_for_plan(&plan, "completed", "criteria_verified")
         .await;
-    third.kill().await;
+    fourth.kill().await;
 
     write_artifact(
         "kill_switch_restart.json",
         &json!({
-            "engaged": engaged,
-            "afterRestart": after_restart,
-            "planAfterRestart": {"state": still_paused["state"], "reason": still_paused["reason"]},
+            "engagedWhileDown": engaged,
+            "afterCrashRestart": after_crash,
+            "planAfterCrashRestart": {"state": recovered["state"], "reason": recovered["reason"], "attempts": recovered["attempts"]},
+            "afterSecondRestart": after_restart,
+            "planAfterSecondRestart": {"state": still_paused["state"], "reason": still_paused["reason"]},
             "releasedWhileDown": released,
             "planAfterRelease": {"state": completed["state"], "reason": completed["reason"]},
         }),
@@ -721,19 +733,23 @@ async fn failing_cron_jobs_and_agents_are_auto_paused_and_resume_resets_them() {
         .as_str()
         .expect("cron id")
         .to_owned();
-    let mut counts = Vec::new();
-    for _ in 0..3 {
-        let (status, body) = api
-            .call(
-                reqwest::Method::POST,
-                &format!("/api/cron/{job}/run"),
-                Some(json!({})),
-            )
-            .await;
-        assert!(!status.is_success(), "failing target succeeded: {body}");
-        let detail = api.get(&format!("/api/cron/{job}")).await;
-        counts.push(detail["job"]["consecutiveFailures"].clone());
-    }
+    let fail_three_times = || async {
+        let mut counts = Vec::new();
+        for _ in 0..3 {
+            let (status, body) = api
+                .call(
+                    reqwest::Method::POST,
+                    &format!("/api/cron/{job}/run"),
+                    Some(json!({})),
+                )
+                .await;
+            assert!(!status.is_success(), "failing target succeeded: {body}");
+            let detail = api.get(&format!("/api/cron/{job}")).await;
+            counts.push(detail["job"]["consecutiveFailures"].clone());
+        }
+        counts
+    };
+    let counts = fail_three_times().await;
     assert_eq!(counts, vec![json!(1), json!(2), json!(3)]);
     let paused = api.get(&format!("/api/cron/{job}")).await;
     let paused_job = &paused["job"];
@@ -759,6 +775,20 @@ async fn failing_cron_jobs_and_agents_are_auto_paused_and_resume_resets_them() {
     assert_eq!(resumed["pausedReason"], Value::Null, "{resumed}");
     assert_eq!(resumed["failingRunIds"], json!([]), "{resumed}");
     assert_eq!(resumed["state"], "active", "{resumed}");
+
+    let repaused = fail_three_times().await;
+    assert_eq!(repaused, vec![json!(1), json!(2), json!(3)]);
+    let (status, reenabled) = api
+        .call(
+            reqwest::Method::PATCH,
+            &format!("/api/cron/{job}"),
+            Some(json!({"enabled": true})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reenabled}");
+    assert_eq!(reenabled["consecutiveFailures"], 0, "{reenabled}");
+    assert_eq!(reenabled["pausedReason"], Value::Null, "{reenabled}");
+    assert_eq!(reenabled["state"], "active", "{reenabled}");
 
     std::fs::write(
         home.path().join("agents").join("inbox-worker.md"),
@@ -823,6 +853,8 @@ async fn failing_cron_jobs_and_agents_are_auto_paused_and_resume_resets_them() {
             "cronFailureCounts": counts,
             "pausedCronJob": paused_job,
             "resumedCronJob": resumed,
+            "failureCountsAfterResume": repaused,
+            "reenabledByUpdate": reenabled,
             "pausedAgent": paused_agent,
             "resumedAgent": resumed_agent,
             "providerCalls": mock.count("failed"),

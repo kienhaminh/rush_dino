@@ -119,10 +119,14 @@ impl AutoPause {
 
     /// Resuming an item clears its pause and its counter.
     pub async fn reset(&self, kind: ItemKind, id: &str) -> Result<()> {
+        Self::clear(&self.pool, kind, id).await
+    }
+
+    pub async fn clear(pool: &SqlitePool, kind: ItemKind, id: &str) -> Result<()> {
         sqlx::query("DELETE FROM auto_pause WHERE item_kind = ? AND item_id = ?")
             .bind(kind.as_str())
             .bind(id)
-            .execute(&self.pool)
+            .execute(pool)
             .await?;
         Ok(())
     }

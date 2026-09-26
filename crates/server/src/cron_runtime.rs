@@ -29,7 +29,6 @@ pub fn spawn_cron_runtime(runtime_state: Arc<RuntimeState>) {
                     }
                 }
             }
-            // Releasing the kill switch wakes the scheduler so due jobs run promptly.
             tokio::select! {
                 () = sleep(Duration::from_secs(30)) => {}
                 _ = kill_switch.changed() => {}

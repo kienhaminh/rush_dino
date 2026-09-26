@@ -308,8 +308,15 @@ impl CronManager {
         .bind(id)
         .execute(self.pool.as_ref())
         .await?;
+        if enabled && !existing.enabled {
+            self.clear_auto_pause(id).await?;
+        }
 
         self.get_job(id).await
+    }
+
+    async fn clear_auto_pause(&self, id: &str) -> Result<()> {
+        crate::safety::AutoPause::clear(&self.pool, crate::safety::ItemKind::CronJob, id).await
     }
 
     pub async fn delete_job(&self, id: &str) -> Result<()> {
@@ -320,7 +327,7 @@ impl CronManager {
         if result.rows_affected() == 0 {
             return Err(AppError::NotFound(format!("cron job {id} not found")));
         }
-        Ok(())
+        self.clear_auto_pause(id).await
     }
 
     pub async fn pause_job(&self, id: &str) -> Result<CronJobRecord> {
@@ -328,6 +335,7 @@ impl CronManager {
     }
 
     pub async fn resume_job(&self, id: &str) -> Result<CronJobRecord> {
+        self.clear_auto_pause(id).await?;
         self.set_enabled_state(id, true).await
     }
 

@@ -42,7 +42,10 @@ pub async fn run(args: KillSwitchArgs) -> Result<()> {
         let state = match engaged {
             Some(engaged) => {
                 client
-                    .post("/api/system/kill-switch", json!({ "engaged": engaged }))
+                    .post(
+                        "/api/system/kill-switch",
+                        json!({ "engaged": engaged, "source": "cli" }),
+                    )
                     .await?
             }
             None => client.get("/api/system/kill-switch").await?,

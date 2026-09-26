@@ -96,7 +96,7 @@ async fn cli_engages_the_switch_while_the_server_is_stopped() {
         .expect("release");
     assert_eq!(released["via"], "server", "{released}");
     assert_eq!(released["engaged"], false, "{released}");
-    assert_eq!(released["changedBy"], "operator:api", "{released}");
+    assert_eq!(released["changedBy"], "operator:cli", "{released}");
 
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("kill_switch_cli.json");
     std::fs::write(
