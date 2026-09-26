@@ -9,17 +9,29 @@ use crate::{
 // Helpers
 // ---------------------------------------------------------------------------
 
-/// Run `f` with `var` set to `value`, restoring the original value (or
-/// removing the variable) even if `f` panics.  This prevents env-var leakage
-/// between parallel tests.
-fn with_env_var<F: FnOnce() + std::panic::UnwindSafe>(var: &str, value: &str, f: F) {
-    let previous = std::env::var(var).ok();
-    // SAFETY: tests run in a single process; we restore the value afterwards.
-    unsafe { std::env::set_var(var, value) };
+/// Serializes tests that change process env vars; tests run in parallel threads.
+static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Run `f` with each `(var, value)` set, restoring the original values (or
+/// removing the variables) even if `f` panics.
+fn with_env_vars<F: FnOnce() + std::panic::UnwindSafe>(vars: &[(&str, &str)], f: F) {
+    let _guard = ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let previous: Vec<_> = vars
+        .iter()
+        .map(|(var, _)| (*var, std::env::var(var).ok()))
+        .collect();
+    for (var, value) in vars {
+        // SAFETY: ENV_LOCK keeps other env-changing tests out; values are restored below.
+        unsafe { std::env::set_var(var, value) };
+    }
     let result = std::panic::catch_unwind(f);
-    match previous {
-        Some(v) => unsafe { std::env::set_var(var, v) },
-        None => unsafe { std::env::remove_var(var) },
+    for (var, value) in previous {
+        match value {
+            Some(v) => unsafe { std::env::set_var(var, v) },
+            None => unsafe { std::env::remove_var(var) },
+        }
     }
     if let Err(e) = result {
         std::panic::resume_unwind(e);
@@ -182,7 +194,7 @@ fn env_fallback_contracts() {
         ("BRAVE_API_KEY", "brave-env-key", "brave"),
         ("OPENAI_API_KEY", "sk-env-openai", "openai"),
     ] {
-        with_env_var(name, value, || {
+        with_env_vars(&[(name, value)], || {
             let creds = CredentialsConfig::default().with_env_fallbacks();
             let actual = match field {
                 "brave" => creds.brave_api_key.as_deref(),
@@ -193,16 +205,20 @@ fn env_fallback_contracts() {
         });
     }
 
-    with_env_var("ANTHROPIC_API_KEY", "anth-env", || {
-        with_env_var("GEMINI_API_KEY", "gemini-env", || {
+    with_env_vars(
+        &[
+            ("ANTHROPIC_API_KEY", "anth-env"),
+            ("GEMINI_API_KEY", "gemini-env"),
+        ],
+        || {
             let creds = CredentialsConfig::default().with_env_fallbacks();
             assert_eq!(creds.anthropic_api_key.as_deref(), Some("anth-env"));
             assert_eq!(creds.gemini_api_key.as_deref(), Some("gemini-env"));
-        });
-    });
+        },
+    );
 
     // A key that is already set in the file must not be replaced by an env var.
-    with_env_var("BRAVE_API_KEY", "env-override-attempt", || {
+    with_env_vars(&[("BRAVE_API_KEY", "env-override-attempt")], || {
         let creds = CredentialsConfig {
             brave_api_key: Some("from-file".to_owned()),
             ..CredentialsConfig::default()
@@ -215,7 +231,7 @@ fn env_fallback_contracts() {
         );
     });
 
-    with_env_var("BRAVE_API_KEY", "", || {
+    with_env_vars(&[("BRAVE_API_KEY", "")], || {
         let creds = CredentialsConfig::default().with_env_fallbacks();
         assert!(
             creds.brave_api_key.is_none(),
@@ -233,7 +249,7 @@ fn env_fallback_round_trip_with_credentials_file() {
     let path = root.join("credentials.toml");
     fs::write(&path, "openai_api_key = \"sk-from-file\"\n").expect("write credentials");
 
-    with_env_var("BRAVE_API_KEY", "brave-from-env", || {
+    with_env_vars(&[("BRAVE_API_KEY", "brave-from-env")], || {
         let creds = CredentialsConfig::load_from_path(&path)
             .expect("load should succeed")
             .with_env_fallbacks();

@@ -322,7 +322,7 @@ impl ResponsesProvider {
 
         headers.insert("accept", "text/event-stream".parse().unwrap());
 
-        tokio::spawn(async move {
+        crate::spawn_stream(tx.clone(), async move {
             let mut req = client
                 .post(&url)
                 .headers(headers)

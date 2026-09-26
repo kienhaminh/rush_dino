@@ -185,8 +185,8 @@ pub struct CodingAgentsConfig {
     pub bin_dirs: Vec<PathBuf>,
 }
 
-/// Spend caps enforced on every LLM call.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+/// Spend caps and failure limits for autonomous work.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct LimitsConfig {
     /// USD per local calendar day across all work; `None` disables the cap.
     #[serde(default)]
@@ -201,6 +201,25 @@ pub struct LimitsConfig {
     /// Token cap for each Project without its own override.
     #[serde(default)]
     pub daily_tokens_per_project: Option<u64>,
+    /// Consecutive failed runs after which a cron job or Agent is paused.
+    #[serde(default = "default_consecutive_failures_before_pause")]
+    pub consecutive_failures_before_pause: u32,
+}
+
+fn default_consecutive_failures_before_pause() -> u32 {
+    3
+}
+
+impl Default for LimitsConfig {
+    fn default() -> Self {
+        Self {
+            daily_usd_global: None,
+            daily_usd_per_project: None,
+            daily_tokens_global: None,
+            daily_tokens_per_project: None,
+            consecutive_failures_before_pause: default_consecutive_failures_before_pause(),
+        }
+    }
 }
 
 /// Prompt Epoch settings.

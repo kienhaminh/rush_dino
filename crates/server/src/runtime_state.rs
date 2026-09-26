@@ -46,6 +46,10 @@ impl RuntimeState {
         self.orchestration.spend.clone()
     }
 
+    pub(crate) fn safety(&self) -> Arc<rushdino_agent::safety::Safety> {
+        self.orchestration.safety.clone()
+    }
+
     pub(crate) fn set_graph_profile(&self, profile: Option<(String, String)>) {
         self.orchestration.set_graph_profile(profile);
     }

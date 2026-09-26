@@ -2,14 +2,24 @@ use super::{
     plan_store::graph::{GraphAction, GraphAdmission, GraphCommand},
     OrchestrationService,
 };
-use rushdino_agent::PlanToolContext;
+use rushdino_agent::{safety::ItemKind, PlanToolContext};
 use rushdino_common::{AppError, Result};
 use serde_json::{json, Value};
 use sqlx::Row;
 use std::sync::{Arc, Weak};
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct KillSwitchChange {
+    #[serde(flatten)]
+    state: rushdino_agent::safety::KillSwitchState,
+    paused_plans: Vec<String>,
+    resumed_plans: Vec<String>,
+}
+
 struct GraphDispatcher {
     store: super::plan_store::PlanStore,
+    safety: Arc<rushdino_agent::safety::Safety>,
 }
 
 impl OrchestrationService {
@@ -297,6 +307,31 @@ impl OrchestrationService {
         .await
     }
 
+    /// Engaging pauses executing Plans; releasing resumes only those it paused.
+    pub(crate) async fn set_kill_switch(
+        &self,
+        engaged: bool,
+        actor: &str,
+    ) -> Result<KillSwitchChange> {
+        let state = self.safety.kill_switch.set(engaged, actor).await?;
+        let (paused_plans, resumed_plans) = self.apply_kill_switch(engaged).await?;
+        Ok(KillSwitchChange {
+            state,
+            paused_plans,
+            resumed_plans,
+        })
+    }
+
+    async fn apply_kill_switch(&self, engaged: bool) -> Result<(Vec<String>, Vec<String>)> {
+        Ok(if engaged {
+            let paused = self.store.graph_pause_for_kill_switch().await;
+            (paused.map_err(store_error)?, Vec::new())
+        } else {
+            let resumed = self.store.graph_resume_after_kill_switch().await;
+            (Vec::new(), resumed.map_err(store_error)?)
+        })
+    }
+
     pub(crate) async fn start_graph_dispatch(
         self: &Arc<Self>,
         runtime: Weak<crate::runtime_state::RuntimeState>,
@@ -306,6 +341,8 @@ impl OrchestrationService {
         if self.graph_ownership.is_none() {
             return Ok(());
         }
+        self.apply_kill_switch(self.safety.kill_switch.engaged())
+            .await?;
         self.store.graph_recover().await.map_err(store_error)?;
         let mut last_trace_sweep = std::time::Instant::now() - std::time::Duration::from_secs(60);
         let mut recovered_traces = false;
@@ -313,6 +350,7 @@ impl OrchestrationService {
         let ownership = Arc::downgrade(self.graph_ownership.as_ref().expect("ownership checked"));
         let service = Arc::new(GraphDispatcher {
             store: self.store.clone(),
+            safety: self.safety.clone(),
         });
         tokio::spawn(async move {
             let semaphore = Arc::new(tokio::sync::Semaphore::new(4));
@@ -361,6 +399,12 @@ impl OrchestrationService {
                     )
                     .await;
                 }
+                if service.safety.kill_switch.engaged() {
+                    drop(dispatch_guard);
+                    drop(engine);
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    continue;
+                }
                 let Ok(permit) = semaphore.clone().try_acquire_owned() else {
                     drop(dispatch_guard);
                     drop(engine);
@@ -393,6 +437,37 @@ impl OrchestrationService {
                                     pool,
                                     &attempt,
                                     super::plan_trace::AttemptEnd::NoLaunch(reason),
+                                )
+                                .await;
+                                return;
+                            }
+                            let agent = launch.node.agent_id.clone();
+                            let paused = match &agent {
+                                Some(agent) => service
+                                    .safety
+                                    .auto_pause
+                                    .is_paused(ItemKind::Agent, agent)
+                                    .await
+                                    .unwrap_or_else(|error| {
+                                        tracing::warn!(agent, %error, "agent pause lookup failed");
+                                        false
+                                    }),
+                                None => false,
+                            };
+                            if paused {
+                                if let Err(error) = service
+                                    .store
+                                    .graph_no_launch(&launch, rushdino_agent::safety::AGENT_PAUSED)
+                                    .await
+                                {
+                                    tracing::error!("plan agent-paused settlement: {error}");
+                                }
+                                super::plan_trace::close_attempt(
+                                    pool,
+                                    &attempt,
+                                    super::plan_trace::AttemptEnd::NoLaunch(
+                                        rushdino_agent::safety::AGENT_PAUSED,
+                                    ),
                                 )
                                 .await;
                                 return;
@@ -430,18 +505,48 @@ impl OrchestrationService {
                                 }
                             };
                             let call = super::plan_trace::PendingCall::new(&request);
-                            let (result, uncertain, timed_out) = {
-                                match tokio::time::timeout(std::time::Duration::from_secs(launch.node.timeout_seconds),engine.execute_prepared_plan_node(request, Some(&attempt))).await {
+                            let execution = tokio::time::timeout(
+                                std::time::Duration::from_secs(launch.node.timeout_seconds),
+                                engine.execute_prepared_plan_node(request, Some(&attempt)),
+                            );
+                            let (result, uncertain, timed_out) = tokio::select! {
+                                biased;
+                                () = service.safety.kill_switch.until_engaged() => {
+                                    if let Err(error) = service.store.graph_killed(&launch).await {
+                                        tracing::error!(plan_id=%launch.plan_id,"plan kill commit failed: {error}");
+                                    }
+                                    super::plan_trace::close_attempt(
+                                        pool,
+                                        &attempt,
+                                        super::plan_trace::AttemptEnd::Killed,
+                                    )
+                                    .await;
+                                    return;
+                                }
+                                outcome = execution => match outcome {
                                     Ok(Ok(value))=>(Ok(value),false,false),
                                     Ok(Err(error))=>(Err(error.to_string()),true,false),
                                     Err(_)=>(Err("provider deadline exceeded; request outcome is unknown".into()),true,true)
-                                }
+                                },
                             };
                             let failure = result.as_ref().err().cloned();
-                            if let Err(error) =
-                                service.store.graph_finish(&launch, result, uncertain).await
-                            {
-                                tracing::error!(plan_id=%launch.plan_id,"plan result commit failed: {error}");
+                            match service.store.graph_finish(&launch, result, uncertain).await {
+                                Ok(Some(status)) => {
+                                    if let Some(agent) = &agent {
+                                        service
+                                            .safety
+                                            .record_agent(
+                                                agent,
+                                                &launch.attempt_id,
+                                                status != "succeeded",
+                                            )
+                                            .await;
+                                    }
+                                }
+                                Ok(None) => {}
+                                Err(error) => {
+                                    tracing::error!(plan_id=%launch.plan_id,"plan result commit failed: {error}");
+                                }
                             }
                             let end = match failure.as_deref() {
                                 Some(message) if timed_out => {

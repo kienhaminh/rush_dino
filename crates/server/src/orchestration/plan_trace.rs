@@ -119,6 +119,7 @@ impl PendingCall {
 
 pub(super) enum AttemptEnd<'a> {
     NoLaunch(&'a str),
+    Killed,
     Returned,
     ProviderFailed(&'a str),
     TimedOut(&'a str, PendingCall),
@@ -156,6 +157,12 @@ pub(super) async fn close_attempt(
             Some(reason),
         ),
         AttemptEnd::NoLaunch(reason) => attempt.finish_error(Some(reason)),
+        AttemptEnd::Killed => attempt.finish(
+            SpanStatus::Error,
+            Some(FailureClass::Killed),
+            None,
+            error.as_deref(),
+        ),
         AttemptEnd::Returned if status == "succeeded" => attempt.finish_ok(None),
         AttemptEnd::Returned => attempt.finish_error(error.as_deref()),
     }

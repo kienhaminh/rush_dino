@@ -147,6 +147,10 @@ pub async fn build_app_with_state(
         )
         .route("/api/system/doctor", get(routes::system::get_doctor_report))
         .route(
+            "/api/system/kill-switch",
+            get(routes::kill_switch::get_kill_switch).post(routes::kill_switch::set_kill_switch),
+        )
+        .route(
             "/api/system/thinking-level",
             patch(routes::system::patch_thinking_level),
         )
@@ -190,6 +194,7 @@ pub async fn build_app_with_state(
             "/api/agents/:id/handoff",
             post(routes::agent_team::handoff_agent_work),
         )
+        .route("/api/agents/:id/resume", post(routes::agents::resume_agent))
         .route(
             "/api/agents/:id/runtime",
             get(routes::agents::get_agent_runtime),

@@ -1,9 +1,14 @@
-use std::{collections::HashMap, sync::RwLock};
+use std::{
+    collections::HashMap,
+    sync::{Arc, RwLock},
+};
 
 use chrono::{Duration, Local, NaiveTime, SecondsFormat, TimeZone, Utc};
 use rushdino_common::{config::LimitsConfig, Result};
 use serde_json::{json, Value};
 use sqlx::{sqlite::SqliteRow, Row, Sqlite, SqlitePool, Transaction};
+
+use crate::safety::KillSwitch;
 
 use super::{Decision, Metering, Origin, Settlement, SpendRequest};
 
@@ -14,6 +19,7 @@ pub struct SpendLedger {
     pool: SqlitePool,
     limits: RwLock<LimitsConfig>,
     price: Pricer,
+    kill_switch: Option<Arc<KillSwitch>>,
 }
 
 #[derive(Default)]
@@ -88,7 +94,17 @@ impl SpendLedger {
             pool,
             limits: RwLock::new(limits),
             price,
+            kill_switch: None,
         }
+    }
+
+    pub fn with_kill_switch(mut self, kill_switch: Arc<KillSwitch>) -> Self {
+        self.kill_switch = Some(kill_switch);
+        self
+    }
+
+    pub(super) fn kill_switch(&self) -> Option<&Arc<KillSwitch>> {
+        self.kill_switch.as_ref()
     }
 
     pub fn set_limits(&self, limits: LimitsConfig) {

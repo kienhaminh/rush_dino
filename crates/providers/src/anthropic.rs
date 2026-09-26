@@ -165,7 +165,7 @@ impl AnthropicProvider {
             )));
         }
 
-        tokio::spawn(async move {
+        crate::spawn_stream(tx.clone(), async move {
             let mut stream = response.bytes_stream();
             let mut buffer = String::new();
 
