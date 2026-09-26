@@ -19,8 +19,9 @@ Original-group cancellation leaves a `setsid()` descendant writing; supervisor
 SIGKILL leaves both the root and detached descendant writing. These are H02 R6/R8.
 
 An admitted execution must retain control of every process it creates until confirmed
-termination. Cancellation, expiry, authority revocation and owner failure must trigger
-bounded shutdown. A receipt acknowledging cancellation is distinct from evidence
+termination. Cancellation, expiry, authority revocation and the kill switch must trigger
+bounded shutdown. Owner failure does not stop the execution; the next start adopts it
+(see the Supervisor spec owner-loss decision). A receipt acknowledging cancellation is distinct from evidence
 that execution has stopped. Existing resource confinement requirements still apply.
 
 This addendum specifies the ownership contract and how to qualify its implementation.
@@ -147,8 +148,8 @@ well as effect cessation: a marker that stops changing alone is insufficient.
 | --- | --- | --- |
 | L01 | Cancel a root with child/grandchild processes | All members stop within declared bounds; no later fixture effects. |
 | L02 | Child calls `setsid`, changes group, double-forks or is reparented | Ownership persists; cancellation stops every member. |
-| L03 | Kill controller with SIGKILL while descendants mutate | Backend enforces shutdown without controller cleanup; evidence distinguishes each role. |
-| L04 | Kill/crash the actual lifetime owner; break its control connection | Enforced bound survives loss of that role; a replacement watchdog requiring cooperative cleanup is insufficient. |
+| L03 | Kill controller with SIGKILL while descendants mutate | Execution keeps running within policy/deadline; after restart recovery adopts the complete domain, stop still works, no duplicate launch; evidence distinguishes each role. |
+| L04 | Kill/crash Supervisor and server (separately and combined); break control connection | Membership survives in kernel evidence; restart adopts the same domain with no false member or miss; expired deadline or pending cancel is enforced immediately on adoption. |
 | L05 | Expiry, grant revocation, parent abort and kill switch | Each trigger follows the same bounded stop contract. Prototype triggers precede later production kill-switch integration. |
 | L06 | Root exits successfully while descendants remain; script returns a process handle | Descendants remain owned; root/script completion cannot release active process slots. |
 | L07 | Race repeated forks and concurrent launch against stop | No unowned launch or descendant survives; record the race schedule and repetitions. |
