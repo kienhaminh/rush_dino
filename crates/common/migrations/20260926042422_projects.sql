@@ -1,4 +1,4 @@
--- Projects and workflow association tables for project workspaces.
+-- Projects and their Plan associations.
 CREATE TABLE IF NOT EXISTS projects (
     id TEXT PRIMARY KEY NOT NULL,
     name TEXT NOT NULL,

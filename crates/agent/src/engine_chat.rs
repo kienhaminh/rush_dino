@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use rushdino_common::{models::MAIN_CONVERSATION_ID, AppError, Result};
+use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, Result};
 use rushdino_providers::types::ChatResponse;
 
 use crate::{
@@ -14,12 +14,12 @@ use crate::{
 
 impl crate::engine::AgentEngine {
     /// Run a turn outside the assistant run queue. Reserved for internal agent
-    /// conversations; the main conversation only runs through the queued
+    /// conversations; the desktop conversation only runs through the queued
     /// `submit_*_run` paths so turns never interleave.
     pub async fn chat(&self, conversation_id: &str, user_input: &str) -> Result<ChatResponse> {
-        if conversation_id == MAIN_CONVERSATION_ID {
+        if conversation_id == DESKTOP_CONVERSATION_ID {
             return Err(AppError::Validation(
-                "the main conversation only accepts queued runs".to_owned(),
+                "the desktop conversation only accepts queued runs".to_owned(),
             ));
         }
         let title = session_title_from_id(conversation_id)

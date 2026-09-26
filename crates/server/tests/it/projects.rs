@@ -146,16 +146,14 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
     let plan_id = "work_test_12345";
     let rev_id = "rev_test_12345";
     sqlx::query(
-        "INSERT INTO orchestration_works (
+        "INSERT INTO works (
             work_id, owner_id, command_id, request, objective, criteria_json,
-            workspace_profile_id, base_ref, base_commit, scope_profile_id,
-            budget_profile_id, conversation_id, policy_snapshot_json,
-            budget_limits_json, deadline_at, state, reason, work_version,
-            event_cursor, revision_id, created_at, updated_at
+            conversation_id, admission_json, budget_limits_json, deadline_at,
+            state, reason, work_version, event_cursor, revision_id, created_at, updated_at
         ) VALUES (
             ?, 'operator', 'cmd_1', 'request', 'Build release candidate', '[]',
-            'none', 'main', 'hash', 'scope', 'budget', 'conv_1', '{}', '{}',
-            '2026-09-26T01:00:00Z', 'executing', 'running', 1, 1, ?,
+            'desktop', '{}', '{}', '2026-09-26T01:00:00Z',
+            'executing', 'running', 1, 1, ?,
             '2026-09-26T00:00:00Z', '2026-09-26T00:00:00Z'
         )",
     )
@@ -166,7 +164,7 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
     .expect("insert work");
 
     sqlx::query(
-        "INSERT INTO orchestration_graph_revisions (revision_id, owner_id, work_id, ordinal, graph_json, graph_digest, created_at)
+        "INSERT INTO workflow_revisions (revision_id, owner_id, work_id, ordinal, graph_json, graph_digest, created_at)
          VALUES (?, 'operator', ?, 1, ?, 'digest_1', '2026-09-26T00:00:00Z')",
     )
     .bind(rev_id)
@@ -247,13 +245,12 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(project_plans["items"].as_array().map(|a| a.len()), Some(0));
 
-    // But the plan itself still exists in orchestration_works
-    let exists: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM orchestration_works WHERE work_id=?)")
-            .bind(plan_id)
-            .fetch_one(&pool)
-            .await
-            .expect("query scalar");
+    // But the plan itself still exists in works
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM works WHERE work_id=?)")
+        .bind(plan_id)
+        .fetch_one(&pool)
+        .await
+        .expect("query scalar");
     assert!(exists, "underlying plan must not be deleted when unlinking");
 
     // 9. Folder management for project

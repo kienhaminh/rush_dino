@@ -2,7 +2,7 @@ use std::{collections::HashSet, fs, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use rushdino_common::{models::MAIN_CONVERSATION_ID, AppError, Result};
+use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, Result};
 
 /// Represents a named agent template stored as a TOML or Markdown file.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -129,16 +129,16 @@ impl AgentManager {
 
     /// Rejects names that could escape the agents directory via path traversal,
     /// or whose conversation id (lowercased, spaces to dashes) would collide
-    /// with the operator's main conversation.
+    /// with the operator's desktop conversation.
     fn validate_name(name: &str) -> Result<()> {
         if name.is_empty() || name.contains('/') || name.contains('\\') || name.starts_with('.') {
             return Err(AppError::Validation(format!(
                 "invalid agent name: {name:?}"
             )));
         }
-        if name.to_lowercase().replace(' ', "-") == MAIN_CONVERSATION_ID {
+        if name.to_lowercase().replace(' ', "-") == DESKTOP_CONVERSATION_ID {
             return Err(AppError::Validation(format!(
-                "agent name {name:?} is reserved for the main conversation"
+                "agent name {name:?} is reserved for the desktop conversation"
             )));
         }
         Ok(())

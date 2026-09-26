@@ -237,8 +237,8 @@ async fn compaction_marker_appears_after_context_overflow() {
 
     let (app, pool) = create_live_app(&home, &live_provider).await;
 
-    // 1. All chat runs land in the single main conversation.
-    let session_id = "main".to_owned();
+    // 1. All chat runs land in the desktop conversation.
+    let session_id = "desktop".to_owned();
 
     // 2. Seed 20 messages with 400 chars each.
     //    Estimated tokens: 20 * (400/4) = 2 000, which exceeds the 75 % threshold

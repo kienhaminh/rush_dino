@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use rushdino_common::{
-    models::{Message, Role, MAIN_CONVERSATION_ID},
+    models::{Message, Role, DESKTOP_CONVERSATION_ID},
     AppError, Result,
 };
 use rushdino_providers::{types::ChatResponse, Provider};
@@ -39,9 +39,10 @@ async fn run_session_turn(
     conversation_id: &str,
     input: &str,
 ) -> Result<ChatResponse> {
-    if conversation_id == MAIN_CONVERSATION_ID {
+    if conversation_id == DESKTOP_CONVERSATION_ID {
         return Err(AppError::Validation(
-            "cannot send to the main conversation from a tool; reply directly instead".to_owned(),
+            "cannot send to the desktop conversation from a tool; reply directly instead"
+                .to_owned(),
         ));
     }
     let registry = deps
@@ -217,9 +218,9 @@ impl Tool for SessionManageTool {
                         .ok_or_else(|| {
                             AppError::Validation("sessionId is required for 'delete'".to_owned())
                         })?;
-                if session_id == MAIN_CONVERSATION_ID {
+                if session_id == DESKTOP_CONVERSATION_ID {
                     return Err(AppError::Validation(
-                        "Cannot delete the main session".to_owned(),
+                        "Cannot delete the desktop conversation".to_owned(),
                     ));
                 }
                 self.conversation.delete_conversation(session_id).await?;
@@ -475,7 +476,7 @@ mod tests {
                 .iter()
                 .map(|c| c.id.as_str())
                 .collect::<std::collections::BTreeSet<_>>(),
-            std::collections::BTreeSet::from(["desktop", MAIN_CONVERSATION_ID]),
+            std::collections::BTreeSet::from(["desktop", DESKTOP_CONVERSATION_ID]),
             "agent sessions must not leak into the user session list"
         );
 

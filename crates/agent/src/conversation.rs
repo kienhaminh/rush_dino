@@ -22,8 +22,6 @@ pub struct ConversationRecord {
 struct ConversationIdentity<'a> {
     owner_id: &'a str,
     source: &'a str,
-    external_chat_id: &'a str,
-    external_thread_id: &'a str,
     kind: ConversationKind,
 }
 
@@ -53,8 +51,6 @@ impl ConversationManager {
             ConversationIdentity {
                 owner_id: "local",
                 source: "agent",
-                external_chat_id: "",
-                external_thread_id: "",
                 kind: ConversationKind::Agent,
             },
         )
@@ -74,8 +70,6 @@ impl ConversationManager {
             ConversationIdentity {
                 owner_id,
                 source,
-                external_chat_id: "",
-                external_thread_id: "",
                 kind: ConversationKind::User,
             },
         )
@@ -91,9 +85,8 @@ impl ConversationManager {
         let now = Utc::now().to_rfc3339();
         sqlx::query(
             "INSERT OR IGNORE INTO conversations \
-             (id, title, created_at, updated_at, archived_at, kind, owner_id, source, \
-              external_chat_id, external_thread_id) \
-             VALUES (?1, ?2, ?3, ?3, NULL, ?4, ?5, ?6, ?7, ?8)",
+             (id, title, created_at, updated_at, archived_at, kind, owner_id, source) \
+             VALUES (?1, ?2, ?3, ?3, NULL, ?4, ?5, ?6)",
         )
         .bind(id)
         .bind(title)
@@ -101,21 +94,12 @@ impl ConversationManager {
         .bind(identity.kind.as_str())
         .bind(identity.owner_id)
         .bind(identity.source)
-        .bind(identity.external_chat_id)
-        .bind(identity.external_thread_id)
         .execute(self.pool.as_ref())
         .await?;
         let conversation = self.get_conversation(id).await?;
         if conversation.owner_id != identity.owner_id
             || conversation.source != identity.source
             || conversation.kind != identity.kind
-            || conversation.external_chat_id.as_deref().unwrap_or_default()
-                != identity.external_chat_id
-            || conversation
-                .external_thread_id
-                .as_deref()
-                .unwrap_or_default()
-                != identity.external_thread_id
         {
             return Err(AppError::Validation(
                 "conversation ID already belongs to a different identity".to_owned(),
@@ -190,8 +174,7 @@ impl ConversationManager {
 
     pub async fn list_owned_conversations(&self, owner_id: &str) -> Result<Vec<Conversation>> {
         let rows = sqlx::query(
-            "SELECT id, title, created_at, updated_at, owner_id, source, kind, \
-                    external_chat_id, external_thread_id \
+            "SELECT id, title, created_at, updated_at, owner_id, source, kind \
              FROM conversations WHERE owner_id = ?1 AND kind = 'user' \
              ORDER BY updated_at DESC",
         )
@@ -204,8 +187,7 @@ impl ConversationManager {
 
     pub async fn list_agent_conversations(&self) -> Result<Vec<Conversation>> {
         let rows = sqlx::query(
-            "SELECT id, title, created_at, updated_at, owner_id, source, kind, \
-                    external_chat_id, external_thread_id FROM conversations \
+            "SELECT id, title, created_at, updated_at, owner_id, source, kind FROM conversations \
              WHERE kind = 'agent' \
              ORDER BY updated_at DESC LIMIT 50",
         )
@@ -216,8 +198,7 @@ impl ConversationManager {
 
     pub async fn get_conversation(&self, id: &str) -> Result<Conversation> {
         let row = sqlx::query(
-            "SELECT id, title, created_at, updated_at, owner_id, source, kind, \
-                    external_chat_id, external_thread_id \
+            "SELECT id, title, created_at, updated_at, owner_id, source, kind \
              FROM conversations WHERE id = ?1",
         )
         .bind(id)
@@ -230,8 +211,7 @@ impl ConversationManager {
 
     pub async fn get_owned_conversation(&self, owner_id: &str, id: &str) -> Result<Conversation> {
         let row = sqlx::query(
-            "SELECT id, title, created_at, updated_at, owner_id, source, kind, \
-                    external_chat_id, external_thread_id \
+            "SELECT id, title, created_at, updated_at, owner_id, source, kind \
              FROM conversations WHERE owner_id = ?1 AND id = ?2 AND kind = 'user'",
         )
         .bind(owner_id)
@@ -244,8 +224,7 @@ impl ConversationManager {
 
     pub async fn get_conversation_record(&self, id: &str) -> Result<ConversationRecord> {
         let row = sqlx::query(
-            "SELECT id, title, created_at, updated_at, archived_at, owner_id, source, kind, \
-                    external_chat_id, external_thread_id \
+            "SELECT id, title, created_at, updated_at, archived_at, owner_id, source, kind \
              FROM conversations WHERE id = ?1",
         )
         .bind(id)
@@ -267,12 +246,11 @@ impl ConversationManager {
 
     pub async fn delete_conversation(&self, id: &str) -> Result<()> {
         let mut tx = self.pool.begin().await?;
-        let has_durable_plan: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM orchestration_works WHERE conversation_id = ?1)",
-        )
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
+        let has_durable_plan: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM works WHERE conversation_id = ?1)")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
         if has_durable_plan {
             return Err(AppError::Validation(
                 "conversation cannot be deleted because durable Plan references it".to_owned(),
@@ -286,10 +264,6 @@ impl ConversationManager {
         if deleted.rows_affected() == 0 {
             return Err(AppError::NotFound(format!("conversation {id} not found")));
         }
-        sqlx::query("DELETE FROM gateway_sessions WHERE conversation_id = ?1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
         tx.commit().await?;
         Ok(())
     }
@@ -496,10 +470,9 @@ mod tests {
 
         let user = manager.list_conversations().await.expect("list user");
         let user_ids: Vec<&str> = user.iter().map(|c| c.id.as_str()).collect();
-        assert!(user_ids.contains(&"main"));
         assert!(user_ids.contains(&"desktop"));
         assert!(user_ids.contains(&"desktop-extra"));
-        assert_eq!(user.len(), 3);
+        assert_eq!(user.len(), 2);
         let agent = manager
             .list_agent_conversations()
             .await
@@ -528,16 +501,13 @@ mod tests {
             .await
             .expect("create source conversation");
         sqlx::query(
-            "INSERT INTO orchestration_works (
+            "INSERT INTO works (
                 work_id, owner_id, command_id, request, objective, criteria_json,
-                workspace_profile_id, base_ref, base_commit, scope_profile_id,
-                budget_profile_id, conversation_id, policy_snapshot_json,
-                budget_limits_json, deadline_at, state, reason, work_version,
-                event_cursor, run_id, revision_id, created_at, updated_at
+                conversation_id, admission_json, budget_limits_json, deadline_at,
+                state, reason, work_version, event_cursor, revision_id, created_at, updated_at
              ) VALUES (
-                'work-1', 'local', 'command-1', 'request', NULL, '[]',
-                'workspace', 'main', 'commit', 'scope', 'budget', ?1, '{}',
-                '{}', '2099-01-01T00:00:00Z', 'completed', '', 1, 1, NULL,
+                'work-1', 'local', 'command-1', 'request', NULL, '[]', ?1, '{}',
+                '{}', '2099-01-01T00:00:00Z', 'completed', '', 1, 1,
                 NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
              )",
         )

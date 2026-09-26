@@ -222,11 +222,11 @@ pub async fn build_app(
             "/api/projects/:id/folders/:folder_id",
             axum::routing::delete(routes::projects::delete_project_folder),
         )
-        .route("/api/plans", get(orchestration::graph_api::list))
-        .route("/api/plans/:id", get(orchestration::graph_api::get))
+        .route("/api/plans", get(orchestration::plans_api::list))
+        .route("/api/plans/:id", get(orchestration::plans_api::get))
         .route(
             "/api/plans/:id/commands",
-            post(orchestration::graph_api::command),
+            post(orchestration::plans_api::command),
         )
         .route(
             "/api/conversations/:id",
@@ -339,8 +339,7 @@ pub async fn run_server() -> Result<()> {
     let config = Arc::new(AppConfig::load_and_reconcile()?);
     let credentials = Arc::new(CredentialsConfig::load()?);
 
-    let pool = Arc::new(db::init_pool(&config.db_path).await?);
-    db::run_migrations(pool.as_ref()).await?;
+    let pool = Arc::new(db::open_and_migrate(&config.db_path).await?);
 
     let app = build_app(
         config.clone(),

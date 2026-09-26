@@ -78,20 +78,19 @@ async fn set_state(
     state: &str,
     reason: &str,
 ) -> Result<(), StoreError> {
-    sqlx::query("UPDATE orchestration_works SET state=?,reason=? WHERE owner_id=? AND work_id=?")
+    sqlx::query("UPDATE works SET state=?,reason=? WHERE owner_id=? AND work_id=?")
         .bind(state)
         .bind(reason)
         .bind(owner)
         .bind(work)
         .execute(&mut **tx)
         .await?;
-    let revision: String = sqlx::query_scalar(
-        "SELECT revision_id FROM orchestration_works WHERE owner_id=? AND work_id=?",
-    )
-    .bind(owner)
-    .bind(work)
-    .fetch_one(&mut **tx)
-    .await?;
+    let revision: String =
+        sqlx::query_scalar("SELECT revision_id FROM works WHERE owner_id=? AND work_id=?")
+            .bind(owner)
+            .bind(work)
+            .fetch_one(&mut **tx)
+            .await?;
     events::bump_plan(
         tx,
         owner,

@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use rushdino_common::{
-    models::{ConversationKind, Message, Role, MAIN_CONVERSATION_ID},
+    models::{ConversationKind, Message, Role, DESKTOP_CONVERSATION_ID},
     AppError, Result,
 };
 use rushdino_providers::Provider;
@@ -43,9 +43,9 @@ pub struct AgentTurnCtx {
 }
 
 async fn run_agent_turn(ctx: AgentTurnCtx, conversation_id: &str, input: &str) -> Result<String> {
-    if conversation_id == MAIN_CONVERSATION_ID {
+    if conversation_id == DESKTOP_CONVERSATION_ID {
         return Err(AppError::Validation(
-            "scheduled agent turns cannot target the main conversation".to_owned(),
+            "scheduled agent turns cannot target the desktop conversation".to_owned(),
         ));
     }
     match ctx.conversation.get_conversation(conversation_id).await {
@@ -309,9 +309,6 @@ pub fn cron_manage_tool(
                                     let reply = run_agent_turn(ctx.clone(), &session_id, message).await?;
                                     Ok((json!({"sessionId": session_id, "reply": reply}), Some(session_id), None, "agent turn completed"))
                                 }
-                                CronTargetInput::WorkflowRun { .. } => Err(AppError::Validation(
-                                    "legacy workflow cron targets are archived and cannot run".into(),
-                                )),
                             }
                         }
                         .await;
@@ -392,9 +389,6 @@ async fn validate_target(
             }
             Ok(())
         }
-        CronTargetInput::WorkflowRun { .. } => Err(AppError::Validation(
-            "legacy workflow cron targets are archived; create a new plan_run target".into(),
-        )),
     }
 }
 
@@ -432,9 +426,9 @@ async fn inspect_plan_from_tool_context(
 }
 
 async fn validate_agent_turn_conversation(ctx: &AgentTurnCtx, conversation_id: &str) -> Result<()> {
-    if conversation_id == MAIN_CONVERSATION_ID {
+    if conversation_id == DESKTOP_CONVERSATION_ID {
         return Err(AppError::Validation(
-            "scheduled agent turns cannot target the main conversation".to_owned(),
+            "scheduled agent turns cannot target the desktop conversation".to_owned(),
         ));
     }
     match ctx.conversation.get_conversation(conversation_id).await {

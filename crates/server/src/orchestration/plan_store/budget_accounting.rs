@@ -2,7 +2,7 @@
 use super::{BudgetReservation, StoreError};
 use chrono::{DateTime, Utc};
 use sqlx::{sqlite::SqliteRow, Row};
-pub(super) const RESERVATIONS: &str = "SELECT reservation_id, kind, planning, tokens_reserved, estimated_cost_micro_usd, process_slots, deadline_at, status, launched, actual_tokens, actual_cost_micro_usd FROM orchestration_budget_ledger WHERE owner_id = ? AND work_id = ?";
+pub(super) const RESERVATIONS: &str = "SELECT reservation_id, kind, planning, tokens_reserved, estimated_cost_micro_usd, process_slots, deadline_at, status, launched, actual_tokens, actual_cost_micro_usd FROM work_budget_ledger WHERE owner_id = ? AND work_id = ?";
 
 #[cfg(test)]
 pub(super) async fn summary_tx(

@@ -49,13 +49,6 @@ pub enum CronTargetInput {
         plan_id: String,
         input: Option<String>,
     },
-    /// Read-only compatibility for pre-graph cron rows. Migration 024 pauses
-    /// these targets and cron execution never dispatches them.
-    WorkflowRun {
-        workflow_id: String,
-        input: Option<String>,
-        triggered_by: Option<String>,
-    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -145,8 +138,6 @@ pub struct CronRunRecord {
     pub error: Option<String>,
     pub session_id: Option<String>,
     pub plan_id: Option<String>,
-    /// Kept for archived cron receipt history from the legacy plan runner.
-    pub workflow_run_id: Option<String>,
     pub started_at: String,
     pub completed_at: Option<String>,
     pub created_at: String,
@@ -334,12 +325,6 @@ impl CronManager {
 
     async fn set_enabled_state(&self, id: &str, enabled: bool) -> Result<CronJobRecord> {
         let job = self.get_job(id).await?;
-        if enabled && matches!(&job.target, CronTargetInput::WorkflowRun { .. }) {
-            return Err(AppError::Validation(
-                "legacy workflow cron targets are archived; create a new plan_run target"
-                    .to_owned(),
-            ));
-        }
         let has_open_run: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM cron_job_runs WHERE job_id=? AND completed_at IS NULL)",
         )
@@ -383,7 +368,7 @@ impl CronManager {
             SELECT id, name, description, schedule_kind, schedule_payload, timezone, target_kind, target_payload,
                    enabled, reentrant, state, last_run_at, next_run_at, last_error, created_at, updated_at
             FROM cron_jobs
-            WHERE enabled = 1 AND target_kind != 'workflow_run'
+            WHERE enabled = 1
               AND next_run_at IS NOT NULL AND next_run_at <= ?1 AND state != 'running'
               AND (reentrant != 0 OR NOT EXISTS (SELECT 1 FROM cron_job_runs r WHERE r.job_id=cron_jobs.id AND r.completed_at IS NULL))
             ORDER BY next_run_at ASC
@@ -447,8 +432,8 @@ impl CronManager {
         let run_id = Uuid::new_v4().to_string();
         sqlx::query(
             r#"
-            INSERT INTO cron_job_runs (id, job_id, status, trigger_kind, summary, error, session_id, workflow_run_id, work_id, started_at, completed_at, created_at)
-            VALUES (?1, ?2, 'running', ?3, NULL, NULL, NULL, NULL, NULL, ?4, NULL, ?5)
+            INSERT INTO cron_job_runs (id, job_id, status, trigger_kind, summary, error, session_id, work_id, started_at, completed_at, created_at)
+            VALUES (?1, ?2, 'running', ?3, NULL, NULL, NULL, NULL, ?4, NULL, ?5)
             "#,
         )
         .bind(&run_id)
@@ -672,7 +657,7 @@ impl CronManager {
     pub async fn list_runs(&self, job_id: &str, limit: i64) -> Result<Vec<CronRunRecord>> {
         let rows = sqlx::query(
             r#"
-            SELECT id, job_id, status, trigger_kind, summary, error, session_id, workflow_run_id, work_id, started_at, completed_at, created_at
+            SELECT id, job_id, status, trigger_kind, summary, error, session_id, work_id, started_at, completed_at, created_at
             FROM cron_job_runs
             WHERE job_id = ?1
             ORDER BY started_at DESC
@@ -699,14 +684,13 @@ fn target_kind(target: &CronTargetInput) -> &'static str {
     match target {
         CronTargetInput::AgentTurn { .. } => "agent_turn",
         CronTargetInput::PlanRun { .. } => "plan_run",
-        CronTargetInput::WorkflowRun { .. } => "workflow_run",
     }
 }
 
 fn target_plan_id(target: &CronTargetInput) -> Option<&str> {
     match target {
         CronTargetInput::PlanRun { plan_id, .. } => Some(plan_id),
-        CronTargetInput::AgentTurn { .. } | CronTargetInput::WorkflowRun { .. } => None,
+        CronTargetInput::AgentTurn { .. } => None,
     }
 }
 
@@ -753,12 +737,6 @@ fn validate_target(target: &CronTargetInput) -> Result<()> {
                     "plan_run target requires plan_id".to_owned(),
                 ));
             }
-        }
-        CronTargetInput::WorkflowRun { .. } => {
-            return Err(AppError::Validation(
-                "legacy workflow cron targets are archived; create a new plan_run target"
-                    .to_owned(),
-            ));
         }
     }
     Ok(())
@@ -850,7 +828,6 @@ fn map_cron_run(row: sqlx::sqlite::SqliteRow) -> Result<CronRunRecord> {
         error: row.get("error"),
         session_id: row.get("session_id"),
         plan_id: row.get("work_id"),
-        workflow_run_id: row.get("workflow_run_id"),
         started_at: row.get("started_at"),
         completed_at: row.get("completed_at"),
         created_at: row.get("created_at"),

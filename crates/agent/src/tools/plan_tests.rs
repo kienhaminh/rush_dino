@@ -53,42 +53,51 @@ fn context(delegation_depth: u8) -> ToolExecutionContext {
 }
 
 #[tokio::test]
-async fn forwards_trusted_execution_and_tool_call_identity_with_structured_result() {
+async fn forwards_supported_actions_with_context_identity_and_structured_result() {
     let broker = Arc::new(MockBroker::default());
     let tool = PlanTool::new(broker.clone());
-    let args = json!({
-        "action": "create",
-        "graph": {
-            "schemaVersion": 2,
-            "objective": "Prepare a launch brief",
-            "criteria": ["Brief includes sources"],
-            "nodes": [],
-            "maxConcurrency": 1
-        }
-    });
+    let cases = [
+        json!({
+            "action": "create",
+            "graph": {
+                "schemaVersion": 2,
+                "objective": "Prepare a launch brief",
+                "criteria": ["Brief includes sources"],
+                "nodes": [],
+                "maxConcurrency": 1
+            }
+        }),
+        json!({"action": "nodes", "planId": "plan-1"}),
+        json!({"action": "node_attempts", "planId": "plan-1", "nodeId": "collect", "limit": 10}),
+        json!({"action": "events", "planId": "plan-1", "cursor": 3, "limit": 50}),
+    ];
 
-    let output = with_tool_execution_context(
-        context(0),
-        with_tool_call_id("provider-call-17".to_owned(), tool.execute(args.clone())),
-    )
-    .await
-    .unwrap();
+    for args in &cases {
+        let output = with_tool_execution_context(
+            context(0),
+            with_tool_call_id("provider-call-17".to_owned(), tool.execute(args.clone())),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&output).unwrap(),
+            json!({"receipt": "receipt-1", "state": "draft"})
+        );
+    }
 
-    assert_eq!(
-        serde_json::from_str::<Value>(&output).unwrap(),
-        json!({"receipt": "receipt-1", "state": "draft"})
-    );
     let calls = broker.plan_calls.lock().unwrap();
-    assert_eq!(calls.len(), 1);
-    assert_eq!(
-        calls[0].0,
-        PlanToolContext {
-            conversation_id: "conversation-1".to_owned(),
-            run_id: "run-1".to_owned(),
-            tool_call_id: "provider-call-17".to_owned(),
-        }
-    );
-    assert_eq!(calls[0].1, args);
+    assert_eq!(calls.len(), cases.len());
+    for (index, args) in cases.iter().enumerate() {
+        assert_eq!(
+            calls[index].0,
+            PlanToolContext {
+                conversation_id: "conversation-1".to_owned(),
+                run_id: "run-1".to_owned(),
+                tool_call_id: "provider-call-17".to_owned(),
+            }
+        );
+        assert_eq!(&calls[index].1, args);
+    }
 }
 
 #[tokio::test]
@@ -150,24 +159,40 @@ async fn forwards_independent_tool_call_ids_without_crossing_concurrent_scopes()
 }
 
 #[tokio::test]
-async fn rejects_actor_and_unknown_arguments_before_broker_call() {
+async fn rejects_invalid_arguments_before_broker_call() {
     let broker = Arc::new(MockBroker::default());
     let tool = PlanTool::new(broker.clone());
-
-    let error = with_tool_execution_context(
-        context(0),
-        with_tool_call_id(
-            "call-1".to_owned(),
-            tool.execute(json!({
-                "action": "create",
-                "actorId": "operator",
-                "graph": {}
-            })),
+    let cases = [
+        (
+            json!({"action": "create", "actorId": "operator", "graph": {}}),
+            "unknown plan argument: actorId",
         ),
-    )
-    .await
-    .unwrap_err();
-    assert!(error.to_string().contains("unknown work argument: actorId"));
+        (
+            json!({"action": "node_attempts", "planId": "plan-1"}),
+            "nodeId is required",
+        ),
+        (
+            json!({"action": "events", "planId": "plan-1", "limit": 101}),
+            "between 1 and 100",
+        ),
+        (
+            json!({"action": "nodes", "planId": "plan-1", "graph": {}}),
+            "unknown plan argument: graph",
+        ),
+    ];
+
+    for (index, (args, expected)) in cases.iter().enumerate() {
+        let error = with_tool_execution_context(
+            context(0),
+            with_tool_call_id(format!("call-{index}"), tool.execute(args.clone())),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error.to_string().contains(expected),
+            "case {index}: {error}"
+        );
+    }
     assert!(broker.plan_calls.lock().unwrap().is_empty());
 }
 
@@ -179,7 +204,18 @@ fn tool_schema_exposes_only_plan_command_fields() {
 
     assert!(properties.contains_key("action"));
     assert!(properties.contains_key("graph"));
+    assert!(properties.contains_key("nodeId"));
+    assert!(properties.contains_key("cursor"));
     assert!(!properties.contains_key("actorId"));
     assert!(!properties.contains_key("conversationId"));
     assert_eq!(schema["additionalProperties"], false);
+    let actions = schema["properties"]["action"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>();
+    assert!(actions.contains(&"nodes"));
+    assert!(actions.contains(&"node_attempts"));
+    assert!(actions.contains(&"events"));
 }

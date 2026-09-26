@@ -24,7 +24,7 @@ impl PlanStore {
         )
         .map_err(|_| StoreError::invalid("invalid_graph_command"))?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        if let Some(row) = sqlx::query("SELECT payload_digest,response_json FROM orchestration_command_receipts WHERE owner_id=? AND work_id=? AND command_id=?")
+        if let Some(row) = sqlx::query("SELECT payload_digest,response_json FROM work_command_receipts WHERE owner_id=? AND work_id=? AND command_id=?")
             .bind(owner).bind(work).bind(&command.command_id).fetch_optional(&mut *tx).await? {
             if row.get::<String,_>("payload_digest") != digest {return Err(StoreError::conflict("command_content_conflict"));}
             let mut response: Value=serde_json::from_str(&row.get::<String,_>("response_json")).map_err(|_| StoreError::Corrupt("graph receipt"))?;
@@ -46,19 +46,18 @@ impl PlanStore {
                 .graph
                 .as_ref()
                 .ok_or(StoreError::invalid("graph_required"))?;
-            let exists: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM orchestration_works WHERE work_id=?)",
-            )
-            .bind(work)
-            .fetch_one(&mut *tx)
-            .await?;
+            let exists: bool =
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM works WHERE work_id=?)")
+                    .bind(work)
+                    .fetch_one(&mut *tx)
+                    .await?;
             if exists {
                 return Err(StoreError::conflict("plan_id_exists"));
             }
             let revision = uuid::Uuid::new_v4().to_string();
             let deadline =
                 stamp(now() + chrono::Duration::seconds(budget().max_wall_time_seconds as i64));
-            sqlx::query("INSERT INTO orchestration_works (work_id,owner_id,command_id,request,objective,criteria_json,workspace_profile_id,base_ref,base_commit,scope_profile_id,budget_profile_id,conversation_id,policy_snapshot_json,budget_limits_json,deadline_at,state,reason,work_version,event_cursor,revision_id,created_at,updated_at) VALUES (?,?,?,?,?,?,'none','none','none','workflow_content','workflow_default',?,?,?,?,'queued','draft',1,1,?,?,?)")
+            sqlx::query("INSERT INTO works (work_id,owner_id,command_id,request,objective,criteria_json,conversation_id,admission_json,budget_limits_json,deadline_at,state,reason,work_version,event_cursor,revision_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,'queued','draft',1,1,?,?,?)")
                 .bind(work).bind(owner).bind(&command.command_id).bind(&graph.objective).bind(&graph.objective).bind(encode(&graph.criteria)?)
                 .bind(admission.conversation_id).bind(encode(&json!({"kind":"workflow_graph","providerProfileId":admission.provider_profile_id,"model":admission.model,"sourceRunId":admission.source_run_id,"capabilities":["agent"]}))?).bind(encode(&budget())?).bind(deadline).bind(&revision).bind(&at).bind(&at).execute(&mut *tx).await?;
             insert_revision(&mut tx, owner, work, &revision, graph).await?;
@@ -73,7 +72,7 @@ impl PlanStore {
             )
             .await?;
         } else {
-            let row=sqlx::query("SELECT w.state,w.reason,w.work_version,w.revision_id FROM orchestration_works w JOIN orchestration_graph_revisions g ON g.revision_id=w.revision_id WHERE w.owner_id=? AND w.work_id=?")
+            let row=sqlx::query("SELECT w.state,w.reason,w.work_version,w.revision_id FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.owner_id=? AND w.work_id=?")
                 .bind(owner).bind(work).fetch_optional(&mut *tx).await?.ok_or(StoreError::NotFound)?;
             if row.get::<i64, _>("work_version") as u64 != command.expected_version {
                 return Err(StoreError::conflict("version_conflict"));
@@ -81,7 +80,7 @@ impl PlanStore {
             let state: String = row.get("state");
             let reason: String = row.get("reason");
             let revision: String = row.get("revision_id");
-            let pending:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM orchestration_graph_attempts WHERE work_id=? AND status IN ('running','unknown'))").bind(work).fetch_one(&mut *tx).await?;
+            let pending:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM workflow_attempts WHERE work_id=? AND status IN ('running','unknown'))").bind(work).fetch_one(&mut *tx).await?;
             if command.action != GraphAction::Revise && command.graph.is_some() {
                 return Err(StoreError::invalid("unexpected_graph"));
             }
@@ -105,11 +104,11 @@ impl PlanStore {
                 GraphAction::Reconcile
                     if matches!(state.as_str(), "unknown" | "failed" | "cancelling") =>
                 {
-                    let running:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM orchestration_graph_attempts WHERE work_id=? AND status='running')").bind(work).fetch_one(&mut *tx).await?;
+                    let running:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM workflow_attempts WHERE work_id=? AND status='running')").bind(work).fetch_one(&mut *tx).await?;
                     if running {
                         return Err(StoreError::conflict("attempts_still_running"));
                     }
-                    let attempts:Vec<String>=sqlx::query_scalar("SELECT attempt_id FROM orchestration_graph_attempts WHERE owner_id=? AND work_id=? AND status='unknown'").bind(owner).bind(work).fetch_all(&mut *tx).await?;
+                    let attempts:Vec<String>=sqlx::query_scalar("SELECT attempt_id FROM workflow_attempts WHERE owner_id=? AND work_id=? AND status='unknown'").bind(owner).bind(work).fetch_all(&mut *tx).await?;
                     if attempts.is_empty() {
                         return Err(StoreError::conflict("no_unknown_attempts"));
                     }
@@ -127,18 +126,18 @@ impl PlanStore {
                             },
                         )
                         .await?;
-                        sqlx::query("UPDATE orchestration_graph_attempts SET status='failed',error='operator discarded unavailable provider result; usage unknown',completed_at=? WHERE attempt_id=? AND status='unknown'").bind(&at).bind(&attempt).execute(&mut *tx).await?;
+                        sqlx::query("UPDATE workflow_attempts SET status='failed',error='operator discarded unavailable provider result; usage unknown',completed_at=? WHERE attempt_id=? AND status='unknown'").bind(&at).bind(&attempt).execute(&mut *tx).await?;
                     }
                     ("failed", "provider_result_discarded")
                 }
                 GraphAction::Retry if state == "failed" && !pending => {
                     let graph = load_graph(&mut tx, &revision).await?;
-                    let verifier_attempts:i64=sqlx::query_scalar("SELECT COUNT(*) FROM orchestration_graph_attempts WHERE revision_id=? AND node_id='__verify'").bind(&revision).fetch_one(&mut *tx).await?;
+                    let verifier_attempts:i64=sqlx::query_scalar("SELECT COUNT(*) FROM workflow_attempts WHERE revision_id=? AND node_id='__verify'").bind(&revision).fetch_one(&mut *tx).await?;
                     if verifier_attempts >= 2 {
                         return Err(StoreError::conflict("verification_attempt_limit_reached"));
                     }
                     for node in &graph.nodes {
-                        let (count,success):(i64,i64)=sqlx::query_as("SELECT COUNT(*),COALESCE(MAX(status='succeeded'),0) FROM orchestration_graph_attempts WHERE revision_id=? AND node_id=?").bind(&revision).bind(&node.id).fetch_one(&mut *tx).await?;
+                        let (count,success):(i64,i64)=sqlx::query_as("SELECT COUNT(*),COALESCE(MAX(status='succeeded'),0) FROM workflow_attempts WHERE revision_id=? AND node_id=?").bind(&revision).bind(&node.id).fetch_one(&mut *tx).await?;
                         if success == 0 && count >= i64::from(node.max_attempts) {
                             return Err(StoreError::conflict("node_attempt_limit_reached"));
                         }
@@ -157,17 +156,22 @@ impl PlanStore {
                         .ok_or(StoreError::invalid("graph_required"))?;
                     let revision = uuid::Uuid::new_v4().to_string();
                     insert_revision(&mut tx, owner, work, &revision, graph).await?;
-                    sqlx::query("UPDATE orchestration_works SET revision_id=? WHERE owner_id=? AND work_id=?").bind(&revision).bind(owner).bind(work).execute(&mut *tx).await?;
+                    sqlx::query("UPDATE works SET revision_id=? WHERE owner_id=? AND work_id=?")
+                        .bind(&revision)
+                        .bind(owner)
+                        .bind(work)
+                        .execute(&mut *tx)
+                        .await?;
                     ("queued", "draft")
                 }
                 _ => return Err(StoreError::conflict("invalid_plan_transition")),
             };
             set_state(&mut tx, owner, work, next, reason).await?;
         }
-        let row=sqlx::query("SELECT state,reason,work_version,event_cursor,revision_id FROM orchestration_works WHERE work_id=? AND owner_id=?").bind(work).bind(owner).fetch_one(&mut *tx).await?;
+        let row=sqlx::query("SELECT state,reason,work_version,event_cursor,revision_id FROM works WHERE work_id=? AND owner_id=?").bind(work).bind(owner).fetch_one(&mut *tx).await?;
         let receipt = uuid::Uuid::new_v4().to_string();
         let response = json!({"planId":work,"state":row.get::<String,_>("state"),"reason":row.get::<String,_>("reason"),"planVersion":row.get::<i64,_>("work_version"),"eventCursor":row.get::<i64,_>("event_cursor"),"revisionId":row.get::<String,_>("revision_id"),"receipt":{"receiptId":receipt,"commandId":command.command_id,"committedAt":at},"replayed":false,"uiTarget":format!("rushdino://plans/{work}")});
-        sqlx::query("INSERT INTO orchestration_command_receipts (receipt_id,owner_id,work_id,command_id,operation,canonicalization_version,payload_digest,verdict,response_json,committed_at) VALUES (?,?,?,?,'work_graph',1,?,'accepted',?,?)")
+        sqlx::query("INSERT INTO work_command_receipts (receipt_id,owner_id,work_id,command_id,operation,payload_digest,verdict,response_json,committed_at) VALUES (?,?,?,?,'work_graph',?,'accepted',?,?)")
             .bind(receipt).bind(owner).bind(work).bind(&command.command_id).bind(digest).bind(encode(&response)?).bind(at).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(response)
@@ -182,12 +186,12 @@ async fn insert_revision(
     graph: &PlanGraph,
 ) -> Result<(), StoreError> {
     let ordinal: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(MAX(ordinal),0)+1 FROM orchestration_graph_revisions WHERE work_id=?",
+        "SELECT COALESCE(MAX(ordinal),0)+1 FROM workflow_revisions WHERE work_id=?",
     )
     .bind(work)
     .fetch_one(&mut **tx)
     .await?;
-    sqlx::query("INSERT INTO orchestration_graph_revisions (revision_id,owner_id,work_id,ordinal,graph_json,graph_digest,created_at) VALUES (?,?,?,?,?,?,?)").bind(id).bind(owner).bind(work).bind(ordinal).bind(encode(graph)?).bind(plan_graph_digest(graph).map_err(|_|StoreError::invalid("invalid_graph"))?).bind(stamp(now())).execute(&mut **tx).await?;
+    sqlx::query("INSERT INTO workflow_revisions (revision_id,owner_id,work_id,ordinal,graph_json,graph_digest,created_at) VALUES (?,?,?,?,?,?,?)").bind(id).bind(owner).bind(work).bind(ordinal).bind(encode(graph)?).bind(plan_graph_digest(graph).map_err(|_|StoreError::invalid("invalid_graph"))?).bind(stamp(now())).execute(&mut **tx).await?;
     Ok(())
 }
 
@@ -195,12 +199,11 @@ pub(super) async fn load_graph(
     tx: &mut Transaction<'_, Sqlite>,
     revision: &str,
 ) -> Result<PlanGraph, StoreError> {
-    let row = sqlx::query(
-        "SELECT graph_json,graph_digest FROM orchestration_graph_revisions WHERE revision_id=?",
-    )
-    .bind(revision)
-    .fetch_one(&mut **tx)
-    .await?;
+    let row =
+        sqlx::query("SELECT graph_json,graph_digest FROM workflow_revisions WHERE revision_id=?")
+            .bind(revision)
+            .fetch_one(&mut **tx)
+            .await?;
     let graph: PlanGraph = serde_json::from_str(&row.get::<String, _>("graph_json"))
         .map_err(|_| StoreError::Corrupt("graph"))?;
     if plan_graph_digest(&graph).map_err(|_| StoreError::Corrupt("graph"))?

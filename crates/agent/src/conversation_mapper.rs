@@ -19,8 +19,6 @@ pub fn map_conversation(row: sqlx::sqlite::SqliteRow) -> Result<Conversation> {
             )));
         }
     };
-    let external_chat_id: String = row.try_get("external_chat_id")?;
-    let external_thread_id: String = row.try_get("external_thread_id")?;
 
     Ok(Conversation {
         id: row.try_get("id")?,
@@ -30,8 +28,6 @@ pub fn map_conversation(row: sqlx::sqlite::SqliteRow) -> Result<Conversation> {
         owner_id: row.try_get("owner_id")?,
         source: row.try_get("source")?,
         kind,
-        external_chat_id: (!external_chat_id.is_empty()).then_some(external_chat_id),
-        external_thread_id: (!external_thread_id.is_empty()).then_some(external_thread_id),
     })
 }
 

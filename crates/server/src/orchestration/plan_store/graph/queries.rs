@@ -9,7 +9,7 @@ impl PlanStore {
         owner: &str,
         conversation: Option<&str>,
     ) -> Result<Value, StoreError> {
-        let rows=sqlx::query("SELECT w.work_id,w.conversation_id,w.state,w.reason,w.work_version,w.revision_id,w.created_at,w.updated_at,g.graph_json FROM orchestration_works w JOIN orchestration_graph_revisions g ON g.revision_id=w.revision_id WHERE w.owner_id=? AND (? IS NULL OR w.conversation_id=?) ORDER BY w.created_at DESC,w.work_id LIMIT 200")
+        let rows=sqlx::query("SELECT w.work_id,w.conversation_id,w.state,w.reason,w.work_version,w.revision_id,w.created_at,w.updated_at,g.graph_json FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.owner_id=? AND (? IS NULL OR w.conversation_id=?) ORDER BY w.created_at DESC,w.work_id LIMIT 200")
             .bind(owner).bind(conversation).bind(conversation).fetch_all(&self.pool).await?;
         let items=rows.into_iter().map(|row| {
             let graph:PlanGraph=serde_json::from_str(&row.get::<String,_>("graph_json")).map_err(|_|StoreError::Corrupt("graph"))?;
@@ -20,10 +20,10 @@ impl PlanStore {
 
     pub(crate) async fn graph_get(&self, owner: &str, work: &str) -> Result<Value, StoreError> {
         let mut tx = self.pool.begin().await?;
-        let row=sqlx::query("SELECT w.* FROM orchestration_works w JOIN orchestration_graph_revisions g ON g.revision_id=w.revision_id WHERE w.owner_id=? AND w.work_id=?").bind(owner).bind(work).fetch_optional(&mut *tx).await?.ok_or(StoreError::NotFound)?;
+        let row=sqlx::query("SELECT w.* FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.owner_id=? AND w.work_id=?").bind(owner).bind(work).fetch_optional(&mut *tx).await?.ok_or(StoreError::NotFound)?;
         let revision: String = row.get("revision_id");
         let graph = commands::load_graph(&mut tx, &revision).await?;
-        let rows=sqlx::query("SELECT * FROM orchestration_graph_attempts WHERE owner_id=? AND work_id=? ORDER BY started_at,attempt_id").bind(owner).bind(work).fetch_all(&mut *tx).await?;
+        let rows=sqlx::query("SELECT * FROM workflow_attempts WHERE owner_id=? AND work_id=? ORDER BY started_at,attempt_id").bind(owner).bind(work).fetch_all(&mut *tx).await?;
         let pending = rows
             .iter()
             .any(|r| matches!(r.get::<String, _>("status").as_str(), "running" | "unknown"));
@@ -81,5 +81,142 @@ impl PlanStore {
         let result = json!({"planId":work,"objective":graph.objective,"state":state,"reason":reason,"planVersion":row.get::<i64,_>("work_version"),"eventCursor":row.get::<i64,_>("event_cursor"),"revisionId":revision,"conversationId":row.get::<Option<String>,_>("conversation_id"),"createdAt":row.get::<String,_>("created_at"),"updatedAt":row.get::<String,_>("updated_at"),"graph":graph,"verificationMethod":"model_assessed_with_source_quotes","attempts":attempts,"availableActions":actions,"uiTarget":format!("rushdino://plans/{work}")});
         tx.commit().await?;
         Ok(result)
+    }
+
+    /// Per-node status on the current revision. A node is `succeeded` once any
+    /// attempt on this revision succeeded; otherwise the latest active or
+    /// terminal attempt decides between `running`, `unknown`, `failed` and
+    /// `pending`. Output blobs stay with `graph_get` and `graph_node_attempts`.
+    pub(crate) async fn graph_nodes(&self, owner: &str, work: &str) -> Result<Value, StoreError> {
+        let mut tx = self.pool.begin().await?;
+        let row = sqlx::query("SELECT revision_id FROM works WHERE owner_id=? AND work_id=?")
+            .bind(owner)
+            .bind(work)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        let revision: Option<String> = row.get("revision_id");
+        let revision = revision.ok_or(StoreError::NotFound)?;
+        let graph = commands::load_graph(&mut tx, &revision).await?;
+        let attempts = sqlx::query(
+            "SELECT node_id,status,error FROM workflow_attempts WHERE owner_id=? AND work_id=? AND revision_id=? ORDER BY ordinal",
+        )
+        .bind(owner)
+        .bind(work)
+        .bind(&revision)
+        .fetch_all(&mut *tx)
+        .await?;
+        let items = graph
+            .nodes
+            .iter()
+            .map(|node| {
+                let node_attempts = attempts
+                    .iter()
+                    .filter(|row| row.get::<String, _>("node_id") == node.id)
+                    .collect::<Vec<_>>();
+                let status = |value: &str| {
+                    node_attempts
+                        .iter()
+                        .any(|row| row.get::<String, _>("status") == value)
+                };
+                let status = if status("succeeded") {
+                    "succeeded"
+                } else if status("running") {
+                    "running"
+                } else if status("unknown") {
+                    "unknown"
+                } else if status("failed") {
+                    "failed"
+                } else {
+                    "pending"
+                };
+                let last_error = node_attempts
+                    .iter()
+                    .rev()
+                    .find_map(|row| row.get::<Option<String>, _>("error"));
+                json!({"nodeId":node.id,"capability":node.capability,"agentId":node.agent_id,"dependsOn":node.depends_on,"inputs":node.inputs,"outputs":node.outputs,"status":status,"attempts":node_attempts.len(),"lastError":last_error})
+            })
+            .collect::<Vec<_>>();
+        tx.commit().await?;
+        Ok(json!({"planId":work,"revisionId":revision,"nodes":items}))
+    }
+
+    /// Attempt history for one node, newest first. Unknown node IDs report an
+    /// empty list; attempt rows are durable and never rewritten.
+    pub(crate) async fn graph_node_attempts(
+        &self,
+        owner: &str,
+        work: &str,
+        node: &str,
+        limit: u64,
+    ) -> Result<Value, StoreError> {
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM works WHERE owner_id=? AND work_id=?)")
+                .bind(owner)
+                .bind(work)
+                .fetch_one(&self.pool)
+                .await?;
+        if !exists {
+            return Err(StoreError::NotFound);
+        }
+        let limit = i64::try_from(limit.clamp(1, 100))
+            .map_err(|_| StoreError::invalid("node_attempt_limit_overflow"))?;
+        let rows = sqlx::query(
+            "SELECT attempt_id,revision_id,node_id,ordinal,status,output,error,output_digest,started_at,completed_at FROM workflow_attempts WHERE owner_id=? AND work_id=? AND node_id=? ORDER BY ordinal DESC LIMIT ?",
+        )
+        .bind(owner)
+        .bind(work)
+        .bind(node)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        let items = rows
+            .iter()
+            .map(|row| json!({"attemptId":row.get::<String,_>("attempt_id"),"revisionId":row.get::<String,_>("revision_id"),"nodeId":row.get::<String,_>("node_id"),"ordinal":row.get::<i64,_>("ordinal"),"status":row.get::<String,_>("status"),"output":row.get::<Option<String>,_>("output"),"error":row.get::<Option<String>,_>("error"),"outputDigest":row.get::<Option<String>,_>("output_digest"),"startedAt":row.get::<String,_>("started_at"),"completedAt":row.get::<Option<String>,_>("completed_at")}))
+            .collect::<Vec<_>>();
+        Ok(json!({"planId":work,"nodeId":node,"attempts":items}))
+    }
+
+    /// Cursor-paged workflow events, oldest first. `after` is exclusive;
+    /// `nextCursor` echoes `after` when no newer event exists.
+    pub(crate) async fn graph_events(
+        &self,
+        owner: &str,
+        work: &str,
+        after: u64,
+        limit: u64,
+    ) -> Result<Value, StoreError> {
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM works WHERE owner_id=? AND work_id=?)")
+                .bind(owner)
+                .bind(work)
+                .fetch_one(&self.pool)
+                .await?;
+        if !exists {
+            return Err(StoreError::NotFound);
+        }
+        let after =
+            i64::try_from(after).map_err(|_| StoreError::invalid("event_cursor_overflow"))?;
+        let limit = i64::try_from(limit.clamp(1, 100))
+            .map_err(|_| StoreError::invalid("event_limit_overflow"))?;
+        let rows = sqlx::query(
+            "SELECT cursor,event_type,payload_json,created_at FROM work_events WHERE owner_id=? AND work_id=? AND cursor>? ORDER BY cursor ASC LIMIT ?",
+        )
+        .bind(owner)
+        .bind(work)
+        .bind(after)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut next_cursor = after;
+        let items = rows
+            .iter()
+            .map(|row| {
+                let cursor: i64 = row.get("cursor");
+                next_cursor = cursor;
+                json!({"cursor":cursor,"eventType":row.get::<String,_>("event_type"),"payload":serde_json::from_str::<Value>(&row.get::<String,_>("payload_json")).unwrap_or(Value::Null),"createdAt":row.get::<String,_>("created_at")})
+            })
+            .collect::<Vec<_>>();
+        Ok(json!({"planId":work,"afterCursor":after,"nextCursor":next_cursor,"events":items}))
     }
 }

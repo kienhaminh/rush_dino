@@ -210,8 +210,8 @@ pub async fn get_project(
     let plan_rows = sqlx::query(
         "SELECT w.work_id, w.conversation_id, w.state, w.reason, w.work_version,
                 w.revision_id, w.created_at, w.updated_at, g.graph_json
-         FROM orchestration_works w
-         JOIN orchestration_graph_revisions g ON g.revision_id = w.revision_id
+         FROM works w
+         JOIN workflow_revisions g ON g.revision_id = w.revision_id
          JOIN project_workflows pw ON pw.work_id = w.work_id
          WHERE pw.project_id = ?
          ORDER BY pw.created_at DESC, w.work_id",
@@ -500,8 +500,8 @@ pub async fn list_project_plans(
     let rows = sqlx::query(
         "SELECT w.work_id, w.conversation_id, w.state, w.reason, w.work_version,
                 w.revision_id, w.created_at, w.updated_at, g.graph_json
-         FROM orchestration_works w
-         JOIN orchestration_graph_revisions g ON g.revision_id = w.revision_id
+         FROM works w
+         JOIN workflow_revisions g ON g.revision_id = w.revision_id
          JOIN project_workflows pw ON pw.work_id = w.work_id
          WHERE pw.project_id = ?
          ORDER BY pw.created_at DESC, w.work_id",
@@ -548,7 +548,7 @@ pub async fn link_project_plan(
     }
 
     let plan_exists: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM orchestration_works WHERE work_id = ?)")
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM works WHERE work_id = ?)")
             .bind(&payload.plan_id)
             .fetch_one(pool.as_ref())
             .await?;

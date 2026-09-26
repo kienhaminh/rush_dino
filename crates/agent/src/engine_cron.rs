@@ -1,6 +1,6 @@
 use chrono::Utc;
 use rushdino_common::{
-    models::{ConversationKind, MAIN_CONVERSATION_ID},
+    models::{ConversationKind, DESKTOP_CONVERSATION_ID},
     AppError, Result,
 };
 
@@ -49,16 +49,13 @@ impl crate::engine::AgentEngine {
                 }
                 Ok(())
             }
-            CronTargetInput::WorkflowRun { .. } => Err(AppError::Validation(
-                "legacy workflow cron targets are archived; create a new plan_run target".into(),
-            )),
         }
     }
 
     async fn validate_agent_turn_conversation(&self, conversation_id: &str) -> Result<()> {
-        if conversation_id == MAIN_CONVERSATION_ID {
+        if conversation_id == DESKTOP_CONVERSATION_ID {
             return Err(AppError::Validation(
-                "scheduled agent turns cannot target the main conversation".into(),
+                "scheduled agent turns cannot target the desktop conversation".into(),
             ));
         }
         match self.conversation.get_conversation(conversation_id).await {
@@ -185,11 +182,6 @@ impl crate::engine::AgentEngine {
                     self.validate_agent_turn_conversation(id).await?;
                 }
             }
-            CronTargetInput::WorkflowRun { .. } => {
-                return Err(AppError::Validation(
-                    "legacy workflow cron targets are archived and cannot run".into(),
-                ));
-            }
         }
 
         let run_id = self
@@ -233,9 +225,6 @@ impl crate::engine::AgentEngine {
                     let _ = self.chat(&conversation, message).await?;
                     Ok((Some(conversation), None, "agent turn completed"))
                 }
-                CronTargetInput::WorkflowRun { .. } => Err(AppError::Validation(
-                    "legacy workflow cron targets are archived and cannot run".into(),
-                )),
             }
         }
         .await;

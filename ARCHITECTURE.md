@@ -44,9 +44,8 @@ The main assistant uses the system `plan` tool and built-in
 `plan-orchestration` skill to create and control durable Plan graphs.
 The skill is embedded and loaded into the main prompt when `plan` is available.
 The native Plans screen and repair CLI use the same control service.
-Plan graph revisions extend the Orchestration aggregate (stored in the
-`orchestration_works` tables); Plan state, command receipts, events and budget
-ledger remain authoritative.
+Plans are stored in the `works`, `work_*` and `workflow_*` tables; Plan state,
+command receipts, events and budget ledger remain authoritative.
 Graph revisions and node-attempt inputs are immutable. Commands use a stable
 identity and expected version, so retries do not create duplicate work.
 

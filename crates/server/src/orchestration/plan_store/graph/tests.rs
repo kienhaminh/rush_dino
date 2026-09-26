@@ -11,7 +11,7 @@ async fn setup() -> (TempDir, sqlx::SqlitePool, PlanStore) {
         .unwrap();
     rushdino_common::db::run_migrations(&pool).await.unwrap();
     // Exercise the tables and immutable triggers on every test's fresh database.
-    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM orchestration_graph_revisions")
+    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM workflow_revisions")
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -132,7 +132,7 @@ async fn fresh_migrations_create_graph_tables_and_create_replay_revision_is_immu
     assert_eq!(replay["replayed"], true);
     assert_eq!(replay["revisionId"], first["revisionId"]);
     let revision_count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM orchestration_graph_revisions WHERE work_id=?")
+        sqlx::query_scalar("SELECT COUNT(*) FROM workflow_revisions WHERE work_id=?")
             .bind(&work)
             .fetch_one(&pool)
             .await
@@ -158,22 +158,20 @@ async fn fresh_migrations_create_graph_tables_and_create_replay_revision_is_immu
     assert_ne!(revised["revisionId"], first["revisionId"]);
 
     let old_revision: String = first["revisionId"].as_str().unwrap().to_owned();
-    let old_graph_json: String = sqlx::query_scalar(
-        "SELECT graph_json FROM orchestration_graph_revisions WHERE revision_id=?",
-    )
-    .bind(&old_revision)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let old_graph_json: String =
+        sqlx::query_scalar("SELECT graph_json FROM workflow_revisions WHERE revision_id=?")
+            .bind(&old_revision)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(
         serde_json::from_str::<PlanGraph>(&old_graph_json).unwrap(),
         original_graph
     );
-    let mutation =
-        sqlx::query("UPDATE orchestration_graph_revisions SET graph_json='{}' WHERE revision_id=?")
-            .bind(&old_revision)
-            .execute(&pool)
-            .await;
+    let mutation = sqlx::query("UPDATE workflow_revisions SET graph_json='{}' WHERE revision_id=?")
+        .bind(&old_revision)
+        .execute(&pool)
+        .await;
     assert!(
         mutation.is_err(),
         "revision immutability trigger must reject UPDATE"
@@ -339,13 +337,13 @@ async fn crash_recovery_keeps_unknown_attempt_and_its_budget_hold() {
 
     store.graph_recover().await.unwrap();
     let attempt_status: String =
-        sqlx::query_scalar("SELECT status FROM orchestration_graph_attempts WHERE attempt_id=?")
+        sqlx::query_scalar("SELECT status FROM workflow_attempts WHERE attempt_id=?")
             .bind(&launch.attempt_id)
             .fetch_one(&pool)
             .await
             .unwrap();
     let reservation_status: String = sqlx::query_scalar(
-        "SELECT status FROM orchestration_budget_ledger WHERE work_id=? AND reservation_id=?",
+        "SELECT status FROM work_budget_ledger WHERE work_id=? AND reservation_id=?",
     )
     .bind(&work)
     .bind(&launch.attempt_id)
@@ -420,7 +418,7 @@ async fn cancellation_preflight_releases_budget_and_preserves_cancel() {
         "cancelled"
     );
     let status: String =
-        sqlx::query_scalar("SELECT status FROM orchestration_budget_ledger WHERE reservation_id=?")
+        sqlx::query_scalar("SELECT status FROM work_budget_ledger WHERE reservation_id=?")
             .bind(&launch.attempt_id)
             .fetch_one(&pool)
             .await
@@ -522,13 +520,11 @@ async fn failed_verifier_retry_is_bounded_and_deadline_cannot_be_revived() {
     .unwrap();
     let retry = store.graph_claim().await.unwrap().unwrap();
     assert_eq!(retry.node.id, "__verify");
-    sqlx::query(
-        "UPDATE orchestration_works SET state='failed',reason='deadline_expired' WHERE work_id=?",
-    )
-    .bind(&work)
-    .execute(&pool)
-    .await
-    .unwrap();
+    sqlx::query("UPDATE works SET state='failed',reason='deadline_expired' WHERE work_id=?")
+        .bind(&work)
+        .execute(&pool)
+        .await
+        .unwrap();
     assert!(store.graph_claim().await.unwrap().is_none());
     let output=json!({"passed":true,"criteria":[{"criterion":"Cover the supplied evidence","passed":true,"evidence":[{"nodeId":"collect","quote":"evidence"}]},{"criterion":"State a supported conclusion","passed":true,"evidence":[{"nodeId":"collect","quote":"evidence"}]}],"summary":"summary"}).to_string();
     store
@@ -608,4 +604,120 @@ async fn operator_can_discard_unknown_content_result_without_erasing_usage() {
     assert_eq!(budget["tokensReserved"], NODE_TOKEN_LIMIT);
     assert_eq!(budget["tokensUnknown"], true);
     assert_eq!(budget["activeProcesses"], 0);
+}
+
+#[tokio::test]
+async fn read_queries_report_node_status_attempt_history_and_events() {
+    let (_home, _pool, store) = setup().await;
+    let (work, _, created) = create_graph(&store, graph()).await;
+    transition(
+        &store,
+        "owner-a",
+        &work,
+        GraphAction::Start,
+        created["planVersion"].as_u64().unwrap(),
+    )
+    .await
+    .unwrap();
+
+    let pending = store.graph_nodes("owner-a", &work).await.unwrap();
+    assert_eq!(pending["nodes"].as_array().unwrap().len(), 4);
+    assert!(pending["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|node| node["status"] == "pending" && node["attempts"] == 0));
+
+    let collect = store.graph_claim().await.unwrap().unwrap();
+    assert_eq!(collect.node.id, "collect");
+    let running = store.graph_nodes("owner-a", &work).await.unwrap();
+    let collect_status = running["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["nodeId"] == "collect")
+        .unwrap();
+    assert_eq!(collect_status["status"], "running");
+    assert_eq!(collect_status["attempts"], 1);
+    store
+        .graph_finish(&collect, Ok(("source notes".into(), Some(10))), false)
+        .await
+        .unwrap();
+
+    let left = store.graph_claim().await.unwrap().unwrap();
+    store.graph_claim().await.unwrap().unwrap();
+    store
+        .graph_finish(&left, Err("left exploded".into()), false)
+        .await
+        .unwrap();
+    let mixed = store.graph_nodes("owner-a", &work).await.unwrap();
+    let node_of = |id: &str| {
+        mixed["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["nodeId"] == id)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(node_of("collect")["status"], "succeeded");
+    assert_eq!(node_of("left")["status"], "failed");
+    assert_eq!(node_of("left")["lastError"], "left exploded");
+    assert_eq!(node_of("right")["status"], "running");
+    assert_eq!(node_of("synthesize")["status"], "pending");
+
+    let history = store
+        .graph_node_attempts("owner-a", &work, "left", 10)
+        .await
+        .unwrap();
+    let attempts = history["attempts"].as_array().unwrap();
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0]["status"], "failed");
+    assert_eq!(attempts[0]["error"], "left exploded");
+    let unknown_node = store
+        .graph_node_attempts("owner-a", &work, "nope", 10)
+        .await
+        .unwrap();
+    assert!(unknown_node["attempts"].as_array().unwrap().is_empty());
+
+    let events = store.graph_events("owner-a", &work, 0, 100).await.unwrap();
+    let listed = events["events"].as_array().unwrap();
+    assert!(listed.len() >= 3);
+    assert_eq!(listed[0]["eventType"], "workflow_created");
+    assert!(listed
+        .iter()
+        .any(|event| event["eventType"] == "workflow_node_started"));
+    let first_cursor = listed[0]["cursor"].as_i64().unwrap();
+    let next = events["nextCursor"].as_i64().unwrap();
+    assert!(next >= listed.last().unwrap()["cursor"].as_i64().unwrap());
+    let paged = store
+        .graph_events("owner-a", &work, first_cursor as u64, 100)
+        .await
+        .unwrap();
+    assert!(paged["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|event| event["cursor"].as_i64().unwrap() > first_cursor));
+    let drained = store
+        .graph_events("owner-a", &work, next as u64, 100)
+        .await
+        .unwrap();
+    assert!(drained["events"].as_array().unwrap().is_empty());
+    assert_eq!(drained["nextCursor"], next);
+
+    assert!(matches!(
+        store.graph_nodes("owner-a", "missing").await,
+        Err(StoreError::NotFound)
+    ));
+    assert!(matches!(
+        store
+            .graph_node_attempts("owner-a", "missing", "left", 10)
+            .await,
+        Err(StoreError::NotFound)
+    ));
+    assert!(matches!(
+        store.graph_events("owner-a", "missing", 0, 10).await,
+        Err(StoreError::NotFound)
+    ));
 }

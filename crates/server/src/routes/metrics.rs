@@ -222,7 +222,7 @@ pub async fn get_metrics(
 
     let run_states = group(pool, "runtime_runs", "state", "created_at", &window).await?;
     let run_kinds = group(pool, "runtime_runs", "kind", "created_at", &window).await?;
-    let plan_states = group(pool, "orchestration_works", "state", "created_at", &window).await?;
+    let plan_states = group(pool, "works", "state", "created_at", &window).await?;
     let cron_statuses = group(pool, "cron_job_runs", "status", "started_at", &window).await?;
     let log_levels = group(pool, "runtime_logs", "level", "created_at", &window).await?;
     totals.plans = plan_states.iter().map(|item| item.count).sum();
