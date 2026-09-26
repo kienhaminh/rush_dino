@@ -179,11 +179,30 @@ fn envelope(command: &str, request_id: &str, arguments: Value) -> Value {
 }
 
 async fn count(db: &SqlitePool, sql: &str, bind: &str) -> i64 {
-    sqlx::query_scalar(sql)
-        .bind(bind)
+    let binds = sql.matches('?').count();
+    let mut query = sqlx::query_scalar(sql);
+    for _ in 0..binds {
+        query = query.bind(bind);
+    }
+    query
         .fetch_one(db)
         .await
         .unwrap_or_else(|e| panic!("{sql}: {e}"))
+}
+
+async fn db_counts(db: &SqlitePool, phase: &str) -> Value {
+    let mut counts = json!({"phase": phase});
+    for (key, table) in [
+        ("runs", "runtime_runs"),
+        ("tasks", "command_tasks"),
+        ("admissions", "command_task_admissions"),
+        ("invocations", "command_invocations"),
+        ("ledgerRows", "spend_ledger"),
+    ] {
+        counts[key] =
+            json!(count(db, &format!("SELECT COUNT(*) FROM {table} WHERE ? = ?"), "").await);
+    }
+    counts
 }
 
 async fn wait_run(http: &Http, run_id: &str) -> Value {
@@ -288,6 +307,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         }
     };
 
+    let mut phases = vec![db_counts(&db, "start").await];
     // A15/A28: nothing reachable; the ID is journaled before any send.
     let dead_dir = tempfile::tempdir().expect("dead home");
     write_home(dead_dir.path(), free_port(), true, SECRET, None);
@@ -365,6 +385,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     assert_eq!(client_journal.len(), 1);
     assert_eq!(client_journal[0]["requestId"], x);
     assert_eq!(runs_in(c1.clone()).await, 1, "the lost admission ran once");
+    phases.push(db_counts(&db, "after-lost-reply").await);
     assert_eq!(
         count(
             &db,
@@ -419,6 +440,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     let retry_token = token(&retried);
     assert_eq!(runs_in(c1.clone()).await, 1);
     assert_eq!(journal(client).len(), 1);
+    phases.push(db_counts(&db, "after-same-id-retry").await);
 
     // Receipt lookup: same binding, rotated credential.
     let (status, receipt) = http.get(&format!("/api/commands/v1/receipts/{x}")).await;
@@ -960,6 +982,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         "",
     )
     .await;
+    phases.push(db_counts(&db, "before-restart").await);
     server.stop().await;
     let open_config = write_home(home, port, false, SECRET, Some(&llm_base));
     let _server = start_server(home, open_config).await;
@@ -1028,6 +1051,49 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     )
     .await;
     assert_eq!(before_restart, after_restart, "recovery created no run");
+    phases.push(db_counts(&db, "after-restart").await);
+
+    // Deleting a project keeps its history and ends its tasks' authority.
+    let open = Http::new(port, None);
+    let (status, deleted) = open
+        .send("DELETE", &format!("/api/projects/{p2}"), None)
+        .await;
+    ev.record(
+        "A27.project-deleted",
+        "http",
+        json!({"status": status, "body": deleted}),
+    );
+    assert_eq!(status, 200, "{deleted}");
+    let (status, kept) = open.get(&format!("/api/conversations/{c2}")).await;
+    assert_eq!(status, 200, "{kept}");
+    assert_eq!(kept["projectId"], Value::Null);
+    let (status, orphaned) = Http::task(port, &t2_token)
+        .invoke("system.health", 1, json!({}))
+        .await;
+    ev.record(
+        "A27.project-deleted",
+        "http",
+        json!({"status": status, "body": orphaned}),
+    );
+    assert_eq!(status, 409, "{orphaned}");
+    assert_error(&orphaned, "task_inactive");
+    assert_eq!(
+        orphaned["error"]["details"]["reason"],
+        "project_binding_removed"
+    );
+    let empty_env = [
+        ("RUSHDINO_TASK_TOKEN", ""),
+        ("RUSHDINO_TASK_STATE_DIR", task_state.as_str()),
+    ];
+    let empty = cli_env(home, &empty_env, &["system", "health"]).await;
+    ev.cli("A28.empty-token", &["system", "health"], &empty);
+    assert_eq!(
+        empty.code, 3,
+        "an empty task token is still task mode: {}",
+        empty.stdout
+    );
+    assert_error(&empty.envelope(), "unauthenticated");
+    phases.push(db_counts(&db, "after-project-delete").await);
 
     // Redaction: no credential appears anywhere in the evidence.
     let transcript = redact(&ev.transcript());
@@ -1069,10 +1135,16 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         &manifest,
         &events,
         "cargo test -p rushdino-cli --test task_admission -- --nocapture\n",
-        &[(
-            "journals.json",
-            serde_json::to_string_pretty(&journals).unwrap() + "\n",
-        )],
+        &[
+            (
+                "journals.json",
+                serde_json::to_string_pretty(&journals).unwrap() + "\n",
+            ),
+            (
+                "db-counts.json",
+                serde_json::to_string_pretty(&phases).unwrap() + "\n",
+            ),
+        ],
     );
     eprintln!("evidence: {}", dir.display());
 }

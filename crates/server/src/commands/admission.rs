@@ -267,7 +267,7 @@ impl CommandService {
             "state": "running",
             "mode": "reasoning",
             "limits": {"maxAdmissions": max_admissions, "deadlineAt": deadline},
-            "consumed": {"admissions": 0, "tokens": 0},
+            "consumed": {"admissions": 0, "tokens": 0, "meteredAs": "task"},
             "grant": {"capabilities": AGENT_CAPABILITIES, "version": 1},
             "pinned": {
                 "epochId": epoch,

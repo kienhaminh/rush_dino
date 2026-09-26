@@ -181,8 +181,10 @@ impl TaskStore {
     /// Revocation, cancellation and deadline always win over pinned state.
     pub async fn check_live(&self, binding: &TaskBinding) -> Result<(), CommandError> {
         let row = sqlx::query(
-            "SELECT t.state, t.deadline_at, g.revoked_at FROM command_tasks t \
-             JOIN command_task_grants g ON g.task_id = t.id WHERE t.id = ?",
+            "SELECT t.state, t.deadline_at, g.revoked_at, \
+             EXISTS(SELECT 1 FROM conversations c WHERE c.id = t.conversation_id \
+                    AND c.project_id = t.project_id) AS bound \
+             FROM command_tasks t JOIN command_task_grants g ON g.task_id = t.id WHERE t.id = ?",
         )
         .bind(&binding.task_id)
         .fetch_one(self.pool.as_ref())
@@ -195,6 +197,11 @@ impl TaskStore {
         }
         if state != "running" {
             return Err(inactive(&binding.task_id, &state));
+        }
+        if !row.get::<bool, _>("bound") {
+            self.revoke(&binding.task_id).await.map_err(store_error)?;
+            return Err(inactive(&binding.task_id, "cancelled")
+                .with_details(json!({"taskId": binding.task_id, "state": "cancelled", "reason": "project_binding_removed"})));
         }
         let deadline: String = row.get("deadline_at");
         let expired = DateTime::parse_from_rfc3339(&deadline)
@@ -217,29 +224,41 @@ impl TaskStore {
 
     /// Parent-run abort cancels its task and revokes the credential.
     pub async fn cancel_for_run(&self, run_id: &str) -> rushdino_common::Result<()> {
+        let task: Option<String> =
+            sqlx::query_scalar("SELECT id FROM command_tasks WHERE run_id = ?")
+                .bind(run_id)
+                .fetch_optional(self.pool.as_ref())
+                .await?;
+        if let Some(task) = task {
+            self.revoke(&task).await?;
+        }
+        Ok(())
+    }
+
+    async fn revoke(&self, task_id: &str) -> Result<(), sqlx::Error> {
         let now = now();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let task: Option<String> = sqlx::query_scalar(
+        let cancelled = sqlx::query(
             "UPDATE command_tasks SET state = 'cancelled', version = version + 1, updated_at = ? \
-             WHERE run_id = ? AND state = 'running' RETURNING id",
+             WHERE id = ? AND state = 'running'",
         )
         .bind(&now)
-        .bind(run_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-        if let Some(task) = task {
+        .bind(task_id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if cancelled == 1 {
             sqlx::query(
                 "UPDATE command_task_grants SET revoked_at = ?, version = version + 1, updated_at = ? \
                  WHERE task_id = ?",
             )
             .bind(&now)
             .bind(&now)
-            .bind(task)
+            .bind(task_id)
             .execute(&mut *tx)
             .await?;
         }
-        tx.commit().await?;
-        Ok(())
+        tx.commit().await
     }
 
     /// Issues a new credential; the previous token stops working.
@@ -277,6 +296,7 @@ impl TaskStore {
         .map_err(store_error)?;
         let capabilities: Value =
             serde_json::from_str(&row.get::<String, _>("capabilities")).unwrap_or_default();
+        let metered_as_task = row.get::<String, _>("admitted_by") == "operator";
         Ok(json!({
             "taskId": row.get::<String, _>("id"),
             "runId": row.get::<String, _>("run_id"),
@@ -290,7 +310,8 @@ impl TaskStore {
             },
             "consumed": {
                 "admissions": row.get::<i64, _>("admissions_used"),
-                "tokens": row.get::<i64, _>("tokens"),
+                "tokens": metered_as_task.then(|| row.get::<i64, _>("tokens")),
+                "meteredAs": if metered_as_task { "task" } else { "conversation" },
             },
             "grant": {"capabilities": capabilities, "version": row.get::<i64, _>("grant_version")},
             "pinned": {

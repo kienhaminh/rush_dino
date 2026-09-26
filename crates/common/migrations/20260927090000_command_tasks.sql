@@ -1,9 +1,11 @@
 -- Command tasks: bounded command work bound to a project conversation and one assistant run.
+-- Project and conversation are recorded, not constrained: deleting either keeps the task's
+-- history and ends its authority through the live binding check.
 CREATE TABLE command_tasks (
   id TEXT PRIMARY KEY NOT NULL,
   owner_id TEXT NOT NULL,
-  project_id TEXT NOT NULL REFERENCES projects(id),
-  conversation_id TEXT NOT NULL REFERENCES conversations(id),
+  project_id TEXT NOT NULL,
+  conversation_id TEXT NOT NULL,
   run_id TEXT NOT NULL UNIQUE,
   admitted_by TEXT NOT NULL CHECK (admitted_by IN ('operator', 'broker')),
   objective TEXT NOT NULL,

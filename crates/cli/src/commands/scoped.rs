@@ -72,9 +72,8 @@ pub async fn run(args: Vec<String>) -> i32 {
         Ok(request) => request,
         Err(error) => return emit(local_failure(Some(contract), error)),
     };
-    let task_token = std::env::var(TASK_TOKEN_ENV)
-        .ok()
-        .filter(|token| !token.is_empty());
+    let task_token =
+        std::env::var_os(TASK_TOKEN_ENV).map(|token| token.to_string_lossy().into_owned());
     let journal_root = match &task_token {
         Some(_) => match std::env::var(TASK_STATE_ENV) {
             Ok(dir) if !dir.is_empty() => PathBuf::from(dir),
