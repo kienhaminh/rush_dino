@@ -679,7 +679,8 @@ async fn append_tool_outputs(
             if *count >= max {
                 let msg = format!(
                     "Rate limit: {name} has been called {count} time(s) this turn (max {max}). \
-                     Use web_fetch to read specific URLs from previous results instead of searching again.",
+                     Batch every query into one call next time, and use web_fetch to read \
+                     specific URLs from previous results instead of searching again.",
                     name = call.name,
                 );
                 rate_limited.push((call, msg));
