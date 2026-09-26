@@ -69,6 +69,7 @@ impl PlanStore {
     pub(crate) async fn graph_claim(
         &self,
         provider: &str,
+        subscription: bool,
     ) -> Result<Option<GraphLaunch>, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let works=sqlx::query("SELECT w.* FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.state='executing' ORDER BY w.updated_at,w.work_id").fetch_all(&mut *tx).await?;
@@ -168,6 +169,7 @@ impl PlanStore {
                     source_id: Some(id.clone()),
                     provider: provider.to_owned(),
                     model: model.clone(),
+                    subscription,
                     prompt_tokens: NODE_TOKEN_LIMIT - NODE_COMPLETION_ESTIMATE,
                     completion_tokens: NODE_COMPLETION_ESTIMATE,
                 };

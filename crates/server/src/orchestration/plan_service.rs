@@ -349,7 +349,11 @@ impl OrchestrationService {
                     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                     continue;
                 };
-                match service.store.graph_claim(engine.plan_provider()).await {
+                match service
+                    .store
+                    .graph_claim(engine.plan_provider(), engine.plan_subscription())
+                    .await
+                {
                     Ok(Some(launch)) => {
                         let service = service.clone();
                         tokio::spawn(async move {

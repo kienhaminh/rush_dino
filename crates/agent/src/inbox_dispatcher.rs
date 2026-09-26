@@ -97,7 +97,9 @@ impl InboxDispatcher {
 
     async fn poll_once(&self) -> Result<()> {
         if let Some(spend) = &self.spend {
-            if spend.check(crate::spend::Origin::Inbox).await? == crate::spend::Decision::Deny {
+            if crate::spend::precheck(spend, crate::spend::Origin::Inbox, &self.provider).await?
+                == crate::spend::Decision::Deny
+            {
                 return Ok(());
             }
         }
