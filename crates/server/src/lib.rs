@@ -28,7 +28,7 @@ use axum::{
     routing::{get, patch, post},
     Router,
 };
-use state::AppState;
+pub use state::AppState;
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 
@@ -66,14 +66,14 @@ pub(crate) fn resolve_hmac_auth(
     Ok(Some(Arc::new(HmacAuthState::new(bytes))))
 }
 
-/// Build the Axum application router with all state wired up.
-pub async fn build_app(
+/// Build the Axum application router and return initialized state.
+pub async fn build_app_with_state(
     config: Arc<AppConfig>,
     credentials: Arc<CredentialsConfig>,
     config_path: std::path::PathBuf,
     credentials_path: std::path::PathBuf,
     pool: Arc<SqlitePool>,
-) -> Result<Router> {
+) -> Result<(Router, AppState)> {
     let orchestration = Arc::new(orchestration::OrchestrationService::new(&config, &pool).await?);
     let services = startup::ServerServices::new(
         config.clone(),
@@ -328,8 +328,21 @@ pub async fn build_app(
         ))
         .layer(cors_layer(&config))
         .layer(TraceLayer::new_for_http())
-        .with_state(state);
+        .with_state(state.clone());
 
+    Ok((app, state))
+}
+
+/// Build the Axum application router with all state wired up.
+pub async fn build_app(
+    config: Arc<AppConfig>,
+    credentials: Arc<CredentialsConfig>,
+    config_path: std::path::PathBuf,
+    credentials_path: std::path::PathBuf,
+    pool: Arc<SqlitePool>,
+) -> Result<Router> {
+    let (app, _) =
+        build_app_with_state(config, credentials, config_path, credentials_path, pool).await?;
     Ok(app)
 }
 
