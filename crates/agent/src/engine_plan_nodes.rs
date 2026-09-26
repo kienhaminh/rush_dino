@@ -12,6 +12,10 @@ impl crate::AgentEngine {
         self.provider.model()
     }
 
+    pub fn plan_provider(&self) -> &'static str {
+        crate::spend::provider_label(&self.provider)
+    }
+
     pub fn prepare_plan_node(
         &self,
         node: &PlanNode,
@@ -50,7 +54,7 @@ impl crate::AgentEngine {
     pub async fn execute_prepared_plan_node(
         &self,
         request: ChatRequest,
-    ) -> Result<(String, Option<u64>)> {
+    ) -> Result<(String, Option<(u64, u64)>)> {
         let response = self.provider.chat(request).await?;
         if !response.tool_calls.is_empty() {
             return Err(AppError::Validation(
@@ -59,7 +63,9 @@ impl crate::AgentEngine {
         }
         Ok((
             response.content,
-            response.usage.map(|u| u64::from(u.total_tokens)),
+            response
+                .usage
+                .map(|u| (u64::from(u.prompt_tokens), u64::from(u.completion_tokens))),
         ))
     }
 }

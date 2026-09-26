@@ -39,6 +39,16 @@ pub(crate) fn compute_usage_costs(
     )
 }
 
+pub(crate) fn usage_cost_usd(provider: &str, model: &str, prompt: u64, completion: u64) -> f64 {
+    let (input, output) = compute_usage_costs(
+        provider,
+        model,
+        i64::try_from(prompt).unwrap_or(i64::MAX),
+        i64::try_from(completion).unwrap_or(i64::MAX),
+    );
+    input + output
+}
+
 fn pricing_document() -> &'static PricingDocument {
     static PRICING: OnceLock<PricingDocument> = OnceLock::new();
     PRICING.get_or_init(|| {

@@ -163,6 +163,14 @@ pub struct CodingAgentsConfig {
     pub bin_dirs: Vec<PathBuf>,
 }
 
+/// Spend caps enforced on every LLM call.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct LimitsConfig {
+    /// USD per local calendar day across all work; `None` disables the cap.
+    #[serde(default)]
+    pub daily_usd_global: Option<f64>,
+}
+
 /// Bootstrap file injection limits for the system prompt.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BootstrapConfig {
@@ -222,6 +230,8 @@ pub struct AppConfig {
     pub mcp_servers: Vec<McpServerConfig>,
     #[serde(default)]
     pub coding_agents: CodingAgentsConfig,
+    #[serde(default)]
+    pub limits: LimitsConfig,
 }
 
 impl Default for AppConfig {
@@ -255,6 +265,7 @@ impl Default for AppConfig {
             agent: AgentSection::default(),
             mcp_servers: Vec::new(),
             coding_agents: CodingAgentsConfig::default(),
+            limits: LimitsConfig::default(),
         }
     }
 }

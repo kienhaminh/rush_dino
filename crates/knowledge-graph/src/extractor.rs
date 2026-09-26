@@ -1,10 +1,12 @@
+use std::sync::Arc;
+
 use serde::Deserialize;
 use uuid::Uuid;
 
 use rushdino_common::{models::Message, models::Role, AppError, Result};
 use rushdino_providers::{types::ChatRequest, Provider};
 
-use crate::models::ExtractedTriple;
+use crate::{models::ExtractedTriple, ChatHook};
 
 #[derive(Debug, Deserialize)]
 struct ExtractionEnvelope {
@@ -12,7 +14,8 @@ struct ExtractionEnvelope {
 }
 
 pub async fn extract_triples(
-    provider: &Provider,
+    provider: &Arc<Provider>,
+    hook: Option<&ChatHook>,
     text: &str,
     max_chars: usize,
 ) -> Result<Vec<ExtractedTriple>> {
@@ -38,7 +41,10 @@ pub async fn extract_triples(
         thinking_level: None,
     };
 
-    let response = provider.chat(request).await?;
+    let response = match hook {
+        Some(hook) => hook(provider.clone(), request).await?,
+        None => provider.chat(request).await?,
+    };
     parse_triples_payload(&response.content)
 }
 

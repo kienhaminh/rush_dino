@@ -46,6 +46,13 @@ pub(crate) async fn command(
             "Create plans through chat with the plan tool.",
         ));
     }
+    if command.reason.is_some() {
+        return Err(PilotApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "system_pause_reason",
+            "Pause reasons other than paused are set by the system.",
+        ));
+    }
     if state.orchestration.graph_ownership.is_none() {
         return Err(PilotApiError::new(
             StatusCode::CONFLICT,

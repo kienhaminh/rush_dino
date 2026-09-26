@@ -24,6 +24,7 @@ pub struct AuthenticatedOperator {
 /// Operator identity, plan dispatch ownership and the Plan store.
 pub struct OrchestrationService {
     store: plan_store::PlanStore,
+    pub(crate) spend: Arc<rushdino_agent::spend::SpendLedger>,
     operator_id: Option<String>,
     graph_ownership: Option<Arc<activation::DispatchOwnership>>,
     graph_profile: std::sync::RwLock<Option<(String, String)>>,
@@ -50,8 +51,14 @@ impl OrchestrationService {
         )
         .ok()
         .map(Arc::new);
+        let spend = Arc::new(rushdino_agent::spend::SpendLedger::new(
+            pool.clone(),
+            config.limits.clone(),
+            crate::usage_pricing::usage_cost_usd,
+        ));
         Ok(Self {
-            store: plan_store::PlanStore::new(pool.clone()),
+            store: plan_store::PlanStore::new(pool.clone()).with_spend(spend.clone()),
+            spend,
             operator_id,
             graph_ownership,
             graph_profile: std::sync::RwLock::new(None),

@@ -23,6 +23,7 @@ pub mod memory_bootstrap;
 pub mod react_loop;
 pub mod runtime;
 pub mod skill_manager;
+pub mod spend;
 pub mod system_broker;
 pub mod system_prompt;
 pub mod team_ops;
@@ -40,7 +41,7 @@ pub use cron_manager::{
     CreateCronJobInput, CronJobRecord, CronJobState, CronManager, CronRunRecord, CronRunStatus,
     CronScheduleInput, CronTargetInput, UpdateCronJobInput,
 };
-pub use engine::{AgentConfig, AgentEngine};
+pub use engine::{AgentConfig, AgentEngine, AssistantRunOutput};
 pub use knowledge_graph::KnowledgeGraphAccess;
 pub use runtime::{
     AbortRunOutcome, AgentRuntime, RunCounts, RunDetail, RunEventRecord, RunKind, RunListFilter,

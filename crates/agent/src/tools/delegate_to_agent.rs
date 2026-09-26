@@ -353,16 +353,20 @@ impl Tool for DelegateToAgentTool {
             None
         };
 
-        let (response, all_messages, _timing) = with_tool_execution_context(
-            child_ctx,
-            run_react_loop(
-                self.provider.clone(),
-                registry,
-                scoped_ctx,
-                messages,
-                &child_config,
-                child_event_tx,
-                None,
+        let (response, all_messages, _timing) = crate::spend::rescope(
+            crate::spend::Origin::Delegation,
+            Some(conv_id_str.clone()),
+            with_tool_execution_context(
+                child_ctx,
+                run_react_loop(
+                    self.provider.clone(),
+                    registry,
+                    scoped_ctx,
+                    messages,
+                    &child_config,
+                    child_event_tx,
+                    None,
+                ),
             ),
         )
         .await?;
