@@ -130,6 +130,10 @@ pub async fn build_app_with_state(
             get(routes::metrics_compare::compare),
         )
         .route(
+            "/api/metrics/bottlenecks",
+            get(routes::metrics_bottlenecks::bottlenecks),
+        )
+        .route(
             "/api/coding-agents",
             get(routes::coding_agents::list_coding_agents),
         )

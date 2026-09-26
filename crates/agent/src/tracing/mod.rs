@@ -1,3 +1,4 @@
+pub mod bottlenecks;
 pub mod breakdown;
 pub mod context;
 pub mod control;
