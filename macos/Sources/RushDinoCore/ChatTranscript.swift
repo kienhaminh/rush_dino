@@ -142,7 +142,7 @@ public enum ChatTranscript {
                         name: call?.name ?? "tool",
                         arguments: call?.arguments,
                         result: message.content,
-                        state: .done
+                        state: message.content.hasPrefix("[tool_error:") ? .failed : .done
                     ))
                 }
             default:
