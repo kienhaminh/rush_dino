@@ -13,6 +13,7 @@
 //! - Resume restarts the full wall time instead of the time left at pause;
 //! - an executing Plan past its deadline is no longer failed.
 use crate::support;
+use crate::support::server::write_artifact;
 
 use std::{
     path::Path,
@@ -248,11 +249,6 @@ fn assert_left_after(plan: &Value, resumed_at: DateTime<Utc>, slack_ms: i64) {
         "deadline is {left} ms after resume, expected {LEFT_AT_PAUSE} s: {plan}"
     );
     assert!(plan["pausedAt"].is_null(), "{plan}");
-}
-
-fn write_artifact(name: &str, artifact: &Value) {
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    std::fs::write(&path, serde_json::to_string_pretty(artifact).unwrap()).expect("write artifact");
 }
 
 #[tokio::test]

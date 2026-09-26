@@ -35,9 +35,9 @@ use tokio_tungstenite::{
     tungstenite::{client::IntoClientRequest, Message},
 };
 
+use crate::support::{server::write_artifact, signed};
 use crate::trace_autonomous::{
-    authorization, children_of, get, post_json, start_app_with, text, text_of, tool_call, turn,
-    write_artifact,
+    children_of, get, post_json, start_app_with, text, text_of, tool_call, turn, SECRET,
 };
 
 const MARKER: &str = "PROVIDER_FAILURE_MARKER";
@@ -229,7 +229,7 @@ async fn plan_node_provider_errors_fail_or_stay_unknown_by_kind() {
                 .header("content-type", "application/json")
                 .header(
                     "authorization",
-                    authorization("PUT", "/api/profiles/trace-mock", &body),
+                    signed::authorization(SECRET, "PUT", "/api/profiles/trace-mock", &body),
                 )
                 .body(body)
                 .send()
@@ -280,7 +280,9 @@ async fn turn_outcome(base: &str, message: &str) -> Value {
     let mut request = ws_url.into_client_request().expect("websocket request");
     request.headers_mut().insert(
         "authorization",
-        authorization("GET", "/api/ws/chat", b"").parse().unwrap(),
+        signed::authorization(SECRET, "GET", "/api/ws/chat", b"")
+            .parse()
+            .unwrap(),
     );
     let (mut socket, _) = connect_async(request).await.expect("connect websocket");
     socket

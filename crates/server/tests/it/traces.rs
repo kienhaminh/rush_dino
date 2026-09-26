@@ -6,9 +6,9 @@
 //! never fails the turn. Writes `traces.json`, `traces_redaction.json`, and
 //! `traces_backpressure.json` to `$CARGO_TARGET_TMPDIR`.
 use crate::support;
+use crate::support::{server::write_artifact, signed::serve};
 
 use std::{
-    path::Path,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -19,7 +19,6 @@ use rushdino_common::{
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
-use tokio::net::TcpListener;
 
 type Counter = Arc<Mutex<usize>>;
 
@@ -73,13 +72,6 @@ async fn mock_tool_then_text(State(count): State<Counter>, Json(_): Json<Value>)
 
 async fn mock_text_only(Json(_): Json<Value>) -> String {
     sse_text()
-}
-
-async fn serve(app: Router) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
-    format!("http://{addr}")
 }
 
 fn profile(mock: &str) -> ProviderProfile {
@@ -139,11 +131,6 @@ fn excerpts(spans: &[Value]) -> Vec<String> {
         .filter(|text| !text.is_empty())
         .map(str::to_owned)
         .collect()
-}
-
-fn write_artifact(name: &str, payload: &Value) {
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    std::fs::write(&path, serde_json::to_string_pretty(payload).unwrap()).expect("write artifact");
 }
 
 #[tokio::test]

@@ -14,6 +14,7 @@
 //! - removed tools stay advertised;
 //! - an unreachable server drops its tools and changes the Epoch.
 use crate::support;
+use crate::support::{signed, signed::serve};
 
 use std::{
     collections::HashMap,
@@ -41,9 +42,8 @@ use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig, McpServerConfig,
 };
-use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
 use serde_json::{json, Value};
-use tokio::{net::TcpListener, sync::mpsc};
+use tokio::sync::mpsc;
 use tokio_tungstenite::{
     connect_async,
     tungstenite::{client::IntoClientRequest, Message},
@@ -153,26 +153,6 @@ async fn completions(State(mock): State<ProviderMock>, Json(body): Json<Value>) 
     format!("data: {delta}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
 }
 
-async fn serve(app: Router) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
-    format!("http://{addr}")
-}
-
-fn authorization(method: &str, path: &str, body: &[u8]) -> String {
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("clock after epoch")
-        .as_secs();
-    let nonce = uuid::Uuid::new_v4().to_string();
-    let signature = compute_hmac(
-        SECRET.as_bytes(),
-        &canonical_message(timestamp, &nonce, method, path, body),
-    );
-    format!("HMAC-SHA256 {timestamp}.{nonce}.{signature}")
-}
-
 fn system_of(body: &Value) -> String {
     match &body["messages"][0]["content"] {
         Value::String(text) => text.clone(),
@@ -207,7 +187,10 @@ impl Harness {
         let response = self
             .client
             .request(method.clone(), format!("{}{path}", self.base))
-            .header("authorization", authorization(method.as_str(), path, b""))
+            .header(
+                "authorization",
+                signed::authorization(SECRET, method.as_str(), path, b""),
+            )
             .send()
             .await
             .expect("request");
@@ -243,7 +226,9 @@ impl Harness {
         let mut request = ws_url.into_client_request().expect("websocket request");
         request.headers_mut().insert(
             "authorization",
-            authorization("GET", "/api/ws/chat", b"").parse().unwrap(),
+            signed::authorization(SECRET, "GET", "/api/ws/chat", b"")
+                .parse()
+                .unwrap(),
         );
         let (mut socket, _) = connect_async(request).await.expect("connect websocket");
         socket
