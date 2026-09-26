@@ -17,6 +17,7 @@ mod mcp_rediscovery;
 mod mcp_tools_epoch;
 mod metrics;
 mod model_switch_context;
+mod pause_deadline;
 mod plan_run_admission_epoch;
 mod project_caps;
 mod projects;
