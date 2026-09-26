@@ -100,6 +100,9 @@ fn fault(home: &Path, point: &str) {
     if marker.exists() {
         let _ = fs::remove_file(&marker);
         unsafe { libc::kill(libc::getpid(), libc::SIGKILL) };
+        loop {
+            thread::sleep(Duration::from_secs(1));
+        }
     }
 }
 

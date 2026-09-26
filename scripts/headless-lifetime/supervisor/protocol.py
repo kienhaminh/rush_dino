@@ -97,6 +97,8 @@ def fault(home, point):
     if marker.exists():
         marker.unlink()
         os.kill(os.getpid(), 9)
+        while True:
+            time.sleep(1)
 
 
 def atomic_json(path, value):

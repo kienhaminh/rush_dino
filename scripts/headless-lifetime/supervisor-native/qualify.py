@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -27,6 +28,15 @@ def run(argv, env=None, log=None):
         except ValueError:
             continue
     return {"argv": list(map(str, argv)), "returncode": proc.returncode, "last": lines[-1] if lines else None}
+
+
+def wait_quiet(limit=4.0, timeout=600):
+    started = time.monotonic()
+    while True:
+        load = subprocess.run(["/usr/sbin/sysctl", "-n", "vm.loadavg"], capture_output=True, text=True).stdout.strip()
+        if float(load.strip("{} ").split()[0]) < limit or time.monotonic() - started > timeout:
+            return {"loadavg": load, "waited_s": round(time.monotonic() - started, 1)}
+        time.sleep(5)
 
 
 def digest(path):
@@ -56,6 +66,7 @@ def main():
         manifest = package_dir / "package.json"
         shutil.copy2(manifest, target / "package.json")
         package = json.loads(manifest.read_text())
+        steps["quiet_wait"] = wait_quiet()
         steps["s04"] = run([sys.executable, HERE / "s04.py", "--package", manifest, "--output", target / "s04"],
                            log=target / "s04.log")
         env = {**os.environ, "S03_PACKAGE_MANIFEST": str(manifest)}

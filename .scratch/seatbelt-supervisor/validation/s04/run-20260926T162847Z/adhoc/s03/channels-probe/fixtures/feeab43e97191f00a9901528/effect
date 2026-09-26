@@ -1,7 +1,0 @@
-{"event":"probe-start","pid":85055,"role":"probe","sequence":0,"touched_bytes":0,"resident_size":1376256}
-{"event":"tick","pid":85055,"role":"probe","sequence":1,"touched_bytes":0,"resident_size":1376256}
-{"event":"tick","pid":85055,"role":"probe","sequence":2,"touched_bytes":0,"resident_size":1376256}
-{"event":"tick","pid":85055,"role":"probe","sequence":3,"touched_bytes":0,"resident_size":1376256}
-{"event":"tick","pid":85055,"role":"probe","sequence":4,"touched_bytes":0,"resident_size":1376256}
-{"event":"tick","pid":85055,"role":"probe","sequence":5,"touched_bytes":0,"resident_size":1376256}
-{"event":"tick","pid":85055,"role":"probe","sequence":6,"touched_bytes":0,"resident_size":1376256}

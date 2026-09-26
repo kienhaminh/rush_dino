@@ -1,9 +1,0 @@
-{"event":"ready","helper":"native","pid":7694,"sup_gen":1,"t":1790441019.831977}
-{"error":"stale-generation","event":"rejected","t":1790441019.878557,"type":"probe"}
-{"error":"cross-task","event":"rejected","t":1790441019.913492,"type":"stop"}
-{"error":"cross-task","event":"rejected","t":1790441019.913659,"type":"fence"}
-{"error":"unauthenticated","event":"rejected","t":1790441019.913839,"type":"stop"}
-{"error":"stale-generation","event":"rejected","t":1790441019.913997,"type":"stop"}
-{"error":"stale-generation","event":"rejected","t":1790441019.914147,"type":"hello"}
-{"error":"stale-version","event":"rejected","t":1790441019.914324,"type":"stop"}
-{"error":"unknown-execution","event":"rejected","t":1790441019.91447,"type":"stop"}
