@@ -190,9 +190,16 @@ fn files_of(tree: &[Value]) -> Vec<(String, String, String)> {
         .collect()
 }
 
-/// The test's own Git, isolated from the operator's global config and hooks.
+/// The test's own Git, isolated from the operator's config, hooks and any
+/// `GIT_*` variables inherited from a surrounding Git hook.
 fn git(dir: &Path, home: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
+    let mut command = Command::new("git");
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(key);
+        }
+    }
+    let output = command
         .current_dir(dir)
         .env("HOME", home)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
