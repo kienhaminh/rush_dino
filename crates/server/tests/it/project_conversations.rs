@@ -15,7 +15,10 @@
 //!   agent run may do;
 //! - project Activity needs a Plan, or shows runs from other projects;
 //! - deleting a project deletes or hides its conversation history;
-//! - agent commands are not attributed to the conversation's project.
+//! - agent commands are not attributed to the conversation's project, or an
+//!   agent can name another project through tool fields;
+//! - a binding can be created without the signed operator (HMAC off);
+//! - the production upgrade path rebuilds instead of upgrading in place.
 use crate::support::{self, signed::serve, signed::Signed};
 
 use std::{
@@ -310,6 +313,25 @@ async fn coding_activity_is_bound_to_its_project_conversation() {
     evidence.record("attribution.http", attributed.clone());
     assert_eq!(attributed["data"]["project"]["id"], a, "{attributed}");
     assert_eq!(attributed["trace"]["projectId"], a, "{attributed}");
+    for call in [
+        json!({"commandId": "system.status", "contractVersion": 1, "arguments": {}, "projectId": b}),
+        json!({"commandId": "system.status", "contractVersion": 1, "arguments": {"projectId": b}}),
+    ] {
+        http_run(
+            &api,
+            json!({"message": call.to_string(), "conversationId": conv_a}),
+        )
+        .await;
+        let refused = last_tool_result(&requests);
+        evidence.record("attribution.agent_fields", refused.clone());
+        assert_eq!(refused["error"]["code"], "invalid_arguments", "{refused}");
+    }
+    http_run(
+        &api,
+        json!({"message": status_call.to_string(), "conversationId": conv_a}),
+    )
+    .await;
+    assert_eq!(last_tool_result(&requests)["data"]["project"]["id"], a);
     let frame = ws_submit(
         &api,
         json!({"conversation_id": conv_a, "message": "hello", "project_id": a}),
@@ -335,7 +357,7 @@ async fn coding_activity_is_bound_to_its_project_conversation() {
         .collect();
     assert_eq!(conversations, [conv_a.as_str()]);
     let activity = detail["activity"].as_array().expect("activity");
-    assert_eq!(activity.len(), 2, "{detail}");
+    assert_eq!(activity.len(), 5, "{detail}");
     let ids: Vec<&str> = activity.iter().map(|r| r["id"].as_str().unwrap()).collect();
     assert!(ids.contains(&run["id"].as_str().unwrap()) && ids.contains(&ws_run.as_str()));
     for item in activity {
@@ -422,6 +444,8 @@ async fn coding_activity_is_bound_to_its_project_conversation() {
     assert_eq!(orphan["messages"], history_before);
     assert!(!history_before.as_array().unwrap().is_empty());
 
+    let unsigned = unsigned_binding_is_refused(&llm).await;
+    evidence.record("bind.unsigned", unsigned);
     let upgrade = baseline_conversation_upgrades(&llm).await;
     evidence.record("migration.baseline", upgrade);
     write_evidence(&evidence);
@@ -466,6 +490,21 @@ async fn baseline_conversation_upgrades(llm: &str) -> Value {
     .expect("legacy message");
     pool.close().await;
 
+    let db = home.path().join("data.db");
+    rushdino_common::db::open_and_migrate(&db)
+        .await
+        .expect("production upgrade")
+        .close()
+        .await;
+    let backups: Vec<String> = std::fs::read_dir(home.path())
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|name| name.contains("pre-baseline"))
+        .collect();
+    assert!(
+        backups.is_empty(),
+        "upgrade rebuilt the database: {backups:?}"
+    );
     let api = start(home.path(), llm).await;
     let detail = api.get("/api/conversations/legacy").await;
     assert_eq!(detail["projectId"], Value::Null, "{detail}");
@@ -487,6 +526,52 @@ async fn baseline_conversation_upgrades(llm: &str) -> Value {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
     json!({"legacy": legacy, "messages": detail["messages"].as_array().map(Vec::len)})
+}
+
+/// With HMAC off the legacy API is open, but binding still needs the
+/// signed operator.
+async fn unsigned_binding_is_refused(llm: &str) -> Value {
+    let home = tempfile::tempdir().expect("unsigned home");
+    let mut config = config(home.path(), llm);
+    config.security.hmac_auth_enabled = false;
+    let app = support::build_test_app(home.path(), config, CredentialsConfig::default()).await;
+    let base = serve(app).await;
+    let client = reqwest::Client::new();
+    let project: Value = client
+        .post(format!("{base}/api/projects"))
+        .json(&json!({"name": "Open"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let response = client
+        .post(format!(
+            "{base}/api/projects/{}/conversations",
+            project["id"].as_str().unwrap()
+        ))
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    let status = response.status();
+    let body: Value = response.json().await.unwrap_or(Value::Null);
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    let listed: Value = client
+        .get(format!("{base}/api/conversations"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|c| c["projectId"].is_null()));
+    json!({"status": status.as_u16(), "body": body})
 }
 
 fn write_evidence(evidence: &Evidence) {

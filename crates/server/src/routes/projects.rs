@@ -1,7 +1,8 @@
 use axum::{
     extract::{Path, State},
     http::StatusCode,
-    Json,
+    response::{IntoResponse, Response},
+    Extension, Json,
 };
 use chrono::Utc;
 use rushdino_common::{
@@ -14,7 +15,7 @@ use serde_json::{json, Value};
 use sqlx::Row;
 
 use super::project_limits::{self, CapOverrides};
-use crate::state::AppState;
+use crate::{orchestration::AuthenticatedOperator, state::AppState};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -335,23 +336,40 @@ pub async fn list_project_conversations(
 }
 
 /// The binding comes from the path; owner and source are fixed by the server.
+/// Binding needs the signed operator even when HMAC is off for the legacy API.
 pub async fn create_project_conversation(
     Path(id): Path<String>,
     State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
     Json(payload): Json<CreateProjectConversationRequest>,
-) -> Result<(StatusCode, Json<Conversation>)> {
-    ensure_project(state.pool().as_ref(), &id).await?;
-    let title = payload
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|title| !title.is_empty())
-        .unwrap_or("Project conversation");
-    let conversation = state
-        .engine()?
-        .create_project_conversation(LOCAL_CONVERSATION_OWNER_ID, &id, title)
-        .await?;
-    Ok((StatusCode::CREATED, Json(conversation)))
+) -> std::result::Result<(StatusCode, Json<Conversation>), Response> {
+    let signed = matches!(
+        (state.orchestration.principal(), principal),
+        (Some(expected), Some(Extension(actual))) if expected.id == actual.id
+    );
+    if !signed {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "sign the request with the configured operator credential"})),
+        )
+            .into_response());
+    }
+    let created = async {
+        ensure_project(state.pool().as_ref(), &id).await?;
+        let title = payload
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .unwrap_or("Project conversation");
+        state
+            .engine()?
+            .create_project_conversation(LOCAL_CONVERSATION_OWNER_ID, &id, title)
+            .await
+    }
+    .await
+    .map_err(IntoResponse::into_response)?;
+    Ok((StatusCode::CREATED, Json(created)))
 }
 
 pub async fn update_project(
