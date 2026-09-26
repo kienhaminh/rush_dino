@@ -82,10 +82,13 @@ async fn admit(provider: &Provider, request: &ChatRequest) -> Result<Option<Rese
             .map_or(DEFAULT_COMPLETION_ESTIMATE, u64::from),
     };
     match scope.ledger.reserve(&spend).await? {
-        Decision::Deny => Err(budget_exceeded()),
+        Decision::Deny => {
+            record_cap_hit(&scope.ledger, &spend, Decision::Deny).await;
+            Err(budget_exceeded())
+        }
         decision => {
-            if decision == Decision::Warn {
-                scope.warned.store(true, Ordering::Relaxed);
+            if decision == Decision::Warn && !scope.warned.swap(true, Ordering::Relaxed) {
+                record_cap_hit(&scope.ledger, &spend, decision).await;
             }
             Ok(Some(Reservation {
                 ledger: scope.ledger,
@@ -94,6 +97,44 @@ async fn admit(provider: &Provider, request: &ChatRequest) -> Result<Option<Rese
             }))
         }
     }
+}
+
+async fn record_cap_hit(ledger: &SpendLedger, spend: &SpendRequest, decision: Decision) {
+    let parent =
+        crate::tracing::scope::current().map(|span| (span.trace_id.clone(), span.span_id.clone()));
+    let source = spend.source_id.clone();
+    let attribution = match spend.origin {
+        Origin::Cron => crate::tracing::Attribution {
+            cron_job_id: source,
+            ..Default::default()
+        },
+        Origin::PlanNode => crate::tracing::Attribution {
+            plan_id: source,
+            ..Default::default()
+        },
+        Origin::Inbox => Default::default(),
+        _ => crate::tracing::Attribution {
+            conversation_id: source,
+            ..Default::default()
+        },
+    };
+    crate::tracing::control::record_logged(
+        ledger.pool(),
+        crate::tracing::control::ControlSpan {
+            name: "spend_cap_reached",
+            reason: super::BUDGET_EXCEEDED,
+            parent,
+            attribution,
+            attributes: serde_json::json!({
+                "decision": if decision == Decision::Deny { "deny" } else { "warn" },
+                "origin": spend.origin.as_str(),
+                "sourceId": spend.source_id,
+                "provider": spend.provider,
+                "model": spend.model,
+            }),
+        },
+    )
+    .await;
 }
 
 /// A call that failed before producing output costs nothing.

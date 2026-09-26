@@ -60,7 +60,8 @@ impl crate::engine::AgentEngine {
             last.cache_breakpoint = Some(true);
         }
 
-        messages.insert(0, self.conversation_system_message(conversation_id).await?);
+        let epoch = self.conversation_epoch(conversation_id).await?;
+        messages.insert(0, epoch.system_message());
 
         // Track which message IDs are already persisted in the DB so we can detect
         // compaction (messages that disappear) and new messages (messages to save).
@@ -140,6 +141,7 @@ impl crate::engine::AgentEngine {
                 Some(user_input),
             )
         });
+        trace.bind_epoch(&epoch.id);
         let loop_result = crate::spend::ensure(
             &self.spend,
             crate::spend::Origin::Background,

@@ -365,7 +365,7 @@ impl crate::engine::AgentEngine {
         thinking_level_override: Option<rushdino_providers::types::ThinkingLevel>,
         ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
     ) -> Result<ChatResponse> {
-        let (messages, user_msg_id) = self
+        let (messages, user_msg_id, epoch_id) = self
             .prepare_assistant_turn(conversation_id, user_input, provider_name, model)
             .await?;
         let history_ids = crate::epoch::history_ids(&messages);
@@ -426,6 +426,7 @@ impl crate::engine::AgentEngine {
             auth_method_db,
             Some(user_input),
         );
+        trace.bind_epoch(&epoch_id);
         let result = if ws_event_tx.is_some() {
             with_tool_execution_context(
                 tool_context,
@@ -489,7 +490,7 @@ impl crate::engine::AgentEngine {
         user_input: &str,
         provider_name: &str,
         model: &str,
-    ) -> Result<(Vec<Message>, String)> {
+    ) -> Result<(Vec<Message>, String, String)> {
         let mut messages = self
             .conversation
             .context_messages(conversation_id, &format!("{provider_name}/{model}"))
@@ -500,7 +501,8 @@ impl crate::engine::AgentEngine {
             last.cache_breakpoint = Some(true);
         }
 
-        messages.insert(0, self.conversation_system_message(conversation_id).await?);
+        let epoch = self.conversation_epoch(conversation_id).await?;
+        messages.insert(0, epoch.system_message());
 
         let (graph_context, memory_context) = tokio::join!(
             self.build_graph_context_message(user_input, Some(conversation_id)),
@@ -535,7 +537,7 @@ impl crate::engine::AgentEngine {
             .await;
         let user_msg_id = user_msg.id.clone();
         messages.push(user_msg);
-        Ok((messages, user_msg_id))
+        Ok((messages, user_msg_id, epoch.id))
     }
 
     async fn persist_compaction(

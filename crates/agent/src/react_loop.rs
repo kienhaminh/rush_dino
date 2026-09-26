@@ -101,19 +101,10 @@ pub async fn run_react_loop(
             "llm_call_context_size"
         );
         // ----------------------------------------
-        let llm_started = Instant::now();
-        let request_excerpt = crate::tracing::excerpt_of_messages(&messages, 2000);
-        let response = crate::spend::chat(
-            &provider,
-            build_chat_request(messages.clone(), &session_ctx, config),
-        )
-        .await;
-        match &response {
-            Ok(ok) => crate::tracing::hooks::note_llm_ok(trace, &request_excerpt, ok, llm_started),
-            Err(err) => {
-                crate::tracing::hooks::note_llm_failure(trace, &request_excerpt, err, llm_started)
-            }
-        }
+        let request = build_chat_request(messages.clone(), &session_ctx, config);
+        let call = crate::tracing::LlmCall::start(&request);
+        let response = crate::spend::chat(&provider, request).await;
+        crate::tracing::hooks::note_llm_call(trace, &call, &response);
         let response = response?;
         let iteration_usage = response.usage.clone().unwrap_or_else(|| {
             estimate_turn_usage(&messages, &response.content, &response.tool_calls)
@@ -192,15 +183,9 @@ pub async fn run_react_loop(
         "llm_call_context_size"
     );
     // ----------------------------------------
-    let wrap_up_started = Instant::now();
-    let wrap_up_excerpt = crate::tracing::excerpt_of_messages(&messages, 2000);
+    let wrap_up_call = crate::tracing::LlmCall::wrap_up(&wrap_up_request);
     let wrap_up_result = crate::spend::chat(&provider, wrap_up_request).await;
-    match &wrap_up_result {
-        Ok(ok) => crate::tracing::hooks::note_llm_ok(trace, &wrap_up_excerpt, ok, wrap_up_started),
-        Err(err) => {
-            crate::tracing::hooks::note_llm_failure(trace, &wrap_up_excerpt, err, wrap_up_started)
-        }
-    }
+    crate::tracing::hooks::note_llm_call(trace, &wrap_up_call, &wrap_up_result);
     let mut response = wrap_up_result?;
     let wrap_up_usage = response
         .usage
@@ -258,22 +243,12 @@ pub async fn run_react_loop_streaming(
             "llm_call_context_size"
         );
         // ----------------------------------------
-        let stream_started = Instant::now();
-        let stream_excerpt = crate::tracing::excerpt_of_messages(&messages, 2000);
-        let mut stream = match crate::spend::stream_chat(
-            &provider,
-            build_chat_request(messages.clone(), &session_ctx, config),
-        )
-        .await
-        {
+        let request = build_chat_request(messages.clone(), &session_ctx, config);
+        let call = crate::tracing::LlmCall::start(&request);
+        let mut stream = match crate::spend::stream_chat(&provider, request).await {
             Ok(stream) => stream,
             Err(err) => {
-                crate::tracing::hooks::note_llm_failure(
-                    trace,
-                    &stream_excerpt,
-                    &err,
-                    stream_started,
-                );
+                crate::tracing::hooks::note_llm_failure(trace, &call, &err);
                 return Err(err);
             }
         };
@@ -290,12 +265,7 @@ pub async fn run_react_loop_streaming(
         while let Some(chunk) = stream.recv().await {
             if let Some(failure) = chunk.error {
                 let err = AppError::ProviderFailed(failure);
-                crate::tracing::hooks::note_llm_failure(
-                    trace,
-                    &stream_excerpt,
-                    &err,
-                    stream_started,
-                );
+                crate::tracing::hooks::note_llm_failure(trace, &call, &err);
                 return Err(err);
             }
             if !chunk.tool_calls.is_empty() {
@@ -353,7 +323,7 @@ pub async fn run_react_loop_streaming(
             stream_usage.unwrap_or_else(|| estimate_turn_usage(&messages, &content, &tool_calls));
         crate::tracing::hooks::note_llm_ok(
             trace,
-            &stream_excerpt,
+            &call,
             &ChatResponse {
                 content: content.clone(),
                 tool_calls: tool_calls.clone(),
@@ -363,7 +333,6 @@ pub async fn run_react_loop_streaming(
                 total_ms: stream_total_ms,
                 ttft_ms: stream_ttft_ms,
             },
-            stream_started,
         );
         accumulate_usage(&mut total_usage, &iteration_usage);
 
@@ -481,17 +450,11 @@ pub async fn run_react_loop_streaming(
         "llm_call_context_size"
     );
     // ----------------------------------------
-    let wrap_up_stream_started = Instant::now();
-    let wrap_up_stream_excerpt = crate::tracing::excerpt_of_messages(&messages, 2000);
+    let wrap_up_call = crate::tracing::LlmCall::wrap_up(&wrap_up_request);
     let mut stream = match crate::spend::stream_chat(&provider, wrap_up_request).await {
         Ok(stream) => stream,
         Err(err) => {
-            crate::tracing::hooks::note_llm_failure(
-                trace,
-                &wrap_up_stream_excerpt,
-                &err,
-                wrap_up_stream_started,
-            );
+            crate::tracing::hooks::note_llm_failure(trace, &wrap_up_call, &err);
             return Err(err);
         }
     };
@@ -504,12 +467,7 @@ pub async fn run_react_loop_streaming(
     while let Some(chunk) = stream.recv().await {
         if let Some(failure) = chunk.error {
             let err = AppError::ProviderFailed(failure);
-            crate::tracing::hooks::note_llm_failure(
-                trace,
-                &wrap_up_stream_excerpt,
-                &err,
-                wrap_up_stream_started,
-            );
+            crate::tracing::hooks::note_llm_failure(trace, &wrap_up_call, &err);
             return Err(err);
         }
         if let Some(thinking_delta) = chunk.thinking_delta {
@@ -554,7 +512,7 @@ pub async fn run_react_loop_streaming(
         wrap_up_stream_usage.unwrap_or_else(|| estimate_turn_usage(&messages, &content, &[]));
     crate::tracing::hooks::note_llm_ok(
         trace,
-        &wrap_up_stream_excerpt,
+        &wrap_up_call,
         &ChatResponse {
             content: content.clone(),
             tool_calls: Vec::new(),
@@ -564,7 +522,6 @@ pub async fn run_react_loop_streaming(
             total_ms: wrap_up_total_ms,
             ttft_ms: wrap_up_ttft_ms,
         },
-        wrap_up_stream_started,
     );
     accumulate_usage(&mut total_usage, &wrap_up_usage);
 

@@ -1,63 +1,103 @@
 use std::time::Instant;
 
-use rushdino_providers::types::ChatResponse;
+use rushdino_common::models::Role;
+use rushdino_providers::types::{ChatRequest, ChatResponse};
+use sha2::{Digest, Sha256};
 
 use super::{context::TraceContext, types::SpanStatus};
 
+/// One provider request as it is sent: excerpt, cacheable-prefix digest and start time.
+#[derive(Debug, Clone)]
+pub struct LlmCall {
+    pub(crate) excerpt: String,
+    pub(crate) prefix_digest: String,
+    /// False for requests that change the prefix by design, e.g. the no-tools wrap-up.
+    pub(crate) compare_prefix: bool,
+    pub(crate) started: Instant,
+}
+
+impl LlmCall {
+    pub fn start(request: &ChatRequest) -> Self {
+        Self {
+            excerpt: super::excerpt_of_messages(&request.messages, 2000),
+            prefix_digest: prefix_digest(request),
+            compare_prefix: true,
+            started: Instant::now(),
+        }
+    }
+
+    pub fn wrap_up(request: &ChatRequest) -> Self {
+        Self {
+            compare_prefix: false,
+            ..Self::start(request)
+        }
+    }
+
+    fn elapsed_ms(&self) -> i64 {
+        self.started.elapsed().as_millis() as i64
+    }
+}
+
+/// Digest of what a provider caches ahead of the history: system layers, then tools in sent order.
+pub fn prefix_digest(request: &ChatRequest) -> String {
+    let system = request.system_layers.clone().unwrap_or_else(|| {
+        request
+            .messages
+            .iter()
+            .filter(|m| m.role == Role::System)
+            .map(|m| m.content.clone())
+            .collect()
+    });
+    let tools: Vec<_> = request
+        .tools
+        .iter()
+        .flatten()
+        .map(|t| (&t.name, &t.description, &t.parameters))
+        .collect();
+    let bytes = serde_json::to_vec(&(system, tools)).expect("prompt prefix serializes");
+    format!("{:x}", Sha256::digest(bytes))
+}
+
 pub fn note_llm_call(
     trace: Option<&std::sync::Arc<TraceContext>>,
-    request_excerpt: &str,
+    call: &LlmCall,
     result: &rushdino_common::Result<ChatResponse>,
-    started: Instant,
 ) {
     match result {
-        Ok(resp) => note_llm_ok(trace, request_excerpt, resp, started),
-        Err(err) => note_llm_failure(trace, request_excerpt, err, started),
+        Ok(resp) => note_llm_ok(trace, call, resp),
+        Err(err) => note_llm_failure(trace, call, err),
     }
 }
 
 pub fn note_llm_failure(
     trace: Option<&std::sync::Arc<TraceContext>>,
-    request_excerpt: &str,
+    call: &LlmCall,
     error: &rushdino_common::AppError,
-    started: Instant,
 ) {
     if let Some(trace) = trace {
-        trace.record_llm_failure(request_excerpt, error, started.elapsed().as_millis() as i64);
+        trace.record_llm_failure(call, error, call.elapsed_ms());
     }
 }
 
 pub fn note_llm_ok(
     trace: Option<&std::sync::Arc<TraceContext>>,
-    request_excerpt: &str,
+    call: &LlmCall,
     response: &ChatResponse,
-    started: Instant,
 ) {
     let Some(trace) = trace else { return };
     let usage = response.usage.clone().unwrap_or_default();
     let excerpt: String = response.content.chars().take(2000).collect();
-    trace.record_llm_call(
-        request_excerpt,
-        &excerpt,
-        &usage,
-        started.elapsed().as_millis() as i64,
-        SpanStatus::Ok,
-    );
+    trace.record_llm_call(call, &excerpt, &usage, call.elapsed_ms(), SpanStatus::Ok);
 }
 
-pub fn note_llm_err(
-    trace: Option<&std::sync::Arc<TraceContext>>,
-    request_excerpt: &str,
-    err: &str,
-    started: Instant,
-) {
+pub fn note_llm_err(trace: Option<&std::sync::Arc<TraceContext>>, call: &LlmCall, err: &str) {
     let Some(trace) = trace else { return };
     let excerpt = format!("llm error: {err}");
     trace.record_llm_call(
-        request_excerpt,
+        call,
         &excerpt,
         &Default::default(),
-        started.elapsed().as_millis() as i64,
+        call.elapsed_ms(),
         SpanStatus::Error,
     );
 }

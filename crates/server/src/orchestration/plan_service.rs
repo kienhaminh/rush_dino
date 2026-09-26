@@ -476,6 +476,7 @@ impl OrchestrationService {
                                 .plan_run_epoch(&launch.plan_id)
                                 .await
                                 .and_then(|epoch| {
+                                    attempt.bind_epoch(&epoch.id);
                                     engine.prepare_plan_node(
                                         &epoch,
                                         &launch.node,
@@ -504,7 +505,7 @@ impl OrchestrationService {
                                     return;
                                 }
                             };
-                            let call = super::plan_trace::PendingCall::new(&request);
+                            let call = rushdino_agent::tracing::LlmCall::start(&request);
                             let execution = tokio::time::timeout(
                                 std::time::Duration::from_secs(launch.node.timeout_seconds),
                                 engine.execute_prepared_plan_node(request, Some(&attempt)),

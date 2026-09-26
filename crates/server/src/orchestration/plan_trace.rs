@@ -1,15 +1,14 @@
 //! Plan run and node attempt spans. A Plan's run span ids derive from its id,
 //! so dispatch tasks and restarts reattach to the same tree.
-use std::{sync::Arc, time::Instant};
+use std::sync::Arc;
 
 use rushdino_agent::{
     tracing::{
-        excerpt_of_messages, hooks, Attribution, FailureClass, ModelIdentity, SpanFinish, SpanKind,
+        control, hooks, Attribution, FailureClass, LlmCall, ModelIdentity, SpanFinish, SpanKind,
         SpanStart, SpanStatus, TraceContext, TraceStore,
     },
     AgentEngine,
 };
-use rushdino_providers::types::ChatRequest;
 use serde_json::json;
 use sqlx::{Row, SqlitePool};
 
@@ -21,6 +20,34 @@ pub(crate) fn trace_id(plan_id: &str) -> String {
 
 fn run_span_id(plan_id: &str) -> String {
     format!("plan_run_{plan_id}")
+}
+
+/// A `control` Span for a Plan pause, under the Plan's run span once it exists.
+pub(super) async fn record_pause_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    plan_id: &str,
+    reason: &str,
+) -> rushdino_common::Result<()> {
+    let run_span = run_span_id(plan_id);
+    let has_run: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM trace_spans WHERE span_id = ?)")
+            .bind(&run_span)
+            .fetch_one(&mut **tx)
+            .await?;
+    control::record(
+        &mut **tx,
+        control::ControlSpan {
+            name: "plan_paused",
+            reason,
+            parent: has_run.then(|| (trace_id(plan_id), run_span)),
+            attribution: Attribution {
+                plan_id: Some(plan_id.to_owned()),
+                ..Default::default()
+            },
+            attributes: json!({"planId": plan_id}),
+        },
+    )
+    .await
 }
 
 pub(super) async fn open_attempt(
@@ -103,26 +130,12 @@ async fn cron_source(pool: &SqlitePool, plan_id: &str) -> Option<CronSource> {
     }
 }
 
-pub(super) struct PendingCall {
-    excerpt: String,
-    started: Instant,
-}
-
-impl PendingCall {
-    pub(super) fn new(request: &ChatRequest) -> Self {
-        Self {
-            excerpt: excerpt_of_messages(&request.messages, 2000),
-            started: Instant::now(),
-        }
-    }
-}
-
 pub(super) enum AttemptEnd<'a> {
     NoLaunch(&'a str),
     Killed,
     Returned,
     ProviderFailed(&'a str),
-    TimedOut(&'a str, PendingCall),
+    TimedOut(&'a str, LlmCall),
 }
 
 /// Closes the attempt span from the committed attempt row; the dispatcher's
@@ -146,7 +159,7 @@ pub(super) async fn close_attempt(
     };
     match end {
         AttemptEnd::TimedOut(message, call) => {
-            hooks::note_llm_err(Some(attempt), &call.excerpt, message, call.started);
+            hooks::note_llm_err(Some(attempt), &call, message);
             attempt.finish_error(Some(message));
         }
         AttemptEnd::ProviderFailed(message) => attempt.finish_error(Some(message)),
@@ -199,6 +212,7 @@ pub(super) async fn close_settled_runs(pool: &SqlitePool, store: &Arc<TraceStore
         if state == "completed" {
             store.finish(SpanFinish {
                 span_id,
+                epoch_id: None,
                 status: SpanStatus::Ok,
                 failure_class: None,
                 caused_by: None,
@@ -227,6 +241,7 @@ pub(super) async fn close_settled_runs(pool: &SqlitePool, store: &Arc<TraceStore
             });
         store.finish(SpanFinish {
             span_id,
+            epoch_id: None,
             status: SpanStatus::Error,
             failure_class: reason_class(&reason).or(cause_class),
             caused_by: cause.map(|row| row.get("span_id")),

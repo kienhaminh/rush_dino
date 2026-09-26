@@ -70,10 +70,9 @@ impl crate::AgentEngine {
         request: ChatRequest,
         trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
     ) -> Result<(String, Option<(u64, u64)>)> {
-        let started = std::time::Instant::now();
-        let excerpt = crate::tracing::excerpt_of_messages(&request.messages, 2000);
+        let call = crate::tracing::LlmCall::start(&request);
         let response = self.provider.chat(request).await;
-        crate::tracing::hooks::note_llm_call(trace, &excerpt, &response, started);
+        crate::tracing::hooks::note_llm_call(trace, &call, &response);
         let response = response?;
         if !response.tool_calls.is_empty() {
             return Err(AppError::Validation(

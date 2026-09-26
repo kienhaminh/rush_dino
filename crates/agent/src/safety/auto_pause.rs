@@ -94,6 +94,34 @@ impl AutoPause {
         .bind(&now)
         .execute(&mut *tx)
         .await?;
+        if pause {
+            let attribution = match kind {
+                ItemKind::CronJob => crate::tracing::Attribution {
+                    cron_job_id: Some(id.to_owned()),
+                    ..Default::default()
+                },
+                ItemKind::Agent => crate::tracing::Attribution {
+                    agent_id: Some(id.to_owned()),
+                    ..Default::default()
+                },
+            };
+            crate::tracing::control::record(
+                &mut *tx,
+                crate::tracing::control::ControlSpan {
+                    name: "auto_paused",
+                    reason: AUTO_PAUSED_FAILURES,
+                    parent: None,
+                    attribution,
+                    attributes: serde_json::json!({
+                        "itemKind": kind.as_str(),
+                        "itemId": id,
+                        "consecutiveFailures": failures,
+                        "failingRunIds": runs,
+                    }),
+                },
+            )
+            .await?;
+        }
         tx.commit().await?;
         if pause {
             tracing::warn!(
