@@ -462,6 +462,9 @@ impl crate::engine::AgentEngine {
             Ok((response, _, _)) => trace.finish_ok(Some(&response.content)),
             Err(err) => trace.finish_error(Some(&err.to_string())),
         }
+        self.tracer
+            .link_message(&trace.trace_id, &user_msg_id, &conversation_id)
+            .await;
         let (response, all_messages, _timing) = result?;
         let _ = forwarder.await;
         if crate::epoch::history_compacted(&history_ids, &all_messages) {

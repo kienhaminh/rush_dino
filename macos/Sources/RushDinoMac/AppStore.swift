@@ -609,6 +609,7 @@ final class AppStore {
         case .failure(let message):
             error = message
             removeStreaming()
+            Task { await reloadHistory() }
         }
     }
 

@@ -108,6 +108,7 @@ struct ChatView: View {
 
     private var transcript: some View {
         let turns = ChatTranscript.turns(store.messages)
+        let unanswered = ChatTranscript.unansweredTraces(turns)
         let lastUser = store.messages.last { $0.role == .user }
         let idle = !store.isSending && !store.chatBusy
         return VStack(alignment: .leading, spacing: 28) {
@@ -120,7 +121,8 @@ struct ChatView: View {
                             edit: idle && message.id == lastUser?.id ? {
                                 store.editInComposer(message.content)
                                 composerFocused = true
-                            } : nil
+                            } : nil,
+                            openTrace: unanswered[message.id].map { id in { store.openTurnTrace(id) } }
                         )
                     case .agent(let agent):
                         AgentTurnView(

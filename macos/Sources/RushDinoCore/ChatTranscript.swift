@@ -156,4 +156,15 @@ public enum ChatTranscript {
         flush()
         return result
     }
+
+    /// Trace ids of operator turns that got no reply, keyed by message id.
+    public static func unansweredTraces(_ turns: [TranscriptTurn]) -> [String: String] {
+        var traces: [String: String] = [:]
+        for (index, turn) in turns.enumerated() {
+            guard case .user(let message) = turn, let traceId = message.traceId else { continue }
+            if index + 1 < turns.count, case .agent = turns[index + 1] { continue }
+            traces[message.id] = traceId
+        }
+        return traces
+    }
 }

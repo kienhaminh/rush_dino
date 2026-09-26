@@ -188,8 +188,13 @@ private func traceRoundTrip(_ api: APIClient, conversationID: String) async thro
     var traceID: String?
     var detail: TraceDetail?
     while Date() < deadline {
-        let messages = try await api.getConversation(conversationID).messages
-        if case .agent(let turn)? = ChatTranscript.turns(messages).last, let id = turn.traceId {
+        let turns = ChatTranscript.turns(try await api.getConversation(conversationID).messages)
+        let last: String? = switch turns.last {
+        case .agent(let turn)?: turn.traceId
+        case .user(let message)?: ChatTranscript.unansweredTraces(turns)[message.id]
+        case nil: nil
+        }
+        if let id = last {
             traceID = id
             let loaded = try? await api.getTrace(id)
             if let loaded, let root = loaded.root, root.span.status != .running {
