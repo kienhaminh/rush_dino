@@ -22,6 +22,7 @@ struct DecisionsPanel: View {
             }
             .padding(.horizontal, 16)
             .frame(height: RootView.titleBarHeight)
+            .background(Theme.panel)
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.ridge).frame(height: 1) }
 
             if store.decisionCount == 0 {
@@ -58,6 +59,7 @@ struct DecisionsPanel: View {
                     }
                     .padding(14)
                 }
+                .clipped()
             }
         }
         .background(Theme.panel)

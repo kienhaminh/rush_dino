@@ -237,9 +237,11 @@ struct MainAgentChatPanel: View {
             }
             .padding(.horizontal, 16)
             .frame(height: RootView.titleBarHeight)
+            .background(Theme.panel)
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.ridge).frame(height: 1) }
             ChatView(store: store, compact: true)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
         }
         .background(Theme.panel)
     }

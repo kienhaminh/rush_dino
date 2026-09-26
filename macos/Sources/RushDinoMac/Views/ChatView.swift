@@ -71,6 +71,7 @@ struct ChatView: View {
                     .frame(maxWidth: .infinity)
                 Color.clear.frame(height: 1).id(Self.bottomId)
             }
+            .clipped()
             .modifier(FollowTracking(
                 follow: $follow,
                 distanceFromBottom: $distanceFromBottom,
