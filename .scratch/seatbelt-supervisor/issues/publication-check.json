@@ -1,0 +1,270 @@
+{
+  "checkedAt": "2026-09-26T07:32:26.445768+00:00",
+  "documentLinks": "pass",
+  "missingLinks": [],
+  "dependencyDAG": "acyclic",
+  "dependencyNodesChecked": 40,
+  "dependencies": {
+    "91": [],
+    "92": [
+      140,
+      141,
+      142,
+      143
+    ],
+    "93": [
+      91,
+      92
+    ],
+    "94": [
+      93
+    ],
+    "95": [
+      94,
+      81,
+      83,
+      85
+    ],
+    "96": [
+      95
+    ],
+    "97": [
+      95
+    ],
+    "98": [
+      84,
+      92,
+      95,
+      97
+    ],
+    "99": [
+      98
+    ],
+    "100": [
+      95,
+      99
+    ],
+    "101": [
+      96,
+      97
+    ],
+    "102": [
+      101,
+      100
+    ],
+    "103": [
+      96,
+      97,
+      99,
+      100
+    ],
+    "104": [
+      101,
+      103,
+      100
+    ],
+    "105": [
+      99,
+      100
+    ],
+    "106": [
+      86,
+      88,
+      103,
+      105
+    ],
+    "107": [
+      102,
+      104,
+      105,
+      106
+    ],
+    "108": [
+      107
+    ],
+    "109": [
+      108
+    ],
+    "110": [
+      109,
+      85
+    ],
+    "111": [
+      110,
+      94,
+      100
+    ],
+    "112": [
+      111
+    ],
+    "113": [
+      112,
+      100
+    ],
+    "114": [
+      113
+    ],
+    "115": [
+      114
+    ],
+    "116": [
+      115,
+      104
+    ],
+    "117": [
+      116
+    ],
+    "118": [
+      110
+    ],
+    "119": [
+      118,
+      105,
+      84
+    ],
+    "120": [
+      119,
+      106,
+      100
+    ],
+    "140": [],
+    "141": [],
+    "142": [
+      140,
+      141
+    ],
+    "143": [
+      142
+    ]
+  },
+  "publication": [
+    {
+      "number": 90,
+      "bodyMatches": true,
+      "state": "OPEN",
+      "readyLabel": false,
+      "labelsCorrect": true,
+      "url": "https://github.com/kienhaminh/rush_dino/issues/90"
+    },
+    {
+      "number": 92,
+      "bodyMatches": true,
+      "state": "OPEN",
+      "readyLabel": false,
+      "labelsCorrect": true,
+      "url": "https://github.com/kienhaminh/rush_dino/issues/92"
+    },
+    {
+      "number": 98,
+      "bodyMatches": true,
+      "state": "OPEN",
+      "readyLabel": false,
+      "labelsCorrect": true,
+      "url": "https://github.com/kienhaminh/rush_dino/issues/98"
+    },
+    {
+      "number": 99,
+      "bodyMatches": true,
+      "state": "OPEN",
+      "readyLabel": false,
+      "labelsCorrect": true,
+      "url": "https://github.com/kienhaminh/rush_dino/issues/99"
+    },
+    {
+      "number": 105,
+      "bodyMatches": true,
+      "state": "OPEN",
+      "readyLabel": false,
+      "labelsCorrect": true,
+      "url": "https://github.com/kienhaminh/rush_dino/issues/105"
+    },
+    {
+      "number": 106,
+      "bodyMatches": true,
+      "state": "OPEN",
+      "readyLabel": false,
+      "labelsCorrect": true,
+      "url": "https://github.com/kienhaminh/rush_dino/issues/106"
+    },
+    {
+      "number": 107,
+      "bodyMatches": true,
+      "state": "OPEN",
+      "readyLabel": false,
+      "labelsCorrect": true,
+      "url": "https://github.com/kienhaminh/rush_dino/issues/107"
+    },
+    {
+      "number": 139,
+      "bodyMatches": true,
+      "state": "OPEN",
+      "readyLabel": false,
+      "labelsCorrect": true,
+      "url": "https://github.com/kienhaminh/rush_dino/issues/139"
+    },
+    {
+      "number": 140,
+      "bodyMatches": true,
+      "state": "OPEN",
+      "readyLabel": true,
+      "labelsCorrect": true,
+      "url": "https://github.com/kienhaminh/rush_dino/issues/140"
+    },
+    {
+      "number": 141,
+      "bodyMatches": true,
+      "state": "OPEN",
+      "readyLabel": true,
+      "labelsCorrect": true,
+      "url": "https://github.com/kienhaminh/rush_dino/issues/141"
+    },
+    {
+      "number": 142,
+      "bodyMatches": true,
+      "state": "OPEN",
+      "readyLabel": false,
+      "labelsCorrect": true,
+      "url": "https://github.com/kienhaminh/rush_dino/issues/142"
+    },
+    {
+      "number": 143,
+      "bodyMatches": true,
+      "state": "OPEN",
+      "readyLabel": false,
+      "labelsCorrect": true,
+      "url": "https://github.com/kienhaminh/rush_dino/issues/143"
+    }
+  ],
+  "reviewDisposition": {
+    "firstEffectMembership": "Explicit S02 criterion and spec fixture added; reviewer confirmed fix",
+    "overlappingProtectedRoot": "Explicit S01 criterion and spec fixture added; main verified published #140/#139 contain it"
+  },
+  "localDocumentSha256": {
+    ".scratch/seatbelt-supervisor/issues/01-seatbelt-resource-boundary.md": "b9aae2d5a2e0565048ee8f946159db655760a6c35a6c2a719dda5a40a2022e81",
+    ".scratch/seatbelt-supervisor/issues/02-native-domain-proof.md": "e343547fe59807739775f7f5ca39192ecb32db674686dcdb0d9f35c9aea494e2",
+    ".scratch/seatbelt-supervisor/issues/03-supervisor-fault-proof.md": "7a2ed2c5eeb46f9ae18c3ec2008e9c97ce714c7bf01c01049c98dfd1ce12131d",
+    ".scratch/seatbelt-supervisor/issues/04-package-performance-gate.md": "52a8b648127013a66f222688e7722fa5e0810f857838a3d0c0b603b98beee403",
+    ".scratch/seatbelt-supervisor/issues/README.md": "2cca1408364c6668fa09bd6e2c8da3885267ade370fb1b390b926c8e8cc55dfd",
+    ".scratch/seatbelt-supervisor/research.md": "fe210f487089385941e941f440a4c433f501529e0e99f6c2b246281d84e98940",
+    ".scratch/seatbelt-supervisor/spec.md": "21d733d7558e71fd50d5f15274ce29c76155a6fdb4260fb190814d6b9437fe83",
+    ".scratch/headless-command-interface/spec.md": "24f7e06c6768ce7d37b96f3d08b50030587183f1b396feb12951b7f02da12e54",
+    ".scratch/headless-command-interface/process-lifetime-spec.md": "628b0049019e47986a5690f0bcd5bea6b50cbae8f3d346769e74552fa65849c9"
+  },
+  "publishedBodySha256": {
+    "90": "1d7092646d3f94e3d15552f2f07049d309ec14c10a6be47076703c1de1ff82f6",
+    "92": "ec8cf1ac18bb646ab4f362939c9a8c81ef7be2ada923f30c4efdeb169c385a1b",
+    "98": "afd74961e4adcd10f92e5312d3b3fad17ef3b9ab2932ad401c1d648df88ef49c",
+    "99": "352fef0309df1fefd2772e208ff78cbe0eb35577479b8c9c0848b50c667ffe7e",
+    "105": "89c6988cd32c2c8010c81f548281f34c1f7107a388b1aa9eafb99ff1a6418d7a",
+    "106": "f2fcd04b62d1f29895f70fac7673845440b1b7bc872f9fda5c299633717b3f18",
+    "107": "98cc3ca0f34ed15306152879253cbdbd41b63197d75010029b0af7047fd82931",
+    "139": "167c7274d81c17be6cce14b25b1fd7abfa5009fe462324bcd8004fb55f0d8a3b",
+    "140": "a8f64b875fa2974d92c1f00efcded3a7e2a780de57b653e34c97dd58fc23c6c1",
+    "141": "dcb19874dddac9ed9dea51ce2d7b968ee1c5c7d2c94f79bf4b85069554e260c6",
+    "142": "dfef945cb7fd6a5d0dc48798937466ab0aae9791ea2f7418d01e8b4188517ac7",
+    "143": "9bbd16ef7eb8596de00aaba731698203af31f6799bc685549ab380f99c616ccc"
+  },
+  "runtimeTestsRun": false,
+  "productionEnabled": false,
+  "gitStatus": "documentation changes remain uncommitted; GitHub spec and tickets published"
+}

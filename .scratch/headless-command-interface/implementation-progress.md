@@ -27,6 +27,10 @@ and their direct dependencies.
 
 ## Gate result and blocked work
 
+Follow-up specification: [owned process lifetime](process-lifetime-spec.md). This
+authorized H02 addendum defines membership, owner-failure shutdown, recovery and L01–L14
+acceptance scenarios. It is a specification change, not a new backend validation pass.
+
 - **#91:** feasibility passes (30 cases); final review fixes are committed. This is
   a prototype gate, not production integration.
 - **#92:** candidate **NO-GO**, with [measured evidence](validation/h02/decision.md).
@@ -35,8 +39,9 @@ and their direct dependencies.
   including the actual C edit/build/check fixture, private channel and network scope.
 - **#93–#120:** remain blocked by the task graph while H02 is unresolved. No production
   registry, task execution, JEV or background service has been enabled in this branch.
-- External prerequisites #81/#83/#84/#85/#86/#88 remain pending independently; the
-  user explicitly excluded implementing Phase 1 on this branch.
+- As of 2026-09-26, #81/#83 are closed and their migrations are on local dev `6721079`;
+  this worktree still needs integration and verification of the required hooks.
+  #84/#85/#86/#88 remain open. Phase 1 implementation stays outside this branch.
 
 No target issue is closed by this draft PR. The H02 result rejects the measured
 candidate, not every possible macOS implementation. A replacement ownership boundary
@@ -58,3 +63,25 @@ H01 heap/stack outcomes and reversed response ordering are checked directly. A r
 single-threaded Axum/Tokio supervisor serves health requests during a runaway child;
 that claim is scoped to the prototype. H02 Spec review found no actionable defects;
 the NO-GO and seven other fixture results match retained outputs and checksums.
+
+## Lifetime follow-up
+
+User authorized implementing the lifetime addendum. The new
+[launchd/group-filter probe](validation/lifetime/decision.md) produced five measured
+NO-GO cases: SIGTERM-ignoring descendants continued after root SIGKILL, including
+same-group children; spawn attributes bypassed direct session/group syscall denials.
+Audit-identity rescue and removal of all temporary jobs/fixtures were verified.
+This is additional validation evidence, not a production lifetime implementation.
+The user subsequently selected native Seatbelt plus a separate Supervisor. No VM
+prototype is selected; #92 remains open because the native lifetime primitive is
+unqualified. The [research](../seatbelt-supervisor/research.md),
+[implementation spec](../seatbelt-supervisor/spec.md) and
+[ticket plan](../seatbelt-supervisor/issues/README.md) document the selected direction.
+
+## Seatbelt / Supervisor specification
+
+The new work is documentation and tracker decomposition. Four bounded M0 validations
+cover resource policy, native membership/control, separate-owner failure and packaged
+performance. Existing #98/#99/#105/#106/#107 remain the production implementation owners.
+No process probe was rerun and no production behavior changed in this documentation
+pass. Prior runtime test counts above describe earlier commits, not a fresh test run.

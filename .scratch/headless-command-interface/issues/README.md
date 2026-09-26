@@ -8,6 +8,12 @@ Published: [epic #90](https://github.com/kienhaminh/rush_dino/issues/90), 30 tic
 H03–H30 remain blocked. See [implementation progress](../implementation-progress.md).
 Existing Phase 1 tickets #79–#88 remain their source of truth. Revalidated against merged dev `abaa491`; no implementation ticket is complete merely because the baseline merged. See the post-merge review in the parent directory.
 
+2026-09-26 addendum: native Seatbelt plus a separate Supervisor is selected. See the
+[four-ticket M0 follow-up](../../seatbelt-supervisor/issues/README.md); #92 now consumes
+their positive evidence. #98/#99/#105/#106/#107 remain production owners. #81/#83 are
+closed on GitHub and present on later local dev, but the feature worktree still needs
+integration/verification; #84/#85/#86/#88 remain open. No downstream gate is opened.
+
 No preparatory refactor blocker is justified: SystemBroker, existing Plan domain handlers and CLI/API seams already provide the integration points. Local extractions belong to the relevant behavior slice.
 Plan revision changes use expand (H24), caller migration and conditional contract (H25).
 M4 H27 is a planning gate; reserved scopes are not implicitly authorized for implementation.
@@ -16,7 +22,7 @@ M5 can proceed after M2 alongside M3 because its concrete prerequisites are life
 | Ticket | Phase | Deliverable | Blocked by |
 | --- | --- | --- | --- |
 | [H01](01-validate-js-worker.md) · [#91](https://github.com/kienhaminh/rush_dino/issues/91) | M0 | Validate an isolated ECMAScript worker and host-call bridge | None |
-| [H02](02-validate-macos-confinement.md) · [#92](https://github.com/kienhaminh/rush_dino/issues/92) | M0 | Prove macOS process confinement and scoped CLI transport | None |
+| [H02](02-validate-macos-confinement.md) · [#92](https://github.com/kienhaminh/rush_dino/issues/92) | M0 | Prove macOS process confinement and scoped CLI transport | #140–#143 positive evidence |
 | [H03](03-catalog-adapter-tracer.md) · [#93](https://github.com/kienhaminh/rush_dino/issues/93) | M1 | Discover documented commands through CLI, HTTP and agent adapters | H01, H02 |
 | [H04](04-project-conversation-binding.md) · [#94](https://github.com/kienhaminh/rush_dino/issues/94) | M1 | Bind coding Activity to an authenticated project conversation | H03 |
 | [H05](05-task-admission-receipts.md) · [#95](https://github.com/kienhaminh/rush_dino/issues/95) | M1 | Admit scoped tasks and recover request identities across lost replies | H04, #81, #83, #85 |

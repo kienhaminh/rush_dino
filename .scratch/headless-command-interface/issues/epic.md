@@ -156,3 +156,18 @@ Work is isolated on `feat/headless-command-interface`, draft [PR #122](https://g
 - The user explicitly chose to leave Phase 1 #79–#88 outside this branch. Their required dependencies stay open until they merge.
 
 No target issue is closed by this draft. The H02 result rejects this candidate, not every possible macOS backend; validate a lifetime/ownership boundary that survives group escape and supervisor failure before M1.
+
+<!-- rushdino-seatbelt-supervisor:addendum -->
+
+## Seatbelt and separate Supervisor — 2026-09-26
+
+Architecture selected by the user: Seatbelt resource confinement plus a separate Supervisor. [Full specification, primary-source research and L01–L14 acceptance](https://github.com/kienhaminh/rush_dino/issues/139).
+
+- #140 / S01: qualify the resource policy, inherited authority and protected exclusions.
+- #141 / S02: prove native membership before first effect and identity-safe control, or record a bounded NO-GO.
+- #142 / S03: validate launch journaling, independent owner failure and recovery; requires positive #140/#141.
+- #143 / S04: qualify packaged behavior and measure overhead; requires positive #142.
+
+#92 consumes positive evidence from all four. The new probes do not depend on M1, so no cycle is introduced. A closed NO-GO ticket never satisfies a dependency. Production stays in #98/#99/#105/#106/#107; no issue is closed by this planning update. A VM or weaker cleanup contract is not selected.
+
+Dependency freshness: #81/#83 are now closed, with spend-ledger/Epoch migrations on local dev 6721079; the feature worktree must still integrate and verify those hooks. #84/#85/#86/#88 remain open. Historical baseline notes above describe their dated snapshots; they do not override this status. Phase 1 implementation remains outside this branch.

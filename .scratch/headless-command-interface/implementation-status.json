@@ -24,10 +24,15 @@
       "title": "[Headless H02 \u00b7 M0] Prove macOS process confinement and scoped CLI transport",
       "githubState": "OPEN",
       "implementationStatus": "validation_no_go",
-      "dependsOn": [],
+      "dependsOn": [
+        140,
+        141,
+        142,
+        143
+      ],
       "localTicket": "issues/02-validate-macos-confinement.md",
       "evidence": "validation/h02/decision.md",
-      "blocker": "setsid descendants outlive process-group cancellation and abrupt supervisor death"
+      "blocker": "Native ownership primitive unqualified; positive S01\u2013S04 evidence required"
     },
     {
       "number": 93,
@@ -96,7 +101,8 @@
       "dependsOn": [
         95,
         97,
-        84
+        84,
+        92
       ],
       "localTicket": "issues/08-contained-process-launch.md",
       "gateBlocker": 92
@@ -389,5 +395,49 @@
       "R8"
     ],
     "productionEnabled": false
+  },
+  "lifetimeFollowup": {
+    "decision": "validation/lifetime/decision.md",
+    "manifest": "validation/lifetime/evidence/20260926T064543915626Z/manifest.json",
+    "outcome": "NO-GO",
+    "measuredCases": 5,
+    "productionEnabled": false,
+    "nextArchitectureDecision": "Native Seatbelt plus separate Supervisor selected; lifetime primitive unqualified. See specification #139 and validation #140\u2013#143.",
+    "interruptCheck": "validation/lifetime/evidence/20260926T064530739700Z/interruption-check.json",
+    "cleanupInterruptCheck": "validation/lifetime/evidence/20260926T064532343243Z/interruption-check.json"
+  },
+  "supervisorSpecification": {
+    "issue": 139,
+    "path": "../seatbelt-supervisor/spec.md",
+    "research": "../seatbelt-supervisor/research.md",
+    "validationIssues": [
+      140,
+      141,
+      142,
+      143
+    ],
+    "productionOwners": [
+      98,
+      99,
+      105,
+      106,
+      107
+    ],
+    "productionEnabled": false
+  },
+  "externalPrerequisiteStatus": {
+    "checkedDate": "2026-09-26",
+    "closedOnGitHub": [
+      81,
+      83
+    ],
+    "openOnGitHub": [
+      84,
+      85,
+      86,
+      88
+    ],
+    "localDev": "6721079",
+    "featureWorktreeIntegrationVerified": false
   }
 }

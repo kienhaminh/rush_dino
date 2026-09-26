@@ -57,8 +57,20 @@ Revalidated against `abaa491604c7e2341308c88e649a24f9e42d507f` (PR #89). The sou
 
 ## Implementation and evidence rules
 
-- Read repository AGENTS.md and the linked contracts before editing. Use a fresh worktree from current dev; verify the Plan/ADR baseline and prerequisite changes have landed rather than copying stale branch code.
+- Read repository AGENTS.md and the linked contracts before editing. Use the user-selected feature worktree/branch and integrate current dev carefully; verify the Plan/ADR baseline and prerequisite changes have landed rather than copying stale branch code.
 - Write the scenario and expected failures before production changes. Prefer E2E through production build_app, real migrations/listeners, fixture credentials and a temporary RUSHDINO_HOME. Do not mock authorization, filesystem effects or the process supervisor; recorded external-provider responses are allowed at HTTP boundaries.
 - Keep each PR to this vertical slice. Name new migrations `<UTC YYYYMMDDHHMMSS>_description.sql` (the current `sqlx migrate add` format), one semantic change per file; never edit merged migrations. Extend the supported baseline schema and existing `works`/`work_*`/`workflow_*` Plan tables. Preserve concurrent edits; coordinate shared registration, startup and macOS model files with prerequisite owners.
 - Retain evidence outside cleaned temporary homes: environment/commit/backend/model/catalog manifest, redacted events/receipts, relevant before/after digests and diff, check/cleanup output, SHA-256 checksums and one replay instruction.
 - For production changes run cargo check --workspace, cargo clippy --workspace -- -D warnings, cargo test --workspace and format touched crates only. Run swift test and packaged smoke when desktop/helper packaging changes. Validation/planning-only tickets report their applicable checks and limits instead of claiming an implementation gate.
+
+<!-- rushdino-seatbelt-supervisor:addendum -->
+
+## Seatbelt / Supervisor release qualification — 2026-09-26
+
+Follow #139. M0 #140–#143 provides feasibility evidence; it does not replace production E2E here. Aggregate tests written with #98/#99/#105/#106 through real admission, CLI/structured adapters, SQLite and packaged helper.
+
+- [ ] All L01–L14 pass on the claimed host/signing matrix, including membership before first effect, overlapping protected roots, stale identities, controller/Supervisor/actual-owner SIGKILL separately and together, and no false cancellation.
+- [ ] Test crash boundaries around launch intent/spawn/receipt plus output flood, journal failure and sleep/resume. No authorization/effect/ownership mocks or outer-rescue-as-pass.
+- [ ] Replay useful offline edit/build/check; record direct/Seatbelt/Supervisor performance and any approved target revisions from #143 without widening grants or cleanup bounds.
+- [ ] Keep unsupported/HARNESS_LIMITED modes unavailable; produce source/binary/package/policy hashes, timelines, effects, cleanup evidence and replay instructions.
+- [ ] Rust workspace gates and applicable Swift/packaged checks pass. No JEV/background rollout is implied by this gate.

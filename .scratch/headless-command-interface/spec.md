@@ -4,6 +4,11 @@ Status: approved specification, staged implementation
 
 Current execution gate: M0 is blocked by H02 confinement/lifetime validation.
 See [implementation progress](implementation-progress.md) and [H02 evidence](validation/h02/decision.md).
+The [process lifetime addendum](process-lifetime-spec.md) defines the H02
+follow-up contract and acceptance scenarios. The user selected Seatbelt plus a
+separate Supervisor; the [implementation spec](../seatbelt-supervisor/spec.md) and
+[research](../seatbelt-supervisor/research.md) define that direction. The native
+lifetime primitive remains unqualified; the selected architecture is not an M0 pass.
 
 Decision: [ADR 0006](../../docs/adr/0006-headless-runtime-and-agent-command-interface.md), accepted.
 Baseline inspected: merged `dev` commit `abaa491604c7e2341308c88e649a24f9e42d507f`
@@ -294,7 +299,8 @@ handlers; reject escapes through symlinks and unexpected mount/path changes. A s
 string is accepted only as an argument to an explicitly selected shell executable;
 `exec.process` itself takes argv and does not perform implicit shell interpolation.
 
-M0 must select and prove the macOS process confinement backend. It must support local
+M0 must qualify the selected Seatbelt resource backend and separate Supervisor's
+native lifetime mechanism. It must support local
 host tools under these boundaries, supervisor-only control access, and descendant
 cleanup. Unsupported hosts return `sandbox_unavailable`. No configuration fallback
 may silently convert this interface into unrestricted host execution. Linux backend
