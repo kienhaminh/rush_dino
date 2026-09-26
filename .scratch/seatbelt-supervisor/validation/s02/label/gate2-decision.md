@@ -49,6 +49,11 @@ confirmation and is never signalled. Set-id exec is denied inside the domain pro
 `/usr/bin/top -l 32 -s 1` (euid 0, our real uid, no authentication) started after T0 and
 alive through the stop, then kills it by pid after checking its birth time.
 
+S03 found that a member exiting between classification and its signal made
+`proc_signal_with_audittoken` return `ESRCH`, which was counted as a signal error and
+turned a clean stop `unconfirmed`. `ESRCH` now marks that identity gone; other signal
+failures still block confirmation. All retained runs below use this scanner.
+
 ## Implemented corrections
 
 - Failed/truncated PID enumeration is not an empty domain; bounded buffer retries and
@@ -85,13 +90,13 @@ nonzero with `INTERRUPTED`, separate rescue and confirmed fixture cleanup).
 Host: macOS 26.5.2 (25F84), arm64, SDK 26.2; workload compilation `-O1`. All runs use
 the same final sources; each manifest and `sources/` snapshot carries their hashes.
 
-- [Full suite](gate2-20260926T125850118852Z/manifest.json): 14 cases, complete suite,
+- [Full suite](gate2-20260926T134918342490Z/manifest.json): 14 cases, complete suite,
   **FIXTURE_PASS**, confirmed outer cleanup.
-- [Fork race × 10](gate2-20260926T130030173098Z/manifest.json) and
-  [child SIGCONT × 10](gate2-20260926T130139408311Z/manifest.json): **FIXTURE_PASS**.
-- [Interruption](gate2-20260926T130244859314Z/manifest.json): **INTERRUPTED** after
+- [Fork race × 10](gate2-20260926T135102511530Z/manifest.json) and
+  [child SIGCONT × 10](gate2-20260926T135219154226Z/manifest.json): **FIXTURE_PASS**.
+- [Interruption](gate2-20260926T135327012322Z/manifest.json): **INTERRUPTED** after
   readiness as expected, audit-token rescue and cleanup confirmed.
-- [Gate 1 rerun](20260926T125820Z/manifest.json): **PASS for Gate 1 only** with the
+- [Gate 1 rerun](20260926T134848Z/manifest.json): **PASS for Gate 1 only** with the
   final scanner.
 
 | Case | Count | Result and measured observation |
@@ -105,7 +110,7 @@ the same final sources; each manifest and `sources/` snapshot carries their hash
 | Mach extension | 1 | PASS; token consumed, the control name stayed denied. |
 | SwiftPM | 1 | PASS as a compatibility observation; nested `sandbox_apply` denied. |
 
-Every native stop returned `confirmed_stopped` in 111–183 ms with zero uncertain rows,
+Every native stop returned `confirmed_stopped` in 108–167 ms with zero uncertain rows,
 no member left and stable effects over the five-second observation window.
 
 Repository cargo checks are unaffected: this change touches only scripts and evidence.

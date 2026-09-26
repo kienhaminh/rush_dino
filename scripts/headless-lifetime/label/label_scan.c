@@ -436,9 +436,12 @@ static pass_result_t pass(const char *label, const char *control, int sig, long 
       result.stopped++;
       continue;
     }
-    if (sig && proc_signal_with_audittoken(&r.token, sig) == 0) {
+    int signal_result = sig ? proc_signal_with_audittoken(&r.token, sig) : 0;
+    if (sig && signal_result == 0) {
       result.acted++;
       if (sig == SIGSTOP) result.stopped++;
+    } else if (sig && signal_result == ESRCH) {
+      result.members--;
     } else if (sig) {
       result.signal_errors++;
       fprintf(sample_rows ? sample_rows : stderr,

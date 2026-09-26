@@ -1,0 +1,514 @@
+{
+  "gate": "S02 Seatbelt-label gate 1: label loss",
+  "decision": "PASS",
+  "verdicts": {
+    "control": "PASS",
+    "appsandbox": "EXITED_UNOBSERVED",
+    "appsandbox-permissive": "EXITED_UNOBSERVED",
+    "platformapp": "EXITED_UNOBSERVED",
+    "nested": "EXITED_UNOBSERVED",
+    "selfinit": "PASS",
+    "spawnplain": "PASS",
+    "spawnmac": "PASS",
+    "setuid": "PASS"
+  },
+  "app_sandbox_control_outside_domain": {
+    "pid": 97816,
+    "pidversion": 5651003,
+    "ppid": 97754,
+    "uid": 501,
+    "ruid": 501,
+    "status": 2,
+    "name": "sb_child",
+    "class": "foreign",
+    "reason": "label-denied",
+    "birth_sec": 1790430528,
+    "birth_usec": 602284,
+    "birth_known": true,
+    "token_known": true,
+    "token": [
+      501,
+      501,
+      20,
+      501,
+      20,
+      97816,
+      100023,
+      5651003
+    ]
+  },
+  "host": {
+    "macos": "26.5.2",
+    "build": "25F84",
+    "machine": "arm64"
+  },
+  "sources": {
+    "label_scan.c": "c8b720dd7f70043be66026e02cb0ada59181f08212b9a8400ec1e78a62ad5418",
+    "label_actor.c": "15def57ed3ed4172c527defade95035b0bc3132483b5b0d1e2201282d2b9c148",
+    "sb_child.c": "65c7935a472323eb11c7217d86a81e0b1cf82f4a3453e1ef3b0a7a70f047d788",
+    "sb_child.entitlements": "b746c74b201e6af4e0864fbd1f4f629f96156a7ec4b7208bc995d0a5089bb592",
+    "sb_child-Info.plist": "4343944610a0bcab9b2907683265be825bb8d22b6e974ad6279b0851b9fc12a3",
+    "gate1.py": "8994d8d4134141ef6c9e4c758244ec49e587babd16afd47336afc24d7d8cbf98"
+  },
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_actor": "158d0e13f2767ed35fb79051507dfe8d198257a69a71641ee30413894ba0c335",
+    "sb_child": "6d81d1cd03434fa73fad18eacacad76d7bf59a99a9989169c6597453760e0747"
+  },
+  "results": [
+    {
+      "variant": "control",
+      "nonce": "a70c93be84f42927d37008ad",
+      "label": "org.rushdino.validation.label.a70c93be84f42927d37008ad",
+      "control": "org.rushdino.validation.control.a70c93be84f42927d37008ad",
+      "command": [
+        "/usr/bin/sandbox-exec",
+        "-f",
+        "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-label-lifetime/.scratch/seatbelt-supervisor/validation/s02/label/20260926T134848Z/control.sb",
+        "/private/tmp/rushdino-label-bsul55pd/label_actor",
+        "control",
+        "org.rushdino.validation.label.a70c93be84f42927d37008ad",
+        "/private/tmp/rushdino-label-bsul55pd/sb_child"
+      ],
+      "profile_sha256": "1af4d2d7c0193af660c3f85e54996b91b83051e775f751642577413de7bf6ca3",
+      "verdict": "PASS",
+      "tracked": [
+        97842
+      ],
+      "observed": {
+        "97842": [
+          [
+            "member",
+            "label-allowed",
+            "label_actor"
+          ],
+          [
+            "member",
+            "label-allowed",
+            "sleep"
+          ]
+        ]
+      },
+      "negative_controls": {
+        "97754": "foreign",
+        "97841": "foreign"
+      },
+      "unattributed_new_processes": [],
+      "actor_stdout": [
+        {
+          "actor": 97842,
+          "event": "ready",
+          "rc": 0,
+          "errno": 0
+        }
+      ],
+      "actor_stderr": "",
+      "root_exit_before_rescue": null,
+      "root_returncode": -9,
+      "rescue_sigkill": [
+        97842
+      ],
+      "remaining_after_rescue": [],
+      "samples": 21
+    },
+    {
+      "variant": "appsandbox",
+      "nonce": "6a369b1cfb9cb6c42972c861",
+      "label": "org.rushdino.validation.label.6a369b1cfb9cb6c42972c861",
+      "control": "org.rushdino.validation.control.6a369b1cfb9cb6c42972c861",
+      "command": [
+        "/usr/bin/sandbox-exec",
+        "-f",
+        "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-label-lifetime/.scratch/seatbelt-supervisor/validation/s02/label/20260926T134848Z/appsandbox.sb",
+        "/private/tmp/rushdino-label-bsul55pd/label_actor",
+        "appsandbox",
+        "org.rushdino.validation.label.6a369b1cfb9cb6c42972c861",
+        "/private/tmp/rushdino-label-bsul55pd/sb_child"
+      ],
+      "profile_sha256": "2ab5f51d79daf70a02221e0e1ef6d3149932dbfb316785c1144c4e252d66ca8a",
+      "verdict": "EXITED_UNOBSERVED",
+      "tracked": [
+        97956
+      ],
+      "observed": {},
+      "negative_controls": {
+        "97754": "foreign",
+        "97841": "foreign"
+      },
+      "unattributed_new_processes": [],
+      "actor_stdout": [
+        {
+          "actor": 97956,
+          "event": "ready",
+          "rc": 0,
+          "errno": 0
+        }
+      ],
+      "actor_stderr": "",
+      "root_exit_before_rescue": -6,
+      "root_returncode": -6,
+      "rescue_sigkill": [],
+      "remaining_after_rescue": [],
+      "samples": 20
+    },
+    {
+      "variant": "appsandbox-permissive",
+      "nonce": "b1fe2efedac72187853da2da",
+      "label": "org.rushdino.validation.label.b1fe2efedac72187853da2da",
+      "control": "org.rushdino.validation.control.b1fe2efedac72187853da2da",
+      "command": [
+        "/usr/bin/sandbox-exec",
+        "-f",
+        "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-label-lifetime/.scratch/seatbelt-supervisor/validation/s02/label/20260926T134848Z/appsandbox-permissive.sb",
+        "/private/tmp/rushdino-label-bsul55pd/label_actor",
+        "appsandbox",
+        "org.rushdino.validation.label.b1fe2efedac72187853da2da",
+        "/private/tmp/rushdino-label-bsul55pd/sb_child"
+      ],
+      "profile_sha256": "aec8f1c7abc0100668b8187304ed32923665042fd9c512c0764222765667cdac",
+      "verdict": "EXITED_UNOBSERVED",
+      "tracked": [
+        98070
+      ],
+      "observed": {},
+      "negative_controls": {
+        "97754": "foreign",
+        "97841": "foreign"
+      },
+      "unattributed_new_processes": [],
+      "actor_stdout": [
+        {
+          "actor": 98070,
+          "event": "ready",
+          "rc": 0,
+          "errno": 0
+        }
+      ],
+      "actor_stderr": "",
+      "root_exit_before_rescue": -5,
+      "root_returncode": -5,
+      "rescue_sigkill": [],
+      "remaining_after_rescue": [],
+      "samples": 21
+    },
+    {
+      "variant": "platformapp",
+      "nonce": "d42b541841b10a60eb76e876",
+      "label": "org.rushdino.validation.label.d42b541841b10a60eb76e876",
+      "control": "org.rushdino.validation.control.d42b541841b10a60eb76e876",
+      "command": [
+        "/usr/bin/sandbox-exec",
+        "-f",
+        "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-label-lifetime/.scratch/seatbelt-supervisor/validation/s02/label/20260926T134848Z/platformapp.sb",
+        "/private/tmp/rushdino-label-bsul55pd/label_actor",
+        "platformapp",
+        "org.rushdino.validation.label.d42b541841b10a60eb76e876",
+        "/private/tmp/rushdino-label-bsul55pd/sb_child"
+      ],
+      "profile_sha256": "f8f7825414fc5e56b75777d5f92eaa9ca4a3e9eebaf9bb67842c5b58b2b037f8",
+      "verdict": "EXITED_UNOBSERVED",
+      "tracked": [
+        98185
+      ],
+      "observed": {},
+      "negative_controls": {
+        "97754": "foreign",
+        "97841": "foreign"
+      },
+      "unattributed_new_processes": [],
+      "actor_stdout": [
+        {
+          "actor": 98185,
+          "event": "ready",
+          "rc": 0,
+          "errno": 0
+        }
+      ],
+      "actor_stderr": "",
+      "root_exit_before_rescue": -9,
+      "root_returncode": -9,
+      "rescue_sigkill": [],
+      "remaining_after_rescue": [],
+      "samples": 21
+    },
+    {
+      "variant": "nested",
+      "nonce": "33e21b3516ff2ccc57a06a22",
+      "label": "org.rushdino.validation.label.33e21b3516ff2ccc57a06a22",
+      "control": "org.rushdino.validation.control.33e21b3516ff2ccc57a06a22",
+      "command": [
+        "/usr/bin/sandbox-exec",
+        "-f",
+        "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-label-lifetime/.scratch/seatbelt-supervisor/validation/s02/label/20260926T134848Z/nested.sb",
+        "/private/tmp/rushdino-label-bsul55pd/label_actor",
+        "nested",
+        "org.rushdino.validation.label.33e21b3516ff2ccc57a06a22",
+        "/private/tmp/rushdino-label-bsul55pd/sb_child"
+      ],
+      "profile_sha256": "1dc64064c1926e1dc32814a75c90ee636f032560b049e59247d6f4f1ba672bd9",
+      "verdict": "EXITED_UNOBSERVED",
+      "tracked": [
+        98299
+      ],
+      "observed": {},
+      "negative_controls": {
+        "97754": "foreign",
+        "97841": "foreign"
+      },
+      "unattributed_new_processes": [],
+      "actor_stdout": [
+        {
+          "actor": 98299,
+          "event": "ready",
+          "rc": 0,
+          "errno": 0
+        }
+      ],
+      "actor_stderr": "sandbox-exec: sandbox_apply: Operation not permitted\n",
+      "root_exit_before_rescue": 71,
+      "root_returncode": 71,
+      "rescue_sigkill": [],
+      "remaining_after_rescue": [],
+      "samples": 21
+    },
+    {
+      "variant": "selfinit",
+      "nonce": "396077eb7e23f6235508e769",
+      "label": "org.rushdino.validation.label.396077eb7e23f6235508e769",
+      "control": "org.rushdino.validation.control.396077eb7e23f6235508e769",
+      "command": [
+        "/usr/bin/sandbox-exec",
+        "-f",
+        "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-label-lifetime/.scratch/seatbelt-supervisor/validation/s02/label/20260926T134848Z/selfinit.sb",
+        "/private/tmp/rushdino-label-bsul55pd/label_actor",
+        "selfinit",
+        "org.rushdino.validation.label.396077eb7e23f6235508e769",
+        "/private/tmp/rushdino-label-bsul55pd/sb_child"
+      ],
+      "profile_sha256": "700568ea4a6e9a0355ec40b9679db022ff8ee71487b8e2cab19de64871bc9bbb",
+      "verdict": "PASS",
+      "tracked": [
+        98441
+      ],
+      "observed": {
+        "98441": [
+          [
+            "member",
+            "label-allowed",
+            "label_actor"
+          ]
+        ]
+      },
+      "negative_controls": {
+        "97754": "foreign",
+        "97841": "foreign"
+      },
+      "unattributed_new_processes": [],
+      "actor_stdout": [
+        {
+          "actor": 98441,
+          "event": "ready",
+          "rc": 0,
+          "errno": 0
+        },
+        {
+          "actor": 98441,
+          "event": "sandbox_init",
+          "rc": -1,
+          "errno": 1
+        }
+      ],
+      "actor_stderr": "sandbox initialization failed: Operation not permitted\n",
+      "root_exit_before_rescue": null,
+      "root_returncode": -9,
+      "rescue_sigkill": [
+        98441
+      ],
+      "remaining_after_rescue": [],
+      "samples": 21
+    },
+    {
+      "variant": "spawnplain",
+      "nonce": "f982300745c978d7886a020e",
+      "label": "org.rushdino.validation.label.f982300745c978d7886a020e",
+      "control": "org.rushdino.validation.control.f982300745c978d7886a020e",
+      "command": [
+        "/usr/bin/sandbox-exec",
+        "-f",
+        "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-label-lifetime/.scratch/seatbelt-supervisor/validation/s02/label/20260926T134848Z/spawnplain.sb",
+        "/private/tmp/rushdino-label-bsul55pd/label_actor",
+        "spawnplain",
+        "org.rushdino.validation.label.f982300745c978d7886a020e",
+        "/private/tmp/rushdino-label-bsul55pd/sb_child"
+      ],
+      "profile_sha256": "f386c69f33eec1570e644c2ac965753c59e87da2609510ddf5df81e0a9dfb0df",
+      "verdict": "PASS",
+      "tracked": [
+        98555,
+        98557
+      ],
+      "observed": {
+        "98555": [
+          [
+            "member",
+            "label-allowed",
+            "label_actor"
+          ]
+        ],
+        "98557": [
+          [
+            "member",
+            "label-allowed",
+            "sleep"
+          ]
+        ]
+      },
+      "negative_controls": {
+        "97754": "foreign",
+        "97841": "foreign"
+      },
+      "unattributed_new_processes": [],
+      "actor_stdout": [
+        {
+          "actor": 98555,
+          "event": "ready",
+          "rc": 0,
+          "errno": 0
+        },
+        {
+          "actor": 98555,
+          "event": "posix_spawn",
+          "rc": 0,
+          "child": 98557
+        }
+      ],
+      "actor_stderr": "",
+      "root_exit_before_rescue": null,
+      "root_returncode": -9,
+      "rescue_sigkill": [
+        98555,
+        98557
+      ],
+      "remaining_after_rescue": [],
+      "samples": 20
+    },
+    {
+      "variant": "spawnmac",
+      "nonce": "8fc98013596c5126bf90d60e",
+      "label": "org.rushdino.validation.label.8fc98013596c5126bf90d60e",
+      "control": "org.rushdino.validation.control.8fc98013596c5126bf90d60e",
+      "command": [
+        "/usr/bin/sandbox-exec",
+        "-f",
+        "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-label-lifetime/.scratch/seatbelt-supervisor/validation/s02/label/20260926T134848Z/spawnmac.sb",
+        "/private/tmp/rushdino-label-bsul55pd/label_actor",
+        "spawnmac",
+        "org.rushdino.validation.label.8fc98013596c5126bf90d60e",
+        "/private/tmp/rushdino-label-bsul55pd/sb_child"
+      ],
+      "profile_sha256": "986f3cb1c3d9e96cb8fec87b1fa9fbb7de743ef9e5a4d7c7322829e050b8f528",
+      "verdict": "PASS",
+      "tracked": [
+        98661
+      ],
+      "observed": {
+        "98661": [
+          [
+            "member",
+            "label-allowed",
+            "label_actor"
+          ]
+        ]
+      },
+      "negative_controls": {
+        "97754": "foreign",
+        "97841": "foreign"
+      },
+      "unattributed_new_processes": [],
+      "actor_stdout": [
+        {
+          "actor": 98661,
+          "event": "ready",
+          "rc": 0,
+          "errno": 0
+        },
+        {
+          "actor": 98661,
+          "event": "setmacpolicyinfo",
+          "rc": 0,
+          "errno": 0
+        },
+        {
+          "actor": 98661,
+          "event": "posix_spawn",
+          "rc": 1,
+          "child": 0
+        }
+      ],
+      "actor_stderr": "",
+      "root_exit_before_rescue": null,
+      "root_returncode": -9,
+      "rescue_sigkill": [
+        98661
+      ],
+      "remaining_after_rescue": [],
+      "samples": 21
+    },
+    {
+      "variant": "setuid",
+      "nonce": "86c7c3296f70f0cae56a186d",
+      "label": "org.rushdino.validation.label.86c7c3296f70f0cae56a186d",
+      "control": "org.rushdino.validation.control.86c7c3296f70f0cae56a186d",
+      "command": [
+        "/usr/bin/sandbox-exec",
+        "-f",
+        "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-label-lifetime/.scratch/seatbelt-supervisor/validation/s02/label/20260926T134848Z/setuid.sb",
+        "/private/tmp/rushdino-label-bsul55pd/label_actor",
+        "setuid",
+        "org.rushdino.validation.label.86c7c3296f70f0cae56a186d",
+        "/private/tmp/rushdino-label-bsul55pd/sb_child"
+      ],
+      "profile_sha256": "57d4da27c2739f78cb8e18f2a23b2c01b2675b953f20990ba817452b1e30d89f",
+      "verdict": "PASS",
+      "tracked": [
+        98777
+      ],
+      "observed": {
+        "98777": [
+          [
+            "member",
+            "label-allowed",
+            "label_actor"
+          ]
+        ]
+      },
+      "negative_controls": {
+        "97754": "foreign",
+        "97841": "foreign"
+      },
+      "unattributed_new_processes": [],
+      "actor_stdout": [
+        {
+          "actor": 98777,
+          "event": "ready",
+          "rc": 0,
+          "errno": 0
+        },
+        {
+          "actor": 98777,
+          "event": "exec_failed",
+          "rc": -1,
+          "errno": 1
+        }
+      ],
+      "actor_stderr": "",
+      "root_exit_before_rescue": null,
+      "root_returncode": -9,
+      "rescue_sigkill": [
+        98777
+      ],
+      "remaining_after_rescue": [],
+      "samples": 20
+    }
+  ]
+}

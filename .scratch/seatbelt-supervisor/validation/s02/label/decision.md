@@ -42,4 +42,4 @@ Next: fork-in-flight stop race, uncertain noise, delegation and adoption cases.
 Gate 2 is implemented and measured. See [Gate 2 decision](gate2-decision.md):
 FIXTURE_PASS for all 14 bounded cases (stop, adoption, isolation, noise, delegation,
 extension, compatibility). The final scanner also has a retained
-[Gate 1 regression PASS](20260926T125820Z/manifest.json). Neither result closes #141.
+[Gate 1 regression PASS](20260926T134848Z/manifest.json). Neither result closes #141.

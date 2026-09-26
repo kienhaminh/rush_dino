@@ -31,6 +31,7 @@ static audit_token_t fake_token;
 static int fake_label_check;
 static int fake_control_check = 1;
 static int fake_signal_calls;
+static int fake_signal_result;
 static int fake_last_signal;
 static audit_token_t fake_last_signal_token;
 static int fake_kill_result;
@@ -126,7 +127,7 @@ static int fault_proc_signal_with_audittoken(audit_token_t *token, int sig) {
   fake_signal_calls++;
   fake_last_signal = sig;
   fake_last_signal_token = *token;
-  return 0;
+  return fake_signal_result;
 }
 
 static int fault_kill(pid_t pid, int sig) {
@@ -259,6 +260,7 @@ static void reset_fakes(void) {
   fake_label_check = 0;
   fake_control_check = 1;
   fake_signal_calls = 0;
+  fake_signal_result = 0;
   fake_last_signal = 0;
   memset(&fake_last_signal_token, 0, sizeof fake_last_signal_token);
   fake_kill_result = 0;
@@ -450,6 +452,17 @@ int main(void) {
           "row exposes its birth timestamp");
   require(strstr(row.out, "\"name\":\"bad\\\"\\\\\\nname\"") != NULL,
           "process name is escaped as valid JSON");
+
+  reset_fakes();
+  fake_signal_result = ESRCH;
+  pass_result_t vanished = pass("label", "control", SIGKILL, 100, "sigkill", 0.0, NULL, NULL, 0, 0);
+  require(vanished.signal_errors == 0 && vanished.members == 0,
+          "member that exits before its signal is gone, not a signal error");
+
+  reset_fakes();
+  fake_signal_result = EPERM;
+  pass_result_t denied = pass("label", "control", SIGKILL, 100, "sigkill", 0.0, NULL, NULL, 0, 0);
+  require(denied.signal_errors == 1, "other signal failures still block confirmation");
 
   puts("label_scan_faults: PASS");
   return 0;
