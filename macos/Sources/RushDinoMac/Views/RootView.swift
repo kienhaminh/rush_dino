@@ -121,6 +121,12 @@ struct RootView: View {
         .sheet(isPresented: $store.showingNewProjectSheet) {
             NewProjectSheet(store: store, isPresented: $store.showingNewProjectSheet)
         }
+        .sheet(item: $store.traceTarget) { target in
+            if let api = store.api {
+                TracePanel(api: api, target: target) { store.traceTarget = nil }
+                    .frame(minWidth: 1080, idealWidth: 1240, minHeight: 620, idealHeight: 760)
+            }
+        }
         .enableHotReload()
     }
 

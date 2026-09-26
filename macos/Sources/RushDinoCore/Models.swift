@@ -13,6 +13,7 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
     public var toolCalls: [ToolCallInfo]?
     /// Set on tool messages streamed live over the socket.
     public var liveStep: ToolStep?
+    public var traceId: String?
 
     public init(
         role: ChatRole,
@@ -32,6 +33,7 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
         case id, role, content
         case createdAt = "created_at"
         case toolCalls = "tool_calls"
+        case traceId
     }
 
     public init(from decoder: Decoder) throws {
@@ -43,6 +45,7 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
         content = try container.decodeIfPresent(String.self, forKey: .content) ?? ""
         createdAt = try container.decodeIfPresent(String.self, forKey: .createdAt)
         toolCalls = try? container.decodeIfPresent([ToolCallInfo].self, forKey: .toolCalls)
+        traceId = try container.decodeIfPresent(String.self, forKey: .traceId)
     }
 }
 
