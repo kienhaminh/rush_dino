@@ -59,11 +59,20 @@ pub struct RollupFilter {
     pub epoch_id: Option<String>,
     pub conversation_id: Option<String>,
     pub purposes: Vec<String>,
+    /// Narrows to these conversations when set.
+    pub conversation_ids: Option<BTreeSet<String>>,
 }
 
 impl RollupFilter {
     fn keeps(&self, dims: &Dims) -> bool {
-        dims.kind != "llm_call" || self.purposes.is_empty() || self.purposes.contains(&dims.purpose)
+        let purpose = dims.kind != "llm_call"
+            || self.purposes.is_empty()
+            || self.purposes.contains(&dims.purpose);
+        purpose
+            && self
+                .conversation_ids
+                .as_ref()
+                .is_none_or(|ids| ids.contains(&dims.conversation_id))
     }
 }
 

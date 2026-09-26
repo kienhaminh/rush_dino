@@ -75,3 +75,10 @@ A named set of Variants and the inputs the operator runs against them.
 **Trial**:
 One input run once against one Variant, in its own trial conversation, on its own copy of the workspace.
 _Avoid_: Replay, A/B split
+
+**Suite**:
+A saved, versioned set of inputs, with the web responses its first run recorded as fixtures, run against any Variants as one Experiment.
+_Avoid_: Benchmark, eval set
+
+**Drift run**:
+A Suite run a schedule starts against the current configuration; the operator creates and enables the schedule, and the results are for review only.

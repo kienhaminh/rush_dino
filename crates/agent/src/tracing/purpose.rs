@@ -18,6 +18,7 @@ pub enum Purpose {
     Cron,
     Inbox,
     TrialJudge,
+    Drift,
 }
 
 impl Purpose {
@@ -36,6 +37,7 @@ impl Purpose {
             Self::Cron => "cron",
             Self::Inbox => "inbox",
             Self::TrialJudge => "trial_judge",
+            Self::Drift => "drift",
         }
     }
 

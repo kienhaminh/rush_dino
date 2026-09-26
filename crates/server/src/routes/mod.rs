@@ -29,6 +29,7 @@ pub mod runs;
 pub mod sessions;
 pub mod skills;
 pub mod soul_memory;
+pub mod suites;
 pub mod system;
 pub mod traces;
 pub mod trial_results;

@@ -6,6 +6,7 @@ mod support;
 
 mod agent_conversation_epochs;
 mod agent_team;
+mod benchmark_suites;
 mod brain;
 mod coding_agent_runs;
 mod coding_agents;

@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use super::{Judgement, Trial, TrialInput, VariantModel, Verdict};
+use super::{Judgement, SuiteRun, Trial, TrialInput, VariantModel, Verdict};
 use crate::{
     tracing::cohort::CohortFigures,
     workspace_fork::{ApplyReport, ChangeKind, Diff},
@@ -26,6 +26,39 @@ pub struct VariantResults {
     pub model: VariantModel,
     pub trials: usize,
     pub figures: CohortFigures,
+}
+
+/// Per-Variant aggregates over every input of one suite run.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuiteRunResults {
+    pub run: SuiteRun,
+    /// True once no Trial of the run is queued or running.
+    pub finished: bool,
+    pub variants: Vec<SuiteVariantResults>,
+    pub inputs: Vec<SuiteInputResults>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuiteVariantResults {
+    pub variant_id: String,
+    pub name: String,
+    pub model: VariantModel,
+    pub trials: usize,
+    pub status_counts: BTreeMap<String, usize>,
+    /// Over every Trial of the Variant in the run.
+    pub figures: CohortFigures,
+    /// Mean and spread per Trial over the run's completed Trials.
+    pub per_trial: BTreeMap<&'static str, Spread>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuiteInputResults {
+    pub position: i64,
+    pub input: TrialInput,
+    pub variants: Vec<InputVariantResults>,
 }
 
 #[derive(Debug, Clone, Serialize)]

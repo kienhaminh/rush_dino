@@ -190,7 +190,7 @@ impl ServerServices {
         orchestration
             .start_graph_dispatch(Arc::downgrade(&runtime_state), chat_broadcast.sender())
             .await?;
-        Ok(AppState::new(AppStateConfig {
+        let state = AppState::new(AppStateConfig {
             runtime: runtime_state.clone(),
             config_path,
             credentials_path,
@@ -205,6 +205,8 @@ impl ServerServices {
             pending_oauth,
             mcp_manager: mcp_manager.clone(),
             secret_vault,
-        }))
+        });
+        crate::suite_schedules::spawn_suite_scheduler(state.clone());
+        Ok(state)
     }
 }

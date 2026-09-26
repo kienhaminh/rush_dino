@@ -15,6 +15,7 @@ mod runtime_state;
 pub mod secret_vault;
 mod startup;
 pub mod state;
+pub mod suite_schedules;
 mod system_broker;
 mod trace_retention;
 mod usage_pricing;
@@ -325,6 +326,39 @@ pub async fn build_app_with_state(
         .route(
             "/api/promotions/:id/revert",
             post(routes::promotions::revert_promotion),
+        )
+        .route(
+            "/api/experiments/:id/suite-runs",
+            post(routes::suites::run_suite),
+        )
+        .route(
+            "/api/suites",
+            get(routes::suites::list_suites).post(routes::suites::create_suite),
+        )
+        .route("/api/suites/:id", get(routes::suites::get_suite))
+        .route(
+            "/api/suites/:id/versions",
+            post(routes::suites::add_version),
+        )
+        .route(
+            "/api/suites/:id/versions/:version/fixtures",
+            get(routes::suites::get_web_fixtures),
+        )
+        .route(
+            "/api/suites/:id/archive",
+            post(routes::suites::archive_suite),
+        )
+        .route(
+            "/api/suites/:id/schedules",
+            post(routes::suites::create_schedule),
+        )
+        .route(
+            "/api/suite-schedules/:id",
+            axum::routing::put(routes::suites::update_schedule),
+        )
+        .route(
+            "/api/suite-runs/:run_id",
+            get(routes::suites::get_suite_run),
         )
         .route("/api/traces", get(routes::traces::list_traces))
         .route("/api/traces/:trace_id", get(routes::traces::get_trace))

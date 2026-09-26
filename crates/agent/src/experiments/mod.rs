@@ -4,6 +4,7 @@ pub mod promotion;
 mod promotion_store;
 pub mod results;
 mod store;
+mod suites;
 mod trial_dir;
 mod trial_home;
 pub mod trial_tools;
@@ -19,6 +20,10 @@ use crate::{tracing::breakdown::PrefixTokens, workspace_fork::Limits};
 
 pub(crate) use store::store_in_use;
 pub use store::{Experiment, ExperimentStore, VariantRecord};
+pub use suites::{
+    ScheduleUpdate, Suite, SuiteInput, SuiteRun, SuiteSchedule, SuiteStore, SuiteVersion,
+    WebFixture,
+};
 pub use trial_dir::{trials_dir, TrialDir};
 pub(crate) use trial_home::TrialHome;
 pub use trials::{Trial, TrialInput, TrialStore};
@@ -31,6 +36,7 @@ pub const CODE_TOOL_BLOCKED: &str = "variant_tool_blocked";
 pub const CODE_UNKNOWN_REFERENCE: &str = "variant_unknown_reference";
 pub const CODE_VARIANT_IN_USE: &str = "variant_in_use";
 pub const CODE_EXPERIMENT_ARCHIVED: &str = "experiment_archived";
+pub const CODE_SUITE_ARCHIVED: &str = "suite_archived";
 
 pub fn workspace_limits(settings: &rushdino_common::config::ExperimentsConfig) -> Limits {
     Limits {
