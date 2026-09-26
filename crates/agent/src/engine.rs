@@ -175,19 +175,23 @@ impl AgentEngine {
         let jev = input.jev.clone();
         let config = input.config.clone();
         let runtime = input.runtime.clone();
-        let tracing_config = input.tracing_config.clone();
-        let trace_secrets = input.trace_secrets.clone();
         let spend = input.spend.clone();
         let epoch_window = crate::epoch::parse_window(&input.prompt_config.epoch_window);
-        let deps = build_engine_deps(input)?;
+        let deps = build_engine_deps(
+            input,
+            crate::tracing::ModelIdentity {
+                provider: provider_name.clone(),
+                model: provider.model().to_owned(),
+                auth_method: match auth_method {
+                    AuthMethod::ApiKey => "apikey",
+                    AuthMethod::OAuth => "oauth",
+                    AuthMethod::None => "none",
+                }
+                .to_owned(),
+            },
+        )?;
 
         let usage_metrics = Arc::new(UsageMetricsStore::new(deps.pool.clone()));
-        let tracer = crate::tracing::TraceStore::new(
-            deps.pool.clone(),
-            trace_secrets,
-            tracing_config.max_excerpt_bytes,
-            tracing_config.channel_capacity,
-        );
 
         let inbox_dispatcher = Arc::new(
             crate::inbox_dispatcher::InboxDispatcher::new(
@@ -201,6 +205,7 @@ impl AgentEngine {
                 deps.task_memory.clone(),
                 deps.home_dir.clone(),
                 deps.message_notify.clone(),
+                deps.spans.clone(),
             )
             .with_spend(spend.clone()),
         );
@@ -226,7 +231,7 @@ impl AgentEngine {
             thinking_level_override: Arc::new(RwLock::new(None)),
             runtime,
             pending_assistant_runs: Arc::new(Mutex::new(HashMap::new())),
-            tracer,
+            tracer: deps.tracer,
             spend,
             epochs: Arc::new(crate::epoch::EpochStore::new(deps.pool.clone())),
             epoch_window,

@@ -126,6 +126,10 @@ impl McpManager {
             let mut map = self.state.write().expect("mcp state lock poisoned");
             map.retain(|k, _| new_names.contains(k));
         }
+        if let Some(registry) = &registry {
+            let names: Vec<&str> = new_names.iter().map(String::as_str).collect();
+            registry.retain_external(&names);
+        }
 
         // Connect to each server
         for cfg in servers {
@@ -167,22 +171,8 @@ impl McpManager {
                                 entry.config = cfg_clone.clone();
                             }
                         }
-                        // Register discovered tools into the provided registry, if any.
                         if let Some(reg) = registry {
-                            for tool in &tools {
-                                let full_name = format!("{}__{}", name, tool.name);
-                                let mcp_tool = McpTool {
-                                    full_name: full_name.clone(),
-                                    tool_name: tool.name.clone(),
-                                    description: tool.description.clone(),
-                                    parameters: tool.parameters.clone(),
-                                    sse_url: cfg_clone.url.clone(),
-                                    auth_header: cfg_clone.auth_header.clone(),
-                                    http: http.clone(),
-                                };
-                                debug!(tool = %full_name, "mcp: registering tool after discovery");
-                                reg.register(mcp_tool);
-                            }
+                            reg.set_external(&name, mcp_tools(&name, &cfg_clone, &tools, &http));
                         }
                         info!(server = %name, tools = count, "mcp: tools discovered");
                     }
@@ -205,20 +195,15 @@ impl McpManager {
     pub fn register_into(&self, registry: &ToolRegistry) {
         let map = self.state.read().expect("mcp state lock poisoned");
         for (server_name, server) in map.iter() {
-            for tool in &server.tools {
-                let full_name = format!("{}__{}", server_name, tool.name);
-                let mcp_tool = McpTool {
-                    full_name: full_name.clone(),
-                    tool_name: tool.name.clone(),
-                    description: tool.description.clone(),
-                    parameters: tool.parameters.clone(),
-                    sse_url: server.config.url.clone(),
-                    auth_header: server.config.auth_header.clone(),
-                    http: self.http_client().clone(),
-                };
-                debug!(tool = %full_name, "mcp: registering tool");
-                registry.register(mcp_tool);
-            }
+            registry.set_external(
+                server_name,
+                mcp_tools(
+                    server_name,
+                    &server.config,
+                    &server.tools,
+                    self.http_client(),
+                ),
+            );
         }
     }
 
@@ -579,6 +564,30 @@ async fn call_mcp_tool(
         .join("\n");
 
     Ok(text)
+}
+
+fn mcp_tools(
+    server_name: &str,
+    config: &McpServerConfig,
+    tools: &[McpDiscoveredTool],
+    http: &reqwest::Client,
+) -> Vec<Arc<dyn Tool>> {
+    tools
+        .iter()
+        .map(|tool| {
+            let full_name = format!("{server_name}__{}", tool.name);
+            debug!(tool = %full_name, "mcp: registering tool");
+            Arc::new(McpTool {
+                full_name,
+                tool_name: tool.name.clone(),
+                description: tool.description.clone(),
+                parameters: tool.parameters.clone(),
+                sse_url: config.url.clone(),
+                auth_header: config.auth_header.clone(),
+                http: http.clone(),
+            }) as Arc<dyn Tool>
+        })
+        .collect()
 }
 
 // ──────────────────────────────────────────────

@@ -191,6 +191,16 @@ pub struct LimitsConfig {
     /// USD per local calendar day across all work; `None` disables the cap.
     #[serde(default)]
     pub daily_usd_global: Option<f64>,
+    /// USD per local calendar day for each Project without its own override.
+    #[serde(default)]
+    pub daily_usd_per_project: Option<f64>,
+    /// Tokens per local calendar day across calls under subscription/OAuth
+    /// auth or to unpriced models.
+    #[serde(default)]
+    pub daily_tokens_global: Option<u64>,
+    /// Token cap for each Project without its own override.
+    #[serde(default)]
+    pub daily_tokens_per_project: Option<u64>,
 }
 
 /// Prompt Epoch settings.

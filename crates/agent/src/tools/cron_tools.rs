@@ -28,6 +28,7 @@ use crate::{
     tools::bash::{
         current_tool_execution_context, with_tool_execution_context, ToolExecutionContext,
     },
+    tracing::{Attribution, SpanKind, SpanOpener, SpanStart},
 };
 
 /// Shared context for running an agent turn (cron or manual).
@@ -40,9 +41,15 @@ pub struct AgentTurnCtx {
     pub memory: Arc<MemoryManager>,
     pub skill_manager: Arc<SkillManager>,
     pub config: AgentConfig,
+    pub spans: SpanOpener,
 }
 
-async fn run_agent_turn(ctx: AgentTurnCtx, conversation_id: &str, input: &str) -> Result<String> {
+async fn run_agent_turn(
+    ctx: AgentTurnCtx,
+    conversation_id: &str,
+    input: &str,
+    span: SpanStart<'_>,
+) -> Result<String> {
     if conversation_id == DESKTOP_CONVERSATION_ID {
         return Err(AppError::Validation(
             "scheduled agent turns cannot target the desktop conversation".to_owned(),
@@ -115,7 +122,8 @@ async fn run_agent_turn(ctx: AgentTurnCtx, conversation_id: &str, input: &str) -
         delegation_depth: parent_ctx.delegation_depth.saturating_add(1),
         ..parent_ctx
     };
-    let (response, all_messages, _timing) = crate::spend::rescope(
+    let trace = ctx.spans.nested(span);
+    let result = crate::spend::rescope(
         crate::spend::Origin::Cron,
         Some(conversation_id.to_owned()),
         with_tool_execution_context(
@@ -128,11 +136,16 @@ async fn run_agent_turn(ctx: AgentTurnCtx, conversation_id: &str, input: &str) -
                 &ctx.config,
                 None,
                 None,
-                None,
+                Some(&trace),
             ),
         ),
     )
-    .await?;
+    .await;
+    match &result {
+        Ok((response, _, _)) => trace.finish_ok(Some(&response.content)),
+        Err(err) => trace.finish_error(Some(&err.to_string())),
+    }
+    let (response, all_messages, _timing) = result?;
     for message in all_messages.iter().skip(old_len + 1) {
         ctx.conversation
             .save_message(conversation_id, message)
@@ -311,7 +324,23 @@ pub fn cron_manage_tool(
                                             .await?;
                                         id
                                     };
-                                    let reply = run_agent_turn(ctx.clone(), &session_id, message).await?;
+                                    let span_name = format!("cron: {}", job.name);
+                                    let span = SpanStart {
+                                        input_excerpt: Some(message),
+                                        attributes: Some(json!({
+                                            "cronJobId": job.id,
+                                            "cronJobName": job.name,
+                                            "cronRunId": run_id,
+                                            "trigger": "manual",
+                                        })),
+                                        attribution: Attribution {
+                                            conversation_id: Some(session_id.clone()),
+                                            cron_job_id: Some(job.id.clone()),
+                                            ..Default::default()
+                                        },
+                                        ..SpanStart::new(SpanKind::Request, &span_name)
+                                    };
+                                    let reply = run_agent_turn(ctx.clone(), &session_id, message, span).await?;
                                     Ok((json!({"sessionId": session_id, "reply": reply}), Some(session_id), None, "agent turn completed"))
                                 }
                             }

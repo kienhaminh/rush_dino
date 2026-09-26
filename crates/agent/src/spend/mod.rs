@@ -1,5 +1,6 @@
 //! Unified spend ledger: every LLM call reserves before it runs and settles on
-//! completion, and the global daily cap is checked in the reserving transaction.
+//! completion, and the global and Project daily caps are checked in the
+//! reserving transaction.
 mod ledger;
 mod metered;
 
@@ -12,7 +13,7 @@ use std::{
 };
 
 pub use ledger::{Pricer, SpendLedger};
-pub use metered::{chat, provider_label, stream_chat};
+pub use metered::{chat, precheck, provider_label, stream_chat};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
@@ -37,6 +38,23 @@ impl Origin {
     }
 }
 
+/// Which cap applies to a call: USD for priced API-key calls, tokens for
+/// subscription/OAuth auth or unpriced models.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Metering {
+    Usd,
+    Tokens,
+}
+
+impl Metering {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Usd => "usd",
+            Self::Tokens => "tokens",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
     Allow,
@@ -52,6 +70,7 @@ pub struct SpendRequest {
     pub source_id: Option<String>,
     pub provider: String,
     pub model: String,
+    pub subscription: bool,
     pub prompt_tokens: u64,
     pub completion_tokens: u64,
 }
@@ -69,7 +88,7 @@ pub enum Settlement {
 pub const BUDGET_EXCEEDED: &str = "budget_exceeded";
 
 pub fn budget_exceeded() -> rushdino_common::AppError {
-    rushdino_common::AppError::BudgetExceeded("daily global spend cap reached".into())
+    rushdino_common::AppError::BudgetExceeded("daily spend cap reached".into())
 }
 
 #[derive(Clone)]

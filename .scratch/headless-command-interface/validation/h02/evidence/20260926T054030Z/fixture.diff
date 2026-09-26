@@ -1,0 +1,9 @@
+diff --git a/private/tmp/rushdino-h02-6gv03gr_/project/bug.c b/private/tmp/rushdino-h02-6gv03gr_/project/bug.c
+new file mode 100644
+index 0000000..8090edb
+--- /dev/null
++++ b/private/tmp/rushdino-h02-6gv03gr_/project/bug.c
+@@ -0,0 +1,3 @@
++#include <stdio.h>
++int answer(void) { return 42; }
++int main(void) { printf("%d\n", answer()); return answer() == 42 ? 0 : 1; }

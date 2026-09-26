@@ -117,6 +117,10 @@ async fn setup() -> (Arc<CronManager>, Arc<sqlx::SqlitePool>, AgentTurnCtx) {
         memory: Arc::new(MemoryManager::new(std::env::temp_dir())),
         skill_manager: Arc::new(SkillManager::new(std::env::temp_dir())),
         config: Default::default(),
+        spans: crate::tracing::SpanOpener::new(
+            crate::tracing::TraceStore::disabled(pool.clone()),
+            Default::default(),
+        ),
     };
     (Arc::new(CronManager::new(pool.clone())), pool, ctx)
 }

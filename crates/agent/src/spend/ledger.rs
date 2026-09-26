@@ -1,14 +1,14 @@
-use std::sync::RwLock;
+use std::{collections::HashMap, sync::RwLock};
 
 use chrono::{Duration, Local, NaiveTime, SecondsFormat, TimeZone, Utc};
 use rushdino_common::{config::LimitsConfig, Result};
 use serde_json::{json, Value};
-use sqlx::{Row, Sqlite, SqlitePool, Transaction};
+use sqlx::{sqlite::SqliteRow, Row, Sqlite, SqlitePool, Transaction};
 
-use super::{Decision, Origin, Settlement, SpendRequest};
+use super::{Decision, Metering, Origin, Settlement, SpendRequest};
 
-/// USD cost of `(provider, model, prompt_tokens, completion_tokens)`; 0 when unpriced.
-pub type Pricer = fn(&str, &str, u64, u64) -> f64;
+/// USD cost of `(provider, model, prompt_tokens, completion_tokens)`; `None` when unpriced.
+pub type Pricer = fn(&str, &str, u64, u64) -> Option<f64>;
 
 pub struct SpendLedger {
     pool: SqlitePool,
@@ -16,6 +16,7 @@ pub struct SpendLedger {
     price: Pricer,
 }
 
+#[derive(Default)]
 struct Totals {
     spent: i64,
     held: i64,
@@ -24,23 +25,62 @@ struct Totals {
     released: i64,
     prompt_tokens: i64,
     completion_tokens: i64,
+    metered_tokens: i64,
 }
 
 impl Totals {
     fn used(&self) -> i64 {
         self.spent.saturating_add(self.held)
     }
+
+    fn from_row(row: &SqliteRow) -> Result<Self> {
+        Ok(Self {
+            spent: row.try_get("spent")?,
+            held: row.try_get("held")?,
+            settled: row.try_get("settled")?,
+            pending: row.try_get("pending")?,
+            released: row.try_get("released")?,
+            prompt_tokens: row.try_get("prompt_tokens")?,
+            completion_tokens: row.try_get("completion_tokens")?,
+            metered_tokens: row.try_get("metered_tokens")?,
+        })
+    }
 }
 
-const TOTALS: &str = "SELECT \
+#[derive(Clone, Copy, Default)]
+struct Caps {
+    usd: Option<i64>,
+    tokens: Option<i64>,
+}
+
+impl Caps {
+    fn usd_exceeded(&self, totals: &Totals) -> bool {
+        self.usd.is_some_and(|cap| totals.used() >= cap)
+    }
+
+    fn tokens_exceeded(&self, totals: &Totals) -> bool {
+        self.tokens.is_some_and(|cap| totals.metered_tokens >= cap)
+    }
+
+    fn exceeded(&self, metering: Metering, totals: &Totals) -> bool {
+        match metering {
+            Metering::Usd => self.usd_exceeded(totals),
+            Metering::Tokens => self.tokens_exceeded(totals),
+        }
+    }
+}
+
+const TOTALS: &str = "\
     COALESCE(SUM(CASE WHEN status='completed' AND actual_cost_micro_usd IS NOT NULL THEN actual_cost_micro_usd ELSE 0 END),0) AS spent, \
     COALESCE(SUM(CASE WHEN status='released' OR (status='completed' AND actual_cost_micro_usd IS NOT NULL) THEN 0 ELSE estimated_cost_micro_usd END),0) AS held, \
     COALESCE(SUM(status='completed' AND actual_cost_micro_usd IS NOT NULL),0) AS settled, \
     COALESCE(SUM(status IN ('reserved','unknown') OR (status='completed' AND actual_cost_micro_usd IS NULL)),0) AS pending, \
     COALESCE(SUM(status='released'),0) AS released, \
     COALESCE(SUM(prompt_tokens),0) AS prompt_tokens, \
-    COALESCE(SUM(completion_tokens),0) AS completion_tokens \
-    FROM spend_ledger WHERE day = ?";
+    COALESCE(SUM(completion_tokens),0) AS completion_tokens, \
+    COALESCE(SUM(CASE WHEN metering<>'tokens' OR status='released' THEN 0 \
+        WHEN status='completed' AND prompt_tokens IS NOT NULL THEN prompt_tokens + completion_tokens \
+        ELSE estimated_tokens END),0) AS metered_tokens";
 
 impl SpendLedger {
     pub fn new(pool: SqlitePool, limits: LimitsConfig, price: Pricer) -> Self {
@@ -55,39 +95,51 @@ impl SpendLedger {
         *self.limits.write().unwrap_or_else(|e| e.into_inner()) = limits;
     }
 
-    fn cap_micro(&self) -> Option<i64> {
+    fn limits(&self) -> LimitsConfig {
         self.limits
             .read()
             .unwrap_or_else(|e| e.into_inner())
-            .daily_usd_global
-            .filter(|cap| cap.is_finite() && *cap >= 0.0)
-            .map(to_micros)
+            .clone()
+    }
+
+    fn global_caps(&self) -> Caps {
+        let limits = self.limits();
+        Caps {
+            usd: usd_cap(limits.daily_usd_global),
+            tokens: limits.daily_tokens_global.map(to_i64),
+        }
+    }
+
+    fn project_caps(&self, usd: Option<f64>, tokens: Option<i64>) -> Caps {
+        let limits = self.limits();
+        Caps {
+            usd: usd_cap(usd.or(limits.daily_usd_per_project)),
+            tokens: tokens.or(limits.daily_tokens_per_project.map(to_i64)),
+        }
+    }
+
+    pub fn metering(&self, provider: &str, model: &str, subscription: bool) -> Metering {
+        if subscription || (self.price)(provider, model, 0, 0).is_none() {
+            Metering::Tokens
+        } else {
+            Metering::Usd
+        }
     }
 
     fn cost_micro(&self, provider: &str, model: &str, prompt: u64, completion: u64) -> i64 {
-        to_micros((self.price)(provider, model, prompt, completion))
+        to_micros((self.price)(provider, model, prompt, completion).unwrap_or(0.0))
     }
 
-    /// Decision for a call from `origin` without reserving; for dispatchers that
-    /// skip work before it starts.
-    pub async fn check(&self, origin: Origin) -> Result<Decision> {
+    /// Decision for a call from `origin` against the global caps without
+    /// reserving; for dispatchers that skip work before it starts.
+    pub async fn check(&self, origin: Origin, metering: Metering) -> Result<Decision> {
         let mut tx = self.pool.begin().await?;
-        let totals = totals(&mut tx).await?;
+        let totals = totals(&mut tx, None).await?;
         tx.commit().await?;
-        Ok(self.decide(origin, &totals))
-    }
-
-    fn decide(&self, origin: Origin, totals: &Totals) -> Decision {
-        match self.cap_micro() {
-            Some(cap) if totals.used() >= cap => {
-                if origin == Origin::Interactive {
-                    Decision::Warn
-                } else {
-                    Decision::Deny
-                }
-            }
-            _ => Decision::Allow,
-        }
+        Ok(verdict(
+            origin,
+            self.global_caps().exceeded(metering, &totals),
+        ))
     }
 
     pub async fn reserve(&self, request: &SpendRequest) -> Result<Decision> {
@@ -104,26 +156,41 @@ impl SpendLedger {
         tx: &mut Transaction<'_, Sqlite>,
         request: &SpendRequest,
     ) -> Result<Decision> {
-        let totals = totals(tx).await?;
-        let decision = self.decide(request.origin, &totals);
+        let metering = self.metering(&request.provider, &request.model, request.subscription);
+        let project = project_of(tx, request).await?;
+        let mut exceeded = self
+            .global_caps()
+            .exceeded(metering, &totals(tx, None).await?);
+        if let Some(project) = &project {
+            let (usd, tokens) = project_override(tx, project).await?;
+            exceeded |= self
+                .project_caps(usd, tokens)
+                .exceeded(metering, &totals(tx, Some(project)).await?);
+        }
+        let decision = verdict(request.origin, exceeded);
         if decision == Decision::Deny {
             return Ok(decision);
         }
-        let estimate = self.cost_micro(
-            &request.provider,
-            &request.model,
-            request.prompt_tokens,
-            request.completion_tokens,
-        );
+        let estimate = match metering {
+            Metering::Usd => self.cost_micro(
+                &request.provider,
+                &request.model,
+                request.prompt_tokens,
+                request.completion_tokens,
+            ),
+            Metering::Tokens => 0,
+        };
         sqlx::query(
-            "INSERT INTO spend_ledger (reservation_id, day, origin, source_id, provider, model, decision, \
-             estimated_tokens, estimated_cost_micro_usd, status, created_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?)",
+            "INSERT INTO spend_ledger (reservation_id, day, origin, source_id, project_id, metering, \
+             provider, model, decision, estimated_tokens, estimated_cost_micro_usd, status, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?)",
         )
         .bind(&request.reservation_id)
         .bind(today())
         .bind(request.origin.as_str())
         .bind(&request.source_id)
+        .bind(&project)
+        .bind(metering.as_str())
         .bind(&request.provider)
         .bind(&request.model)
         .bind(if decision == Decision::Warn { "warn" } else { "allow" })
@@ -150,7 +217,7 @@ impl SpendLedger {
         settlement: Settlement,
     ) -> Result<()> {
         let Some(row) = sqlx::query(
-            "SELECT provider, model FROM spend_ledger \
+            "SELECT provider, model, metering FROM spend_ledger \
              WHERE reservation_id = ? AND status IN ('reserved','unknown')",
         )
         .bind(reservation_id)
@@ -166,13 +233,14 @@ impl SpendLedger {
             Settlement::Finished {
                 usage: Some((prompt, completion)),
             } => {
-                let provider: String = row.try_get("provider")?;
-                let model: String = row.try_get("model")?;
-                (
-                    "completed",
-                    Some((prompt, completion)),
-                    Some(self.cost_micro(&provider, &model, prompt, completion)),
-                )
+                let cost = if row.try_get::<String, _>("metering")? == Metering::Tokens.as_str() {
+                    0
+                } else {
+                    let provider: String = row.try_get("provider")?;
+                    let model: String = row.try_get("model")?;
+                    self.cost_micro(&provider, &model, prompt, completion)
+                };
+                ("completed", Some((prompt, completion)), Some(cost))
             }
         };
         sqlx::query(
@@ -193,13 +261,54 @@ impl SpendLedger {
     }
 
     /// Payload of `GET /api/limits/today`, computed from the same totals the
-    /// cap check reads.
+    /// cap checks read.
     pub async fn today_summary(&self) -> Result<Value> {
         let mut tx = self.pool.begin().await?;
-        let totals = totals(&mut tx).await?;
+        let totals = totals(&mut tx, None).await?;
+        let mut by_project = HashMap::new();
+        for row in sqlx::query(&format!(
+            "SELECT project_id, {TOTALS} FROM spend_ledger \
+             WHERE day = ? AND project_id IS NOT NULL GROUP BY project_id"
+        ))
+        .bind(today())
+        .fetch_all(&mut *tx)
+        .await?
+        {
+            by_project.insert(
+                row.try_get::<String, _>("project_id")?,
+                Totals::from_row(&row)?,
+            );
+        }
+        let projects = sqlx::query(
+            "SELECT p.id, p.name, l.daily_usd, l.daily_tokens FROM projects p \
+             LEFT JOIN project_limits l ON l.project_id = p.id ORDER BY p.name, p.id",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
         tx.commit().await?;
-        let cap = self.cap_micro();
-        let used = totals.used();
+
+        let mut caps = vec![cap_entry(
+            json!({"scope": "global"}),
+            &self.global_caps(),
+            &totals,
+        )];
+        for project in projects {
+            let id: String = project.try_get("id")?;
+            let usd: Option<f64> = project.try_get("daily_usd")?;
+            let tokens: Option<i64> = project.try_get("daily_tokens")?;
+            let totals = by_project.remove(&id).unwrap_or_default();
+            caps.push(cap_entry(
+                json!({
+                    "scope": "project",
+                    "projectId": id,
+                    "projectName": project.try_get::<String, _>("name")?,
+                    "override": {"dailyUsdCap": usd, "dailyTokensCap": tokens},
+                }),
+                &self.project_caps(usd, tokens),
+                &totals,
+            ));
+        }
+
         let now = Local::now();
         let midnight = now
             .date_naive()
@@ -212,38 +321,107 @@ impl SpendLedger {
             "resetsAt": midnight.to_rfc3339_opts(SecondsFormat::Secs, false),
             "spentUsd": to_usd(totals.spent),
             "heldUsd": to_usd(totals.held),
-            "usedUsd": to_usd(used),
+            "usedUsd": to_usd(totals.used()),
             "calls": {"settled": totals.settled, "held": totals.pending, "released": totals.released},
-            "tokens": {"prompt": totals.prompt_tokens, "completion": totals.completion_tokens},
-            "caps": [{
-                "scope": "global",
-                "capUsd": cap.map(to_usd),
-                "usedUsd": to_usd(used),
-                "remainingUsd": cap.map(|cap| to_usd((cap - used).max(0))),
-                "exceeded": cap.is_some_and(|cap| used >= cap),
-            }],
+            "tokens": {
+                "prompt": totals.prompt_tokens,
+                "completion": totals.completion_tokens,
+                "metered": totals.metered_tokens,
+            },
+            "caps": caps,
         }))
     }
 }
 
-async fn totals(tx: &mut Transaction<'_, Sqlite>) -> Result<Totals> {
-    let row = sqlx::query(TOTALS)
-        .bind(today())
-        .fetch_one(&mut **tx)
-        .await?;
-    Ok(Totals {
-        spent: row.try_get("spent")?,
-        held: row.try_get("held")?,
-        settled: row.try_get("settled")?,
-        pending: row.try_get("pending")?,
-        released: row.try_get("released")?,
-        prompt_tokens: row.try_get("prompt_tokens")?,
-        completion_tokens: row.try_get("completion_tokens")?,
-    })
+fn cap_entry(mut entry: Value, caps: &Caps, totals: &Totals) -> Value {
+    let used = totals.used();
+    let usd_exceeded = caps.usd_exceeded(totals);
+    let tokens_exceeded = caps.tokens_exceeded(totals);
+    let fields = json!({
+        "spentUsd": to_usd(totals.spent),
+        "heldUsd": to_usd(totals.held),
+        "capUsd": caps.usd.map(to_usd),
+        "usedUsd": to_usd(used),
+        "remainingUsd": caps.usd.map(|cap| to_usd((cap - used).max(0))),
+        "usdExceeded": usd_exceeded,
+        "capTokens": caps.tokens,
+        "usedTokens": totals.metered_tokens,
+        "remainingTokens": caps.tokens.map(|cap| (cap - totals.metered_tokens).max(0)),
+        "tokensExceeded": tokens_exceeded,
+        "exceeded": usd_exceeded || tokens_exceeded,
+    });
+    if let (Some(entry), Value::Object(fields)) = (entry.as_object_mut(), fields) {
+        entry.extend(fields);
+    }
+    entry
+}
+
+fn verdict(origin: Origin, exceeded: bool) -> Decision {
+    match (exceeded, origin) {
+        (false, _) => Decision::Allow,
+        (true, Origin::Interactive) => Decision::Warn,
+        (true, _) => Decision::Deny,
+    }
+}
+
+/// Plan node spend counts against the Project the Plan is linked to.
+async fn project_of(
+    tx: &mut Transaction<'_, Sqlite>,
+    request: &SpendRequest,
+) -> Result<Option<String>> {
+    let (Origin::PlanNode, Some(plan)) = (request.origin, &request.source_id) else {
+        return Ok(None);
+    };
+    Ok(sqlx::query_scalar(
+        "SELECT project_id FROM project_workflows WHERE work_id = ? \
+         ORDER BY created_at, project_id LIMIT 1",
+    )
+    .bind(plan)
+    .fetch_optional(&mut **tx)
+    .await?)
+}
+
+async fn project_override(
+    tx: &mut Transaction<'_, Sqlite>,
+    project: &str,
+) -> Result<(Option<f64>, Option<i64>)> {
+    Ok(
+        sqlx::query_as("SELECT daily_usd, daily_tokens FROM project_limits WHERE project_id = ?")
+            .bind(project)
+            .fetch_optional(&mut **tx)
+            .await?
+            .unwrap_or((None, None)),
+    )
+}
+
+async fn totals(tx: &mut Transaction<'_, Sqlite>, project: Option<&str>) -> Result<Totals> {
+    let row = match project {
+        None => {
+            sqlx::query(&format!("SELECT {TOTALS} FROM spend_ledger WHERE day = ?"))
+                .bind(today())
+                .fetch_one(&mut **tx)
+                .await?
+        }
+        Some(project) => {
+            sqlx::query(&format!(
+                "SELECT {TOTALS} FROM spend_ledger WHERE day = ? AND project_id = ?"
+            ))
+            .bind(today())
+            .bind(project)
+            .fetch_one(&mut **tx)
+            .await?
+        }
+    };
+    Totals::from_row(&row)
 }
 
 fn today() -> String {
     Local::now().date_naive().to_string()
+}
+
+fn usd_cap(cap: Option<f64>) -> Option<i64> {
+    cap.filter(|cap| cap.is_finite() && *cap >= 0.0)
+        .map(to_micros)
 }
 
 fn to_micros(usd: f64) -> i64 {

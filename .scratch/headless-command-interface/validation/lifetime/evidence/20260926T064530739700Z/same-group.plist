@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AbandonProcessGroup</key>
+	<false/>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>HOME</key>
+		<string>/private/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/rushdino-lifetime-r0kyb9nj/same-group</string>
+		<key>PATH</key>
+		<string>/usr/bin:/bin</string>
+		<key>RUSHDINO_HOME</key>
+		<string>/private/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/rushdino-lifetime-r0kyb9nj/same-group</string>
+	</dict>
+	<key>ExitTimeOut</key>
+	<integer>1</integer>
+	<key>KeepAlive</key>
+	<false/>
+	<key>Label</key>
+	<string>org.rushdino.validation.lifetime.897884aec5e44abb8786ef4ae9b88964</string>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/bin/sandbox-exec</string>
+		<string>-f</string>
+		<string>/private/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/rushdino-lifetime-r0kyb9nj/same-group/profile.sb</string>
+		<string>/private/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/rushdino-lifetime-r0kyb9nj/fixture</string>
+		<string>job</string>
+		<string>/private/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/rushdino-lifetime-r0kyb9nj/same-group</string>
+		<string>same</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>/private/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/rushdino-lifetime-r0kyb9nj/same-group/stderr</string>
+	<key>StandardOutPath</key>
+	<string>/private/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/rushdino-lifetime-r0kyb9nj/same-group/stdout</string>
+</dict>
+</plist>

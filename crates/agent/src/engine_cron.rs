@@ -189,7 +189,9 @@ impl crate::engine::AgentEngine {
             .begin_run(job_id, trigger_kind, Utc::now())
             .await?;
         let trace = self.open_cron_trace(&job, &run_id, trigger_kind);
-        if self.spend.check(crate::spend::Origin::Cron).await? == crate::spend::Decision::Deny {
+        if crate::spend::precheck(&self.spend, crate::spend::Origin::Cron, &self.provider).await?
+            == crate::spend::Decision::Deny
+        {
             let reason = crate::spend::budget_exceeded().to_string();
             trace.finish(
                 crate::tracing::SpanStatus::Error,

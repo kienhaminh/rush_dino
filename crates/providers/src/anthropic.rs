@@ -64,7 +64,7 @@ impl AnthropicProvider {
         }
     }
 
-    fn is_oauth(&self) -> bool {
+    pub fn is_oauth(&self) -> bool {
         matches!(self.auth, AnthropicAuth::OAuth { .. })
     }
 

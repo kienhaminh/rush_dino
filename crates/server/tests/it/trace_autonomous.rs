@@ -49,7 +49,7 @@ use tokio_tungstenite::{
 const MODEL: &str = "gpt-6-astra";
 const SECRET: &str = "trace-autonomous-secret";
 
-fn text_of(message: &Value) -> String {
+pub(crate) fn text_of(message: &Value) -> String {
     match &message["content"] {
         Value::String(text) => text.clone(),
         Value::Array(parts) => parts
@@ -86,7 +86,7 @@ fn plan_graph() -> Value {
     })
 }
 
-fn sse(delta: Value) -> Response {
+pub(crate) fn sse(delta: Value) -> Response {
     let usage = json!({
         "id": "x", "object": "chat.completion.chunk", "choices": [],
         "usage": {"prompt_tokens": 900, "completion_tokens": 40, "total_tokens": 940},
@@ -94,7 +94,7 @@ fn sse(delta: Value) -> Response {
     format!("data: {delta}\n\ndata: {usage}\n\ndata: [DONE]\n\n").into_response()
 }
 
-fn text(content: &str) -> Response {
+pub(crate) fn text(content: &str) -> Response {
     sse(json!({
         "id": "x", "object": "chat.completion.chunk",
         "choices": [{"index": 0, "delta": {"content": content}, "finish_reason": "stop"}],
@@ -139,7 +139,7 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
     text("cron done")
 }
 
-fn tool_call(name: &str, arguments: Value) -> Response {
+pub(crate) fn tool_call(name: &str, arguments: Value) -> Response {
     sse(json!({
         "id": "x", "object": "chat.completion.chunk",
         "choices": [{"index": 0, "delta": {"tool_calls": [{
@@ -149,14 +149,14 @@ fn tool_call(name: &str, arguments: Value) -> Response {
     }))
 }
 
-async fn serve(app: Router) -> String {
+pub(crate) async fn serve(app: Router) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
     tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
     format!("http://{addr}")
 }
 
-fn authorization(method: &str, path: &str, body: &[u8]) -> String {
+pub(crate) fn authorization(method: &str, path: &str, body: &[u8]) -> String {
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("clock after epoch")
@@ -174,7 +174,7 @@ fn path_of(url: &str) -> String {
     format!("/{}", path.split('?').next().unwrap_or_default())
 }
 
-async fn get(client: &reqwest::Client, url: String) -> Value {
+pub(crate) async fn get(client: &reqwest::Client, url: String) -> Value {
     let response = client
         .get(&url)
         .header("authorization", authorization("GET", &path_of(&url), b""))
@@ -189,7 +189,7 @@ async fn get(client: &reqwest::Client, url: String) -> Value {
     response.json().await.expect("JSON body")
 }
 
-async fn post_json(client: &reqwest::Client, url: String, body: Value) -> Value {
+pub(crate) async fn post_json(client: &reqwest::Client, url: String, body: Value) -> Value {
     let bytes = serde_json::to_vec(&body).expect("serialize body");
     let response = client
         .post(&url)
@@ -208,7 +208,7 @@ async fn post_json(client: &reqwest::Client, url: String, body: Value) -> Value 
     body
 }
 
-async fn turn(base: &str, message: &str) {
+pub(crate) async fn turn(base: &str, message: &str) {
     let ws_url = base.replacen("http://", "ws://", 1) + "/api/ws/chat";
     let mut request = ws_url.into_client_request().expect("websocket request");
     request.headers_mut().insert(
@@ -240,7 +240,15 @@ async fn turn(base: &str, message: &str) {
 }
 
 async fn start_app(home: &Path) -> String {
-    let mock = serve(Router::new().route("/v1/chat/completions", post(mock_completions))).await;
+    start_app_with(
+        home,
+        Router::new().route("/v1/chat/completions", post(mock_completions)),
+    )
+    .await
+}
+
+pub(crate) async fn start_app_with(home: &Path, mock: Router) -> String {
+    let mock = serve(mock).await;
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("create home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
     config.profiles = vec![ProviderProfile {
@@ -269,12 +277,12 @@ async fn start_app(home: &Path) -> String {
     serve(support::build_test_app(home, config, credentials).await).await
 }
 
-fn write_artifact(name: &str, payload: &Value) {
+pub(crate) fn write_artifact(name: &str, payload: &Value) {
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     std::fs::write(&path, serde_json::to_string_pretty(payload).unwrap()).expect("write artifact");
 }
 
-fn children_of<'a>(node: &'a Value) -> Vec<&'a Value> {
+pub(crate) fn children_of(node: &Value) -> Vec<&Value> {
     node["children"]
         .as_array()
         .map(|items| items.iter().collect())

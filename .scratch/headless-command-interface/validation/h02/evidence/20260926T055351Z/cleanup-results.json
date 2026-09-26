@@ -1,0 +1,91 @@
+{
+  "expiry": {
+    "child_identity_revalidated_before_targeted_signal": true,
+    "cleanup_report": {
+      "grandchild_identity_revalidated": true,
+      "killpg_covers_grandchild": false,
+      "live_member_identity_revalidated_before_sigkill": false,
+      "root_identity_revalidated": true,
+      "signal": "SIGTERM",
+      "supervised_child_exit": -15
+    },
+    "fixture_stopped": true,
+    "killpg_alone_covers_grandchild": false,
+    "marker_bytes": {
+      "after_wait": 27,
+      "before_wait": 27
+    },
+    "setsid_succeeded": true,
+    "supervisor_exit": 0,
+    "trigger": "expiry"
+  },
+  "group_only": {
+    "fixture_mutated_after_original_group_signal": true,
+    "fixture_stopped_after_observed_pid_cleanup": true,
+    "grandchild_identity": {
+      "pgid": 27034,
+      "pid": 27034,
+      "start_sec": 1790402033,
+      "start_usec": 422407,
+      "status": 2
+    },
+    "grandchild_identity_remained_live_after_cleanup": false,
+    "killpg_only_missed_setsid_grandchild": true,
+    "marker_bytes": {
+      "after_escape": 9,
+      "after_group": 3,
+      "final_after_wait": 9,
+      "final_before_wait": 9
+    },
+    "root_identity": {
+      "pgid": 27032,
+      "pid": 27032,
+      "start_sec": 1790402033,
+      "start_usec": 342120,
+      "status": 2
+    },
+    "setsid_succeeded": true,
+    "targeted_signal_identity_revalidated": true
+  },
+  "parent_termination": {
+    "child_identity_revalidated_before_targeted_signal": true,
+    "cleanup_report": {
+      "grandchild_identity_revalidated": true,
+      "killpg_covers_grandchild": false,
+      "live_member_identity_revalidated_before_sigkill": false,
+      "root_identity_revalidated": true,
+      "signal": "SIGTERM",
+      "supervised_child_exit": -15
+    },
+    "fixture_stopped": true,
+    "killpg_alone_covers_grandchild": false,
+    "marker_bytes": {
+      "after_wait": 4,
+      "before_wait": 4
+    },
+    "setsid_succeeded": true,
+    "supervisor_exit": 0,
+    "trigger": "parent-termination"
+  },
+  "supervisor_death": {
+    "bytes_after_observation": 11,
+    "bytes_before_observation": 4,
+    "fixture_mutated_after_supervisor_death": true,
+    "fixture_stopped_after_harness_cleanup": true,
+    "harness_emergency_cleanup": {
+      "grandchild_has_separate_group": true,
+      "grandchild_identity_revalidated_before_targeted_signal": true,
+      "grandchild_still_live_with_same_identity": false,
+      "root_identity_revalidated_before_killpg": true,
+      "root_still_live_with_same_identity": false
+    },
+    "marker_bytes": {
+      "final_after_wait": 13,
+      "final_before_wait": 13
+    },
+    "root_live_after_supervisor_death": true,
+    "setsid_grandchild_live_after_supervisor_death": true,
+    "setsid_succeeded": true,
+    "trigger": "SIGKILL supervisor failure"
+  }
+}

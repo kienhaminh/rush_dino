@@ -45,6 +45,7 @@ use crate::{
         web_fetch::WebFetchTool,
         web_search::WebSearchTool,
     },
+    tracing::{ModelIdentity, SpanOpener, TraceStore},
 };
 
 /// All inputs required to build a set of agent engine dependencies.
@@ -62,9 +63,7 @@ pub struct EngineBuildInput {
     // TODO(Task 10): wire guardrail pipeline to web tools for network policy enforcement.
     pub guardrail_pipeline: Option<Arc<GuardrailPipeline>>,
     pub broadcast_tx: tokio::sync::broadcast::Sender<serde_json::Value>,
-    #[allow(dead_code)]
     pub tracing_config: rushdino_common::config::TracingConfig,
-    #[allow(dead_code)]
     pub trace_secrets: Vec<String>,
     pub spend: Arc<crate::spend::SpendLedger>,
     pub prompt_config: rushdino_common::config::PromptConfig,
@@ -85,9 +84,14 @@ pub struct EngineDeps {
     pub home_dir: std::path::PathBuf,
     pub broadcast_tx: tokio::sync::broadcast::Sender<serde_json::Value>,
     pub message_notify: Arc<tokio::sync::Notify>,
+    pub tracer: Arc<TraceStore>,
+    pub spans: SpanOpener,
 }
 
-pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
+pub fn build_engine_deps(
+    input: EngineBuildInput,
+    trace_identity: ModelIdentity,
+) -> Result<EngineDeps> {
     let EngineBuildInput {
         provider,
         pool,
@@ -101,11 +105,18 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
         jev,
         guardrail_pipeline: _guardrail_pipeline,
         broadcast_tx,
-        tracing_config: _tracing_config,
-        trace_secrets: _trace_secrets,
+        tracing_config,
+        trace_secrets,
         spend: _,
         prompt_config: _,
     } = input;
+    let tracer = TraceStore::new(
+        pool.clone(),
+        trace_secrets,
+        tracing_config.max_excerpt_bytes,
+        tracing_config.channel_capacity,
+    );
+    let spans = SpanOpener::new(tracer.clone(), trace_identity);
     let memory = Arc::new(MemoryManager::new(home_dir.clone()));
     let skills = Arc::new(SkillManager::new(home_dir.join("skills")));
     let cron_manager = Arc::new(CronManager::new(pool.clone()));
@@ -197,6 +208,7 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
             memory.clone(),
             skills.clone(),
             config.clone(),
+            spans.clone(),
         ));
         // DelegateToAgentTool needs both Weak<ToolRegistry> and Weak<SessionToolContext>.
         // Registered here (inside session_ctx's Arc::new_cyclic) so that `weak` is the
@@ -222,11 +234,12 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
                 memory: memory.clone(),
                 skill_manager: skills.clone(),
                 config: config.clone(),
+                spans: spans.clone(),
             },
             system_broker.clone(),
         ));
         let pool = registry.all_tools();
-        SessionToolContext::new(pool)
+        SessionToolContext::with_external(pool, registry.clone())
     });
 
     Ok(EngineDeps {
@@ -244,5 +257,7 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
         home_dir,
         broadcast_tx,
         message_notify,
+        tracer,
+        spans,
     })
 }
