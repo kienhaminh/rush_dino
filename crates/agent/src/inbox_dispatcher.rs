@@ -28,6 +28,7 @@ use crate::{
         bash::{with_tool_execution_context, ToolExecutionContext},
         delegate_to_agent::parse_tool_list,
     },
+    tracing::{Attribution, SpanKind, SpanOpener, SpanStart},
 };
 
 pub const HEARTBEAT_INTERVAL_SECS: u64 = 15;
@@ -44,6 +45,7 @@ pub struct InboxDispatcher {
     pub home_dir: PathBuf,
     pub message_notify: Arc<tokio::sync::Notify>,
     pub spend: Option<Arc<crate::spend::SpendLedger>>,
+    pub spans: SpanOpener,
 }
 
 impl InboxDispatcher {
@@ -59,6 +61,7 @@ impl InboxDispatcher {
         task_memory: Arc<AgentTaskMemory>,
         home_dir: PathBuf,
         message_notify: Arc<tokio::sync::Notify>,
+        spans: SpanOpener,
     ) -> Self {
         Self {
             store,
@@ -72,6 +75,7 @@ impl InboxDispatcher {
             home_dir,
             message_notify,
             spend: None,
+            spans,
         }
     }
 
@@ -97,7 +101,9 @@ impl InboxDispatcher {
 
     async fn poll_once(&self) -> Result<()> {
         if let Some(spend) = &self.spend {
-            if spend.check(crate::spend::Origin::Inbox).await? == crate::spend::Decision::Deny {
+            if crate::spend::precheck(spend, crate::spend::Origin::Inbox, &self.provider).await?
+                == crate::spend::Decision::Deny
+            {
                 return Ok(());
             }
         }
@@ -249,6 +255,23 @@ impl InboxDispatcher {
             ws_event_tx: None,
         };
 
+        let span_name = format!("inbox: {agent_name}");
+        let trace = self
+            .spans
+            .with_model(template.model.as_deref())
+            .root(SpanStart {
+                input_excerpt: Some(&message.content),
+                attributes: Some(serde_json::json!({
+                    "messageId": message.id,
+                    "fromAgent": message.from_agent,
+                })),
+                attribution: Attribution {
+                    conversation_id: Some(conv_id.clone()),
+                    agent_id: Some(agent_name.to_owned()),
+                    ..Default::default()
+                },
+                ..SpanStart::new(SpanKind::Request, &span_name)
+            });
         let run = with_tool_execution_context(
             child_ctx,
             run_react_loop(
@@ -259,10 +282,10 @@ impl InboxDispatcher {
                 &child_config,
                 None,
                 None,
-                None,
+                Some(&trace),
             ),
         );
-        let (response, all_messages, _timing) = match &self.spend {
+        let result = match &self.spend {
             Some(spend) => {
                 let scope = crate::spend::SpendScope::new(
                     spend.clone(),
@@ -272,7 +295,12 @@ impl InboxDispatcher {
                 crate::spend::scoped(scope, run).await
             }
             None => run.await,
-        }?;
+        };
+        match &result {
+            Ok((response, _, _)) => trace.finish_ok(Some(&response.content)),
+            Err(err) => trace.finish_error(Some(&err.to_string())),
+        }
+        let (response, all_messages, _timing) = result?;
 
         for conversation_message in all_messages.iter().skip(2) {
             if let Err(e) = self
@@ -339,6 +367,13 @@ mod tests {
     };
 
     use super::InboxDispatcher;
+
+    fn test_spans(pool: Arc<SqlitePool>) -> crate::tracing::SpanOpener {
+        crate::tracing::SpanOpener::new(
+            crate::tracing::TraceStore::disabled(pool),
+            Default::default(),
+        )
+    }
 
     async fn spawn_sse_provider(response_text: &str) -> Arc<Provider> {
         let sse_body = format!(
@@ -420,6 +455,7 @@ mod tests {
             Arc::new(AgentTaskMemory::new(temp_dir.clone())),
             temp_dir.clone(),
             Arc::new(tokio::sync::Notify::new()),
+            test_spans(pool.clone()),
         );
 
         dispatcher.poll_once().await.unwrap();
@@ -476,6 +512,7 @@ mod tests {
             Arc::new(AgentTaskMemory::new(temp_dir.clone())),
             temp_dir.clone(),
             Arc::new(tokio::sync::Notify::new()),
+            test_spans(pool.clone()),
         );
 
         dispatcher.poll_once().await.unwrap();

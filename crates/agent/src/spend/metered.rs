@@ -7,7 +7,7 @@ use rushdino_providers::{
 };
 use tokio::sync::mpsc;
 
-use super::{budget_exceeded, Decision, Settlement, SpendLedger, SpendRequest};
+use super::{budget_exceeded, Decision, Origin, Settlement, SpendLedger, SpendRequest};
 
 const DEFAULT_COMPLETION_ESTIMATE: u64 = 4_096;
 
@@ -32,6 +32,20 @@ pub fn provider_label(provider: &Provider) -> &'static str {
     }
 }
 
+/// Global-cap decision for work about to run on `provider`, before it reserves.
+pub async fn precheck(
+    ledger: &SpendLedger,
+    origin: Origin,
+    provider: &Provider,
+) -> Result<Decision> {
+    let metering = ledger.metering(
+        provider_label(provider),
+        provider.model(),
+        provider.subscription_auth(),
+    );
+    ledger.check(origin, metering).await
+}
+
 async fn admit(provider: &Provider, request: &ChatRequest) -> Result<Option<Reservation>> {
     let Some(scope) = super::current() else {
         tracing::warn!(model = provider.model(), "LLM call outside a spend scope");
@@ -51,6 +65,7 @@ async fn admit(provider: &Provider, request: &ChatRequest) -> Result<Option<Rese
             .model
             .clone()
             .unwrap_or_else(|| provider.model().to_owned()),
+        subscription: provider.subscription_auth(),
         prompt_tokens,
         completion_tokens: request
             .max_tokens

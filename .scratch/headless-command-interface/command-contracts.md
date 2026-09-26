@@ -174,6 +174,7 @@ the corresponding lifecycle implementation is ready; they are never JEV task can
 | --- | --- | --- |
 | `project` | `list`, `get`; `update` accepts expected project version and metadata patch; `bind-playbook` identifies an exact published version. | Authenticate project access. Folder changes require a separate grant decision. Binding/version changes do not mutate existing Plans. |
 | `plan` | `list`, `get`; `create` supplies graph or exact Playbook version and validated input slots; `patch` supplies Plan ID, expected version, and add/update/remove pending-node or edge operations. | Persist immutable complete revisions compiled from the patch. Check PM role, source conversation, Stage/Gate constraints, objective/criteria changes, and protected started nodes. |
+| `plan` | `nodes` takes `planId`; `node-attempts` takes `planId`, `nodeId`, optional `limit` (default 20, maximum 100); `events` takes `planId`, optional non-negative `cursor` (default 0) and `limit` (default 50, maximum 100). | Reuse existing `nodes`/`node_attempts`/`events` domain reads with explicit task/project visibility. Preserve revision IDs and current-revision node summaries, newest-first attempt history, and oldest-first events strictly after the supplied cursor; an empty page retains the cursor. Bound large outputs with artifact references. |
 | `plan` | `start`, `pause`, `resume`, `cancel`, `retry` supply Plan ID and expected version. | Call the existing domain transition and scheduler. Reuse its receipt identity and budget ledger; do not launch through `exec` to bypass admission. |
 | `playbook` | `list`, `get`; `draft` creates a draft from content or a published version; `patch` has draft ID, expected draft version, and constraint edits; `diff` names the draft/base versions. | Validate Stage order, Gates, criteria and input slots. Agent-authored descriptions do not substitute for server constraint checks. |
 | `playbook` | `publish` supplies draft ID, expected draft version, and reviewed diff identity. | Authenticated operator decision publishes one immutable version. Requests after intervening draft edits must not publish unreviewed content. |
@@ -181,6 +182,10 @@ the corresponding lifecycle implementation is ready; they are never JEV task can
 Do not expose these mutations until the required PM/Playbook implementation exists.
 `plan.get` may wrap existing reads earlier, but it is not the first workload and must
 not imply that the other command contracts are already implemented.
+Legacy `node_attempts` maps to canonical `plan.node-attempts` (`rushdino plan
+node-attempts`); keep the old tool spelling during caller migration. Operator-wide
+desktop visibility is not inherited by task principals; every read resolves the
+task's project/conversation/resource grant before invoking the domain handler.
 
 ## 9. Scope expansion rules
 

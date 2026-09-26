@@ -191,6 +191,13 @@ pub struct CodingAgentsConfig {
 pub struct LimitsConfig {
     /// USD per local calendar day across all work; `None` disables the cap.
     pub daily_usd_global: Option<f64>,
+    /// USD per local calendar day for each Project without its own override.
+    pub daily_usd_per_project: Option<f64>,
+    /// Tokens per local calendar day across calls under subscription/OAuth
+    /// auth or to unpriced models.
+    pub daily_tokens_global: Option<u64>,
+    /// Token cap for each Project without its own override.
+    pub daily_tokens_per_project: Option<u64>,
     /// Identical tool calls in a row that stop a turn as `loop_stall`.
     pub repeated_tool_calls: usize,
 }
@@ -199,6 +206,9 @@ impl Default for LimitsConfig {
     fn default() -> Self {
         Self {
             daily_usd_global: None,
+            daily_usd_per_project: None,
+            daily_tokens_global: None,
+            daily_tokens_per_project: None,
             repeated_tool_calls: 3,
         }
     }

@@ -69,6 +69,10 @@ impl OpenAIHybridProvider {
         }
     }
 
+    pub fn is_codex(&self) -> bool {
+        matches!(self.backend, OpenAIBackend::Codex(_))
+    }
+
     fn use_responses_for_model(model: &str) -> bool {
         let model = model.trim();
         model.starts_with("gpt-5") || model.starts_with('o') || model.contains("codex")

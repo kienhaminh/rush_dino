@@ -4,6 +4,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod agent_conversation_epochs;
 mod agent_team;
 mod brain;
 mod coding_agent_runs;
@@ -11,8 +12,10 @@ mod coding_agents;
 mod compaction_e2e;
 mod jev_memory;
 mod loop_stall;
+mod mcp_tools_epoch;
 mod metrics;
 mod model_switch_context;
+mod project_caps;
 mod projects;
 mod prompt_caching_e2e;
 mod prompt_epochs;
@@ -20,6 +23,7 @@ mod provider_routes;
 mod spend_cap;
 mod system_smoke;
 mod trace_autonomous;
+mod trace_background;
 mod traces;
 mod usage_cache_metrics;
 mod ws_chat_overrides;

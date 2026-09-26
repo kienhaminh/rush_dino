@@ -16,6 +16,10 @@ impl crate::AgentEngine {
         crate::spend::provider_label(&self.provider)
     }
 
+    pub fn plan_subscription(&self) -> bool {
+        self.provider.subscription_auth()
+    }
+
     pub fn prepare_plan_node(
         &self,
         epoch: &crate::epoch::Epoch,
