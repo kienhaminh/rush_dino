@@ -4,7 +4,10 @@ use std::{
 };
 
 use chrono::{Duration, Local, NaiveTime, SecondsFormat, TimeZone, Utc};
-use rushdino_common::{config::LimitsConfig, Result};
+use rushdino_common::{
+    config::{ExperimentsConfig, LimitsConfig},
+    Result,
+};
 use serde_json::{json, Value};
 use sqlx::{sqlite::SqliteRow, Row, Sqlite, SqlitePool, Transaction};
 
@@ -18,6 +21,7 @@ pub type Pricer = fn(&str, &str, u64, u64) -> Option<f64>;
 pub struct SpendLedger {
     pool: SqlitePool,
     limits: RwLock<LimitsConfig>,
+    experiment: RwLock<Caps>,
     price: Pricer,
     kill_switch: Arc<KillSwitch>,
 }
@@ -98,6 +102,7 @@ impl SpendLedger {
         Self {
             pool,
             limits: RwLock::new(limits),
+            experiment: RwLock::new(Caps::default()),
             price,
             kill_switch,
         }
@@ -109,6 +114,17 @@ impl SpendLedger {
 
     pub fn set_limits(&self, limits: LimitsConfig) {
         *self.limits.write().unwrap_or_else(|e| e.into_inner()) = limits;
+    }
+
+    pub fn set_experiment_limits(&self, limits: &ExperimentsConfig) {
+        *self.experiment.write().unwrap_or_else(|e| e.into_inner()) = Caps {
+            usd: usd_cap(limits.daily_usd),
+            tokens: limits.daily_tokens.map(to_i64),
+        };
+    }
+
+    fn experiment_caps(&self) -> Caps {
+        *self.experiment.read().unwrap_or_else(|e| e.into_inner())
     }
 
     fn limits(&self) -> LimitsConfig {
@@ -158,6 +174,22 @@ impl SpendLedger {
         ))
     }
 
+    /// The cap an `experiment` call on `metering` would hit now, if any:
+    /// `experiment_cap` or `global_cap`.
+    pub async fn experiment_block(&self, metering: Metering) -> Result<Option<&'static str>> {
+        let mut tx = self.pool.begin().await?;
+        let global = totals(&mut tx, None).await?;
+        let experiment = origin_totals(&mut tx, Origin::Experiment).await?;
+        tx.commit().await?;
+        Ok(if self.global_caps().exceeded(metering, &global) {
+            Some("global_cap")
+        } else if self.experiment_caps().exceeded(metering, &experiment) {
+            Some("experiment_cap")
+        } else {
+            None
+        })
+    }
+
     pub(crate) fn pool(&self) -> &SqlitePool {
         &self.pool
     }
@@ -181,6 +213,11 @@ impl SpendLedger {
         let mut exceeded = self
             .global_caps()
             .exceeded(metering, &totals(tx, None).await?);
+        if request.origin == Origin::Experiment {
+            exceeded |= self
+                .experiment_caps()
+                .exceeded(metering, &origin_totals(tx, Origin::Experiment).await?);
+        }
         if let Some(project) = &project {
             let (usd, tokens) = project_override(tx, project).await?;
             exceeded |= self
@@ -432,6 +469,17 @@ async fn totals(tx: &mut Transaction<'_, Sqlite>, project: Option<&str>) -> Resu
             .await?
         }
     };
+    Totals::from_row(&row)
+}
+
+async fn origin_totals(tx: &mut Transaction<'_, Sqlite>, origin: Origin) -> Result<Totals> {
+    let row = sqlx::query(&format!(
+        "SELECT {TOTALS} FROM spend_ledger WHERE day = ? AND origin = ?"
+    ))
+    .bind(today())
+    .bind(origin.as_str())
+    .fetch_one(&mut **tx)
+    .await?;
     Totals::from_row(&row)
 }
 

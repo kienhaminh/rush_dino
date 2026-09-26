@@ -18,6 +18,7 @@ mod engine_experiments;
 mod engine_mgmt;
 mod engine_plan_nodes;
 mod engine_progress;
+mod engine_trials;
 pub mod epoch;
 pub mod experiments;
 pub mod inbox_dispatcher;
@@ -50,6 +51,7 @@ pub use cron_manager::{
     CronScheduleInput, CronTargetInput, UpdateCronJobInput,
 };
 pub use engine::{AgentConfig, AgentEngine, AssistantRunOutput};
+pub use engine_trials::TrialRun;
 pub use knowledge_graph::KnowledgeGraphAccess;
 pub use runtime::{
     AbortRunOutcome, AgentRuntime, RunCounts, RunDetail, RunEventRecord, RunKind, RunListFilter,

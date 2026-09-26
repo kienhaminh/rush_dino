@@ -267,6 +267,14 @@ pub async fn build_app_with_state(
             "/api/experiments/:id/variants/:variant_id/archive",
             post(routes::experiments::archive_variant),
         )
+        .route(
+            "/api/experiments/:id/trials",
+            post(routes::trials::run_trials),
+        )
+        .route(
+            "/api/experiments/:id/inputs/:input_id",
+            get(routes::trials::get_input_trials),
+        )
         .route("/api/traces", get(routes::traces::list_traces))
         .route("/api/traces/:trace_id", get(routes::traces::get_trace))
         .route("/api/graph/facts", get(routes::graph::facts))

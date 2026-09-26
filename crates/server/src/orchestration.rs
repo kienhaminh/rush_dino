@@ -68,6 +68,7 @@ impl OrchestrationService {
             crate::usage_pricing::usage_cost_usd,
             safety.kill_switch.clone(),
         ));
+        spend.set_experiment_limits(&config.experiments);
         Ok(Self {
             store: plan_store::PlanStore::new(pool.clone()).with_spend(spend.clone()),
             spend,

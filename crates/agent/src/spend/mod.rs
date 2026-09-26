@@ -23,6 +23,7 @@ pub enum Origin {
     Inbox,
     PlanNode,
     Background,
+    Experiment,
 }
 
 impl Origin {
@@ -34,6 +35,7 @@ impl Origin {
             Self::Inbox => "inbox",
             Self::PlanNode => "plan_node",
             Self::Background => "background",
+            Self::Experiment => "experiment",
         }
     }
 }

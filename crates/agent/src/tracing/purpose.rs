@@ -51,7 +51,7 @@ impl Purpose {
             Origin::Cron => Self::Cron,
             Origin::Inbox => Self::Inbox,
             Origin::PlanNode => Self::PlanNode,
-            Origin::Interactive | Origin::Background => Self::Chat,
+            Origin::Interactive | Origin::Background | Origin::Experiment => Self::Chat,
         }
     }
 }

@@ -222,6 +222,32 @@ impl Default for LimitsConfig {
     }
 }
 
+/// Trials of an Experiment (ADR 0007); metered under the `experiment` origin
+/// and still bound by the global caps.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ExperimentsConfig {
+    /// USD per local calendar day for priced Trial calls; `None` disables the cap.
+    pub daily_usd: Option<f64>,
+    /// Tokens per local calendar day for subscription or unpriced Trial calls.
+    pub daily_tokens: Option<u64>,
+    /// Trials per input and Variant.
+    pub repeats: u32,
+    /// Trials of one input running at the same time.
+    pub max_parallel: usize,
+}
+
+impl Default for ExperimentsConfig {
+    fn default() -> Self {
+        Self {
+            daily_usd: Some(5.0),
+            daily_tokens: Some(2_000_000),
+            repeats: 3,
+            max_parallel: 2,
+        }
+    }
+}
+
 /// Prompt Epoch settings.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PromptConfig {
@@ -302,6 +328,8 @@ pub struct AppConfig {
     pub limits: LimitsConfig,
     #[serde(default)]
     pub prompt: PromptConfig,
+    #[serde(default)]
+    pub experiments: ExperimentsConfig,
 }
 
 impl Default for AppConfig {
@@ -338,6 +366,7 @@ impl Default for AppConfig {
             tracing: TracingConfig::default(),
             limits: LimitsConfig::default(),
             prompt: PromptConfig::default(),
+            experiments: ExperimentsConfig::default(),
         }
     }
 }

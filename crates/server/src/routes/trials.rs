@@ -1,0 +1,174 @@
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+
+use axum::{
+    extract::{Path, State},
+    http::StatusCode,
+    Json,
+};
+use serde::{Deserialize, Serialize};
+
+use rushdino_agent::{
+    experiments::{Trial, TrialInput, VariantView},
+    TrialRun,
+};
+use rushdino_common::{AppConfig, AppError, CredentialsConfig, RefusalKind, Result};
+use rushdino_providers::{types::ProviderConfig, Provider};
+
+use crate::{provider_runtime::resolve_profile_provider, state::AppState};
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunTrialsRequest {
+    pub input: String,
+    /// Defaults to every active Variant of the Experiment.
+    pub variant_ids: Option<Vec<String>>,
+    pub repeats: Option<u32>,
+    /// The Project whose folder each Trial gets a copy of; none gives an empty folder.
+    pub project_id: Option<String>,
+    /// Results for blocked tools, by tool name.
+    #[serde(default)]
+    pub fixtures: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TrialsResponse {
+    pub input: TrialInput,
+    pub trials: Vec<Trial>,
+}
+
+/// Queues the Trials and runs them in the background.
+pub async fn run_trials(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<RunTrialsRequest>,
+) -> Result<(StatusCode, Json<TrialsResponse>)> {
+    let engine = state.engine()?;
+    let input = payload.input.trim();
+    if input.is_empty() {
+        return Err(AppError::Validation("trial input is required".to_owned()));
+    }
+    let experiment = engine.experiment_view(&id).await?;
+    if experiment.experiment.archived_at.is_some() {
+        return Err(AppError::Refused {
+            kind: RefusalKind::Conflict,
+            code: rushdino_agent::experiments::CODE_EXPERIMENT_ARCHIVED,
+            message: format!("experiment {id} is archived"),
+        });
+    }
+    let variants: Vec<VariantView> = match &payload.variant_ids {
+        Some(ids) => ids
+            .iter()
+            .map(|wanted| {
+                experiment
+                    .variants
+                    .iter()
+                    .find(|v| &v.id == wanted && v.archived_at.is_none())
+                    .cloned()
+                    .ok_or_else(|| {
+                        AppError::NotFound(format!("variant {wanted} in experiment {id}"))
+                    })
+            })
+            .collect::<Result<_>>()?,
+        None => experiment
+            .variants
+            .into_iter()
+            .filter(|v| v.archived_at.is_none())
+            .collect(),
+    };
+    if variants.is_empty() {
+        return Err(AppError::Validation(
+            "the experiment has no active variants".to_owned(),
+        ));
+    }
+    let config = AppConfig::load_from_path(&state.config_path)?;
+    let repeats = payload.repeats.unwrap_or(config.experiments.repeats);
+    if repeats == 0 {
+        return Err(AppError::Validation(
+            "repeats must be at least 1".to_owned(),
+        ));
+    }
+    let workspace = match &payload.project_id {
+        Some(project) => Some(project_path(&state, project).await?),
+        None => None,
+    };
+    let mut providers = Vec::new();
+    for variant in &variants {
+        providers.push(variant_provider(&state, &config, variant).await?);
+    }
+
+    let input = engine
+        .trials()
+        .create_input(&id, input, payload.project_id.as_deref(), &payload.fixtures)
+        .await?;
+    let trials = engine.queue_trials(&input, &variants, repeats).await?;
+    let runs = trials
+        .iter()
+        .map(|trial| {
+            let index = variants
+                .iter()
+                .position(|v| v.id == trial.variant_id)
+                .expect("trial of a queued variant");
+            TrialRun {
+                trial: trial.clone(),
+                variant: variants[index].clone(),
+                provider: providers[index].clone(),
+            }
+        })
+        .collect();
+    let background = input.clone();
+    let max_parallel = config.experiments.max_parallel;
+    tokio::spawn(async move {
+        engine
+            .run_trials(background, workspace, runs, max_parallel)
+            .await;
+    });
+    Ok((StatusCode::ACCEPTED, Json(TrialsResponse { input, trials })))
+}
+
+pub async fn get_input_trials(
+    Path((id, input_id)): Path<(String, String)>,
+    State(state): State<AppState>,
+) -> Result<Json<TrialsResponse>> {
+    let engine = state.engine()?;
+    let input = engine.trials().input(&id, &input_id).await?;
+    let trials = engine.trials().trials(&input_id).await?;
+    Ok(Json(TrialsResponse { input, trials }))
+}
+
+async fn project_path(state: &AppState, project_id: &str) -> Result<PathBuf> {
+    let path: Option<String> = sqlx::query_scalar("SELECT path FROM projects WHERE id = ?")
+        .bind(project_id)
+        .fetch_optional(state.pool().as_ref())
+        .await?;
+    let path = path.ok_or_else(|| AppError::NotFound(format!("project {project_id}")))?;
+    if path.trim().is_empty() {
+        return Err(AppError::Validation(format!(
+            "project {project_id} has no folder"
+        )));
+    }
+    Ok(PathBuf::from(path))
+}
+
+async fn variant_provider(
+    state: &AppState,
+    config: &AppConfig,
+    variant: &VariantView,
+) -> Result<Arc<Provider>> {
+    let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
+    let resolved = resolve_profile_provider(
+        config,
+        &mut credentials,
+        &state.credentials_path,
+        &variant.spec.model.profile_id,
+    )
+    .await?;
+    let mut provider_config = resolved.provider_config;
+    match &mut provider_config {
+        ProviderConfig::Ollama { model, .. }
+        | ProviderConfig::OpenAI { model, .. }
+        | ProviderConfig::Anthropic { model, .. } => {
+            *model = variant.spec.model.model.clone();
+        }
+    }
+    Ok(Arc::new(Provider::from_config(&provider_config)?))
+}
