@@ -302,7 +302,7 @@ impl Agent {
             .http
             .post(
                 "/api/runs",
-                &json!({"message": args.to_string(), "conversation_id": self.conversation}),
+                &json!({"message": args.to_string(), "conversationId": self.conversation}),
             )
             .await;
         assert_eq!(status, 200, "{run}");

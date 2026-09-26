@@ -109,7 +109,57 @@ private func chatControlsRoundTrip(_ api: APIClient) async throws {
         }
     }
     print("smoke: metrics report ok")
+    try await projectConversationRoundTrip(api)
     try await api.deleteProfile(id: profileID)
+}
+
+/// Project Chat: the bound conversation is picked, a frame claiming another
+/// project is refused, and the accepted run shows as project Activity
+/// without a Plan.
+private func projectConversationRoundTrip(_ api: APIClient) async throws {
+    let alpha = try await api.createProject(CreateProjectRequest(name: "Smoke Alpha"))
+    let beta = try await api.createProject(CreateProjectRequest(name: "Smoke Beta"))
+    let created = try await api.createProjectConversation(projectID: alpha.id, title: alpha.name)
+    guard created.projectID == alpha.id else { throw APIError(message: "project chat: binding missing") }
+    let listed = try await api.getConversations().items
+    guard ProjectConversationPicker.pick(projectID: alpha.id, from: listed) == created.id else {
+        throw APIError(message: "project chat: bound conversation not picked")
+    }
+
+    let socket = try ChatSocket(api: api, conversationID: created.id)
+    try await socket.connect(conversationID: created.id)
+    defer { socket.close() }
+    try await socket.sendChat("wrong project", projectID: beta.id)
+    let refused = try await firstEvent(socket.events, timeout: .seconds(10)) {
+        if case .runAccepted = $0 { return true }
+        if case .failure = $0 { return true }
+        return false
+    }
+    guard case .failure = refused else {
+        throw APIError(message: "project chat: other project's run was accepted")
+    }
+    try await socket.sendChat("right project", projectID: alpha.id)
+    let accepted = try await firstEvent(socket.events, timeout: .seconds(10)) {
+        if case .runAccepted = $0 { return true }
+        if case .failure = $0 { return true }
+        return false
+    }
+    guard case .runAccepted(let runID) = accepted else {
+        throw APIError(message: "project chat: expected run_accepted, got \(accepted)")
+    }
+    let runPath = "/api/runs/\(APIClient.pathSegment(runID))"
+    _ = try await api.send("POST", "\(runPath)/abort")
+    _ = try await api.getJSON("\(runPath)/wait?timeout_ms=10000&require_terminal=true")
+
+    let detail = try await api.getProject(alpha.id)
+    guard detail.conversations.map(\.id) == [created.id],
+          detail.activity.map(\.id) == [runID],
+          detail.plans.isEmpty else {
+        throw APIError(message: "project chat: activity \(detail.activity.map(\.id)) plans \(detail.plans.count)")
+    }
+    try await api.deleteProject(alpha.id)
+    try await api.deleteProject(beta.id)
+    print("smoke: project conversation ok (run \(runID) in \(alpha.id), other project refused)")
 }
 
 /// Drives the Settings screen's mutations against the live server and checks

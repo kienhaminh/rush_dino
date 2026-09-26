@@ -30,6 +30,7 @@ pub enum Caller {
         run_id: String,
         tool_call_id: String,
         delegated: bool,
+        project_id: Option<String>,
     },
 }
 
@@ -65,8 +66,11 @@ impl Caller {
             Self::AgentRun {
                 run_id,
                 tool_call_id,
+                project_id,
                 ..
-            } => Some(json!({"runId": run_id, "toolCallId": tool_call_id})),
+            } => {
+                Some(json!({"runId": run_id, "toolCallId": tool_call_id, "projectId": project_id}))
+            }
         }
     }
 }
@@ -249,10 +253,14 @@ pub struct RuntimeFacts {
 pub struct CommandService {
     registry: Registry,
     runtime: RuntimeFacts,
+    pool: Arc<sqlx::SqlitePool>,
 }
 
 impl CommandService {
-    pub fn new(runtime: RuntimeFacts) -> rushdino_common::Result<Self> {
+    pub fn new(
+        runtime: RuntimeFacts,
+        pool: Arc<sqlx::SqlitePool>,
+    ) -> rushdino_common::Result<Self> {
         let handlers: Vec<Arc<dyn CommandHandler>> = vec![
             Arc::new(catalog_commands::List),
             Arc::new(catalog_commands::Describe),
@@ -265,7 +273,34 @@ impl CommandService {
             Backends::unqualified(),
         )
         .map_err(rushdino_common::AppError::Agent)?;
-        Ok(Self { registry, runtime })
+        Ok(Self {
+            registry,
+            runtime,
+            pool,
+        })
+    }
+
+    /// The agent principal, attributed to its conversation's persisted project.
+    pub async fn agent_caller(
+        &self,
+        context: rushdino_agent::CommandCallContext,
+    ) -> rushdino_common::Result<Caller> {
+        let project_id = match &context.conversation_id {
+            Some(conversation) => {
+                sqlx::query_scalar("SELECT project_id FROM conversations WHERE id = ?")
+                    .bind(conversation)
+                    .fetch_optional(self.pool.as_ref())
+                    .await?
+                    .flatten()
+            }
+            None => None,
+        };
+        Ok(Caller::AgentRun {
+            run_id: context.run_id,
+            tool_call_id: context.tool_call_id,
+            delegated: context.delegated,
+            project_id,
+        })
     }
 
     /// Admit one request for `caller`; every failure is an envelope.

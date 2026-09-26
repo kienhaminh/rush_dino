@@ -95,17 +95,64 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
 public struct ProjectDetail: Decodable, Identifiable, Sendable {
     public let project: ProjectSummary
     public let plans: [PlanSummary]
+    /// Conversations bound to this project, newest first.
+    public let conversations: [ConversationSummary]
+    /// Recent runs in those conversations, whether or not a Plan exists.
+    public let activity: [ProjectActivity]
 
     public var id: String { project.id }
     public var folders: [ProjectFolder] { project.folders ?? [] }
 
-    public init(project: ProjectSummary, plans: [PlanSummary]) {
+    public init(
+        project: ProjectSummary,
+        plans: [PlanSummary],
+        conversations: [ConversationSummary] = [],
+        activity: [ProjectActivity] = []
+    ) {
         self.project = project
         self.plans = plans
+        self.conversations = conversations
+        self.activity = activity
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        project = try container.decode(ProjectSummary.self, forKey: .project)
+        plans = try container.decode([PlanSummary].self, forKey: .plans)
+        conversations = try container.decodeIfPresent([ConversationSummary].self, forKey: .conversations) ?? []
+        activity = try container.decodeIfPresent([ProjectActivity].self, forKey: .activity) ?? []
     }
 
     enum CodingKeys: String, CodingKey {
-        case project, plans
+        case project, plans, conversations, activity
+    }
+}
+
+public struct ProjectActivity: Decodable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let conversationId: String
+    public let kind: String
+    public let state: String
+    public let title: String
+    public let createdAt: String
+    public let completedAt: String?
+}
+
+public enum ProjectConversationPicker {
+    /// The project's most recently updated bound conversation.
+    public static func pick(projectID: String, from conversations: [ConversationSummary]) -> String? {
+        conversations
+            .filter { $0.projectID == projectID }
+            .max { ($0.updatedAt ?? "") < ($1.updatedAt ?? "") }?
+            .id
+    }
+}
+
+public struct CreateProjectConversationRequest: Encodable, Sendable {
+    public let title: String?
+
+    public init(title: String? = nil) {
+        self.title = title
     }
 }
 

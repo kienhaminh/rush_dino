@@ -127,6 +127,12 @@ public final class APIClient: Sendable {
         try await get("/api/projects/\(Self.pathSegment(id))")
     }
 
+    public func createProjectConversation(projectID: String, title: String? = nil) async throws -> ConversationSummary {
+        let body = try JSONEncoder().encode(CreateProjectConversationRequest(title: title))
+        let data = try await self.request("POST", "/api/projects/\(Self.pathSegment(projectID))/conversations", body: body)
+        return try JSONDecoder().decode(ConversationSummary.self, from: data)
+    }
+
     public func createProject(_ request: CreateProjectRequest) async throws -> ProjectSummary {
         let body = try JSONEncoder().encode(request)
         let data = try await self.request("POST", "/api/projects", body: body)

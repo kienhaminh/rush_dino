@@ -76,6 +76,7 @@ impl Tool for CommandTool {
                 });
                 let context = CommandCallContext {
                     run_id,
+                    conversation_id: context.conversation_id,
                     tool_call_id,
                     delegated: context.delegation_depth > 0,
                 };

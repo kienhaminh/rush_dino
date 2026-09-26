@@ -61,12 +61,21 @@ public final class ChatSocket: @unchecked Sendable {
         }
     }
 
-    public func sendChat(_ message: String, thinkingMode: String = "medium") async throws {
-        try await send([
+    public func sendChat(_ message: String, thinkingMode: String = "medium", projectID: String? = nil) async throws {
+        try await send(Self.chatFrame(message, thinkingMode: thinkingMode, projectID: projectID))
+    }
+
+    /// The server rejects a `project_id` that differs from the conversation's binding.
+    static func chatFrame(_ message: String, thinkingMode: String, projectID: String?) -> [String: JSONValue] {
+        var frame: [String: JSONValue] = [
             "message": .string(message),
             "profile_id": .null,
             "thinking_mode": .string(thinkingMode),
-        ])
+        ]
+        if let projectID {
+            frame["project_id"] = .string(projectID)
+        }
+        return frame
     }
 
     public func sendApproval(requestId: String, approved: Bool) async throws {

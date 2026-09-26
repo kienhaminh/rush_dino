@@ -48,6 +48,7 @@ struct ProjectWorkspaceView: View {
                         header(project)
                         ProjectCapsSection(store: store, project: project)
                         foldersSection
+                        activitySection
                         plansSection(project)
                     }
                     .padding(.horizontal, 32)
@@ -127,13 +128,14 @@ struct ProjectWorkspaceView: View {
                     .buttonStyle(.bordered)
                     .help("Link a plan")
                 Button {
-                    startProjectChat(project)
+                    Task { await store.openProjectConversation(project) }
                 } label: {
-                    Label("Start Chat", systemImage: "bubble.left.and.bubble.right")
+                    Label("Project Chat", systemImage: "bubble.left.and.bubble.right")
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Theme.moss)
-                .help("Chat about this project")
+                .disabled(store.projectCommandPending)
+                .help("Open this project's conversation")
             }
 
             if !project.path.isEmpty, !folders.contains(where: { $0.path == project.path }) {
@@ -185,6 +187,34 @@ struct ProjectWorkspaceView: View {
     }
 
     // MARK: Folders
+
+    private var activity: [ProjectActivity] {
+        store.projectDetail?.activity ?? []
+    }
+
+    private var activitySection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Eyebrow(text: activity.isEmpty ? "Activity" : "Activity · \(activity.count)")
+            if activity.isEmpty {
+                Text("No runs in this project's conversations yet.")
+                    .font(.system(size: Theme.secondary))
+                    .foregroundStyle(Theme.ash)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(activity.enumerated()), id: \.element.id) { index, run in
+                        if index > 0 { Rectangle().fill(Theme.ridge).frame(height: 1) }
+                        ActivityRow(run: run, conversation: conversationTitle(run.conversationId)) {
+                            store.selectConversation(id: run.conversationId)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func conversationTitle(_ id: String) -> String {
+        store.projectDetail?.conversations.first { $0.id == id }?.displayTitle ?? id
+    }
 
     private var foldersSection: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -358,11 +388,31 @@ struct ProjectWorkspaceView: View {
             .hoverHint(help)
     }
 
-    private func startProjectChat(_ project: ProjectSummary) {
-        store.selectConversation(id: AppStore.defaultDesktopConversationID)
-        if store.composerText.isEmpty {
-            store.composerText = "Let's work on project \"\(project.name)\"."
+}
+
+private struct ActivityRow: View {
+    let run: ProjectActivity
+    let conversation: String
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 10) {
+                Text(run.title)
+                    .font(.system(size: Theme.body))
+                    .lineLimit(1)
+                Spacer()
+                Meta(text: conversation)
+                Text(run.state)
+                    .font(.system(size: Theme.secondary))
+                    .foregroundStyle(run.state == "failed" ? Theme.brick : Theme.ash)
+            }
+            .padding(.vertical, 8)
+            .padding(.horizontal, 12)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .help("Open the conversation for this run")
     }
 }
 

@@ -28,6 +28,7 @@ struct WsChatRequest {
     frame_type: Option<String>,
     message: Option<String>,
     conversation_id: Option<String>,
+    project_id: Option<String>,
     profile_id: Option<String>,
     thinking_mode: Option<ThinkingLevel>,
 }
@@ -278,7 +279,10 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
             let conversation = match engine
                 .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &conversation_id)
                 .await
-            {
+                .and_then(|conversation| {
+                    conversation.admit_project(request.project_id.as_deref())?;
+                    Ok(conversation)
+                }) {
                 Ok(conversation) => conversation,
                 Err(err) => {
                     let _ = outbound_tx
@@ -551,6 +555,7 @@ struct ParsedChatPayload {
     frame_type: Option<String>,
     message: Option<String>,
     conversation_id: Option<String>,
+    project_id: Option<String>,
     profile_id: Option<String>,
     thinking_mode: Option<ThinkingLevel>,
 }
@@ -561,6 +566,7 @@ fn parse_chat_payload(text: &str) -> ParsedChatPayload {
             frame_type: request.frame_type,
             message: request.message,
             conversation_id: request.conversation_id,
+            project_id: request.project_id,
             profile_id: request.profile_id,
             thinking_mode: request.thinking_mode,
         };
@@ -569,6 +575,7 @@ fn parse_chat_payload(text: &str) -> ParsedChatPayload {
         frame_type: None,
         message: Some(text.to_owned()),
         conversation_id: None,
+        project_id: None,
         profile_id: None,
         thinking_mode: None,
     }

@@ -8,16 +8,18 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use rushdino_agent::{InputRequestResult, RunKind, RunListFilter, RunSnapshot, RunState};
-use rushdino_common::Result;
+use rushdino_common::{models::LOCAL_CONVERSATION_OWNER_ID, Result};
 
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateRunRequest {
     pub message: String,
     pub session_id: Option<String>,
     pub conversation_id: Option<String>,
+    /// The project the caller is working in; must match the conversation's binding.
+    pub project_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -46,12 +48,13 @@ pub async fn create_run(
     let session_id = payload
         .session_id
         .unwrap_or_else(|| format!("ui-run-{}", Uuid::new_v4()));
+    let conversation_id = payload.conversation_id.as_deref().unwrap_or("desktop");
+    engine
+        .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, conversation_id)
+        .await?
+        .admit_project(payload.project_id.as_deref())?;
     let (run, _result_rx) = engine
-        .submit_http_run(
-            &session_id,
-            payload.conversation_id.as_deref().unwrap_or("desktop"),
-            &payload.message,
-        )
+        .submit_http_run(&session_id, conversation_id, &payload.message)
         .await?;
     Ok(Json(run))
 }

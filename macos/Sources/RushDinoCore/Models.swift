@@ -107,6 +107,8 @@ public struct ConversationSummary: Decodable, Identifiable, Hashable, Sendable {
     public let kind: String
     public let createdAt: String?
     public let updatedAt: String?
+    /// The project this conversation is bound to; nil for unbound history.
+    public let projectID: String?
 
     public var displayTitle: String {
         if let title, !title.isEmpty { return title }
@@ -116,6 +118,7 @@ public struct ConversationSummary: Decodable, Identifiable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, title, source, kind, createdAt, updatedAt
         case ownerID = "ownerId"
+        case projectID = "projectId"
         // Accept the first snake_case development responses as well as the
         // canonical camelCase API contract.
         case ownerIDSnake = "owner_id"
@@ -135,6 +138,7 @@ public struct ConversationSummary: Decodable, Identifiable, Hashable, Sendable {
             ?? container.decodeIfPresent(String.self, forKey: .createdAtSnake)
         updatedAt = try container.decodeIfPresent(String.self, forKey: .updatedAt)
             ?? container.decodeIfPresent(String.self, forKey: .updatedAtSnake)
+        projectID = try container.decodeIfPresent(String.self, forKey: .projectID)
     }
 }
 
