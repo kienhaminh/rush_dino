@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import os
 import RushDinoCore
 
 private let alphaModel = "gpt-4.1-mini"
@@ -137,8 +138,7 @@ private final class MockProvider: @unchecked Sendable {
     func start() async throws -> UInt16 {
         listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
         return try await withCheckedThrowingContinuation { continuation in
-            let resumed = NSLock()
-            var done = false
+            let done = OSAllocatedUnfairLock(initialState: false)
             listener.stateUpdateHandler = { [listener] state in
                 let result: Result<UInt16, Error>? = switch state {
                 case .ready: .success(listener.port?.rawValue ?? 0)
@@ -146,9 +146,9 @@ private final class MockProvider: @unchecked Sendable {
                 default: nil
                 }
                 guard let result else { return }
-                let first = resumed.withLock { () -> Bool in
-                    defer { done = true }
-                    return !done
+                let first = done.withLock { resumed -> Bool in
+                    defer { resumed = true }
+                    return !resumed
                 }
                 if first { continuation.resume(with: result) }
             }

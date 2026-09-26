@@ -48,7 +48,7 @@ struct BreakdownPane: View {
     private var segments: [Segment] {
         analytics.breakdownGroups.flatMap { group in
             let totals = group.figures.promptBreakdownTotals
-            return PromptPart.allCases.compactMap { part in
+            return PromptPart.allCases.compactMap { part -> Segment? in
                 guard let tokens = totals[part.rawValue], tokens > 0 else { return nil }
                 return Segment(group: group.key ?? "main", part: part, tokens: tokens)
             }
