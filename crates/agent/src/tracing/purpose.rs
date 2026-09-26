@@ -17,6 +17,7 @@ pub enum Purpose {
     AgentTurn,
     Cron,
     Inbox,
+    TrialJudge,
 }
 
 impl Purpose {
@@ -34,6 +35,7 @@ impl Purpose {
             Self::AgentTurn => "agent_turn",
             Self::Cron => "cron",
             Self::Inbox => "inbox",
+            Self::TrialJudge => "trial_judge",
         }
     }
 
@@ -41,7 +43,11 @@ impl Purpose {
     pub fn shares_prefix(self) -> bool {
         !matches!(
             self,
-            Self::WrapUp | Self::Compaction | Self::KgExtraction | Self::WebFetch
+            Self::WrapUp
+                | Self::Compaction
+                | Self::KgExtraction
+                | Self::WebFetch
+                | Self::TrialJudge
         )
     }
 

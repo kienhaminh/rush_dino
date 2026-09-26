@@ -165,7 +165,7 @@ impl crate::engine::AgentEngine {
     }
 
     /// The kill switch, or the cap an `experiment` call on `provider` would hit.
-    async fn stop_reason(&self, provider: &Provider) -> Option<&'static str> {
+    pub(crate) async fn stop_reason(&self, provider: &Provider) -> Option<&'static str> {
         if self.safety.kill_switch.engaged() {
             return Some("kill_switch");
         }
@@ -218,17 +218,20 @@ impl crate::engine::AgentEngine {
             outcome
         }
         .await;
-        let captured = self.capture(&dir, base).await;
+        let captured = self.capture(&dir, workspace, base).await;
         dir.remove_scratch();
         let output = outcome?;
         captured?;
         Ok(output)
     }
 
-    async fn capture(&self, dir: &TrialDir, base: Snapshot) -> Result<()> {
+    async fn capture(&self, dir: &TrialDir, source: Option<&Path>, base: Snapshot) -> Result<()> {
         let (copy, blobs) = (dir.copy(), dir.blobs());
-        let diff =
-            workspace_fork::blocking(move || workspace_fork::capture(&copy, &base, &blobs)).await?;
+        let source = source.map(Path::to_path_buf);
+        let diff = workspace_fork::blocking(move || {
+            workspace_fork::capture(&copy, source.as_deref(), &base, &blobs)
+        })
+        .await?;
         dir.save_diff(&diff)
     }
 

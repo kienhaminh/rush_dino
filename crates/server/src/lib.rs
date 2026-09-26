@@ -293,6 +293,18 @@ pub async fn build_app_with_state(
             "/api/experiments/:id/trials/:trial_id/apply",
             post(routes::trials::apply_trial),
         )
+        .route(
+            "/api/experiments/:id/results",
+            get(routes::trial_results::get_results),
+        )
+        .route(
+            "/api/experiments/:id/inputs/:input_id/verdict",
+            axum::routing::put(routes::trial_results::put_verdict),
+        )
+        .route(
+            "/api/experiments/:id/inputs/:input_id/judgements",
+            post(routes::trial_results::judge_input),
+        )
         .route("/api/traces", get(routes::traces::list_traces))
         .route("/api/traces/:trace_id", get(routes::traces::get_trace))
         .route("/api/graph/facts", get(routes::graph::facts))

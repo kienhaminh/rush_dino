@@ -5,8 +5,8 @@ mod capture;
 mod fork;
 mod scan;
 
-pub use apply::{apply, ApplyReport};
-pub use capture::{capture, Change, ChangeKind, Diff};
+pub use apply::{apply, preview, ApplyReport};
+pub use capture::{capture, Change, ChangeKind, Diff, LineCounts};
 pub use fork::{fork, remove, Fork};
 pub use scan::{measure, snapshot, Entry, EntryKind, Limits, Measured, Snapshot};
 

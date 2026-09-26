@@ -38,6 +38,7 @@ mod trace_background;
 mod trace_cache_control;
 mod trace_rollups;
 mod traces;
+mod trial_results;
 mod trial_workspace;
 mod usage_cache_metrics;
 mod ws_chat_overrides;

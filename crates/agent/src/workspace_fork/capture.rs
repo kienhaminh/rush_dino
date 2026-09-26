@@ -6,6 +6,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use sha2::Digest;
 
 use rushdino_common::Result;
 
@@ -31,6 +32,16 @@ pub struct Change {
     /// Its bytes are stored in the blob directory under `result.digest`.
     pub result: Option<Entry>,
     pub binary: bool,
+    /// `None` when either side is binary or the base is no longer readable.
+    #[serde(default)]
+    pub lines: Option<LineCounts>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LineCounts {
+    pub added: u64,
+    pub removed: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -42,8 +53,9 @@ pub struct Diff {
 }
 
 /// Compares `copy` with its `base` and stores each result's bytes in `blobs`.
+/// Line counts read base bytes from `source` while they still match the base.
 /// Paths excluded at the base stay excluded even if the copy un-ignores them.
-pub fn capture(copy: &Path, base: &Snapshot, blobs: &Path) -> Result<Diff> {
+pub fn capture(copy: &Path, source: Option<&Path>, base: &Snapshot, blobs: &Path) -> Result<Diff> {
     let now = snapshot(copy)?;
     let manifested: BTreeSet<&String> = base
         .manifest
@@ -68,16 +80,28 @@ pub fn capture(copy: &Path, base: &Snapshot, blobs: &Path) -> Result<Diff> {
             (Some(b), Some(a)) if b != a => ChangeKind::Modified,
             _ => continue,
         };
-        let binary = match &after {
-            Some(result) => store_blob(&copy.join(path), result, blobs)?,
-            None => false,
+        let (binary, new_text) = match &after {
+            Some(result) => {
+                let (binary, text) = store_blob(&copy.join(path), result, blobs)?;
+                (binary, text.filter(|_| result.kind != EntryKind::Symlink))
+            }
+            None => (false, Some(String::new())),
         };
+        let old_text = match (before, source) {
+            (None, _) => Some(String::new()),
+            (Some(base), Some(source)) => base_text(&source.join(path), base),
+            (Some(_), None) => None,
+        };
+        let lines = old_text
+            .zip(new_text)
+            .map(|(old, new)| line_counts(&old, &new));
         diff.changes.push(Change {
             path: (*path).clone(),
             kind,
             base: before.cloned(),
             result: after,
             binary,
+            lines,
         });
     }
     let excluded: BTreeMap<&String, _> = base
@@ -94,8 +118,9 @@ pub fn capture(copy: &Path, base: &Snapshot, blobs: &Path) -> Result<Diff> {
     Ok(diff)
 }
 
-/// Stores the bytes (or symlink target) at `path`; returns whether it is binary.
-fn store_blob(path: &Path, result: &Entry, blobs: &Path) -> Result<bool> {
+/// Stores the bytes (or symlink target) at `path`; returns whether it is
+/// binary, and its text when it is not.
+fn store_blob(path: &Path, result: &Entry, blobs: &Path) -> Result<(bool, Option<String>)> {
     let bytes = match result.kind {
         EntryKind::Symlink => fs::read_link(path)?.into_os_string().into_encoded_bytes(),
         EntryKind::File | EntryKind::Executable => {
@@ -108,5 +133,37 @@ fn store_blob(path: &Path, result: &Entry, blobs: &Path) -> Result<bool> {
     if !blob.exists() {
         fs::write(&blob, &bytes)?;
     }
-    Ok(bytes.contains(&0) || std::str::from_utf8(&bytes).is_err())
+    let text = text_of(bytes);
+    Ok((text.is_none(), text))
+}
+
+fn text_of(bytes: Vec<u8>) -> Option<String> {
+    if bytes.contains(&0) {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// The text at `path` if it is still the file `base` recorded.
+fn base_text(path: &Path, base: &Entry) -> Option<String> {
+    if base.kind == EntryKind::Symlink {
+        return None;
+    }
+    let bytes = fs::read(path).ok()?;
+    if format!("{:x}", sha2::Sha256::digest(&bytes)) != base.digest {
+        return None;
+    }
+    text_of(bytes)
+}
+
+fn line_counts(old: &str, new: &str) -> LineCounts {
+    let mut counts = LineCounts::default();
+    for change in similar::TextDiff::from_lines(old, new).iter_all_changes() {
+        match change.tag() {
+            similar::ChangeTag::Insert => counts.added += 1,
+            similar::ChangeTag::Delete => counts.removed += 1,
+            similar::ChangeTag::Equal => {}
+        }
+    }
+    counts
 }

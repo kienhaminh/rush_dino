@@ -98,7 +98,15 @@ pub async fn run_trials(
     }
     let mut providers = Vec::new();
     for variant in &variants {
-        providers.push(variant_provider(&state, &config, variant).await?);
+        providers.push(
+            model_provider(
+                &state,
+                &config,
+                &variant.spec.model.profile_id,
+                &variant.spec.model.model,
+            )
+            .await?,
+        );
     }
 
     let input = engine
@@ -161,7 +169,7 @@ pub async fn apply_trial(
     Ok(Json(engine.apply_trial(&trial, target).await?))
 }
 
-async fn project_path(state: &AppState, project_id: &str) -> Result<PathBuf> {
+pub(super) async fn project_path(state: &AppState, project_id: &str) -> Result<PathBuf> {
     let path: Option<String> = sqlx::query_scalar("SELECT path FROM projects WHERE id = ?")
         .bind(project_id)
         .fetch_optional(state.pool().as_ref())
@@ -175,25 +183,27 @@ async fn project_path(state: &AppState, project_id: &str) -> Result<PathBuf> {
     Ok(PathBuf::from(path))
 }
 
-async fn variant_provider(
+/// A provider for `profile_id` running `model`.
+pub(super) async fn model_provider(
     state: &AppState,
     config: &AppConfig,
-    variant: &VariantView,
+    profile_id: &str,
+    model: &str,
 ) -> Result<Arc<Provider>> {
     let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
     let resolved = resolve_profile_provider(
         config,
         &mut credentials,
         &state.credentials_path,
-        &variant.spec.model.profile_id,
+        profile_id,
     )
     .await?;
     let mut provider_config = resolved.provider_config;
     match &mut provider_config {
-        ProviderConfig::Ollama { model, .. }
-        | ProviderConfig::OpenAI { model, .. }
-        | ProviderConfig::Anthropic { model, .. } => {
-            *model = variant.spec.model.model.clone();
+        ProviderConfig::Ollama { model: slot, .. }
+        | ProviderConfig::OpenAI { model: slot, .. }
+        | ProviderConfig::Anthropic { model: slot, .. } => {
+            *slot = model.to_owned();
         }
     }
     Ok(Arc::new(Provider::from_config(&provider_config)?))
