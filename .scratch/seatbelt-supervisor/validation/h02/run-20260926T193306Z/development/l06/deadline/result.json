@@ -1,0 +1,187 @@
+{
+  "case": "deadline",
+  "checks": {
+    "root_exited": true,
+    "handle_returned": true,
+    "owned_after_root_exit": true,
+    "descendants_mutating": true,
+    "no_terminal_record_while_live": true,
+    "deadline_stop": true,
+    "confirmed_stopped": true,
+    "zero_members_after": true,
+    "fixture_frozen": true,
+    "descendants_gone": true,
+    "sentinel_running": true,
+    "before_backstop": true
+  },
+  "times": {
+    "t0": 1790451571.699424,
+    "root_exit": 1790451571.7618,
+    "stop_request": 1790451577.820088,
+    "terminal": 1790451577.96528
+  },
+  "execution": "ex-429e04e2",
+  "root_pid": 60901,
+  "process_handle": "60904",
+  "after_root_exit": [
+    {
+      "t": 1790451571.7683551,
+      "phase": "launched",
+      "members": [
+        60912,
+        60911,
+        60910,
+        60909,
+        60908,
+        60907,
+        60905,
+        60903,
+        60904
+      ],
+      "bytes": 2540
+    },
+    {
+      "t": 1790451571.986092,
+      "phase": "launched",
+      "members": [
+        60921,
+        60912,
+        60911,
+        60910,
+        60909,
+        60908,
+        60907,
+        60903,
+        60904
+      ],
+      "bytes": 4060
+    },
+    {
+      "t": 1790451572.220295,
+      "phase": "launched",
+      "members": [
+        60950,
+        60912,
+        60911,
+        60910,
+        60909,
+        60908,
+        60907,
+        60903,
+        60904
+      ],
+      "bytes": 5580
+    },
+    {
+      "t": 1790451572.442059,
+      "phase": "launched",
+      "members": [
+        60956,
+        60912,
+        60911,
+        60910,
+        60909,
+        60908,
+        60907,
+        60903,
+        60904
+      ],
+      "bytes": 7100
+    },
+    {
+      "t": 1790451572.664314,
+      "phase": "launched",
+      "members": [
+        60963,
+        60912,
+        60911,
+        60910,
+        60909,
+        60908,
+        60907,
+        60903,
+        60904
+      ],
+      "bytes": 8620
+    },
+    {
+      "t": 1790451572.887991,
+      "phase": "launched",
+      "members": [
+        60972,
+        60912,
+        60911,
+        60910,
+        60909,
+        60908,
+        60907,
+        60903,
+        60904
+      ],
+      "bytes": 10374
+    },
+    {
+      "t": 1790451573.102459,
+      "phase": "launched",
+      "members": [
+        60979,
+        60912,
+        60911,
+        60910,
+        60909,
+        60908,
+        60907,
+        60903,
+        60904
+      ],
+      "bytes": 11910
+    }
+  ],
+  "members_before": [
+    60903,
+    60904,
+    60905,
+    60907,
+    60908,
+    60909,
+    60910,
+    60911,
+    60912,
+    60921,
+    60950,
+    60956,
+    60963,
+    60972,
+    60979
+  ],
+  "member_table_before_stop": [
+    "60903     1 60901 S    /private/tmp/rushdino-h02-package-development/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-development-8eeiqj94/deadline-fixture/steady",
+    "60904     1 60901 S    /bin/sh /private/tmp/rushdino-h02-development-8eeiqj94/tools/l06_root.sh /private/tmp/rushdino-h02-package-development/RushDinoS04.app/Contents/Helpers/label_workload /private/tmp/rushdino-h02-development-8eeiqj94/deadline-fixture hold",
+    "60907 60903 60907 S    /private/tmp/rushdino-h02-package-development/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-development-8eeiqj94/deadline-fixture/steady",
+    "60908     1 60906 S    /private/tmp/rushdino-h02-package-development/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-development-8eeiqj94/deadline-fixture/steady",
+    "60909 60903 60909 S    /private/tmp/rushdino-h02-package-development/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-development-8eeiqj94/deadline-fixture/steady",
+    "60910 60903 60910 S    /private/tmp/rushdino-h02-package-development/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-development-8eeiqj94/deadline-fixture/steady",
+    "60911 60903 60911 S    /private/tmp/rushdino-h02-package-development/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-development-8eeiqj94/deadline-fixture/steady",
+    "60912 60903 60912 S    /private/tmp/rushdino-h02-package-development/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-development-8eeiqj94/deadline-fixture/steady"
+  ],
+  "stop": {
+    "reason": "deadline",
+    "result": "confirmed_stopped"
+  },
+  "final_receipt": {
+    "cursor": 0,
+    "directory": "/private/tmp/rushdino-h02-development-8eeiqj94/deadline-home/domains/429e04e2e5ca75361db0452a",
+    "durable": true,
+    "effects": "unknown",
+    "execution": "ex-429e04e2",
+    "nonce": "429e04e2e5ca75361db0452a",
+    "phase": "stopped",
+    "reason": "deadline",
+    "result": "confirmed_stopped",
+    "root_exit": null,
+    "root_pid": 60901,
+    "version": 4
+  },
+  "fixture_digest": "8dc58e4b52396c2c4adb74f994c1e7c8e0942811e6b3667f8469dca00e921381",
+  "verdict": "PASS"
+}
