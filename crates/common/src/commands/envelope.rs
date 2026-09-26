@@ -89,6 +89,7 @@ pub enum ErrorCode {
     AmbiguousMatch,
     InvalidEncoding,
     OutputLimit,
+    UnsupportedSnapshot,
 }
 
 impl ErrorCode {
@@ -120,6 +121,7 @@ impl ErrorCode {
             Self::ContentConflict => 409,
             Self::AmbiguousMatch | Self::InvalidEncoding => 400,
             Self::OutputLimit => 413,
+            Self::UnsupportedSnapshot => 409,
         }
     }
 
@@ -146,7 +148,7 @@ impl ErrorCode {
             Self::ExecutionFailed => 5,
             Self::SandboxUnavailable | Self::TransportUnavailable => 7,
             Self::PathDenied => 3,
-            Self::ContentConflict => 4,
+            Self::ContentConflict | Self::UnsupportedSnapshot => 4,
             Self::AmbiguousMatch | Self::InvalidEncoding | Self::OutputLimit => 2,
         }
     }
@@ -174,7 +176,7 @@ impl ErrorCode {
             Self::CommandUnavailable | Self::SandboxUnavailable => Recovery::ReturnToReasoning,
             Self::TransportUnavailable => Recovery::Wait,
             Self::PathDenied => Recovery::RequestPermission,
-            Self::ContentConflict => Recovery::InspectState,
+            Self::ContentConflict | Self::UnsupportedSnapshot => Recovery::InspectState,
             Self::AmbiguousMatch | Self::InvalidEncoding | Self::OutputLimit => {
                 Recovery::CorrectInput
             }
