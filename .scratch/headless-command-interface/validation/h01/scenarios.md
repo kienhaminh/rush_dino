@@ -30,3 +30,6 @@ not expose a production command or establish OS confinement (H02).
 - A minimal real Axum/Tokio supervisor must answer concurrent health HTTP requests
   while supervising an infinite-loop child and kill/reap a worker past wall deadline.
   This is prototype server evidence, not production build_app integration.
+
+- SIGTERM during pipe/selector setup must also reap the worker; the ownership guard
+  must begin before spawn and survive cancellation before the event loop starts.

@@ -13,14 +13,17 @@ import time
 from urllib.request import Request, urlopen
 
 
-def cancellation(root, binary):
+def cancellation(root, binary, during_setup=False):
     with tempfile.TemporaryDirectory(prefix="rd-h01-cancel-") as directory:
         fixture = Path(directory)
         pid_file = fixture / "worker.pid"
         wrapper = fixture / "worker.sh"
         wrapper.write_text(f"#!/bin/sh\necho $$ > {shlex.quote(str(pid_file))}\nexec {shlex.quote(str(binary))}\n")
         wrapper.chmod(0o700)
-        runner = "import sys; from pathlib import Path; sys.path.insert(0,sys.argv[1]); import probe; probe.BINARY=Path(sys.argv[2]); probe.exercise('while(true){}',cpu=10000,wall=12)"
+        runner = "import sys,time; from pathlib import Path; sys.path.insert(0,sys.argv[1]); import probe; probe.BINARY=Path(sys.argv[2]); "
+        if during_setup:
+            runner += "original=probe.os.set_blocking; probe.os.set_blocking=lambda *args: (time.sleep(.5),original(*args)); "
+        runner += "probe.exercise('while(true){}',cpu=10000,wall=12)"
         parent = subprocess.Popen([sys.executable, "-c", runner, str(root), str(wrapper)],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         pid = None
@@ -39,7 +42,7 @@ def cancellation(root, binary):
                     os.kill(pid, 0)
                 except ProcessLookupError:
                     stopped = True
-            return {"name": "supervisor_sigterm_reaps_worker", "passed": stopped,
+            return {"name": "supervisor_sigterm_during_setup" if during_setup else "supervisor_sigterm_reaps_worker", "passed": stopped,
                     "parentExit": parent.poll(), "workerReaped": stopped}
         finally:
             if parent.poll() is None:

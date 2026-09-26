@@ -32,7 +32,7 @@ This is validation evidence, not a shipped command runtime.
 | Input/output/admission/recursion bounds | PASS | Source, emit, admissions and nested-script cases. |
 | Malformed IPC and supervisor SIGTERM | PASS | Invalid argument shape becomes protocol failure; SIGTERM reaps the worker. |
 | Supervising server responsiveness | PASS in prototype | Current-thread Axum/Tokio supervisor serves concurrent health requests during CPU exhaustion; wall deadline kills/reaps unresolved worker; memory/stack failures followed by a fresh success. |
-| Reproducible artifact and replay | PASS | 29 cases, source/lock/binary hashes and replay below. |
+| Reproducible artifact and replay | PASS | 30 cases, source/lock/binary hashes and replay below. |
 | Production packaging/confinement | BLOCKED on H02 | Only a local Mach-O helper has been built, not a signed/notarized app helper. |
 
 The supervisor samples RSS independently at 128 MiB and enforces a wall deadline.

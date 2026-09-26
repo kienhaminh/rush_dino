@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from process_owner import owned_process
 
 ROOT = Path(__file__).resolve().parent
 BINARY = ROOT / "target/debug/rushdino-js-feasibility"
@@ -36,161 +37,161 @@ def _exercise(source, *, value=None, wall=2, cpu=250, crash=False):
         home = Path(directory)
         fixture = home / "fixture.py"
         fixture.write_text("def answer():\n    return 41\n")
-        process = subprocess.Popen(
+        with owned_process(
             [str(BINARY)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, cwd=home,
             env={"PATH": "/usr/bin:/bin", "HOME": directory, "RUSHDINO_HOME": directory},
             start_new_session=True,
-        )
-        for pipe in (process.stdin, process.stdout, process.stderr):
-            os.set_blocking(pipe.fileno(), False)
-        output = bytearray()
-        errors = bytearray()
-        request = {"source": source, "input": value, "context": {"taskId": "fixture"}, "cpuMs": cpu}
-        queued = bytearray((json.dumps(request) + "\n").encode())
-        events, receipts, delayed = [], [], []
-        seen = set()
-        maximum_rss = 0
-        start = time.monotonic()
-        next_rss = start
-        reason = None
-        total_bytes = 0
-        selector = selectors.DefaultSelector()
-        selector.register(process.stdout, selectors.EVENT_READ, "stdout")
-        selector.register(process.stderr, selectors.EVENT_READ, "stderr")
-
-        def reply(message):
-            queued.extend((json.dumps(message) + "\n").encode())
-
-        def receive(event):
-            nonlocal reason
-            kind = event.get("kind")
-            if kind not in {"call", "emit", "complete", "limit", "denied", "worker_error"}:
-                reason = "protocol_error"
-                return
-            events.append(event)
-            if event.get("kind") != "call":
-                return
-            correlation = event.get("id")
-            if type(correlation) is not int or correlation in seen or len(seen) >= 64:
-                reason = "protocol_error"
-                return
-            command = event.get("commandId")
-            args = event.get("arguments", {})
-            if correlation < 1 or not isinstance(command, str) or not isinstance(args, dict):
-                reason = "protocol_error"
-                return
-            seen.add(correlation)
-            receipt = {"requestId": f"child-{len(receipts) + 1}", "correlation": correlation,
-                       "commandId": command, "status": "succeeded"}
-            receipts.append(receipt)
-            result = {"status": "succeeded"}
-            if command == "fixture.read":
-                result["text"] = fixture.read_text()
-            elif command == "fixture.write" and isinstance(args.get("text"), str):
-                fixture.write_text(args["text"])
-            elif command == "fixture.check":
-                check = subprocess.run(
-                    [sys.executable, "-I", "-c", "exec(open('fixture.py').read()); assert answer() == 42"],
-                    cwd=home, capture_output=True, timeout=1,
-                    env={"HOME": directory, "RUSHDINO_HOME": directory},
-                )
-                result["exitCode"] = check.returncode
-                if check.returncode:
-                    result["status"] = receipt["status"] = "failed"
-            elif command == "fixture.delay":
-                result["label"] = args.get("label")
-                delay = .1 if args.get("label") == "fast" else .4
-                delayed.append((time.monotonic() + delay, {"id": correlation, "result": result}))
-                receipt["status"] = "pending"
-                return
-            elif command == "fixture.never":
-                receipt["status"] = "pending"
-                return
-            else:
-                result["status"] = receipt["status"] = "failed"
-                result["error"] = "fixture_denied"
-            reply({"id": correlation, "result": result})
-
-        try:
-            while selector.get_map():
-                now = time.monotonic()
-                if now - start >= wall:
-                    reason = "wall_deadline"
-                    break
-                if crash and now - start >= .1:
-                    reason = "injected_worker_crash"
-                    process.kill()
-                    crash = False
-                if now >= next_rss and process.poll() is None:
-                    rss = subprocess.run(["/bin/ps", "-o", "rss=", "-p", str(process.pid)],
-                                         capture_output=True, timeout=.5)
-                    if rss.returncode == 0 and rss.stdout.strip():
-                        maximum_rss = max(maximum_rss, int(rss.stdout) * 1024)
-                    next_rss = now + .1
-                    if maximum_rss > 128 * 1024 * 1024:
-                        reason = "rss_limit"
-                        break
-                for due, message in delayed[:]:
-                    if due <= now:
-                        reply(message)
-                        receipts[message["id"] - 1]["status"] = "succeeded"
-                        delayed.remove((due, message))
-                if queued and process.poll() is None:
-                    try:
-                        written = os.write(process.stdin.fileno(), queued)
-                        del queued[:written]
-                    except BlockingIOError:
-                        pass
-                    except BrokenPipeError:
-                        queued.clear()
-                for key, _ in selector.select(.01):
-                    chunk = os.read(key.fd, 8192)
-                    if not chunk:
-                        selector.unregister(key.fileobj)
-                        continue
-                    total_bytes += len(chunk)
-                    if total_bytes > 256 * 1024:
-                        reason = "transport_limit"
-                        break
-                    if key.data == "stderr":
-                        errors.extend(chunk)
-                        continue
-                    output.extend(chunk)
-                    if len(output) > 64 * 1024:
-                        reason = "frame_limit"
-                        break
-                    while b"\n" in output:
-                        line, _, rest = output.partition(b"\n")
-                        output[:] = rest
-                        try:
-                            event = json.loads(line)
-                            if not isinstance(event, dict):
-                                raise ValueError("not object")
-                            receive(event)
-                        except (ValueError, TypeError):
-                            reason = "protocol_error"
-                if reason and reason != "injected_worker_crash":
-                    break
-        finally:
-            if process.poll() is None:
-                process.kill()
-            process.wait(timeout=1)
-            selector.close()
+        ) as process:
             for pipe in (process.stdin, process.stdout, process.stderr):
-                pipe.close()
-        for receipt in receipts:
-            if receipt["status"] == "pending":
-                receipt["status"] = "unknown"
-        if output and reason is None:
-            reason = "partial_frame"
-        complete = next((e for e in events if e.get("kind") == "complete"), None)
-        success = (process.returncode == 0 and reason is None and complete is not None
-                   and not complete["failed"] and all(r["status"] != "unknown" for r in receipts))
-        return {"success": success, "reason": reason, "returnCode": process.returncode,
-                "durationMs": round((time.monotonic() - start) * 1000),
-                "maximumSampledRss": maximum_rss, "events": events, "receipts": receipts,
-                "stderr": errors.decode(errors="replace")[:2048], "fixture": fixture.read_text()}
+                os.set_blocking(pipe.fileno(), False)
+            output = bytearray()
+            errors = bytearray()
+            request = {"source": source, "input": value, "context": {"taskId": "fixture"}, "cpuMs": cpu}
+            queued = bytearray((json.dumps(request) + "\n").encode())
+            events, receipts, delayed = [], [], []
+            seen = set()
+            maximum_rss = 0
+            start = time.monotonic()
+            next_rss = start
+            reason = None
+            total_bytes = 0
+            selector = selectors.DefaultSelector()
+            selector.register(process.stdout, selectors.EVENT_READ, "stdout")
+            selector.register(process.stderr, selectors.EVENT_READ, "stderr")
+
+            def reply(message):
+                queued.extend((json.dumps(message) + "\n").encode())
+
+            def receive(event):
+                nonlocal reason
+                kind = event.get("kind")
+                if kind not in {"call", "emit", "complete", "limit", "denied", "worker_error"}:
+                    reason = "protocol_error"
+                    return
+                events.append(event)
+                if event.get("kind") != "call":
+                    return
+                correlation = event.get("id")
+                if type(correlation) is not int or correlation in seen or len(seen) >= 64:
+                    reason = "protocol_error"
+                    return
+                command = event.get("commandId")
+                args = event.get("arguments", {})
+                if correlation < 1 or not isinstance(command, str) or not isinstance(args, dict):
+                    reason = "protocol_error"
+                    return
+                seen.add(correlation)
+                receipt = {"requestId": f"child-{len(receipts) + 1}", "correlation": correlation,
+                           "commandId": command, "status": "succeeded"}
+                receipts.append(receipt)
+                result = {"status": "succeeded"}
+                if command == "fixture.read":
+                    result["text"] = fixture.read_text()
+                elif command == "fixture.write" and isinstance(args.get("text"), str):
+                    fixture.write_text(args["text"])
+                elif command == "fixture.check":
+                    check = subprocess.run(
+                        [sys.executable, "-I", "-c", "exec(open('fixture.py').read()); assert answer() == 42"],
+                        cwd=home, capture_output=True, timeout=1,
+                        env={"HOME": directory, "RUSHDINO_HOME": directory},
+                    )
+                    result["exitCode"] = check.returncode
+                    if check.returncode:
+                        result["status"] = receipt["status"] = "failed"
+                elif command == "fixture.delay":
+                    result["label"] = args.get("label")
+                    delay = .1 if args.get("label") == "fast" else .4
+                    delayed.append((time.monotonic() + delay, {"id": correlation, "result": result}))
+                    receipt["status"] = "pending"
+                    return
+                elif command == "fixture.never":
+                    receipt["status"] = "pending"
+                    return
+                else:
+                    result["status"] = receipt["status"] = "failed"
+                    result["error"] = "fixture_denied"
+                reply({"id": correlation, "result": result})
+
+            try:
+                while selector.get_map():
+                    now = time.monotonic()
+                    if now - start >= wall:
+                        reason = "wall_deadline"
+                        break
+                    if crash and now - start >= .1:
+                        reason = "injected_worker_crash"
+                        process.kill()
+                        crash = False
+                    if now >= next_rss and process.poll() is None:
+                        rss = subprocess.run(["/bin/ps", "-o", "rss=", "-p", str(process.pid)],
+                                             capture_output=True, timeout=.5)
+                        if rss.returncode == 0 and rss.stdout.strip():
+                            maximum_rss = max(maximum_rss, int(rss.stdout) * 1024)
+                        next_rss = now + .1
+                        if maximum_rss > 128 * 1024 * 1024:
+                            reason = "rss_limit"
+                            break
+                    for due, message in delayed[:]:
+                        if due <= now:
+                            reply(message)
+                            receipts[message["id"] - 1]["status"] = "succeeded"
+                            delayed.remove((due, message))
+                    if queued and process.poll() is None:
+                        try:
+                            written = os.write(process.stdin.fileno(), queued)
+                            del queued[:written]
+                        except BlockingIOError:
+                            pass
+                        except BrokenPipeError:
+                            queued.clear()
+                    for key, _ in selector.select(.01):
+                        chunk = os.read(key.fd, 8192)
+                        if not chunk:
+                            selector.unregister(key.fileobj)
+                            continue
+                        total_bytes += len(chunk)
+                        if total_bytes > 256 * 1024:
+                            reason = "transport_limit"
+                            break
+                        if key.data == "stderr":
+                            errors.extend(chunk)
+                            continue
+                        output.extend(chunk)
+                        if len(output) > 64 * 1024:
+                            reason = "frame_limit"
+                            break
+                        while b"\n" in output:
+                            line, _, rest = output.partition(b"\n")
+                            output[:] = rest
+                            try:
+                                event = json.loads(line)
+                                if not isinstance(event, dict):
+                                    raise ValueError("not object")
+                                receive(event)
+                            except (ValueError, TypeError):
+                                reason = "protocol_error"
+                    if reason and reason != "injected_worker_crash":
+                        break
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                process.wait(timeout=1)
+                selector.close()
+                for pipe in (process.stdin, process.stdout, process.stderr):
+                    pipe.close()
+            for receipt in receipts:
+                if receipt["status"] == "pending":
+                    receipt["status"] = "unknown"
+            if output and reason is None:
+                reason = "partial_frame"
+            complete = next((e for e in events if e.get("kind") == "complete"), None)
+            success = (process.returncode == 0 and reason is None and complete is not None
+                       and not complete["failed"] and all(r["status"] != "unknown" for r in receipts))
+            return {"success": success, "reason": reason, "returnCode": process.returncode,
+                    "durationMs": round((time.monotonic() - start) * 1000),
+                    "maximumSampledRss": maximum_rss, "events": events, "receipts": receipts,
+                    "stderr": errors.decode(errors="replace")[:2048], "fixture": fixture.read_text()}
 
 
 def main():
@@ -260,10 +261,10 @@ rd.emit({denied, value: input.nested.value, owner: rd.context.taskId});
     case("nested_script_denied", "await rd.call('exec.script',{});", lambda r: not r["success"] and not r["receipts"])
     case("default_cpu_limit", "while(true) {}", lambda r: not r["success"] and 9500 <= r["durationMs"] < 12000, wall=12, cpu=10000)
     from supervision_checks import cancellation, server_responsiveness
-    for result in [cancellation(ROOT, BINARY), server_responsiveness(BINARY)]:
+    for result in [cancellation(ROOT, BINARY), cancellation(ROOT, BINARY, during_setup=True), server_responsiveness(BINARY)]:
         cases.append(result)
         print(f"{'PASS' if result['passed'] else 'FAIL'} {result['name']}", flush=True)
-    files = [ROOT / "src/supervisor.rs", ROOT / "supervision_checks.py", ROOT / "Cargo.toml", ROOT / "Cargo.lock", ROOT / "src/main.rs", ROOT / "src/bridge.js", Path(__file__), BINARY]
+    files = [ROOT / "process_owner.py", ROOT / "src/supervisor.rs", ROOT / "supervision_checks.py", ROOT / "Cargo.toml", ROOT / "Cargo.lock", ROOT / "src/main.rs", ROOT / "src/bridge.js", Path(__file__), BINARY]
     report = {"ticket": 91, "binding": "rquickjs 0.11.0", "engine": "QuickJS-NG 0.11.0",
               "platform": platform.platform(), "machine": platform.machine(),
               "rustc": subprocess.check_output(["rustc", "--version"], text=True).strip(),
