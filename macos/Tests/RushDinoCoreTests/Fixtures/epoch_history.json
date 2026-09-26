@@ -1,0 +1,20 @@
+{
+ "items": [
+  {
+   "agents": 1,
+   "boundAt": "2026-09-26T12:44:57.622401852+00:00",
+   "digest": "b5ed722cc9a5de4264098e3420337173706b843b063d339b7b6c56708c5cedf2",
+   "epochId": "epoch_5185d416d2e944beb9685c5590d3daca",
+   "skills": 2,
+   "staticTokens": 4133
+  },
+  {
+   "agents": 1,
+   "boundAt": "2026-09-26T12:44:57.671759202+00:00",
+   "digest": "94a36db0cc4bc5d31ac3dedd05728c33c5c0c25fefb845c9d6ec2fbe482e8a18",
+   "epochId": "epoch_9f97ffff178a49f2bb39f78e3d46f3ae",
+   "skills": 2,
+   "staticTokens": 4149
+  }
+ ]
+}
