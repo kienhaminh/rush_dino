@@ -10,6 +10,7 @@ mod brain;
 mod coding_agent_runs;
 mod coding_agents;
 mod compaction_e2e;
+mod epoch_diff;
 mod jev_memory;
 mod kill_switch;
 mod loop_stall;
