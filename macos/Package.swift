@@ -22,7 +22,11 @@ let package = Package(
                 .unsafeFlags(["-Xlinker", "-interposable"], .when(configuration: .debug)),
             ]
         ),
-        .testTarget(name: "RushDinoCoreTests", dependencies: ["RushDinoCore"]),
+        .testTarget(
+            name: "RushDinoCoreTests",
+            dependencies: ["RushDinoCore"],
+            resources: [.copy("Fixtures")]
+        ),
     ],
     swiftLanguageModes: [.v5]
 )

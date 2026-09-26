@@ -115,7 +115,8 @@ struct ChatView: View {
                                 ? store.streamingStartedAt ?? Date() : nil,
                             stopped: agent.messageIDs.contains(where: store.stoppedMessageIDs.contains),
                             askAgain: idle && turn.id == turns.last?.id
-                                ? lastUser.map { user in { store.sendMessage(user.content) } } : nil
+                                ? lastUser.map { user in { store.sendMessage(user.content) } } : nil,
+                            openTrace: agent.traceId == nil ? nil : { store.openTrace(for: agent) }
                         )
                     }
                 }

@@ -46,6 +46,7 @@ struct AgentTurnView: View {
     var stopped = false
     /// Set on the latest finished turn: sends the prompt that produced it again.
     var askAgain: (() -> Void)?
+    var openTrace: (() -> Void)?
 
     @State private var hovering = false
 
@@ -77,6 +78,13 @@ struct AgentTurnView: View {
                     }
                     TurnActions(visible: hovering) {
                         if !turn.text.isEmpty { CopyButton(text: turn.text) }
+                        if let openTrace {
+                            TurnActionButton(
+                                symbol: "point.3.connected.trianglepath.dotted",
+                                help: "Open trace",
+                                action: openTrace
+                            )
+                        }
                         if let askAgain {
                             TurnActionButton(
                                 symbol: "arrow.clockwise",

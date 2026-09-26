@@ -61,6 +61,7 @@ public struct AgentTurn: Identifiable, Hashable, Sendable {
     public internal(set) var repliedAt: String?
     public internal(set) var messageIDs: [String] = []
     public internal(set) var segments: [Segment] = []
+    public internal(set) var traceId: String?
 
     public var text: String {
         segments.compactMap {
@@ -127,6 +128,7 @@ public enum ChatTranscript {
             var turn = agent ?? AgentTurn(id: message.id, createdAt: message.createdAt)
             turn.messageIDs.append(message.id)
             turn.repliedAt = message.createdAt ?? turn.repliedAt
+            turn.traceId = turn.traceId ?? message.traceId
             switch message.role {
             case .tool:
                 if var step = message.liveStep {
