@@ -1,4 +1,5 @@
 //! Epochs: prompt snapshots a conversation or Plan run keeps until a boundary.
+pub mod diff;
 mod store;
 
 use chrono::{DateTime, Local, NaiveTime, Utc};
