@@ -16,13 +16,33 @@ struct Reservation {
     ledger: Arc<SpendLedger>,
     id: String,
     kill: Option<Arc<KillSwitch>>,
+    settled: bool,
 }
 
 impl Reservation {
-    async fn settle(self, settlement: Settlement) {
+    async fn settle(mut self, settlement: Settlement) {
+        self.settled = true;
         if let Err(error) = self.ledger.settle(&self.id, settlement).await {
             tracing::warn!(reservation_id = %self.id, %error, "spend settlement failed");
         }
+    }
+}
+
+/// A call dropped mid-flight, e.g. by a stopped Trial, may still be billed.
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if self.settled {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let (ledger, id) = (self.ledger.clone(), std::mem::take(&mut self.id));
+        runtime.spawn(async move {
+            if let Err(error) = ledger.settle(&id, Settlement::Unknown).await {
+                tracing::warn!(reservation_id = %id, %error, "spend settlement failed");
+            }
+        });
     }
 }
 
@@ -90,6 +110,7 @@ async fn admit(provider: &Provider, request: &ChatRequest) -> Result<Option<Rese
                 ledger: scope.ledger,
                 id: spend.reservation_id,
                 kill,
+                settled: false,
             }))
         }
     }
@@ -203,6 +224,7 @@ pub async fn stream_chat(
             let chunk = tokio::select! {
                 biased;
                 () = &mut killed => break,
+                () = tx.closed() => break,
                 chunk = upstream.recv() => chunk,
             };
             let Some(chunk) = chunk else { break };

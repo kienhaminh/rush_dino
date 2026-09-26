@@ -4,7 +4,8 @@
 //! - `POST /api/experiments/:id/stop` returns once every Trial has ended;
 //! - the in-flight and queued Trials end `stopped` with `operator_stopped`,
 //!   the finished one keeps its output and diff;
-//! - the stopped Trial's copy and home are gone, and its trace is closed;
+//! - the stopped Trial's copy and home are gone, its trace is closed, and
+//!   its in-flight call is settled rather than left reserved;
 //! - `/api/limits/today` reports the `experiment` cap next to the global one.
 //!
 //! Writes the Trials and the cap entry to `$CARGO_TARGET_TMPDIR/experiment_stop.json`.
@@ -206,6 +207,15 @@ async fn stop_ends_running_and_queued_trials() {
     })
     .await;
 
+    wait_until("the stopped call's reservation to settle", || async {
+        let reserved: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM spend_ledger WHERE status = 'reserved'")
+                .fetch_one(&pool)
+                .await
+                .expect("reserved count");
+        (reserved == 0).then_some(())
+    })
+    .await;
     let (status, limits) = send(&app, Method::GET, "/api/limits/today", Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{limits}");
     assert_eq!(limits["caps"][0]["scope"], "global", "{limits}");
