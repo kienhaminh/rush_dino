@@ -67,6 +67,7 @@ pub struct EngineBuildInput {
     #[allow(dead_code)]
     pub trace_secrets: Vec<String>,
     pub spend: Arc<crate::spend::SpendLedger>,
+    pub safety: Arc<crate::safety::Safety>,
     pub prompt_config: rushdino_common::config::PromptConfig,
 }
 
@@ -104,6 +105,7 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
         tracing_config: _tracing_config,
         trace_secrets: _trace_secrets,
         spend: _,
+        safety,
         prompt_config: _,
     } = input;
     let memory = Arc::new(MemoryManager::new(home_dir.clone()));
@@ -211,6 +213,7 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
             task_memory: task_memory.clone(),
             conversation: conversation.clone(),
             home_dir: home_dir.clone(),
+            safety: Some(safety.clone()),
         });
         registry.register(cron_manage_tool(
             cron_manager.clone(),

@@ -346,6 +346,7 @@ async fn run(home: &Path) -> Value {
     config.knowledge_graph.enabled = true;
     config.limits = LimitsConfig {
         daily_usd_global: Some(0.5),
+        ..LimitsConfig::default()
     };
     let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.to_owned()),

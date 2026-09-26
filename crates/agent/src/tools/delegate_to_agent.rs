@@ -77,6 +77,7 @@ pub struct DelegateToAgentTool {
     pub conversation: Arc<ConversationManager>,
     /// Home directory (~/.rushdino) used to create per-agent workspace dirs.
     pub home_dir: PathBuf,
+    pub safety: Option<Arc<crate::safety::Safety>>,
 }
 
 impl DelegateToAgentTool {
@@ -100,7 +101,30 @@ impl DelegateToAgentTool {
             task_memory,
             conversation,
             home_dir,
+            safety: None,
         }
+    }
+}
+
+/// Counts toward the Agent's auto-pause; kill-switch aborts are not failures.
+pub(crate) async fn record_agent_outcome<T>(
+    safety: &crate::safety::Safety,
+    agent: &str,
+    run_id: &str,
+    outcome: &Result<T>,
+) {
+    let kind = crate::safety::ItemKind::Agent;
+    let recorded = match outcome {
+        Ok(_) => safety.auto_pause.record_success(kind, agent).await,
+        Err(error) if crate::safety::is_halted(error) => Ok(()),
+        Err(_) => safety
+            .auto_pause
+            .record_failure(kind, agent, run_id)
+            .await
+            .map(|_| ()),
+    };
+    if let Err(error) = recorded {
+        tracing::warn!(agent, %error, "agent failure count update failed");
     }
 }
 
@@ -167,6 +191,19 @@ impl Tool for DelegateToAgentTool {
             .agent_manager
             .get(agent_name)
             .ok_or_else(|| AppError::Agent(format!("unknown agent: {agent_name}")))?;
+
+        if let Some(safety) = &self.safety {
+            if safety.kill_switch.engaged() {
+                return Err(crate::safety::halted());
+            }
+            if safety
+                .auto_pause
+                .is_paused(crate::safety::ItemKind::Agent, agent_name)
+                .await?
+            {
+                return Err(crate::safety::agent_paused(agent_name));
+            }
+        }
 
         // Upgrade the Weak<ToolRegistry> — the registry must still be alive.
         let registry = self
@@ -353,7 +390,7 @@ impl Tool for DelegateToAgentTool {
             None
         };
 
-        let (response, all_messages, _timing) = crate::spend::rescope(
+        let delegation = crate::spend::rescope(
             crate::spend::Origin::Delegation,
             Some(conv_id_str.clone()),
             with_tool_execution_context(
@@ -369,8 +406,16 @@ impl Tool for DelegateToAgentTool {
                     None,
                 ),
             ),
-        )
-        .await?;
+        );
+        let outcome = match &self.safety {
+            Some(safety) => {
+                let outcome = safety.kill_switch.guard(delegation).await;
+                record_agent_outcome(safety, agent_name, &conv_id_str, &outcome).await;
+                outcome
+            }
+            None => delegation.await,
+        };
+        let (response, all_messages, _timing) = outcome?;
 
         // Persist all messages produced during the react loop. The first two
         // (system + user) were already saved above, so skip them.
@@ -455,6 +500,7 @@ mod tests {
             task_memory: Arc::new(AgentTaskMemory::new(dir.to_owned())),
             conversation: make_test_conversation().await,
             home_dir: dir.to_owned(),
+            safety: None,
         }
     }
 
@@ -509,6 +555,7 @@ mod tests {
             task_memory: Arc::new(crate::agent_task_memory::AgentTaskMemory::new(dir.clone())),
             conversation: make_test_conversation().await,
             home_dir: dir.clone(),
+            safety: None,
         };
 
         // Set the context to the maximum depth already reached.

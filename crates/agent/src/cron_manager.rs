@@ -93,6 +93,8 @@ pub struct CronJobRecord {
     pub last_error: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    #[serde(flatten, default)]
+    pub health: crate::safety::ItemHealth,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -176,8 +178,11 @@ impl CronManager {
         let rows = sqlx::query(
             r#"
             SELECT id, name, description, schedule_kind, schedule_payload, timezone, target_kind, target_payload,
-                   enabled, reentrant, state, last_run_at, next_run_at, last_error, created_at, updated_at
+                   enabled, reentrant, state, last_run_at, next_run_at, last_error, created_at, updated_at,
+                   consecutive_failures, failing_run_ids, paused_reason, paused_at
             FROM cron_jobs
+            LEFT JOIN (SELECT item_id, consecutive_failures, failing_run_ids, paused_reason, paused_at
+                       FROM auto_pause WHERE item_kind = 'cron_job') ON item_id = cron_jobs.id
             ORDER BY updated_at DESC
             "#,
         )
@@ -190,8 +195,11 @@ impl CronManager {
         let row = sqlx::query(
             r#"
             SELECT id, name, description, schedule_kind, schedule_payload, timezone, target_kind, target_payload,
-                   enabled, reentrant, state, last_run_at, next_run_at, last_error, created_at, updated_at
+                   enabled, reentrant, state, last_run_at, next_run_at, last_error, created_at, updated_at,
+                   consecutive_failures, failing_run_ids, paused_reason, paused_at
             FROM cron_jobs
+            LEFT JOIN (SELECT item_id, consecutive_failures, failing_run_ids, paused_reason, paused_at
+                       FROM auto_pause WHERE item_kind = 'cron_job') ON item_id = cron_jobs.id
             WHERE id = ?1
             "#,
         )
@@ -366,8 +374,11 @@ impl CronManager {
         let rows = sqlx::query(
             r#"
             SELECT id, name, description, schedule_kind, schedule_payload, timezone, target_kind, target_payload,
-                   enabled, reentrant, state, last_run_at, next_run_at, last_error, created_at, updated_at
+                   enabled, reentrant, state, last_run_at, next_run_at, last_error, created_at, updated_at,
+                   consecutive_failures, failing_run_ids, paused_reason, paused_at
             FROM cron_jobs
+            LEFT JOIN (SELECT item_id, consecutive_failures, failing_run_ids, paused_reason, paused_at
+                       FROM auto_pause WHERE item_kind = 'cron_job') ON item_id = cron_jobs.id
             WHERE enabled = 1
               AND next_run_at IS NOT NULL AND next_run_at <= ?1 AND state != 'running'
               AND (reentrant != 0 OR NOT EXISTS (SELECT 1 FROM cron_job_runs r WHERE r.job_id=cron_jobs.id AND r.completed_at IS NULL))
@@ -815,6 +826,18 @@ fn map_cron_job(row: sqlx::sqlite::SqliteRow) -> Result<CronJobRecord> {
         last_error: row.get("last_error"),
         created_at: row.get("created_at"),
         updated_at: row.get("updated_at"),
+        health: crate::safety::ItemHealth {
+            consecutive_failures: row
+                .get::<Option<i64>, _>("consecutive_failures")
+                .and_then(|n| u32::try_from(n).ok())
+                .unwrap_or(0),
+            failing_run_ids: row
+                .get::<Option<String>, _>("failing_run_ids")
+                .and_then(|ids| serde_json::from_str(&ids).ok())
+                .unwrap_or_default(),
+            paused_reason: row.get("paused_reason"),
+            paused_at: row.get("paused_at"),
+        },
     })
 }
 

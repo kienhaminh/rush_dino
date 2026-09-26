@@ -54,6 +54,19 @@ pub(super) async fn command_tx(
             response["replayed"]=json!(true);
             return Ok(response);
         }
+        if matches!(
+            command.action,
+            GraphAction::Start | GraphAction::Resume | GraphAction::Retry
+        ) {
+            let engaged: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM kill_switch WHERE singleton=1 AND engaged=1)",
+            )
+            .fetch_one(&mut **tx)
+            .await?;
+            if engaged {
+                return Err(StoreError::conflict("kill_switch_engaged"));
+            }
+        }
         let at = stamp(now());
         if command.action == GraphAction::Create {
             if command.expected_version != 0 {
@@ -160,7 +173,7 @@ pub(super) async fn command_tx(
                         return Err(StoreError::conflict("verification_attempt_limit_reached"));
                     }
                     for node in &graph.nodes {
-                        let (count,success):(i64,i64)=sqlx::query_as("SELECT COUNT(*),COALESCE(MAX(status='succeeded'),0) FROM workflow_attempts WHERE revision_id=? AND node_id=?").bind(&revision).bind(&node.id).fetch_one(&mut **tx).await?;
+                        let (count,success):(i64,i64)=sqlx::query_as("SELECT COALESCE(SUM(COALESCE(error,'')!='kill_switch'),0),COALESCE(MAX(status='succeeded'),0) FROM workflow_attempts WHERE revision_id=? AND node_id=?").bind(&revision).bind(&node.id).fetch_one(&mut **tx).await?;
                         if success == 0 && count >= i64::from(node.max_attempts) {
                             return Err(StoreError::conflict("node_attempt_limit_reached"));
                         }

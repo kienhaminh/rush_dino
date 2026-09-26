@@ -81,7 +81,7 @@ impl PlanStore {
                 continue;
             }
             let graph = commands::load_graph(&mut tx, &revision).await?;
-            let attempts=sqlx::query("SELECT node_id,status,output,output_digest,ordinal FROM workflow_attempts WHERE revision_id=? ORDER BY ordinal").bind(&revision).fetch_all(&mut *tx).await?;
+            let attempts=sqlx::query("SELECT node_id,status,output,output_digest,ordinal,error FROM workflow_attempts WHERE revision_id=? ORDER BY ordinal").bind(&revision).fetch_all(&mut *tx).await?;
             let active = attempts
                 .iter()
                 .filter(|r| r.get::<String, _>("status") == "running")
@@ -92,9 +92,13 @@ impl PlanStore {
             let mut successes = HashMap::new();
             let mut counts = HashMap::new();
             let mut unavailable = HashSet::new();
+            let mut killed: HashMap<String, i64> = HashMap::new();
             for a in &attempts {
                 let node: String = a.get("node_id");
                 counts.insert(node.clone(), a.get::<i64, _>("ordinal"));
+                if a.get::<Option<String>, _>("error").as_deref() == Some(KILLED) {
+                    *killed.entry(node.clone()).or_default() += 1;
+                }
                 match a.get::<String, _>("status").as_str() {
                     "succeeded" => {
                         let output: String = a.get("output");
@@ -131,7 +135,7 @@ impl PlanStore {
                 continue;
             };
             let ordinal = counts.get(&node.id).copied().unwrap_or(0) + 1;
-            if ordinal > i64::from(node.max_attempts) {
+            if ordinal - killed.get(&node.id).copied().unwrap_or(0) > i64::from(node.max_attempts) {
                 set_state(&mut tx, &owner, &id, "failed", "node_attempt_limit_reached").await?;
                 continue;
             }
@@ -172,7 +176,7 @@ impl PlanStore {
                     completion_tokens: NODE_COMPLETION_ESTIMATE,
                 };
                 if spend.reserve_tx(&mut tx, &request).await? == Decision::Deny {
-                    pause_for_budget(&mut tx, &owner, &id).await?;
+                    system_pause(&mut tx, &owner, &id, PauseReason::BudgetExhausted).await?;
                     continue;
                 }
             }
@@ -236,11 +240,11 @@ impl PlanStore {
         launch: &GraphLaunch,
         result: Result<(String, Option<(u64, u64)>), String>,
         uncertain: bool,
-    ) -> Result<(), StoreError> {
+    ) -> Result<Option<&'static str>, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let status:String=sqlx::query_scalar("SELECT status FROM workflow_attempts WHERE attempt_id=? AND owner_id=? AND revision_id=?").bind(&launch.attempt_id).bind(&launch.owner).bind(&launch.revision_id).fetch_one(&mut *tx).await?;
         if status != "running" {
-            return Ok(());
+            return Ok(None);
         }
         let at = stamp(now());
         let (mut status, output, mut error, usage) = match result {
@@ -391,7 +395,7 @@ impl PlanStore {
             .await?;
         }
         tx.commit().await?;
-        Ok(())
+        Ok(Some(status))
     }
 
     pub(crate) async fn graph_recover(&self) -> Result<(), StoreError> {
@@ -437,12 +441,16 @@ impl PlanStore {
 
 const NODE_COMPLETION_ESTIMATE: u64 = 8_192;
 
+/// Error of an attempt aborted by the kill switch; it does not count toward `maxAttempts`.
+pub(super) const KILLED: &str = "kill_switch";
+
 /// Pauses through a receipted graph command so the pause is replay-safe and
 /// audited like an operator command.
-async fn pause_for_budget(
+pub(super) async fn system_pause(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &str,
     plan: &str,
+    reason: PauseReason,
 ) -> Result<(), StoreError> {
     let version: i64 =
         sqlx::query_scalar("SELECT work_version FROM works WHERE owner_id=? AND work_id=?")
@@ -452,10 +460,10 @@ async fn pause_for_budget(
             .await?;
     let command = GraphCommand {
         action: GraphAction::Pause,
-        command_id: format!("system:budget_exhausted:{plan}:{version}"),
+        command_id: format!("system:{}:{plan}:{version}", reason.as_str()),
         expected_version: version as u64,
         graph: None,
-        reason: Some(PauseReason::BudgetExhausted),
+        reason: Some(reason),
     };
     commands::command_tx(tx, owner, plan, &command, None).await?;
     Ok(())

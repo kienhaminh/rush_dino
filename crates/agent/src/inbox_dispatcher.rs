@@ -44,6 +44,7 @@ pub struct InboxDispatcher {
     pub home_dir: PathBuf,
     pub message_notify: Arc<tokio::sync::Notify>,
     pub spend: Option<Arc<crate::spend::SpendLedger>>,
+    pub safety: Option<Arc<crate::safety::Safety>>,
 }
 
 impl InboxDispatcher {
@@ -72,11 +73,17 @@ impl InboxDispatcher {
             home_dir,
             message_notify,
             spend: None,
+            safety: None,
         }
     }
 
     pub fn with_spend(mut self, spend: Arc<crate::spend::SpendLedger>) -> Self {
         self.spend = Some(spend);
+        self
+    }
+
+    pub fn with_safety(mut self, safety: Arc<crate::safety::Safety>) -> Self {
+        self.safety = Some(safety);
         self
     }
 
@@ -109,8 +116,38 @@ impl InboxDispatcher {
             .collect();
 
         for agent in inbox_agents {
-            while let Some(message) = self.store.claim_next_pending(&agent.name).await? {
-                if let Err(err) = self.process_message(&agent.name, message.clone()).await {
+            loop {
+                if let Some(safety) = &self.safety {
+                    if safety.kill_switch.engaged()
+                        || safety
+                            .auto_pause
+                            .is_paused(crate::safety::ItemKind::Agent, &agent.name)
+                            .await?
+                    {
+                        break;
+                    }
+                }
+                let Some(message) = self.store.claim_next_pending(&agent.name).await? else {
+                    break;
+                };
+                let processed = match &self.safety {
+                    Some(safety) => {
+                        let processed = safety
+                            .kill_switch
+                            .guard(self.process_message(&agent.name, message.clone()))
+                            .await;
+                        crate::tools::delegate_to_agent::record_agent_outcome(
+                            safety,
+                            &agent.name,
+                            &message.id,
+                            &processed,
+                        )
+                        .await;
+                        processed
+                    }
+                    None => self.process_message(&agent.name, message.clone()).await,
+                };
+                if let Err(err) = processed {
                     self.store
                         .mark_failed(&message.id, &err.to_string())
                         .await?;

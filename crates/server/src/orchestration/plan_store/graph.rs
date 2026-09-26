@@ -2,6 +2,7 @@
 mod commands;
 mod delivery;
 mod dispatch;
+mod kill_switch;
 mod queries;
 
 use rushdino_common::orchestration::PlanGraph;
