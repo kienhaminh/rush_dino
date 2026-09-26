@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import subprocess
 import sys
 import threading
@@ -24,6 +25,14 @@ HERE = Path(__file__).resolve().parent
 
 class Unavailable(Exception):
     pass
+
+
+def check_host():
+    reported = os.environ.get("RUSHDINO_S04_HOST_OVERRIDE") or f"{platform.mac_ver()[0]}/{platform.machine()}"
+    version, _, machine = reported.partition("/")
+    if version.split(".")[0] != "26" or machine != "arm64":
+        raise Unavailable(f"unsupported-host: {reported}")
+    return reported
 
 
 def verify_helper(package):
@@ -72,6 +81,7 @@ class Controller:
                        timeout)
 
     def ensure_supervisor(self):
+        self.host = check_host()
         try:
             request(self.socket, self.key, {"type": "probe", "task": self.task}, 2.0)
             return None

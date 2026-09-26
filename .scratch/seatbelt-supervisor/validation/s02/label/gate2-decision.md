@@ -114,3 +114,8 @@ Every native stop returned `confirmed_stopped` in 108–167 ms with zero uncerta
 no member left and stable effects over the five-second observation window.
 
 Repository cargo checks are unaffected: this change touches only scripts and evidence.
+
+Later source changes (S04): `label_workload.c` gained `chatty`, `flood`, `probe` and `exec`
+modes and `gate2_support.py` a prebuilt-binary override, so the source hashes above no
+longer match `dev`. The S04 run's Gate 2 replays (`validation/s04/run-*/{adhoc,development}/gate2`)
+are the evidence for the current sources.

@@ -2,6 +2,7 @@ mod protocol;
 
 use protocol::{recv, seal, send, sha256_file, verify, Journal, JournalError, PROTOCOL};
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -565,7 +566,9 @@ impl Sup {
             "execution": eid, "request": request, "digest": digest, "nonce": nonce, "label": label,
             "control": control, "t0": wall_now as i64, "deadline_continuous": now + deadline_s,
             "deadline_wall": wall_now + deadline_s, "boot": self.cfg.boot, "directory": directory.display().to_string(),
-            "mode": mode, "profile": prof.display().to_string()})) {
+            "mode": mode, "profile": prof.display().to_string(),
+            "profile_sha256": hex::encode(Sha256::digest(text.as_bytes())), "read_paths": reads,
+            "write_paths": writes})) {
             return json!({"error": "journal_unavailable", "detail": e.0});
         }
         fault(home, "supervisor-after-prepare");

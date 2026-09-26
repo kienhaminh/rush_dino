@@ -471,14 +471,33 @@ def identity_cases(package, work):
     results["path-untrusted"] = {"verdict": "PASS" if ok else "NO-GO", "controller": lines[:1],
                                  "stop": stopped, "fake_used": marker.exists()}
 
+    for name, host in (("unsupported-host-version", "25.6/arm64"), ("unsupported-host-arch", "26.5.2/x86_64")):
+        home, manifest = controller_start(package, work / f"{name}-home")
+        lines = run_controller(home, manifest, {**os.environ, "RUSHDINO_S04_HOST_OVERRIDE": host})
+        spawned = helper_pids(home)
+        for pid in spawned:
+            os.kill(pid, signal.SIGKILL)
+        ready = lines[0] if lines else {}
+        results[name] = {"verdict": "PASS" if ready.get("error") == "sandbox_unavailable" and "unsupported-host" in
+                         ready.get("detail", "") and not spawned and not (home / "journal.jsonl").exists() else "NO-GO",
+                         "injected_host": host, "ready": ready, "helper_started": bool(spawned)}
+
     helper = Helper(work / "verified-home", package)
-    receipt = helper.launch("r1")["receipt"]
+    reads, writes = ["/usr/share"], [str(work / "verified-grant")]
+    (work / "verified-grant").mkdir()
+    receipt = helper.launch("r1", reads=reads, writes=writes)["receipt"]
     ready = wait_file(Path(receipt["directory"]) / "identities.jsonl")
     stopped = helper.stop(receipt["execution"])
     helper.close()
-    results["verified-helper"] = {"verdict": "PASS" if ready and stopped[1] == "confirmed_stopped" else "NO-GO",
-                                  "verified": helper.verified, "hello": helper.hello, "timing": helper.timing,
-                                  "stop": stopped}
+    prepare = next(json.loads(l)["r"] for l in (helper.home / "journal.jsonl").read_text().splitlines()
+                   if json.loads(l)["r"]["kind"] == "prepare")
+    policy_ok = (prepare.get("profile_sha256") == digest(prepare["profile"]) and prepare.get("read_paths") == reads
+                 and prepare.get("write_paths") == writes)
+    results["verified-helper"] = {"verdict": "PASS" if ready and stopped[1] == "confirmed_stopped" and policy_ok
+                                  else "NO-GO", "verified": helper.verified, "hello": helper.hello,
+                                  "timing": helper.timing, "stop": stopped,
+                                  "policy_identity": {k: prepare.get(k) for k in ("profile", "profile_sha256",
+                                                                                   "read_paths", "write_paths")}}
     return results
 
 

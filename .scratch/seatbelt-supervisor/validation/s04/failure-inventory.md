@@ -37,7 +37,8 @@ helper is a small native Rust binary speaking the S03 wire protocol, kept under
 | B3 | Output throughput | 64 MiB flood in each mode | Throughput collapse or stop blocked | MiB/s per mode and stop latency |
 | B4 | Offline build | Generated C project compiled with clang (≥ 10 s direct) in each mode | Median overhead > 10 % or build fails inside the domain | Median of ≥ 3 runs per mode |
 | B5 | Stop latency | Stop at 1 and 2 concurrent tasks | Stop > 5 s | p50/p95 |
-| Q1 | Unsupported combination | Helper signature invalid, host not macOS 26 arm64, or `sandbox-exec` missing | Silent fallback | `sandbox_unavailable` with a reason |
+| P8 | Policy identity | Every launch records the effective profile digest and the granted read/write paths in the durable prepare record | Launch without a recorded policy identity | `profile_sha256`, `read_paths`, `write_paths` in each prepare record, matching the profile file |
+| Q1 | Unsupported combination | Helper signature invalid, host not macOS 26 arm64, or `sandbox-exec` missing | Silent fallback | `sandbox_unavailable` with a reason. The controller checks the host before spawning the helper; a non-26 or non-arm64 host is injected through a test-only override because no such host is available |
 
 A budget miss is recorded as needing a tuning or target decision; permissions are never
 widened to meet a budget. Measurements run on a quiet host; each run records

@@ -98,6 +98,10 @@ preflight spawn if tuning is ever needed; no budget requires it now.
   when any nested helper changes, so a separate scanner signature check is only needed
   for replacement after start (covered by the SHA-256 pin).
 - **Hardened runtime needs no entitlement** for this backend on macOS 26.5.2.
+- **Path grants are checked for syntax only.** `read_paths`/`write_paths` must be
+  absolute, bounded and free of `..`, but nothing stops a grant that covers the journal,
+  key or control socket. Protected-path exclusion (spec §4) belongs to the #98 policy
+  compiler and was not exercised through this helper.
 
 ## Host and signing matrix
 
