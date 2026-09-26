@@ -13,6 +13,7 @@ mod compaction_e2e;
 mod jev_memory;
 mod kill_switch;
 mod loop_stall;
+mod mcp_rediscovery;
 mod mcp_tools_epoch;
 mod metrics;
 mod model_switch_context;
