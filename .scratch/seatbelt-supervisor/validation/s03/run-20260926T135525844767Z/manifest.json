@@ -1,0 +1,236 @@
+{
+  "gate": "S03 separate Supervisor",
+  "s02_base": "dev 264a12f (PR #185) + b0ac376 ESRCH scanner fix",
+  "sources": {
+    "controller.py": "b96afc9d1d503da048501da7e81be3eef030cc1e88401e0d81a7edf7fbb93fab",
+    "gate2_support.py": "5dbcd055874e15b0234da8df2f44c5fa8a45079d16f7fd7cabae8cc48fdc7a41",
+    "label_scan.c": "c8b720dd7f70043be66026e02cb0ada59181f08212b9a8400ec1e78a62ad5418",
+    "label_workload.c": "24302085653a8d7b63672b40843219451c1c9244349ebb556682bf256d5cbf68",
+    "protocol.py": "c31f50a600bf748a399886dbd7043bd8960553905ad50bafba7687db28f2ecf3",
+    "s03.py": "cec89ba57032c0733f746cfdb2d49140f3520db6f387f49236bcf8156f425463",
+    "supervisor.py": "7f19af2bdbbeed78f9c8fe03e38e45a3ec07c4700b28be701cc9c7c4fbe63efc"
+  },
+  "host": {
+    "macos": "26.5.2",
+    "machine": "arm64",
+    "build": "25F84"
+  },
+  "limits": {
+    "stop_seconds": 5.0,
+    "observe_seconds": 5.0,
+    "heartbeat_seconds": 2,
+    "absent_seconds": 6,
+    "grace_seconds": 0
+  },
+  "replay": [
+    "python3",
+    "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s03/scripts/headless-lifetime/supervisor/s03.py"
+  ],
+  "results": [
+    {
+      "case": "idempotency",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "idempotency/result.json"
+    },
+    {
+      "case": "crash-controller-before-intent",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "crash-controller-before-intent/result.json"
+    },
+    {
+      "case": "crash-supervisor-before-prepare",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "crash-supervisor-before-prepare/result.json"
+    },
+    {
+      "case": "crash-supervisor-after-prepare",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "crash-supervisor-after-prepare/result.json"
+    },
+    {
+      "case": "crash-supervisor-after-spawn",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "crash-supervisor-after-spawn/result.json"
+    },
+    {
+      "case": "crash-controller-after-reply",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "crash-controller-after-reply/result.json"
+    },
+    {
+      "case": "loss-controller",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "loss-controller/result.json"
+    },
+    {
+      "case": "loss-supervisor",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "loss-supervisor/result.json"
+    },
+    {
+      "case": "loss-combined",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "loss-combined/result.json"
+    },
+    {
+      "case": "deadline-while-down",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "deadline-while-down/result.json"
+    },
+    {
+      "case": "cancel-while-down",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "cancel-while-down/result.json"
+    },
+    {
+      "case": "loss-during-stop",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "loss-during-stop/result.json"
+    },
+    {
+      "case": "trigger-cancel",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "trigger-cancel/result.json"
+    },
+    {
+      "case": "trigger-deadline",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "trigger-deadline/result.json"
+    },
+    {
+      "case": "trigger-revocation",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "trigger-revocation/result.json"
+    },
+    {
+      "case": "trigger-parent-abort",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "trigger-parent-abort/result.json"
+    },
+    {
+      "case": "trigger-kill-switch",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "trigger-kill-switch/result.json"
+    },
+    {
+      "case": "deadline-polling",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "deadline-polling/result.json"
+    },
+    {
+      "case": "pressure-flood",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "pressure-flood/result.json"
+    },
+    {
+      "case": "channels-probe",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "channels-probe/result.json"
+    },
+    {
+      "case": "ipc-malformed",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "ipc-malformed/result.json"
+    },
+    {
+      "case": "ipc-stale",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "ipc-stale/result.json"
+    },
+    {
+      "case": "journal-full-before-launch",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "journal-full-before-launch/result.json"
+    },
+    {
+      "case": "journal-failure-after-launch",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "journal-failure-after-launch/result.json"
+    },
+    {
+      "case": "journal-corrupt",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "journal-corrupt/result.json"
+    },
+    {
+      "case": "journal-torn-tail",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "journal-torn-tail/result.json"
+    },
+    {
+      "case": "helper-bad-profile",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "helper-bad-profile/result.json"
+    },
+    {
+      "case": "helper-missing-actor",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "helper-missing-actor/result.json"
+    },
+    {
+      "case": "helper-scanner-missing",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "helper-scanner-missing/result.json"
+    },
+    {
+      "case": "cleanup-unconfirmed",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "cleanup-unconfirmed/result.json"
+    },
+    {
+      "case": "effects-separate",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "effects-separate/result.json"
+    },
+    {
+      "case": "stale-boot",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "stale-boot/result.json"
+    },
+    {
+      "case": "wall-clock-forward",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "wall-clock-forward/result.json"
+    },
+    {
+      "case": "wall-clock-backward",
+      "verdict": "PASS",
+      "cleanup": true,
+      "evidence": "wall-clock-backward/result.json"
+    }
+  ],
+  "decision": "PASS"
+}

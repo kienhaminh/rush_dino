@@ -1,0 +1,104 @@
+{
+  "case": "journal-failure-after-launch",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_workload": "78b6e34818dad7678f7cc0c382b4e6e362bee3b7207ae36b4ca9c88be7e980d5"
+  },
+  "checks": {
+    "observe": {
+      "detail": "[Errno 27] File too large",
+      "error": "journal_unavailable",
+      "mac": "957b5c4f2f9d330e1babf8228fbac57b227da9559c5fd52c6efd736c259be2d5",
+      "reply_to": "observe",
+      "sup_gen": 1,
+      "v": 1
+    },
+    "status": {
+      "absent": false,
+      "blocked": true,
+      "mac": "6686226ab9d7d83ae6ac8f2eccb7868c09f46b6328a9f5740dfdfe03bb7cc379",
+      "receipt": {
+        "cursor": 0,
+        "directory": "/private/tmp/rushdino-s03-0o_q56e8/journal-failure-after-launch/home/domains/691d4ae6353a6b2fccbaef02",
+        "durable": false,
+        "effects": "unknown",
+        "execution": "ex-691d4ae6",
+        "nonce": "691d4ae6353a6b2fccbaef02",
+        "phase": "stopped",
+        "reason": "journal-failure",
+        "result": "unconfirmed",
+        "root_exit": null,
+        "root_pid": 36214,
+        "version": 2
+      },
+      "reply_to": "status",
+      "sup_gen": 1,
+      "v": 1
+    },
+    "observation": {
+      "stable": true,
+      "members_left": 0,
+      "others_continue": true,
+      "samples": 49
+    },
+    "admission": {
+      "blocked": true,
+      "error": "fenced",
+      "fence": null,
+      "mac": "7055498ee2b45e045baf6f2ff1db0cef1857998f972cf76e9681a0fccd082075",
+      "reply_to": "start",
+      "sup_gen": 1,
+      "v": 1
+    }
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 36197,
+          "pidversion": 5705061,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            36197,
+            100023,
+            5705061
+          ],
+          "role": "sleeper",
+          "ppid": 23002
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 36185,
+          "pidversion": 5705047,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            36185,
+            100023,
+            5705047
+          ],
+          "role": "sleeper",
+          "ppid": 23002
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}

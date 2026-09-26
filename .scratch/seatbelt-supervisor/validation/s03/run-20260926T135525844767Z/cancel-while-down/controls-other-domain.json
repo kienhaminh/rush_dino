@@ -1,0 +1,20 @@
+{
+  "name": "controls-other",
+  "nonce": "da59e7a719819e9ecbb33b9f",
+  "label": "org.rushdino.validation.label.da59e7a719819e9ecbb33b9f",
+  "control": "org.rushdino.validation.control.da59e7a719819e9ecbb33b9f",
+  "t0": 1790431032,
+  "directory": "/private/tmp/rushdino-s03-0o_q56e8/cancel-while-down/controls-other",
+  "mode": "sleeper",
+  "confined": true,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s03/.scratch/seatbelt-supervisor/validation/s03/run-20260926T135525844767Z/cancel-while-down/controls-other.sb",
+  "profile_sha256": "64ca2933221b37522488753d2aa879a6445261495b29195c5b6d142c51553a62",
+  "argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s03/.scratch/seatbelt-supervisor/validation/s03/run-20260926T135525844767Z/cancel-while-down/controls-other.sb",
+    "/private/tmp/rushdino-s03-0o_q56e8/cancel-while-down/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-s03-0o_q56e8/cancel-while-down/controls-other"
+  ]
+}

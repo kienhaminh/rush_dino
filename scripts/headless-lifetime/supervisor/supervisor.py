@@ -3,6 +3,7 @@
 
 import argparse
 import fcntl
+import resource
 import json
 import os
 import secrets
@@ -38,13 +39,16 @@ class Supervisor:
         self.executions, self.requests, self.procs = {}, {}, {}
         self.server_gen, self.last_heartbeat, self.absent = 0, None, False
         self.fence, self.blocked, self.journal_failed = None, False, False
-        self.rejections = []
+        self.rejections, self.journal_stop_started = [], False
         generation = 0
         for entry in self.journal.records:
             generation = max(generation, self.replay(entry["r"]))
         self.generation = generation + 1
+        quarantined = self.journal.quarantine() if self.journal.errors else None
         self.record("generation", sup_gen=self.generation, boot=self.boot, pid=os.getpid(),
-                    journal_errors=self.journal.errors)
+                    journal_errors=self.journal.errors, quarantined=quarantined)
+        if any(e["reason"] != "torn-tail" for e in self.journal.errors):
+            self.record("blocked", reason="journal-corrupt")
         self.recover()
 
     def replay(self, body):
@@ -61,7 +65,8 @@ class Supervisor:
             ex = {k: body[k] for k in ("execution", "request", "digest", "nonce", "label", "control", "t0",
                                        "deadline_continuous", "deadline_wall", "boot", "directory", "mode",
                                        "profile")}
-            ex.update(phase="prepared", version=1, cursor=0, root_pid=None, reason=None, result=None)
+            ex.update(phase="prepared", version=1, cursor=0, root_pid=None, reason=None, result=None,
+                      root_exit=None, durable=True)
             self.executions[ex["execution"]] = ex
             self.requests[ex["request"]] = ex["execution"]
         elif ex is not None and kind == "cursor":
@@ -75,16 +80,37 @@ class Supervisor:
                 ex["reason"] = body["reason"]
             if kind in ("stopped", "exited", "unknown"):
                 ex["result"] = body.get("result", kind)
+            if kind == "exited":
+                ex["root_exit"] = body.get("root_exit")
         return 0
 
     def record(self, kind, **fields):
         try:
             body = self.journal.append(kind, **fields)
         except JournalError:
-            self.journal_failed = True
+            self.journal_failed, self.blocked = True, True
+            if not self.journal_stop_started:
+                self.journal_stop_started = True
+                threading.Thread(target=self.stop_all, args=("journal-failure",), daemon=True).start()
             raise
         self.replay(body)
         return body
+
+    def stop_all(self, reason):
+        with self.lock:
+            targets = [ex for ex in self.executions.values() if ex["phase"] in ("launched", "running")]
+        for ex in targets:
+            self.begin_stop(ex, reason)
+
+    def preflight(self, prof_text):
+        if not (os.access(self.actor, os.X_OK) and os.access(self.scan, os.X_OK) and
+                os.access("/usr/bin/sandbox-exec", os.X_OK)):
+            return "helper-missing"
+        check = self.home / "profiles" / "preflight.sb"
+        check.write_text(prof_text.replace("org.rushdino.validation.label.", "org.rushdino.validation.preflight."))
+        out = subprocess.run(["/usr/bin/sandbox-exec", "-f", str(check), "/usr/bin/true"], capture_output=True,
+                             text=True, timeout=10)
+        return None if out.returncode == 0 else "profile-invalid: " + out.stderr.strip()[:200]
 
     def log(self, event, **fields):
         print(json.dumps({"t": time.time(), "event": event, **fields}), file=sys.stderr, flush=True)
@@ -129,7 +155,9 @@ class Supervisor:
     def receipt(self, ex):
         return {"execution": ex["execution"], "nonce": ex["nonce"], "phase": ex["phase"],
                 "version": ex["version"], "root_pid": ex["root_pid"], "result": ex["result"],
-                "reason": ex["reason"], "cursor": ex["cursor"], "directory": ex["directory"]}
+                "reason": ex["reason"], "cursor": ex["cursor"], "directory": ex["directory"],
+                "root_exit": ex["root_exit"], "durable": ex["durable"],
+                "effects": "unknown" if ex["phase"] in ("stopped", "unknown", "stopping") else None}
 
     def start(self, msg):
         with self.lock:
@@ -141,13 +169,26 @@ class Supervisor:
                 if ex["digest"] != msg["digest"]:
                     return {"error": "conflict"}
                 return {"receipt": self.receipt(ex), "duplicate": True}
+            args = msg.get("args", [])
+            if (not isinstance(args, list) or len(args) > 8 or
+                    not all(isinstance(a, str) and len(a) <= 512 for a in args)):
+                return {"error": "invalid-args"}
             nonce = secrets.token_hex(12)
             directory = self.home / "domains" / nonce
             directory.mkdir(parents=True)
             prof = self.home / "profiles" / f"{nonce}.sb"
             prof.parent.mkdir(exist_ok=True)
             label, control = f"org.rushdino.validation.label.{nonce}", f"org.rushdino.validation.control.{nonce}"
-            prof.write_text(profile(self.actor, directory, label))
+            text = profile(self.actor, directory, label)
+            if (self.home / "faults" / "supervisor-bad-profile").exists():
+                text += "(allow this-is-not-an-operation)\n"
+            if (self.home / "faults" / "supervisor-missing-actor").exists():
+                self.actor = str(self.actor) + ".missing"
+            prof.write_text(text)
+            unavailable = self.preflight(text)
+            if unavailable:
+                self.log("sandbox-unavailable", detail=unavailable)
+                return {"error": "sandbox_unavailable", "detail": unavailable}
             now = continuous()
             fault(self.home, "supervisor-before-prepare")
             try:
@@ -165,7 +206,7 @@ class Supervisor:
                 err = os.open(directory / "stderr", flags, 0o600)
                 env = {"PATH": "/usr/bin:/bin", "HOME": str(directory), "TMPDIR": str(directory) + "/"}
                 proc = subprocess.Popen(["/usr/bin/sandbox-exec", "-f", str(prof), str(self.actor), msg["mode"],
-                                         str(directory)], stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                                         str(directory), *args], stdin=subprocess.DEVNULL, stdout=out, stderr=err,
                                         close_fds=True, start_new_session=True, cwd=directory, env=env)
                 os.close(out)
                 os.close(err)
@@ -197,9 +238,18 @@ class Supervisor:
 
     def stop_domain(self, ex, reason, requested):
         started = time.monotonic()
-        out = subprocess.run([self.scan, ex["label"], ex["control"], "stop", str(ex["t0"])],
-                             capture_output=True, text=True, timeout=15)
-        summary = next((json.loads(line) for line in reversed(out.stdout.splitlines()) if '"stop"' in line), {})
+        faults = self.home / "faults"
+        argv = [self.scan, ex["label"], ex["control"], "stop", str(ex["t0"])]
+        if (faults / "supervisor-scanner-missing").exists():
+            argv[0] = str(self.scan) + ".missing"
+        if (faults / "supervisor-scanner-unconfirmed").exists():
+            argv = ["/bin/sh", "-c", 'echo \'{"stop":"unconfirmed","uncertain":1,"injected":true}\'; exit 1']
+        try:
+            out = subprocess.run(argv, capture_output=True, text=True, timeout=15)
+            summary = next((json.loads(line) for line in reversed(out.stdout.splitlines()) if '"stop"' in line),
+                           {})
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            summary = {"error": repr(exc)}
         result = summary.get("stop", "unconfirmed")
         with self.lock:
             try:
@@ -208,7 +258,7 @@ class Supervisor:
                 if result != "confirmed_stopped":
                     self.record("blocked", reason="unconfirmed-cleanup")
             except JournalError:
-                ex["phase"], ex["result"], self.blocked = "stopped", "unconfirmed", True
+                ex["phase"], ex["result"], ex["durable"], self.blocked = "stopped", "unconfirmed", False, True
 
     def observe(self, ex, limit):
         path = Path(ex["directory"]) / "stdout"
@@ -223,6 +273,12 @@ class Supervisor:
     def monitor(self):
         while True:
             time.sleep(MONITOR_SECONDS)
+            marker = self.home / "faults" / "supervisor-fsize"
+            if marker.exists():
+                marker.unlink()
+                size = (self.home / "journal.jsonl").stat().st_size
+                resource.setrlimit(resource.RLIMIT_FSIZE, (size, resource.RLIM_INFINITY))
+                self.log("journal-fsize-limited", bytes=size)
             with self.lock:
                 if (self.last_heartbeat is not None and not self.absent and
                         continuous() - self.last_heartbeat > HEARTBEAT_ABSENT_SECONDS):
@@ -262,6 +318,12 @@ class Supervisor:
             self.blocked = True
 
     def handle(self, msg):
+        try:
+            return self.dispatch(msg)
+        except JournalError as exc:
+            return {"error": "journal_unavailable", "detail": str(exc)}
+
+    def dispatch(self, msg):
         if not verify(self.key, msg):
             return {"error": "unauthenticated"}
         if msg.get("task") != self.task:
@@ -305,7 +367,7 @@ class Supervisor:
             with self.lock:
                 return self.observe(ex, int(msg.get("limit", OUTPUT_CHUNK)))
         if kind == "input":
-            if self.fence or ex["phase"] not in ("launched", "running"):
+            if self.fence or self.blocked or ex["phase"] not in ("launched", "running"):
                 return {"error": "fenced"}
             with (Path(ex["directory"]) / "input").open("a") as stream:
                 stream.write(json.dumps(msg["data"]) + "\n")
@@ -349,6 +411,19 @@ class Supervisor:
             threading.Thread(target=self.serve_client, args=(conn,), daemon=True).start()
 
 
+def install_wall_offset(home):
+    marker = Path(home) / "faults" / "supervisor-wall-offset"
+    real = time.time
+
+    def shifted():
+        try:
+            return real() + float(marker.read_text())
+        except (OSError, ValueError):
+            return real()
+
+    time.time = shifted
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--home", required=True)
@@ -357,6 +432,7 @@ def main():
     parser.add_argument("--actor", required=True)
     args = parser.parse_args()
     signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    install_wall_offset(args.home)
     try:
         supervisor = Supervisor(args.home, args.task, args.scan, args.actor)
     except BlockingIOError:

@@ -115,7 +115,10 @@ python3 scripts/headless-lifetime/supervisor/s03.py [--case NAME]
 
 Each case uses a temporary runtime home under `/private/tmp`, the S02 label scanner and
 bounded `label_workload` modes (`chatty` writes numbered stdout lines, `flood` writes up
-to 64 MiB). Named crash points kill the controller or Supervisor between intent,
-prepare, spawn, launch record and receipt. Evidence goes to
+to 64 MiB, `probe` checks its fds and tries to reach the Supervisor). Fault markers kill
+the controller or Supervisor between intent, prepare, spawn, launch record and receipt,
+cap the journal with `RLIMIT_FSIZE`, break the profile or a helper, or shift the
+Supervisor's wall clock. `--case sleep-resume` is operator-run: it asks you to sleep the
+Mac for at least 30 seconds and is not part of the default suite. Evidence goes to
 `.scratch/seatbelt-supervisor/validation/s03/`; see `failure-inventory.md` and
 `decision.md` there.

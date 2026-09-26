@@ -1,5 +1,0 @@
-{"t": 1790429435.121401, "event": "ready", "sup_gen": 2, "pid": 52300}
-{"t": 1790429435.1678898, "event": "rejected", "type": "probe", "error": "stale-generation"}
-{"t": 1790429435.17017, "event": "rejected", "type": "status", "error": "stale-generation"}
-{"t": 1790429436.72303, "event": "rejected", "type": "heartbeat", "error": "stale-generation"}
-{"t": 1790429438.727326, "event": "rejected", "type": "heartbeat", "error": "stale-generation"}

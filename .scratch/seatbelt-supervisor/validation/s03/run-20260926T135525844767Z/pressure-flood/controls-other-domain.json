@@ -1,0 +1,20 @@
+{
+  "name": "controls-other",
+  "nonce": "6d132a33bcbd0700cdd782ec",
+  "label": "org.rushdino.validation.label.6d132a33bcbd0700cdd782ec",
+  "control": "org.rushdino.validation.control.6d132a33bcbd0700cdd782ec",
+  "t0": 1790431115,
+  "directory": "/private/tmp/rushdino-s03-0o_q56e8/pressure-flood/controls-other",
+  "mode": "sleeper",
+  "confined": true,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s03/.scratch/seatbelt-supervisor/validation/s03/run-20260926T135525844767Z/pressure-flood/controls-other.sb",
+  "profile_sha256": "0597dbca97f3b88238edc48f585b710eb26691e412b6cdf4549d2582f8567c4a",
+  "argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s03/.scratch/seatbelt-supervisor/validation/s03/run-20260926T135525844767Z/pressure-flood/controls-other.sb",
+    "/private/tmp/rushdino-s03-0o_q56e8/pressure-flood/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-s03-0o_q56e8/pressure-flood/controls-other"
+  ]
+}

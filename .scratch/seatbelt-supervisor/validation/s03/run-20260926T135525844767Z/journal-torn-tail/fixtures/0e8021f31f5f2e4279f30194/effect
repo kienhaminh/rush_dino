@@ -1,0 +1,2 @@
+{"event":"chatty-start","pid":37195,"role":"chatty","sequence":0,"touched_bytes":0,"resident_size":1359872}
+{"event":"tick","pid":37195,"role":"chatty","sequence":1,"touched_bytes":0,"resident_size":1376256}

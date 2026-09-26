@@ -1,0 +1,4 @@
+{"t": 1790431183.7368782, "event": "ready", "sup_gen": 1, "pid": 37460}
+{"t": 1790431183.789263, "event": "rejected", "type": "probe", "error": "stale-generation"}
+{"t": 1790431183.7918808, "event": "sandbox-unavailable", "detail": "helper-missing"}
+{"t": 1790431183.791904, "event": "rejected", "type": "start", "error": "sandbox_unavailable"}

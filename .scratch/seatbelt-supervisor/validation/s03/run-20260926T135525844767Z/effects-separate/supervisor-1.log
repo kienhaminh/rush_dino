@@ -1,0 +1,2 @@
+{"t": 1790431188.886102, "event": "ready", "sup_gen": 1, "pid": 37924}
+{"t": 1790431188.923726, "event": "rejected", "type": "probe", "error": "stale-generation"}

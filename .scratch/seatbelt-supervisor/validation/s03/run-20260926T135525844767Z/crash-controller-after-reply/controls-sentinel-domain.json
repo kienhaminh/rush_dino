@@ -1,0 +1,17 @@
+{
+  "name": "controls-sentinel",
+  "nonce": "5ded50716f43398aa5c14226",
+  "label": "org.rushdino.validation.label.5ded50716f43398aa5c14226",
+  "control": "org.rushdino.validation.control.5ded50716f43398aa5c14226",
+  "t0": 1790430966,
+  "directory": "/private/tmp/rushdino-s03-0o_q56e8/crash-controller-after-reply/controls-sentinel",
+  "mode": "sleeper",
+  "confined": false,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s03/.scratch/seatbelt-supervisor/validation/s03/run-20260926T135525844767Z/crash-controller-after-reply/controls-sentinel.sb",
+  "profile_sha256": "86157390cbfead1ccd80c7ef51c69e4e3ffbdaeaedb17e73f5668ea117d792f2",
+  "argv": [
+    "/private/tmp/rushdino-s03-0o_q56e8/crash-controller-after-reply/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-s03-0o_q56e8/crash-controller-after-reply/controls-sentinel"
+  ]
+}

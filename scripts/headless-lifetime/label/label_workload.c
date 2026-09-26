@@ -18,6 +18,8 @@
 #include <sys/proc.h>
 #include <sys/sysctl.h>
 #include <sys/types.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -660,6 +662,50 @@ static int mode_flood(void)
     return 0;
 }
 
+static int open_probe(const char *path, int flags)
+{
+    int fd = open(path, flags | O_CLOEXEC);
+    int saved = errno;
+    if (fd >= 0) close(fd);
+    return fd >= 0 ? 0 : saved;
+}
+
+static int mode_probe(int argc, char **argv)
+{
+    if (argc < 6 || identity_record("probe", NULL) != 0) return 1;
+    char fds[1024] = "";
+    size_t used = 0;
+    for (int fd = 0; fd < 1024; ++fd) {
+        if (fd != g_directory_fd && fcntl(fd, F_GETFD) != -1 && used < sizeof(fds) - 16) {
+            used += (size_t)snprintf(fds + used, sizeof(fds) - used, "%s%d", used ? "," : "", fd);
+        }
+    }
+    int sock = socket(AF_UNIX, SOCK_STREAM, 0);
+    int connect_errno = 0;
+    if (sock < 0) {
+        connect_errno = errno;
+    } else {
+        struct sockaddr_un address = {.sun_family = AF_UNIX};
+        snprintf(address.sun_path, sizeof(address.sun_path), "%s", argv[3]);
+        if (connect(sock, (struct sockaddr *)&address, sizeof(address)) != 0) connect_errno = errno;
+        close(sock);
+    }
+    char result[1500];
+    snprintf(result, sizeof(result),
+             "{\"event\":\"probe\",\"open_fds\":[%s],\"connect_errno\":%d,\"key_read_errno\":%d,"
+             "\"journal_read_errno\":%d,\"journal_write_errno\":%d}",
+             fds, connect_errno, open_probe(argv[4], O_RDONLY), open_probe(argv[5], O_RDONLY),
+             open_probe(argv[5], O_WRONLY | O_APPEND));
+    if (append_json_line("probe", result) != 0 || write_effect("probe-start", 0) != 0) return 1;
+    printf("%s\n", result);
+    if (emit_ready() != 0) return 1;
+    close(STDIN_FILENO);
+    close(STDOUT_FILENO);
+    close(STDERR_FILENO);
+    lifetime_loop();
+    return 0;
+}
+
 static int mode_lookup(int argc, char **argv)
 {
     if (argc < 4 || *argv[3] == '\0') {
@@ -923,6 +969,8 @@ int main(int argc, char **argv)
         result = mode_zombie();
     } else if (strcmp(argv[1], "setuid-noise") == 0) {
         result = mode_setuid_noise();
+    } else if (strcmp(argv[1], "probe") == 0) {
+        result = mode_probe(argc, argv);
     } else if (strcmp(argv[1], "chatty") == 0) {
         result = mode_chatty();
     } else if (strcmp(argv[1], "flood") == 0) {

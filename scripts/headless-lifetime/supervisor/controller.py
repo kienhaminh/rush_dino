@@ -105,11 +105,15 @@ class Controller:
             self.ledger["requests"][req] = {"digest": digest, "state": "intent", "receipt": None}
             self.persist()
             fault(self.home, "controller-after-intent")
-        reply = self.call("start", request=req, digest=digest, mode=mode, deadline_s=deadline_s)
+        reply = self.call("start", request=req, digest=digest, mode=mode, deadline_s=deadline_s,
+                          args=payload.get("args", []) if isinstance(payload, dict) else [])
         fault(self.home, "controller-after-reply")
         with self.lock:
             if reply.get("receipt"):
                 self.ledger["requests"][req].update(state="launched", receipt=reply["receipt"])
+                self.persist()
+            elif reply.get("error") in ("journal_unavailable", "sandbox_unavailable", "fenced", "invalid-args"):
+                self.ledger["requests"][req]["state"] = "not_started"
                 self.persist()
         return reply
 

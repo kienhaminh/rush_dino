@@ -127,7 +127,9 @@ class Journal:
         if not self.path.exists():
             return [], []
         records, errors, prev = [], [], ""
-        for index, line in enumerate(self.path.read_bytes().split(b"\n")):
+        data = self.path.read_bytes()
+        lines = data.split(b"\n")
+        for index, line in enumerate(lines):
             if not line:
                 continue
             try:
@@ -138,11 +140,24 @@ class Journal:
             except (ValueError, KeyError, TypeError):
                 ok = False
             if not ok:
-                errors.append({"line": index + 1, "reason": "unverifiable"})
+                torn = index == len(lines) - 1 and not data.endswith(b"\n")
+                errors.append({"line": index + 1, "reason": "torn-tail" if torn else "unverifiable"})
                 break
             records.append(entry)
             prev = entry["mac"]
         return records, errors
+
+    def quarantine(self):
+        target = self.path.with_name(f"{self.path.name}.corrupt-{int(time.time() * 1000)}")
+        os.replace(self.path, target)
+        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            for entry in self.records:
+                os.write(fd, canonical(entry) + b"\n")
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return str(target)
 
     def append(self, kind, **fields):
         body = {"kind": kind, "seq": self.seq + 1, "prev": self.last, "wall": time.time(),
@@ -153,8 +168,9 @@ class Journal:
             size = self.path.stat().st_size if self.path.exists() else 0
             if size + len(data) > MAX_JOURNAL_BYTES:
                 raise JournalError("journal bound")
-            fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT, 0o600)
             try:
+                os.lseek(fd, 0, os.SEEK_END)
                 if os.write(fd, data) != len(data):
                     raise JournalError("short write")
                 os.fsync(fd)

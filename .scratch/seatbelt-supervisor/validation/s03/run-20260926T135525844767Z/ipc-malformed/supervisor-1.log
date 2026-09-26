@@ -1,0 +1,27 @@
+{"t": 1790431130.995764, "event": "ready", "sup_gen": 1, "pid": 35396}
+{"t": 1790431131.0401049, "event": "rejected", "type": "probe", "error": "stale-generation"}
+{"t": 1790431131.2186592, "event": "rejected-frame", "error": "FrameError('oversized')"}
+{"t": 1790431131.219459, "event": "rejected-frame", "error": "FrameError('oversized')"}
+{"t": 1790431131.2230022, "event": "rejected-frame", "error": "FrameError('oversized')"}
+{"t": 1790431131.224402, "event": "rejected-frame", "error": "FrameError('truncated')"}
+{"t": 1790431131.224603, "event": "rejected-frame", "error": "FrameError('malformed')"}
+{"t": 1790431131.2249541, "event": "rejected-frame", "error": "FrameError('malformed')"}
+{"t": 1790431131.225336, "event": "rejected", "type": "fence", "error": "unauthenticated"}
+{"t": 1790431131.226239, "event": "rejected", "type": "status", "error": "unauthenticated"}
+{"t": 1790431131.226932, "event": "rejected-frame", "error": "FrameError('malformed')"}
+{"t": 1790431133.208368, "event": "rejected-frame", "error": "TimeoutError('timed out')"}
+{"t": 1790431133.2084491, "event": "rejected-frame", "error": "TimeoutError('timed out')"}
+{"t": 1790431133.208668, "event": "rejected-frame", "error": "TimeoutError('timed out')"}
+{"t": 1790431133.2088058, "event": "rejected-frame", "error": "TimeoutError('timed out')"}
+{"t": 1790431133.208971, "event": "rejected-frame", "error": "TimeoutError('timed out')"}
+{"t": 1790431133.209065, "event": "rejected-frame", "error": "TimeoutError('timed out')"}
+{"t": 1790431133.208643, "event": "rejected-frame", "error": "TimeoutError('timed out')"}
+{"t": 1790431133.208709, "event": "rejected-frame", "error": "TimeoutError('timed out')"}
+{"t": 1790431133.20902, "event": "rejected-frame", "error": "TimeoutError('timed out')"}
+{"t": 1790431133.209093, "event": "rejected-frame", "error": "TimeoutError('timed out')"}
+{"t": 1790431133.208767, "event": "rejected-frame", "error": "TimeoutError('timed out')"}
+{"t": 1790431133.2097988, "event": "rejected-frame", "error": "TimeoutError('timed out')"}
+{"t": 1790431133.209812, "event": "rejected-frame", "error": "TimeoutError('timed out')"}
+{"t": 1790431133.209854, "event": "rejected-frame", "error": "TimeoutError('timed out')"}
+{"t": 1790431133.2129889, "event": "rejected-frame", "error": "TimeoutError('timed out')"}
+{"t": 1790431133.214438, "event": "rejected-frame", "error": "TimeoutError('timed out')"}
