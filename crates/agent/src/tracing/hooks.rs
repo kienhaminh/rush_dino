@@ -58,6 +58,7 @@ pub fn note_tool_call(
     result: &str,
     duration_ms: i64,
     is_error: bool,
+    loop_stall: bool,
 ) -> Option<String> {
     let trace = trace?;
     let args_excerpt: String = serde_json::to_string(args)
@@ -72,5 +73,6 @@ pub fn note_tool_call(
         &result_excerpt,
         duration_ms,
         is_error,
+        loop_stall,
     ))
 }

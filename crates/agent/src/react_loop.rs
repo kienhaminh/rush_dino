@@ -151,7 +151,7 @@ pub async fn run_react_loop(
         messages.push(assistant_message);
 
         let base_taint = compute_base_taint(&messages);
-        let (rich_content, timing, stalled) = append_tool_outputs(
+        let (rich_content, timing) = append_tool_outputs(
             &mut messages,
             registry.clone(),
             response.tool_calls.clone(),
@@ -161,9 +161,6 @@ pub async fn run_react_loop(
             trace,
         )
         .await;
-        if let Some(err) = stalled {
-            return Err(err);
-        }
         repeats.check(&response.tool_calls, &timing, trace)?;
         all_timing.extend(timing);
         if let Some(rc) = rich_content {
@@ -435,7 +432,7 @@ pub async fn run_react_loop_streaming(
         });
 
         let base_taint = compute_base_taint(&messages);
-        let (rich_content, timing, stalled) = append_tool_outputs(
+        let (rich_content, timing) = append_tool_outputs(
             &mut messages,
             registry.clone(),
             response.tool_calls.clone(),
@@ -445,9 +442,6 @@ pub async fn run_react_loop_streaming(
             trace,
         )
         .await;
-        if let Some(err) = stalled {
-            return Err(err);
-        }
         repeats.check(&response.tool_calls, &timing, trace)?;
         all_timing.extend(timing);
         if let Some(rc) = rich_content {
@@ -683,7 +677,7 @@ async fn append_tool_outputs(
     event_tx: Option<&mpsc::Sender<StreamingEvent>>,
     call_counts: &mut HashMap<String, usize>,
     trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
-) -> (Option<RichContent>, Vec<ToolTimingRecord>, Option<AppError>) {
+) -> (Option<RichContent>, Vec<ToolTimingRecord>) {
     // Pre-check rate limits and split calls into allowed vs rate-limited.
     let mut rate_limited: Vec<(ToolCall, String)> = Vec::new();
     let mut allowed: Vec<ToolCall> = Vec::new();
@@ -724,7 +718,7 @@ async fn append_tool_outputs(
                     "tool call skipped: empty tool name".to_owned(),
                     true,
                     0i64,
-                    None,
+                    false,
                 );
             }
 
@@ -761,7 +755,7 @@ async fn append_tool_outputs(
                         .to_owned(),
                     true,
                     0i64,
-                    None,
+                    false,
                 );
                 if let Some(event_tx) = event_tx.as_ref() {
                     let _ = event_tx
@@ -786,18 +780,15 @@ async fn append_tool_outputs(
 
             if let Some(tool) = registry.get(&call.name) {
                 let start = Instant::now();
-                let mut stalled = None;
+                let mut stalled = false;
                 let result =
                     match with_tool_call_id(call.id.clone(), tool.execute(call.arguments.clone()))
                         .await
                     {
                         Ok(value) => (call, value, false),
                         Err(err) => {
-                            let message = err.to_string();
-                            if matches!(err, AppError::LoopStall(_)) {
-                                stalled = Some(err);
-                            }
-                            (call, message, true)
+                            stalled = matches!(err, AppError::LoopStall(_));
+                            (call, err.to_string(), true)
                         }
                     };
                 let duration_ms = start.elapsed().as_millis() as i64;
@@ -821,7 +812,7 @@ async fn append_tool_outputs(
                 (result.0, result.1, result.2, duration_ms, stalled)
             } else {
                 tracing::warn!(tool = %call.name, "tool call failed: tool not found");
-                let result = (call, "tool not found".to_owned(), true, 0i64, None);
+                let result = (call, "tool not found".to_owned(), true, 0i64, false);
                 if let Some(event_tx) = event_tx.as_ref() {
                     let _ = event_tx
                         .send(StreamingEvent::ToolEnd {
@@ -868,6 +859,7 @@ async fn append_tool_outputs(
             &error_payload,
             0,
             true,
+            false,
         );
         timing_records.push(ToolTimingRecord {
             tool_call_id: call.id.clone(),
@@ -882,11 +874,9 @@ async fn append_tool_outputs(
     }
 
     // Append normally executed tool results.
-    let mut stalled = None;
-    for (call, output, is_error, duration_ms, call_stalled) in
+    for (call, output, is_error, duration_ms, stalled) in
         crate::tracing::scope::within(trace, join_all(futures)).await
     {
-        stalled = stalled.or(call_stalled);
         if !is_error && call.name == "message" {
             if let Ok(rich_content) = RichContent::from_tool_value(&call.arguments) {
                 presented_content = Some(rich_content);
@@ -899,6 +889,7 @@ async fn append_tool_outputs(
             &output,
             duration_ms,
             is_error,
+            stalled,
         );
         let payload = if is_error {
             format!("[tool_error:{}] {output}", call.name)
@@ -917,7 +908,7 @@ async fn append_tool_outputs(
         messages.push(Message::new(call.id.clone(), Role::Tool, payload));
     }
 
-    (presented_content, timing_records, stalled)
+    (presented_content, timing_records)
 }
 
 #[cfg(test)]
@@ -1052,7 +1043,7 @@ mod tests {
         registry.register(PresentMessageTool::new());
 
         let mut messages = Vec::new();
-        let (rich_content, _timing, _) = append_tool_outputs(
+        let (rich_content, _timing) = append_tool_outputs(
             &mut messages,
             Arc::new(registry),
             vec![

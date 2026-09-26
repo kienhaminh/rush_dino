@@ -4,7 +4,8 @@
 //!   row stops with an error; its root span is `error` / `loop_stall` and
 //!   points at the last repeated `tool_call`.
 //! - The same repetition inside a delegation fails the delegation span as
-//!   `loop_stall`, and the delegating turn points at the delegation.
+//!   `loop_stall`; the delegating turn's `delegate` call points at it and the
+//!   turn still answers.
 //! - A turn that reaches `max_iterations` still answers, stays `ok`, and
 //!   carries `maxIterationsReached: true`.
 //! - `[limits] repeated_tool_calls` raises the threshold; a partial `[limits]`
@@ -13,7 +14,7 @@
 //! Failure modes this guards:
 //! - the stall is detected but the root closes `ok` or with another class;
 //! - the cause points at the first repeat, the llm_call, or nothing;
-//! - a stalled delegate is swallowed as a tool error and the turn answers;
+//! - a stalled delegate reads as a plain tool error, or kills the delegating turn;
 //! - varied arguments are mistaken for a loop, or max iterations becomes an error;
 //! - a `[limits]` section without the new key fails to load or loses it.
 //!
@@ -349,7 +350,7 @@ async fn repeated_identical_tool_calls_stop_the_turn_as_loop_stall() {
 }
 
 #[tokio::test]
-async fn repeated_calls_inside_a_delegation_fail_the_delegation_and_its_turn() {
+async fn repeated_calls_inside_a_delegation_fail_the_delegation_not_its_turn() {
     let home = tempfile::tempdir().expect("temp home");
     let (base, _) = start_app(home.path(), "").await;
     let client = reqwest::Client::new();
@@ -365,13 +366,8 @@ async fn repeated_calls_inside_a_delegation_fail_the_delegation_and_its_turn() {
     .await;
 
     let outcome = turn(&base, "delegate loop").await;
-    assert_eq!(outcome["type"], "error", "{outcome}");
-    assert!(
-        outcome["message"]
-            .as_str()
-            .is_some_and(|m| m.starts_with("loop detected:")),
-        "{outcome}"
-    );
+    assert_eq!(outcome["type"], "assistant_message", "{outcome}");
+    assert_eq!(outcome["content"], "Delegation settled.", "{outcome}");
 
     let tree = settled_turn_trace(&client, &base).await;
     let root = &tree["root"];
@@ -392,12 +388,27 @@ async fn repeated_calls_inside_a_delegation_fail_the_delegation_and_its_turn() {
         "{delegation}"
     );
 
-    assert_eq!(root["span"]["status"], "error", "{root}");
-    assert_eq!(root["span"]["failureClass"], "loop_stall", "{root}");
+    let delegate_calls = tool_calls_named(root, "delegate");
+    assert_eq!(delegate_calls.len(), 1, "{root}");
+    let delegate_call = &delegate_calls[0]["span"];
+    assert_eq!(delegate_call["status"], "error", "{delegate_call}");
     assert_eq!(
-        root["span"]["attributes"]["causedBySpanId"], delegation["span"]["spanId"],
-        "{root}"
+        delegate_call["failureClass"], "loop_stall",
+        "{delegate_call}"
     );
+    assert_eq!(
+        delegate_call["attributes"]["causedBySpanId"], delegation["span"]["spanId"],
+        "{delegate_call}"
+    );
+    assert!(
+        delegate_call["outputExcerpt"]
+            .as_str()
+            .is_some_and(|out| out.contains("loop detected:")),
+        "{delegate_call}"
+    );
+
+    assert_eq!(root["span"]["status"], "ok", "{root}");
+    assert!(root["span"]["failureClass"].is_null(), "{root}");
 
     write_artifact(
         "loop_stall_delegation.json",

@@ -277,6 +277,13 @@ impl TraceContext {
         self.note_child_failure(tool_span_id, Some(FailureClass::LoopStall));
     }
 
+    fn stalled_child(&self) -> Option<String> {
+        match self.failed_child.lock().ok()?.clone()? {
+            (span_id, Some(FailureClass::LoopStall)) => Some(span_id),
+            _ => None,
+        }
+    }
+
     /// Merged into the span's attributes when it closes.
     pub fn set_attribute(&self, key: &str, value: serde_json::Value) {
         if let Ok(mut attributes) = self.attributes.lock() {
@@ -320,6 +327,7 @@ impl TraceContext {
         result_excerpt: &str,
         duration_ms: i64,
         is_error: bool,
+        loop_stall: bool,
     ) -> String {
         let status = if is_error {
             SpanStatus::Error
@@ -327,7 +335,12 @@ impl TraceContext {
             SpanStatus::Ok
         };
         let mut span = self.leaf(SpanKind::ToolCall, tool_name, status);
-        if is_error {
+        if loop_stall {
+            span.failure_class = Some(FailureClass::LoopStall.as_str().to_owned());
+            span.attributes_json = self
+                .stalled_child()
+                .map(|cause| serde_json::json!({ "causedBySpanId": cause }).to_string());
+        } else if is_error {
             span.failure_class = Some(FailureClass::ToolError.as_str().to_owned());
         }
         span.duration_ms = Some(duration_ms);
