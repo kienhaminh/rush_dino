@@ -1,6 +1,6 @@
 # The operator runs side-by-side Trials on copies of the workspace
 
-Status: proposed
+Status: accepted
 
 ## Context
 
@@ -36,18 +36,18 @@ The operator, never the system on its own, runs a new input against two or more 
 - A single run is noisy; repeats per input and Variant are recommended, and results report mean and spread.
 - Cost scales with the number of Variants times the number of repeats.
 
-## Open questions for the operator
+## Operator decisions
 
-Record the answers here before the status changes to `accepted`.
+Recorded on 2026-09-26; the operator delegated these choices and accepted the result.
 
-1. Which non-file tools may run for real in a Trial, beyond file tools, `bash` inside the copy, and memory writes to the Trial home?
-2. Are network reads (web search, `web_fetch`) allowed in a Trial, or blocked or answered from fixtures?
-3. The default daily cap for the `experiment` origin, and the default repeat count per input and Variant.
-4. The maximum workspace size to copy for a Trial, and what happens above it (refuse, or ask the operator).
-5. May a model act as a blind judge (outputs shuffled and unlabeled), stored separately from the operator's verdict?
+1. **Tools that run for real in a Trial.** Everything that only touches the copy or the Trial home: `file_read`, `file_write`, `file_edit`, `glob_search`, `grep_search`, `bash` (confined, network denied), `memory_search`, `memory_write`, `knowledge_graph`, `conversation_history`, `plan`, `cron_list`, `cron_manage` (the Trial home has no running scheduler, so jobs are stored but never fire), `session_manage`, `session_send`, `agent_inbox` and `message`. `delegate` and `spawn_agents` run only when the child turn inherits the Trial's copy, home, origin and ids; otherwise they are blocked. Blocked with the trial result or a fixture: `coding_agent`, `image` (paid external generation), and `request_user_input`, because no operator answers inside a Trial.
+2. **Network reads are allowed.** `web_search` and `web_fetch` run for real, but responses are cached per input: the first Trial to issue a query or URL records the response, and every other Variant and repeat of that input receives the same one, so Variants are compared on identical web content. `web_fetch` summarisation is metered under the `experiment` origin. `bash` keeps no network access.
+3. **Cap and repeats.** The `experiment` origin has its own daily cap in its own config section, defaulting to USD 5 for priced calls and 2 000 000 tokens for subscription or unpriced calls, and stays under the global caps. The default is 3 repeats per input and Variant, the minimum that gives a mean and a spread.
+4. **Workspace size.** A workspace is copied only if its manifested content is at most 1 GiB and 20 000 files; `.git` and paths ignored by Git are cloned but left out of the manifest, the diff and apply. Above the limit the Trial is refused with `workspace_too_large` and the measured size, never partially copied; the operator can raise the limit in config.
+5. **Blind model judge is allowed, advisory only.** On the operator's request, a judge model receives the outputs shuffled and unlabeled, never the Variant names or models, and uses a model none of the compared Variants use when one is available (otherwise the judgement is flagged). It is stored separately from the operator's verdict, metered under the `experiment` origin, and never picks the winner for #187 or #183; only the operator's verdict does.
 
 ## Consequences
 
 - `CONTEXT.md` gains **Variant**, **Experiment** and **Trial**.
-- TB-2 onward (#179–#184, #187) is not implemented until this ADR is accepted.
+- TB-2 onward (#179–#184, #187) implements these decisions; changing one needs a new ADR revision.
 - Every Span of a Trial carries its Experiment, Variant and Trial ids, so Track A's comparison and rollups can separate Trials from live work.
