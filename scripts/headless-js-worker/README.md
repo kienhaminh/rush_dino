@@ -1,7 +1,7 @@
 # H01: QuickJS worker feasibility
 
 Disposable validation for issue #91. This standalone Cargo workspace does not
-register production commands, start the server or access operator state.
+register production commands, start the RushDino server or access operator state.
 
 ```sh
 cargo build --manifest-path scripts/headless-js-worker/Cargo.toml --locked
@@ -35,6 +35,12 @@ Sampling is not a kernel memory-reservation guarantee.
 `evidence.json` includes source, lockfile and binary hashes, versions, case results,
 receipts and limits. Timings and binary hashes can vary with host/build paths.
 Only synthetic data is recorded; temporary runtime homes are deleted.
+
+`--serve` starts a disposable single-threaded Axum/Tokio supervisor on a random
+loopback port. The replay polls its real `/health` endpoint concurrently with runaway
+worker execution, then verifies wall-timeout reaping and subsequent requests. This
+mode is a validation endpoint with one worker slot, not a production authenticated API.
+SIGTERM cleanup and malformed IPC also have process-level regression cases.
 
 ## Decision boundary
 

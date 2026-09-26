@@ -15,12 +15,14 @@
     "cpuMs": 10000
   },
   "hashes": {
-    "Cargo.toml": "7061227e57ef271a48bfc530456df3395107c61ab9ac7168a77d44b67b2664ad",
-    "Cargo.lock": "20a952abf7507ead9b87065715028a76204d5ed0860dba3fd09d3d0ce6cf1931",
-    "src/main.rs": "7a97ceb5a85880733aa347cd6ebcf6969821ba438c0361449db17b8672953abe",
+    "src/supervisor.rs": "27233ea08393f44955b277efbb5d8879ed58978e5636e13d4497f82e44620bba",
+    "supervision_checks.py": "7623388de6df12e6604c0017b2f7e093bd82ccab95590eac014dbee7f4c69c1e",
+    "Cargo.toml": "16e1653a251c272e198b981a01ebd268948109bcf1f3c4ba9a90ac58060054e8",
+    "Cargo.lock": "095a9130f68f27fab7d33f2180fadd4d973b0bc3a67fff9d1f7e2edc637dbcf1",
+    "src/main.rs": "7d75f63661edeb0f670ed81e7dcb8d27e1e07ca2cc521a8709a420d1402fa07d",
     "src/bridge.js": "720f956b786e3e3ddcec47f6a495f9285afba3b60727a6bddc0f41b43e8ea6a1",
-    "probe.py": "349d165b009376e8021d6bc540c6029ab4db34ca701f402a394c340bbb99f655",
-    "target/debug/rushdino-js-feasibility": "ed9d1205f166f846d6e449edc524ce5c3a8b237de968c26a593f1c598b7ab367"
+    "probe.py": "6e21eff631b7c9b71d8a47e9f8d8166896c38ee99c46e0bf09fd8433ba480b04",
+    "target/debug/rushdino-js-feasibility": "e0210717b5660136531b3bab7656e1089479b36d757078c6b205350909e2d80c"
   },
   "cases": [
     {
@@ -29,8 +31,8 @@
       "success": true,
       "reason": null,
       "returnCode": 0,
-      "durationMs": 1126,
-      "maximumSampledRss": 180224,
+      "durationMs": 73,
+      "maximumSampledRss": 311296,
       "events": [
         {
           "kind": "call",
@@ -94,8 +96,8 @@
       "success": true,
       "reason": null,
       "returnCode": 0,
-      "durationMs": 10,
-      "maximumSampledRss": 1654784,
+      "durationMs": 5,
+      "maximumSampledRss": 2031616,
       "events": [
         {
           "kind": "emit",
@@ -117,8 +119,8 @@
       "success": true,
       "reason": null,
       "returnCode": 0,
-      "durationMs": 8,
-      "maximumSampledRss": 1654784,
+      "durationMs": 20,
+      "maximumSampledRss": 2031616,
       "events": [
         {
           "kind": "emit",
@@ -140,8 +142,8 @@
       "success": true,
       "reason": null,
       "returnCode": 0,
-      "durationMs": 11,
-      "maximumSampledRss": 1654784,
+      "durationMs": 8,
+      "maximumSampledRss": 2031616,
       "events": [
         {
           "kind": "emit",
@@ -167,8 +169,8 @@
       "success": true,
       "reason": null,
       "returnCode": 0,
-      "durationMs": 14,
-      "maximumSampledRss": 1654784,
+      "durationMs": 6,
+      "maximumSampledRss": 2031616,
       "events": [
         {
           "kind": "emit",
@@ -199,8 +201,8 @@
       "success": true,
       "reason": null,
       "returnCode": 0,
-      "durationMs": 10,
-      "maximumSampledRss": 1654784,
+      "durationMs": 5,
+      "maximumSampledRss": 2031616,
       "events": [
         {
           "kind": "emit",
@@ -223,7 +225,7 @@
       "reason": null,
       "returnCode": 0,
       "durationMs": 6,
-      "maximumSampledRss": 1654784,
+      "maximumSampledRss": 753664,
       "events": [
         {
           "kind": "emit",
@@ -246,7 +248,7 @@
       "reason": null,
       "returnCode": 0,
       "durationMs": 8,
-      "maximumSampledRss": 1654784,
+      "maximumSampledRss": 147456,
       "events": [
         {
           "kind": "call",
@@ -281,8 +283,8 @@
       "success": true,
       "reason": null,
       "returnCode": 0,
-      "durationMs": 90,
-      "maximumSampledRss": 1654784,
+      "durationMs": 77,
+      "maximumSampledRss": 2031616,
       "events": [
         {
           "kind": "call",
@@ -333,13 +335,94 @@
       "fixture": "def answer():\n    return 41\n"
     },
     {
+      "name": "reordered_responses",
+      "passed": true,
+      "success": true,
+      "reason": null,
+      "returnCode": 0,
+      "durationMs": 408,
+      "maximumSampledRss": 4096000,
+      "events": [
+        {
+          "kind": "call",
+          "id": 1,
+          "commandId": "fixture.delay",
+          "arguments": {
+            "label": "slow"
+          }
+        },
+        {
+          "kind": "call",
+          "id": 2,
+          "commandId": "fixture.delay",
+          "arguments": {
+            "label": "fast"
+          }
+        },
+        {
+          "kind": "emit",
+          "value": [
+            {
+              "label": "slow",
+              "status": "succeeded"
+            },
+            {
+              "label": "fast",
+              "status": "succeeded"
+            }
+          ]
+        },
+        {
+          "kind": "complete",
+          "failed": false,
+          "failure": null
+        }
+      ],
+      "receipts": [
+        {
+          "requestId": "child-1",
+          "correlation": 1,
+          "commandId": "fixture.delay",
+          "status": "succeeded"
+        },
+        {
+          "requestId": "child-2",
+          "correlation": 2,
+          "commandId": "fixture.delay",
+          "status": "succeeded"
+        }
+      ],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "malformed_arguments",
+      "passed": true,
+      "success": false,
+      "reason": "protocol_error",
+      "returnCode": -9,
+      "durationMs": 9,
+      "maximumSampledRss": 2031616,
+      "events": [
+        {
+          "kind": "call",
+          "id": 1,
+          "commandId": "fixture.write",
+          "arguments": null
+        }
+      ],
+      "receipts": [],
+      "stderr": "",
+      "fixture": "def answer():\n    return 41\n"
+    },
+    {
       "name": "unawaited_call_settles",
       "passed": true,
       "success": true,
       "reason": null,
       "returnCode": 0,
-      "durationMs": 413,
-      "maximumSampledRss": 3260416,
+      "durationMs": 411,
+      "maximumSampledRss": 4014080,
       "events": [
         {
           "kind": "call",
@@ -374,8 +457,8 @@
       "success": true,
       "reason": null,
       "returnCode": 0,
-      "durationMs": 826,
-      "maximumSampledRss": 3276800,
+      "durationMs": 841,
+      "maximumSampledRss": 4063232,
       "events": [
         {
           "kind": "call",
@@ -418,8 +501,8 @@
       "success": true,
       "reason": null,
       "returnCode": 0,
-      "durationMs": 413,
-      "maximumSampledRss": 3227648,
+      "durationMs": 417,
+      "maximumSampledRss": 4046848,
       "events": [
         {
           "kind": "call",
@@ -454,8 +537,8 @@
       "success": false,
       "reason": null,
       "returnCode": 1,
-      "durationMs": 257,
-      "maximumSampledRss": 3194880,
+      "durationMs": 259,
+      "maximumSampledRss": 3899392,
       "events": [
         {
           "kind": "worker_error",
@@ -472,8 +555,8 @@
       "success": false,
       "reason": null,
       "returnCode": -6,
-      "durationMs": 257,
-      "maximumSampledRss": 3325952,
+      "durationMs": 267,
+      "maximumSampledRss": 4030464,
       "events": [],
       "receipts": [],
       "stderr": "Assertion failed: (p->ref_count > 0), function gc_decref_child, file quickjs.c, line 6183.\n",
@@ -482,16 +565,20 @@
     {
       "name": "heap_limit",
       "passed": true,
-      "success": false,
+      "success": true,
       "reason": null,
       "returnCode": 0,
-      "durationMs": 121,
-      "maximumSampledRss": 48660480,
+      "durationMs": 210,
+      "maximumSampledRss": 46071808,
       "events": [
         {
+          "kind": "emit",
+          "value": "out of memory"
+        },
+        {
           "kind": "complete",
-          "failed": true,
-          "failure": "script_exception"
+          "failed": false,
+          "failure": null
         }
       ],
       "receipts": [],
@@ -501,16 +588,20 @@
     {
       "name": "stack_limit",
       "passed": true,
-      "success": false,
+      "success": true,
       "reason": null,
       "returnCode": 0,
-      "durationMs": 5,
-      "maximumSampledRss": 1654784,
+      "durationMs": 16,
+      "maximumSampledRss": 2031616,
       "events": [
         {
+          "kind": "emit",
+          "value": "Maximum call stack size exceeded"
+        },
+        {
           "kind": "complete",
-          "failed": true,
-          "failure": "script_exception"
+          "failed": false,
+          "failure": null
         }
       ],
       "receipts": [],
@@ -523,8 +614,8 @@
       "success": false,
       "reason": "wall_deadline",
       "returnCode": -9,
-      "durationMs": 506,
-      "maximumSampledRss": 3211264,
+      "durationMs": 502,
+      "maximumSampledRss": 3883008,
       "events": [],
       "receipts": [],
       "stderr": "",
@@ -536,8 +627,8 @@
       "success": false,
       "reason": "wall_deadline",
       "returnCode": -9,
-      "durationMs": 502,
-      "maximumSampledRss": 3276800,
+      "durationMs": 510,
+      "maximumSampledRss": 4046848,
       "events": [
         {
           "kind": "call",
@@ -563,8 +654,8 @@
       "success": false,
       "reason": "injected_worker_crash",
       "returnCode": -9,
-      "durationMs": 104,
-      "maximumSampledRss": 1654784,
+      "durationMs": 108,
+      "maximumSampledRss": 1490944,
       "events": [],
       "receipts": [],
       "stderr": "",
@@ -576,8 +667,8 @@
       "success": true,
       "reason": null,
       "returnCode": 0,
-      "durationMs": 6,
-      "maximumSampledRss": 1654784,
+      "durationMs": 19,
+      "maximumSampledRss": 2031616,
       "events": [
         {
           "kind": "emit",
@@ -600,7 +691,7 @@
       "reason": null,
       "returnCode": 1,
       "durationMs": 16,
-      "maximumSampledRss": 1654784,
+      "maximumSampledRss": 2031616,
       "events": [
         {
           "kind": "worker_error",
@@ -617,8 +708,8 @@
       "success": false,
       "reason": null,
       "returnCode": 0,
-      "durationMs": 23,
-      "maximumSampledRss": 1441792,
+      "durationMs": 24,
+      "maximumSampledRss": 2031616,
       "events": [
         {
           "kind": "limit",
@@ -640,8 +731,8 @@
       "success": false,
       "reason": null,
       "returnCode": 0,
-      "durationMs": 19,
-      "maximumSampledRss": 1654784,
+      "durationMs": 18,
+      "maximumSampledRss": 2031616,
       "events": [
         {
           "kind": "call",
@@ -1432,8 +1523,8 @@
       "success": false,
       "reason": null,
       "returnCode": 0,
-      "durationMs": 6,
-      "maximumSampledRss": 1654784,
+      "durationMs": 7,
+      "maximumSampledRss": 2031616,
       "events": [
         {
           "kind": "denied",
@@ -1456,8 +1547,8 @@
       "success": false,
       "reason": null,
       "returnCode": 1,
-      "durationMs": 10007,
-      "maximumSampledRss": 3194880,
+      "durationMs": 10004,
+      "maximumSampledRss": 3850240,
       "events": [
         {
           "kind": "worker_error",
@@ -1467,6 +1558,89 @@
       "receipts": [],
       "stderr": "",
       "fixture": "def answer():\n    return 41\n"
+    },
+    {
+      "name": "supervisor_sigterm_reaps_worker",
+      "passed": true,
+      "parentExit": -2,
+      "workerReaped": true
+    },
+    {
+      "name": "axum_supervisor_responsive",
+      "passed": true,
+      "healthSamplesMs": [
+        27.94,
+        1.16,
+        0.77,
+        0.94,
+        0.99,
+        0.87,
+        0.63,
+        0.92,
+        0.78,
+        0.7,
+        0.8,
+        0.87,
+        0.7,
+        0.78,
+        3.2,
+        2.38,
+        1.01,
+        2.1,
+        0.84,
+        0.7,
+        0.91,
+        1.53,
+        0.95,
+        1.08,
+        0.71,
+        0.91,
+        0.7,
+        1.56,
+        0.76,
+        0.82,
+        0.74,
+        1.07,
+        0.74,
+        0.69,
+        0.69,
+        0.66,
+        0.87,
+        0.79,
+        0.76,
+        0.74,
+        0.77
+      ],
+      "healthAfterMs": 0.63,
+      "loop": {
+        "exitCode": 1,
+        "output": "{\"kind\":\"worker_error\",\"message\":\"Exception generated by QuickJS\"}\n",
+        "pid": 49878,
+        "reaped": true
+      },
+      "unresolved": {
+        "error": "wall_deadline",
+        "pid": 50023,
+        "reaped": true
+      },
+      "heap": {
+        "exitCode": 0,
+        "output": "{\"kind\":\"complete\",\"failed\":true,\"failure\":\"script_exception\"}\n",
+        "pid": 50048,
+        "reaped": true
+      },
+      "stack": {
+        "exitCode": 0,
+        "output": "{\"kind\":\"complete\",\"failed\":true,\"failure\":\"script_exception\"}\n",
+        "pid": 50060,
+        "reaped": true
+      },
+      "fresh": {
+        "exitCode": 0,
+        "output": "{\"kind\":\"emit\",\"value\":\"alive\"}\n{\"kind\":\"complete\",\"failed\":false,\"failure\":null}\n",
+        "pid": 50061,
+        "reaped": true
+      }
     }
   ],
   "passed": true,

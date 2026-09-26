@@ -1,3 +1,5 @@
+mod supervisor;
+
 use rquickjs::{Context, Function, Object, Persistent, Runtime};
 use serde_json::{json, Value};
 use std::{
@@ -70,7 +72,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() {
-    if let Err(error) = run() {
+    let result = if std::env::args().nth(1).as_deref() == Some("--serve") {
+        supervisor::serve()
+    } else {
+        run()
+    };
+    if let Err(error) = result {
         println!(
             "{}",
             json!({"kind":"worker_error", "message":error.to_string()})

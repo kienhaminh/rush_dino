@@ -17,3 +17,16 @@ not expose a production command or establish OS confinement (H02).
 - Record binary/source/lock hashes, host and toolchain, limits, case outcomes and replay.
 - A locally built helper is not a signed/notarized package. Missing independent RSS
   or packaging/confinement proof remains an explicit M1 blocker.
+
+## Review regressions (before corrections)
+
+- SIGTERM of the Python supervisor during a CPU loop must reap its actual worker.
+  Reviewer reproduced an orphan before the correction; SIGKILL is the H02 gate.
+- `rd.call('fixture.write', null)` must produce a bounded protocol failure, then
+  allow a subsequent case; reviewer reproduced an uncaught AttributeError.
+- Heap/stack evidence must name the engine allocation/stack failure, not merely
+  accept a CPU timeout. Two concurrent delayed calls must return distinct payloads
+  correctly even when response order is reversed.
+- A minimal real Axum/Tokio supervisor must answer concurrent health HTTP requests
+  while supervising an infinite-loop child and kill/reap a worker past wall deadline.
+  This is prototype server evidence, not production build_app integration.

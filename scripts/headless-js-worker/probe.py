@@ -21,7 +21,17 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def exercise(source, *, value=None, wall=2, cpu=250, crash=False):
+def exercise(source, **options):
+    def interrupted(signum, frame):
+        raise KeyboardInterrupt("supervisor_terminated")
+    previous = signal.signal(signal.SIGTERM, interrupted)
+    try:
+        return _exercise(source, **options)
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+def _exercise(source, *, value=None, wall=2, cpu=250, crash=False):
     with tempfile.TemporaryDirectory(prefix="rd-h01-") as directory:
         home = Path(directory)
         fixture = home / "fixture.py"
@@ -54,6 +64,10 @@ def exercise(source, *, value=None, wall=2, cpu=250, crash=False):
 
         def receive(event):
             nonlocal reason
+            kind = event.get("kind")
+            if kind not in {"call", "emit", "complete", "limit", "denied", "worker_error"}:
+                reason = "protocol_error"
+                return
             events.append(event)
             if event.get("kind") != "call":
                 return
@@ -61,9 +75,12 @@ def exercise(source, *, value=None, wall=2, cpu=250, crash=False):
             if type(correlation) is not int or correlation in seen or len(seen) >= 64:
                 reason = "protocol_error"
                 return
-            seen.add(correlation)
             command = event.get("commandId")
             args = event.get("arguments", {})
+            if correlation < 1 or not isinstance(command, str) or not isinstance(args, dict):
+                reason = "protocol_error"
+                return
+            seen.add(correlation)
             receipt = {"requestId": f"child-{len(receipts) + 1}", "correlation": correlation,
                        "commandId": command, "status": "succeeded"}
             receipts.append(receipt)
@@ -82,7 +99,9 @@ def exercise(source, *, value=None, wall=2, cpu=250, crash=False):
                 if check.returncode:
                     result["status"] = receipt["status"] = "failed"
             elif command == "fixture.delay":
-                delayed.append((time.monotonic() + .4, {"id": correlation, "result": result}))
+                result["label"] = args.get("label")
+                delay = .1 if args.get("label") == "fast" else .4
+                delayed.append((time.monotonic() + delay, {"id": correlation, "result": result}))
                 receipt["status"] = "pending"
                 return
             elif command == "fixture.never":
@@ -214,6 +233,10 @@ rd.emit({denied, value: input.nested.value, owner: rd.context.taskId});
          lambda r: r["success"] and r["receipts"][0]["status"] == "failed")
     case("concurrent_calls", "rd.emit(await Promise.all([rd.call('fixture.read', {}), rd.call('fixture.check', {})]));",
          lambda r: r["success"] and len(r["receipts"]) == 2 and r["receipts"][1]["status"] == "failed")
+    case("reordered_responses", "rd.emit(await Promise.all([rd.call('fixture.delay', {label:'slow'}), rd.call('fixture.delay', {label:'fast'})]));",
+         lambda r: r["success"] and [v["label"] for v in emitted(r)[0]] == ["slow", "fast"])
+    case("malformed_arguments", "await rd.call('fixture.write', null);",
+         lambda r: not r["success"] and r["reason"] == "protocol_error")
     case("unawaited_call_settles", "rd.call('fixture.delay', {}); rd.emit('returned');",
          lambda r: r["success"] and r["durationMs"] >= 400 and r["receipts"][0]["status"] == "succeeded")
     case("unawaited_chain_settles", "rd.call('fixture.delay', {}).then(() => rd.call('fixture.delay', {}));",
@@ -223,9 +246,10 @@ rd.emit({denied, value: input.nested.value, owner: rd.context.taskId});
          lambda r: r["success"] and r["durationMs"] >= 400, cpu=100)
     case("loop_interrupted", "while(true) {}", lambda r: not r["success"] and r["durationMs"] < 1500)
     case("microtask_loop", "while(true) await Promise.resolve();", lambda r: not r["success"] and r["durationMs"] < 2500)
-    case("heap_limit", "const a=[]; while(true) a.push(new Array(100000).fill(123));",
-         lambda r: not r["success"] and r["durationMs"] < 2500, cpu=2000)
-    case("stack_limit", "function recurse(){ return recurse()+1; } recurse();", lambda r: not r["success"])
+    case("heap_limit", "let a=[]; try {while(true) a.push(new Array(100000).fill(123));} catch(e) {a=null; rd.emit(e.message);}",
+         lambda r: r["success"] and emitted(r) == ["out of memory"] and r["durationMs"] < 1500, cpu=2000)
+    case("stack_limit", "function recurse(){ return recurse()+1; } try {recurse();} catch(e) {rd.emit(e.message);}",
+         lambda r: r["success"] and emitted(r) == ["Maximum call stack size exceeded"])
     case("unresolved_promise", "await new Promise(() => {});", lambda r: not r["success"] and r["reason"] == "wall_deadline", wall=.5)
     case("unresolved_host", "rd.call('fixture.never', {});", lambda r: not r["success"] and r["reason"] == "wall_deadline" and r["receipts"][0]["status"] == "unknown", wall=.5)
     case("worker_crash", "await new Promise(() => {});", lambda r: not r["success"] and r["returnCode"] == -signal.SIGKILL, crash=True)
@@ -235,7 +259,11 @@ rd.emit({denied, value: input.nested.value, owner: rd.context.taskId});
     case("admission_limit", "for(let i=0;i<65;i++) await rd.call('fixture.read',{});", lambda r: not r["success"] and len(r["receipts"]) == 64)
     case("nested_script_denied", "await rd.call('exec.script',{});", lambda r: not r["success"] and not r["receipts"])
     case("default_cpu_limit", "while(true) {}", lambda r: not r["success"] and 9500 <= r["durationMs"] < 12000, wall=12, cpu=10000)
-    files = [ROOT / "Cargo.toml", ROOT / "Cargo.lock", ROOT / "src/main.rs", ROOT / "src/bridge.js", Path(__file__), BINARY]
+    from supervision_checks import cancellation, server_responsiveness
+    for result in [cancellation(ROOT, BINARY), server_responsiveness(BINARY)]:
+        cases.append(result)
+        print(f"{'PASS' if result['passed'] else 'FAIL'} {result['name']}", flush=True)
+    files = [ROOT / "src/supervisor.rs", ROOT / "supervision_checks.py", ROOT / "Cargo.toml", ROOT / "Cargo.lock", ROOT / "src/main.rs", ROOT / "src/bridge.js", Path(__file__), BINARY]
     report = {"ticket": 91, "binding": "rquickjs 0.11.0", "engine": "QuickJS-NG 0.11.0",
               "platform": platform.platform(), "machine": platform.machine(),
               "rustc": subprocess.check_output(["rustc", "--version"], text=True).strip(),

@@ -25,12 +25,14 @@ This is validation evidence, not a shipped command runtime.
 | No ambient FS/network/Node/env/modules | PASS at exposed JS API | `no_ambient_api`, `no_module_loader`; OS confinement is H02. |
 | Bounded CPU loops and microtasks | PASS | Short and default 10-second deadlines; outer supervisor remains responsive. |
 | Heap/stack exhaustion | PASS | 64 MiB engine heap / 512 KiB stack; failure is contained in worker. |
-| Outstanding host promises and callback chains | PASS | Concurrent calls, unawaited call and unawaited chain settle before completion. |
+| Outstanding host promises and callback chains | PASS | Concurrent calls, reversed distinct delayed responses, unawaited calls and callback chains settle before completion. |
 | Unresolved promise/host operation | PASS | Outer deadline kills worker, records unknown unsettled host receipt. |
-| Worker crash cannot take down supervisor | PASS | SIGKILL followed by successful fresh fixture in the same supervisor. |
+| Worker crash cannot take down Python supervisor | PASS | SIGKILL followed by successful fresh fixture in the same supervisor. |
 | Caught host failure remains visible | PASS | Separate supervisor receipt records failed call despite handled script output. |
 | Input/output/admission/recursion bounds | PASS | Source, emit, admissions and nested-script cases. |
-| Reproducible artifact and replay | PASS | 25 cases, source/lock/binary hashes and replay below. |
+| Malformed IPC and supervisor SIGTERM | PASS | Invalid argument shape becomes protocol failure; SIGTERM reaps the worker. |
+| Supervising server responsiveness | PASS in prototype | Current-thread Axum/Tokio supervisor serves concurrent health requests during CPU exhaustion; wall deadline kills/reaps unresolved worker; memory/stack failures followed by a fresh success. |
+| Reproducible artifact and replay | PASS | 29 cases, source/lock/binary hashes and replay below. |
 | Production packaging/confinement | BLOCKED on H02 | Only a local Mach-O helper has been built, not a signed/notarized app helper. |
 
 The supervisor samples RSS independently at 128 MiB and enforces a wall deadline.
@@ -48,8 +50,9 @@ invocation still needs the task wall deadline.
 Production integration must place the helper under the H02 backend, make the real
 Rust supervisor own authorization and durable receipts, validate every IPC frame,
 and keep outputs/artifacts within task limits. The Python supervisor and fixture
-commands are disposable validation components. They do not demonstrate Axum
-responsiveness, durable production recovery or desktop packaging.
+commands are disposable validation components. The standalone
+Axum/Tokio supervisor proves responsiveness at the same process seam; it is not
+RushDino build_app integration, durable production recovery or desktop packaging.
 
 ## Replay and checks
 
