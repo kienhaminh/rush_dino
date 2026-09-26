@@ -71,23 +71,16 @@ impl crate::engine::AgentEngine {
         workspace: Option<PathBuf>,
         runs: Vec<TrialRun>,
         settings: ExperimentsConfig,
-        stop: tokio::sync::watch::Receiver<bool>,
+        stop: tokio::sync::watch::Receiver<Option<&'static str>>,
     ) {
         let cache = Arc::new(WebCache::new(self.trials.clone(), input.id.clone()));
-        let stopped: Mutex<Option<&'static str>> = Mutex::new(None);
+        let halts = Halts {
+            reason: Mutex::new(None),
+            signal: stop,
+        };
         let limits = workspace_limits(&settings);
         futures::stream::iter(runs)
-            .map(|run| {
-                self.run_trial(
-                    &input,
-                    workspace.as_deref(),
-                    limits,
-                    run,
-                    &cache,
-                    &stopped,
-                    stop.clone(),
-                )
-            })
+            .map(|run| self.run_trial(&input, workspace.as_deref(), limits, run, &cache, &halts))
             .buffer_unordered(settings.max_parallel.max(1))
             .for_each(|_| async {})
             .await;
@@ -100,8 +93,7 @@ impl crate::engine::AgentEngine {
         limits: Limits,
         run: TrialRun,
         cache: &Arc<WebCache>,
-        stopped: &Mutex<Option<&'static str>>,
-        mut stop: tokio::sync::watch::Receiver<bool>,
+        halts: &Halts,
     ) {
         let trace = TraceContext::root(
             self.tracer.clone(),
@@ -131,30 +123,31 @@ impl crate::engine::AgentEngine {
                 ..SpanStart::new(SpanKind::Request, "trial")
             },
         );
-        let prior = *stopped.lock().unwrap_or_else(|e| e.into_inner());
+        let prior = *halts.reason.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stop = halts.signal.clone();
         let halted = *stop.borrow();
         let outcome = match prior {
             Some(reason) => Err(Stop(reason)),
-            None if halted => Err(Stop(TRIAL_STOPPED)),
+            None if halted.is_some() => Err(Stop(halted.unwrap_or(TRIAL_STOPPED))),
             None => match self.stop_reason(&run.provider).await {
                 Some(reason) => Err(Stop(reason)),
                 None => {
                     let result = tokio::select! {
-                        result = self.execute_trial(input, workspace, limits, &run, cache, &trace) => Some(result),
-                        Ok(_) = stop.wait_for(|stopped| *stopped) => None,
+                        result = self.execute_trial(input, workspace, limits, &run, cache, &trace) => Ok(result),
+                        Ok(reason) = stop.wait_for(Option::is_some) => Err(reason.unwrap_or(TRIAL_STOPPED)),
                     };
                     match result {
-                        None => {
+                        Err(reason) => {
                             TrialDir::new(&self.trials_dir, &run.trial.id).remove_scratch();
-                            Err(Stop(TRIAL_STOPPED))
+                            Err(Stop(reason))
                         }
-                        Some(Ok(output)) => Ok(output),
-                        Some(Err(AppError::BudgetExceeded(_) | AppError::Halted(..))) => Err(Stop(
+                        Ok(Ok(output)) => Ok(output),
+                        Ok(Err(AppError::BudgetExceeded(_) | AppError::Halted(..))) => Err(Stop(
                             self.stop_reason(&run.provider)
                                 .await
                                 .unwrap_or(crate::spend::BUDGET_EXCEEDED),
                         )),
-                        Some(Err(error)) => Err(Fail(error.to_string())),
+                        Ok(Err(error)) => Err(Fail(error.to_string())),
                     }
                 }
             },
@@ -165,7 +158,8 @@ impl crate::engine::AgentEngine {
                 ("completed", Some(output), None)
             }
             Err(Stop(reason)) => {
-                stopped
+                halts
+                    .reason
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .get_or_insert(reason);
@@ -398,6 +392,12 @@ impl crate::engine::AgentEngine {
             .map(|tool| (tool.name().to_owned(), tool))
             .collect()
     }
+}
+
+/// Why a batch's remaining Trials stop, and the operator's stop signal.
+struct Halts {
+    reason: Mutex<Option<&'static str>>,
+    signal: tokio::sync::watch::Receiver<Option<&'static str>>,
 }
 
 enum Halt {

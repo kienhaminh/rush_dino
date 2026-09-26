@@ -71,7 +71,7 @@ pub struct AgentRuntime {
 /// One background run of an input's Trials and the signal that stops it.
 pub(crate) struct TrialBatch {
     pub task: tokio::task::JoinHandle<()>,
-    pub stop: tokio::sync::watch::Sender<bool>,
+    pub stop: tokio::sync::watch::Sender<Option<&'static str>>,
 }
 
 impl AgentRuntime {

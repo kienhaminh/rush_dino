@@ -194,14 +194,17 @@ async fn stop_ends_running_and_queued_trials() {
     assert_eq!(status, StatusCode::OK, "finished diff kept: {diff}");
 
     let trace_id = of(&after, slow)["traceId"].as_str().unwrap().to_owned();
-    let root_status: String = sqlx::query_scalar(
-        "SELECT status FROM trace_spans WHERE trace_id = ? AND parent_span_id IS NULL",
-    )
-    .bind(&trace_id)
-    .fetch_one(&pool)
-    .await
-    .expect("root span");
-    assert_ne!(root_status, "running", "trace left open");
+    let root_status = wait_until("the stopped Trial's trace to close", || async {
+        let status: Option<String> = sqlx::query_scalar(
+            "SELECT status FROM trace_spans WHERE trace_id = ? AND parent_span_id IS NULL",
+        )
+        .bind(&trace_id)
+        .fetch_optional(&pool)
+        .await
+        .expect("root span");
+        status.filter(|status| status != "running")
+    })
+    .await;
 
     let (status, limits) = send(&app, Method::GET, "/api/limits/today", Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{limits}");

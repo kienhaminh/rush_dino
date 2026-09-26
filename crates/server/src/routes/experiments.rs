@@ -78,7 +78,7 @@ pub async fn stop_trials(
 ) -> Result<StatusCode> {
     let engine = state.engine()?;
     engine.experiments().experiment(&id).await?;
-    engine.stop_trials(&id).await;
+    engine.stop_trials(&id, rushdino_agent::TRIAL_STOPPED).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
