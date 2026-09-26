@@ -119,8 +119,20 @@ pub(super) fn list(root: &Path) -> Result<Listing> {
         git: tracked.is_some(),
     };
     for item in WalkDir::new(root).min_depth(1).follow_links(false) {
-        let item =
-            item.map_err(|e| AppError::Agent(format!("cannot walk {}: {e}", root.display())))?;
+        let item = match item {
+            Ok(item) => item,
+            Err(e)
+                if e.io_error().map(std::io::Error::kind) == Some(std::io::ErrorKind::NotFound) =>
+            {
+                continue
+            }
+            Err(e) => {
+                return Err(AppError::Agent(format!(
+                    "cannot walk {}: {e}",
+                    root.display()
+                )))
+            }
+        };
         let kind = item.file_type();
         if kind.is_dir() {
             continue;
