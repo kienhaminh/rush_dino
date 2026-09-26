@@ -130,6 +130,10 @@ pub async fn build_app_with_state(
             get(routes::metrics_compare::compare),
         )
         .route(
+            "/api/metrics/bottlenecks",
+            get(routes::metrics_bottlenecks::bottlenecks),
+        )
+        .route(
             "/api/coding-agents",
             get(routes::coding_agents::list_coding_agents),
         )
@@ -249,6 +253,30 @@ pub async fn build_app_with_state(
         )
         .route("/api/epochs", get(routes::epochs::list_epochs))
         .route("/api/epochs/:a/diff/:b", get(routes::epochs::diff_epochs))
+        .route(
+            "/api/experiments",
+            get(routes::experiments::list_experiments).post(routes::experiments::create_experiment),
+        )
+        .route(
+            "/api/experiments/:id",
+            get(routes::experiments::get_experiment),
+        )
+        .route(
+            "/api/experiments/:id/archive",
+            post(routes::experiments::archive_experiment),
+        )
+        .route(
+            "/api/experiments/:id/variants",
+            post(routes::experiments::create_variant),
+        )
+        .route(
+            "/api/experiments/:id/variants/:variant_id",
+            axum::routing::put(routes::experiments::update_variant),
+        )
+        .route(
+            "/api/experiments/:id/variants/:variant_id/archive",
+            post(routes::experiments::archive_variant),
+        )
         .route("/api/traces", get(routes::traces::list_traces))
         .route("/api/traces/:trace_id", get(routes::traces::get_trace))
         .route("/api/graph/facts", get(routes::graph::facts))

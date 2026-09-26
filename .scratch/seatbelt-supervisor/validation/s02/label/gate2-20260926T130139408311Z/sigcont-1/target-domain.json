@@ -1,0 +1,20 @@
+{
+  "name": "target",
+  "nonce": "c96c8e954a350bc08ea39f04",
+  "label": "org.rushdino.validation.label.c96c8e954a350bc08ea39f04",
+  "control": "org.rushdino.validation.control.c96c8e954a350bc08ea39f04",
+  "t0": 1790427706,
+  "directory": "/private/tmp/rushdino-label-gate2-wm7kx22t/sigcont-1/target",
+  "mode": "continue",
+  "confined": true,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-label-lifetime/.scratch/seatbelt-supervisor/validation/s02/label/gate2-20260926T130139408311Z/sigcont-1/target.sb",
+  "profile_sha256": "4dd06a2ce5307b0ad8632fb19cc3a9aca50c5695e8671f435e74bdd135ab9c6f",
+  "argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-label-lifetime/.scratch/seatbelt-supervisor/validation/s02/label/gate2-20260926T130139408311Z/sigcont-1/target.sb",
+    "/private/tmp/rushdino-label-gate2-wm7kx22t/sigcont-1/label_workload",
+    "continue",
+    "/private/tmp/rushdino-label-gate2-wm7kx22t/sigcont-1/target"
+  ]
+}

@@ -415,7 +415,7 @@ pub async fn verify_provider_connection(
     }))
 }
 
-fn load_profile_catalog(
+pub(crate) fn load_profile_catalog(
     config: &AppConfig,
     profile_id: &str,
 ) -> Result<(ProviderProfile, Vec<ModelInfo>)> {
