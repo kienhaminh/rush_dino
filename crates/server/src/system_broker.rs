@@ -266,6 +266,12 @@ impl SystemBroker for LocalSystemBroker {
         serde_json::to_value(commands.invoke(&caller, request).await)
             .map_err(|error| AppError::Agent(error.to_string()))
     }
+    async fn runs_command_task(&self, run_id: &str) -> Result<bool> {
+        match &self.commands {
+            Some(commands) => commands.tasks().runs_command_task(run_id).await,
+            None => Ok(false),
+        }
+    }
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult> {
         let cwd = resolve_cwd(request.host_cwd.as_deref())?;
         // Approval check uses the original command (tokens visible, not raw secrets).

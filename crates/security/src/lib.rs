@@ -8,3 +8,4 @@ pub mod policy;
 pub mod rate_limit;
 pub mod taint;
 pub mod validation;
+pub mod workspace_fs;

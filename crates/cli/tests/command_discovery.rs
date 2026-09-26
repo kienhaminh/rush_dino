@@ -347,7 +347,7 @@ async fn documented_commands_are_discoverable_through_cli_http_and_agent_tool() 
     let (_, default_scopes) = http.get("/api/commands/v1/catalog").await;
     assert_eq!(
         ids(&default_scopes["data"]["items"]),
-        ["catalog", "exec", "artifact", "system"]
+        ["catalog", "files", "exec", "artifact", "system"]
     );
     let (_, exec_default) = http.get("/api/commands/v1/catalog?scope=exec").await;
     assert_eq!(

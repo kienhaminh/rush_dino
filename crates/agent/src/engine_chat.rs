@@ -119,6 +119,7 @@ impl crate::engine::AgentEngine {
             run_id: None,
             delegation_depth: 0,
             workspace_override: None,
+            root_run_id: None,
             parent_context: None,
             ws_event_tx: None,
         };

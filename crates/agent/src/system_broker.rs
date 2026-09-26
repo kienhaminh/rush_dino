@@ -227,6 +227,11 @@ pub trait SystemBroker: Send + Sync {
             "commands are unavailable through this broker".to_owned(),
         ))
     }
+    /// Whether `run_id` executes under a command task, whose file access
+    /// goes through the `files` commands only.
+    async fn runs_command_task(&self, _run_id: &str) -> Result<bool> {
+        Ok(false)
+    }
     async fn run_coding_agent(&self, _task: CodingAgentTask) -> Result<CodingAgentOutcome> {
         Err(rushdino_common::AppError::Agent(
             "coding agents are unavailable through this broker".to_owned(),

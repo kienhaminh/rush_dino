@@ -81,6 +81,10 @@ impl TaskStore {
         &self.pool
     }
 
+    pub(crate) fn shared_pool(&self) -> Arc<SqlitePool> {
+        self.pool.clone()
+    }
+
     /// The task a credential belongs to; unknown or rotated tokens fail.
     pub async fn by_token(&self, token: &str) -> Result<TaskBinding, CommandError> {
         let row = sqlx::query(&format!("{BINDING} WHERE g.token_digest = ?"))
@@ -220,6 +224,15 @@ impl TaskStore {
             return Err(inactive(&binding.task_id, "expired"));
         }
         Ok(())
+    }
+
+    pub async fn runs_command_task(&self, run_id: &str) -> rushdino_common::Result<bool> {
+        Ok(
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM command_tasks WHERE run_id = ?)")
+                .bind(run_id)
+                .fetch_one(self.pool.as_ref())
+                .await?,
+        )
     }
 
     /// Parent-run abort cancels its task and revokes the credential.
@@ -485,7 +498,7 @@ impl TaskStore {
         request_id: &str,
     ) -> Result<CommandResult, CommandError> {
         let row = sqlx::query(
-            "SELECT invocation_id, command_id, contract_version, result FROM command_invocations \
+            "SELECT invocation_id, command_id, contract_version, result, effect FROM command_invocations \
              WHERE task_id = ? AND request_id = ?",
         )
         .bind(task_id)
@@ -510,11 +523,42 @@ impl TaskStore {
                 );
                 unknown.status = rushdino_common::commands::CommandStatus::Unknown;
                 unknown.invocation_id = Some(row.get("invocation_id"));
+                if let Some(mut effect) = row
+                    .get::<Option<String>, _>("effect")
+                    .and_then(|effect| serde_json::from_str::<Value>(&effect).ok())
+                {
+                    effect["state"] = json!("unknown");
+                    unknown.operation_outcomes.push(effect);
+                }
                 unknown
             }
         };
         result.replayed = true;
         Ok(result)
+    }
+}
+
+/// Records the effect an admitted invocation is about to apply.
+pub(crate) async fn record_effect(
+    pool: &SqlitePool,
+    task_id: &str,
+    request_id: &str,
+    effect: &Value,
+) -> Result<(), sqlx::Error> {
+    let recorded = sqlx::query(
+        "UPDATE command_invocations SET effect = ? WHERE task_id = ? AND request_id = ? \
+         AND state = 'admitted'",
+    )
+    .bind(effect.to_string())
+    .bind(task_id)
+    .bind(request_id)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    if recorded == 1 {
+        Ok(())
+    } else {
+        Err(sqlx::Error::RowNotFound)
     }
 }
 

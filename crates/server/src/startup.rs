@@ -68,6 +68,10 @@ impl ServerServices {
                 listen: format!("{}:{}", config.host, config.port),
                 hmac_auth: config.security.hmac_auth_enabled,
                 kill_switch: orchestration.safety.kill_switch.clone(),
+                protected_dirs: vec![
+                    config.data_dir.clone(),
+                    rushdino_common::init::canonical_home_dir(),
+                ],
             },
             pool.clone(),
             crate::commands::ArtifactStore::new(

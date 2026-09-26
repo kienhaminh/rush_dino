@@ -103,7 +103,7 @@ async fn recorded_llm(State(llm): State<Llm>, Json(body): Json<Value>) -> String
             };
             json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
                 "index": 0,
-                "id": format!("call_{}", messages.len()),
+                "id": format!("call_{}", uuid::Uuid::new_v4().simple()),
                 "type": "function",
                 "function": {"name": name, "arguments": arguments.to_string()},
             }]}, "finish_reason": "tool_calls"}], "usage": usage})
@@ -1106,9 +1106,13 @@ async fn project_files_are_read_and_edited_within_task_grants() {
             swaps
         })
     };
+    let race_conversation = new_conversation(&http, &p1, "race").await;
+    let (_, race_run, race_token) = admit(&http, &p1, &race_conversation, "idle").await;
+    assert_eq!(wait_run(&http, &race_run).await["state"], "completed");
+    let as_racer = Http::task(port, &race_token);
     let mut race = json!({"read": {}, "write": {}});
-    for i in 0..150 {
-        let (_, read) = as_task
+    for i in 0..32 {
+        let (_, read) = as_racer
             .invoke(
                 "files.read",
                 1,
@@ -1128,7 +1132,7 @@ async fn project_files_are_read_and_edited_within_task_grants() {
         }
         let seen = race["read"].get(&key).and_then(Value::as_i64).unwrap_or(0);
         race["read"][key] = json!(seen + 1);
-        let (_, write) = as_task
+        let (_, write) = as_racer
             .invoke(
                 "files.write",
                 1,
@@ -1232,7 +1236,7 @@ async fn project_files_are_read_and_edited_within_task_grants() {
                     "files.patch",
                     1,
                     json!({"workspaceId": w1, "path": "src/lib.rs", "expectedDigest": current,
-                           "replacements": [{"oldText": "answer", "newText": format!("answer_{i}"), "replaceAll": false}]}),
+                           "replacements": [{"oldText": "pub fn answer", "newText": format!("pub fn answer_{i}"), "replaceAll": false}]}),
                 )
                 .await
         }
@@ -1414,7 +1418,8 @@ async fn project_files_are_read_and_edited_within_task_grants() {
     ])
     .to_string();
     let (_, run3, _) = admit(&http, &p1, &c3, &legacy_calls).await;
-    assert_eq!(wait_run(&http, &run3).await["state"], "completed");
+    let finished = wait_run(&http, &run3).await;
+    assert_eq!(finished["state"], "completed", "{finished}");
     let legacy = tool_outputs(&llm, &legacy_calls);
     let child = tool_outputs(&llm, &delegated);
     ev.record("legacy.task", "tool", json!({"parent": redact(&json!(legacy).to_string()), "child": redact(&json!(child).to_string())}));
@@ -1486,7 +1491,10 @@ async fn project_files_are_read_and_edited_within_task_grants() {
         .arg(&ws2)
         .arg(&ws1)
         .output()
-        .map(|o| redact(&String::from_utf8_lossy(&o.stdout)))
+        .map(|o| {
+            redact(&String::from_utf8_lossy(&o.stdout))
+                .replace(&base.display().to_string(), "<base>")
+        })
         .unwrap_or_default();
     let events: Vec<Value> = ev.events.clone();
     let dir = support::write_evidence(

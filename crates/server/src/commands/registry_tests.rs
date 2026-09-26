@@ -58,6 +58,11 @@ fn shipped_handlers() -> Vec<Arc<dyn CommandHandler>> {
         "artifact.put",
         "artifact.get",
         "artifact.list",
+        "files.find",
+        "files.search",
+        "files.read",
+        "files.write",
+        "files.patch",
     ]
     .into_iter()
     .map(|id| Arc::new(Fake(id, 1)) as Arc<dyn CommandHandler>)

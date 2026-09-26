@@ -316,6 +316,7 @@ impl crate::engine::AgentEngine {
             run_id: None,
             delegation_depth: 0,
             workspace_override: Some(copy.to_path_buf()),
+            root_run_id: None,
             parent_context: None,
             ws_event_tx: None,
         };

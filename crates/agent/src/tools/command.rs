@@ -1,4 +1,6 @@
 //! Structured adapter for documented RushDino commands.
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
@@ -92,5 +94,57 @@ impl Tool for CommandTool {
         };
         serde_json::to_string(&envelope)
             .map_err(|error| AppError::Agent(format!("could not encode command result: {error}")))
+    }
+}
+
+const LEGACY_FILE_TOOLS: [&str; 5] = ["read", "write", "edit", "glob", "grep"];
+
+/// A legacy file tool that refuses to run for a command task or its
+/// delegates, whose file access goes through the `files` commands.
+pub struct CommandTaskGate {
+    inner: Arc<dyn Tool>,
+    broker: SharedSystemBroker,
+}
+
+impl CommandTaskGate {
+    pub fn wrap(inner: impl Tool + 'static, broker: SharedSystemBroker) -> Self {
+        debug_assert!(LEGACY_FILE_TOOLS.contains(&inner.name()));
+        Self {
+            inner: Arc::new(inner),
+            broker,
+        }
+    }
+}
+
+#[async_trait]
+impl Tool for CommandTaskGate {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+
+    fn description(&self) -> &str {
+        self.inner.description()
+    }
+
+    fn parameters(&self) -> Value {
+        self.inner.parameters()
+    }
+
+    fn max_calls_per_turn(&self) -> Option<usize> {
+        self.inner.max_calls_per_turn()
+    }
+
+    async fn execute(&self, args: Value) -> Result<String> {
+        let run = current_tool_execution_context().and_then(|ctx| ctx.run_id.or(ctx.root_run_id));
+        if let Some(run) = run {
+            if self.broker.runs_command_task(&run).await.unwrap_or(true) {
+                return Err(AppError::Validation(format!(
+                    "{} is unavailable to a command task; use the command tool with \
+                     files.find, files.search, files.read, files.write or files.patch",
+                    self.inner.name()
+                )));
+            }
+        }
+        self.inner.execute(args).await
     }
 }

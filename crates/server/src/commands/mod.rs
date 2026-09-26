@@ -3,6 +3,7 @@ mod admission;
 mod artifact_commands;
 mod artifact_store;
 mod catalog_commands;
+mod files;
 pub(crate) mod http;
 mod redaction;
 mod system_commands;
@@ -25,7 +26,7 @@ pub use tasks::{TaskBinding, TaskStore};
 
 const MAX_ARGUMENT_BYTES: usize = 64 * 1024;
 const MAX_REQUEST_ID_LEN: usize = 128;
-pub(crate) const AGENT_CAPABILITIES: [&str; 7] = [
+pub(crate) const AGENT_CAPABILITIES: [&str; 9] = [
     "catalog.read",
     "system.read",
     "exec.process",
@@ -33,6 +34,8 @@ pub(crate) const AGENT_CAPABILITIES: [&str; 7] = [
     "exec.task",
     "artifact.read",
     "artifact.write",
+    "files.read",
+    "files.write",
 ];
 const DELEGATED_CAPABILITIES: [&str; 2] = ["catalog.read", "system.read"];
 
@@ -134,6 +137,7 @@ impl Availability {
 #[derive(Clone, Copy)]
 pub struct Invocation<'a> {
     pub caller: &'a Caller,
+    pub request_id: &'a str,
     pub task: Option<&'a TaskBinding>,
     pub registry: &'a Registry,
     pub runtime: &'a RuntimeFacts,
@@ -301,6 +305,8 @@ pub struct RuntimeFacts {
     pub listen: String,
     pub hmac_auth: bool,
     pub kill_switch: Arc<rushdino_agent::safety::KillSwitch>,
+    /// Runtime state no file command may expose, even inside a project root.
+    pub protected_dirs: Vec<std::path::PathBuf>,
 }
 
 pub struct CommandService {
@@ -325,6 +331,11 @@ impl CommandService {
             Arc::new(artifact_commands::Put),
             Arc::new(artifact_commands::Get),
             Arc::new(artifact_commands::List),
+            Arc::new(files::Find),
+            Arc::new(files::Search),
+            Arc::new(files::Read),
+            Arc::new(files::Write),
+            Arc::new(files::Patch),
         ];
         let registry = Registry::build(
             Arc::new(Catalog::compiled().clone()),
@@ -436,6 +447,7 @@ impl CommandService {
         };
         let call = Invocation {
             caller,
+            request_id: &parsed.request_id,
             task: task.as_ref(),
             registry: &self.registry,
             runtime: &self.runtime,

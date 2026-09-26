@@ -84,6 +84,11 @@ pub enum ErrorCode {
     ExecutionFailed,
     SandboxUnavailable,
     TransportUnavailable,
+    PathDenied,
+    ContentConflict,
+    AmbiguousMatch,
+    InvalidEncoding,
+    OutputLimit,
 }
 
 impl ErrorCode {
@@ -111,6 +116,10 @@ impl ErrorCode {
             Self::ExecutionFailed => 500,
             Self::TransportUnavailable => 502,
             Self::SandboxUnavailable => 503,
+            Self::PathDenied => 403,
+            Self::ContentConflict => 409,
+            Self::AmbiguousMatch | Self::InvalidEncoding => 400,
+            Self::OutputLimit => 413,
         }
     }
 
@@ -136,6 +145,9 @@ impl ErrorCode {
             | Self::BudgetExceeded => 4,
             Self::ExecutionFailed => 5,
             Self::SandboxUnavailable | Self::TransportUnavailable => 7,
+            Self::PathDenied => 3,
+            Self::ContentConflict => 4,
+            Self::AmbiguousMatch | Self::InvalidEncoding | Self::OutputLimit => 2,
         }
     }
 
@@ -161,6 +173,11 @@ impl ErrorCode {
             Self::TaskInactive | Self::LimitExceeded | Self::BudgetExceeded => Recovery::Stop,
             Self::CommandUnavailable | Self::SandboxUnavailable => Recovery::ReturnToReasoning,
             Self::TransportUnavailable => Recovery::Wait,
+            Self::PathDenied => Recovery::RequestPermission,
+            Self::ContentConflict => Recovery::InspectState,
+            Self::AmbiguousMatch | Self::InvalidEncoding | Self::OutputLimit => {
+                Recovery::CorrectInput
+            }
         }
     }
 }
