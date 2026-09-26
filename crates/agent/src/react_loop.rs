@@ -96,9 +96,11 @@ pub async fn run_react_loop(
             "llm_call_context_size"
         );
         // ----------------------------------------
-        let response = provider
-            .chat(build_chat_request(messages.clone(), &session_ctx, config))
-            .await?;
+        let response = crate::spend::chat(
+            &provider,
+            build_chat_request(messages.clone(), &session_ctx, config),
+        )
+        .await?;
         let iteration_usage = response.usage.clone().unwrap_or_else(|| {
             estimate_turn_usage(&messages, &response.content, &response.tool_calls)
         });
@@ -171,7 +173,7 @@ pub async fn run_react_loop(
         "llm_call_context_size"
     );
     // ----------------------------------------
-    let mut response = provider.chat(wrap_up_request).await?;
+    let mut response = crate::spend::chat(&provider, wrap_up_request).await?;
     let wrap_up_usage = response
         .usage
         .clone()
@@ -221,9 +223,11 @@ pub async fn run_react_loop_streaming(
             "llm_call_context_size"
         );
         // ----------------------------------------
-        let mut stream = provider
-            .stream_chat(build_chat_request(messages.clone(), &session_ctx, config))
-            .await?;
+        let mut stream = crate::spend::stream_chat(
+            &provider,
+            build_chat_request(messages.clone(), &session_ctx, config),
+        )
+        .await?;
 
         let mut content = String::new();
         let mut thinking = String::new();
@@ -388,7 +392,7 @@ pub async fn run_react_loop_streaming(
         "llm_call_context_size"
     );
     // ----------------------------------------
-    let mut stream = provider.stream_chat(wrap_up_request).await?;
+    let mut stream = crate::spend::stream_chat(&provider, wrap_up_request).await?;
     let mut content = String::new();
     let mut wrap_up_thinking = String::new();
     let mut wrap_up_ttft_ms: Option<i64> = None;

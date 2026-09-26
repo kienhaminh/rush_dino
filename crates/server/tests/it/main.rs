@@ -14,6 +14,7 @@ mod metrics;
 mod model_switch_context;
 mod projects;
 mod provider_routes;
+mod spend_cap;
 mod system_smoke;
 mod usage_cache_metrics;
 mod ws_chat_overrides;

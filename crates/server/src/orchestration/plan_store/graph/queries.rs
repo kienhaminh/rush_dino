@@ -43,7 +43,7 @@ impl PlanStore {
         match (state.as_str(), reason.as_str()) {
             ("queued", "draft") => actions.extend(["start", "revise", "cancel"]),
             ("executing", _) => actions.extend(["pause", "cancel"]),
-            ("waiting_for_input", "paused") => {
+            ("waiting_for_input", reason) if is_paused_reason(reason) => {
                 actions.extend(["resume", "cancel"]);
                 if !pending {
                     actions.push("revise");

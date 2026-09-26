@@ -115,16 +115,20 @@ async fn run_agent_turn(ctx: AgentTurnCtx, conversation_id: &str, input: &str) -
         delegation_depth: parent_ctx.delegation_depth.saturating_add(1),
         ..parent_ctx
     };
-    let (response, all_messages, _timing) = with_tool_execution_context(
-        tool_ctx,
-        run_react_loop(
-            ctx.provider,
-            registry,
-            session_ctx,
-            messages,
-            &ctx.config,
-            None,
-            None,
+    let (response, all_messages, _timing) = crate::spend::rescope(
+        crate::spend::Origin::Cron,
+        Some(conversation_id.to_owned()),
+        with_tool_execution_context(
+            tool_ctx,
+            run_react_loop(
+                ctx.provider,
+                registry,
+                session_ctx,
+                messages,
+                &ctx.config,
+                None,
+                None,
+            ),
         ),
     )
     .await?;

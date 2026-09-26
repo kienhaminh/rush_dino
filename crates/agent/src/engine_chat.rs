@@ -105,16 +105,21 @@ impl crate::engine::AgentEngine {
             thinking_level: self.effective_thinking_level(),
             ..self.config.clone()
         };
-        let (response, all_messages, timing_records) = with_tool_execution_context(
-            context,
-            run_react_loop(
-                self.provider.clone(),
-                self.tool_registry.clone(),
-                self.session_ctx.clone(),
-                messages,
-                &effective_config,
-                None,
-                None,
+        let (response, all_messages, timing_records) = crate::spend::ensure(
+            &self.spend,
+            crate::spend::Origin::Background,
+            Some(conversation_id.to_owned()),
+            with_tool_execution_context(
+                context,
+                run_react_loop(
+                    self.provider.clone(),
+                    self.tool_registry.clone(),
+                    self.session_ctx.clone(),
+                    messages,
+                    &effective_config,
+                    None,
+                    None,
+                ),
             ),
         )
         .await?;

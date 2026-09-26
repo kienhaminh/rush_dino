@@ -49,6 +49,15 @@ impl From<sqlx::Error> for StoreError {
     }
 }
 
+impl From<rushdino_common::AppError> for StoreError {
+    fn from(error: rushdino_common::AppError) -> Self {
+        match error {
+            rushdino_common::AppError::Db(error) => Self::Unavailable(*error),
+            _ => Self::Corrupt("spend ledger"),
+        }
+    }
+}
+
 impl fmt::Display for StoreError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
