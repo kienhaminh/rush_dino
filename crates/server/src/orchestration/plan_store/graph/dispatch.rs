@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 impl PlanStore {
     pub(crate) async fn graph_expire(&self) -> Result<(), StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let rows:Vec<(String,String)>=sqlx::query_as("SELECT w.owner_id,w.work_id FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.state IN ('queued','executing','waiting_for_input') AND w.deadline_at<=? LIMIT 64").bind(stamp(now())).fetch_all(&mut *tx).await?;
+        let rows:Vec<(String,String)>=sqlx::query_as("SELECT w.owner_id,w.work_id FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.state IN ('queued','executing','waiting_for_input') AND w.paused_at IS NULL AND w.deadline_at<=? LIMIT 64").bind(stamp(now())).fetch_all(&mut *tx).await?;
         for (owner, work) in rows {
             set_state(&mut tx, &owner, &work, "failed", "deadline_expired").await?;
         }
@@ -324,12 +324,13 @@ impl PlanStore {
             &at,
         )
         .await?;
-        let row = sqlx::query("SELECT state,deadline_at FROM works WHERE work_id=?")
+        let row = sqlx::query("SELECT state,deadline_at,paused_at FROM works WHERE work_id=?")
             .bind(&launch.plan_id)
             .fetch_one(&mut *tx)
             .await?;
         let mut state: String = row.get("state");
         if matches!(state.as_str(), "executing" | "waiting_for_input")
+            && row.get::<Option<String>, _>("paused_at").is_none()
             && row.get::<String, _>("deadline_at") <= at
         {
             set_state(
