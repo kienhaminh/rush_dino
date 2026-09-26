@@ -3,7 +3,9 @@
 Status: ready-for-agent, staged implementation
 
 Decision: [ADR 0006](../../docs/adr/0006-headless-runtime-and-agent-command-interface.md), accepted.
-Baseline inspected: repository commit `eaad567` plus the accepted ADR in the working tree.
+Baseline inspected: merged `dev` commit `abaa491604c7e2341308c88e649a24f9e42d507f`
+(PR #89). The original specification was published at `b20acd0`; the implementation
+facts below have been refreshed against the merged baseline.
 The ADR defines product decisions. This spec defines implementation contracts and gates;
 proposed identifiers below are not claims that those interfaces already exist.
 
@@ -68,8 +70,8 @@ existing tools, scripts alone, and scripts with JEV using the same tasks and mod
 | `crates/cli/src/api_client.rs`, `crates/server/src/middleware.rs` | CLI loads operator credentials and signs requests; middleware can also run with HMAC disabled. Add distinct task authentication and never give an agent the operator secret. |
 | `crates/server/src/approval_gate.rs`, `ws.rs` | Approvals currently use in-memory channels and session ownership; disconnect rejects pending requests. Durable command approvals require persisted owner/context and session-independent resolution. |
 | `crates/common/src/jev.rs` | Existing client handles Noul responses for memory. Extend typed responses for Choice and preserve usage/model metadata; do not change memory-selection semantics incidentally. |
-| `crates/server/src/orchestration/`, `crates/agent/src/tools/plan.rs` | Existing Plan receipts, immutable graph revisions, scheduler, and budget ledger remain authoritative. The current tool uses complete graph revisions and rejects delegated callers. |
-| `crates/server/src/routes/projects.rs`, migrations 029/030 | Project folders and Plan associations exist. There is no persisted project-to-conversation/PM binding yet. Establish the minimum authenticated association in M1; folder registration alone must not create an execution grant. |
+| `crates/server/src/orchestration/plan_service.rs`, `crates/server/src/orchestration/plans_api.rs`, `crates/agent/src/tools/plan.rs` | Existing Plan receipts, immutable graph revisions, scheduler, and budget ledger remain authoritative. The tool supports `nodes`, `node_attempts`, and cursor-based `events` as well as list/get and full-graph revisions; delegated callers are still rejected. Reuse these domain reads in the command adapter. |
+| `crates/server/src/routes/projects.rs`, `crates/common/migrations/20260926042422_projects.sql`, `crates/common/migrations/20260926042423_project_folders.sql` | Project folders and Plan associations exist. There is no persisted project-to-conversation/PM binding yet. Establish the minimum authenticated association in M1; folder registration alone must not create an execution grant. |
 | `crates/server/src/routes/runs.rs`, `crates/agent/src/runtime/` | Assistant-run status, abort, and bounded wait exist. Link command tasks to those runs; a command execution ID is a separate entity. |
 | `macos/Sources/RushDinoCore/ChatSocket.swift`, `macos/Sources/RushDinoMac/Views/ToolStepsView.swift` | Desktop already displays tool starts/results and approval responses. Extend additive events and artifact access for nested commands and JEV decisions. |
 | `macos/Sources/RushDinoCore/APIClient.swift`, `macos/Sources/RushDinoMac/Views/PlansView.swift` | Existing Plan UI uses full-graph `revise` and fixed graph/action models. Keep its wire behavior compatible while introducing patch commands, or migrate the consumer in the same milestone. |
@@ -503,9 +505,15 @@ policy in ADR 0003; open recovery and Issue references prevent premature deletio
 ## 11. Persistence, approvals, and trace integration
 
 Use SQLite through the existing pool and runtime queries with bound parameters.
-Create new migrations after the current highest file (033 at inspection); allocate
-numbers at implementation time, one semantic change per migration. Do not rename
-existing `orchestration_works` tables just to match public Plan terminology.
+The schema starts at `crates/common/migrations/20260925172557_baseline.sql`.
+Name new migrations `<UTC YYYYMMDDHHMMSS>_description.sql`, following the current
+`sqlx migrate add` convention and repository instructions; use one semantic change
+per file and never edit a merged migration. Existing Plan persistence uses `works`,
+`work_*`, and `workflow_*` tables, including `work_command_receipts`, `work_events`,
+`workflow_revisions`, and `workflow_attempts`; extend their current domain contracts.
+`db::open_and_migrate` backs up and rebuilds pre-baseline databases. Headless schema
+changes are additive upgrades of the supported baseline; preservation tests must
+start from that baseline and must not claim an in-place conversion of older schemas.
 
 | New/extended logical record | Minimum content and invariant |
 | --- | --- |
@@ -534,6 +542,11 @@ Connect task budget settlement to the existing assistant/Plan accounting where
 applicable. A delegated or Plan-backed reservation has one billable source of truth;
 parent aggregation does not charge the child a second time. Charge failed and retried
 inference, preserve cache usage, and label missing provider prices or usage unknown.
+Once M1 binds a direct coding task to a project conversation, attribute its billable
+calls to that project and the global ledger, including later JEV calls. Phase 1
+ticket #85 initially attributes only Plan-backed work to projects; task admission
+must extend that attribution using the trusted project binding and enforce both
+applicable caps. Direct Activity must not evade project limits by avoiding a Plan.
 
 Extend the existing ApprovalGate so persistence owns pending command requests and
 channels only notify clients. Disconnect does not deny an admitted command request.
@@ -568,6 +581,16 @@ Once callers migrate, retire any obsolete path completely. The existing `__verif
 attempt checks quoted evidence, but does not establish the separately configured
 Verifier from ADR 0003. Implement and verify that role separation before claiming it
 as independent verification; do not silently treat current provider reuse as compliance.
+
+Preserve the existing Plan observation capabilities when migrating callers:
+`plan.nodes`, `plan.node-attempts`, and `plan.events` wrap the current domain reads.
+Node status is revision-scoped; attempt records retain revision IDs; events use an
+exclusive cursor with a stable cursor when no newer event exists. Apply command
+output bounds and artifact policy even where a legacy read returns larger blobs.
+The existing desktop-source Plan tool can access the operator's Plans across
+conversations; a task-scoped adapter must separately enforce its project, conversation
+and resource grant. A desktop source string must never confer that operator breadth
+on a task credential. Preserve the authorized operator path and test the distinction.
 
 Playbook prerequisites: immutable published versions, mutable/versioned drafts,
 Stage/Gate/input/criteria validation, draft diffs, publication records, project version
@@ -699,6 +722,9 @@ evidence; M1/M2 form the first user-visible feature. M3 and M5 have explicit dom
 and lifecycle dependencies. Keep the accepted ADR as the architecture authority and
 update implementation status only when the corresponding E2E artifacts exist.
 
-No issue tracker workflow was configured in the inspected repository. This local
-spec carries the `ready-for-agent` label. `/setup-engineering-workflows` can configure
-tracker publication; no remote issue or message is created as part of this handoff.
+Implementation is tracked in [epic #90](https://github.com/kienhaminh/rush_dino/issues/90)
+and its 30 tickets (#91–#120); the [local ticket index](issues/README.md) records their
+dependency order and E2E coverage. Only M0 tickets #91 and #92 are initially unblocked.
+Reuse the Phase 1 tracing, Epoch, ledger and control prerequisites linked by the tickets.
+An accepted ADR or a readiness label does not prove that a prerequisite is implemented;
+check its integrated code and acceptance evidence before starting dependent work.
