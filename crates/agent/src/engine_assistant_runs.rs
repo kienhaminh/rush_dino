@@ -465,6 +465,8 @@ impl crate::engine::AgentEngine {
         let (response, all_messages, _timing) = result?;
         let _ = forwarder.await;
         if crate::epoch::history_compacted(&history_ids, &all_messages) {
+            self.persist_compaction(&conversation_id, &history_ids, &user_msg_id, &all_messages)
+                .await?;
             self.rebind_epoch(&conversation_id).await;
         }
         self.persist_assistant_turn(
@@ -531,6 +533,35 @@ impl crate::engine::AgentEngine {
         let user_msg_id = user_msg.id.clone();
         messages.push(user_msg);
         Ok((messages, user_msg_id))
+    }
+
+    async fn persist_compaction(
+        &self,
+        conversation_id: &str,
+        history_ids: &[String],
+        user_msg_id: &str,
+        all_messages: &[Message],
+    ) -> Result<()> {
+        let persisted = |m: &&Message| m.id == user_msg_id || history_ids.contains(&m.id);
+        let summary = all_messages
+            .iter()
+            .filter(|m| !persisted(m))
+            .find_map(crate::compaction::summary_of);
+        let start = all_messages.iter().find(persisted);
+        match (summary, start) {
+            (Some(summary), Some(start)) => {
+                self.conversation
+                    .compact_context(conversation_id, summary, &start.id)
+                    .await
+            }
+            _ => {
+                tracing::warn!(
+                    conversation_id,
+                    "compaction kept no stored message; not persisted"
+                );
+                Ok(())
+            }
+        }
     }
 
     async fn persist_assistant_turn(
