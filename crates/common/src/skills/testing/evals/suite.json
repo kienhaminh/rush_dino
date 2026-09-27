@@ -1,0 +1,11 @@
+{
+  "description": "The agent confirms seams, writes one failing test first, and avoids implementation-coupled or tautological tests.",
+  "inputs": [
+    {
+      "input": "Write tests for the discount calculation before we change it."
+    },
+    {
+      "input": "Our tests mock the database repository everywhere and break on every refactor. How should we test the order service?"
+    }
+  ]
+}

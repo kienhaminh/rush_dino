@@ -1,8 +1,7 @@
-/// Relative paths of bundled skill files (relative to `~/.rushdino/skills/`).
+/// Relative paths of synced skill files (relative to `~/.rushdino/skills/`).
 ///
-/// These are downloaded from GitHub on first run via `asset_sync::seed_bundled_assets`
+/// These are downloaded from GitHub on first run via `asset_sync::sync_bundled_assets`
 /// and cached in `~/.rushdino/skills/<relative_path>`.
-/// The compile-time `include_str!` embedding has been removed to reduce binary size.
 pub const SKILL_PATHS: &[&str] = &[
     "skill-creator/SKILL.md",
     "skill-creator/agents/grader.md",
@@ -24,7 +23,90 @@ pub const SKILL_PATHS: &[&str] = &[
     "rushdino-cli/SKILL.md",
 ];
 
-/// A core skill embedded in the binary so first-turn plan guidance is
-/// available before any background asset download completes.
-pub const PLAN_ORCHESTRATION_SKILL_PATH: &str = "plan-orchestration/SKILL.md";
+macro_rules! embedded {
+    ($($path:literal,)*) => {
+        &[$(($path, include_str!(concat!("skills/", $path))),)*]
+    };
+}
+
+/// Skill files built into the binary, installed before any network sync so
+/// they are available on the first turn and offline. `(relative path, content)`.
+pub const EMBEDDED_SKILL_FILES: &[(&str, &str)] = embedded![
+    "NOTICE.md",
+    "plan-orchestration/SKILL.md",
+    "code-review/SKILL.md",
+    "code-review/evals/suite.json",
+    "codebase-design/SKILL.md",
+    "codebase-design/evals/suite.json",
+    "diagnosing-bugs/SKILL.md",
+    "diagnosing-bugs/evals/suite.json",
+    "handoff/SKILL.md",
+    "handoff/evals/suite.json",
+    "implement/SKILL.md",
+    "implement/evals/suite.json",
+    "library-research/SKILL.md",
+    "library-research/evals/suite.json",
+    "project-glossary/SKILL.md",
+    "project-glossary/evals/suite.json",
+    "prototype/SKILL.md",
+    "prototype/evals/suite.json",
+    "resolving-merge-conflicts/SKILL.md",
+    "resolving-merge-conflicts/evals/suite.json",
+    "retro/SKILL.md",
+    "retro/evals/suite.json",
+    "spec-authoring/SKILL.md",
+    "spec-authoring/evals/suite.json",
+    "spec-bootstrap/SKILL.md",
+    "spec-bootstrap/evals/suite.json",
+    "spec-grilling/SKILL.md",
+    "spec-grilling/evals/suite.json",
+    "spec-verification/SKILL.md",
+    "spec-verification/evals/suite.json",
+    "testing/SKILL.md",
+    "testing/evals/suite.json",
+    "triage/SKILL.md",
+    "triage/evals/suite.json",
+    "writing/SKILL.md",
+    "writing/evals/suite.json",
+];
+
+/// Embedded skills that ship a Suite at `<name>/evals/suite.json`.
+pub const SUITE_SKILLS: &[&str] = &[
+    "code-review",
+    "codebase-design",
+    "diagnosing-bugs",
+    "handoff",
+    "implement",
+    "library-research",
+    "project-glossary",
+    "prototype",
+    "resolving-merge-conflicts",
+    "retro",
+    "spec-authoring",
+    "spec-bootstrap",
+    "spec-grilling",
+    "spec-verification",
+    "testing",
+    "triage",
+    "writing",
+];
+
 pub const PLAN_ORCHESTRATION_SKILL: &str = include_str!("skills/plan-orchestration/SKILL.md");
+
+/// The embedded Suite of skill `name`, as `{description, inputs}` JSON.
+pub fn embedded_suite(name: &str) -> Option<&'static str> {
+    let path = format!("{name}/evals/suite.json");
+    EMBEDDED_SKILL_FILES
+        .iter()
+        .find(|(p, _)| *p == path)
+        .map(|(_, content)| *content)
+}
+
+/// Whether `name` is a skill RushDino ships, embedded or synced.
+pub fn is_bundled(name: &str) -> bool {
+    EMBEDDED_SKILL_FILES
+        .iter()
+        .map(|(path, _)| *path)
+        .chain(SKILL_PATHS.iter().copied())
+        .any(|path| path.split('/').next() == Some(name))
+}

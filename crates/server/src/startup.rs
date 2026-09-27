@@ -185,6 +185,13 @@ impl ServerServices {
         {
             tracing::warn!(%error, "trial sweep failed");
         }
+        if let Err(error) = rushdino_agent::experiments::seed_skill_suites(
+            &rushdino_agent::experiments::SuiteStore::new(runtime_state.pool()),
+        )
+        .await
+        {
+            tracing::warn!(%error, "skill suites not seeded");
+        }
         // Reconcile stale runs in the background so it doesn't block server startup.
         let runtime_bg = runtime_state.agent_runtime();
         tokio::spawn(async move {

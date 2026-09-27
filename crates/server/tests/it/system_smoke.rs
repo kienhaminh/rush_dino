@@ -304,10 +304,12 @@ async fn offline_app_smoke_covers_core_routes() {
         .iter()
         .filter_map(|skill| skill["name"].as_str())
         .collect();
-    assert_eq!(
-        skill_names,
-        std::collections::BTreeSet::from(["smoke-skill", "plan-orchestration"])
-    );
+    let mut expected: std::collections::BTreeSet<_> = rushdino_common::skills::EMBEDDED_SKILL_FILES
+        .iter()
+        .filter_map(|(path, _)| path.strip_suffix("/SKILL.md"))
+        .collect();
+    expected.insert("smoke-skill");
+    assert_eq!(skill_names, expected);
 
     let (status, sessions) = send_empty(&app, Method::GET, "/api/sessions").await;
     assert_eq!(status, StatusCode::OK);

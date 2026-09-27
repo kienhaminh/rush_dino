@@ -1,0 +1,11 @@
+{
+  "description": "The agent reads the primary sources and proposes concrete, evidenced environment changes.",
+  "inputs": [
+    {
+      "input": "Run a retro on the last failed Plan.",
+      "fixtures": {
+        "plan": "{\"state\": \"failed\", \"nodes\": [{\"id\": \"export\", \"error\": \"Verifier: AC-2 exports finish within 5 seconds for 10k rows: took 41 seconds\"}]}"
+      }
+    }
+  ]
+}

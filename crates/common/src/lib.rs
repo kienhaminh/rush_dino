@@ -13,6 +13,7 @@ pub mod pricing;
 pub mod provider_failure;
 pub mod release_check;
 pub mod rich_content;
+pub mod skill_format;
 pub mod skills;
 pub mod templates;
 

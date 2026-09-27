@@ -83,6 +83,35 @@ pub fn render(inputs: &PinnedInputs) -> String {
     out.join("\n\n")
 }
 
+/// How the PM works in a Project: where its Library lives and which skills
+/// govern research, Specs and Plans.
+pub fn workflow(managed: &Path, linked: &[String]) -> String {
+    let mut out = vec![
+        "# Project Workflow".to_owned(),
+        "You are the PM of this Project. Its Library is the source of truth; Knowledge and \
+         memory never override it."
+            .to_owned(),
+        format!(
+            "- Managed folder `{}`: `glossary.md`, `specs/<slug>.md` (approved, read-only), \
+             `specs/<slug>.draft.md`, `decisions/`, `research/`, `handoffs/`. Write Documents here.",
+            managed.display()
+        ),
+    ];
+    if !linked.is_empty() {
+        let paths: Vec<String> = linked.iter().map(|p| format!("`{p}`")).collect();
+        out.push(format!("- Linked folders: {}.", paths.join(", ")));
+    }
+    out.push(
+        "Before acting on a request, follow the `library-research` skill. A request that is \
+         unclear or conflicts with a Spec or Decision follows `spec-grilling`; one that changes a \
+         Spec's goal, scope or criteria follows `spec-authoring`; generating Specs for the \
+         Project follows `spec-bootstrap`; resolved terms follow `project-glossary`; a Plan that \
+         implements a Spec follows `spec-verification`."
+            .to_owned(),
+    );
+    out.join("\n")
+}
+
 pub fn check_cap(rendered: &str) -> Result<()> {
     let tokens = estimate_tokens(rendered);
     if tokens > PINNED_TOKEN_CAP {
@@ -156,8 +185,21 @@ impl Pins {
         })
     }
 
+    /// The Project's workflow followed by its Pinned Documents.
     pub async fn layer(&self, project: &str) -> Result<String> {
-        Ok(render(&self.inputs(project).await?))
+        let linked: Vec<String> = sqlx::query_scalar(
+            "SELECT path FROM project_folders WHERE project_id = ? ORDER BY created_at",
+        )
+        .bind(project)
+        .fetch_all(&self.pool)
+        .await?;
+        let pinned = render(&self.inputs(project).await?);
+        let workflow = workflow(&self.managed(project), &linked);
+        Ok(if pinned.is_empty() {
+            workflow
+        } else {
+            format!("{workflow}\n\n{pinned}")
+        })
     }
 
     /// Pins a Library file of `project`, refusing one outside its Library or

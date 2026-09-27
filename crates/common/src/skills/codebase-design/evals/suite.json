@@ -1,0 +1,11 @@
+{
+  "description": "The agent uses the module, interface, depth and seam vocabulary and proposes deeper interfaces.",
+  "inputs": [
+    {
+      "input": "Our payment code has a PaymentService, PaymentManager and PaymentHelper that all call each other. How should we restructure it?"
+    },
+    {
+      "input": "Where should the seam go so we can test the email sending without a real mail server?"
+    }
+  ]
+}

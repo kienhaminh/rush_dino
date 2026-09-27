@@ -1,0 +1,14 @@
+{
+  "description": "The agent reviews on separate Standards and Spec axes against a fixed point, citing rules and criterion ids.",
+  "inputs": [
+    {
+      "input": "Review my branch against main.",
+      "fixtures": {
+        "spec": "{\"slug\": \"exports\", \"revisions\": [{\"number\": 1, \"state\": \"approved\", \"content\": \"## Acceptance criteria\\n- AC-1: the file has a header row.\\n- AC-2: exports finish within 5 seconds for 10k rows.\\n\"}]}"
+      }
+    },
+    {
+      "input": "Review the work in progress."
+    }
+  ]
+}

@@ -1,8 +1,9 @@
 ---
 name: rushdino-cli
 description: Use the rushdino CLI to manage RushDino system operations. Covers session management, sending messages to agents, triggering plans, and approving pending requests. Use when you need to interact with the RushDino system programmatically rather than through tool calls.
-category: system
-tags: rushdino, cli, sessions, plans, approvals
+metadata:
+  category: system
+  tags: rushdino, cli, sessions, plans, approvals
 ---
 
 # rushdino CLI Reference
