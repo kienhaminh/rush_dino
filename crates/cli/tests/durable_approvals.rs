@@ -40,7 +40,7 @@ use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use support::{
-    assert_error, cli_env, free_port, head_commit,
+    assert_error, free_port, head_commit,
     process::{
         add_conversation, call, configure, create_project, developer_dir, envelope, lines, rid,
         scrub, sh, supervisor_binary, wait_run, Task,
@@ -527,29 +527,23 @@ async fn command_approvals_are_durable_operator_only_and_release_once() {
     );
     assert_eq!(status, 404, "{denied}");
     assert_error(&denied, "unknown_command");
-    let args = [
-        "approval",
-        "resolve",
-        "--approval-id",
-        &a1_id,
-        "--expected-version",
-        "1",
-        "--decision",
-        "approve",
-    ];
-    let journal = root.join("t1-journal");
-    std::fs::create_dir_all(&journal).unwrap();
-    let out = cli_env(
-        &home,
-        &[
-            ("RUSHDINO_TASK_TOKEN", &t1.token),
-            ("RUSHDINO_TASK_STATE_DIR", journal.to_str().unwrap()),
-        ],
-        &args,
-    )
-    .await;
-    ev.cli("A14.task-cli", &args, &out);
-    assert_error(&out.envelope(), "unknown_command");
+    let (status, out) = th1
+        .post(
+            "/api/commands/v1/invoke",
+            &envelope(
+                "approval.resolve",
+                &rid(),
+                json!({"approvalId": a1_id, "expectedVersion": 1, "decision": "approve"}),
+            ),
+        )
+        .await;
+    ev.record(
+        "A14.task-http",
+        "http",
+        json!({"status": status, "body": out}),
+    );
+    assert_eq!(status, 404, "{out}");
+    assert_error(&out, "unknown_command");
     let mut bound = envelope(
         "approval.resolve",
         &rid(),

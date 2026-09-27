@@ -352,35 +352,25 @@ async fn wait_run(http: &Http, run_id: &str) -> Value {
     run
 }
 
+/// The operator CLI joined to one task with `--task-id`; a task-mode CLI
+/// exists only inside a domain, behind its task channel.
 struct TaskCli {
     home: PathBuf,
-    env: Vec<(String, String)>,
-    _state: tempfile::TempDir,
+    task_id: String,
 }
 
 impl TaskCli {
-    fn new(home: &Path, token: &str) -> Self {
-        let state = tempfile::tempdir().expect("task state");
+    fn new(home: &Path, task_id: &str) -> Self {
         Self {
             home: home.to_path_buf(),
-            env: vec![
-                ("RUSHDINO_TASK_TOKEN".to_owned(), token.to_owned()),
-                (
-                    "RUSHDINO_TASK_STATE_DIR".to_owned(),
-                    state.path().display().to_string(),
-                ),
-            ],
-            _state: state,
+            task_id: task_id.to_owned(),
         }
     }
 
     async fn run(&self, ev: &mut Evidence, case: &str, args: &[&str]) -> support::Cli {
-        let env: Vec<(&str, &str)> = self
-            .env
-            .iter()
-            .map(|(k, v)| (k.as_str(), v.as_str()))
-            .collect();
-        let out = cli_env(&self.home, &env, args).await;
+        let mut args = args.to_vec();
+        args.extend(["--task-id", self.task_id.as_str()]);
+        let out = cli_env(&self.home, &[], &args).await;
         ev.record(
             case,
             "cli",
@@ -431,7 +421,7 @@ async fn project_files_are_read_and_edited_within_task_grants() {
     let (p2, w2, c2) = create_project(&http, "beta", &ws2).await;
     let (t1, run1, token1) = admit(&http, &p1, &c1, "idle").await;
     assert_eq!(wait_run(&http, &run1).await["state"], "completed");
-    let task = TaskCli::new(&home, &token1);
+    let task = TaskCli::new(&home, &t1);
     let as_task = Http::task(port, &token1);
 
     // Discovery: the files scope is executable for the task.
@@ -1321,7 +1311,7 @@ async fn project_files_are_read_and_edited_within_task_grants() {
     let (proxy_port, lost) = lossy_proxy(port).await;
     let client_dir = tempfile::tempdir().expect("client home");
     write_home(client_dir.path(), proxy_port, true, SECRET, None);
-    let lossy = TaskCli::new(client_dir.path(), &token1);
+    let lossy = TaskCli::new(client_dir.path(), &t1);
     let lost_args = [
         "files",
         "write",
@@ -1512,7 +1502,8 @@ async fn project_files_are_read_and_edited_within_task_grants() {
 
     // Cursor pages are stable until the tree changes.
     let paging_conversation = new_conversation(&http, &p1, "paging").await;
-    let (_, paging_run, paging_token) = admit(&http, &p1, &paging_conversation, "idle").await;
+    let (paging_task, paging_run, paging_token) =
+        admit(&http, &p1, &paging_conversation, "idle").await;
     assert_eq!(wait_run(&http, &paging_run).await["state"], "completed");
     let as_pager = Http::task(port, &paging_token);
     let (_, first) = as_pager
@@ -1559,7 +1550,7 @@ async fn project_files_are_read_and_edited_within_task_grants() {
     );
 
     // Artifacts: write from an artifact, read a large file into one.
-    let artifact_cli = TaskCli::new(&home, &paging_token);
+    let artifact_cli = TaskCli::new(&home, &paging_task);
     let put = artifact_cli
         .run(
             &mut ev,

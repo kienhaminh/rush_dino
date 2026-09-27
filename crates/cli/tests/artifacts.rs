@@ -40,7 +40,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use support::{
-    assert_error, cli_env, free_port, head_commit, serve, start_server, write_home, Evidence, Http,
+    assert_error, cli, free_port, head_commit, serve, start_server, write_home, Evidence, Http,
     PROVIDER_KEY,
 };
 
@@ -402,12 +402,6 @@ async fn artifacts_are_immutable_scoped_bounded_and_recoverable() {
         assert_eq!(wait_run(&http, &task.run).await["state"], "completed");
     }
     let (ah, bh, ch) = (a.http(port), b.http(port), c.http(port));
-    let a_state = tempfile::tempdir().expect("task state");
-    let a_state_dir = a_state.path().to_str().unwrap().to_owned();
-    let a_env = [
-        ("RUSHDINO_TASK_TOKEN", a.token.as_str()),
-        ("RUSHDINO_TASK_STATE_DIR", a_state_dir.as_str()),
-    ];
 
     // A21.put: the CLI stores an immutable artifact with a stable hash.
     let hello = "hello world\n";
@@ -422,8 +416,10 @@ async fn artifacts_are_immutable_scoped_bounded_and_recoverable() {
         "text/plain",
         "--display-name",
         "notes.txt",
+        "--task-id",
+        &a.id,
     ];
-    let put_cli = cli_env(home, &a_env, &args).await;
+    let put_cli = cli(home, &args).await;
     ev.cli("A21.put.cli", &args, &put_cli);
     assert_eq!(put_cli.code, 0, "{}\n{}", put_cli.stdout, put_cli.stderr);
     let hello_put = put_cli.envelope();
@@ -531,8 +527,15 @@ async fn artifacts_are_immutable_scoped_bounded_and_recoverable() {
     assert_eq!(read_all(&ah, &bin_id).await, binary);
 
     // A21.get: full reads and explicit ranges carry the whole-file hash.
-    let args = ["artifact", "get", "--artifact-id", &hello_id];
-    let get_cli = cli_env(home, &a_env, &args).await;
+    let args = [
+        "artifact",
+        "get",
+        "--artifact-id",
+        &hello_id,
+        "--task-id",
+        &a.id,
+    ];
+    let get_cli = cli(home, &args).await;
     ev.cli("A21.get.cli", &args, &get_cli);
     assert_eq!(get_cli.code, 0, "{}", get_cli.stderr);
     let got = get_cli.envelope();
@@ -651,7 +654,7 @@ async fn artifacts_are_immutable_scoped_bounded_and_recoverable() {
         "--task-id",
         &b.id,
     ];
-    let joined_b = cli_env(home, &[], &args).await;
+    let joined_b = cli(home, &args).await;
     ev.cli("A21.operator-joined-other", &args, &joined_b);
     assert_eq!(joined_b.code, 4, "{}", joined_b.stdout);
     assert_error(&joined_b.envelope(), "not_found");
@@ -663,12 +666,12 @@ async fn artifacts_are_immutable_scoped_bounded_and_recoverable() {
         "--task-id",
         &a.id,
     ];
-    let joined_a = cli_env(home, &[], &args).await;
+    let joined_a = cli(home, &args).await;
     ev.cli("A21.operator-joined-owner", &args, &joined_a);
     assert_eq!(joined_a.code, 0, "{}", joined_a.stdout);
     assert_eq!(joined_a.envelope()["data"]["content"], hello);
     let args = ["artifact", "list"];
-    let unbound = cli_env(home, &[], &args).await;
+    let unbound = cli(home, &args).await;
     ev.cli("A21.operator-unbound", &args, &unbound);
     assert_eq!(unbound.code, 4, "{}", unbound.stdout);
     assert_error(&unbound.envelope(), "task_not_found");

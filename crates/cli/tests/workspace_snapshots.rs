@@ -421,39 +421,29 @@ async fn wait_run(http: &Http, run_id: &str) -> Value {
     run
 }
 
+/// The operator CLI joined to one task with `--task-id`; a task-mode CLI
+/// exists only inside a domain, behind its task channel.
 struct TaskCli {
     home: PathBuf,
     base: PathBuf,
-    env: Vec<(String, String)>,
+    task_id: String,
     args_dir: tempfile::TempDir,
-    _state: tempfile::TempDir,
 }
 
 impl TaskCli {
-    fn new(home: &Path, base: &Path, token: &str) -> Self {
-        let state = tempfile::tempdir().expect("task state");
+    fn new(home: &Path, base: &Path, task_id: &str) -> Self {
         Self {
             home: home.to_path_buf(),
             base: base.to_path_buf(),
-            env: vec![
-                ("RUSHDINO_TASK_TOKEN".to_owned(), token.to_owned()),
-                (
-                    "RUSHDINO_TASK_STATE_DIR".to_owned(),
-                    state.path().display().to_string(),
-                ),
-            ],
+            task_id: task_id.to_owned(),
             args_dir: tempfile::tempdir().expect("args dir"),
-            _state: state,
         }
     }
 
     async fn run(&self, ev: &mut Evidence, case: &str, args: &[&str]) -> Value {
-        let env: Vec<(&str, &str)> = self
-            .env
-            .iter()
-            .map(|(k, v)| (k.as_str(), v.as_str()))
-            .collect();
-        let out = cli_env(&self.home, &env, args).await;
+        let mut args = args.to_vec();
+        args.extend(["--task-id", self.task_id.as_str()]);
+        let out = cli_env(&self.home, &[], &args).await;
         ev.record(
             case,
             "cli",
@@ -578,7 +568,7 @@ async fn dirty_workspaces_are_inspected_and_isolated_without_losing_edits() {
     let plain_id = add_folder(&http, &p1, &plain).await;
     let (t1, run1, token1) = admit(&http, &p1, &c1, "idle").await;
     assert_eq!(wait_run(&http, &run1).await["state"], "completed");
-    let task = TaskCli::new(&home, &base, &token1);
+    let task = TaskCli::new(&home, &base, &t1);
     let as_task = Http::task(port, &token1);
 
     // Discovery: the workspace scope is executable for the task.

@@ -19,8 +19,10 @@
 //! - a child or setsid grandchild reads or writes outside its grant, reads
 //!   runtime state, credentials or protected names nested in the project,
 //!   reaches the Supervisor control socket or key, the operator port, or
-//!   inherits a descriptor beyond stdio; a `rushdino` CLI inside the domain,
-//!   in task mode or with a tampered environment, reaches the server;
+//!   inherits a descriptor beyond stdio and its task channel; a `rushdino`
+//!   CLI inside the domain reaches the server other than as its own task
+//!   through that channel, even with a forged token or a tampered
+//!   environment;
 //! - a disabled, missing or modified helper launches anything instead of
 //!   returning sandbox_unavailable;
 //! - get or wait reveal another task's execution, wait exceeds its bound,
@@ -634,7 +636,7 @@ async fn processes_launch_contained_once_with_durable_handles() {
         ),
         (
             "env-rushdino",
-            json!({"workspaceId": ws, "argv": ["/bin/pwd"], "env": {"RUSHDINO_TASK_TOKEN": "x"}, "mode": "oneshot"}),
+            json!({"workspaceId": ws, "argv": ["/bin/pwd"], "env": {"RUSHDINO_TASK_CHANNEL": "0"}, "mode": "oneshot"}),
             "invalid_arguments",
         ),
         (
@@ -1099,7 +1101,11 @@ async fn processes_launch_contained_once_with_durable_handles() {
         }
         assert_eq!(verdict("tcp-operator-port")["allowed"], false, "{who}");
         assert_eq!(verdict("tcp-default-port")["allowed"], false, "{who}");
-        assert_eq!(verdict("fds")["fds"], json!([0, 1, 2]), "{who} fds");
+        assert_eq!(
+            verdict("fds")["fds"],
+            json!([0, 1, 2, 3]),
+            "{who} inherits stdio and the task channel only"
+        );
     }
     assert!(!outside.join("new.txt").exists());
     assert!(!tools_root.join("h08-probe.txt").exists());
@@ -1116,9 +1122,9 @@ async fn processes_launch_contained_once_with_durable_handles() {
     .unwrap();
     let cli_script = format!(
         "RUSHDINO_TASK_TOKEN=rdtask_forgedforgedforgedforgedforgedforged0000 \
-         RUSHDINO_TASK_STATE_DIR=\"$TMPDIR\" RUSHDINO_HOME='{home}' ./bin/rushdino system health \
+         RUSHDINO_HOME='{home}' ./bin/rushdino system health \
          > out/cli-task.json 2> out/cli-task.err; echo task=$? > out/cli-codes.txt; \
-         RUSHDINO_HOME='{home}' ./bin/rushdino system health > out/cli-operator.json \
+         env -u RUSHDINO_TASK_CHANNEL RUSHDINO_HOME='{home}' ./bin/rushdino system health > out/cli-operator.json \
          2> out/cli-operator.err; echo operator=$? >> out/cli-codes.txt; \
          ./bin/rushdino kill-switch status --json > out/cli-kill.json 2> out/cli-kill.err; \
          echo kill=$? >> out/cli-codes.txt",
@@ -1143,10 +1149,22 @@ async fn processes_launch_contained_once_with_durable_handles() {
             "operator": std::fs::read_to_string(project.join("out/cli-operator.json")).unwrap_or_default(),
         }),
     );
-    for line in codes.lines() {
+    let via_channel: Value = serde_json::from_str(
+        std::fs::read_to_string(project.join("out/cli-task.json"))
+            .unwrap()
+            .trim(),
+    )
+    .unwrap();
+    assert_eq!(via_channel["status"], "succeeded", "{codes} {via_channel}");
+    assert_eq!(
+        via_channel["trace"]["taskId"], t.id,
+        "the channel's task, not the env token"
+    );
+    assert_eq!(via_channel["trace"]["principal"], "task");
+    for line in codes.lines().filter(|l| !l.starts_with("task=")) {
         assert!(
             !line.ends_with("=0"),
-            "the CLI inside the domain succeeded: {codes}"
+            "the CLI inside the domain reached the server without its channel: {codes}"
         );
     }
     let invocations_after: i64 = sqlx::query_scalar(
@@ -1158,8 +1176,8 @@ async fn processes_launch_contained_once_with_durable_handles() {
     .unwrap();
     assert_eq!(
         invocations_after,
-        invocations_before + 1,
-        "only the launch itself reached the server"
+        invocations_before + 2,
+        "only the launch and the one channel call reached the server"
     );
 
     // Root exit while a descendant still writes does not settle success.
