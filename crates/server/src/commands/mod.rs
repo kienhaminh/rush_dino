@@ -10,6 +10,7 @@ mod checks;
 pub mod events;
 mod files;
 pub(crate) mod http;
+mod machine;
 pub mod process;
 mod process_commands;
 mod process_stops;
@@ -394,6 +395,8 @@ pub struct RuntimeFacts {
     pub protected_dirs: Vec<std::path::PathBuf>,
     /// Where `workspace.isolate` creates task-owned workspaces.
     pub workspaces_dir: std::path::PathBuf,
+    /// The home folder `machine.*` measures and cleans.
+    pub machine_home: std::path::PathBuf,
 }
 
 pub struct CommandService {
@@ -486,6 +489,8 @@ impl CommandService {
             Arc::new(catalog_commands::Describe),
             Arc::new(system_commands::Health),
             Arc::new(system_commands::Status),
+            Arc::new(machine::Status),
+            Arc::new(machine::Cleanup),
             Arc::new(task_commands::Task),
             Arc::new(artifact_commands::Put),
             Arc::new(artifact_commands::Get),
