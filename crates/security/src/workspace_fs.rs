@@ -64,6 +64,11 @@ pub fn is_protected_name(name: &str) -> bool {
         || name.contains(TEMP_MARKER)
 }
 
+/// True when any component of a `/`-separated relative path is protected.
+pub fn is_protected_path(path: &str) -> bool {
+    path.split('/').any(is_protected_name)
+}
+
 /// A workspace-relative path that has passed lexical checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelPath {
@@ -138,6 +143,14 @@ impl EntryKind {
     }
 }
 
+/// What a path is, seen without following it.
+#[derive(Debug, Clone)]
+pub struct Inspected {
+    pub kind: EntryKind,
+    pub mode: u32,
+    pub size: u64,
+}
+
 #[derive(Debug, Clone)]
 pub struct Entry {
     pub path: String,
@@ -153,6 +166,26 @@ impl WorkspaceRoot {
     /// Opens a granted root. A root that is, or lies inside, a protected
     /// directory is refused.
     pub fn open(root: &Path, protected_dirs: &[PathBuf]) -> FsResult<Self> {
+        Self::open_checked(root, protected_dirs, true)
+    }
+
+    /// Opens a root the runtime created inside its own state. Only that exact
+    /// directory is granted: its path may contain no link, and protected
+    /// directories stay refused below it.
+    pub fn open_owned(root: &Path, protected_dirs: &[PathBuf]) -> FsResult<Self> {
+        if root.canonicalize().ok().as_deref() != Some(root) {
+            return Err(FsError::Denied(
+                "the runtime workspace path is not canonical".into(),
+            ));
+        }
+        Self::open_checked(root, protected_dirs, false)
+    }
+
+    fn open_checked(
+        root: &Path,
+        protected_dirs: &[PathBuf],
+        refuse_inside: bool,
+    ) -> FsResult<Self> {
         let canonical = root
             .canonicalize()
             .map_err(|_| FsError::NotFound("the workspace folder does not exist".into()))?;
@@ -164,7 +197,7 @@ impl WorkspaceRoot {
             let Ok(dir) = dir.canonicalize() else {
                 continue;
             };
-            if canonical.starts_with(&dir) {
+            if refuse_inside && canonical.starts_with(&dir) {
                 return Err(FsError::Denied(
                     "the workspace folder is inside protected runtime state".into(),
                 ));
@@ -314,6 +347,32 @@ impl WorkspaceRoot {
         let (mut file, _) = Self::open_file(&dir, name)?
             .ok_or_else(|| FsError::NotFound("the file does not exist".into()))?;
         Self::read_open(&mut file)
+    }
+
+    /// The entry at `path` without following it; `None` when it is absent.
+    pub fn inspect(&self, path: &RelPath) -> FsResult<Option<Inspected>> {
+        let dir = match self.open_parent(path) {
+            Ok(dir) => dir,
+            Err(FsError::NotFound(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let (_, name) = path.split();
+        let stat = match rustix::fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(stat) => stat,
+            Err(Errno::NOENT) => return Ok(None),
+            Err(errno) => return Err(errno.into()),
+        };
+        let kind = match FileType::from_raw_mode(stat.st_mode) {
+            FileType::RegularFile => EntryKind::File,
+            FileType::Directory => EntryKind::Directory,
+            FileType::Symlink => EntryKind::Symlink,
+            _ => EntryKind::Other,
+        };
+        Ok(Some(Inspected {
+            kind,
+            mode: stat.st_mode as u32 & 0o7777,
+            size: stat.st_size as u64,
+        }))
     }
 
     /// Replaces or creates one file atomically when `condition` holds at the

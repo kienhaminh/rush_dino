@@ -14,8 +14,8 @@ use sha2::{Digest, Sha256};
 
 use super::{
     artifact_store::{reference, Encoding, NewArtifact},
-    parse_arguments,
-    tasks::{self, TaskBinding},
+    parse_arguments, tasks,
+    workspaces::{resolve, task_of, RootSpec},
     CommandHandler, Invocation,
 };
 
@@ -32,7 +32,7 @@ pub(super) struct Read;
 pub(super) struct Write;
 pub(super) struct Patch;
 
-fn fs_error(error: FsError) -> CommandError {
+pub(super) fn fs_error(error: FsError) -> CommandError {
     match error {
         FsError::Denied(message) => CommandError::new(ErrorCode::PathDenied, message),
         FsError::NotFound(message) => CommandError::new(ErrorCode::NotFound, message),
@@ -53,52 +53,14 @@ fn fs_error(error: FsError) -> CommandError {
     }
 }
 
-fn workspace_not_found(id: &str) -> CommandError {
-    CommandError::new(
-        ErrorCode::NotFound,
-        "no workspace with this id belongs to the task's project",
-    )
-    .with_details(json!({"workspaceId": id}))
-}
-
-fn task_of<'a>(call: &Invocation<'a>) -> Result<&'a TaskBinding, CommandError> {
-    call.task.ok_or_else(|| {
-        CommandError::new(
-            ErrorCode::TaskNotFound,
-            "file commands run inside a task; pass --task-id or use a task credential",
-        )
-    })
-}
-
-/// The task and root a file command acts in; the folder is looked up on
-/// every call so removing it from the project ends access.
-async fn workspace(
-    call: &Invocation<'_>,
-    workspace_id: &str,
-) -> Result<(TaskBinding, PathBuf), CommandError> {
-    let task = task_of(call)?.clone();
-    let path: Option<String> =
-        sqlx::query_scalar("SELECT path FROM project_folders WHERE id = ? AND project_id = ?")
-            .bind(workspace_id)
-            .bind(&task.project_id)
-            .fetch_optional(call.tasks.pool())
-            .await
-            .map_err(|error| {
-                tracing::error!(%error, "workspace lookup failed");
-                CommandError::new(ErrorCode::ExecutionFailed, "workspace lookup failed")
-            })?;
-    let path = path.ok_or_else(|| workspace_not_found(workspace_id))?;
-    Ok((task, PathBuf::from(path)))
-}
-
 /// Runs a filesystem operation off the async runtime.
 async fn blocking<T: Send + 'static>(
-    root: PathBuf,
+    root: RootSpec,
     protected: Vec<PathBuf>,
     operation: impl FnOnce(&WorkspaceRoot) -> Result<T, FsError> + Send + 'static,
 ) -> Result<T, CommandError> {
     tokio::task::spawn_blocking(move || {
-        let root = WorkspaceRoot::open(&root, &protected)?;
+        let root = root.open(&protected)?;
         operation(&root)
     })
     .await
@@ -190,7 +152,7 @@ impl CommandHandler for Find {
     async fn run(&self, call: &Invocation<'_>, arguments: Value) -> Result<Value, CommandError> {
         let arguments: FindArguments = parse_arguments(arguments)?;
         let limit = page_limit(arguments.limit)?;
-        let (_, root) = workspace(call, &arguments.workspace_id).await?;
+        let root = resolve(call, &arguments.workspace_id).await?.root;
         let pattern = arguments.pattern.unwrap_or_else(|| "**".to_owned());
         let (entries, truncated) = blocking(root, call.runtime.protected_dirs.clone(), |root| {
             root.walk(MAX_WALK)
@@ -310,7 +272,7 @@ impl CommandHandler for Search {
                 "query must be non-empty text within one line",
             ));
         }
-        let (_, root) = workspace(call, &arguments.workspace_id).await?;
+        let root = resolve(call, &arguments.workspace_id).await?.root;
         let (query, glob) = (arguments.query.clone(), arguments.glob.clone());
         let found = blocking(root, call.runtime.protected_dirs.clone(), move |root| {
             scan(root, &query, glob.as_deref())
@@ -373,7 +335,7 @@ impl CommandHandler for Read {
             return Err(CommandError::invalid(format!("maxBytes must be 1-{page}")));
         }
         let offset = arguments.offset_bytes.unwrap_or(0);
-        let (_, root) = workspace(call, &arguments.workspace_id).await?;
+        let root = resolve(call, &arguments.workspace_id).await?.root;
         let path = arguments.path.clone();
         let (path, read) = blocking(root, call.runtime.protected_dirs.clone(), move |root| {
             let path = root.relative(&path)?;
@@ -482,14 +444,15 @@ async fn apply(
     condition: WriteCondition,
     build: Build,
 ) -> Result<Applied, CommandError> {
-    let (task, root) = workspace(call, workspace_id).await?;
+    let target = resolve(call, workspace_id).await?;
+    let (task, root) = (target.task, target.root);
     let pool = call.tasks.shared_pool();
     let protected = call.runtime.protected_dirs.clone();
     let request_id = call.request_id.to_owned();
     let workspace_id = workspace_id.to_owned();
     let runtime = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || {
-        let root = WorkspaceRoot::open(&root, &protected).map_err(fs_error)?;
+        let root = root.open(&protected).map_err(fs_error)?;
         let rel = root.relative(&path).map_err(fs_error)?;
         let (bytes, extra) = match &condition {
             WriteCondition::Digest(expected) => {

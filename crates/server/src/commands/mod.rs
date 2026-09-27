@@ -9,6 +9,11 @@ mod redaction;
 mod system_commands;
 mod task_commands;
 pub mod tasks;
+mod workspace_commands;
+mod workspace_git;
+mod workspace_isolate;
+mod workspace_state;
+mod workspaces;
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -26,7 +31,7 @@ pub use tasks::{TaskBinding, TaskStore};
 
 const MAX_ARGUMENT_BYTES: usize = 64 * 1024;
 const MAX_REQUEST_ID_LEN: usize = 128;
-pub(crate) const AGENT_CAPABILITIES: [&str; 9] = [
+pub(crate) const AGENT_CAPABILITIES: [&str; 11] = [
     "catalog.read",
     "system.read",
     "exec.process",
@@ -36,6 +41,8 @@ pub(crate) const AGENT_CAPABILITIES: [&str; 9] = [
     "artifact.write",
     "files.read",
     "files.write",
+    "workspace.read",
+    "workspace.isolate",
 ];
 const DELEGATED_CAPABILITIES: [&str; 2] = ["catalog.read", "system.read"];
 
@@ -307,6 +314,8 @@ pub struct RuntimeFacts {
     pub kill_switch: Arc<rushdino_agent::safety::KillSwitch>,
     /// Runtime state no file command may expose, even inside a project root.
     pub protected_dirs: Vec<std::path::PathBuf>,
+    /// Where `workspace.isolate` creates task-owned workspaces.
+    pub workspaces_dir: std::path::PathBuf,
 }
 
 pub struct CommandService {
@@ -336,6 +345,9 @@ impl CommandService {
             Arc::new(files::Read),
             Arc::new(files::Write),
             Arc::new(files::Patch),
+            Arc::new(workspace_commands::Status),
+            Arc::new(workspace_commands::Diff),
+            Arc::new(workspace_isolate::Isolate),
         ];
         let registry = Registry::build(
             Arc::new(Catalog::compiled().clone()),

@@ -2850,6 +2850,469 @@
           }
         }
       ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "workspace.diff",
+        "workspace.isolate"
+      ],
+      "id": "workspace.status",
+      "scope": "workspace",
+      "purpose": "Report a workspace's repository state and a bounded manifest of uncommitted changes with digests.",
+      "fits": [
+        "You need to know whether a checkout is dirty before isolating it.",
+        "You need the changed paths and their SHA-256 digests, including binary files."
+      ],
+      "doesNotFit": [
+        "You need the content of a change; use workspace.diff.",
+        "You need one file's bytes; use files.read."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "workspace.read",
+        "files.read"
+      ],
+      "resources": [
+        {
+          "resource": "workspace",
+          "selector": "workspaceId: a folder of the task's project, or a workspace this task isolated; resolved on every call"
+        },
+        {
+          "resource": "repository",
+          "selector": "only the folder's own .git; parent repositories, hooks, filters, fsmonitor, global and system config are never used"
+        }
+      ],
+      "preconditions": [
+        "the task grant holds workspace.read and files.read"
+      ],
+      "approval": "none within the task grant",
+      "idempotency": "repeatable observation; a fresh requestId reads current state",
+      "recovery": "On limit_exceeded the checkout is larger than one scan; inspect a narrower folder. Unsupported entries carry a reason instead of content.",
+      "completionSignals": [
+        "status succeeded with data.snapshot.digest",
+        "data.truncated false once every change is listed"
+      ],
+      "artifactPolicy": "Up to limit changes inline (default 200, at most 500); totalChanges counts all. Repository config values such as remote URLs are never reported.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "A project folder id or an isolated workspace id of the task"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "description": "Changes to list, default 200"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workspaceId"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "project_folder",
+              "isolated"
+            ]
+          },
+          "repository": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "kind git, headCommit, branch, detached; null without a repository of its own"
+          },
+          "baseSnapshotId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceWorkspaceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dirty": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "null when there is no base to compare with"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "path, change (modified|added|deleted|mode_changed|type_changed), supported, reason, binary, size, digest, mode, baseDigest, baseSize, baseMode"
+            }
+          },
+          "totalChanges": {
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "excluded": {
+            "type": "array",
+            "description": "Committed paths outside snapshots, with a reason such as protected_path, symlink, gitlink or too_large"
+          },
+          "snapshot": {
+            "type": "object",
+            "description": "digest identifying the compared state"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "the workspace is not a folder of the task's project or a workspace this task isolated"
+        },
+        {
+          "code": "limit_exceeded",
+          "when": "the workspace holds more than 20000 files or 1 GiB to scan"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "limit is out of range"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Show uncommitted changes of a folder",
+          "arguments": {
+            "workspaceId": "fld_1"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "artifact.get"
+      ],
+      "id": "workspace.diff",
+      "scope": "workspace",
+      "purpose": "Store a unified diff of a workspace against HEAD or an isolation snapshot as an artifact, with per-file base and current digests.",
+      "fits": [
+        "You need to review what changed in an isolated workspace.",
+        "You need what changed in the checkout since it was isolated; pass baseSnapshotId."
+      ],
+      "doesNotFit": [
+        "You only need the list of changed paths; use workspace.status.",
+        "You need to apply a diff to another workspace."
+      ],
+      "effects": [
+        "observation",
+        "orchestration_mutation"
+      ],
+      "requiredCapabilities": [
+        "workspace.read",
+        "files.read"
+      ],
+      "resources": [
+        {
+          "resource": "workspace",
+          "selector": "workspaceId: a folder of the task's project, or a workspace this task isolated; resolved on every call"
+        },
+        {
+          "resource": "snapshot",
+          "selector": "baseSnapshotId: a snapshot this task created from the same workspace"
+        }
+      ],
+      "preconditions": [
+        "the task grant holds workspace.read and files.read",
+        "a project folder without baseSnapshotId has its own Git repository"
+      ],
+      "approval": "none within the task grant",
+      "idempotency": "repeatable observation; each call stores a new diff artifact",
+      "recovery": "On not_found for baseSnapshotId the snapshot belongs to another task or does not exist; use workspace.status for the workspace's own base.",
+      "completionSignals": [
+        "status succeeded with data.artifact when data.files is not empty",
+        "data.truncated false when every change has text or metadata"
+      ],
+      "artifactPolicy": "The diff text is a text/x-diff task artifact read with artifact.get; its provenance records the workspace and base. Binary, linked, oversize or unsupported entries carry metadata and digests without hunks. At most 500 files are listed and 8 MiB of text rendered.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "A project folder id or an isolated workspace id of the task"
+          },
+          "baseSnapshotId": {
+            "type": "string",
+            "description": "Compare against this snapshot instead of HEAD (isolated workspaces always use their own)"
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 256,
+            "description": "Relative files or directories to include"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workspaceId"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "base": {
+            "type": "object",
+            "description": "kind head or snapshot, commit, snapshotId"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "path, change, reason, binary, hunks, baseDigest, currentDigest, baseSize, currentSize, baseMode, currentMode"
+            }
+          },
+          "totalFiles": {
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "artifact": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Reference to the diff text"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "the workspace or snapshot is not visible to the task"
+        },
+        {
+          "code": "path_denied",
+          "when": "a path uses `..`, leaves the workspace or names a protected path"
+        },
+        {
+          "code": "limit_exceeded",
+          "when": "the workspace is too large to scan, or the diff would exceed the task's artifact storage"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "the folder has no repository and no baseSnapshotId, or the snapshot was taken from another workspace"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Diff an isolated workspace against its base",
+          "arguments": {
+            "workspaceId": "iws_1"
+          }
+        },
+        {
+          "description": "Diff selected paths of a folder against HEAD",
+          "arguments": {
+            "workspaceId": "fld_1",
+            "paths": [
+              "src"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "workspace.status",
+        "workspace.diff",
+        "files.patch"
+      ],
+      "id": "workspace.isolate",
+      "scope": "workspace",
+      "purpose": "Create a task-owned copy of a Git project folder at HEAD plus selected uncommitted changes, with an immutable base manifest; the source is not changed.",
+      "fits": [
+        "You want to edit without touching the user's checkout or losing their uncommitted work.",
+        "You need a reproducible base to diff your changes against."
+      ],
+      "doesNotFit": [
+        "You only need to read files; use files.read on the folder.",
+        "The folder has no Git repository of its own."
+      ],
+      "effects": [
+        "project_modification",
+        "orchestration_mutation"
+      ],
+      "requiredCapabilities": [
+        "workspace.isolate",
+        "files.read"
+      ],
+      "resources": [
+        {
+          "resource": "workspace",
+          "selector": "workspaceId: a folder of the task's project, or a workspace this task isolated; resolved on every call"
+        },
+        {
+          "resource": "isolated workspace",
+          "selector": "a new runtime-owned directory granted to this task only; its parent is not granted and it carries no Git metadata"
+        }
+      ],
+      "preconditions": [
+        "the task grant holds workspace.isolate and files.read",
+        "the folder has its own Git repository",
+        "every selected change is a regular file of at most 16 MiB whose mode is unchanged"
+      ],
+      "approval": "none within the task grant",
+      "idempotency": "requestId identifies one isolation; a replay returns the same workspace and snapshot",
+      "recovery": "On unsupported_snapshot nothing was created; details.unsupported lists each path and reason. Deselect those paths with selectedPaths or ask the user to resolve them.",
+      "completionSignals": [
+        "status succeeded with data.workspaceId and data.baseSnapshotId"
+      ],
+      "artifactPolicy": "The base manifest (path, mode, SHA-256, size, source) is a JSON task artifact; its digest is data.manifestSha256. Files are copied byte for byte, never redacted. Protected paths are excluded and listed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "A project folder id of the task's project"
+          },
+          "selectedPaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 256,
+            "description": "Changed files or directories to carry over; default all uncommitted changes"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workspaceId"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "The new isolated workspace"
+          },
+          "sourceWorkspaceId": {
+            "type": "string"
+          },
+          "baseSnapshotId": {
+            "type": "string"
+          },
+          "headCommit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entries": {
+            "type": "integer"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "selected": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "leftBehind": {
+            "type": "array",
+            "description": "Uncommitted changes not carried over; their HEAD content is used"
+          },
+          "leftBehindTotal": {
+            "type": "integer"
+          },
+          "excluded": {
+            "type": "array",
+            "description": "Committed protected paths not copied"
+          },
+          "manifestSha256": {
+            "type": "string"
+          },
+          "manifestArtifact": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "unsupported_snapshot",
+          "when": "the folder has no repository of its own, or a selected change or committed entry is a link, gitlink, mode change, special or oversize file"
+        },
+        {
+          "code": "content_conflict",
+          "when": "a file changed while it was being copied"
+        },
+        {
+          "code": "not_found",
+          "when": "the workspace is not a folder of the task's project"
+        },
+        {
+          "code": "path_denied",
+          "when": "a selected path uses `..` or names a protected path"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "a selected path matches no uncommitted change, or the workspace is already isolated"
+        },
+        {
+          "code": "limit_exceeded",
+          "when": "the repository is too large to scan"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Isolate the checkout with all uncommitted changes",
+          "arguments": {
+            "workspaceId": "fld_1"
+          }
+        },
+        {
+          "description": "Isolate carrying only changes under src",
+          "arguments": {
+            "workspaceId": "fld_1",
+            "selectedPaths": [
+              "src"
+            ]
+          }
+        }
+      ]
     }
   ]
 }

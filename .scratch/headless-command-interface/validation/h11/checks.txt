@@ -1,0 +1,10 @@
+# Gate output at e87c5967 (cargo check / clippy / test tails)
+$ cargo check --workspace
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.48s
+$ cargo clippy --workspace -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.34s
+$ cargo test --workspace
+aggregate: 481 passed; 0 failed; 0 ignored
+$ cargo test -p rushdino-cli --test workspace_snapshots
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+# Mutation check: adding a plain `git status` to Repo::head made the E2E fail with "source or .git changed" (.git/index rewritten).
