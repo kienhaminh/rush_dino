@@ -1,12 +1,14 @@
-//! Confined `exec.process`: the Supervisor backend, persisted executions
-//! and their observation.
+//! Confined `exec.process`: the Supervisor backend, persisted executions,
+//! their observation, session input and the one stop path every trigger
+//! uses.
 mod backend;
+mod sessions;
 mod store;
 
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub use backend::Backend;
@@ -17,15 +19,26 @@ use sqlx::{sqlite::SqliteRow, Row};
 pub use store::ExecutionStore;
 pub(crate) use store::{page, Intent, Observation, TERMINAL};
 
+/// Why a domain is being stopped; the Supervisor journals the same reason.
+pub(crate) mod reason {
+    pub const CANCEL: &str = "cancel";
+    pub const DEADLINE: &str = "deadline";
+    pub const PARENT_ABORT: &str = "parent_abort";
+    pub const GRANT_REVOKED: &str = "grant_revoked";
+    pub const KILL_SWITCH: &str = "kill_switch";
+}
+
 use super::TaskBinding;
 
 const OBSERVE: Duration = Duration::from_millis(100);
+const RESEND_STOP: Duration = Duration::from_secs(1);
 const UNREACHABLE_LIMIT: u32 = 50;
 pub(crate) const BACKEND: &str = "seatbelt_label";
 
 pub struct ProcessService {
     pub(crate) backend: Backend,
     pub(crate) store: ExecutionStore,
+    sessions: sessions::Locks,
 }
 
 /// A validated launch, ready for intent.
@@ -36,6 +49,9 @@ pub(crate) struct Launch {
     pub argv: Vec<String>,
     pub env: std::collections::BTreeMap<String, String>,
     pub timeout_ms: u64,
+    pub session: bool,
+    /// The task's own deadline; the execution never outlives it.
+    pub task_deadline: chrono::DateTime<chrono::Utc>,
 }
 
 fn unavailable(detail: impl Into<String>) -> CommandError {
@@ -48,7 +64,11 @@ fn unavailable(detail: impl Into<String>) -> CommandError {
 
 impl ProcessService {
     pub fn new(backend: Backend, store: ExecutionStore) -> Self {
-        Self { backend, store }
+        Self {
+            backend,
+            store,
+            sessions: sessions::Locks::default(),
+        }
     }
 
     /// Settles what a previous server left behind and resumes watching
@@ -99,24 +119,46 @@ impl ProcessService {
             CommandError::invalid(format!("the workspace cannot be granted: {error}"))
         })?;
         let id = format!("exe_{}", uuid::Uuid::new_v4().simple());
+        let session_id = launch
+            .session
+            .then(|| format!("ses_{}", uuid::Uuid::new_v4().simple()));
         let output_max = self.backend.config().output_max_bytes;
-        let deadline_at =
-            super::tasks::deadline_after(i64::try_from(launch.timeout_ms).unwrap_or(i64::MAX));
-        self.store
-            .insert_intent(&Intent {
-                id: &id,
-                task_id: &task.task_id,
-                invocation_id,
-                request_id,
-                workspace_id,
-                argv: &launch.argv,
-                cwd: &launch.relative_cwd,
-                env_names: launch.env.keys().map(String::as_str).collect(),
-                timeout_ms: launch.timeout_ms,
-                deadline_at: &deadline_at,
-                output_max,
-            })
-            .await?;
+        let requested = chrono::Utc::now()
+            + chrono::Duration::milliseconds(i64::try_from(launch.timeout_ms).unwrap_or(i64::MAX));
+        let clamped = launch.task_deadline < requested;
+        let deadline = requested.min(launch.task_deadline);
+        let timeout_ms = if clamped {
+            u64::try_from((deadline - chrono::Utc::now()).num_milliseconds())
+                .unwrap_or(0)
+                .max(1)
+        } else {
+            launch.timeout_ms
+        };
+        let deadline_at = deadline.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let admitted = self
+            .store
+            .admit_intent(
+                &Intent {
+                    id: &id,
+                    task_id: &task.task_id,
+                    invocation_id,
+                    request_id,
+                    workspace_id,
+                    argv: &launch.argv,
+                    cwd: &launch.relative_cwd,
+                    env_names: launch.env.keys().map(String::as_str).collect(),
+                    timeout_ms,
+                    deadline_at: &deadline_at,
+                    output_max,
+                    session_id: session_id.as_deref(),
+                },
+                self.backend.config().max_active_per_task,
+            )
+            .await;
+        if let Err(error) = admitted {
+            let _ = std::fs::remove_dir_all(&scratch);
+            return Err(error);
+        }
         let mut env = launch.env.clone();
         env.insert("PATH".into(), "/usr/bin:/bin:/usr/sbin:/sbin".into());
         env.insert("HOME".into(), scratch.join("home").display().to_string());
@@ -136,8 +178,9 @@ impl ProcessService {
                     "argv": launch.argv,
                     "cwd": launch.cwd,
                     "env": env,
-                    "timeout_ms": launch.timeout_ms,
+                    "timeout_ms": timeout_ms,
                     "output_max": output_max,
+                    "session": launch.session,
                     "profile": policy.profile,
                     "grant_sha256": policy.grant_sha256,
                 }),
@@ -174,23 +217,29 @@ impl ProcessService {
             }
         };
         let receipt = &status["receipt"];
-        self.store
+        let state = self
+            .store
             .record_launch(&id, receipt, &helper_sha256)
             .await?;
         let launched = receipt["launch"]["outcome"] == "launched";
         if launched {
+            if state == "cancel_requested" {
+                self.deliver_stop(&task.task_id, &id).await;
+            }
             self.watch(id.clone(), task.task_id.clone());
         } else {
             let _ = std::fs::remove_dir_all(&scratch);
         }
         Ok(json!({
             "executionId": id,
-            "sessionId": null,
-            "state": if launched { "running" } else { "failed" },
+            "sessionId": session_id,
+            "mode": if launch.session { "session" } else { "oneshot" },
+            "state": state,
             "launch": receipt["launch"],
             "limits": {
-                "timeoutMs": launch.timeout_ms,
+                "timeoutMs": timeout_ms,
                 "deadlineAt": deadline_at,
+                "clampedToTask": clamped,
                 "outputMaxBytes": output_max,
             },
             "receipt": {
@@ -205,12 +254,14 @@ impl ProcessService {
         }))
     }
 
-    /// Polls the Supervisor until the execution settles; an unreachable
+    /// Polls the Supervisor until the execution settles, repeating a
+    /// requested stop the Supervisor has not started; an unreachable
     /// Supervisor leaves it unknown.
     fn watch(self: &Arc<Self>, id: String, task_id: String) {
         let service = self.clone();
         tokio::spawn(async move {
             let mut misses = 0;
+            let mut stop_sent: Option<Instant> = None;
             loop {
                 tokio::time::sleep(OBSERVE).await;
                 let status = match service.backend.supervisor(&task_id).await {
@@ -243,11 +294,22 @@ impl ProcessService {
                 };
                 misses = 0;
                 let seen = Observation::from_status(&status);
-                if let Err(error) = service.store.observe(&id, &seen).await {
-                    tracing::warn!(%error, id, "execution observation not recorded");
-                    continue;
+                let (state, _) = match service.store.observe(&id, &seen).await {
+                    Ok(stored) => stored,
+                    Err(error) => {
+                        tracing::warn!(%error, id, "execution observation not recorded");
+                        continue;
+                    }
+                };
+                if state == "cancel_requested"
+                    && seen.state == "running"
+                    && stop_sent.is_none_or(|at| at.elapsed() >= RESEND_STOP)
+                {
+                    stop_sent = Some(Instant::now());
+                    service.deliver_stop(&task_id, &id).await;
                 }
-                if TERMINAL.contains(&seen.state) {
+                if TERMINAL.contains(&state.as_str()) {
+                    service.sessions.forget(&id);
                     if let Some(domain) = status["receipt"]["domain"].as_str() {
                         let _ = std::fs::remove_dir_all(scratch_root().join(domain));
                     }
@@ -255,6 +317,65 @@ impl ProcessService {
                 }
             }
         });
+    }
+
+    /// Requests a stop of one execution and asks its Supervisor to start
+    /// the shared graceful-then-forced stop. Returns whether this call made
+    /// the request; a later caller sees the first reason.
+    pub(crate) async fn stop(
+        &self,
+        task_id: &str,
+        id: &str,
+        reason: &str,
+        detail: Option<&str>,
+    ) -> Result<bool, CommandError> {
+        let fenced = self.store.fence(id, reason, detail).await?;
+        if fenced {
+            self.deliver_stop(task_id, id).await;
+        }
+        Ok(fenced)
+    }
+
+    /// Requests a stop of every live execution of a task.
+    pub(crate) async fn stop_task(&self, task_id: &str, reason: &str) {
+        match self.store.fence_task(task_id, reason).await {
+            Ok(ids) => {
+                for id in ids {
+                    self.deliver_stop(task_id, &id).await;
+                }
+            }
+            Err(error) => tracing::error!(%error, task_id, reason, "task stop was not recorded"),
+        }
+    }
+
+    /// Sends the recorded stop reason to the Supervisor. A queued launch is
+    /// stopped by its own launch path once the Supervisor answers; a lost
+    /// message is repeated by the watcher.
+    async fn deliver_stop(&self, task_id: &str, id: &str) {
+        let reason: Option<String> =
+            sqlx::query_scalar("SELECT stop_reason FROM command_executions WHERE id = ?")
+                .bind(id)
+                .fetch_optional(self.store.pool())
+                .await
+                .ok()
+                .flatten();
+        let supervisor = match self.backend.supervisor(task_id).await {
+            Ok(supervisor) => supervisor,
+            Err(error) => {
+                tracing::warn!(%error, id, "stop not delivered");
+                return;
+            }
+        };
+        let reply = self
+            .backend
+            .request(
+                &supervisor,
+                json!({"type": "stop", "execution": id, "reason": reason.unwrap_or_else(|| reason::CANCEL.to_owned())}),
+            )
+            .await;
+        if let Err(error) = reply {
+            tracing::warn!(%error, id, "stop not delivered");
+        }
     }
 
     /// The snapshot `execution.get` and `execution.wait` return.
@@ -282,11 +403,34 @@ impl ProcessService {
             .and_then(|l| serde_json::from_str(&l).ok())
             .unwrap_or_else(|| json!({"outcome": "pending"}));
         let argv: Value = serde_json::from_str(&row.get::<String, _>("argv")).unwrap_or_default();
+        let mode: String = row.get("mode");
+        let session = (mode == "session").then(|| {
+            json!({
+                "inputSequence": row.get::<i64, _>("input_sequence"),
+                "inputBytes": row.get::<i64, _>("input_bytes"),
+                "inputClosed": row.get::<bool, _>("input_closed"),
+            })
+        });
+        let requested: Option<String> = row.get("stop_requested_at");
+        let evidence: Option<Value> = row
+            .get::<Option<String>, _>("stop_evidence")
+            .and_then(|e| serde_json::from_str(&e).ok());
+        let stop = (requested.is_some() || evidence.is_some()).then(|| {
+            json!({
+                "requestedAt": requested,
+                "reason": row.get::<Option<String>, _>("stop_reason"),
+                "detail": row.get::<Option<String>, _>("stop_detail"),
+                "evidence": evidence,
+            })
+        });
         Ok(json!({
             "executionId": id,
             "taskId": task_id,
             "kind": row.get::<String, _>("kind"),
-            "sessionId": null,
+            "mode": mode,
+            "sessionId": row.get::<Option<String>, _>("session_id"),
+            "session": session,
+            "stop": stop,
             "state": row.get::<String, _>("state"),
             "version": row.get::<i64, _>("version"),
             "argv": argv,

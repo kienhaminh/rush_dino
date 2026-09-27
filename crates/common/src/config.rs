@@ -213,6 +213,8 @@ pub struct ProcessConfig {
     /// stdout and stderr bytes kept per execution; more stops it.
     pub output_max_bytes: u64,
     pub supervisor_idle_exit_secs: u64,
+    /// Processes one task may hold at once, counting any not yet confirmed stopped.
+    pub max_active_per_task: u32,
 }
 
 impl Default for ProcessConfig {
@@ -223,6 +225,7 @@ impl Default for ProcessConfig {
             read_roots: Vec::new(),
             output_max_bytes: 8 << 20,
             supervisor_idle_exit_secs: 60,
+            max_active_per_task: 2,
         }
     }
 }

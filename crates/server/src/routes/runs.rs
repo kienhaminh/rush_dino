@@ -92,7 +92,7 @@ pub async fn abort_run(
 ) -> Result<Json<RunSnapshot>> {
     let engine = state.engine()?;
     let snapshot = engine.abort_run(&run_id).await?;
-    state.commands.tasks().cancel_for_run(&run_id).await?;
+    state.commands.abort_run(&run_id).await?;
 
     if let Some(approval) = state.gate.find_pending_for_run(&run_id).await {
         let _ = state

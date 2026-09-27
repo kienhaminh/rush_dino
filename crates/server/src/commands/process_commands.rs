@@ -8,7 +8,7 @@ use sqlx::Row;
 
 use super::{
     parse_arguments,
-    process::{Launch as Validated, TERMINAL},
+    process::{reason, Launch as Validated, TERMINAL},
     tasks::task_not_found,
     CommandHandler, Invocation, TaskBinding,
 };
@@ -24,6 +24,10 @@ const RESERVED_ENV_PREFIXES: [&str; 3] = ["DYLD_", "LD_", "RUSHDINO_"];
 pub(super) struct Launch;
 pub(super) struct Get;
 pub(super) struct Wait;
+pub(super) struct Input;
+pub(super) struct Cancel;
+
+const CANCEL_NOTE_MAX: usize = 200;
 
 fn owner<'a>(call: &'a Invocation<'_>) -> Result<&'a TaskBinding, CommandError> {
     call.task.ok_or_else(|| task_not_found("none"))
@@ -34,6 +38,7 @@ fn owner<'a>(call: &'a Invocation<'_>) -> Result<&'a TaskBinding, CommandError> 
 enum Mode {
     Oneshot,
     Session,
+    Pty,
 }
 
 #[derive(Deserialize)]
@@ -101,11 +106,12 @@ impl CommandHandler for Launch {
 
     async fn run(&self, call: &Invocation<'_>, arguments: Value) -> Result<Value, CommandError> {
         let args: LaunchArgs = parse_arguments(arguments)?;
-        if args.mode == Mode::Session {
+        if args.mode == Mode::Pty {
             return Err(CommandError::new(
                 ErrorCode::CommandUnavailable,
-                "interactive sessions are not available; launch a oneshot process",
-            ));
+                "pty mode is not available; a session has piped stdin, stdout and stderr only",
+            )
+            .with_details(json!({"mode": "pty", "supported": ["oneshot", "session"]})));
         }
         let timeout_ms = validate(&args)?;
         let task = owner(call)?;
@@ -123,7 +129,20 @@ impl CommandHandler for Launch {
             .processes
             .resolve(task, &args.workspace_id, args.cwd.as_deref())
             .await?;
-        call.processes
+        let task_deadline: String =
+            sqlx::query_scalar("SELECT deadline_at FROM command_tasks WHERE id = ?")
+                .bind(&task.task_id)
+                .fetch_one(call.tasks.pool())
+                .await
+                .map_err(|error| {
+                    tracing::error!(%error, "task deadline lookup failed");
+                    CommandError::new(ErrorCode::ExecutionFailed, "task lookup failed")
+                })?;
+        let task_deadline = chrono::DateTime::parse_from_rfc3339(&task_deadline)
+            .map(|d| d.with_timezone(&chrono::Utc))
+            .unwrap_or_else(|_| chrono::Utc::now());
+        let data = call
+            .processes
             .launch(
                 task,
                 invocation,
@@ -136,10 +155,32 @@ impl CommandHandler for Launch {
                     argv: args.argv,
                     env: args.env,
                     timeout_ms,
+                    session: args.mode == Mode::Session,
+                    task_deadline,
                 },
             )
-            .await
+            .await?;
+        if let Some(id) = data["executionId"].as_str() {
+            if let Some(reason) = fenced(call, task).await {
+                call.processes.stop(&task.task_id, id, reason, None).await?;
+            }
+        }
+        Ok(data)
     }
+}
+
+/// A stop trigger that fired while a launch was in flight: the launch is
+/// stopped rather than left outside the stop.
+async fn fenced(call: &Invocation<'_>, task: &TaskBinding) -> Option<&'static str> {
+    if call.runtime.kill_switch.engaged() {
+        return Some(reason::KILL_SWITCH);
+    }
+    let error = call.tasks.check_live(task).await.err()?;
+    Some(if error.details["state"] == "expired" {
+        reason::DEADLINE
+    } else {
+        reason::GRANT_REVOKED
+    })
 }
 
 #[derive(Deserialize)]
@@ -203,8 +244,9 @@ impl CommandHandler for Wait {
         1
     }
 
-    /// Returns once the version passes `cursor` or the bounded timeout
-    /// elapses; waiting never touches the process or its deadline.
+    /// Returns once the version passes `cursor`, a session writes past the
+    /// given offsets, or the bounded timeout elapses; waiting never touches
+    /// the process or its deadline.
     async fn run(&self, call: &Invocation<'_>, arguments: Value) -> Result<Value, CommandError> {
         let args: WaitArgs = parse_arguments(arguments)?;
         let timeout = args.timeout_ms.unwrap_or(WAIT_DEFAULT_MS);
@@ -221,7 +263,12 @@ impl CommandHandler for Wait {
             let row = store.owned(&args.execution_id, &task.task_id).await?;
             let version: i64 = row.get("version");
             let state: String = row.get("state");
-            if version > args.cursor || TERMINAL.contains(&state.as_str()) && version >= args.cursor
+            let output = row.get::<String, _>("mode") == "session"
+                && (row.get::<i64, _>("stdout_bytes") > offset(args.stdout_offset)
+                    || row.get::<i64, _>("stderr_bytes") > offset(args.stderr_offset));
+            if version > args.cursor
+                || TERMINAL.contains(&state.as_str()) && version >= args.cursor
+                || output
             {
                 break (row, false);
             }
@@ -240,5 +287,117 @@ impl CommandHandler for Wait {
         snapshot["timedOut"] = json!(timed_out);
         snapshot["cursor"] = snapshot["version"].clone();
         Ok(snapshot)
+    }
+}
+
+fn offset(bytes: u64) -> i64 {
+    i64::try_from(bytes).unwrap_or(i64::MAX)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct InputArgs {
+    execution_id: String,
+    session_id: String,
+    #[serde(default)]
+    data: String,
+    #[serde(default)]
+    encoding: Encoding,
+    #[serde(default)]
+    close_input: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+enum Encoding {
+    #[default]
+    Utf8,
+    Base64,
+}
+
+#[async_trait]
+impl CommandHandler for Input {
+    fn command_id(&self) -> &'static str {
+        "execution.input"
+    }
+
+    fn contract_version(&self) -> u32 {
+        1
+    }
+
+    async fn run(&self, call: &Invocation<'_>, arguments: Value) -> Result<Value, CommandError> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let args: InputArgs = parse_arguments(arguments)?;
+        let data = match args.encoding {
+            Encoding::Utf8 => args.data.into_bytes(),
+            Encoding::Base64 => STANDARD.decode(&args.data).map_err(|_| {
+                CommandError::new(ErrorCode::InvalidEncoding, "data is not valid base64")
+            })?,
+        };
+        if data.is_empty() && !args.close_input {
+            return Err(CommandError::invalid("give data, closeInput or both"));
+        }
+        let task = owner(call)?;
+        if call.runtime.kill_switch.engaged() {
+            return Err(CommandError::new(
+                ErrorCode::Halted,
+                "the kill switch is engaged; no input is delivered",
+            ));
+        }
+        call.processes
+            .input(
+                task,
+                call.request_id,
+                (&args.execution_id, &args.session_id),
+                data,
+                args.close_input,
+            )
+            .await
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CancelArgs {
+    execution_id: String,
+    reason: Option<String>,
+}
+
+#[async_trait]
+impl CommandHandler for Cancel {
+    fn command_id(&self) -> &'static str {
+        "execution.cancel"
+    }
+
+    fn contract_version(&self) -> u32 {
+        1
+    }
+
+    fn needs_admission(&self) -> bool {
+        false
+    }
+
+    /// A stop still in progress is pending work.
+    fn execution_id(&self, data: &Value) -> Option<String> {
+        (data["state"] == "cancel_requested")
+            .then(|| data["executionId"].as_str().map(str::to_owned))
+            .flatten()
+    }
+
+    async fn run(&self, call: &Invocation<'_>, arguments: Value) -> Result<Value, CommandError> {
+        let args: CancelArgs = parse_arguments(arguments)?;
+        if args
+            .reason
+            .as_ref()
+            .is_some_and(|r| r.chars().count() > CANCEL_NOTE_MAX)
+        {
+            return Err(CommandError::invalid(format!(
+                "reason is at most {CANCEL_NOTE_MAX} characters"
+            )));
+        }
+        let task = owner(call)?;
+        call.processes
+            .cancel(task, &args.execution_id, args.reason.as_deref())
+            .await
     }
 }

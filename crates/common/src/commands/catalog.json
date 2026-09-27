@@ -1103,18 +1103,21 @@
       "backend": "process_supervisor",
       "followUps": [
         "execution.get",
-        "execution.wait"
+        "execution.wait",
+        "execution.input",
+        "execution.cancel"
       ],
       "id": "exec.process",
       "scope": "exec",
-      "purpose": "Launch an exact argv inside a granted workspace under the confined process Supervisor and return an execution handle.",
+      "purpose": "Launch an exact argv inside a granted workspace under the confined process Supervisor, as a oneshot or a session with piped stdin, and return an execution handle.",
       "fits": [
         "You need to build, test or run a project tool inside the task's workspace.",
-        "You need a command's exit status and bounded output, not just a file."
+        "You need a command's exit status and bounded output, not just a file.",
+        "You need to feed a running program input over several steps; launch it as a session."
       ],
       "doesNotFit": [
         "You only need to read or edit a file; use the files scope.",
-        "You need an interactive session or a terminal; sessions are not available.",
+        "The program needs a terminal (PTY); pty mode is not available and a session gives only piped stdin, stdout and stderr.",
         "You want to change orchestration state; use the plan scope."
       ],
       "effects": [
@@ -1138,13 +1141,14 @@
         "a qualified confinement backend is available",
         "the workspace belongs to the task's project",
         "the kill switch is released",
+        "the task holds fewer than its maximum of active processes and none with unconfirmed cleanup",
         "the requestId is journaled before sending"
       ],
       "approval": "additional authority beyond the task grant goes to the operator",
       "idempotency": "same requestId and payload replays the launch receipt and never starts a second process; a changed payload is a conflict",
       "recovery": "On unknown outcome, look up the receipt by requestId or retry with the same requestId; never relaunch with a new requestId. An execution whose launch cannot be confirmed stays unknown.",
       "completionSignals": [
-        "status accepted with executionId and data.launch.outcome",
+        "status accepted with executionId and data.launch.outcome; data.sessionId in session mode",
         "execution.wait or execution.get reports the terminal state, exit status and cleanup"
       ],
       "artifactPolicy": "Output is kept up to the configured bound per execution and read in bounded pages with execution.get.",
@@ -1178,15 +1182,16 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 1800000,
-            "description": "Deadline from launch, default 300000"
+            "description": "Deadline from launch, default 300000; never later than the task deadline"
           },
           "mode": {
             "type": "string",
             "enum": [
               "oneshot",
-              "session"
+              "session",
+              "pty"
             ],
-            "description": "Only oneshot is available"
+            "description": "oneshot, or session for piped stdin through execution.input; pty is refused"
           }
         },
         "additionalProperties": false,
@@ -1217,11 +1222,14 @@
           },
           "limits": {
             "type": "object",
-            "description": "timeoutMs, deadlineAt, outputMaxBytes"
+            "description": "timeoutMs, deadlineAt, clampedToTask, outputMaxBytes"
           },
           "receipt": {
             "type": "object",
             "description": "backend, protocolVersion, domainId, bootId, policySha256, grantSha256, helperSha256"
+          },
+          "mode": {
+            "type": "string"
           }
         },
         "additionalProperties": false
@@ -1237,7 +1245,7 @@
         },
         {
           "code": "command_unavailable",
-          "when": "mode is session"
+          "when": "mode is pty; details.supported lists oneshot and session"
         },
         {
           "code": "not_found",
@@ -1250,6 +1258,10 @@
         {
           "code": "request_conflict",
           "when": "the requestId was used with a different payload"
+        },
+        {
+          "code": "limit_exceeded",
+          "when": "details.limit active_processes: the task already runs its maximum; cleanup_unconfirmed: an earlier stop of this task was never confirmed"
         }
       ],
       "examples": [
@@ -1262,6 +1274,17 @@
               "test"
             ],
             "mode": "oneshot"
+          }
+        },
+        {
+          "description": "Start an interactive session",
+          "arguments": {
+            "workspaceId": "ws-1",
+            "argv": [
+              "python3",
+              "-i"
+            ],
+            "mode": "session"
           }
         }
       ]
@@ -1556,7 +1579,9 @@
       "audience": "task",
       "backend": null,
       "followUps": [
-        "execution.wait"
+        "execution.wait",
+        "execution.input",
+        "execution.cancel"
       ],
       "id": "execution.get",
       "scope": "execution",
@@ -1633,7 +1658,8 @@
             "type": "string"
           },
           "state": {
-            "type": "string"
+            "type": "string",
+            "description": "queued, running, cancel_requested, succeeded, failed, expired, cancelled or unknown"
           },
           "version": {
             "type": "integer"
@@ -1663,7 +1689,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "stopping, confirmed_stopped or unconfirmed"
           },
           "limits": {
             "type": "object"
@@ -1686,6 +1713,23 @@
           },
           "cursor": {
             "type": "integer"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "session": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "inputSequence, inputBytes, inputClosed for a session"
+          },
+          "stop": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "requestedAt, reason, detail and the Supervisor's termination evidence"
           }
         },
         "additionalProperties": false
@@ -1726,11 +1770,13 @@
       "audience": "task",
       "backend": null,
       "followUps": [
-        "execution.get"
+        "execution.get",
+        "execution.input",
+        "execution.cancel"
       ],
       "id": "execution.wait",
       "scope": "execution",
-      "purpose": "Block up to 30 seconds until an execution of the calling task changes state, then return its snapshot.",
+      "purpose": "Block up to 30 seconds until an execution of the calling task changes state or, for a session, writes past the given output offsets, then return its snapshot.",
       "fits": [
         "You launched a process and want its terminal state without busy polling.",
         "You want to know when a running execution changes."
@@ -1758,7 +1804,7 @@
       "idempotency": "repeatable observation; any fresh requestId is accepted",
       "recovery": "A timeout or a dropped connection neither stops the process nor moves its deadline; wait again with the returned cursor.",
       "completionSignals": [
-        "data.timedOut is false and data.cursor moved past the one you sent",
+        "data.timedOut is false and data.cursor moved past the one you sent, or a session wrote past your offsets",
         "data.state is terminal"
       ],
       "artifactPolicy": "Output pages are clamped to 16384 bytes; offsets are byte cursors that only move forward by the bytes returned.",
@@ -1814,7 +1860,8 @@
             "type": "string"
           },
           "state": {
-            "type": "string"
+            "type": "string",
+            "description": "queued, running, cancel_requested, succeeded, failed, expired, cancelled or unknown"
           },
           "version": {
             "type": "integer"
@@ -1844,7 +1891,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "stopping, confirmed_stopped or unconfirmed"
           },
           "limits": {
             "type": "object"
@@ -1867,6 +1915,23 @@
           },
           "cursor": {
             "type": "integer"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "session": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "inputSequence, inputBytes, inputClosed for a session"
+          },
+          "stop": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "requestedAt, reason, detail and the Supervisor's termination evidence"
           }
         },
         "additionalProperties": false
@@ -1896,6 +1961,292 @@
             "executionId": "exe_0123456789abcdef0123456789abcdef",
             "cursor": 1,
             "timeoutMs": 10000
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "execution.wait",
+        "execution.get"
+      ],
+      "id": "execution.input",
+      "scope": "execution",
+      "purpose": "Send bounded bytes to the stdin of a session the calling task launched, or close its stdin.",
+      "fits": [
+        "A session is waiting for a line, an answer or a file on stdin.",
+        "You are done with input and the program should see end of file."
+      ],
+      "doesNotFit": [
+        "The execution is a oneshot; it has no stdin.",
+        "You want to stop the program; use execution.cancel."
+      ],
+      "effects": [
+        "process_execution"
+      ],
+      "requiredCapabilities": [
+        "execution.input"
+      ],
+      "resources": [
+        {
+          "resource": "execution",
+          "selector": "executionId and sessionId launched by the calling task"
+        }
+      ],
+      "preconditions": [
+        "the session is running and its stdin is open",
+        "the kill switch is released",
+        "the requestId is journaled before sending"
+      ],
+      "approval": "none; the bytes go only to the task's own confined session",
+      "idempotency": "same requestId and payload replays the receipt and its sequence; the Supervisor applies each sequence once, so a retry never writes twice; a changed payload is a conflict",
+      "recovery": "A retry with the same requestId replays its receipt. If the receipt is execution_failed with details.state unknown, the input stays committed under its sequence and is resent before the next input, so do not send the same bytes again under a new requestId. session_closed and expired are final for the session; launch a new one if the task still needs it.",
+      "completionSignals": [
+        "data.sequence is the input's place in the session",
+        "execution.wait returns the program's answer past your output offsets"
+      ],
+      "artifactPolicy": "Input is bounded to 32768 bytes per call and 262144 bytes per session and is not echoed back.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": "string",
+            "description": "The sessionId exec.process returned"
+          },
+          "data": {
+            "type": "string",
+            "description": "Bytes to send, default empty"
+          },
+          "encoding": {
+            "type": "string",
+            "enum": [
+              "utf8",
+              "base64"
+            ],
+            "description": "Encoding of data, default utf8"
+          },
+          "closeInput": {
+            "type": "boolean",
+            "description": "Close stdin after data"
+          }
+        },
+        "required": [
+          "executionId",
+          "sessionId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "sequence": {
+            "type": "integer"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "closed": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "no session of the calling task has this executionId and sessionId"
+        },
+        {
+          "code": "session_closed",
+          "when": "stdin was closed, the program exited or the session is being stopped; details.reason says which"
+        },
+        {
+          "code": "expired",
+          "when": "the session reached its deadline"
+        },
+        {
+          "code": "payload_too_large",
+          "when": "data decodes to more than 32768 bytes"
+        },
+        {
+          "code": "limit_exceeded",
+          "when": "details.limit session_input_bytes: the session received 262144 bytes; input_queue: the program is not reading and its queue is full"
+        },
+        {
+          "code": "invalid_encoding",
+          "when": "data is not valid base64"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "neither data nor closeInput is given"
+        },
+        {
+          "code": "halted",
+          "when": "the kill switch is engaged"
+        },
+        {
+          "code": "request_conflict",
+          "when": "the requestId was used with a different payload"
+        },
+        {
+          "code": "task_not_found",
+          "when": "no task is bound to the call"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Answer a prompt",
+          "arguments": {
+            "executionId": "exe_0123456789abcdef0123456789abcdef",
+            "sessionId": "ses_0123456789abcdef0123456789abcdef",
+            "data": "yes\n"
+          }
+        },
+        {
+          "description": "Close stdin",
+          "arguments": {
+            "executionId": "exe_0123456789abcdef0123456789abcdef",
+            "sessionId": "ses_0123456789abcdef0123456789abcdef",
+            "closeInput": true
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "execution.wait",
+        "execution.get"
+      ],
+      "id": "execution.cancel",
+      "scope": "execution",
+      "purpose": "Stop an execution the calling task launched and every process it started: SIGTERM, a short grace, then a forced stop that must be confirmed.",
+      "fits": [
+        "A process hangs, loops or is no longer needed.",
+        "You must be sure nothing a launch started can still change the workspace."
+      ],
+      "doesNotFit": [
+        "You only want the program to see end of file; use execution.input with closeInput.",
+        "You want to cancel a Plan; cancelling an execution does not cancel its Plan."
+      ],
+      "effects": [
+        "process_execution"
+      ],
+      "requiredCapabilities": [
+        "execution.cancel"
+      ],
+      "resources": [
+        {
+          "resource": "execution",
+          "selector": "executionId launched by the calling task"
+        }
+      ],
+      "preconditions": [
+        "the call runs under the task that launched the execution"
+      ],
+      "approval": "none; stopping never needs an admission or budget and is allowed while the kill switch is engaged",
+      "idempotency": "repeatable; a stop already requested or finished is reported, not started again",
+      "recovery": "The receipt is not the outcome. Wait until state is cancelled with cleanup confirmed_stopped; unknown with cleanup unconfirmed means members may still act, the process slot stays held and the task launches nothing more.",
+      "completionSignals": [
+        "status accepted with data.state cancel_requested while the stop runs",
+        "execution.wait reports cancelled with cleanup confirmed_stopped, or unknown with cleanup unconfirmed"
+      ],
+      "artifactPolicy": "The stop reason, the caller's note and the Supervisor's termination evidence are kept on the execution.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "A short note kept with the stop"
+          }
+        },
+        "required": [
+          "executionId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "stopReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cleanup": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requestedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "alreadyTerminal": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "no execution of the calling task has this ID"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "reason is longer than 200 characters"
+        },
+        {
+          "code": "task_not_found",
+          "when": "no task is bound to the call"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Stop a hung build",
+          "arguments": {
+            "executionId": "exe_0123456789abcdef0123456789abcdef",
+            "reason": "hung"
           }
         }
       ]

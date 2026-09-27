@@ -235,20 +235,8 @@ impl TaskStore {
         )
     }
 
-    /// Parent-run abort cancels its task and revokes the credential.
-    pub async fn cancel_for_run(&self, run_id: &str) -> rushdino_common::Result<()> {
-        let task: Option<String> =
-            sqlx::query_scalar("SELECT id FROM command_tasks WHERE run_id = ?")
-                .bind(run_id)
-                .fetch_optional(self.pool.as_ref())
-                .await?;
-        if let Some(task) = task {
-            self.revoke(&task).await?;
-        }
-        Ok(())
-    }
-
-    async fn revoke(&self, task_id: &str) -> Result<(), sqlx::Error> {
+    /// Cancels a running task and revokes its grant and credential.
+    pub(crate) async fn revoke(&self, task_id: &str) -> Result<(), sqlx::Error> {
         let now = now();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let cancelled = sqlx::query(

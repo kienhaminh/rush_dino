@@ -1,6 +1,7 @@
 //! One Supervisor per command task: authenticated control socket, durable
-//! prepare/launch records around every spawn, and per-execution Seatbelt
-//! domains that are observed and stopped by label.
+//! prepare/launch records around every spawn, per-execution Seatbelt
+//! domains that are observed and stopped by label, and sequenced stdin for
+//! session executions.
 use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
@@ -14,10 +15,10 @@ use std::{
         },
     },
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, ChildStdin, Command, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
-        Arc, Mutex, MutexGuard,
+        mpsc, Arc, Mutex, MutexGuard,
     },
     thread,
     time::{Duration, Instant},
@@ -27,12 +28,19 @@ use rushdino_supervisor::protocol::{open, recv, seal, send, PROTOCOL};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
-use crate::{journal::Journal, label::Label};
+use crate::{
+    journal::{now_ms, Journal},
+    label::Label,
+};
 
 const MONITOR: Duration = Duration::from_millis(50);
-const STOP_BOUND: Duration = Duration::from_secs(5);
+const GRACE: Duration = Duration::from_secs(2);
+const FORCE_BOUND: Duration = Duration::from_secs(3);
 const READ_CHUNK: usize = 64 * 1024;
 const MAX_ARGV: usize = 1024;
+const INPUT_QUEUE_MAX: u64 = 128 * 1024;
+const INPUT_MAX: usize = 64 * 1024;
+const SESSION_INPUTS_MAX: usize = 4096;
 
 pub struct Options {
     pub home: PathBuf,
@@ -73,6 +81,32 @@ struct Output {
     open_streams: AtomicUsize,
 }
 
+/// A session's stdin: inputs are applied in sequence order, once each,
+/// through a writer thread so a full pipe never holds the state lock.
+struct Session {
+    queue: Option<mpsc::Sender<Vec<u8>>>,
+    pending: Arc<AtomicU64>,
+    digests: Vec<String>,
+    bytes: u64,
+    closed: bool,
+}
+
+impl Session {
+    fn close(&mut self) {
+        self.closed = true;
+        self.queue = None;
+    }
+
+    fn status(&self) -> Value {
+        json!({
+            "nextSeq": self.digests.len() + 1,
+            "bytes": self.bytes,
+            "closed": self.closed,
+            "pendingBytes": self.pending.load(Ordering::SeqCst),
+        })
+    }
+}
+
 struct Execution {
     digest: String,
     phase: Phase,
@@ -82,10 +116,11 @@ struct Execution {
     stop_reason: Option<String>,
     cleanup: Option<String>,
     stop: Value,
-    deadline: Option<Instant>,
+    deadline_ms: Option<u64>,
     output: Arc<Output>,
     child: Option<Child>,
     label: Arc<Label>,
+    session: Option<Session>,
 }
 
 impl Execution {
@@ -99,11 +134,32 @@ impl Execution {
             "stopReason": self.stop_reason,
             "cleanup": self.cleanup,
             "stop": self.stop,
+            "session": self.session.as_ref().map(Session::status),
             "stdoutBytes": self.output.stdout.load(Ordering::SeqCst),
             "stderrBytes": self.output.stderr.load(Ordering::SeqCst),
             "truncated": self.output.truncated.load(Ordering::SeqCst),
         })
     }
+}
+
+fn empty_output(open_streams: usize) -> Arc<Output> {
+    Arc::new(Output {
+        total: AtomicU64::new(0),
+        stdout: AtomicU64::new(0),
+        stderr: AtomicU64::new(0),
+        truncated: AtomicBool::new(false),
+        open_streams: AtomicUsize::new(open_streams),
+    })
+}
+
+/// The one stop every trigger uses: SIGTERM for the grace, then a forced,
+/// confirmed stop of whatever is left.
+fn stop_domain(label: &Label) -> (bool, Value) {
+    let graceful = label.terminate(GRACE);
+    let (confirmed, mut summary) = label.stop(FORCE_BOUND);
+    summary["forced"] = json!(summary["killSignals"].as_u64().unwrap_or(0) > 0);
+    summary["graceful"] = graceful;
+    (confirmed, summary)
 }
 
 struct State {
@@ -255,58 +311,62 @@ impl Supervisor {
         }
     }
 
-    /// Executions from an earlier Supervisor: kept for duplicate detection;
-    /// any still-live domain is stopped, never adopted silently.
+    /// Executions from an earlier Supervisor: kept for duplicate detection
+    /// with their recorded outcome; any still-live domain is stopped, never
+    /// adopted silently.
     fn recover(self: &Arc<Self>, records: &[Value], fault: Option<&str>) {
         let mut state = self.lock();
-        let mut prepared: Vec<(String, Value, &'static str)> = Vec::new();
+        let mut prepared: Vec<(String, Value, Option<Value>)> = Vec::new();
         for record in records {
             let execution = record["execution"].as_str().unwrap_or_default().to_owned();
-            let phase = match record["kind"].as_str().unwrap_or_default() {
-                "prepare" => {
-                    prepared.push((execution, record.clone(), "prepared"));
-                    continue;
+            match record["kind"].as_str().unwrap_or_default() {
+                "prepare" => prepared.push((execution, record.clone(), None)),
+                "launch" | "launch_failed" | "exited" | "stopped" => {
+                    if let Some(entry) = prepared.iter_mut().find(|(id, _, _)| *id == execution) {
+                        entry.2 = Some(record.clone());
+                    }
                 }
-                "launch" => "running",
-                "launch_failed" => "launch_failed",
-                "exited" => "exited",
-                "stopped" => "stopped",
-                _ => continue,
-            };
-            if let Some(entry) = prepared.iter_mut().find(|(id, _, _)| *id == execution) {
-                entry.2 = phase;
+                _ => {}
             }
         }
-        for (id, prepare, phase) in prepared {
+        for (id, prepare, last) in prepared {
             let domain = prepare["domain"].as_str().unwrap_or_default().to_owned();
             let label = Arc::new(Label::new(&domain));
-            let terminal = matches!(phase, "launch_failed" | "exited" | "stopped");
+            let last = last.unwrap_or_default();
+            let kind = last["kind"].as_str().unwrap_or("prepare");
+            let terminal = matches!(kind, "launch_failed" | "exited" | "stopped");
             let mut execution = Execution {
                 digest: prepare["digest"].as_str().unwrap_or_default().to_owned(),
-                phase: match phase {
+                phase: match kind {
                     "launch_failed" => Phase::LaunchFailed,
                     "exited" => Phase::Exited,
                     _ => Phase::Stopped,
                 },
                 receipt: self.receipt(&id, &domain, &prepare),
-                launch: json!({"outcome": if phase == "launch_failed" { "launch_failed" } else { "launched" }}),
-                root_exit: None,
-                stop_reason: (!terminal).then(|| "supervisor_lost".to_owned()),
-                cleanup: terminal.then(|| "confirmed_stopped".to_owned()),
-                stop: Value::Null,
-                deadline: None,
-                output: Arc::new(Output {
-                    total: AtomicU64::new(0),
-                    stdout: AtomicU64::new(0),
-                    stderr: AtomicU64::new(0),
-                    truncated: AtomicBool::new(false),
-                    open_streams: AtomicUsize::new(0),
-                }),
+                launch: json!({"outcome": if kind == "launch_failed" { "launch_failed" } else { "launched" }}),
+                root_exit: (kind == "exited").then(|| last["rootExit"].clone()),
+                stop_reason: match kind {
+                    "stopped" => last["reason"].as_str().map(str::to_owned),
+                    _ if terminal => None,
+                    _ => Some("supervisor_lost".to_owned()),
+                },
+                cleanup: match kind {
+                    "stopped" => last["cleanup"].as_str().map(str::to_owned),
+                    _ => terminal.then(|| "confirmed_stopped".to_owned()),
+                },
+                stop: if kind == "stopped" {
+                    last["stop"].clone()
+                } else {
+                    Value::Null
+                },
+                deadline_ms: None,
+                output: empty_output(0),
                 child: None,
                 label: label.clone(),
+                session: None,
             };
             if !terminal {
-                let (confirmed, summary) = label.stop(STOP_BOUND);
+                let (confirmed, summary) = stop_domain(&label);
                 execution.cleanup = Some(
                     if confirmed {
                         "confirmed_stopped"
@@ -387,6 +447,7 @@ impl Supervisor {
                     .get(id)
                     .map_or_else(|| json!({"error": "unknown-execution"}), Execution::status)
             }
+            Some("input") => self.input(&mut state, message),
             Some("stop") => {
                 let id = message["execution"].as_str().unwrap_or_default().to_owned();
                 if !state.executions.contains_key(&id) {
@@ -455,6 +516,8 @@ impl Supervisor {
             "cwd": request.cwd,
             "envNames": request.env.keys().collect::<Vec<_>>(),
             "timeoutMs": request.timeout_ms,
+            "deadlineMs": now_ms() + request.timeout_ms,
+            "session": request.session,
             "outputMax": request.output_max,
             "policySha256": hex::encode(Sha256::digest(profile.as_bytes())),
             "grantSha256": message["grant_sha256"],
@@ -463,13 +526,7 @@ impl Supervisor {
             return json!({"error": "journal_unavailable"});
         }
         let label = Arc::new(Label::new(&request.domain));
-        let output = Arc::new(Output {
-            total: AtomicU64::new(0),
-            stdout: AtomicU64::new(0),
-            stderr: AtomicU64::new(0),
-            truncated: AtomicBool::new(false),
-            open_streams: AtomicUsize::new(2),
-        });
+        let output = empty_output(2);
         let (launch, child) = self.spawn(&request, &policy);
         let mut execution = Execution {
             digest,
@@ -480,10 +537,11 @@ impl Supervisor {
             stop_reason: None,
             cleanup: None,
             stop: Value::Null,
-            deadline: Some(Instant::now() + Duration::from_millis(request.timeout_ms)),
+            deadline_ms: prepare["deadlineMs"].as_u64(),
             output: output.clone(),
             child: None,
             label,
+            session: None,
         };
         match child {
             Some(mut child) => {
@@ -502,6 +560,9 @@ impl Supervisor {
                     request.output_max,
                     false,
                 );
+                if let Some(stdin) = child.stdin.take() {
+                    execution.session = Some(writer(stdin));
+                }
                 execution.child = Some(child);
                 if !self.record(state, "launch", json!({"execution": id, "rootPid": pid})) {
                     execution.phase = Phase::Stopping;
@@ -571,7 +632,11 @@ impl Supervisor {
             .args(&request.argv)
             .env_clear()
             .envs(&request.env)
-            .stdin(Stdio::null())
+            .stdin(if request.session {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn();
@@ -618,6 +683,9 @@ impl Supervisor {
         }
         execution.phase = Phase::Stopping;
         execution.stop_reason = Some(reason.to_owned());
+        if let Some(session) = execution.session.as_mut() {
+            session.close();
+        }
         let label = execution.label.clone();
         let _ = state
             .journal
@@ -625,7 +693,7 @@ impl Supervisor {
         let supervisor = self.clone();
         let id = id.to_owned();
         thread::spawn(move || {
-            let (confirmed, summary) = label.stop(STOP_BOUND);
+            let (confirmed, summary) = stop_domain(&label);
             let mut state = supervisor.lock();
             let Some(execution) = state.executions.get_mut(&id) else {
                 return;
@@ -677,7 +745,7 @@ impl Supervisor {
                         self.begin_stop(&mut state, &id, "output_limit", false);
                         continue;
                     }
-                    if execution.deadline.is_some_and(|d| Instant::now() >= d) {
+                    if execution.deadline_ms.is_some_and(|d| now_ms() >= d) {
                         self.begin_stop(&mut state, &id, "deadline", false);
                         continue;
                     }
@@ -713,6 +781,9 @@ impl Supervisor {
                 }
                 execution.phase = Phase::Exited;
                 execution.cleanup = Some("confirmed_stopped".into());
+                if let Some(session) = execution.session.as_mut() {
+                    session.close();
+                }
                 let root_exit = execution.root_exit.clone();
                 self.record(
                     &mut state,
@@ -724,6 +795,106 @@ impl Supervisor {
     }
 }
 
+impl Supervisor {
+    /// Applies one sequenced input. A repeated sequence with the same digest
+    /// is acknowledged without writing again; a gap, a changed digest or a
+    /// closed session is refused, and a full queue answers at once.
+    fn input(self: &Arc<Self>, state: &mut State, message: &Value) -> Value {
+        let id = message["execution"].as_str().unwrap_or_default().to_owned();
+        let (Some(seq), Some(digest)) = (message["seq"].as_u64(), message["sha256"].as_str())
+        else {
+            return json!({"error": "invalid"});
+        };
+        let Some(bytes) = message["data"].as_str().and_then(|d| hex::decode(d).ok()) else {
+            return json!({"error": "invalid"});
+        };
+        if seq == 0 || bytes.len() > INPUT_MAX || hex::encode(Sha256::digest(&bytes)) != digest {
+            return json!({"error": "invalid"});
+        }
+        let close = message["close"] == true;
+        let Some(execution) = state.executions.get(&id) else {
+            return json!({"error": "unknown-execution"});
+        };
+        let Some(session) = execution.session.as_ref() else {
+            return json!({"error": "not-session"});
+        };
+        let next = session.digests.len() as u64 + 1;
+        if seq < next {
+            return if session.digests[(seq - 1) as usize] == digest {
+                json!({"seq": seq, "duplicate": true, "session": session.status()})
+            } else {
+                json!({"error": "conflict"})
+            };
+        }
+        if seq > next {
+            return json!({"error": "sequence-gap", "expected": next});
+        }
+        if execution.phase != Phase::Running || session.closed {
+            let reason = if session.closed && execution.phase == Phase::Running {
+                "input_closed".to_owned()
+            } else {
+                execution
+                    .stop_reason
+                    .clone()
+                    .unwrap_or_else(|| execution.phase.label().to_owned())
+            };
+            return json!({"error": "closed", "reason": reason});
+        }
+        let pending = session.pending.load(Ordering::SeqCst);
+        if session.digests.len() >= SESSION_INPUTS_MAX
+            || pending + bytes.len() as u64 > INPUT_QUEUE_MAX
+        {
+            return json!({"error": "saturated", "pendingBytes": pending});
+        }
+        let recorded = json!({"execution": id, "inputSeq": seq, "sha256": digest, "bytes": bytes.len(), "close": close});
+        if !self.record(state, "input", recorded) {
+            return json!({"error": "journal_unavailable"});
+        }
+        let Some(session) = state
+            .executions
+            .get_mut(&id)
+            .and_then(|e| e.session.as_mut())
+        else {
+            return json!({"error": "closed", "reason": "journal_failure"});
+        };
+        let size = bytes.len() as u64;
+        if let (false, Some(queue)) = (bytes.is_empty(), session.queue.as_ref()) {
+            session.pending.fetch_add(size, Ordering::SeqCst);
+            if queue.send(bytes).is_err() {
+                session.pending.fetch_sub(size, Ordering::SeqCst);
+            }
+        }
+        session.digests.push(digest.to_owned());
+        session.bytes += size;
+        if close {
+            session.close();
+        }
+        json!({"seq": seq, "duplicate": false, "session": session.status()})
+    }
+}
+
+/// Writes queued input to the session's stdin in order; stdin closes when
+/// the queue does. A broken pipe drops later input.
+fn writer(mut stdin: ChildStdin) -> Session {
+    let (queue, inputs) = mpsc::channel::<Vec<u8>>();
+    let pending = Arc::new(AtomicU64::new(0));
+    let counter = pending.clone();
+    thread::spawn(move || {
+        let mut broken = false;
+        for chunk in inputs {
+            broken = broken || stdin.write_all(&chunk).is_err();
+            counter.fetch_sub(chunk.len() as u64, Ordering::SeqCst);
+        }
+    });
+    Session {
+        queue: Some(queue),
+        pending,
+        digests: Vec::new(),
+        bytes: 0,
+        closed: false,
+    }
+}
+
 struct Launch {
     domain: String,
     argv: Vec<String>,
@@ -732,6 +903,7 @@ struct Launch {
     timeout_ms: u64,
     output_max: u64,
     profile: String,
+    session: bool,
 }
 
 impl Launch {
@@ -756,6 +928,7 @@ impl Launch {
             timeout_ms: message["timeout_ms"].as_u64().filter(|t| *t > 0)?,
             output_max: message["output_max"].as_u64().filter(|m| *m > 0)?,
             profile: message["profile"].as_str()?.to_owned(),
+            session: message["session"].as_bool().unwrap_or(false),
         };
         let valid = !launch.argv.is_empty()
             && launch.argv.len() <= MAX_ARGV

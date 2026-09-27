@@ -1,6 +1,8 @@
 //! Shared harness for CLI E2E tests: disposable runtime homes, the production
 //! server on a real listener, the real `rushdino` binary and signed HTTP.
 #![allow(dead_code)]
+pub mod process;
+
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -138,6 +140,25 @@ impl Server {
 }
 
 pub async fn start_server(home: &Path, config: AppConfig) -> Server {
+    let (app, listener) = build_server(home, config).await;
+    let (shutdown, stopped) = tokio::sync::oneshot::channel::<()>();
+    let join = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .with_graceful_shutdown(async {
+            if stopped.await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        })
+        .await
+        .expect("serve")
+    });
+    Server { shutdown, join }
+}
+
+async fn build_server(home: &Path, config: AppConfig) -> (Router, tokio::net::TcpListener) {
     std::fs::write(
         home.join("agents").join("software-engineer.md"),
         "---\nname: software-engineer\ndescription: Offline agent\n---\n\nOffline agent.\n",
@@ -163,21 +184,54 @@ pub async fn start_server(home: &Path, config: AppConfig) -> Server {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
         .await
         .expect("bind server port");
+    (app, listener)
+}
+
+/// A production server on its own runtime; `stop` shuts that runtime down,
+/// ending its background tasks the way a process exit would.
+pub struct IsolatedServer {
+    shutdown: tokio::sync::oneshot::Sender<()>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl IsolatedServer {
+    pub async fn stop(self) {
+        let _ = self.shutdown.send(());
+        let thread = self.thread;
+        tokio::task::spawn_blocking(move || thread.join())
+            .await
+            .expect("join")
+            .expect("server thread");
+    }
+}
+
+pub async fn start_isolated_server(home: &Path, config: AppConfig) -> IsolatedServer {
+    let home = home.to_path_buf();
+    let (ready, started) = tokio::sync::oneshot::channel::<()>();
     let (shutdown, stopped) = tokio::sync::oneshot::channel::<()>();
-    let join = tokio::spawn(async move {
-        axum::serve(
-            listener,
-            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-        )
-        .with_graceful_shutdown(async {
-            if stopped.await.is_err() {
-                std::future::pending::<()>().await;
-            }
-        })
-        .await
-        .expect("serve")
+    let thread = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_all()
+            .build()
+            .expect("server runtime");
+        runtime.block_on(async move {
+            let (app, listener) = build_server(&home, config).await;
+            let _ = ready.send(());
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .with_graceful_shutdown(async {
+                let _ = stopped.await;
+            })
+            .await
+            .expect("serve");
+        });
+        runtime.shutdown_timeout(Duration::from_secs(2));
     });
-    Server { shutdown, join }
+    started.await.expect("server started");
+    IsolatedServer { shutdown, thread }
 }
 
 pub async fn serve(app: Router) -> String {
