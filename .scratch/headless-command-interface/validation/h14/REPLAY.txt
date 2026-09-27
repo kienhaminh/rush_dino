@@ -1,0 +1,2 @@
+cargo build -p rushdino-supervisor && cargo test -p rushdino-cli --test verified_checks -- --nocapture
+Offline replay of the receipt: materialize snapshot.json entries (sha256-checked) into an empty dir with out/, then run `CC=$(xcrun --find clang) SDKROOT=$(xcrun --show-sdk-path) /bin/sh check.sh`; expect exit 0 and add(2,3)=5.
