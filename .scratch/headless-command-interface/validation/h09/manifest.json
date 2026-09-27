@@ -1,0 +1,38 @@
+{
+  "arch": "aarch64",
+  "backend": {
+    "helperSha256": "1ec2965931a944559b07e19a1b2eef38a13464aeb38147e13b8dd1ef777b6f57",
+    "name": "process_supervisor",
+    "policy": "seatbelt_label"
+  },
+  "catalogHash": "sha256:72db4af541e23fce3a4851b17ef3baac4f097dcda3005ea54a3e6401a3d8f900",
+  "catalogVersion": 1,
+  "commit": "40f597c09706d165aef6de2a52a7cbd7a8e3aead",
+  "events": 46,
+  "fixture": {
+    "holdBinarySha256": "6541e9458c4eb48ddb11dd202706f2536490f583e5e587dd07a370aa53110286",
+    "holdCSha256": "aec1600478ab2a45c260371245e9e92434587f12fdbfe76ad7f87ec9b38c9f94"
+  },
+  "limits": {
+    "activeProcessesPerTask": 2,
+    "inputChunkMaxBytes": 32768,
+    "outputMaxBytes": 262144,
+    "sessionInputMaxBytes": 262144,
+    "stopBoundMs": 6000
+  },
+  "model": "recorded OpenAI-compatible stream answering every admitted run with text (no live inference); every command is a direct request",
+  "notExercised": "server heartbeat and sleep/resume bounds (owned by H15 #105 and H17 #107)",
+  "os": "macos",
+  "osVersion": "26.5.2",
+  "plantedResidue": "while stopped: one fenced stop not yet delivered, one unknown execution with unconfirmed cleanup",
+  "runtimeHome": "disposable tempdir ending in .rushdino, removed after the test",
+  "scenario": "H09 process sessions and one stop path for every owned descendant (A07, A08, A10)",
+  "stops": 25,
+  "toolchain": {
+    "clang": "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang",
+    "readRoots": [
+      "/Applications/Xcode.app/Contents/Developer"
+    ],
+    "sdk": "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
+  }
+}
