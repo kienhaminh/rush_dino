@@ -14,6 +14,7 @@ pub enum SpanKind {
     Command,
     Script,
     Process,
+    Verification,
 }
 
 impl SpanKind {
@@ -30,6 +31,7 @@ impl SpanKind {
             Self::Command => "command",
             Self::Script => "script",
             Self::Process => "process",
+            Self::Verification => "verification",
         }
     }
 
@@ -45,6 +47,7 @@ impl SpanKind {
             "command" => Self::Command,
             "script" => Self::Script,
             "process" => Self::Process,
+            "verification" => Self::Verification,
             _ => Self::Request,
         }
     }

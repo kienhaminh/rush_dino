@@ -200,12 +200,13 @@ when that backend is not qualified. A domain reaches its own task's commands
 only through the task channel it inherits at fd 3; no task credential is placed
 in its environment or arguments.
 
-Every invocation, execution, script call, artifact, approval and
-reconciliation change appends a cursor-ordered `command_events` row in the
-same transaction, and projects `command`, `script` and `process` Spans under
-the run's trace. Span loss or retention never removes these events. The
-desktop Activity inspector reads them after its last cursor. Task
-credentials cannot read the event feed.
+Every invocation, execution, script call, artifact, approval,
+reconciliation, task lifecycle and verification change appends a
+cursor-ordered `command_events` row in the same transaction, and projects
+`command`, `script`, `process` and `verification` Spans under the run's
+trace; a check's process Span sits under its verification. Span loss or
+retention never removes these events. The desktop Activity inspector reads
+them after its last cursor. Task credentials cannot read the event feed.
 
 Operators should not need terminal-only knowledge for normal administration.
 
