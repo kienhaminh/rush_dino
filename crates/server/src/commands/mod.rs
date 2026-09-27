@@ -5,12 +5,15 @@ pub(crate) mod approvals;
 mod artifact_commands;
 mod artifact_store;
 mod catalog_commands;
+mod channel;
 mod files;
 pub(crate) mod http;
 pub mod process;
 mod process_commands;
 mod process_stops;
 mod redaction;
+mod script_commands;
+mod scripts;
 mod system_commands;
 mod task_commands;
 pub mod tasks;
@@ -110,14 +113,17 @@ pub struct Backends {
 }
 
 impl Backends {
-    /// Only backends that passed their qualification gate on this host.
+    /// Only backends that passed their qualification gate on this host. The
+    /// script worker runs inside the verified Supervisor helper.
     pub fn qualified(process: &process::Backend) -> Self {
         Self {
-            available: process
-                .available()
-                .then(|| "process_supervisor".to_owned())
-                .into_iter()
-                .collect(),
+            available: if process.available() {
+                ["process_supervisor", "script_worker"]
+                    .map(str::to_owned)
+                    .into()
+            } else {
+                BTreeSet::new()
+            },
         }
     }
 
@@ -468,6 +474,7 @@ impl CommandService {
             Arc::new(workspace_isolate::Isolate),
             Arc::new(workspace_integrate::Integrate),
             Arc::new(process_commands::Launch),
+            Arc::new(script_commands::Script),
             Arc::new(process_commands::Get),
             Arc::new(process_commands::Wait),
             Arc::new(process_commands::Input),
@@ -504,6 +511,7 @@ impl CommandService {
     /// Settles executions a previous server left unacknowledged before any
     /// new launch is admitted, then keeps every stop trigger enforced.
     pub async fn recover_executions(self: &Arc<Self>) {
+        self.processes.attach(Arc::downgrade(self));
         self.processes.recover().await;
         self.start_stop_sweeper();
     }

@@ -1,0 +1,12 @@
+A03 one agent tool call runs find/read/patch/check twice in one worker; 2 model turns for every child call
+A03 source and input are immutable task artifacts; another task cannot read them or start from them
+A03 fresh JS state, no ambient globals or modules, frozen context and input, worker env HOME/PATH/TMPDIR only
+A03 nested exec.script and exec.task are refused at the channel and stay visible as failed children
+A09 a caught failed child stays in failedChildren with its receipt
+A10 source, envelope and limit bounds refuse before launch; CPU, memory, output and call limits end the worker explicitly
+A10 Axum serves during a runaway script; an unresolvable promise stalls, a pending host call expires at the deadline, a killed worker is crashed
+A11 an effect before a throw survives; resubmitting the request replays without a second worker; a child retry by requestId replays, a blind retry conflicts
+A03 a session started by a script stays owned and usable after return; the worker holds no process slot
+A03 script completion leaves the task state unchanged
+channel a domain holds at most 8 connections and an idle one closes after 10 s
+channel the in-domain CLI acts only as its task; env tokens, admission, nesting, approval resolution, other tasks and legacy routes are refused

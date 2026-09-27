@@ -2,6 +2,7 @@
 //! Supervisor per task, and its authenticated control channel.
 use std::{
     collections::HashMap,
+    os::fd::{AsRawFd, OwnedFd},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -196,7 +197,7 @@ impl Backend {
 
     async fn hello(&self, supervisor: &Supervisor, helper: &Helper) -> Result<(), String> {
         let reply = self
-            .call(supervisor, json!({"type": "hello"}), READY)
+            .call(supervisor, json!({"type": "hello"}), READY, None)
             .await?;
         if reply["protocol"] != PROTOCOL {
             return Err("the Supervisor speaks another protocol".into());
@@ -215,7 +216,18 @@ impl Backend {
         supervisor: &Supervisor,
         body: Value,
     ) -> Result<Value, String> {
-        self.call(supervisor, body, CALL).await
+        self.call(supervisor, body, CALL, None).await
+    }
+
+    /// A `start` that hands the Supervisor the domain end of a task channel.
+    pub(crate) async fn start_with_channel(
+        &self,
+        supervisor: &Supervisor,
+        mut body: Value,
+        channel: OwnedFd,
+    ) -> Result<Value, String> {
+        body["channel"] = json!(true);
+        self.call(supervisor, body, CALL, Some(channel)).await
     }
 
     async fn call(
@@ -223,15 +235,19 @@ impl Backend {
         supervisor: &Supervisor,
         mut body: Value,
         timeout: Duration,
+        fd: Option<OwnedFd>,
     ) -> Result<Value, String> {
         body["task"] = json!(supervisor.task_id);
         body["server_gen"] = json!(self.server_gen);
         let socket = supervisor.home.join("c");
         let key = supervisor.key.clone();
-        tokio::task::spawn_blocking(move || protocol::request(&socket, &key, body, timeout))
-            .await
-            .map_err(|e| e.to_string())?
-            .map_err(|e| e.to_string())
+        tokio::task::spawn_blocking(move || {
+            let raw = fd.as_ref().map(AsRawFd::as_raw_fd);
+            protocol::request(&socket, &key, body, timeout, raw)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
     }
 }
 

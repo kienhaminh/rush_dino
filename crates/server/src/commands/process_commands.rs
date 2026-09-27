@@ -129,18 +129,7 @@ impl CommandHandler for Launch {
             .processes
             .resolve(task, &args.workspace_id, args.cwd.as_deref())
             .await?;
-        let task_deadline: String =
-            sqlx::query_scalar("SELECT deadline_at FROM command_tasks WHERE id = ?")
-                .bind(&task.task_id)
-                .fetch_one(call.tasks.pool())
-                .await
-                .map_err(|error| {
-                    tracing::error!(%error, "task deadline lookup failed");
-                    CommandError::new(ErrorCode::ExecutionFailed, "task lookup failed")
-                })?;
-        let task_deadline = chrono::DateTime::parse_from_rfc3339(&task_deadline)
-            .map(|d| d.with_timezone(&chrono::Utc))
-            .unwrap_or_else(|_| chrono::Utc::now());
+        let task_deadline = task_deadline(call, task).await?;
         let data = call
             .processes
             .launch(
@@ -157,6 +146,7 @@ impl CommandHandler for Launch {
                     timeout_ms,
                     session: args.mode == Mode::Session,
                     task_deadline,
+                    script: None,
                 },
             )
             .await?;
@@ -169,9 +159,26 @@ impl CommandHandler for Launch {
     }
 }
 
+pub(super) async fn task_deadline(
+    call: &Invocation<'_>,
+    task: &TaskBinding,
+) -> Result<chrono::DateTime<chrono::Utc>, CommandError> {
+    let deadline: String = sqlx::query_scalar("SELECT deadline_at FROM command_tasks WHERE id = ?")
+        .bind(&task.task_id)
+        .fetch_one(call.tasks.pool())
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "task deadline lookup failed");
+            CommandError::new(ErrorCode::ExecutionFailed, "task lookup failed")
+        })?;
+    Ok(chrono::DateTime::parse_from_rfc3339(&deadline)
+        .map(|d| d.with_timezone(&chrono::Utc))
+        .unwrap_or_else(|_| chrono::Utc::now()))
+}
+
 /// A stop trigger that fired while a launch was in flight: the launch is
 /// stopped rather than left outside the stop.
-async fn fenced(call: &Invocation<'_>, task: &TaskBinding) -> Option<&'static str> {
+pub(super) async fn fenced(call: &Invocation<'_>, task: &TaskBinding) -> Option<&'static str> {
     if call.runtime.kill_switch.engaged() {
         return Some(reason::KILL_SWITCH);
     }
@@ -226,11 +233,13 @@ impl CommandHandler for Get {
             .store
             .owned(&args.execution_id, &task.task_id)
             .await?;
-        call.processes.snapshot(
-            &row,
-            (args.stdout_offset, args.stderr_offset),
-            args.max_bytes,
-        )
+        call.processes
+            .describe(
+                &row,
+                (args.stdout_offset, args.stderr_offset),
+                args.max_bytes,
+            )
+            .await
     }
 }
 
@@ -279,11 +288,14 @@ impl CommandHandler for Wait {
                 break (row, true);
             }
         };
-        let mut snapshot = call.processes.snapshot(
-            &row,
-            (args.stdout_offset, args.stderr_offset),
-            args.max_bytes,
-        )?;
+        let mut snapshot = call
+            .processes
+            .describe(
+                &row,
+                (args.stdout_offset, args.stderr_offset),
+                args.max_bytes,
+            )
+            .await?;
         snapshot["timedOut"] = json!(timed_out);
         snapshot["cursor"] = snapshot["version"].clone();
         Ok(snapshot)

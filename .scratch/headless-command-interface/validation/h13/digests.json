@@ -1,0 +1,8 @@
+{
+  "calc.c": {
+    "after": "638217b37e06e3e5f0f2faeca9d28832152575b6e2f495de55a462b9fba1395d",
+    "before": "f22fb66a2d1f2284983c1abd773e432f9fb5c35d7974c1a66bf1f49b261e512c"
+  },
+  "fixSourceSha256": "4cc6fcdf0b9d914263c36e57707ea4e1e2eba8a0b8a47a22ef8eaba3666869f2",
+  "helperSha256": "00ae852d1ebee9bb65d1119975e819bce0f040e4698c7df0f85c853b0954c9c1"
+}

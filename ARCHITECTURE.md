@@ -194,8 +194,11 @@ The CLI remains a recovery surface for:
 Documented commands (ADR 0006) share one contract catalog in
 `crates/common/src/commands/catalog.json`: `rushdino <scope> <action>`,
 `/api/commands/v1/*` and the agent `command` tool return the same versioned
-envelope. Only `catalog.*` and `system.health`/`system.status` execute today;
-`exec.*` reports `sandbox_unavailable` until a confinement backend qualifies.
+envelope through one admission path. `exec.process` and `exec.script` run in
+Seatbelt domains owned by a per-task Supervisor and report `sandbox_unavailable`
+when that backend is not qualified. A domain reaches its own task's commands
+only through the task channel it inherits at fd 3; no task credential is placed
+in its environment or arguments.
 
 Operators should not need terminal-only knowledge for normal administration.
 

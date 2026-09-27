@@ -28,6 +28,7 @@ pub(crate) struct Intent<'a> {
     pub deadline_at: &'a str,
     pub output_max: u64,
     pub session_id: Option<&'a str>,
+    pub script: Option<&'a super::ScriptIntent>,
 }
 
 /// One session input, committed before it is sent.
@@ -134,9 +135,9 @@ impl ExecutionStore {
         &self.pool
     }
 
-    /// Commits the intent unless the task has unconfirmed cleanup or holds
-    /// `max_active` processes; both counts and the insert share one
-    /// transaction.
+    /// Commits the intent unless the task has unconfirmed cleanup or, for a
+    /// process, holds `max_active` processes; both counts and the insert
+    /// share one transaction. A script worker holds no process slot.
     pub(crate) async fn admit_intent(
         &self,
         intent: &Intent<'_>,
@@ -149,7 +150,7 @@ impl ExecutionStore {
             .await
             .map_err(store_error)?;
         let held = sqlx::query(
-            "SELECT COALESCE(SUM(state IN ('queued', 'running', 'cancel_requested')), 0) AS active, \
+            "SELECT COALESCE(SUM(kind = 'process' AND state IN ('queued', 'running', 'cancel_requested')), 0) AS active, \
              COALESCE(SUM(state = 'unknown' AND COALESCE(cleanup, '') != 'confirmed_stopped'), 0) AS unconfirmed \
              FROM command_executions WHERE task_id = ?",
         )
@@ -165,7 +166,7 @@ impl ExecutionStore {
             )
             .with_details(json!({"taskId": intent.task_id, "limit": "cleanup_unconfirmed", "unconfirmed": unconfirmed})));
         }
-        if active >= i64::from(max_active) {
+        if intent.script.is_none() && active >= i64::from(max_active) {
             return Err(CommandError::new(
                 ErrorCode::LimitExceeded,
                 "the task already holds its maximum of active processes; a slot frees once a process is confirmed stopped",
@@ -176,12 +177,17 @@ impl ExecutionStore {
             "INSERT INTO command_executions (id, task_id, invocation_id, request_id, kind, state, \
              workspace_id, argv, cwd, env_names, timeout_ms, deadline_at, output_max_bytes, server_boot, \
              mode, session_id, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, 'process', 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(intent.id)
         .bind(intent.task_id)
         .bind(intent.invocation_id)
         .bind(intent.request_id)
+        .bind(if intent.script.is_some() {
+            "script"
+        } else {
+            "process"
+        })
         .bind(intent.workspace_id)
         .bind(serde_json::to_string(intent.argv).unwrap_or_default())
         .bind(intent.cwd)
@@ -201,6 +207,21 @@ impl ExecutionStore {
         .execute(&mut *tx)
         .await
         .map_err(store_error)?;
+        if let Some(script) = intent.script {
+            sqlx::query(
+                "INSERT INTO command_scripts (execution_id, task_id, source_artifact_id, source_sha256, \
+                 input_artifact_id, limits) VALUES (?, ?, ?, ?, ?, ?)",
+            )
+            .bind(intent.id)
+            .bind(intent.task_id)
+            .bind(&script.source_artifact_id)
+            .bind(&script.source_sha256)
+            .bind(&script.input_artifact_id)
+            .bind(script.limits.to_string())
+            .execute(&mut *tx)
+            .await
+            .map_err(store_error)?;
+        }
         tx.commit().await.map_err(store_error)
     }
 
@@ -525,7 +546,7 @@ impl ExecutionStore {
     /// become unknown; launched ones are handed back for observation.
     pub(crate) async fn reconcile(&self) -> Result<Vec<(String, String)>, sqlx::Error> {
         let stale = sqlx::query(
-            "SELECT id, task_id, request_id, invocation_id, state, launch FROM command_executions \
+            "SELECT id, task_id, request_id, invocation_id, kind, state, launch FROM command_executions \
              WHERE state IN ('queued', 'running', 'cancel_requested') AND server_boot != ?",
         )
         .bind(&self.boot)
@@ -543,8 +564,13 @@ impl ExecutionStore {
                 self.record_outcome(&id, "unknown", &json!({"outcome": "unknown", "reason": "server_restarted_before_launch_receipt"}))
                     .await;
             }
+            let command = if row.get::<String, _>("kind") == "script" {
+                "exec.script"
+            } else {
+                "exec.process"
+            };
             let mut receipt = rushdino_common::commands::CommandResult::failed(
-                Some("exec.process".into()),
+                Some(command.into()),
                 Some(1),
                 Some(row.get("request_id")),
                 CommandError::new(

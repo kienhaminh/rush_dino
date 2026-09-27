@@ -19,8 +19,9 @@
 //!   or model fields;
 //! - a task is admitted into a conversation bound to another project or none;
 //! - a task credential reaches initial admission or any legacy route, works
-//!   for another task, survives rotation, or the CLI falls back to the
-//!   operator secret when it fails (with HMAC on or off);
+//!   for another task, survives rotation, or falls back to the operator
+//!   secret when it fails (with HMAC on or off); the CLI reads a task
+//!   credential from its environment;
 //! - concurrent invocations exceed the task's admission limit, or the limit,
 //!   deadline or consumption reset on restart or re-activation;
 //! - a pinned Epoch/catalog outranks deadline expiry or run abort;
@@ -497,18 +498,25 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         1
     );
 
-    // A01: one command, three adapters, one task.
-    let task_home = tempfile::tempdir().expect("task state");
-    let task_state = task_home.path().to_str().unwrap().to_owned();
-    let task_env = [
-        ("RUSHDINO_TASK_TOKEN", t1_token.as_str()),
-        ("RUSHDINO_TASK_STATE_DIR", task_state.as_str()),
-    ];
-    let args = ["catalog", "list", "--scope", "exec"];
-    let task_cli = cli_env(home, &task_env, &args).await;
-    ev.cli("A01.task-cli", &args, &task_cli);
-    assert_eq!(task_cli.code, 0, "{}", task_cli.stderr);
-    let task_list = task_cli.envelope();
+    // A01: one command, three adapters, one task. The task credential is an
+    // HTTP header only; a task-mode CLI exists only inside a domain.
+    let t1_http = Http::task(port, &t1_token);
+    let (status, task_list) = t1_http
+        .post(
+            "/api/commands/v1/invoke",
+            &envelope(
+                "catalog.list",
+                &uuid::Uuid::new_v4().to_string(),
+                json!({"scope": "exec"}),
+            ),
+        )
+        .await;
+    ev.record(
+        "A01.task-http",
+        "http",
+        json!({"status": status, "body": task_list}),
+    );
+    assert_eq!(status, 200, "{task_list}");
     assert_eq!(task_list["trace"]["taskId"], t1);
     assert_eq!(task_list["trace"]["principal"], "task");
     let args = ["catalog", "list", "--scope", "exec", "--task-id", &t1];
@@ -520,16 +528,30 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     assert_eq!(joined["trace"]["principal"], "operator");
     assert_eq!(stable(&task_list), stable(&joined));
     assert_eq!(stable(&task_list), stable(tool_list));
-    assert_eq!(
-        journal(task_home.path()).len(),
-        1,
-        "task journal is private"
+    let args = ["catalog", "list", "--scope", "exec"];
+    let env_token = cli_env(home, &[("RUSHDINO_TASK_TOKEN", t1_token.as_str())], &args).await;
+    ev.cli("A28.env-token-ignored", &args, &env_token);
+    assert_eq!(env_token.code, 0, "{}", env_token.stderr);
+    assert_ne!(
+        env_token.envelope()["trace"]["principal"],
+        "task",
+        "the CLI reads no task credential from its environment"
     );
-    let args = ["exec", "task", "--task-id", &t1, "--mode", "reasoning"];
-    let rejoin = cli_env(home, &task_env, &args).await;
-    ev.cli("A28.task-join", &args, &rejoin);
-    assert_eq!(rejoin.code, 0, "{}", rejoin.stderr);
-    let rejoin = rejoin.envelope();
+    let mut rejoin_request = envelope(
+        "exec.task",
+        &uuid::Uuid::new_v4().to_string(),
+        json!({"mode": "reasoning"}),
+    );
+    rejoin_request["taskId"] = json!(t1);
+    let (status, rejoin) = t1_http
+        .post("/api/commands/v1/invoke", &rejoin_request)
+        .await;
+    ev.record(
+        "A28.task-join",
+        "http",
+        json!({"status": status, "body": rejoin}),
+    );
+    assert_eq!(status, 200, "{rejoin}");
     assert_eq!(rejoin["data"]["taskId"], t1);
     assert_eq!(rejoin["data"]["runId"], run1);
     assert_eq!(rejoin["data"]["limits"], receipt["data"]["limits"]);
@@ -537,31 +559,32 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
 
     // Task credentials never reach admission, legacy routes or other tasks,
     // and a failing credential never falls back to the operator secret.
-    let args = [
-        "exec",
-        "task",
-        "--project-id",
-        &p1,
-        "--conversation-id",
-        &c1,
-        "--objective",
-        "idle",
-        "--mode",
-        "reasoning",
-    ];
-    let escalate = cli_env(home, &task_env, &args).await;
-    ev.cli("A28.task-admits", &args, &escalate);
-    assert_eq!(escalate.code, 3, "{}", escalate.stdout);
-    assert_error(&escalate.envelope(), "capability_denied");
-    let bogus_env = [
-        ("RUSHDINO_TASK_TOKEN", "rdtask_bogus"),
-        ("RUSHDINO_TASK_STATE_DIR", task_state.as_str()),
-    ];
-    let bogus = cli_env(home, &bogus_env, &["system", "health"]).await;
-    ev.cli("A28.no-fallback", &["system", "health"], &bogus);
-    assert_eq!(bogus.code, 3, "{}", bogus.stdout);
-    assert_error(&bogus.envelope(), "unauthenticated");
-    let t1_http = Http::task(port, &t1_token);
+    let (status, escalate) = t1_http
+        .post(
+            "/api/commands/v1/tasks",
+            &admission(
+                &uuid::Uuid::new_v4().to_string(),
+                json!({"projectId": p1, "conversationId": c1, "objective": "idle", "mode": "reasoning"}),
+            ),
+        )
+        .await;
+    ev.record(
+        "A28.task-admits",
+        "http",
+        json!({"status": status, "body": escalate}),
+    );
+    assert_eq!(status, 403, "{escalate}");
+    assert_error(&escalate, "capability_denied");
+    let (status, bogus) = Http::task(port, "rdtask_bogus")
+        .invoke("system.health", 1, json!({}))
+        .await;
+    ev.record(
+        "A28.no-fallback",
+        "http",
+        json!({"status": status, "body": bogus}),
+    );
+    assert_eq!(status, 401, "{bogus}");
+    assert_error(&bogus, "unauthenticated");
     for (method, path) in [
         ("GET", "/api/config"),
         ("GET", "/api/projects"),
@@ -1046,15 +1069,17 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         .invoke("catalog.list", 1, json!({}))
         .await;
     assert_eq!(status, 401);
-    let open_bogus = cli_env(home, &bogus_env, &["system", "health"]).await;
-    ev.cli(
+    let (status, open_bogus) = Http::task(port, "rdtask_bogus")
+        .invoke("system.health", 1, json!({}))
+        .await;
+    ev.record(
         "A28.no-fallback-hmac-off",
-        &["system", "health"],
-        &open_bogus,
+        "http",
+        json!({"status": status, "body": open_bogus}),
     );
-    assert_eq!(open_bogus.code, 3, "{}", open_bogus.stdout);
-    let open_task = cli_env(home, &task_env, &["system", "health"]).await;
-    assert_eq!(open_task.code, 0, "{}", open_task.stderr);
+    assert_eq!(status, 401, "{open_bogus}");
+    let (status, open_task) = t1_http.invoke("system.health", 1, json!({})).await;
+    assert_eq!(status, 200, "{open_task}");
     let after_restart = count(
         &db,
         "SELECT COUNT(*) FROM runtime_runs WHERE conversation_id != ?",
@@ -1092,18 +1117,19 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         orphaned["error"]["details"]["reason"],
         "project_binding_removed"
     );
-    let empty_env = [
-        ("RUSHDINO_TASK_TOKEN", ""),
-        ("RUSHDINO_TASK_STATE_DIR", task_state.as_str()),
-    ];
-    let empty = cli_env(home, &empty_env, &["system", "health"]).await;
-    ev.cli("A28.empty-token", &["system", "health"], &empty);
-    assert_eq!(
-        empty.code, 3,
-        "an empty task token is still task mode: {}",
-        empty.stdout
+    let (status, empty) = Http::task(port, "")
+        .invoke("system.health", 1, json!({}))
+        .await;
+    ev.record(
+        "A28.empty-token",
+        "http",
+        json!({"status": status, "body": empty}),
     );
-    assert_error(&empty.envelope(), "unauthenticated");
+    assert_eq!(
+        status, 401,
+        "an empty task token is still a task credential: {empty}"
+    );
+    assert_error(&empty, "unauthenticated");
     phases.push(db_counts(&db, "after-project-delete").await);
 
     // Redaction: no credential appears anywhere in the evidence.
@@ -1111,10 +1137,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     for canary in [SECRET, PROVIDER_KEY, &t1_token, &retry_token, &t2_token] {
         assert!(!transcript.contains(canary), "credential leaked");
     }
-    for entry in journal(client)
-        .iter()
-        .chain(journal(task_home.path()).iter())
-    {
+    for entry in &journal(client) {
         let text = entry.to_string();
         assert!(
             !text.contains("rdtask_") && !text.contains(SECRET),
@@ -1140,7 +1163,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         "restart": "same database, HMAC on then off",
         "events": events.len(),
     });
-    let journals = json!({"operatorClient": journal(client), "task": journal(task_home.path()), "unreachable": dead_journal});
+    let journals = json!({"operatorClient": journal(client), "unreachable": dead_journal});
     let dir = support::write_evidence(
         "task_admission",
         &manifest,
