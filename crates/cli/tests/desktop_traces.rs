@@ -7,7 +7,8 @@
 //! Failure modes this guards:
 //! - a script that catches a failed child and returns a success-looking
 //!   value hides the child from the operator, or its evidence (receipt,
-//!   exit, stderr, artifact) is unreachable without raw JSON;
+//!   exit, stderr, artifact, the file effect a sibling applied) is
+//!   unreachable without raw JSON;
 //! - execution events are written only where a handler remembers to, so a
 //!   recovery, stop, reconciliation or script-call path leaves a gap;
 //! - reading from a cursor repeats or skips a step, across pages or across
@@ -56,8 +57,8 @@ use tokio_tungstenite::{
 
 const SECRET: &str = "h16-operator-secret-5c2d";
 
-/// Runs a failing check, reads a missing file and stores an evidence
-/// artifact, then reports success anyway.
+/// Writes a file, runs a failing check, reads a missing file and stores an
+/// evidence artifact, then reports success anyway.
 const A09_JS: &str = r#"
 const TERMINAL = ["succeeded", "failed", "expired", "cancelled", "unknown"];
 const settle = async (id) => {
@@ -68,6 +69,7 @@ const settle = async (id) => {
     cursor = w.data.cursor;
   }
 };
+const wrote = await rd.call("files.write", {workspaceId: input.workspaceId, path: "out/a09.txt", content: "partial", createOnly: true});
 const run = await rd.call("exec.process", {workspaceId: input.workspaceId, argv: ["/bin/sh", "-c", input.shell], timeoutMs: 30000, mode: "oneshot"});
 const done = await settle(run.executionId);
 let missing;
@@ -77,11 +79,12 @@ try {
   missing = {status: "threw"};
 }
 const note = await rd.call("artifact.put", {content: "exit " + done.data.exit.code, encoding: "utf8", mimeType: "text/plain", displayName: "a09 evidence"});
-return {ok: true, check: done.data.state, missing: missing.status, note: note.data.artifactId};
+return {ok: true, wrote: wrote.status, check: done.data.state, missing: missing.status, note: note.data.artifactId};
 "#;
 
 const CHECKS: &str = "A09 a script that catches a failed child and returns success still shows the failed child, its receipt, stderr and exit in the operator detail view\n\
 A09 the script span stays ok but carries failedChildren; the failed process span and its command span are errors under it\n\
+A09 a sibling's recorded file effect is its own event and stays on its result, with path and digest\n\
 A21 events read from cursor 0 in pages, again after a restart and resumed from a middle cursor are strictly increasing, unique and complete against the authoritative rows\n\
 A21 another task's credential cannot read the task's events, trace or artifacts; the operator route refuses a mismatched task pair\n\
 A21 command, script and process spans join the run's trace with project, conversation and Epoch attribution; events carry the same trace and span IDs\n\
@@ -559,6 +562,16 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
         .expect("files.read child")
         .clone();
     assert_eq!(read_child["status"], "failed", "{read_child}");
+    assert_eq!(outcome["value"]["wrote"], "succeeded", "{done}");
+    let write_invocation = outcome["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["commandId"] == "files.write")
+        .expect("files.write child")["invocationId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
 
     // Events: every step from cursor 0 in small pages, joined to the tree.
     let a09_events = events_after(&http, &a09.id, 0, 7).await;
@@ -606,6 +619,26 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
         .find(|e| e["commandId"] == "files.read" && e["state"] == "failed")
         .expect("failed files.read call event");
     assert_eq!(failed_read["detail"]["errorCode"], read_child["errorCode"]);
+    let effect = of_kind(&a09_events, "command.effect")
+        .into_iter()
+        .find(|e| e["invocationId"] == write_invocation.as_str())
+        .expect("the file effect is an event");
+    assert_eq!(effect["parentExecutionId"], script_id.as_str(), "{effect}");
+    assert_eq!(effect["detail"]["effect"]["kind"], "file_write", "{effect}");
+    assert_eq!(
+        effect["detail"]["effect"]["path"], "out/a09.txt",
+        "{effect}"
+    );
+    assert_eq!(
+        effect["detail"]["effect"]["newDigest"],
+        sha(b"partial"),
+        "{effect}"
+    );
+    let write_result = of_kind(&a09_events, "command.result")
+        .into_iter()
+        .find(|e| e["invocationId"] == write_invocation.as_str())
+        .expect("files.write result");
+    assert_eq!(write_result["detail"]["effect"]["path"], "out/a09.txt");
     let note_event = of_kind(&a09_events, "artifact.available")
         .into_iter()
         .find(|e| e["detail"]["artifactId"] == note_id.as_str())
@@ -618,6 +651,7 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
     let trace = run_trace(&db, &a09.run).await;
     let tree = spans(&db, &trace).await;
     let epoch = task_epoch(&db, &a09.id).await;
+    assert!(epoch.is_some(), "the task is pinned to an Epoch");
     let script_span = tree.get(&script_id).expect("script span").clone();
     let child_span = tree.get(&child_id).expect("process span").clone();
     ev.record(
