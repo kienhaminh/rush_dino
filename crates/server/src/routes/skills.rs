@@ -64,8 +64,9 @@ pub async fn upsert_skill(
         description: payload.description,
         instructions: payload.instructions,
         tools: payload.tools,
-        category: None,
-        tags: None,
+        metadata: Default::default(),
+        license: None,
+        compatibility: None,
     };
     engine.save_skill(&skill)?;
 
@@ -91,14 +92,9 @@ pub async fn delete_skill(
     Ok(Json(serde_json::json!({ "deleted": true, "name": name })))
 }
 
-/// Bundled remote and embedded core skills.
+/// Skills RushDino ships; not editable or deletable via the API.
 pub fn is_built_in_skill_name(name: &str) -> bool {
-    if matches!(name, "agent-generator" | "plan-orchestration") {
-        return true;
-    }
-    rushdino_common::skills::SKILL_PATHS
-        .iter()
-        .any(|rel| rel.split('/').next() == Some(name))
+    rushdino_common::skills::is_bundled(name)
 }
 
 fn map_skill(config: &rushdino_common::AppConfig, skill: Skill) -> SkillRecord {

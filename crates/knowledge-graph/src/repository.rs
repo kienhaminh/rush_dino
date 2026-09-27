@@ -6,7 +6,26 @@ use uuid::Uuid;
 
 use rushdino_common::Result;
 
-use crate::models::{ExtractedTriple, GraphFact};
+use crate::models::{ExtractedTriple, FactScope, GraphFact};
+
+/// A source is visible when every source is, or it is global or the scoped Project's.
+const SOURCE_VISIBLE: &str = "(?{all} OR s.project_id IS NULL OR s.project_id = ?{project})";
+
+fn source_visible(all: usize, project: usize) -> String {
+    SOURCE_VISIBLE
+        .replace("{all}", &all.to_string())
+        .replace("{project}", &project.to_string())
+}
+
+/// Every relation when unscoped; otherwise one with visible evidence.
+fn relation_visible(all: usize, project: usize) -> String {
+    format!(
+        "(?{all} OR EXISTS (SELECT 1 FROM kg_relation_evidence e \
+         JOIN kg_sources s ON s.id = e.source_id \
+         WHERE e.relation_id = r.id AND {}))",
+        source_visible(all, project)
+    )
+}
 
 pub struct KnowledgeGraphRepository {
     pool: SqlitePool,
@@ -22,6 +41,7 @@ impl KnowledgeGraphRepository {
         source_type: &str,
         source_ref: &str,
         content_hash: &str,
+        project_id: Option<&str>,
     ) -> Result<(String, bool)> {
         let row = sqlx::query(
             "SELECT id, content_hash FROM kg_sources WHERE source_type = ?1 AND source_ref = ?2",
@@ -51,13 +71,14 @@ impl KnowledgeGraphRepository {
 
         let id = Uuid::new_v4().to_string();
         sqlx::query(
-            "INSERT INTO kg_sources (id, source_type, source_ref, content_hash, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO kg_sources (id, source_type, source_ref, content_hash, updated_at, project_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         )
         .bind(&id)
         .bind(source_type)
         .bind(source_ref)
         .bind(content_hash)
         .bind(now)
+        .bind(project_id)
         .execute(&self.pool)
         .await?;
 
@@ -92,9 +113,15 @@ impl KnowledgeGraphRepository {
         Ok(count)
     }
 
-    pub async fn query_facts(&self, query: &str, limit: usize) -> Result<Vec<GraphFact>> {
+    pub async fn query_facts(
+        &self,
+        query: &str,
+        scope: &FactScope,
+        limit: usize,
+    ) -> Result<Vec<GraphFact>> {
         let needle = format!("%{}%", normalize_name(query));
-        let rows = sqlx::query(
+        let (all, project) = scope.binds();
+        let sql = format!(
             "SELECT r.id,
                     s.canonical_name AS subject,
                     r.predicate,
@@ -105,20 +132,25 @@ impl KnowledgeGraphRepository {
              FROM kg_relations r
              INNER JOIN kg_entities s ON s.id = r.subject_entity_id
              INNER JOIN kg_entities o ON o.id = r.object_entity_id
-             WHERE s.normalized_name LIKE ?1 OR o.normalized_name LIKE ?1 OR r.predicate LIKE ?2
+             WHERE (s.normalized_name LIKE ?1 OR o.normalized_name LIKE ?1 OR r.predicate LIKE ?2)
+               AND {}
              ORDER BY (r.confidence * r.support_count) DESC, r.last_seen_at DESC
              LIMIT ?3",
-        )
-        .bind(needle)
-        .bind(format!("%{}%", normalize_predicate(query)))
-        .bind(limit as i64)
-        .fetch_all(&self.pool)
-        .await?;
+            relation_visible(4, 5)
+        );
+        let rows = sqlx::query(&sql)
+            .bind(needle)
+            .bind(format!("%{}%", normalize_predicate(query)))
+            .bind(limit as i64)
+            .bind(all)
+            .bind(project)
+            .fetch_all(&self.pool)
+            .await?;
 
         let mut facts = Vec::with_capacity(rows.len());
         for row in rows {
             let relation_id: String = row.try_get("id")?;
-            let evidence = self.load_evidence(&relation_id, 3).await?;
+            let evidence = self.load_evidence(&relation_id, scope, 3).await?;
             facts.push(GraphFact {
                 id: relation_id,
                 subject: row.try_get("subject")?,
@@ -134,8 +166,9 @@ impl KnowledgeGraphRepository {
         Ok(facts)
     }
 
-    pub async fn recent_facts(&self, limit: usize) -> Result<Vec<GraphFact>> {
-        let rows = sqlx::query(
+    pub async fn recent_facts(&self, scope: &FactScope, limit: usize) -> Result<Vec<GraphFact>> {
+        let (all, project) = scope.binds();
+        let sql = format!(
             "SELECT r.id,
                     s.canonical_name AS subject,
                     r.predicate,
@@ -146,17 +179,22 @@ impl KnowledgeGraphRepository {
              FROM kg_relations r
              INNER JOIN kg_entities s ON s.id = r.subject_entity_id
              INNER JOIN kg_entities o ON o.id = r.object_entity_id
+             WHERE {}
              ORDER BY (r.confidence * r.support_count) DESC, r.last_seen_at DESC
              LIMIT ?1",
-        )
-        .bind(limit as i64)
-        .fetch_all(&self.pool)
-        .await?;
+            relation_visible(2, 3)
+        );
+        let rows = sqlx::query(&sql)
+            .bind(limit as i64)
+            .bind(all)
+            .bind(project)
+            .fetch_all(&self.pool)
+            .await?;
 
         let mut facts = Vec::with_capacity(rows.len());
         for row in rows {
             let relation_id: String = row.try_get("id")?;
-            let evidence = self.load_evidence(&relation_id, 3).await?;
+            let evidence = self.load_evidence(&relation_id, scope, 3).await?;
             facts.push(GraphFact {
                 id: relation_id,
                 subject: row.try_get("subject")?,
@@ -172,7 +210,12 @@ impl KnowledgeGraphRepository {
         Ok(facts)
     }
 
-    pub async fn jev_candidate_facts(&self, query: &str, limit: usize) -> Result<Vec<GraphFact>> {
+    pub async fn jev_candidate_facts(
+        &self,
+        query: &str,
+        scope: &FactScope,
+        limit: usize,
+    ) -> Result<Vec<GraphFact>> {
         let lexical_limit = limit / 2;
         let mut facts = Vec::new();
         let mut seen = HashSet::new();
@@ -184,7 +227,7 @@ impl KnowledgeGraphRepository {
         terms.sort_by_key(|term| std::cmp::Reverse(term.chars().count()));
         terms.truncate(6);
         for term in terms {
-            for fact in self.query_facts(&term, lexical_limit).await? {
+            for fact in self.query_facts(&term, scope, lexical_limit).await? {
                 if seen.insert(fact.id.clone()) {
                     facts.push(fact);
                 }
@@ -197,7 +240,7 @@ impl KnowledgeGraphRepository {
             }
         }
 
-        for fact in self.recent_facts(limit).await? {
+        for fact in self.recent_facts(scope, limit).await? {
             if seen.insert(fact.id.clone()) {
                 facts.push(fact);
             }
@@ -346,18 +389,28 @@ impl KnowledgeGraphRepository {
         Ok(())
     }
 
-    async fn load_evidence(&self, relation_id: &str, limit: usize) -> Result<Vec<String>> {
-        let rows = sqlx::query(
-            "SELECT snippet
-             FROM kg_relation_evidence
-             WHERE relation_id = ?1 AND snippet IS NOT NULL AND snippet <> ''
-             ORDER BY created_at DESC
+    async fn load_evidence(
+        &self,
+        relation_id: &str,
+        scope: &FactScope,
+        limit: usize,
+    ) -> Result<Vec<String>> {
+        let (all, project) = scope.binds();
+        let sql = format!(
+            "SELECT e.snippet
+             FROM kg_relation_evidence e JOIN kg_sources s ON s.id = e.source_id
+             WHERE e.relation_id = ?1 AND e.snippet IS NOT NULL AND e.snippet <> '' AND {}
+             ORDER BY e.created_at DESC
              LIMIT ?2",
-        )
-        .bind(relation_id)
-        .bind(limit as i64)
-        .fetch_all(&self.pool)
-        .await?;
+            source_visible(3, 4)
+        );
+        let rows = sqlx::query(&sql)
+            .bind(relation_id)
+            .bind(limit as i64)
+            .bind(all)
+            .bind(project)
+            .fetch_all(&self.pool)
+            .await?;
 
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
@@ -397,7 +450,7 @@ mod tests {
         rushdino_common::db::run_migrations(&pool).await.unwrap();
         let repository = KnowledgeGraphRepository::new(pool);
         let (source, changed) = repository
-            .upsert_source("conversation_message", "m1", "hash-1")
+            .upsert_source("conversation_message", "m1", "hash-1", None)
             .await
             .unwrap();
         assert!(changed);
@@ -415,12 +468,15 @@ mod tests {
             .await
             .unwrap();
         let (_, unchanged) = repository
-            .upsert_source("conversation_message", "m1", "hash-1")
+            .upsert_source("conversation_message", "m1", "hash-1", None)
             .await
             .unwrap();
         assert!(!unchanged, "same content is not extracted twice");
 
-        let facts = repository.query_facts("rushdino", 10).await.unwrap();
+        let facts = repository
+            .query_facts("rushdino", &FactScope::All, 10)
+            .await
+            .unwrap();
         assert_eq!(facts.len(), 1);
         assert_eq!(facts[0].predicate, "works_on");
         assert_eq!(facts[0].support_count, 2);

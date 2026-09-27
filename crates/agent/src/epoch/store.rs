@@ -26,8 +26,8 @@ impl EpochStore {
     }
 
     /// The conversation's Epoch for the next request, crossing a boundary when
-    /// it has none, it was built for another variant, the tool set changed, or
-    /// the scheduled window passed.
+    /// it has none, it was built for another variant, the tool set or Pinned
+    /// Documents changed, or the scheduled window passed.
     pub async fn conversation_epoch(
         &self,
         conversation_id: &str,
@@ -41,6 +41,7 @@ impl EpochStore {
                 .is_some_and(|start| binding.bound_at < start);
             if binding.variant == variant
                 && binding.epoch.snapshot.tool_digest == fresh.tool_digest
+                && binding.epoch.snapshot.layers.pinned == fresh.layers.pinned
                 && !window_passed
             {
                 return Ok(binding.epoch);

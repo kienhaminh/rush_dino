@@ -125,6 +125,16 @@ Trials are metered under their own `experiment` spend origin and cap, and the
 operator can stop them. Saved Suites rerun versioned inputs, optionally on a
 schedule, to watch for drift.
 
+### Skills
+
+Skills use the Agent Skills format (`SKILL.md` with `name`, `description` and
+optional `license`, `compatibility`, `metadata`, `allowed-tools`). The core
+skills, including the software-development and Spec skills, are embedded in the
+binary and installed into `~/.rushdino/skills/` at startup; an operator's edit to
+an installed copy is kept. Each embedded skill ships `evals/suite.json`, seeded
+as that skill's Suite. A Project's PM prompt names the Spec skills; other agents
+reach every skill through the skill index.
+
 A Trial changes nothing live. The operator records the verdict; a blind model
 judge is advisory only. From a winning Trial, two separate actions follow:
 applying its file diff to the real Project with a three-way merge that reports

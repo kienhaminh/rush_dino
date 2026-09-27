@@ -35,6 +35,22 @@ extension AppStore {
         }
     }
 
+    /// Sends `prompt` in the project's conversation, opening it first. If the
+    /// socket never connects, the prompt stays in the composer.
+    func askInProjectChat(_ project: ProjectSummary, prompt: String) async {
+        await openProjectConversation(project)
+        guard selectedConversation?.projectID == project.id else { return }
+        let conversationID = selectedConversationID
+        composerText = prompt
+        var attempts = 0
+        while socket == nil || chatBusy || isSending, attempts < 50 {
+            attempts += 1
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard selectedConversationID == conversationID, composerText == prompt else { return }
+        sendMessage()
+    }
+
     func loadProjects() async {
         guard let api else { return }
         let requestID = UUID()

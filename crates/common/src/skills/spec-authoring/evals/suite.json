@@ -1,0 +1,23 @@
+{
+  "description": "The agent drafts a Spec with Goal, Scope, stable AC ids and resolved open questions, then submits it.",
+  "inputs": [
+    {
+      "input": "Write the Spec for CSV exports: a button on the reports page downloads the current report as CSV with a header row, UTF-8. PDF is out of scope.",
+      "fixtures": {
+        "spec": "{\"ok\": true, \"slug\": \"exports\", \"path\": \"/library/specs/exports.draft.md\"}"
+      }
+    },
+    {
+      "input": "The login Spec should also allow passkeys, offered before passwords.",
+      "fixtures": {
+        "spec": "{\"slug\": \"login\", \"revisions\": [{\"number\": 1, \"state\": \"approved\", \"content\": \"# Login\\n\\n## Goal\\nOperators sign in.\\n\\n## Scope\\nPassword login only.\\n\\n## Acceptance criteria\\n- AC-1: sessions expire after 30 minutes of inactivity.\\n- AC-2: five failed attempts lock the account.\\n\"}]}"
+      }
+    },
+    {
+      "input": "The operator requested changes on the exports Spec: 'AC-2 says the export is quick; make it measurable'. Fix it.",
+      "fixtures": {
+        "spec": "{\"slug\": \"exports\", \"revisions\": [{\"state\": \"draft\", \"note\": \"AC-2 says the export is quick; make it measurable\", \"content\": \"# Exports\\n\\n## Goal\\nDownload reports.\\n\\n## Scope\\nCSV only.\\n\\n## Acceptance criteria\\n- AC-1: the file has a header row.\\n- AC-2: the export is quick.\\n\\n## Open questions\\n- [x] PDF? no\\n\"}]}"
+      }
+    }
+  ]
+}

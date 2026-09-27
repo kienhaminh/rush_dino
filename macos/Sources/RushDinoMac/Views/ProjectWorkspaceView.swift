@@ -2,7 +2,7 @@ import AppKit
 import RushDinoCore
 import SwiftUI
 
-/// Project page: header, workspace folders, and the project's plans.
+/// Project page: header, workspace folders, Specs, activity, and the project's plans.
 @MainActor
 struct ProjectWorkspaceView: View {
     @Bindable var store: AppStore
@@ -119,6 +119,7 @@ struct ProjectWorkspaceView: View {
     private func mainColumn(_ project: ProjectSummary) -> some View {
         VStack(alignment: .leading, spacing: 28) {
             plansSection(project)
+            ProjectSpecsSection(store: store, projectID: projectID)
             activitySection
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -128,6 +129,7 @@ struct ProjectWorkspaceView: View {
         VStack(alignment: .leading, spacing: 28) {
             ProjectCapsSection(store: store, project: project)
             foldersSection
+            ProjectPinsSection(store: store, projectID: projectID)
         }
     }
 

@@ -4,7 +4,7 @@ mod models;
 mod repository;
 mod service;
 
-pub use models::{ExtractedTriple, GraphFact, IngestStats};
+pub use models::{ExtractedTriple, FactScope, GraphFact, IngestStats};
 pub use service::KnowledgeGraphService;
 
 /// Routes extraction calls through the caller's LLM gate (e.g. the spend ledger).

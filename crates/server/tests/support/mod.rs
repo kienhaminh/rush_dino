@@ -4,6 +4,7 @@ use std::{path::Path, sync::Arc};
 
 pub mod server;
 pub mod signed;
+pub mod tool_llm;
 pub mod two_part_plan;
 
 #[allow(dead_code)]

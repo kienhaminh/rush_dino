@@ -1,9 +1,10 @@
 ---
 name: agent-generator
 description: Create persistent dinosaur teammates for The Herd when the user requests a new agent or Main needs a capability no current member provides. Tailor identity, instructions, tools and installed skills to the work, then verify the saved member before delegating.
-tools: read, glob, agent_team, agent_delete, spawn_agents, delegate
-category: system
-tags: agents, dinosaurs, herd
+metadata:
+  category: system
+  tags: agents, dinosaurs, herd
+allowed-tools: read glob agent_team agent_delete spawn_agents delegate
 ---
 
 # Generate a dinosaur teammate

@@ -70,7 +70,7 @@ impl Tool for MemoryWriteTool {
             let path = self.memory.write_named(file, content)?;
             if let Some(graph) = &self.graph {
                 graph
-                    .ingest_text("memory", &path.display().to_string(), content)
+                    .ingest_text("memory", &path.display().to_string(), content, None)
                     .await?;
             }
             return Ok(format!("written: {}", path.display()));
@@ -80,7 +80,7 @@ impl Tool for MemoryWriteTool {
         let path = self.memory.write_memory(content, daily)?;
         if let Some(graph) = &self.graph {
             graph
-                .ingest_text("memory", &path.display().to_string(), content)
+                .ingest_text("memory", &path.display().to_string(), content, None)
                 .await?;
         }
         Ok(format!("written: {}", path.display()))

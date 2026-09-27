@@ -343,6 +343,7 @@ async fn run_provider(provider: Provider, id: &str) -> Value {
             outputs: vec![],
             timeout_seconds: 30,
             max_attempts: 1,
+            covers: vec![],
         };
         let epoch = engine
             .plan_run_epoch("runtime-clock-plan")

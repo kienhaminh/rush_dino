@@ -271,6 +271,18 @@ pub async fn build_app_with_state(
             axum::routing::delete(routes::projects::delete_project_folder),
         )
         .route(
+            "/api/projects/:id/pins",
+            get(routes::library::list)
+                .post(routes::library::pin)
+                .delete(routes::library::unpin),
+        )
+        .route("/api/projects/:id/specs", get(routes::specs::list))
+        .route("/api/projects/:id/specs/:slug", get(routes::specs::get))
+        .route(
+            "/api/projects/:id/specs/:slug/revisions/:revision/decision",
+            post(routes::specs::decide),
+        )
+        .route(
             "/api/projects/:id/conversations",
             get(routes::projects::list_project_conversations)
                 .post(routes::projects::create_project_conversation),

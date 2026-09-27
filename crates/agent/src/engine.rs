@@ -104,6 +104,7 @@ pub struct AgentEngine {
     pub(crate) spend: Arc<crate::spend::SpendLedger>,
     pub(crate) safety: Arc<crate::safety::Safety>,
     pub(crate) epochs: Arc<crate::epoch::EpochStore>,
+    pub(crate) pins: Arc<crate::library::pins::Pins>,
     pub(crate) experiments: Arc<crate::experiments::ExperimentStore>,
     pub(crate) trials: Arc<crate::experiments::TrialStore>,
     pub(crate) suites: Arc<crate::experiments::SuiteStore>,
@@ -230,7 +231,7 @@ impl AgentEngine {
 
         Ok(Self {
             provider,
-            pool: deps.pool,
+            pool: deps.pool.clone(),
             conversation: deps.conversation,
             tool_registry: deps.tool_registry,
             memory: deps.memory,
@@ -253,6 +254,10 @@ impl AgentEngine {
             spend,
             safety,
             epochs: deps.epochs,
+            pins: Arc::new(crate::library::pins::Pins::new(
+                (*deps.pool).clone(),
+                deps.home_dir.clone(),
+            )),
             experiments,
             trials,
             suites,
@@ -268,7 +273,12 @@ impl AgentEngine {
             return;
         };
         if let Err(err) = graph
-            .ingest_text(source_type, &message.id, &message.content)
+            .ingest_text(
+                source_type,
+                &message.id,
+                &message.content,
+                crate::project_scope::current().as_ref(),
+            )
             .await
         {
             tracing::debug!("knowledge graph ingest failed for {}: {err}", message.id);
@@ -307,14 +317,10 @@ impl AgentEngine {
         }
     }
 
-    pub(crate) async fn build_graph_context_message(
-        &self,
-        user_input: &str,
-        conversation_id: Option<&str>,
-    ) -> Option<Message> {
+    pub(crate) async fn build_graph_context_message(&self, user_input: &str) -> Option<Message> {
         let graph = self.knowledge_graph.as_ref()?;
         let facts = graph
-            .facts_for_prompt(user_input, conversation_id, 12)
+            .facts_for_prompt(user_input, crate::project_scope::current().as_ref(), 12)
             .await
             .ok()?;
         if facts.is_empty() {

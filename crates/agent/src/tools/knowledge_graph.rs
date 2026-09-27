@@ -49,7 +49,11 @@ impl Tool for KnowledgeGraphTool {
             .map(|n| n.clamp(1, 50) as usize)
             .unwrap_or(10);
 
-        let payload = self.graph.facts_as_json(query, limit).await?;
+        let scope = crate::project_scope::current();
+        let payload = self
+            .graph
+            .facts_as_json(query, scope.as_ref(), limit)
+            .await?;
         serde_json::to_string_pretty(&payload)
             .map_err(|e| AppError::Validation(format!("failed to encode graph facts JSON: {e}")))
     }
