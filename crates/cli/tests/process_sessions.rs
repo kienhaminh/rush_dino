@@ -208,6 +208,13 @@ async fn task_state(db: &SqlitePool, task: &str) -> String {
         .unwrap()
 }
 
+/// Every admitted run only answers; the scenario drives commands directly.
+async fn idle_llm() -> String {
+    let chunk = json!({"choices": [{"index": 0, "delta": {"content": "done"}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 1, "total_tokens": 11}});
+    format!("data: {chunk}\n\ndata: [DONE]\n\n")
+}
+
 /// The settled row of an execution whose task can no longer call.
 async fn settled_row(db: &SqlitePool, id: &str) -> Value {
     let started = Instant::now();
@@ -258,7 +265,10 @@ fn journal(home: &Path, task: &str, kind: &str, execution: &str) -> Vec<Value> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     let mut ev = Evidence::default();
-    let llm_base = support::serve(axum::Router::new()).await;
+    let llm_base = support::serve(
+        axum::Router::new().route("/v1/chat/completions", axum::routing::post(idle_llm)),
+    )
+    .await;
     let root_dir = tempfile::tempdir().expect("root");
     let root = root_dir.path().canonicalize().unwrap();
     let home = root.join(".rushdino");
@@ -497,7 +507,7 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     assert_eq!(
         delivered
             .iter()
-            .map(|r| r["seq"].clone())
+            .map(|r| r["inputSeq"].clone())
             .collect::<Vec<_>>(),
         vec![json!(1), json!(2), json!(3), json!(4)],
         "the Supervisor applied each sequence once"
@@ -1132,7 +1142,6 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     let r2 = fresh("restart expiry", Some(json!({"deadlineMs": 9000}))).await;
     let r3 = fresh("restart residue", None).await;
     tokens.extend([r1.token.clone(), r2.token.clone(), r3.token.clone()]);
-    let admitted_r2 = Instant::now();
     let (status, body) = launch(
         &r1.http(port),
         &rid(),
@@ -1146,7 +1155,12 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
         json!({"workspaceId": ws, "argv": tree(&hold, &project, "restart2"), "mode": "oneshot", "timeoutMs": 120_000}),
     )
     .await;
-    let (restart2, _) = launched(status, &body);
+    let (restart2, restart2_data) = launched(status, &body);
+    assert_eq!(restart2_data["limits"]["clampedToTask"], true);
+    let restart2_deadline = chrono::DateTime::parse_from_rfc3339(
+        restart2_data["limits"]["deadlineAt"].as_str().unwrap(),
+    )
+    .unwrap();
     let (r1_files, r2_files) = (
         tree_files(&project, "restart1"),
         tree_files(&project, "restart2"),
@@ -1187,7 +1201,10 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     .await
     .unwrap();
     until_growing(&r1_files).await;
-    let wait_for = Duration::from_secs(11).saturating_sub(admitted_r2.elapsed());
+    let until = restart2_deadline + chrono::Duration::from_std(STOP_BOUND).unwrap();
+    let wait_for = (until.with_timezone(&chrono::Utc) - chrono::Utc::now())
+        .to_std()
+        .unwrap_or_default();
     tokio::time::sleep(wait_for).await;
     let r2_while_down = quiet(&r2_files).await;
     ev.record(
