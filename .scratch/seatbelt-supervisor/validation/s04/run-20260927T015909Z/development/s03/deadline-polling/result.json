@@ -1,0 +1,103 @@
+{
+  "case": "deadline-polling",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_workload": "94b18ae732d84e5bdc847b6f05bfbb7f9189e142e46b379e87b8ff2a9c7010c8"
+  },
+  "checks": {
+    "polls": 288,
+    "records": {
+      "stopping": {
+        "continuous": 174683.325962,
+        "execution": "ex-c61bdffd",
+        "kind": "stopping",
+        "prev": "725741ec555235cd0fe07497888a45ea69e1a8ed65b464159f344a2a555a5b25",
+        "reason": "deadline",
+        "seq": 51,
+        "wall": 1790476064.819877
+      },
+      "stopped": {
+        "continuous": 174683.482267,
+        "elapsed": 0.124502208,
+        "execution": "ex-c61bdffd",
+        "kind": "stopped",
+        "prev": "5f416ea61209d7404cc6b8919bf442fd3d246edf2c5d697f3286baaf42ed0787",
+        "reason": "deadline",
+        "requested_wall": 1790476064.819871,
+        "result": "confirmed_stopped",
+        "scanner": {
+          "elapsed_ms": 116,
+          "final_passes": 1,
+          "kill_signals": 1,
+          "members_left": 0,
+          "seen": 1,
+          "seen_alive": 0,
+          "stop": "confirmed_stopped",
+          "stop_rounds": 2,
+          "uncertain": 0
+        },
+        "seq": 53,
+        "wall": 1790476064.976171
+      },
+      "stop_seconds": 0.1562941074371338
+    },
+    "stopping_after_deadline": 0.04020799999125302
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 45564,
+          "pidversion": 8071918,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            45564,
+            100023,
+            8071918
+          ],
+          "role": "sleeper",
+          "ppid": 39648
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 45562,
+          "pidversion": 8071913,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            45562,
+            100023,
+            8071913
+          ],
+          "role": "sleeper",
+          "ppid": 39648
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": [
+    {
+      "original": "timeline.jsonl",
+      "archive": "timeline.jsonl.gz",
+      "uncompressed_bytes": 114259,
+      "uncompressed_sha256": "1c889e4b116dd59c772f30324dd47913efceba1cb83a597ee4cc055b3385860d"
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "mode": "development",
+  "identity": "Apple Development: minhkien2208@gmail.com (87GWQX7ZS3)",
+  "bundle": "/private/tmp/rushdino-s04-package-development/RushDinoS04.app",
+  "bundle_verify": {
+    "returncode": 0,
+    "stderr": ""
+  },
+  "helper": {
+    "path": "/private/tmp/rushdino-s04-package-development/RushDinoS04.app/Contents/MacOS/rushdino-supervisor-probe",
+    "sha256": "41f2de78616245edda92875d86af1cc30109717e533784671779d2e622a8f2aa",
+    "cdhash": "d17610863c4853d9af428a503c00fd8267d6d6b2",
+    "identifier": "org.rushdino.validation.s04",
+    "flags": "20500 size=1767 flags=0x10000(runtime) hashes=48+3 location=embedded",
+    "authority": [
+      "Apple Development: minhkien2208@gmail.com (87GWQX7ZS3)",
+      "Apple Worldwide Developer Relations Certification Authority",
+      "Apple Root CA"
+    ],
+    "team": "57WB2VNF87",
+    "requirement": "identifier \"org.rushdino.validation.s04\" and anchor apple generic and certificate leaf[subject.CN] = \"Apple Development: minhkien2208@gmail.com (87GWQX7ZS3)\" and certificate 1[field.1.2.840.113635.100.6.2.1] /* exists */"
+  },
+  "scan": {
+    "path": "/private/tmp/rushdino-s04-package-development/RushDinoS04.app/Contents/Helpers/label_scan",
+    "sha256": "a8bff2cbc5b524d7f64c787a57dbd5b8783cc387f8bdfe79a0e72c5b360fc22f",
+    "cdhash": "a74a2e8055e0a449bb3fb6df2c293edc00a7f748",
+    "identifier": "org.rushdino.validation.s04.label-scan",
+    "flags": "20500 size=306 flags=0x10000(runtime) hashes=3+2 location=embedded",
+    "authority": [
+      "Apple Development: minhkien2208@gmail.com (87GWQX7ZS3)",
+      "Apple Worldwide Developer Relations Certification Authority",
+      "Apple Root CA"
+    ],
+    "team": "57WB2VNF87",
+    "requirement": "identifier \"org.rushdino.validation.s04.label-scan\" and anchor apple generic and certificate leaf[subject.CN] = \"Apple Development: minhkien2208@gmail.com (87GWQX7ZS3)\" and certificate 1[field.1.2.840.113635.100.6.2.1] /* exists */"
+  },
+  "actor": {
+    "path": "/private/tmp/rushdino-s04-package-development/RushDinoS04.app/Contents/Helpers/label_workload",
+    "sha256": "d6403132c3b41440787b087c1c67d7b88ce6c8d0f572acb4817594a1d7f59806",
+    "cdhash": "6209981ce1adebe1a9b3e2a3fb101b4649395c10",
+    "identifier": "org.rushdino.validation.s04.label-workload",
+    "flags": "20500 size=374 flags=0x10000(runtime) hashes=5+2 location=embedded",
+    "authority": [
+      "Apple Development: minhkien2208@gmail.com (87GWQX7ZS3)",
+      "Apple Worldwide Developer Relations Certification Authority",
+      "Apple Root CA"
+    ],
+    "team": "57WB2VNF87",
+    "requirement": "identifier \"org.rushdino.validation.s04.label-workload\" and anchor apple generic and certificate leaf[subject.CN] = \"Apple Development: minhkien2208@gmail.com (87GWQX7ZS3)\" and certificate 1[field.1.2.840.113635.100.6.2.1] /* exists */"
+  },
+  "sources": {
+    "Cargo.toml": "31875582e2990a11db411fd173c61e9e9fc760decc72737713c73ba991cae558",
+    "main.rs": "59460ea3576d9402506589ec25145cb7cdea51ceac5a65968ceb694099f455ec",
+    "protocol.rs": "fdd24fc1cc0b503718eb42400308370e06e163e401280860bb0ff63d21c9ebe1",
+    "label_scan.c": "c8b720dd7f70043be66026e02cb0ada59181f08212b9a8400ec1e78a62ad5418",
+    "label_workload.c": "474c2fa5ab57328e20ef32f6954d0c3c5e4b5606c6ffaa94b6887a0b415a29f5",
+    "package.py": "2c2b755f0c5ec3d8764aa95cc1260d1d1da9e4e0c46e96f1b18796105ba51ed8"
+  },
+  "rustc": "rustc 1.93.1 (01f6ddf75 2026-02-11)",
+  "cc": "Apple clang version 17.0.0 (clang-1700.6.3.2)"
+}

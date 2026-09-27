@@ -1,0 +1,20 @@
+{
+  "name": "controls-other",
+  "nonce": "75d1384e2f2bfd320a5ab58f",
+  "label": "org.rushdino.validation.label.75d1384e2f2bfd320a5ab58f",
+  "control": "org.rushdino.validation.control.75d1384e2f2bfd320a5ab58f",
+  "t0": 1790476104,
+  "directory": "/private/tmp/rushdino-s03-yxbnasd7/journal-failure-after-launch/controls-other",
+  "mode": "sleeper",
+  "confined": true,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/l14-packaged-s01/.scratch/seatbelt-supervisor/validation/s04/run-20260927T015909Z/development/s03/journal-failure-after-launch/controls-other.sb",
+  "profile_sha256": "156c39ef3e6fd304dd6d054730aab6e9b0f9b666e18c7e91a179001daf258af3",
+  "argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Users/kien.ha/Code/RushDino/.worktrees/l14-packaged-s01/.scratch/seatbelt-supervisor/validation/s04/run-20260927T015909Z/development/s03/journal-failure-after-launch/controls-other.sb",
+    "/private/tmp/rushdino-s03-yxbnasd7/journal-failure-after-launch/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-s03-yxbnasd7/journal-failure-after-launch/controls-other"
+  ]
+}

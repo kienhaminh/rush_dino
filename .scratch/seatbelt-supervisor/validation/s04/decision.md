@@ -107,10 +107,10 @@ preflight spawn if tuning is ever needed; no budget requires it now.
   when any nested helper changes, so a separate scanner signature check is only needed
   for replacement after start (covered by the SHA-256 pin).
 - **Hardened runtime needs no entitlement** for this backend on macOS 26.5.2.
-- **Path grants are checked for syntax only.** `read_paths`/`write_paths` must be
-  absolute, bounded and free of `..`, but nothing stops a grant that covers the journal,
-  key or control socket. Protected-path exclusion (spec §4) belongs to the #98 policy
-  compiler and was not exercised through this helper.
+- **Path grants were checked for syntax only.** Before L14 nothing stopped a grant that
+  covered the journal, key or control socket, and protected paths inside a granted
+  project stayed readable. The L14 change below closes both in the helper; the production
+  policy compiler (#98) must carry the same rules.
 
 ## Host and signing matrix
 
@@ -150,6 +150,33 @@ Before M1 is opened:
    ≤ 2 s before the label stop, a recovery rule for tampered-journal domains, and the
    open #142 sleep/resume run.
 
+## L14: S01 through the packaged helper
+
+Inventory: [l14-failure-inventory.md](l14-failure-inventory.md). `s01_probe.py --package`
+runs the eight S01 cases with the packaged helper as the only launcher; the worker's
+checks are unchanged.
+
+- **Baseline** ([l14/baseline-adhoc](l14/baseline-adhoc/20260927T015405201695Z/summary.md)),
+  helper before the change: **NO-GO**. Every launch was rejected (`args` ≤ 8, paths ≤ 8),
+  and a read grant inside the helper home was accepted and launched.
+- **Helper change:** profiles are compiled from typed `start` fields: protected-path
+  exclusions on every grant plus rename protection for their ancestors, metadata only for
+  ancestors of granted roots (no global `file-read-metadata`), at most one
+  `loopback-port` grant (`network-outbound` to `localhost:PORT`), a bounded `env` map. The
+  helper rejects grants that overlap its home, marks inherited descriptors close-on-exec
+  at startup, and places a task socket passed with `SCM_RIGHTS` at fd 3.
+- **Result** ([run-20260927T015909Z](run-20260927T015909Z/summary.json), commit
+  `fc791e0a`): S01 packaged **8/8 PASS** in ad-hoc and development. The worker passes
+  31/31 root and 27/27 child checks with exactly the allowlisted environment and fd 3 as
+  the only extra descriptor, although the helper itself was started with the hostile
+  environment and three injected descriptors. Unsupported grants are rejected with
+  `invalid-grant`. Grants over or inside the helper home are rejected with
+  `grant-overlaps-helper-home`.
+- **Requalification** of the changed helper, same run, per mode (ad-hoc / development):
+  S03 **36/36**, Gate 2 **14/14 FIXTURE_PASS**, identity **11/11**, outer cleanup confirmed.
+  Added warm p95 46.6 / 28.4 ms (≤ 100 ms), idle RSS 1.7 / 1.9 MiB (≤ 30 MiB), build
+  overhead +2.2 % / −2.9 % (≤ 10 %), stop p95 176 / 134 ms. Load average was 4–8.
+
 ## L01–L14 coverage for #92
 
 M0 = bounded fixture evidence from S01–S04 on this host. Production E2E for every row
@@ -170,10 +197,10 @@ remains #107.
 | L11 | Backend missing, setup/signing failure | S03 `helper-*`, S04 identity cases | PASS |
 | L12 | Failure to confirm cleanup | S03 `cleanup-unconfirmed`, `helper-scanner-missing`, journal failure, `stale-boot` | PASS |
 | L13 | Launch through another local service | S02 delegation (`launchctl`, allowed names), S01 delegation | PASS |
-| L14 | H02 confinement and useful coding in packaged mode | S01 probe rerun on this host PASS; supervised clang build in the packaged helper; SwiftPM known incompatible | PARTIAL: S01 fixtures not driven through the packaged helper (handed off) |
+| L14 | H02 confinement and useful coding in packaged mode | All eight S01 cases launched only through the packaged helper, ad-hoc and development (above); supervised clang build; SwiftPM known incompatible | PASS |
 | — | Sleep/resume | #142 C30 not yet run | OPEN |
 
-#92 cannot pass on this evidence alone: L14 is partial and sleep/resume is open.
+#92 cannot pass on this evidence alone: sleep/resume is open.
 
 ## Replay
 

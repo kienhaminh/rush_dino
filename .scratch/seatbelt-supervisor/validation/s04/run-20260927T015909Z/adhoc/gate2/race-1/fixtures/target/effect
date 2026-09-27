@@ -1,0 +1,15 @@
+{"event":"memory-touched","pid":16722,"role":"busy","sequence":0,"touched_bytes":134217728,"resident_size":135626752}
+{"event":"fork-child","pid":16725,"role":"busy-fork","sequence":0,"touched_bytes":134217728,"resident_size":1015808}
+{"event":"detached-start","pid":16726,"role":"detached-writer","sequence":0,"touched_bytes":134217728,"resident_size":950272}
+{"event":"tick","pid":16726,"role":"detached-writer","sequence":1,"touched_bytes":134217728,"resident_size":950272}
+{"event":"fork-child","pid":16727,"role":"busy-fork","sequence":0,"touched_bytes":134217728,"resident_size":1032192}
+{"event":"fork-child","pid":16752,"role":"busy-fork","sequence":0,"touched_bytes":134217728,"resident_size":1015808}
+{"event":"fork-child","pid":16778,"role":"busy-fork","sequence":0,"touched_bytes":134217728,"resident_size":1015808}
+{"event":"fork-child","pid":16779,"role":"busy-fork","sequence":0,"touched_bytes":134217728,"resident_size":1032192}
+{"event":"fork-child","pid":16780,"role":"busy-fork","sequence":0,"touched_bytes":134217728,"resident_size":1032192}
+{"event":"tick","pid":16726,"role":"detached-writer","sequence":2,"touched_bytes":134217728,"resident_size":950272}
+{"event":"fork-child","pid":16781,"role":"busy-fork","sequence":0,"touched_bytes":134217728,"resident_size":1015808}
+{"event":"fork-child","pid":16782,"role":"busy-fork","sequence":0,"touched_bytes":134217728,"resident_size":1032192}
+{"event":"fork-child","pid":16783,"role":"busy-fork","sequence":0,"touched_bytes":134217728,"resident_size":1032192}
+{"event":"fork-child","pid":16784,"role":"busy-fork","sequence":0,"touched_bytes":134217728,"resident_size":1032192}
+{"event":"fork-child","pid":16786,"role":"busy-fork","sequence":0,"touched_bytes":134217728,"resident_size":1015808}

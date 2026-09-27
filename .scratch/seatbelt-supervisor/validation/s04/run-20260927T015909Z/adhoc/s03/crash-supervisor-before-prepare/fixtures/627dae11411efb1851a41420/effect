@@ -1,0 +1,11 @@
+{"event":"chatty-start","pid":99110,"role":"chatty","sequence":0,"touched_bytes":0,"resident_size":1376256}
+{"event":"tick","pid":99110,"role":"chatty","sequence":1,"touched_bytes":0,"resident_size":1392640}
+{"event":"tick","pid":99110,"role":"chatty","sequence":2,"touched_bytes":0,"resident_size":1392640}
+{"event":"tick","pid":99110,"role":"chatty","sequence":3,"touched_bytes":0,"resident_size":1392640}
+{"event":"tick","pid":99110,"role":"chatty","sequence":4,"touched_bytes":0,"resident_size":1392640}
+{"event":"tick","pid":99110,"role":"chatty","sequence":5,"touched_bytes":0,"resident_size":1392640}
+{"event":"tick","pid":99110,"role":"chatty","sequence":6,"touched_bytes":0,"resident_size":1392640}
+{"event":"tick","pid":99110,"role":"chatty","sequence":7,"touched_bytes":0,"resident_size":1392640}
+{"event":"tick","pid":99110,"role":"chatty","sequence":8,"touched_bytes":0,"resident_size":1392640}
+{"event":"tick","pid":99110,"role":"chatty","sequence":9,"touched_bytes":0,"resident_size":1392640}
+{"event":"tick","pid":99110,"role":"chatty","sequence":10,"touched_bytes":0,"resident_size":1392640}
