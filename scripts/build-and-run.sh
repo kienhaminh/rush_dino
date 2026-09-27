@@ -18,7 +18,7 @@ fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MACOS_DIR="$ROOT_DIR/macos"
-DIST_DIR="$ROOT_DIR/dist"
+DIST_DIR="${RUSHDINO_DIST_DIR:-$ROOT_DIR/dist}"
 APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
 APP_CONTENTS="$APP_BUNDLE/Contents"
 APP_MACOS="$APP_CONTENTS/MacOS"
@@ -29,8 +29,10 @@ APP_VERSION="${RUSHDINO_APP_VERSION:-$(
 )}"
 APP_BUILD_NUMBER="${RUSHDINO_BUILD_NUMBER:-1}"
 
-pkill -f "$APP_BINARY" >/dev/null 2>&1 || true
-pkill -f "$APP_RESOURCES/rushdino-server" >/dev/null 2>&1 || true
+if [[ "$MODE" != "smoke" && "$MODE" != "--smoke" ]]; then
+  pkill -f "$APP_BINARY" >/dev/null 2>&1 || true
+  pkill -f "$APP_RESOURCES/rushdino-server" >/dev/null 2>&1 || true
+fi
 
 # 1. Rust backend.
 cd "$ROOT_DIR"
@@ -50,8 +52,12 @@ fi
 
 # 2. Swift client.
 cd "$MACOS_DIR"
-swift build -c "$BUILD_CONFIGURATION" --product "$SWIFT_PRODUCT"
-SWIFT_BIN_DIR="$(swift build -c "$BUILD_CONFIGURATION" --show-bin-path)"
+SWIFT_BUILD_FLAGS=(--package-path "$MACOS_DIR")
+if [[ -n "${RUSHDINO_SWIFT_SCRATCH_PATH:-}" ]]; then
+  SWIFT_BUILD_FLAGS+=(--scratch-path "$RUSHDINO_SWIFT_SCRATCH_PATH")
+fi
+swift build "${SWIFT_BUILD_FLAGS[@]}" -c "$BUILD_CONFIGURATION" --product "$SWIFT_PRODUCT"
+SWIFT_BIN_DIR="$(swift build "${SWIFT_BUILD_FLAGS[@]}" -c "$BUILD_CONFIGURATION" --show-bin-path)"
 
 # 3. Assemble the .app bundle.
 rm -rf "$APP_BUNDLE"

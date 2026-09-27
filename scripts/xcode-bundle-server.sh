@@ -5,8 +5,9 @@
 # signs the outer app afterwards.
 set -euo pipefail
 
-# Xcode runs build phases with a minimal PATH; cargo and sccache live outside it.
+# Xcode runs build phases with a minimal PATH.
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+export RUSTC_WRAPPER=""
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
@@ -15,7 +16,7 @@ if [[ "${CONFIGURATION:-Debug}" == "Release" ]]; then
   cargo build --release -p rushdino-server -p rushdino-supervisor
   PROFILE_DIR="release"
 else
-  cargo build -p rushdino-server -p rushdino-supervisor
+  CARGO_INCREMENTAL=1 cargo build -p rushdino-server -p rushdino-supervisor
   PROFILE_DIR="debug"
 fi
 
