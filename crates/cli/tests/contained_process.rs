@@ -815,7 +815,7 @@ async fn processes_launch_contained_once_with_durable_handles() {
     let deadline = long["data"]["limits"]["deadlineAt"].clone();
     let mut waiter = std::process::Command::new(env!("CARGO_BIN_EXE_rushdino"))
         .env("RUSHDINO_HOME", &home)
-        .env_remove("RUSHDINO_TASK_TOKEN")
+        .env_remove("RUSHDINO_TASK_CHANNEL")
         .args([
             "execution",
             "wait",

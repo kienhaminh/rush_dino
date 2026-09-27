@@ -40,7 +40,7 @@ pub fn run_cli_env(home: &Path, env: &[(&str, &str)], args: &[&str]) -> Cli {
     let mut command = Command::new(env!("CARGO_BIN_EXE_rushdino"));
     command
         .env("RUSHDINO_HOME", home)
-        .env_remove("RUSHDINO_TASK_TOKEN")
+        .env_remove("RUSHDINO_TASK_CHANNEL")
         .env_remove("RUSHDINO_TASK_STATE_DIR");
     for (key, value) in env {
         command.env(key, value);
