@@ -1,14 +1,20 @@
 import type { Metadata } from "next";
+import { Bricolage_Grotesque, Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
+import { THEME_SCRIPT } from "@/components/site/theme-script";
+
+const inter = Inter({ subsets: ["latin", "vietnamese"], variable: "--font-inter" });
+const jetbrainsMono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains-mono" });
+const bricolage = Bricolage_Grotesque({ subsets: ["latin", "vietnamese"], axes: ["opsz", "wdth"], variable: "--font-bricolage" });
 
 export const metadata: Metadata = {
-  title: "RushDino — Local-First AI Agent Platform",
+  title: "RushDino · Hand it off to your AI assistant",
   description:
-    "A local-first AI agent platform built in Rust. Run your AI agents across Telegram, Discord, Slack, and Web simultaneously. Self-hosted, privacy-preserving, and extensible.",
-  keywords: ["AI agent", "local AI", "self-hosted", "Rust", "Telegram bot", "Discord bot", "Ollama", "OpenAI"],
+    "Tell RushDino what needs doing. It splits the job into steps, puts a team of AI agents to work, remembers what matters to you and checks with you before anything important.",
+  keywords: ["AI assistant", "AI agents", "workflows", "memory", "OpenAI", "Anthropic", "Ollama", "Claude Code", "macOS"],
   openGraph: {
-    title: "RushDino — Local-First AI Agent Platform",
-    description: "Run AI everywhere. Own your data. Built in Rust.",
+    title: "RushDino · Hand it off to your AI assistant",
+    description: "Tell it what needs doing. It splits the job up, puts its agents to work and checks with you first.",
     type: "website",
   },
 };
@@ -19,10 +25,9 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark">
+    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable} ${bricolage.variable}`} suppressHydrationWarning>
       <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
       <body className="antialiased">{children}</body>
     </html>
