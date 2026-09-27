@@ -335,8 +335,9 @@ impl TaskStore {
         }))
     }
 
-    /// Records the invocation and takes one admission slot in one
-    /// transaction, or returns the earlier receipt for the same identity.
+    /// Records the invocation and, when `reserve`, takes one admission slot
+    /// in the same transaction, or returns the earlier receipt for the same
+    /// identity.
     pub(crate) async fn begin_invocation(
         &self,
         task_id: &str,
@@ -344,6 +345,7 @@ impl TaskStore {
         command: (&str, u32),
         digest: &str,
         principal: &str,
+        reserve: bool,
     ) -> Result<Begin, CommandError> {
         let started = std::time::Instant::now();
         loop {
@@ -388,17 +390,19 @@ impl TaskStore {
                 tokio::time::sleep(Duration::from_millis(20)).await;
                 continue;
             }
-            let reserved = sqlx::query(
-                "UPDATE command_tasks SET admissions_used = admissions_used + 1, version = version + 1, \
-                 updated_at = ? WHERE id = ? AND admissions_used < max_admissions",
-            )
-            .bind(now())
-            .bind(task_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(store_error)?
-            .rows_affected();
-            if reserved == 0 {
+            let reserved = !reserve
+                || sqlx::query(
+                    "UPDATE command_tasks SET admissions_used = admissions_used + 1, version = version + 1, \
+                     updated_at = ? WHERE id = ? AND admissions_used < max_admissions",
+                )
+                .bind(now())
+                .bind(task_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(store_error)?
+                .rows_affected()
+                    > 0;
+            if !reserved {
                 let row = sqlx::query(
                     "SELECT max_admissions, admissions_used, deadline_at FROM command_tasks WHERE id = ?",
                 )

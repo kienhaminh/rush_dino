@@ -46,6 +46,7 @@ rushdino-providers = { path = "../providers" }
 rushdino-agent = { path = "../agent" }
 rushdino-knowledge-graph = { path = "../knowledge-graph" }
 rushdino-security = { path = "../security", features = ["audit-log"] }
+rushdino-supervisor = { path = "../supervisor" }
 serde_yaml = "0.9"
 self_update = { workspace = true }
 semver.workspace = true

@@ -5,6 +5,8 @@ mod artifact_store;
 mod catalog_commands;
 mod files;
 pub(crate) mod http;
+pub mod process;
+mod process_commands;
 mod redaction;
 mod system_commands;
 mod task_commands;
@@ -24,7 +26,7 @@ pub use artifact_store::ArtifactStore;
 use async_trait::async_trait;
 use rushdino_common::commands::{
     Audience, Catalog, CommandContract, CommandError, CommandRequest, CommandResult, Declared,
-    ErrorCode, PROTOCOL_VERSION,
+    Effect, ErrorCode, PROTOCOL_VERSION,
 };
 use serde_json::{json, Value};
 pub use tasks::{TaskBinding, TaskStore};
@@ -99,7 +101,18 @@ pub struct Backends {
 }
 
 impl Backends {
-    /// No process or script backend has passed its qualification gate.
+    /// Only backends that passed their qualification gate on this host.
+    pub fn qualified(process: &process::Backend) -> Self {
+        Self {
+            available: process
+                .available()
+                .then(|| "process_supervisor".to_owned())
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    #[cfg(test)]
     pub fn unqualified() -> Self {
         Self::default()
     }
@@ -150,8 +163,11 @@ pub struct Invocation<'a> {
     pub runtime: &'a RuntimeFacts,
     pub tasks: &'a TaskStore,
     pub artifacts: &'a ArtifactStore,
+    pub processes: &'a Arc<process::ProcessService>,
     /// The recorded invocation, once a task admitted it.
     pub invocation_id: Option<&'a str>,
+    /// The request ID and payload digest a task admitted.
+    pub request: Option<(&'a str, &'a str)>,
 }
 
 impl Invocation<'_> {
@@ -202,6 +218,11 @@ pub trait CommandHandler: Send + Sync {
     /// Artifact references the result lists for `data`.
     fn artifacts(&self, _data: &Value) -> Vec<Value> {
         Vec::new()
+    }
+
+    /// The execution a result starts; such results are `accepted`.
+    fn execution_id(&self, _data: &Value) -> Option<String> {
+        None
     }
 }
 
@@ -323,6 +344,74 @@ pub struct CommandService {
     runtime: RuntimeFacts,
     tasks: TaskStore,
     artifacts: ArtifactStore,
+    processes: Arc<process::ProcessService>,
+    observations: Observations,
+}
+
+/// Observations take no admission; this bounds how many distinct requests
+/// one task may have in flight instead. Retries of an in-flight request ID
+/// share its slot.
+#[derive(Default)]
+struct Observations {
+    in_flight: InFlight,
+}
+
+type InFlight = Arc<std::sync::Mutex<HashMap<String, HashMap<String, usize>>>>;
+
+struct ObservationSlot {
+    in_flight: InFlight,
+    task_id: String,
+    request_id: String,
+}
+
+const OBSERVATIONS_IN_FLIGHT: usize = 4;
+
+impl Observations {
+    fn acquire(&self, task_id: &str, request_id: &str) -> Result<ObservationSlot, CommandError> {
+        let mut in_flight = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let requests = in_flight.entry(task_id.to_owned()).or_default();
+        if !requests.contains_key(request_id) && requests.len() >= OBSERVATIONS_IN_FLIGHT {
+            return Err(CommandError::new(
+                ErrorCode::LimitExceeded,
+                "the task already has the maximum number of observations in flight",
+            )
+            .with_details(json!({
+                "taskId": task_id,
+                "limit": "observation_concurrency",
+                "max": OBSERVATIONS_IN_FLIGHT,
+            })));
+        }
+        *requests.entry(request_id.to_owned()).or_default() += 1;
+        Ok(ObservationSlot {
+            in_flight: self.in_flight.clone(),
+            task_id: task_id.to_owned(),
+            request_id: request_id.to_owned(),
+        })
+    }
+}
+
+impl Drop for ObservationSlot {
+    fn drop(&mut self) {
+        let mut in_flight = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(requests) = in_flight.get_mut(&self.task_id) else {
+            return;
+        };
+        if let Some(count) = requests.get_mut(&self.request_id) {
+            *count -= 1;
+            if *count == 0 {
+                requests.remove(&self.request_id);
+            }
+        }
+        if requests.is_empty() {
+            in_flight.remove(&self.task_id);
+        }
+    }
 }
 
 impl CommandService {
@@ -330,6 +419,7 @@ impl CommandService {
         runtime: RuntimeFacts,
         pool: Arc<sqlx::SqlitePool>,
         artifacts: ArtifactStore,
+        processes: process::ProcessService,
     ) -> rushdino_common::Result<Self> {
         let handlers: Vec<Arc<dyn CommandHandler>> = vec![
             Arc::new(catalog_commands::List),
@@ -348,11 +438,14 @@ impl CommandService {
             Arc::new(workspace_commands::Status),
             Arc::new(workspace_commands::Diff),
             Arc::new(workspace_isolate::Isolate),
+            Arc::new(process_commands::Launch),
+            Arc::new(process_commands::Get),
+            Arc::new(process_commands::Wait),
         ];
         let registry = Registry::build(
             Arc::new(Catalog::compiled().clone()),
             handlers,
-            Backends::unqualified(),
+            Backends::qualified(&processes.backend),
         )
         .map_err(rushdino_common::AppError::Agent)?;
         Ok(Self {
@@ -360,11 +453,31 @@ impl CommandService {
             runtime,
             tasks: TaskStore::new(pool),
             artifacts,
+            processes: Arc::new(processes),
+            observations: Observations::default(),
         })
     }
 
     pub fn tasks(&self) -> &TaskStore {
         &self.tasks
+    }
+
+    /// Settles executions a previous server left unacknowledged before any
+    /// new launch is admitted.
+    pub async fn recover_executions(&self) {
+        self.processes.recover().await;
+    }
+
+    /// A run bound to a command task reaches processes only through
+    /// `exec.process`.
+    pub async fn run_is_command_task(&self, run_id: &str) -> rushdino_common::Result<bool> {
+        Ok(
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM command_tasks WHERE run_id = ?")
+                .bind(run_id)
+                .fetch_one(self.tasks.pool())
+                .await?
+                > 0,
+        )
     }
 
     /// Sweeps artifact residue before the server serves, then keeps
@@ -465,7 +578,9 @@ impl CommandService {
             runtime: &self.runtime,
             tasks: &self.tasks,
             artifacts: &self.artifacts,
+            processes: &self.processes,
             invocation_id: None,
+            request: None,
         };
         let mut result = match self.admit(&call, &parsed).await {
             Ok(result) => result,
@@ -622,6 +737,15 @@ impl CommandService {
             result.invocation_id = Some(uuid::Uuid::new_v4().to_string());
             return Ok(result);
         };
+        let observation = contract.effects == [Effect::Observation];
+        let _slot = if observation {
+            Some(
+                self.observations
+                    .acquire(&task.task_id, &request.request_id)?,
+            )
+        } else {
+            None
+        };
         let invocation = match self
             .tasks
             .begin_invocation(
@@ -630,6 +754,7 @@ impl CommandService {
                 (&contract.id, contract.contract_version),
                 digest.as_deref().unwrap_or_default(),
                 call.caller.label(),
+                !observation,
             )
             .await?
         {
@@ -638,6 +763,7 @@ impl CommandService {
         };
         let call = Invocation {
             invocation_id: Some(&invocation),
+            request: Some((&request.request_id, digest.as_deref().unwrap_or_default())),
             ..*call
         };
         let mut result = match handler.run(&call, request.arguments.clone()).await {
@@ -675,6 +801,10 @@ impl CommandService {
     ) -> CommandResult {
         let mut result = CommandResult::succeeded(request, Value::Null);
         result.artifacts = handler.artifacts(&data);
+        if let Some(execution) = handler.execution_id(&data) {
+            result.status = rushdino_common::commands::CommandStatus::Accepted;
+            result.execution_id = Some(execution);
+        }
         result.truncated = data["truncated"] == Value::Bool(true);
         let size = data.to_string().len();
         if contract.scope == "artifact" || size <= self.artifacts.inline_max() {

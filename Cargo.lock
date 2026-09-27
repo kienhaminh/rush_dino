@@ -3110,6 +3110,7 @@ dependencies = [
  "rushdino-knowledge-graph",
  "rushdino-providers",
  "rushdino-security",
+ "rushdino-supervisor",
  "self_update",
  "semver",
  "serde",
@@ -3130,6 +3131,18 @@ dependencies = [
  "url",
  "uuid",
  "walkdir",
+]
+
+[[package]]
+name = "rushdino-supervisor"
+version = "0.1.1"
+dependencies = [
+ "hex",
+ "hmac",
+ "libc",
+ "serde_json",
+ "sha2",
+ "tempfile",
 ]
 
 [[package]]

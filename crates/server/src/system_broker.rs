@@ -66,6 +66,21 @@ impl LocalSystemBroker {
         self
     }
 
+    /// Runs bound to a command task have no unrestricted shell or coding
+    /// agent; processes go through the confined `exec.process`.
+    async fn refuse_command_task(&self, run_id: Option<&str>, tool: &str) -> Result<()> {
+        let (Some(commands), Some(run_id)) = (&self.commands, run_id) else {
+            return Ok(());
+        };
+        if commands.run_is_command_task(run_id).await? {
+            return Err(AppError::Agent(format!(
+                "{tool} is unavailable in a command task. Launch processes with the `command` tool \
+                 and exec.process: confined to the task's workspace, with a durable execution handle."
+            )));
+        }
+        Ok(())
+    }
+
     async fn ensure_approval(&self, request: &ShellExecRequest, cwd: &Path) -> Result<()> {
         if !is_dangerous_command(&request.command) {
             return Ok(());
@@ -273,6 +288,8 @@ impl SystemBroker for LocalSystemBroker {
         }
     }
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult> {
+        self.refuse_command_task(request.run_id.as_deref(), "bash")
+            .await?;
         let cwd = resolve_cwd(request.host_cwd.as_deref())?;
         // Approval check uses the original command (tokens visible, not raw secrets).
         self.ensure_approval(&request, &cwd).await?;
@@ -301,6 +318,8 @@ impl SystemBroker for LocalSystemBroker {
     }
 
     async fn run_coding_agent(&self, task: CodingAgentTask) -> Result<CodingAgentOutcome> {
+        self.refuse_command_task(task.run_id.as_deref(), "coding_agent")
+            .await?;
         let permissions = Arc::new(GatePermission {
             gate: self.approval_gate.clone(),
             runtime: self.runtime.clone(),

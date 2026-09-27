@@ -1103,18 +1103,18 @@
       "backend": "process_supervisor",
       "followUps": [
         "execution.get",
-        "execution.wait",
-        "execution.cancel"
+        "execution.wait"
       ],
       "id": "exec.process",
       "scope": "exec",
-      "purpose": "Launch an exact argv inside a granted workspace under the confined process supervisor.",
+      "purpose": "Launch an exact argv inside a granted workspace under the confined process Supervisor and return an execution handle.",
       "fits": [
         "You need to build, test or run a project tool inside the task's workspace.",
-        "You need an interactive session with bounded input and output."
+        "You need a command's exit status and bounded output, not just a file."
       ],
       "doesNotFit": [
         "You only need to read or edit a file; use the files scope.",
+        "You need an interactive session or a terminal; sessions are not available.",
         "You want to change orchestration state; use the plan scope."
       ],
       "effects": [
@@ -1136,46 +1136,57 @@
       ],
       "preconditions": [
         "a qualified confinement backend is available",
-        "the workspace belongs to the task grant",
+        "the workspace belongs to the task's project",
+        "the kill switch is released",
         "the requestId is journaled before sending"
       ],
       "approval": "additional authority beyond the task grant goes to the operator",
-      "idempotency": "same requestId and payload replays the launch receipt; a changed payload is a conflict",
-      "recovery": "On unknown outcome, look up the receipt by requestId; never relaunch with a new requestId.",
+      "idempotency": "same requestId and payload replays the launch receipt and never starts a second process; a changed payload is a conflict",
+      "recovery": "On unknown outcome, look up the receipt by requestId or retry with the same requestId; never relaunch with a new requestId. An execution whose launch cannot be confirmed stays unknown.",
       "completionSignals": [
-        "status accepted with executionId",
-        "execution.get reports the terminal state and exit status"
+        "status accepted with executionId and data.launch.outcome",
+        "execution.wait or execution.get reports the terminal state, exit status and cleanup"
       ],
-      "artifactPolicy": "Output beyond the inline bound is stored as task artifacts.",
+      "artifactPolicy": "Output is kept up to the configured bound per execution and read in bounded pages with execution.get.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "workspaceId": {
-            "type": "string"
+            "type": "string",
+            "description": "A folder of the task's project"
           },
           "argv": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "minItems": 1
+            "minItems": 1,
+            "description": "Exact argv; no shell is implied"
           },
           "cwd": {
-            "type": "string"
+            "type": "string",
+            "description": "Relative to the workspace root, default the root"
           },
           "env": {
-            "type": "object"
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Extra variables; HOME, TMPDIR, PATH, DYLD_*, LD_* and RUSHDINO_* are reserved"
           },
           "timeoutMs": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "maximum": 1800000,
+            "description": "Deadline from launch, default 300000"
           },
           "mode": {
             "type": "string",
             "enum": [
               "oneshot",
               "session"
-            ]
+            ],
+            "description": "Only oneshot is available"
           }
         },
         "additionalProperties": false,
@@ -1197,8 +1208,20 @@
               "null"
             ]
           },
+          "state": {
+            "type": "string"
+          },
+          "launch": {
+            "type": "object",
+            "description": "outcome launched or launch_failed, with the failing stage and errno"
+          },
           "limits": {
-            "type": "object"
+            "type": "object",
+            "description": "timeoutMs, deadlineAt, outputMaxBytes"
+          },
+          "receipt": {
+            "type": "object",
+            "description": "backend, protocolVersion, domainId, bootId, policySha256, grantSha256, helperSha256"
           }
         },
         "additionalProperties": false
@@ -1206,11 +1229,27 @@
       "errors": [
         {
           "code": "sandbox_unavailable",
-          "when": "no qualified confinement backend"
+          "when": "the Supervisor backend is disabled, unsupported on this host, missing or fails verification"
         },
         {
           "code": "invalid_arguments",
-          "when": "argv, cwd or limits are invalid"
+          "when": "argv, cwd, env or limits are invalid or leave the workspace"
+        },
+        {
+          "code": "command_unavailable",
+          "when": "mode is session"
+        },
+        {
+          "code": "not_found",
+          "when": "the workspace is not a folder of the task's project"
+        },
+        {
+          "code": "halted",
+          "when": "the kill switch is engaged"
+        },
+        {
+          "code": "request_conflict",
+          "when": "the requestId was used with a different payload"
         }
       ],
       "examples": [
@@ -1406,7 +1445,8 @@
               "maxAdmissions": {
                 "type": "integer",
                 "minimum": 1,
-                "maximum": 64
+                "maximum": 64,
+                "description": "Commands with effects beyond observation the task may admit; observations are bounded by concurrency instead"
               },
               "deadlineMs": {
                 "type": "integer",
@@ -1507,6 +1547,356 @@
             "mode": "reasoning"
           },
           "cli": "rushdino exec task --task-id task_1 --mode reasoning"
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "execution.wait"
+      ],
+      "id": "execution.get",
+      "scope": "execution",
+      "purpose": "Read the current snapshot of an execution the calling task launched, with a bounded page of its output.",
+      "fits": [
+        "You have an executionId and need its state, exit status or output.",
+        "You need the next page of stdout or stderr."
+      ],
+      "doesNotFit": [
+        "You want to block until it changes; use execution.wait.",
+        "You need files the process wrote; use the files scope."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "exec.process"
+      ],
+      "resources": [
+        {
+          "resource": "execution",
+          "selector": "executionId launched by the calling task"
+        }
+      ],
+      "preconditions": [
+        "the call runs under the task that launched the execution"
+      ],
+      "approval": "none",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "not_found means no execution of this task has the ID; it is not retried.",
+      "completionSignals": [
+        "data.state is terminal: succeeded, failed, expired, cancelled or unknown",
+        "output nextOffset equals the stream size"
+      ],
+      "artifactPolicy": "Output pages are clamped to 16384 bytes; offsets are byte cursors that only move forward by the bytes returned.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "stdoutOffset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "First stdout byte, default 0"
+          },
+          "stderrOffset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "First stderr byte, default 0"
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16384,
+            "description": "Page size per stream, default 8192"
+          }
+        },
+        "required": [
+          "executionId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "argv": {
+            "type": "array"
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "launch": {
+            "type": "object"
+          },
+          "exit": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "stopReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cleanup": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limits": {
+            "type": "object"
+          },
+          "receipt": {
+            "type": "object"
+          },
+          "output": {
+            "type": "object",
+            "description": "stdout and stderr pages with offset, nextOffset, sizeBytes, content, contentEncoding; truncated"
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timedOut": {
+            "type": "boolean"
+          },
+          "cursor": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "no execution of the calling task has this ID"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "an offset is beyond the stream"
+        },
+        {
+          "code": "task_not_found",
+          "when": "no task is bound to the call"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Read the latest snapshot",
+          "arguments": {
+            "executionId": "exe_0123456789abcdef0123456789abcdef"
+          }
+        },
+        {
+          "description": "Read the next stdout page",
+          "arguments": {
+            "executionId": "exe_0123456789abcdef0123456789abcdef",
+            "stdoutOffset": 8192
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "execution.get"
+      ],
+      "id": "execution.wait",
+      "scope": "execution",
+      "purpose": "Block up to 30 seconds until an execution of the calling task changes state, then return its snapshot.",
+      "fits": [
+        "You launched a process and want its terminal state without busy polling.",
+        "You want to know when a running execution changes."
+      ],
+      "doesNotFit": [
+        "You only need the current snapshot; use execution.get.",
+        "You want to stop the process; waiting never stops it."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "exec.process"
+      ],
+      "resources": [
+        {
+          "resource": "execution",
+          "selector": "executionId launched by the calling task"
+        }
+      ],
+      "preconditions": [
+        "the call runs under the task that launched the execution"
+      ],
+      "approval": "none",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "A timeout or a dropped connection neither stops the process nor moves its deadline; wait again with the returned cursor.",
+      "completionSignals": [
+        "data.timedOut is false and data.cursor moved past the one you sent",
+        "data.state is terminal"
+      ],
+      "artifactPolicy": "Output pages are clamped to 16384 bytes; offsets are byte cursors that only move forward by the bytes returned.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "stdoutOffset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "First stdout byte, default 0"
+          },
+          "stderrOffset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "First stderr byte, default 0"
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16384,
+            "description": "Page size per stream, default 8192"
+          },
+          "cursor": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The last seen data.cursor; default 0 returns at once"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 30000,
+            "description": "Default 10000"
+          }
+        },
+        "required": [
+          "executionId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "argv": {
+            "type": "array"
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "launch": {
+            "type": "object"
+          },
+          "exit": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "stopReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cleanup": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limits": {
+            "type": "object"
+          },
+          "receipt": {
+            "type": "object"
+          },
+          "output": {
+            "type": "object",
+            "description": "stdout and stderr pages with offset, nextOffset, sizeBytes, content, contentEncoding; truncated"
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timedOut": {
+            "type": "boolean"
+          },
+          "cursor": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "no execution of the calling task has this ID"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "an offset is beyond the stream"
+        },
+        {
+          "code": "task_not_found",
+          "when": "no task is bound to the call"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "timeoutMs is above 30000"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Wait for the next change",
+          "arguments": {
+            "executionId": "exe_0123456789abcdef0123456789abcdef",
+            "cursor": 1,
+            "timeoutMs": 10000
+          }
         }
       ]
     },

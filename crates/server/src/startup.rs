@@ -80,6 +80,13 @@ impl ServerServices {
                 &config,
                 crate::provider_runtime::collect_trace_secrets(&credentials),
             ),
+            crate::commands::process::ProcessService::new(
+                crate::commands::process::Backend::detect(
+                    &config.commands.process,
+                    &config.data_dir,
+                ),
+                crate::commands::process::ExecutionStore::new(pool.clone()),
+            ),
         )?);
         let system_broker = Arc::new(
             LocalSystemBroker::new(
@@ -172,6 +179,7 @@ impl ServerServices {
         spawn_cron_runtime(runtime_state.clone());
         crate::trace_retention::spawn_trace_retention(runtime_state.clone());
         commands.start_artifact_retention().await;
+        commands.recover_executions().await;
 
         // Always enable rate limiting
         let rate_limiters = Some(Arc::new(EndpointLimiters::new()));

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build the native SwiftUI client (macos/), bundle rushdino-server into it, and run.
+# Build the native SwiftUI client (macos/), bundle rushdino-server and
+# rushdino-supervisor into it, and run.
 # `release` builds an optimized dist/RushDino.app and signs + notarizes it when
 # APPLE_SIGNING_IDENTITY and APPLE_NOTARY_PROFILE are set.
 set -euo pipefail
@@ -41,9 +42,9 @@ SERVER_BINARY="$RUST_TARGET_DIR/$BUILD_CONFIGURATION/rushdino-server"
 
 if [[ "${RUSHDINO_SKIP_RUST:-0}" != "1" && "$MODE" != "fast" && "$MODE" != "--fast" ]]; then
   if [[ "$BUILD_CONFIGURATION" == "release" ]]; then
-    cargo build --release -p rushdino-server
+    cargo build --release -p rushdino-server -p rushdino-supervisor
   else
-    cargo build -p rushdino-server
+    cargo build -p rushdino-server -p rushdino-supervisor
   fi
 fi
 
@@ -57,6 +58,7 @@ rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_MACOS" "$APP_RESOURCES"
 cp "$SWIFT_BIN_DIR/$SWIFT_PRODUCT" "$APP_BINARY"
 cp "$SERVER_BINARY" "$APP_RESOURCES/rushdino-server"
+cp "$(dirname "$SERVER_BINARY")/rushdino-supervisor" "$APP_RESOURCES/rushdino-supervisor"
 cp "$MACOS_DIR/Resources/Info.plist" "$APP_CONTENTS/Info.plist"
 
 APP_ICON_PNG="$MACOS_DIR/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
@@ -76,8 +78,9 @@ cp "$CACHED_ICNS" "$APP_RESOURCES/AppIcon.icns"
 
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" "$APP_CONTENTS/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $APP_BUILD_NUMBER" "$APP_CONTENTS/Info.plist"
-chmod +x "$APP_BINARY" "$APP_RESOURCES/rushdino-server"
+chmod +x "$APP_BINARY" "$APP_RESOURCES/rushdino-server" "$APP_RESOURCES/rushdino-supervisor"
 codesign --force --sign - "$APP_RESOURCES/rushdino-server" >/dev/null
+codesign --force --sign - "$APP_RESOURCES/rushdino-supervisor" >/dev/null
 codesign --force --sign - "$APP_BINARY" >/dev/null
 codesign --force --sign - "$APP_BUNDLE" >/dev/null
 
