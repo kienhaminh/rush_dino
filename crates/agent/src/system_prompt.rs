@@ -86,9 +86,16 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
     }
     let mut lines = vec![
         "## Tooling".to_owned(),
-        "Available tools (call by exact name):".to_owned(),
+        "Tool schemas are loaded on demand. Relevant schemas may already be loaded for this turn. Use tool_search with an exact tool name or English capability keywords when a needed schema is absent. Matched schemas appear on the next request; discovery resets each turn. Only tools in your scope can be found.".to_owned(),
+        format!(
+            "Tool name index: {}",
+            tools.iter().map(|tool| tool.name.as_str()).collect::<Vec<_>>().join(", ")
+        ),
     ];
-    for tool in tools {
+    for tool in tools
+        .iter()
+        .filter(|tool| crate::tools::tool_search::is_core(&tool.name))
+    {
         lines.push(format!("- {}: {}", tool.name, tool.description));
     }
     lines.push(String::new());

@@ -227,6 +227,7 @@ impl InboxDispatcher {
         }
 
         let child_ctx = ToolExecutionContext {
+            actor_id: agent_name.to_owned(),
             session_id: Some(conv_id.clone()),
             conversation_id: Some(conv_id.clone()),
             run_id: None,

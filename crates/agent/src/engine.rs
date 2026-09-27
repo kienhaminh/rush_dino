@@ -27,6 +27,8 @@ use crate::{
 
 #[derive(Debug, Clone)]
 pub struct AgentConfig {
+    pub tool_evaluation: bool,
+    pub tool_selection: rushdino_common::config::ToolSelection,
     pub max_iterations: usize,
     pub max_context_tokens: usize,
     pub tool_timeout_secs: u64,
@@ -49,6 +51,8 @@ pub struct AgentConfig {
 impl Default for AgentConfig {
     fn default() -> Self {
         Self {
+            tool_evaluation: true,
+            tool_selection: Default::default(),
             max_iterations: 10,
             max_context_tokens: 200_000,
             tool_timeout_secs: 30,

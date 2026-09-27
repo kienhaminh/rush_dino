@@ -151,6 +151,25 @@ Parallel execution is allowed, but the outward result must still feel coherent.
 
 Tools and action surfaces are how RushDino actually does things.
 
+Each agent turn starts with the scoped core tools and `tool_search`. The default
+`agent.tool_selection = "jev"` uses the existing TypeSafe key to rank permitted
+tool names and descriptions against the current user task, preloading at most
+ten relevant schemas before the provider request. Selection has a two-second
+time budget. Missing credentials, request errors and timeouts leave discovery
+to the agent; `tool_search` can add schemas throughout the turn. The desktop
+Settings screen also offers `agent.tool_selection = "agent"` to skip Jev.
+Selections reset each turn and cannot widen the agent's tool scope.
+
+The shared tool execution loop records individual invocation lifecycle, technical
+failure categories, latency, repeat attempts and selection source. Metrics retain
+legacy tool counts without counting the same call twice. With
+`agent.tool_evaluation` enabled and a TypeSafe key, Jev assesses redacted task,
+recent conversation context, arguments and result excerpts in the background with a two-second deadline and
+bounded concurrency. Relevance, argument alignment and usefulness are estimates;
+missing, failed, skipped and pending assessments remain explicitly unscored.
+Desktop Metrics exposes coverage, category breakdowns and recent calls linked
+to traces, rather than claiming an overall correctness rate.
+
 This includes:
 
 - provider calls

@@ -63,6 +63,14 @@ extension AppStore {
         profiles.first(where: { $0.id == defaultProfileID }) ?? profiles.first
     }
 
+    func setToolEvaluation(_ enabled: Bool) async -> Bool {
+        await runSettingsMutation { api in try await api.setToolEvaluation(enabled) }
+    }
+
+    func setToolSelection(_ selection: ToolSelection) async -> Bool {
+        await runSettingsMutation { api in try await api.setToolSelection(selection) }
+    }
+
     func setCredential(_ key: CredentialKey, value: String?) async -> Bool {
         await runSettingsMutation { api in try await api.setCredential(key, value: value) }
     }

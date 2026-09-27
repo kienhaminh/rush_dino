@@ -42,6 +42,7 @@ pub mod spend;
 pub mod system_broker;
 pub mod system_prompt;
 pub mod team_ops;
+pub mod tool_call_metrics;
 pub mod tool_registry;
 pub mod tools;
 pub mod tracing;

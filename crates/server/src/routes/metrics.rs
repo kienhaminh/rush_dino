@@ -98,6 +98,7 @@ pub struct MetricsResponse {
     pub timeline: Vec<MetricsBucket>,
     pub models: Vec<ModelMetrics>,
     pub tools: Vec<ToolMetrics>,
+    pub tool_quality: super::metrics_tool_quality::ToolQualityMetrics,
     pub run_states: Vec<LabelCount>,
     pub run_kinds: Vec<LabelCount>,
     pub plan_states: Vec<LabelCount>,
@@ -249,11 +250,12 @@ pub async fn get_metrics(
     Ok(Json(MetricsResponse {
         range,
         bucket_unit: unit.to_owned(),
-        since: window.since,
+        since: window.since.clone(),
         totals,
         timeline,
         models,
         tools,
+        tool_quality: super::metrics_tool_quality::collect(pool, &window.since).await?,
         run_states,
         run_kinds,
         plan_states,
@@ -393,7 +395,7 @@ async fn collect_tool_timeline(
     let rows = sqlx::query(
         "SELECT strftime(?1, created_at, ?2) AS bucket, COUNT(*) AS calls, \
                 SUM(is_error = 1 OR success = 0) AS errors \
-         FROM tool_logs \
+         FROM tool_metrics_effective \
          WHERE julianday(created_at) >= julianday(?3) \
          GROUP BY bucket",
     )
@@ -420,7 +422,7 @@ async fn top_tools(pool: &SqlitePool, window: &Window) -> Result<Vec<ToolMetrics
     let rows = sqlx::query(
         "SELECT tool_name, COUNT(*) AS calls, SUM(is_error = 1 OR success = 0) AS errors, \
                 AVG(duration_ms) AS avg_duration \
-         FROM tool_logs \
+         FROM tool_metrics_effective \
          WHERE julianday(created_at) >= julianday(?1) \
          GROUP BY tool_name \
          ORDER BY calls DESC, tool_name \

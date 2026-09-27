@@ -128,6 +128,20 @@ struct SettingsView: View {
 
     @ViewBuilder private func apiKeys(_ settings: SettingsData?) -> some View {
         SettingsGroup(title: "Search and tools", loading: settings == nil) {
+            SettingsRow(label: "Tool selection", detail: "Jev picks tools before each turn. Without a TypeSafe key or if selection fails, the agent finds tools itself.") {
+                SegmentedControl("Tool selection", selection: Binding(
+                    get: { ToolSelection(rawValue: settings?.config?["agent"]?["tool_selection"]?.stringValue ?? "jev") ?? .jev },
+                    set: { selection in Task { _ = await store.setToolSelection(selection) } }
+                ), title: \.title)
+                .fixedSize()
+            }
+            SettingsRow(label: "Assess tool purpose with Jev", detail: "Background estimates of relevance, arguments and results. Uses the TypeSafe key; technical outcomes are always recorded.") {
+                Toggle("Assess tool purpose", isOn: Binding(
+                    get: { settings?.config?["agent"]?["tool_evaluation"]?.boolValue ?? true },
+                    set: { enabled in Task { _ = await store.setToolEvaluation(enabled) } }
+                ))
+                .labelsHidden()
+            }
             ForEach(CredentialKey.serviceKeys) { key in
                 let isSet = Self.isSet(settings?.credentials, key)
                 SettingsRow(label: key.title) {

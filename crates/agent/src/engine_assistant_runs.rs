@@ -429,6 +429,7 @@ impl crate::engine::AgentEngine {
         });
 
         let tool_context = ToolExecutionContext {
+            actor_id: "main".to_owned(),
             session_id: Some(session_id.to_owned()),
             conversation_id: Some(conversation_id.to_owned()),
             run_id: Some(run_id.clone()),

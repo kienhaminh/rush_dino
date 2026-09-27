@@ -300,6 +300,11 @@ impl crate::engine::AgentEngine {
             cache,
         };
         let (registry, session) = trial_tools(&live, &spec.tools, &env);
+        let session = Arc::new(
+            crate::tool_registry::SessionToolContext::new(session.pool_tools().to_vec())
+                .with_jev(self.jev.clone())
+                .inherit_tool_metrics(&self.session_ctx),
+        );
         let config = AgentConfig {
             max_context_tokens: spec.compaction.max_context_tokens,
             compaction: rushdino_common::config::CompactionConfig {
@@ -311,6 +316,7 @@ impl crate::engine::AgentEngine {
             ..self.config.clone()
         };
         let context = ToolExecutionContext {
+            actor_id: "main".to_owned(),
             session_id: None,
             conversation_id: Some(conversation_id.clone()),
             run_id: None,

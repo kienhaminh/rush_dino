@@ -20,5 +20,6 @@ pub mod present_message;
 pub mod request_user_input;
 pub mod session_tools;
 pub mod spawn_agent;
+pub mod tool_search;
 pub mod web_fetch;
 pub mod web_search;

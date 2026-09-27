@@ -27,6 +27,53 @@ use crate::{
     tools::plan::with_tool_call_id,
 };
 
+fn tool_task_index(messages: &[Message]) -> Option<usize> {
+    messages
+        .iter()
+        .rposition(|message| message.role == Role::User && message.is_ephemeral != Some(true))
+        .or_else(|| {
+            messages.iter().rposition(|message| {
+                message.role == Role::User
+                    && !message.content.starts_with("[runtime context — ephemeral]")
+            })
+        })
+}
+
+fn tool_selection_query(messages: &[Message]) -> Option<&str> {
+    tool_task_index(messages).map(|index| messages[index].content.as_str())
+}
+
+fn tool_assessment_task(messages: &[Message]) -> String {
+    let Some(index) = tool_task_index(messages) else {
+        return String::new();
+    };
+    let mut task = messages[index].content.clone();
+    let mut context: Vec<_> = messages[..index]
+        .iter()
+        .rev()
+        .filter(|message| {
+            matches!(message.role, Role::User | Role::Assistant)
+                && message.is_ephemeral != Some(true)
+                && !message.content.is_empty()
+        })
+        .take(4)
+        .map(|message| {
+            let role = if message.role == Role::User {
+                "User"
+            } else {
+                "Assistant"
+            };
+            format!("{role}: {}", message.content)
+        })
+        .collect();
+    if !context.is_empty() {
+        context.reverse();
+        task.push_str("\n\nRecent conversation context:\n");
+        task.push_str(&context.join("\n"));
+    }
+    task
+}
+
 /// Timing data for a single tool execution, returned from the react loop for persistence.
 #[derive(Debug, Clone)]
 pub struct ToolTimingRecord {
@@ -80,6 +127,16 @@ pub async fn run_react_loop(
     trace_id: Option<&str>,
     trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
 ) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
+    let (registry, session_ctx) = session_ctx.for_turn(&registry);
+    if config.tool_selection == rushdino_common::config::ToolSelection::Jev {
+        if let Some(query) = tool_selection_query(&messages) {
+            session_ctx.select_tools_for_turn(query).await;
+        }
+    }
+    let registry = Arc::new(registry);
+    let session_ctx = Arc::new(session_ctx);
+    let mut tool_observer =
+        session_ctx.tool_observer(&tool_assessment_task(&messages), &provider, config, trace);
     let mut last = None;
     let mut total_usage: Option<Usage> = None;
     let mut last_presented_content: Option<RichContent> = None;
@@ -150,6 +207,9 @@ pub async fn run_react_loop(
         };
         messages.push(assistant_message);
 
+        if let Some(observer) = tool_observer.as_mut() {
+            session_ctx.refresh_tool_observer(observer);
+        }
         let base_taint = compute_base_taint(&messages);
         let (rich_content, timing) = append_tool_outputs(
             &mut messages,
@@ -159,6 +219,7 @@ pub async fn run_react_loop(
             event_tx.as_ref(),
             &mut call_counts,
             trace,
+            tool_observer.as_ref(),
         )
         .await;
         repeats.check(&response.tool_calls, &timing, trace)?;
@@ -234,6 +295,16 @@ pub async fn run_react_loop_streaming(
     trace_id: Option<&str>,
     trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
 ) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
+    let (registry, session_ctx) = session_ctx.for_turn(&registry);
+    if config.tool_selection == rushdino_common::config::ToolSelection::Jev {
+        if let Some(query) = tool_selection_query(&messages) {
+            session_ctx.select_tools_for_turn(query).await;
+        }
+    }
+    let registry = Arc::new(registry);
+    let session_ctx = Arc::new(session_ctx);
+    let mut tool_observer =
+        session_ctx.tool_observer(&tool_assessment_task(&messages), &provider, config, trace);
     let mut last = None;
     let mut total_usage: Option<Usage> = None;
     let mut last_presented_content: Option<RichContent> = None;
@@ -433,6 +504,9 @@ pub async fn run_react_loop_streaming(
             created_at: Utc::now(),
         });
 
+        if let Some(observer) = tool_observer.as_mut() {
+            session_ctx.refresh_tool_observer(observer);
+        }
         let base_taint = compute_base_taint(&messages);
         let (rich_content, timing) = append_tool_outputs(
             &mut messages,
@@ -442,6 +516,7 @@ pub async fn run_react_loop_streaming(
             Some(&event_tx),
             &mut call_counts,
             trace,
+            tool_observer.as_ref(),
         )
         .await;
         repeats.check(&response.tool_calls, &timing, trace)?;
@@ -685,6 +760,7 @@ fn estimate_tool_call_tokens(call: &ToolCall) -> u32 {
     estimate_tokens(&rendered) as u32
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn append_tool_outputs(
     messages: &mut Vec<Message>,
     registry: Arc<ToolRegistry>,
@@ -693,6 +769,7 @@ async fn append_tool_outputs(
     event_tx: Option<&mpsc::Sender<StreamingEvent>>,
     call_counts: &mut HashMap<String, usize>,
     trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
+    observer: Option<&crate::tool_call_metrics::ToolCallObserver>,
 ) -> (Option<RichContent>, Vec<ToolTimingRecord>) {
     // Pre-check rate limits and split calls into allowed vs rate-limited.
     let mut rate_limited: Vec<(ToolCall, String)> = Vec::new();
@@ -723,125 +800,172 @@ async fn append_tool_outputs(
         let registry = registry.clone();
         let base_taint = base_taint.clone();
         let event_tx = event_tx.cloned();
+        let observer = observer.cloned();
         async move {
-            if call.name.is_empty() {
-                tracing::warn!(
-                    id = %call.id,
-                    args = %serde_json::to_string(&call.arguments).unwrap_or_default(),
-                    "skipping tool call with empty name — likely a malformed provider response"
-                );
-                return (
-                    call,
-                    "tool call skipped: empty tool name".to_owned(),
-                    true,
-                    0i64,
-                    false,
-                );
-            }
+            let invocation = if let Some(observer) = &observer {
+                observer.start(&call).await
+            } else {
+                None
+            };
+            let outcome = async move {
+                if call.name.is_empty() {
+                    tracing::warn!(
+                        id = %call.id,
+                        args = %serde_json::to_string(&call.arguments).unwrap_or_default(),
+                        "skipping tool call with empty name — likely a malformed provider response"
+                    );
+                    return (
+                        call,
+                        "tool call skipped: empty tool name".to_owned(),
+                        true,
+                        0i64,
+                        false,
+                        Some(crate::tool_call_metrics::ToolFailure::new(
+                            "invalid_arguments",
+                            false,
+                        )),
+                    );
+                }
 
-            tracing::info!(
-                tool = %call.name,
-                args = %serde_json::to_string(&call.arguments).unwrap_or_default(),
-                "tool call started"
-            );
-            if let Some(event_tx) = event_tx.as_ref() {
-                let _ = event_tx
-                    .send(StreamingEvent::ToolStart {
-                        tool_call_id: call.id.clone(),
-                        tool_name: call.name.clone(),
-                        args: call.arguments.clone(),
-                    })
-                    .await;
-            }
-
-            // Scan tool arguments for injected content that may have been smuggled
-            // through tool outputs or adversarially crafted user input.
-            let args_str = serde_json::to_string(&call.arguments).unwrap_or_default();
-            let scan = scan_prompt_injection(&args_str);
-            let effective_taint = base_taint.max(scan.taint);
-
-            if effective_taint >= TaintLevel::Malicious {
-                tracing::warn!(
+                tracing::info!(
                     tool = %call.name,
-                    score = scan.score,
-                    "blocking tool execution: malicious taint level in arguments"
+                    args = %serde_json::to_string(&call.arguments).unwrap_or_default(),
+                    "tool call started"
                 );
-                let result = (
+                if let Some(event_tx) = event_tx.as_ref() {
+                    let _ = event_tx
+                        .send(StreamingEvent::ToolStart {
+                            tool_call_id: call.id.clone(),
+                            tool_name: call.name.clone(),
+                            args: call.arguments.clone(),
+                        })
+                        .await;
+                }
+
+                // Scan tool arguments for injected content that may have been smuggled
+                // through tool outputs or adversarially crafted user input.
+                let args_str = serde_json::to_string(&call.arguments).unwrap_or_default();
+                let scan = scan_prompt_injection(&args_str);
+                let effective_taint = base_taint.max(scan.taint);
+
+                if effective_taint >= TaintLevel::Malicious {
+                    tracing::warn!(
+                        tool = %call.name,
+                        score = scan.score,
+                        "blocking tool execution: malicious taint level in arguments"
+                    );
+                    let result = (
                     call,
                     "tool execution blocked: high-confidence prompt injection detected in arguments"
                         .to_owned(),
                     true,
                     0i64,
                     false,
+                    Some(crate::tool_call_metrics::ToolFailure::new("security_block", true)),
                 );
-                if let Some(event_tx) = event_tx.as_ref() {
-                    let _ = event_tx
-                        .send(StreamingEvent::ToolEnd {
-                            tool_call_id: result.0.id.clone(),
-                            tool_name: result.0.name.clone(),
-                            result: result.1.clone(),
-                            is_error: result.2,
-                        })
-                        .await;
+                    if let Some(event_tx) = event_tx.as_ref() {
+                        let _ = event_tx
+                            .send(StreamingEvent::ToolEnd {
+                                tool_call_id: result.0.id.clone(),
+                                tool_name: result.0.name.clone(),
+                                result: result.1.clone(),
+                                is_error: result.2,
+                            })
+                            .await;
+                    }
+                    return result;
                 }
-                return result;
-            }
 
-            if effective_taint >= TaintLevel::Suspicious {
-                tracing::warn!(
-                    tool = %call.name,
-                    score = scan.score,
-                    "suspicious taint in tool arguments; executing with caution"
-                );
-            }
+                if effective_taint >= TaintLevel::Suspicious {
+                    tracing::warn!(
+                        tool = %call.name,
+                        score = scan.score,
+                        "suspicious taint in tool arguments; executing with caution"
+                    );
+                }
 
-            if let Some(tool) = registry.get(&call.name) {
-                let start = Instant::now();
-                let mut stalled = false;
-                let result =
-                    match with_tool_call_id(call.id.clone(), tool.execute(call.arguments.clone()))
-                        .await
+                if let Some(tool) = registry.get(&call.name) {
+                    let start = Instant::now();
+                    let mut stalled = false;
+                    let result = match with_tool_call_id(
+                        call.id.clone(),
+                        tool.execute(call.arguments.clone()),
+                    )
+                    .await
                     {
-                        Ok(value) => (call, value, false),
+                        Ok(value) => (call, value, false, None),
                         Err(err) => {
                             stalled = matches!(err, AppError::LoopStall(_));
-                            (call, err.to_string(), true)
+                            let failure = crate::tool_call_metrics::ToolFailure::from_error(&err);
+                            (call, err.to_string(), true, Some(failure))
                         }
                     };
-                let duration_ms = start.elapsed().as_millis() as i64;
-                tracing::info!(
-                    tool = %result.0.name,
-                    is_error = result.2,
-                    duration_ms = duration_ms,
-                    result = %result.1.chars().take(200).collect::<String>(),
-                    "tool call finished"
-                );
-                if let Some(event_tx) = event_tx.as_ref() {
-                    let _ = event_tx
-                        .send(StreamingEvent::ToolEnd {
-                            tool_call_id: result.0.id.clone(),
-                            tool_name: result.0.name.clone(),
-                            result: result.1.clone(),
-                            is_error: result.2,
-                        })
-                        .await;
+                    let duration_ms = start.elapsed().as_millis() as i64;
+                    tracing::info!(
+                        tool = %result.0.name,
+                        is_error = result.2,
+                        duration_ms = duration_ms,
+                        result = %result.1.chars().take(200).collect::<String>(),
+                        "tool call finished"
+                    );
+                    if let Some(event_tx) = event_tx.as_ref() {
+                        let _ = event_tx
+                            .send(StreamingEvent::ToolEnd {
+                                tool_call_id: result.0.id.clone(),
+                                tool_name: result.0.name.clone(),
+                                result: result.1.clone(),
+                                is_error: result.2,
+                            })
+                            .await;
+                    }
+                    (result.0, result.1, result.2, duration_ms, stalled, result.3)
+                } else {
+                    tracing::warn!(tool = %call.name, "tool call failed: tool not found");
+                    let kind = if registry.is_disabled(&call.name) {
+                        "disabled_tool"
+                    } else {
+                        "unknown_tool"
+                    };
+                    let result = (
+                        call,
+                        "tool not found".to_owned(),
+                        true,
+                        0i64,
+                        false,
+                        Some(crate::tool_call_metrics::ToolFailure::new(
+                            kind,
+                            kind == "disabled_tool",
+                        )),
+                    );
+                    if let Some(event_tx) = event_tx.as_ref() {
+                        let _ = event_tx
+                            .send(StreamingEvent::ToolEnd {
+                                tool_call_id: result.0.id.clone(),
+                                tool_name: result.0.name.clone(),
+                                result: result.1.clone(),
+                                is_error: result.2,
+                            })
+                            .await;
+                    }
+                    result
                 }
-                (result.0, result.1, result.2, duration_ms, stalled)
-            } else {
-                tracing::warn!(tool = %call.name, "tool call failed: tool not found");
-                let result = (call, "tool not found".to_owned(), true, 0i64, false);
-                if let Some(event_tx) = event_tx.as_ref() {
-                    let _ = event_tx
-                        .send(StreamingEvent::ToolEnd {
-                            tool_call_id: result.0.id.clone(),
-                            tool_name: result.0.name.clone(),
-                            result: result.1.clone(),
-                            is_error: result.2,
-                        })
-                        .await;
-                }
-                result
             }
+            .await;
+            let invocation_id = if let Some(observer) = &observer {
+                observer
+                    .finish(invocation, &outcome.1, outcome.3, outcome.5.as_ref())
+                    .await
+            } else {
+                None
+            };
+            (
+                outcome.0,
+                outcome.1,
+                outcome.2,
+                outcome.3,
+                outcome.4,
+                invocation_id,
+            )
         }
     });
 
@@ -850,6 +974,22 @@ async fn append_tool_outputs(
 
     // Append rate-limited tool results first.
     for (call, msg) in &rate_limited {
+        let invocation_id = if let Some(observer) = observer {
+            let invocation = observer.start(call).await;
+            observer
+                .finish(
+                    invocation,
+                    msg,
+                    0,
+                    Some(&crate::tool_call_metrics::ToolFailure::new(
+                        "rate_limit",
+                        true,
+                    )),
+                )
+                .await
+        } else {
+            None
+        };
         tracing::info!(tool = %call.name, "tool call rate-limited");
         if let Some(tx) = event_tx {
             let _ = tx
@@ -878,6 +1018,9 @@ async fn append_tool_outputs(
             true,
             false,
         );
+        if let (Some(observer), Some(id)) = (observer, invocation_id) {
+            observer.store.link_span(&id, span_id.as_deref()).await;
+        }
         timing_records.push(ToolTimingRecord {
             tool_call_id: call.id.clone(),
             tool_name: call.name.clone(),
@@ -891,7 +1034,7 @@ async fn append_tool_outputs(
     }
 
     // Append normally executed tool results.
-    for (call, output, is_error, duration_ms, stalled) in
+    for (call, output, is_error, duration_ms, stalled, invocation_id) in
         crate::tracing::scope::within(trace, join_all(futures)).await
     {
         if !is_error && call.name == "message" {
@@ -908,6 +1051,9 @@ async fn append_tool_outputs(
             is_error,
             stalled,
         );
+        if let (Some(observer), Some(id)) = (observer, invocation_id) {
+            observer.store.link_span(&id, span_id.as_deref()).await;
+        }
         let payload = if is_error {
             format!("[tool_error:{}] {output}", call.name)
         } else {
@@ -1096,6 +1242,7 @@ mod tests {
             TaintLevel::Clean,
             None,
             &mut HashMap::new(),
+            None,
             None,
         )
         .await;

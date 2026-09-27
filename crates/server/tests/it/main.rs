@@ -36,6 +36,7 @@ mod provider_errors;
 mod provider_routes;
 mod spend_cap;
 mod system_smoke;
+mod tool_discovery;
 mod trace_analytics;
 mod trace_autonomous;
 mod trace_background;
@@ -47,3 +48,5 @@ mod trial_workspace;
 mod usage_cache_metrics;
 mod variant_promotion;
 mod ws_chat_overrides;
+
+mod tool_quality;

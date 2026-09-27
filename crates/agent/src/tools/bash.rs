@@ -14,6 +14,7 @@ use crate::{
 
 #[derive(Debug, Clone)]
 pub struct ToolExecutionContext {
+    pub actor_id: String,
     pub session_id: Option<String>,
     pub conversation_id: Option<String>,
     pub run_id: Option<String>,
@@ -227,6 +228,7 @@ mod tests {
 
         let output = super::with_tool_execution_context(
             ToolExecutionContext {
+                actor_id: "main".to_owned(),
                 session_id: Some("session-1".to_owned()),
                 conversation_id: Some("conv-1".to_owned()),
                 run_id: Some("run-1".to_owned()),

@@ -21,6 +21,7 @@ pub mod metrics;
 pub mod metrics_bottlenecks;
 pub mod metrics_cache;
 pub mod metrics_compare;
+pub mod metrics_tool_quality;
 pub mod project_limits;
 pub mod projects;
 pub mod promotions;

@@ -35,6 +35,9 @@ struct MetricsView: View {
                         LazyVGrid(columns: charts, spacing: 16) {
                             MetricsCharts(report: report)
                         }
+                        if let quality = report.toolQuality {
+                            ToolQualityMetricsCard(quality: quality, store: store)
+                        }
                     } else if store.metricsLoading {
                         ProgressView().controlSize(.small)
                     }

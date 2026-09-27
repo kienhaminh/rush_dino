@@ -135,13 +135,40 @@ pub struct ExecutionConfig {
     pub shell_exec_sandbox: ShellExecSandboxConfig,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ToolSelection {
+    Agent,
+    #[default]
+    Jev,
+}
+
 /// Agent runtime settings (e.g. context window size).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AgentSection {
+    #[serde(default = "default_tool_evaluation")]
+    pub tool_evaluation: bool,
+    #[serde(default)]
+    pub tool_selection: ToolSelection,
     pub max_context_tokens: Option<usize>,
     /// Maximum number of react-loop iterations per run. Defaults to 10.
     /// Increase this for long-running tasks that require many tool calls.
     pub max_iterations: Option<usize>,
+}
+
+fn default_tool_evaluation() -> bool {
+    true
+}
+
+impl Default for AgentSection {
+    fn default() -> Self {
+        Self {
+            tool_evaluation: true,
+            tool_selection: Default::default(),
+            max_context_tokens: None,
+            max_iterations: None,
+        }
+    }
 }
 
 /// Configuration for a single external MCP server (HTTP/SSE transport).

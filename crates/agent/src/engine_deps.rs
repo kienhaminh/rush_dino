@@ -122,6 +122,11 @@ pub fn build_engine_deps(
         pool.clone(),
         crate::epoch::parse_window(&prompt_config.epoch_window),
     ));
+    let tool_metrics = Arc::new(crate::tool_call_metrics::ToolCallMetricsStore::new(
+        pool.clone(),
+        jev.clone().filter(|_| config.tool_evaluation),
+        trace_secrets.clone(),
+    ));
     let tracer = TraceStore::new(
         pool.clone(),
         trace_secrets,
@@ -269,6 +274,8 @@ pub fn build_engine_deps(
         ));
         registry.set_disabled(capabilities.disabled_tools);
         SessionToolContext::with_external(registry.enabled_tools(), registry.clone())
+            .with_jev(jev.clone())
+            .with_tool_metrics(tool_metrics.clone())
     });
 
     Ok(EngineDeps {

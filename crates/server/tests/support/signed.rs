@@ -136,7 +136,7 @@ impl Signed {
                 let payload: Value = serde_json::from_str(&text).unwrap_or_default();
                 match payload["type"].as_str() {
                     Some("assistant_message") if payload.get("plan_id").is_none() => {
-                        return payload
+                        return payload;
                     }
                     Some("error") => panic!("chat failed: {payload}"),
                     _ => {}

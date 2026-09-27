@@ -281,6 +281,8 @@ pub async fn refresh_runtime_from_disk(
                     DEFAULT_BOOTSTRAP_MAX_CHARS, DEFAULT_BOOTSTRAP_TOTAL_MAX_CHARS,
                 };
                 AgentConfig {
+                    tool_selection: config.agent.tool_selection,
+                    tool_evaluation: config.agent.tool_evaluation,
                     bootstrap_max_chars: config
                         .bootstrap
                         .max_chars_per_file

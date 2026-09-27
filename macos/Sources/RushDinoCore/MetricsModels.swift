@@ -23,6 +23,7 @@ public struct MetricsResponse: Decodable, Sendable {
     public let timeline: [MetricsBucket]
     public let models: [ModelMetrics]
     public let tools: [ToolMetrics]
+    public let toolQuality: ToolQualityMetrics?
     public let runStates: [LabelCount]
     public let runKinds: [LabelCount]
     public let planStates: [LabelCount]

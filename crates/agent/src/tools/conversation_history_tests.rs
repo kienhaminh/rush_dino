@@ -3,6 +3,7 @@ use crate::tools::bash::{with_tool_execution_context, ToolExecutionContext};
 
 fn context(id: &str) -> ToolExecutionContext {
     ToolExecutionContext {
+        actor_id: "main".to_owned(),
         session_id: None,
         conversation_id: Some(id.into()),
         run_id: Some("run".into()),

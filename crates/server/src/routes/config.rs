@@ -234,7 +234,9 @@ fn json_merge(base: &mut Value, patch: Value) {
 mod tests;
 
 fn execution_runtime_reload_required_from_config(current: &AppConfig, updated: &AppConfig) -> bool {
-    current.default_profile_id != updated.default_profile_id
+    current.agent.tool_evaluation != updated.agent.tool_evaluation
+        || current.agent.tool_selection != updated.agent.tool_selection
+        || current.default_profile_id != updated.default_profile_id
         || current.knowledge_graph.enabled != updated.knowledge_graph.enabled
 }
 

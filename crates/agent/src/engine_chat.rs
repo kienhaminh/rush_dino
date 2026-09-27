@@ -114,6 +114,7 @@ impl crate::engine::AgentEngine {
         all_pre_loop_db_ids.insert(user_msg_id);
 
         let context = ToolExecutionContext {
+            actor_id: "main".to_owned(),
             session_id: None,
             conversation_id: Some(conversation_id.to_owned()),
             run_id: None,

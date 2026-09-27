@@ -17,8 +17,9 @@ pub(crate) fn agent_run_messages(
     );
     if !tool_names.is_empty() {
         environment.push_str(&format!(
-            "\n\n## Available Tools\nYou have access to: {}.\n\
-             Do not attempt to call tools not in this list.",
+            "\n\n## Available Tools\nYour tool scope is: {}.\n\
+             Use tool_search to load any missing schemas of tools in this scope. \
+             Discovery resets each turn. Do not attempt to call tools outside this scope.",
             tool_names.join(", ")
         ));
     }
