@@ -1,0 +1,20 @@
+{
+  "name": "controls-other",
+  "nonce": "ba45f13c76ba3e9f701b0f27",
+  "label": "org.rushdino.validation.label.ba45f13c76ba3e9f701b0f27",
+  "control": "org.rushdino.validation.control.ba45f13c76ba3e9f701b0f27",
+  "t0": 1790479098,
+  "directory": "/private/tmp/rushdino-s03-0y459lb6/root-exit-descendants/controls-other",
+  "mode": "sleeper",
+  "confined": true,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/l14-packaged-s01/.scratch/seatbelt-supervisor/validation/s04/run-20260927T030101Z/adhoc/s03/root-exit-descendants/controls-other.sb",
+  "profile_sha256": "4fcad21c21db0958dc8030992de6cba9b24d4c8cc2b4919e73c38a1da873953b",
+  "argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Users/kien.ha/Code/RushDino/.worktrees/l14-packaged-s01/.scratch/seatbelt-supervisor/validation/s04/run-20260927T030101Z/adhoc/s03/root-exit-descendants/controls-other.sb",
+    "/private/tmp/rushdino-s03-0y459lb6/root-exit-descendants/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-s03-0y459lb6/root-exit-descendants/controls-other"
+  ]
+}

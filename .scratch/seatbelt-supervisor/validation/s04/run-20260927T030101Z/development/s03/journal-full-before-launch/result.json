@@ -1,0 +1,157 @@
+{
+  "case": "journal-full-before-launch",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_workload": "94b18ae732d84e5bdc847b6f05bfbb7f9189e142e46b379e87b8ff2a9c7010c8"
+  },
+  "warmup": {
+    "checks": {
+      "stop": {
+        "reply": {
+          "mac": "4fdce4271c2cdfb72a1261266b3db9b73a923d97e34c04bc096aa7c503321d68",
+          "ok": true,
+          "receipt": {
+            "cursor": 0,
+            "directory": "/private/tmp/rushdino-s03-sbgqcyss/journal-full-before-launch/home/domains/cfdfede3f3e1c1914a6e8ae6",
+            "durable": true,
+            "effects": "unknown",
+            "execution": "ex-cfdfede3",
+            "nonce": "cfdfede3f3e1c1914a6e8ae6",
+            "phase": "stopping",
+            "reason": "cancel",
+            "result": null,
+            "root_exit": null,
+            "root_pid": 87075,
+            "version": 3
+          },
+          "reply_to": "stop",
+          "started": true,
+          "sup_gen": 1,
+          "v": 1
+        },
+        "receipt": {
+          "cursor": 0,
+          "directory": "/private/tmp/rushdino-s03-sbgqcyss/journal-full-before-launch/home/domains/cfdfede3f3e1c1914a6e8ae6",
+          "durable": true,
+          "effects": "unknown",
+          "execution": "ex-cfdfede3",
+          "nonce": "cfdfede3f3e1c1914a6e8ae6",
+          "phase": "stopped",
+          "reason": "cancel",
+          "result": "confirmed_stopped",
+          "root_exit": null,
+          "root_pid": 87075,
+          "version": 4
+        },
+        "stop_seconds": 0.23087370800203644,
+        "journal": [
+          {
+            "continuous": 178955.706591,
+            "elapsed": 0.214624625,
+            "execution": "ex-cfdfede3",
+            "kind": "stopped",
+            "prev": "7de2b1b509b127f16aadf5f5b7379947bb49175db5eabe2722a4e76c663e407b",
+            "reason": "cancel",
+            "requested_wall": 1790480337.110299,
+            "result": "confirmed_stopped",
+            "scanner": {
+              "elapsed_ms": 207,
+              "final_passes": 1,
+              "kill_signals": 1,
+              "members_left": 0,
+              "seen": 1,
+              "seen_alive": 0,
+              "stop": "confirmed_stopped",
+              "stop_rounds": 2,
+              "uncertain": 0
+            },
+            "seq": 6,
+            "wall": 1790480337.331685
+          }
+        ],
+        "observation": {
+          "stable": true,
+          "members_left": 0,
+          "others_continue": true,
+          "samples": 47
+        },
+        "ok": true
+      }
+    }
+  },
+  "checks": {
+    "reply": {
+      "detail": "File too large (os error 27)",
+      "error": "journal_unavailable",
+      "mac": "cb70fe922a9c45776c3898e1e4e10fe61e37f46eba48d4700ae9b9b6be304525",
+      "reply_to": "start",
+      "sup_gen": 1,
+      "v": 1
+    },
+    "retry": {
+      "blocked": true,
+      "error": "fenced",
+      "fence": null,
+      "mac": "3ad71308f5bedd4afe7cc8cc8c671cc27c7220a1c8828e21c3500da7bba17158",
+      "reply_to": "start",
+      "sup_gen": 1,
+      "v": 1
+    },
+    "journal_records_before": 6,
+    "journal_records_after": 6,
+    "prepares": 1,
+    "members": {
+      "cfdfede3f3e1c1914a6e8ae6": 0
+    }
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 87059,
+          "pidversion": 8413009,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            87059,
+            100023,
+            8413009
+          ],
+          "role": "sleeper",
+          "ppid": 73201
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 87035,
+          "pidversion": 8412980,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            87035,
+            100023,
+            8412980
+          ],
+          "role": "sleeper",
+          "ppid": 73201
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}

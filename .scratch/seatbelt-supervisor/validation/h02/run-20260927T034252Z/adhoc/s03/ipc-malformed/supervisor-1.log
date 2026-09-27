@@ -1,0 +1,19 @@
+{"event":"ready","helper":"native","pid":16049,"sup_gen":1,"t":1790480901.076991}
+{"error":"stale-generation","event":"rejected","t":1790480901.111862,"type":"probe"}
+{"error":"Oversized","event":"rejected-frame","t":1790480901.278462}
+{"error":"Oversized","event":"rejected-frame","t":1790480901.278818}
+{"error":"Oversized","event":"rejected-frame","t":1790480901.279301}
+{"error":"Io(Error { kind: UnexpectedEof, message: \"failed to fill whole buffer\" })","event":"rejected-frame","t":1790480901.279545}
+{"error":"Malformed","event":"rejected-frame","t":1790480901.28011}
+{"error":"Malformed","event":"rejected-frame","t":1790480901.280387}
+{"error":"unauthenticated","event":"rejected","t":1790480901.280619,"type":"fence"}
+{"error":"unauthenticated","event":"rejected","t":1790480901.280937,"type":"status"}
+{"error":"Malformed","event":"rejected-frame","t":1790480901.281309}
+{"error":"Io(Os { code: 35, kind: WouldBlock, message: \"Resource temporarily unavailable\" })","event":"rejected-frame","t":1790480903.277141}
+{"error":"Io(Os { code: 35, kind: WouldBlock, message: \"Resource temporarily unavailable\" })","event":"rejected-frame","t":1790480903.279241}
+{"error":"Io(Os { code: 35, kind: WouldBlock, message: \"Resource temporarily unavailable\" })","event":"rejected-frame","t":1790480903.279724}
+{"error":"Io(Os { code: 35, kind: WouldBlock, message: \"Resource temporarily unavailable\" })","event":"rejected-frame","t":1790480903.285169}
+{"error":"Io(Os { code: 35, kind: WouldBlock, message: \"Resource temporarily unavailable\" })","event":"rejected-frame","t":1790480903.285655}
+{"error":"Io(Os { code: 35, kind: WouldBlock, message: \"Resource temporarily unavailable\" })","event":"rejected-frame","t":1790480903.2772}
+{"error":"Io(Os { code: 35, kind: WouldBlock, message: \"Resource temporarily unavailable\" })","event":"rejected-frame","t":1790480903.286523}
+{"error":"Io(Os { code: 35, kind: WouldBlock, message: \"Resource temporarily unavailable\" })","event":"rejected-frame","t":1790480903.285215}

@@ -5,8 +5,8 @@ SDK 26.2, rustc 1.93.1, Apple clang 17.0.0. Scenarios and budgets were declared 
 [failure-inventory.md](failure-inventory.md) before the code. Evidence:
 [run-20260926T184843Z](run-20260926T184843Z/summary.json) at commit `20f4d899` (clean
 `scripts/`), 12 MiB, 2,416 checksummed files. That run measured the helper before L14; the
-current helper is `fc791e0a`, requalified in
-[run-20260927T015909Z](run-20260927T015909Z/summary.json) (see L14 below).
+current helper is merge `1c787983` (this branch plus #226), requalified in
+[run-20260927T030101Z](run-20260927T030101Z/summary.json) (see L14 below).
 
 **Decision: FIXTURE_PASS for ad-hoc and Apple Development + hardened runtime on this
 host. The distribution mode is ad-hoc signed, not notarized (operator decision,
@@ -118,8 +118,9 @@ preflight spawn if tuning is ever needed; no budget requires it now.
   protected path spelled `/tmp/…/project/.rushdino` excluded nothing and the credential
   file was read; the canonical spelling was denied
   ([probe](l14/canonical-path/result.json)). Non-canonical write grants fail closed, but
-  protected paths fail open. #98 must canonicalize or reject them; the S01 fixture paths
-  were all canonical, so L14 is unaffected.
+  protected paths failed open. Fixed in `53eb3e7e`: the helper rejects any grant or
+  protected path whose existing prefix is not canonical or that has empty, `.` or `..`
+  components; the S01 fail-closed row now covers both spellings. #98 must keep this rule.
 
 ## Host and signing matrix
 
@@ -180,14 +181,30 @@ checks are unchanged.
   31/31 root and 27/27 child checks with exactly the allowlisted environment and fd 3 as
   the only extra descriptor, although the helper itself was started with the hostile
   environment and three injected descriptors. Unsupported grants are rejected with
-  `invalid-grant`. Grants over or inside the helper home are rejected with
-  `grant-overlaps-helper-home`. The worker's control-socket probe targets the fixture
+  `invalid-grant`. Grants over or inside the helper home are rejected. The worker's control-socket probe targets the fixture
   listener inside the protected `.supervisor` tree; the helper's own `control.sock` is
   outside every grant and was not probed directly.
 - **Requalification** of the changed helper, same run, per mode (ad-hoc / development):
   S03 **36/36**, Gate 2 **14/14 FIXTURE_PASS**, identity **11/11**, outer cleanup confirmed.
   Added warm p95 46.6 / 28.4 ms (≤ 100 ms), idle RSS 1.7 / 1.9 MiB (≤ 30 MiB), build
   overhead +2.2 % / −2.9 % (≤ 10 %), stop p95 176 / 134 ms. Load average was 4–8.
+- **Merge with #226** (`1c787983`). #226 qualified L06/L14 through the same helper with
+  `h02.py`. The merged helper keeps the typed fields above and adds #226's
+  `loopback_ports` and automatic `<grant>/.rushdino`/`<grant>/.supervisor` exclusion.
+  Requalified in [run-20260927T030101Z](run-20260927T030101Z/summary.json) and
+  [h02/run-20260927T034252Z](../h02/run-20260927T034252Z/summary.json):
+  - Both modes: S01 packaged **PASS** (now including the non-canonical rows), Gate 2
+    **14/14**, identity **11/11**, `h02.py` L06 **6/6** and L14 **PASS**, cleanup confirmed.
+  - S03: ad-hoc **36/36**. Development 35/36 in qualify and 34/36 in the `h02.py` replay.
+    The three non-PASS cases were `HARNESS_LIMITED` at fixture setup
+    (`fixture not ready: controls-other`). All three passed when rerun on the same package
+    (same cdhash) ([s03-rerun](run-20260927T030101Z/development/s03-rerun/manifest.json)).
+  - Ad-hoc (the distribution mode) budgets: added warm p95 34.1 ms, idle RSS 1.6 MiB,
+    build +6.2 %, stop p95 163 ms, at load 7–10.
+  - Development ran at load 25–39 with other sessions active. Seatbelt-only p95 alone was
+    46 ms against 12 ms direct, so the development timings (added p95 241 ms, build
+    +24.7 %) measure the host, not the helper, and are not a qualification. The
+    development budget row stands on the pre-merge run above.
 
 ## L01–L14 coverage for #92
 
