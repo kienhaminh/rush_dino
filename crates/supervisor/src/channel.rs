@@ -107,8 +107,9 @@ pub fn dial(channel: RawFd) -> io::Result<UnixStream> {
 }
 
 /// Answers one dial on the server end with a fresh connection; `None` once
-/// every holder of the domain end has closed it.
-pub fn accept(server_end: &UnixStream) -> io::Result<Option<UnixStream>> {
+/// every holder of the domain end has closed it. Returns our end and the
+/// sent end, which the caller keeps until the dialer has used its copy.
+pub fn accept(server_end: &UnixStream) -> io::Result<Option<(UnixStream, UnixStream)>> {
     let mut byte = [0u8];
     loop {
         match (&*server_end).read(&mut byte) {
@@ -121,7 +122,7 @@ pub fn accept(server_end: &UnixStream) -> io::Result<Option<UnixStream>> {
     }
     let (ours, theirs) = UnixStream::pair()?;
     send_fd(server_end, theirs.as_raw_fd())?;
-    Ok(Some(ours))
+    Ok(Some((ours, theirs)))
 }
 
 pub fn write_frame(stream: &mut impl Write, frame: &Value, max: usize) -> io::Result<()> {

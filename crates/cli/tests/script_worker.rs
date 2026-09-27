@@ -22,6 +22,8 @@
 //! - a session launched by a script is stopped or disowned when the script
 //!   returns, or script completion changes the task's own state;
 //! - the worker takes one of the task's process slots;
+//! - a domain holds unbounded channel connections, or a connection that
+//!   never sends its request keeps server resources forever;
 //! - a `rushdino` CLI inside a domain needs or honours an environment token,
 //!   reaches operator admission, approval resolution, another task or a
 //!   legacy route;
@@ -96,7 +98,58 @@ A10 Axum serves during a runaway script; an unresolvable promise stalls, a pendi
 A11 an effect before a throw survives; resubmitting the request replays without a second worker; a child retry by requestId replays, a blind retry conflicts\n\
 A03 a session started by a script stays owned and usable after return; the worker holds no process slot\n\
 A03 script completion leaves the task state unchanged\n\
+channel a domain holds at most 8 connections and an idle one closes after 10 s\n\
 channel the in-domain CLI acts only as its task; env tokens, admission, nesting, approval resolution, other tasks and legacy routes are refused\n";
+
+/// Dials the task channel 20 times and holds every connection without
+/// sending; reports how many the server keeps open, then again after the
+/// first-request timeout.
+const FLOOD_C: &str = r#"
+#include <poll.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+static int dial(void) {
+  char b = 'd', c;
+  if (write(3, &b, 1) != 1) return -1;
+  struct iovec iov = {&c, 1};
+  union { struct cmsghdr h; char buf[CMSG_SPACE(sizeof(int))]; } u;
+  struct msghdr m;
+  memset(&m, 0, sizeof m);
+  m.msg_iov = &iov; m.msg_iovlen = 1; m.msg_control = u.buf; m.msg_controllen = sizeof u.buf;
+  if (recvmsg(3, &m, 0) != 1) return -1;
+  struct cmsghdr *h = CMSG_FIRSTHDR(&m);
+  if (!h) return -1;
+  int fd;
+  memcpy(&fd, CMSG_DATA(h), sizeof fd);
+  return fd;
+}
+static int open_count(int *fds) {
+  int n = 0;
+  for (int i = 0; i < 20; i++) {
+    if (fds[i] < 0) continue;
+    struct pollfd p = {fds[i], POLLIN, 0};
+    char c;
+    if (poll(&p, 1, 0) <= 0 || recv(fds[i], &c, 1, MSG_PEEK) != 0) n++;
+  }
+  return n;
+}
+int main(void) {
+  int fds[20];
+  for (int i = 0; i < 20; i++) fds[i] = dial();
+  usleep(500000);
+  int held = open_count(fds);
+  sleep(12);
+  int dialed = 0;
+  for (int i = 0; i < 20; i++) dialed += fds[i] >= 0;
+  fprintf(stderr, "dialed=%d fds:", dialed);
+  for (int i = 0; i < 20; i++) fprintf(stderr, " %d", fds[i]);
+  fprintf(stderr, "\n");
+  printf("{\"held\":%d,\"afterTimeout\":%d}\n", held, open_count(fds));
+  return 0;
+}
+"#;
 
 #[derive(Clone, Default)]
 struct Llm {
@@ -812,9 +865,44 @@ return [a.status, b.status, c.error && c.error.code];
         }
     }
 
+    // --- A domain holds a bounded number of channel connections, and an idle
+    // one is closed once its first request is overdue.
+    let flood_src = root.join("flood.c");
+    std::fs::write(&flood_src, FLOOD_C).unwrap();
+    let built = std::process::Command::new(&clang)
+        .args(["-isysroot", &sdk, "-O1", "-o"])
+        .arg(project.join("bin/flood"))
+        .arg(&flood_src)
+        .output()
+        .expect("build flood");
+    assert!(built.status.success(), "{built:?}");
+    std::fs::create_dir_all(project.join("out")).unwrap();
+    let (status, flood) = launch(
+        &th,
+        &rid(),
+        json!({"workspaceId": ws, "argv": sh("./bin/flood > out/flood.json"), "mode": "oneshot", "timeoutMs": 60_000}),
+    )
+    .await;
+    assert_eq!(status, 202, "{flood}");
+    let flood_done = settle(&th, flood["executionId"].as_str().unwrap()).await;
+    assert_eq!(flood_done["data"]["state"], "succeeded", "{flood_done}");
+    let flooded: Value = serde_json::from_str(
+        std::fs::read_to_string(project.join("out/flood.json"))
+            .unwrap()
+            .trim(),
+    )
+    .unwrap();
+    ev.record("channel.flood", "process", flooded.clone());
+    assert_eq!(
+        flooded,
+        json!({"held": 8, "afterTimeout": 0}),
+        "{}",
+        flood_done["data"]["output"]["stderr"]["content"]
+    );
+    assert!(healthy(port).await);
+
     // --- The in-domain CLI reaches only its own task, through the channel.
     std::fs::copy(env!("CARGO_BIN_EXE_rushdino"), project.join("bin/rushdino")).unwrap();
-    std::fs::create_dir_all(project.join("out")).unwrap();
     let cli_script = format!(
         "./bin/rushdino files read --workspace-id {ws} --path calc.c > out/read.json 2> out/read.err; echo read=$? > out/codes.txt; \
          RUSHDINO_TASK_TOKEN=rdtask_forgedforgedforgedforgedforgedforged0000 ./bin/rushdino system health > out/forged.json 2>/dev/null; echo forged=$? >> out/codes.txt; \
@@ -877,6 +965,42 @@ return [a.status, b.status, c.error && c.error.code];
         "helperSha256": helper_sha,
         "prepares": prepares(&home).len(),
     });
+    let (catalog_hash, catalog_version): (String, i64) =
+        sqlx::query_as("SELECT catalog_hash, catalog_version FROM command_tasks WHERE id = ?")
+            .bind(&fix.id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let script_domains: Vec<String> = sqlx::query_scalar(
+        "SELECT domain_id FROM command_executions WHERE kind = 'script' AND domain_id IS NOT NULL",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    let scratch = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join("rushdino-domains");
+    let started = Instant::now();
+    let (live_workers, scratch_left) = loop {
+        let live: usize = script_domains.iter().map(|d| worker_pids(d).len()).sum();
+        let left = script_domains
+            .iter()
+            .filter(|d| scratch.join(d).exists())
+            .count();
+        if (live == 0 && left == 0) || started.elapsed() > Duration::from_secs(10) {
+            break (live, left);
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    let cleanup = json!({
+        "scriptDomains": script_domains.len(),
+        "liveWorkers": live_workers,
+        "scratchDirsLeft": scratch_left,
+    });
+    ev.record("cleanup", "process", cleanup.clone());
+    assert_eq!(live_workers, 0, "{cleanup}");
+    assert_eq!(scratch_left, 0, "{cleanup}");
     let children_lines: String = children.iter().map(|c| format!("{c}\n")).collect();
     server.stop().await;
     let mut canaries: Vec<&str> = tokens.iter().map(String::as_str).collect();
@@ -898,6 +1022,9 @@ return [a.status, b.status, c.error && c.error.code];
         "arch": std::env::consts::ARCH,
         "backend": "process_supervisor (Seatbelt) + script_worker (QuickJS-NG via rquickjs 0.11.0)",
         "llm": "recorded /v1/chat/completions",
+        "catalogHash": catalog_hash,
+        "catalogVersion": catalog_version,
+        "cleanup": cleanup,
         "summary": summary,
     });
     let dir = support::write_evidence(

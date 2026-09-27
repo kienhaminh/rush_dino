@@ -5,7 +5,10 @@
 //! connection instead becomes its host bridge.
 use std::{
     os::{fd::OwnedFd, unix::net::UnixStream},
-    sync::Weak,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Weak,
+    },
 };
 
 use rushdino_common::commands::{CommandError, CommandResult, ErrorCode};
@@ -18,6 +21,10 @@ use super::{Caller, CommandService};
 /// Commands a domain can never start: executions nest only through the
 /// reasoning agent in version 1.
 const NESTED: [&str; 2] = ["exec.script", "exec.task"];
+/// Connections one domain may hold open; further dials are closed at once.
+const CONNECTIONS_MAX: usize = 8;
+/// How long a new connection may take to send its request.
+const FIRST_FRAME: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[derive(Clone)]
 pub(crate) struct Origin {
@@ -34,12 +41,18 @@ pub(crate) fn open(host: Option<Weak<CommandService>>, origin: Origin) -> std::i
     std::thread::Builder::new()
         .name("task-channel".into())
         .spawn(move || {
-            while let Ok(Some(connection)) = channel::accept(&server_end) {
-                let (host, origin) = (host.clone(), origin.clone());
+            let open = Arc::new(AtomicUsize::new(0));
+            while let Ok(Some((connection, sent))) = channel::accept(&server_end) {
+                if open.fetch_add(1, Ordering::SeqCst) >= CONNECTIONS_MAX {
+                    open.fetch_sub(1, Ordering::SeqCst);
+                    continue;
+                }
+                let (host, origin, open) = (host.clone(), origin.clone(), open.clone());
                 runtime.spawn(async move {
-                    if let Err(error) = serve(host, origin, connection).await {
+                    if let Err(error) = serve(host, origin, connection, sent).await {
                         tracing::debug!(%error, "task channel connection ended");
                     }
+                    open.fetch_sub(1, Ordering::SeqCst);
                 });
             }
         })?;
@@ -50,10 +63,16 @@ async fn serve(
     host: Option<Weak<CommandService>>,
     origin: Origin,
     connection: UnixStream,
+    sent: UnixStream,
 ) -> std::io::Result<()> {
     connection.set_nonblocking(true)?;
     let mut stream = tokio::net::UnixStream::from_std(connection)?;
-    let Some(first) = read_frame(&mut stream, REQUEST_MAX).await? else {
+    let first = tokio::time::timeout(FIRST_FRAME, read_frame(&mut stream, REQUEST_MAX)).await;
+    drop(sent);
+    let Ok(first) = first else {
+        return Ok(());
+    };
+    let Some(first) = first? else {
         return Ok(());
     };
     let Some(service) = host.and_then(|h| h.upgrade()) else {
