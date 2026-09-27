@@ -123,9 +123,19 @@ int main(int argc, char **argv) {
 }
 "#;
 
+/// Launches a process, then waits on it through a second host call that is
+/// still in flight when the server goes away.
+const SCRIPT: &str = r#"
+const run = await rd.call("exec.process", {workspaceId: input.workspaceId, argv: input.argv, mode: "oneshot", timeoutMs: 600000});
+rd.emit({child: run.executionId});
+const waited = await rd.call("execution.wait", {executionId: run.executionId, cursor: 1000000, timeoutMs: 25000});
+return waited.status;
+"#;
+
 const TREE_ROLES: [&str; 4] = ["root", "child", "orphan", "pgroup"];
 
-const CHECKS: [&str; 12] = [
+const CHECKS: [&str; 13] = [
+    "A15 a script losing its host with the server is stopped as host_lost, never relaunched; a completed rd.call keeps its receipt and an in-flight one is settled unknown, not replayed",
     "A15 server loss journaled within 6 s of the last valid contact; domains keep running",
     "A15 combined server and Supervisor loss: running domains adopted by label with their output, stopped on request",
     "A15 a stop pending or a deadline passed while nothing ran is enforced at adoption",
@@ -789,6 +799,49 @@ async fn interrupted_executions_recover_and_reconcile_without_replay() {
     let deadline_files = tree_files(&out, "deadline");
     until_growing(&deadline_files).await;
 
+    // A script whose first rd.call launched a process and whose second is
+    // still waiting when the server goes away.
+    let t12 = fresh("script host loss", "idle").await;
+    wait_run(&http, &t12.task.run).await;
+    tokens.push(t12.task.token.clone());
+    let (status, body) = call(
+        &t12.task.http(port),
+        "exec.script",
+        &rid(),
+        json!({"source": SCRIPT, "input": {"workspaceId": ws, "argv": tree(&hold, &out, "scripted")}}),
+    )
+    .await;
+    let scripted = started(status, &body);
+    let scripted_files = tree_files(&out, "scripted");
+    until_growing(&scripted_files).await;
+    let started_at = Instant::now();
+    let (first_child, waiting_request) = loop {
+        let calls: Vec<(i64, String, String, Option<String>)> = sqlx::query_as(
+            "SELECT sequence, request_id, status, child_execution_id FROM command_script_calls \
+             WHERE execution_id = ? ORDER BY sequence",
+        )
+        .bind(&scripted)
+        .fetch_all(&db)
+        .await
+        .unwrap();
+        if calls.len() == 2 && calls[0].2 != "pending" && calls[1].2 == "pending" {
+            break (
+                calls[0].3.clone().expect("child execution"),
+                calls[1].1.clone(),
+            );
+        }
+        assert!(
+            started_at.elapsed() < Duration::from_secs(20),
+            "script never reached its wait: {calls:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    ev.record(
+        "script.before-loss",
+        "db",
+        json!({"script": scripted, "child": first_child, "waitingRequest": waiting_request}),
+    );
+
     // --- Server loss: the Supervisor notices within its bound and keeps
     // the domain running; nothing is stopped by owner loss.
     let lost_at = chrono::Utc::now().timestamp_millis() as u64;
@@ -1241,6 +1294,82 @@ async fn interrupted_executions_recover_and_reconcile_without_replay() {
     assert_eq!(status, 409, "{blocked}");
     assert_error(&blocked, "task_inactive");
     assert_eq!(lines(&tick_file(&out, "t9-more", "once")), 0);
+
+    // The script lost its host bridge with the server: its worker is
+    // stopped, never relaunched, and each rd.call child is settled from
+    // its own receipt instead of being replayed.
+    let t12h = renewed(&http, &t12, port).await;
+    let scripted_row = settled_row(&db, &scripted).await;
+    ev.record("script.settled", "db", scripted_row.clone());
+    assert_eq!(scripted_row["state"], "failed", "{scripted_row}");
+    assert_eq!(scripted_row["stopReason"], "host_lost", "{scripted_row}");
+    assert_eq!(
+        scripted_row["cleanup"], "confirmed_stopped",
+        "{scripted_row}"
+    );
+    let (status, described) = get_exec(&t12h, &scripted, json!({})).await;
+    ev.record("script.outcome", "http", described.clone());
+    assert_eq!(status, 200, "{described}");
+    let outcome = &described["data"]["script"];
+    assert_eq!(outcome["completion"], "interrupted", "{described}");
+    let children = outcome["children"].as_array().unwrap();
+    assert_eq!(children.len(), 2, "{described}");
+    assert_eq!(children[0]["status"], "accepted", "{described}");
+    assert_eq!(children[0]["executionId"], first_child.as_str());
+    assert_eq!(children[1]["status"], "unknown", "{described}");
+    assert_eq!(children[1]["requestId"], waiting_request.as_str());
+    assert_eq!(
+        children[1]["recovered"], "interrupted_without_receipt",
+        "{described}"
+    );
+    assert_eq!(outcome["pendingChildren"], 0, "{described}");
+    assert_eq!(
+        scalar(
+            &db,
+            "SELECT COUNT(*) FROM command_invocations WHERE request_id = ?",
+            &waiting_request
+        )
+        .await,
+        1,
+        "the in-flight child was replayed"
+    );
+    assert_eq!(
+        scalar(
+            &db,
+            "SELECT COUNT(*) FROM command_executions WHERE task_id = ?",
+            &t12.task.id
+        )
+        .await,
+        2,
+        "the script or its child was launched again"
+    );
+    assert_eq!(prepares_of(&home, &t12.task.id, &scripted).await, 1);
+    let child_row = row(&db, &first_child).await;
+    ev.record("script.child-after-loss", "db", child_row.clone());
+    assert_eq!(
+        child_row["state"], "running",
+        "the child process was adopted: {child_row}"
+    );
+    assert_eq!(
+        task_view(&t12h).await["state"],
+        "unknown",
+        "a child may still act"
+    );
+    let (status, refused) =
+        call(&t12h, "exec.script", &rid(), json!({"source": "return 1;"})).await;
+    assert_eq!(status, 409, "{refused}");
+    assert_error(&refused, "task_inactive");
+    call(
+        &t12h,
+        "execution.cancel",
+        &rid(),
+        json!({"executionId": first_child}),
+    )
+    .await;
+    let child_done = settle(&t12h, &first_child).await;
+    assert_eq!(child_done["data"]["state"], "cancelled", "{child_done}");
+    quiet(&mut cessation, "script-child", &scripted_files).await;
+    assert_eq!(task_view(&t12h).await["state"], "awaiting_agent");
 
     // Tasks whose children are all stopped wait for the agent.
     let t7_view = task_view(&t7h).await;

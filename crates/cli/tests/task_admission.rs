@@ -1139,7 +1139,10 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         "http",
         json!({"status": status, "body": open_task}),
     );
-    assert_eq!(status, 401, "a pre-restart credential is refused: {open_task}");
+    assert_eq!(
+        status, 401,
+        "a pre-restart credential is refused: {open_task}"
+    );
     let t1_request: String =
         sqlx::query_scalar("SELECT request_id FROM command_task_admissions WHERE task_id = ?")
             .bind(&t1)

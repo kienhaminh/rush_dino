@@ -5,7 +5,7 @@
 //! these records, not from what the script chose to return.
 use std::sync::Arc;
 
-use rushdino_common::commands::{CommandError, ErrorCode, PROTOCOL_VERSION};
+use rushdino_common::commands::{CommandError, CommandResult, ErrorCode, PROTOCOL_VERSION};
 use rushdino_supervisor::channel::REQUEST_MAX;
 use serde_json::{json, Value};
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
@@ -219,6 +219,88 @@ async fn call(
     });
 }
 
+/// Settles the host calls a script left pending when its host went away,
+/// each from its own invocation receipt or pending approval. Nothing is
+/// admitted again.
+pub(crate) async fn reconcile_calls(
+    pool: &SqlitePool,
+    execution_id: &str,
+    task_id: &str,
+) -> Result<(), sqlx::Error> {
+    let pending: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT sequence, request_id FROM command_script_calls \
+         WHERE execution_id = ? AND status = 'pending' ORDER BY sequence",
+    )
+    .bind(execution_id)
+    .fetch_all(pool)
+    .await?;
+    for (sequence, request_id) in pending {
+        let invocation: Option<(String, Option<String>)> = sqlx::query_as(
+            "SELECT invocation_id, result FROM command_invocations WHERE task_id = ? AND request_id = ?",
+        )
+        .bind(task_id)
+        .bind(&request_id)
+        .fetch_optional(pool)
+        .await?;
+        let awaiting: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM command_approvals WHERE task_id = ? AND request_id = ? \
+             AND state = 'pending')",
+        )
+        .bind(task_id)
+        .bind(&request_id)
+        .fetch_one(pool)
+        .await?;
+        let receipt = invocation
+            .as_ref()
+            .and_then(|(_, result)| result.as_deref())
+            .and_then(|text| serde_json::from_str::<CommandResult>(text).ok());
+        let (status, code, child, recovered) = match (&invocation, receipt) {
+            (_, Some(receipt)) => (
+                serde_json::to_value(receipt.status)
+                    .ok()
+                    .and_then(|s| s.as_str().map(str::to_owned))
+                    .unwrap_or_else(|| "unknown".to_owned()),
+                receipt
+                    .error
+                    .as_ref()
+                    .and_then(|e| serde_json::to_value(e.code).ok())
+                    .and_then(|c| c.as_str().map(str::to_owned)),
+                receipt.execution_id,
+                "receipt",
+            ),
+            (Some(_), None) => (
+                "unknown".to_owned(),
+                None,
+                None,
+                "interrupted_without_receipt",
+            ),
+            (None, None) if awaiting => (
+                "awaiting_approval".to_owned(),
+                None,
+                None,
+                "pending_approval",
+            ),
+            (None, None) => ("not_admitted".to_owned(), None, None, "never_admitted"),
+        };
+        sqlx::query(
+            "UPDATE command_script_calls SET status = ?, error_code = ?, invocation_id = ?, \
+             child_execution_id = ?, recovered = ?, settled_at = ? \
+             WHERE execution_id = ? AND sequence = ? AND status = 'pending'",
+        )
+        .bind(status)
+        .bind(code)
+        .bind(invocation.map(|(id, _)| id))
+        .bind(child)
+        .bind(recovered)
+        .bind(now())
+        .bind(execution_id)
+        .bind(sequence)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
 async fn complete(
     pool: &SqlitePool,
     execution_id: &str,
@@ -287,7 +369,10 @@ pub(crate) async fn outcome(pool: &SqlitePool, row: &SqliteRow) -> Result<Value,
     let completion = script
         .get::<Option<String>, _>("completion")
         .unwrap_or_else(|| {
+            let host_lost = row.get::<Option<String>, _>("stop_reason").as_deref()
+                == Some(super::process::reason::HOST_LOST);
             match state.as_str() {
+                _ if host_lost => "interrupted",
                 "queued" | "running" | "cancel_requested" => "running",
                 "expired" => "expired",
                 "cancelled" => "cancelled",
@@ -309,6 +394,7 @@ pub(crate) async fn outcome(pool: &SqlitePool, row: &SqliteRow) -> Result<Value,
                 "executionId": call.get::<Option<String>, _>("child_execution_id"),
                 "executionState": call.get::<Option<String>, _>("child_state"),
                 "replayed": call.get::<bool, _>("replayed"),
+                "recovered": call.get::<Option<String>, _>("recovered"),
             })
         })
         .collect();

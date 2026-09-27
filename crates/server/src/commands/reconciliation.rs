@@ -263,11 +263,6 @@ impl CommandHandler for Reconcile {
             })?;
         let state: String = row.get("state");
         let version: i64 = row.get("version");
-        if row.get::<String, _>("kind") != "process" {
-            return Err(CommandError::invalid(
-                "only process executions are reconciled by this command",
-            ));
-        }
         if state != "unknown" || version != args.expected_version {
             return Err(stale(&args.execution_id, &state, version));
         }

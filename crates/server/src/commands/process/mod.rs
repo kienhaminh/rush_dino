@@ -29,10 +29,14 @@ pub(crate) mod reason {
     pub const GRANT_REVOKED: &str = "grant_revoked";
     pub const KILL_SWITCH: &str = "kill_switch";
     pub const APPROVAL_REVOKED: &str = "approval_revoked";
+    pub const HOST_LOST: &str = "host_lost";
 }
 
 use super::TaskBinding;
 
+/// A script's host bridge is a channel the server held; it cannot be
+/// reopened, so a worker that outlived its server is stopped.
+const HOST_LOST: &str = "the script's host bridge ended with the previous server";
 const OBSERVE: Duration = Duration::from_millis(100);
 const RESEND_STOP: Duration = Duration::from_secs(1);
 const UNREACHABLE_LIMIT: u32 = 50;
@@ -94,7 +98,8 @@ impl ProcessService {
 
     /// Settles what a previous server left behind: launched executions are
     /// watched again, and each intent without a receipt is resolved from its
-    /// Supervisor's journal. Nothing is launched again.
+    /// Supervisor's journal. A script is stopped and its pending host calls
+    /// are settled from their own receipts. Nothing is launched again.
     pub async fn recover(self: &Arc<Self>) {
         let stale = match self.store.stale().await {
             Ok(stale) => stale,
@@ -103,6 +108,20 @@ impl ProcessService {
                 return;
             }
         };
+        let scripts: Vec<(String, String)> = stale
+            .iter()
+            .filter(|s| s.script)
+            .map(|s| (s.id.clone(), s.task_id.clone()))
+            .collect();
+        for stale in stale.iter().filter(|s| s.script && s.launched) {
+            if let Err(error) = self
+                .store
+                .fence(&stale.id, reason::HOST_LOST, Some(HOST_LOST))
+                .await
+            {
+                tracing::warn!(error = %error.message, id = stale.id, "script stop was not requested");
+            }
+        }
         let intents = stale.into_iter().filter_map(|stale| {
             if stale.launched {
                 self.watch(stale.id, stale.task_id);
@@ -112,6 +131,20 @@ impl ProcessService {
             }
         });
         futures::future::join_all(intents.collect::<Vec<_>>()).await;
+        for (id, task_id) in scripts {
+            if let Err(error) = self
+                .stop(&task_id, &id, reason::HOST_LOST, Some(HOST_LOST))
+                .await
+            {
+                tracing::warn!(error = %error.message, id, "script stop was not requested");
+            }
+            self.store.interrupt(&task_id).await;
+            if let Err(error) =
+                super::scripts::reconcile_calls(self.store.pool(), &id, &task_id).await
+            {
+                tracing::warn!(%error, id, "script host calls were not reconciled");
+            }
+        }
     }
 
     /// An intent whose launch receipt was never persisted. The Supervisor's

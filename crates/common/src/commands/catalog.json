@@ -1334,10 +1334,10 @@
       ],
       "approval": "child commands follow their own approval rules",
       "idempotency": "same requestId and payload replays the admission receipt and never starts a second worker; a new script is a new execution, and a child call repeats an earlier effect only by passing that call's requestId, which replays its receipt",
-      "recovery": "On partial failure, read execution.get: every child call is listed with its requestId, receipt and state. Completed effects stay; retry one child by reusing its requestId rather than rerunning the whole script.",
+      "recovery": "On partial failure, read execution.get: every child call is listed with its requestId, receipt and state. Completed effects stay; retry one child by reusing its requestId rather than rerunning the whole script. If the runtime restarted while the script ran, the worker is stopped as interrupted and never rerun; each child pending at that moment is settled from its own receipt, or reported unknown when it had none.",
       "completionSignals": [
         "status accepted with executionId",
-        "execution.get data.script.completion is returned, threw, limit, stalled, expired, cancelled or crashed",
+        "execution.get data.script.completion is returned, threw, limit, stalled, expired, cancelled, crashed or interrupted",
         "data.script.children lists every child call; data.script.failedChildren counts failures the script caught",
         "script completion is not task success; verification is separate"
       ],

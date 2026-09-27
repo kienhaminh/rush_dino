@@ -59,7 +59,7 @@ pub(crate) struct Observation {
 fn stopped(reason: Option<&str>) -> &'static str {
     match reason {
         Some("deadline") => "expired",
-        Some("output_limit" | "journal_failure") => "failed",
+        Some("output_limit" | "journal_failure" | "host_lost") => "failed",
         _ => "cancelled",
     }
 }
