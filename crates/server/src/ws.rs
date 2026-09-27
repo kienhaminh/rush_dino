@@ -40,6 +40,7 @@ pub async fn ws_chat(ws: WebSocketUpgrade, State(state): State<AppState>) -> imp
 async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
     let session_id = Uuid::new_v4().to_string();
     let mut approval_rx = state.gate.register_session(&session_id).await;
+    let mut command_approval_rx = state.gate.subscribe_command_approvals();
     let mut input_request_rx = state.input_gate.register_session(&session_id).await;
     let mut broadcast_rx = state.chat_broadcast.subscribe();
     let allowed_conversations = Arc::new(RwLock::new(HashMap::<String, String>::new()));
@@ -100,6 +101,23 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                     };
                     drop(selected);
                     drop(allowed);
+                    if ws_sink.send(Message::Text(payload.to_string())).await.is_err() {
+                        break;
+                    }
+                }
+                command_approval = command_approval_rx.recv() => {
+                    let event = match command_approval {
+                        Ok(event) => event,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(_) => break,
+                    };
+                    let payload = json!({
+                        "type": "command_approval",
+                        "approval_id": event.approval_id,
+                        "task_id": event.task_id,
+                        "state": event.state,
+                        "version": event.version,
+                    });
                     if ws_sink.send(Message::Text(payload.to_string())).await.is_err() {
                         break;
                     }

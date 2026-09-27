@@ -110,6 +110,7 @@ private func chatControlsRoundTrip(_ api: APIClient) async throws {
     }
     print("smoke: metrics report ok")
     try await projectConversationRoundTrip(api)
+    try await commandApprovalRoundTrip(api)
     try await api.deleteProfile(id: profileID)
 }
 
@@ -160,6 +161,66 @@ private func projectConversationRoundTrip(_ api: APIClient) async throws {
     try await api.deleteProject(alpha.id)
     try await api.deleteProject(beta.id)
     print("smoke: project conversation ok (run \(runID) in \(alpha.id), other project refused)")
+}
+
+/// Decisions: a task write that needs approval is listed with its
+/// workspace and expiry, and the card's resolve envelope releases it once.
+private func commandApprovalRoundTrip(_ api: APIClient) async throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("rushdino-smoke-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let project = try await api.createProject(CreateProjectRequest(name: "Smoke Approvals", path: folder.path))
+    let conversation = try await api.createProjectConversation(projectID: project.id, title: project.name)
+    guard let workspace = try await api.getProject(project.id).folders.first?.id else {
+        throw APIError(message: "approvals: project has no folder")
+    }
+    let admitted = try await api.send("POST", "/api/commands/v1/tasks", body: .object([
+        "protocolVersion": .number(1), "commandId": .string("exec.task"), "contractVersion": .number(1),
+        "requestId": .string(UUID().uuidString),
+        "arguments": .object([
+            "projectId": .string(project.id), "conversationId": .string(conversation.id),
+            "objective": .string("smoke approval"), "mode": .string("reasoning"),
+            "grant": .object(["approvalRequired": .array([.string("files.write")])]),
+        ]),
+    ]))
+    guard let token = admitted["data"]?["credential"]?["token"]?.stringValue else {
+        throw APIError(message: "approvals: admission returned no credential")
+    }
+    var request = URLRequest(url: URL(string: api.baseURL + "/api/commands/v1/invoke")!)
+    request.httpMethod = "POST"
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.setValue(token, forHTTPHeaderField: "x-rushdino-task-token")
+    request.httpBody = try JSONEncoder().encode(JSONValue.object([
+        "protocolVersion": .number(1), "commandId": .string("files.write"), "contractVersion": .number(1),
+        "requestId": .string(UUID().uuidString),
+        "arguments": .object([
+            "workspaceId": .string(workspace), "path": .string("smoke.txt"),
+            "content": .string("approved"), "createOnly": .bool(true),
+        ]),
+    ]))
+    let waiting = JSONValue.parse(try await URLSession.shared.data(for: request).0)
+    guard waiting["status"]?.stringValue == "awaiting_approval",
+          let approvalID = waiting["data"]?["approvalId"]?.stringValue else {
+        throw APIError(message: "approvals: write did not wait for approval: \(waiting)")
+    }
+    let commands = try await api.getJSON("/api/approvals")["commands"] ?? .null
+    let queue = try JSONDecoder().decode([CommandApproval].self, from: JSONEncoder().encode(commands))
+    guard let approval = queue.first(where: { $0.id == approvalID }),
+          approval.resourceLines.contains(where: { $0.hasSuffix(folder.lastPathComponent) }),
+          approval.expiresAt != nil else {
+        throw APIError(message: "approvals: queue lacks \(approvalID) with its workspace and expiry")
+    }
+    let resolved = try await api.send(
+        "POST", "/api/commands/v1/invoke",
+        body: approval.resolveEnvelope(requestID: UUID().uuidString, approved: true)
+    )
+    let written = try? String(contentsOf: folder.appendingPathComponent("smoke.txt"), encoding: .utf8)
+    guard resolved["data"]?["state"]?.stringValue == "released", written == "approved" else {
+        throw APIError(message: "approvals: release failed: \(resolved)")
+    }
+    try await api.deleteProject(project.id)
+    print("smoke: command approval ok (\(approvalID) released once)")
 }
 
 /// Drives the Settings screen's mutations against the live server and checks

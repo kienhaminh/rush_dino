@@ -32,7 +32,7 @@ struct DecisionsPanel: View {
                         .foregroundStyle(Theme.moss)
                     Text("Nothing needs your decision")
                         .font(.system(size: Theme.secondary, weight: .medium))
-                    Text("Tool approvals and questions from the agent show up here.")
+                    Text("Command and tool approvals and questions from the agent show up here.")
                         .font(.system(size: Theme.micro))
                         .foregroundStyle(Theme.ash)
                         .multilineTextAlignment(.center)
@@ -42,6 +42,14 @@ struct DecisionsPanel: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
+                        ForEach(store.commandApprovals) { approval in
+                            CommandApprovalCard(
+                                approval: approval,
+                                source: store.decisionSource(approval.conversationId)
+                            ) { approved in
+                                store.decide(approval, approved: approved)
+                            }
+                        }
                         ForEach(store.decisionApprovals) { approval in
                             ApprovalCard(
                                 tool: approval.tool,

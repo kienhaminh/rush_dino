@@ -1149,7 +1149,8 @@
       "recovery": "On unknown outcome, look up the receipt by requestId or retry with the same requestId; never relaunch with a new requestId. An execution whose launch cannot be confirmed stays unknown.",
       "completionSignals": [
         "status accepted with executionId and data.launch.outcome; data.sessionId in session mode",
-        "execution.wait or execution.get reports the terminal state, exit status and cleanup"
+        "execution.wait or execution.get reports the terminal state, exit status and cleanup",
+        "status awaiting_approval with data.approvalId when the grant requires approval; the same requestId later replays the released launch"
       ],
       "artifactPolicy": "Output is kept up to the configured bound per execution and read in bounded pages with execution.get.",
       "inputSchema": {
@@ -1428,7 +1429,7 @@
         "mode is reasoning; observe and auto need a validated JEV policy",
         "the project and global spend caps are not exhausted"
       ],
-      "approval": "operator initial admission is itself the decision; joining needs no approval",
+      "approval": "operator initial admission is itself the decision; commands whose capability is in grant.approvalRequired wait for an operator approval each time; joining needs no approval",
       "idempotency": "same principal, requestId and payload return the single admission receipt with a rotated credential; a changed payload returns request_conflict",
       "recovery": "After a lost reply, retry with the same requestId and payload or read the receipt; never admit again under a new requestId.",
       "completionSignals": [
@@ -1475,6 +1476,26 @@
                 "type": "integer",
                 "minimum": 1000,
                 "maximum": 1800000
+              }
+            },
+            "additionalProperties": false
+          },
+          "grant": {
+            "type": "object",
+            "properties": {
+              "capabilities": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Task capabilities to grant; defaults to every task capability"
+              },
+              "approvalRequired": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Granted capabilities whose every use beyond observation waits for an operator approval"
               }
             },
             "additionalProperties": false
@@ -1531,6 +1552,10 @@
         {
           "code": "project_mismatch",
           "when": "the conversation is not bound to projectId"
+        },
+        {
+          "code": "capability_denied",
+          "when": "grant names an operator-only capability or approvalRequired names one the grant lacks"
         },
         {
           "code": "capability_denied",
@@ -4051,6 +4076,580 @@
             "selectedPaths": [
               "src"
             ]
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "approval.get"
+      ],
+      "id": "approval.request",
+      "scope": "approval",
+      "purpose": "Ask the operator for capabilities the task grant lacks, or look up the approval an admitted command is waiting on. The runtime normalizes the request; the task never declares it approved.",
+      "fits": [
+        "A needed command is missing from the catalog because the task grant lacks its capability.",
+        "A command returned awaiting_approval and you want its approval record by invocationId."
+      ],
+      "doesNotFit": [
+        "You want to approve something; only the operator resolves approvals.",
+        "You want an operator-only capability such as approval.resolve or system.administer; those are never grantable."
+      ],
+      "effects": [
+        "orchestration_mutation"
+      ],
+      "requiredCapabilities": [
+        "approval.request"
+      ],
+      "resources": [
+        {
+          "resource": "approval",
+          "selector": "approvals of the calling task"
+        },
+        {
+          "resource": "grant",
+          "selector": "the calling task's grant"
+        }
+      ],
+      "preconditions": [
+        "the call runs under a live task",
+        "requested capabilities are task capabilities the grant does not hold yet"
+      ],
+      "approval": "this command only asks; the signed operator resolves it in the desktop Decisions panel or with approval.resolve",
+      "idempotency": "same requestId and payload replays the request receipt; an open request for the same invocation is returned, never duplicated",
+      "recovery": "Poll approval.get for the latest state; on expired or denied return to reasoning rather than asking again with the same scope.",
+      "completionSignals": [
+        "status awaiting_approval with data.state pending and data.expiresAt",
+        "approval.get reports approved, denied, expired, stale, revoked or cancelled"
+      ],
+      "artifactPolicy": "The request, its displayed scope, the decision and its actor are kept on the approval record.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invocationId": {
+            "type": "string",
+            "description": "An invocation that is awaiting approval"
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 8
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Why the task needs the capabilities"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "approvalId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "operation",
+              "scope"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "released",
+              "approved",
+              "denied",
+              "expired",
+              "stale",
+              "revoked",
+              "cancelled"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "commandId": {
+            "type": "string"
+          },
+          "contractVersion": {
+            "type": "integer"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "effects": {
+            "type": "array"
+          },
+          "resources": {
+            "type": "array"
+          },
+          "arguments": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "capabilitiesDelta": {
+            "type": "array"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grantVersion": {
+            "type": "integer"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "decision": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "outcome": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "conversationId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "capability_denied",
+          "when": "a requested capability is operator-only or not a task capability"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "neither or both of invocationId and capabilities are given, reason is missing for capabilities, or the grant already holds them"
+        },
+        {
+          "code": "not_found",
+          "when": "no approval of the calling task has this invocationId"
+        },
+        {
+          "code": "limit_exceeded",
+          "when": "the task already has the maximum number of open approvals"
+        },
+        {
+          "code": "task_not_found",
+          "when": "no task is bound to the call"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Ask to write files",
+          "arguments": {
+            "capabilities": [
+              "files.write"
+            ],
+            "reason": "apply the fix to src/lib.rs"
+          }
+        },
+        {
+          "description": "Look up the approval a launch waits on",
+          "arguments": {
+            "invocationId": "0b7c9a52-5d7e-4f61-9d57-4a4a2c1f0e11"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "approval.request"
+      ],
+      "id": "approval.get",
+      "scope": "approval",
+      "purpose": "Read one approval: its state, version, displayed effects and resources, expiry, decision and the released invocation or execution.",
+      "fits": [
+        "A command returned awaiting_approval and you want to know whether it was released.",
+        "You asked for a capability and want the outcome."
+      ],
+      "doesNotFit": [
+        "You want another task's approvals; they are not visible.",
+        "You want the command's own result; retry it with the same requestId or read its receipt."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "approval.request"
+      ],
+      "resources": [
+        {
+          "resource": "approval",
+          "selector": "approvalId of the calling task, or any approval for the operator"
+        }
+      ],
+      "preconditions": [
+        "the approval belongs to the calling task, or the caller is the operator outside a task"
+      ],
+      "approval": "none; reading an approval grants nothing",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "On not_found, check the approvalId from the awaiting_approval result.",
+      "completionSignals": [
+        "data.state is released, approved, denied, expired, stale, revoked or cancelled"
+      ],
+      "artifactPolicy": "None; the approval record is the evidence.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "approvalId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "approvalId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "approvalId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "operation",
+              "scope"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "released",
+              "approved",
+              "denied",
+              "expired",
+              "stale",
+              "revoked",
+              "cancelled"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "commandId": {
+            "type": "string"
+          },
+          "contractVersion": {
+            "type": "integer"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "effects": {
+            "type": "array"
+          },
+          "resources": {
+            "type": "array"
+          },
+          "arguments": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "capabilitiesDelta": {
+            "type": "array"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grantVersion": {
+            "type": "integer"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "decision": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "outcome": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "conversationId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "no approval visible to the caller has this ID"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Check a launch approval",
+          "arguments": {
+            "approvalId": "apr_0123456789abcdef0123456789abcdef"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "operator",
+      "backend": null,
+      "followUps": [
+        "approval.get"
+      ],
+      "id": "approval.resolve",
+      "scope": "approval",
+      "purpose": "The operator approves, denies or revokes one approval at an exact version. Approving revalidates the payload, grant version and resources, then releases the operation once through normal admission or applies exactly the displayed capability delta.",
+      "fits": [
+        "Approve or deny a pending command shown in the Decisions panel.",
+        "Withdraw an approval whose work must stop."
+      ],
+      "doesNotFit": [
+        "A task wants to approve its own request; tasks and agents cannot resolve.",
+        "You want to change a grant beyond the displayed delta; admit a new task instead."
+      ],
+      "effects": [
+        "administration"
+      ],
+      "requiredCapabilities": [
+        "approval.resolve"
+      ],
+      "resources": [
+        {
+          "resource": "approval",
+          "selector": "approvalId of any task"
+        }
+      ],
+      "preconditions": [
+        "the caller is the signed operator outside any task",
+        "expectedVersion equals the approval's version",
+        "approve and deny need a pending approval; revoke needs a released or approved one"
+      ],
+      "approval": "this command is the operator decision; it is never available to tasks, agents or JEV candidates",
+      "idempotency": "same requestId replays the recorded resolution; the operation is released at most once",
+      "recovery": "On approval_stale, read approval.get: the request changed, expired or was resolved, and a changed operation needs a new request.",
+      "completionSignals": [
+        "data.state released with data.release holding the invocation and execution",
+        "data.state approved with the widened grant",
+        "data.state denied or revoked"
+      ],
+      "artifactPolicy": "The decision, its actor and time, and the release receipt are kept on the approval record.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "approvalId": {
+            "type": "string"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "deny",
+              "revoke"
+            ]
+          }
+        },
+        "required": [
+          "approvalId",
+          "expectedVersion",
+          "decision"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "approvalId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "operation",
+              "scope"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "released",
+              "approved",
+              "denied",
+              "expired",
+              "stale",
+              "revoked",
+              "cancelled"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "commandId": {
+            "type": "string"
+          },
+          "contractVersion": {
+            "type": "integer"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "effects": {
+            "type": "array"
+          },
+          "resources": {
+            "type": "array"
+          },
+          "arguments": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "capabilitiesDelta": {
+            "type": "array"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grantVersion": {
+            "type": "integer"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "decision": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "outcome": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "release": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "grant": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "decidedAt": {
+            "type": "string"
+          },
+          "conversationId": {
+            "type": "string"
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "stop": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "approval_stale",
+          "when": "the version differs, the approval is no longer open, or its payload, grant or resources changed since it was requested"
+        },
+        {
+          "code": "not_found",
+          "when": "no approval has this ID"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "decision is not approve, deny or revoke"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Approve a pending launch",
+          "arguments": {
+            "approvalId": "apr_0123456789abcdef0123456789abcdef",
+            "expectedVersion": 1,
+            "decision": "approve"
           }
         }
       ]

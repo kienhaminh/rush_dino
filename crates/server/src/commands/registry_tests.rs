@@ -70,6 +70,9 @@ fn shipped_handlers() -> Vec<Arc<dyn CommandHandler>> {
         "workspace.status",
         "workspace.diff",
         "workspace.isolate",
+        "approval.request",
+        "approval.get",
+        "approval.resolve",
     ]
     .into_iter()
     .map(|id| Arc::new(Fake(id, 1)) as Arc<dyn CommandHandler>)

@@ -87,6 +87,11 @@ impl ServerServices {
                 ),
                 crate::commands::process::ExecutionStore::new(pool.clone()),
             ),
+            crate::commands::approvals::Approvals::new(
+                pool.clone(),
+                gate.clone(),
+                std::time::Duration::from_secs(config.commands.approval_ttl_secs),
+            ),
         )?);
         let system_broker = Arc::new(
             LocalSystemBroker::new(

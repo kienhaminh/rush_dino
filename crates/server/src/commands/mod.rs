@@ -1,5 +1,7 @@
 //! Command admission shared by the HTTP routes, the CLI and the agent tool.
 mod admission;
+mod approval_commands;
+pub(crate) mod approvals;
 mod artifact_commands;
 mod artifact_store;
 mod catalog_commands;
@@ -34,8 +36,9 @@ pub use tasks::{TaskBinding, TaskStore};
 
 const MAX_ARGUMENT_BYTES: usize = 64 * 1024;
 const MAX_REQUEST_ID_LEN: usize = 128;
-pub(crate) const AGENT_CAPABILITIES: [&str; 13] = [
+pub(crate) const AGENT_CAPABILITIES: [&str; 14] = [
     "catalog.read",
+    "approval.request",
     "system.read",
     "exec.process",
     "execution.input",
@@ -167,6 +170,7 @@ pub struct Invocation<'a> {
     pub tasks: &'a TaskStore,
     pub artifacts: &'a ArtifactStore,
     pub processes: &'a Arc<process::ProcessService>,
+    pub approvals: &'a approvals::Approvals,
     /// The recorded invocation, once a task admitted it.
     pub invocation_id: Option<&'a str>,
     /// The request ID and payload digest a task admitted.
@@ -232,6 +236,16 @@ pub trait CommandHandler: Send + Sync {
     /// work never does.
     fn needs_admission(&self) -> bool {
         true
+    }
+
+    /// Whether `data` describes an approval still waiting on the operator.
+    fn awaiting_approval(&self, _data: &Value) -> bool {
+        false
+    }
+
+    /// Whether `data` is a recorded result returned again.
+    fn replayed(&self, _data: &Value) -> bool {
+        false
     }
 }
 
@@ -354,6 +368,7 @@ pub struct CommandService {
     tasks: TaskStore,
     artifacts: ArtifactStore,
     processes: Arc<process::ProcessService>,
+    approvals: approvals::Approvals,
     observations: Observations,
 }
 
@@ -429,6 +444,7 @@ impl CommandService {
         pool: Arc<sqlx::SqlitePool>,
         artifacts: ArtifactStore,
         processes: process::ProcessService,
+        approvals: approvals::Approvals,
     ) -> rushdino_common::Result<Self> {
         let handlers: Vec<Arc<dyn CommandHandler>> = vec![
             Arc::new(catalog_commands::List),
@@ -452,6 +468,9 @@ impl CommandService {
             Arc::new(process_commands::Wait),
             Arc::new(process_commands::Input),
             Arc::new(process_commands::Cancel),
+            Arc::new(approval_commands::Request),
+            Arc::new(approval_commands::Get),
+            Arc::new(approval_commands::Resolve),
         ];
         let registry = Registry::build(
             Arc::new(Catalog::compiled().clone()),
@@ -465,12 +484,17 @@ impl CommandService {
             tasks: TaskStore::new(pool),
             artifacts,
             processes: Arc::new(processes),
+            approvals,
             observations: Observations::default(),
         })
     }
 
     pub fn tasks(&self) -> &TaskStore {
         &self.tasks
+    }
+
+    pub async fn pending_approvals(&self) -> Result<Vec<Value>, CommandError> {
+        self.approvals.pending().await
     }
 
     /// Settles executions a previous server left unacknowledged before any
@@ -591,6 +615,7 @@ impl CommandService {
             tasks: &self.tasks,
             artifacts: &self.artifacts,
             processes: &self.processes,
+            approvals: &self.approvals,
             invocation_id: None,
             request: None,
         };
@@ -743,13 +768,19 @@ impl CommandService {
         })?;
         let Some(task) = call.task else {
             let data = handler.run(call, request.arguments.clone()).await?;
-            let mut result = self
-                .bounded(call, contract, handler.as_ref(), request, data)
-                .await;
+            let mut result = bounded(call, contract, handler.as_ref(), request, data).await;
             result.invocation_id = Some(uuid::Uuid::new_v4().to_string());
             return Ok(result);
         };
         let observation = contract.effects == [Effect::Observation];
+        let digest = digest.unwrap_or_default();
+        if let Some(pending) = self
+            .approvals
+            .gate(call, contract, handler.as_ref(), request, &digest)
+            .await?
+        {
+            return Ok(pending);
+        }
         let _slot = if observation {
             Some(
                 self.observations
@@ -758,103 +789,118 @@ impl CommandService {
         } else {
             None
         };
-        let invocation = match self
-            .tasks
-            .begin_invocation(
-                &task.task_id,
-                &request.request_id,
-                (&contract.id, contract.contract_version),
-                digest.as_deref().unwrap_or_default(),
-                call.caller.label(),
-                !observation && handler.needs_admission(),
-            )
-            .await?
-        {
-            tasks::Begin::Replay(result) => return Ok(*result),
-            tasks::Begin::Fresh(invocation) => invocation,
-        };
-        let call = Invocation {
-            invocation_id: Some(&invocation),
-            request: Some((&request.request_id, digest.as_deref().unwrap_or_default())),
-            ..*call
-        };
-        let mut result = match handler.run(&call, request.arguments.clone()).await {
-            Ok(data) => {
-                self.bounded(&call, contract, handler.as_ref(), request, data)
-                    .await
-            }
-            Err(error) => CommandResult::failed(
-                Some(request.command_id.clone()),
-                Some(request.contract_version),
-                Some(request.request_id.clone()),
-                error,
-            ),
-        };
-        self.artifacts.redactor().redact_result(&mut result);
-        result.invocation_id = Some(invocation.clone());
-        result.trace = call.trace();
-        self.tasks
-            .settle_invocation(&task.task_id, &request.request_id, &result)
-            .await;
-        Ok(result)
+        execute(
+            call,
+            contract,
+            handler.as_ref(),
+            request,
+            tasks::NewInvocation {
+                task_id: &task.task_id,
+                request_id: &request.request_id,
+                command: (&contract.id, contract.contract_version),
+                digest: &digest,
+                principal: call.caller.label(),
+                reserve: !observation && handler.needs_admission(),
+                release: None,
+            },
+        )
+        .await
     }
 }
 
-impl CommandService {
-    /// A succeeded result whose data fits the inline bound; larger data is
-    /// stored as a task artifact and referenced. Status and error stay inline.
-    async fn bounded(
-        &self,
-        call: &Invocation<'_>,
-        contract: &CommandContract,
-        handler: &dyn CommandHandler,
-        request: &CommandRequest,
-        data: Value,
-    ) -> CommandResult {
-        let mut result = CommandResult::succeeded(request, Value::Null);
-        result.artifacts = handler.artifacts(&data);
-        if let Some(execution) = handler.execution_id(&data) {
-            result.status = rushdino_common::commands::CommandStatus::Accepted;
-            result.execution_id = Some(execution);
-        }
-        result.truncated = data["truncated"] == Value::Bool(true);
-        let size = data.to_string().len();
-        if contract.scope == "artifact" || size <= self.artifacts.inline_max() {
-            result.data = data;
-            return result;
-        }
-        result.truncated = true;
-        let (Some(task), Some(invocation)) = (call.task, call.invocation_id) else {
-            result.data = json!({"truncated": true, "originalBytes": size, "artifact": null, "reason": "no_task"});
-            return result;
-        };
-        let stored = self
-            .artifacts
-            .put(artifact_store::NewArtifact {
-                task,
-                invocation_id: invocation,
-                producer: &contract.id,
-                bytes: data.to_string().into_bytes(),
-                mime_type: "application/json",
-                encoding: artifact_store::Encoding::Utf8,
-                display_name: Some(&format!("{} result", contract.id)),
-            })
-            .await;
-        result.data = match stored {
-            Ok(stored) => {
-                let reference = artifact_store::reference(&stored.row);
-                result.artifacts.push(reference.clone());
-                json!({"truncated": true, "originalBytes": size, "artifact": reference})
-            }
-            Err(error) => json!({
-                "truncated": true,
-                "originalBytes": size,
-                "artifact": null,
-                "reason": error.code,
-            }),
-        };
-        result
+/// Records one task invocation, runs it and settles its receipt.
+pub(crate) async fn execute(
+    call: &Invocation<'_>,
+    contract: &CommandContract,
+    handler: &dyn CommandHandler,
+    request: &CommandRequest,
+    new: tasks::NewInvocation<'_>,
+) -> Result<CommandResult, CommandError> {
+    let task_id = new.task_id;
+    let digest = new.digest;
+    let invocation = match call.tasks.begin_invocation(new).await? {
+        tasks::Begin::Replay(result) => return Ok(*result),
+        tasks::Begin::Fresh(invocation) => invocation,
+    };
+    let call = Invocation {
+        invocation_id: Some(&invocation),
+        request: Some((&request.request_id, digest)),
+        ..*call
+    };
+    let mut result = match handler.run(&call, request.arguments.clone()).await {
+        Ok(data) => bounded(&call, contract, handler, request, data).await,
+        Err(error) => CommandResult::failed(
+            Some(request.command_id.clone()),
+            Some(request.contract_version),
+            Some(request.request_id.clone()),
+            error,
+        ),
+    };
+    call.artifacts.redactor().redact_result(&mut result);
+    result.invocation_id = Some(invocation.clone());
+    result.trace = call.trace();
+    call.tasks
+        .settle_invocation(task_id, &request.request_id, &result)
+        .await;
+    Ok(result)
+}
+
+/// A succeeded result whose data fits the inline bound; larger data is
+/// stored as a task artifact and referenced. Status and error stay inline.
+async fn bounded(
+    call: &Invocation<'_>,
+    contract: &CommandContract,
+    handler: &dyn CommandHandler,
+    request: &CommandRequest,
+    data: Value,
+) -> CommandResult {
+    let mut result = CommandResult::succeeded(request, Value::Null);
+    result.artifacts = handler.artifacts(&data);
+    if let Some(execution) = handler.execution_id(&data) {
+        result.status = rushdino_common::commands::CommandStatus::Accepted;
+        result.execution_id = Some(execution);
     }
+    if handler.awaiting_approval(&data) {
+        result.status = rushdino_common::commands::CommandStatus::AwaitingApproval;
+    }
+    result.replayed = handler.replayed(&data);
+    result.truncated = data["truncated"] == Value::Bool(true);
+    let size = data.to_string().len();
+    if contract.scope == "artifact" || size <= call.artifacts.inline_max() {
+        result.data = data;
+        return result;
+    }
+    result.truncated = true;
+    let (Some(task), Some(invocation)) = (call.task, call.invocation_id) else {
+        result.data = json!({"truncated": true, "originalBytes": size, "artifact": null, "reason": "no_task"});
+        return result;
+    };
+    let stored = call
+        .artifacts
+        .put(artifact_store::NewArtifact {
+            task,
+            invocation_id: invocation,
+            producer: &contract.id,
+            bytes: data.to_string().into_bytes(),
+            mime_type: "application/json",
+            encoding: artifact_store::Encoding::Utf8,
+            display_name: Some(&format!("{} result", contract.id)),
+        })
+        .await;
+    result.data = match stored {
+        Ok(stored) => {
+            let reference = artifact_store::reference(&stored.row);
+            result.artifacts.push(reference.clone());
+            json!({"truncated": true, "originalBytes": size, "artifact": reference})
+        }
+        Err(error) => json!({
+            "truncated": true,
+            "originalBytes": size,
+            "artifact": null,
+            "reason": error.code,
+        }),
+    };
+    result
 }
 
 fn unsupported_version(contract: &CommandContract, requested: u32) -> CommandError {

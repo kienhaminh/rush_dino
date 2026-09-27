@@ -26,6 +26,7 @@ pub(crate) mod reason {
     pub const PARENT_ABORT: &str = "parent_abort";
     pub const GRANT_REVOKED: &str = "grant_revoked";
     pub const KILL_SWITCH: &str = "kill_switch";
+    pub const APPROVAL_REVOKED: &str = "approval_revoked";
 }
 
 use super::TaskBinding;
