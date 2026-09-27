@@ -25,7 +25,7 @@ struct ComposerView: View {
                 if store.composerText.isEmpty {
                     Text("Message RushDino")
                         .lineLimit(1)
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                         .padding(.leading, 5)
                         .allowsHitTesting(false)
                 }
@@ -45,7 +45,7 @@ struct ComposerView: View {
             .padding(.bottom, 6)
 
             Rectangle()
-                .fill(Theme.ridge)
+                .fill(Theme.border)
                 .frame(height: 1)
 
             HStack(spacing: 8) {
@@ -64,8 +64,8 @@ struct ComposerView: View {
             .padding(.vertical, 8)
         }
         .frame(maxWidth: .infinity)
-        .background(Theme.muted, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.ridge))
+        .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.lg).stroke(Theme.borderStrong))
         .frame(maxWidth: Theme.column)
         .frame(maxWidth: .infinity)
         .onAppear { focused.wrappedValue = true }
@@ -96,14 +96,12 @@ struct ComposerView: View {
                 Label("Attach file…", systemImage: "paperclip")
             }
         } label: {
-            Image(systemName: "plus")
-                .font(.system(size: 13, weight: .semibold))
-                .frame(width: 26, height: 26)
-                .background(Theme.ridge, in: RoundedRectangle(cornerRadius: 7))
-                .foregroundStyle(Theme.bone)
+            Image(systemName: "plus").font(.system(size: 12, weight: .semibold))
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(.secondarySquare)
         .menuIndicator(.hidden)
+        .fixedSize()
         .disabled(!store.booted || store.isSending)
         .hoverHint("Add skill or file")
     }
@@ -113,21 +111,22 @@ struct ComposerView: View {
             if store.isSending {
                 // Separate button so ⌘↩ can never abort a run.
                 Button(action: store.stopRun) {
-                    ComposerButtonFace(symbol: "stop.fill", fill: Theme.bone, enabled: store.canStopRun)
+                    Image(systemName: "stop.fill").font(.system(size: 11, weight: .bold))
                 }
+                .buttonStyle(.secondarySquare)
                 .keyboardShortcut(".", modifiers: .command)
                 .hoverHint("Stop (⌘.)")
                 .disabled(!store.canStopRun)
             } else {
                 Button(action: send) {
-                    ComposerButtonFace(symbol: "arrow.up", fill: Theme.moss, enabled: canSend)
+                    Image(systemName: "arrow.up").font(.system(size: 12, weight: .bold))
                 }
+                .buttonStyle(.primarySquare)
                 .keyboardShortcut(.return, modifiers: .command)
                 .hoverHint("Send (↩)")
                 .disabled(!canSend)
             }
         }
-        .buttonStyle(.plain)
     }
 
     private func send() {
@@ -204,9 +203,8 @@ struct ComposerView: View {
             Button(store.profilesLoading ? "Loading models…" : "Set up an AI key…") {
                 store.openSettings()
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.textLink)
             .controlSize(.small)
-            .foregroundStyle(Theme.ash)
             .disabled(store.profilesLoading || !store.booted)
         } else {
             Menu {
@@ -240,11 +238,12 @@ struct ComposerView: View {
                         .truncationMode(.middle)
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: 9))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                 }
-                .foregroundStyle(Theme.bone)
+                .foregroundStyle(Theme.text)
             }
-            .menuStyle(.borderlessButton)
+            .menuStyle(.button)
+            .buttonStyle(.ghost)
             .menuIndicator(.hidden)
             .controlSize(.small)
             .disabled(store.isSending || store.profileSwitchPending || !store.booted)
@@ -306,26 +305,12 @@ private struct ContextRing: View {
 
     var body: some View {
         ZStack {
-            Circle().stroke(Theme.ridge, lineWidth: 2)
+            Circle().stroke(Theme.border, lineWidth: 2)
             Circle()
                 .trim(from: 0, to: fraction)
-                .stroke(fraction > 0.8 ? Color.orange : Theme.moss, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .stroke(fraction > 0.8 ? Theme.attention : Theme.accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                 .rotationEffect(.degrees(-90))
         }
         .frame(width: 11, height: 11)
-    }
-}
-
-private struct ComposerButtonFace: View {
-    let symbol: String
-    let fill: Color
-    let enabled: Bool
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 12, weight: .bold))
-            .frame(width: 26, height: 26)
-            .background(enabled ? fill : Theme.ridge, in: RoundedRectangle(cornerRadius: 7))
-            .foregroundStyle(enabled ? Theme.ink : Theme.ash)
     }
 }

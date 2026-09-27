@@ -12,10 +12,10 @@ struct ApprovalCard: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Rectangle().fill(Theme.amber).frame(width: 3)
+            Rectangle().fill(Theme.attentionFill).frame(width: 3)
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Eyebrow(text: "Tool request", color: Theme.amber)
+                    Eyebrow(text: "Tool request", color: Theme.attention)
                     Spacer()
                     Meta(text: source).lineLimit(1)
                 }
@@ -25,7 +25,7 @@ struct ApprovalCard: View {
                 ScrollView {
                     Text(arguments.pretty)
                         .font(.system(size: Theme.micro, design: .monospaced))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -35,7 +35,7 @@ struct ApprovalCard: View {
                     Spacer()
                     Button("Deny", role: .destructive) { decide(false) }
                     Button("Approve") { decide(true) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.primary)
                 }
                 .controlSize(.small)
                 .padding(.top, 4)
@@ -43,7 +43,8 @@ struct ApprovalCard: View {
             .padding(14)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .card(fill: Theme.gateSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .background(Theme.attentionSurface)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).stroke(Theme.attention.opacity(0.4)))
     }
 }

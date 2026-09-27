@@ -16,10 +16,9 @@ struct ChatView: View {
     var compact = false
     @FocusState private var composerFocused: Bool
     @State private var follow = true
-    @State private var distanceFromBottom: CGFloat = 0
+    @State private var nearBottom = true
     @State private var userScrolling = false
-    @State private var scrollWidth: CGFloat = 0
-    @State private var scrollContentWidth: CGFloat = 0
+    @State private var measuredScrollerWidth: CGFloat = 0
 
     /// How close to the bottom (pt) counts as "at the bottom".
     private static let followSlack: CGFloat = 32
@@ -35,7 +34,7 @@ struct ChatView: View {
     private var gutter: CGFloat { compact ? 16 : 40 }
 
     private var scrollerWidth: CGFloat {
-        isEmpty ? 0 : max(scrollWidth - scrollContentWidth, 0)
+        isEmpty ? 0 : measuredScrollerWidth
     }
 
     var body: some View {
@@ -80,13 +79,14 @@ struct ChatView: View {
                 Color.clear.frame(height: 1).id(Self.bottomId)
             }
             .clipped()
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { scrollWidth = $0 }
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.width } action: { _, width in
-                scrollContentWidth = width
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                max((geometry.containerSize.width - geometry.contentSize.width).rounded(), 0)
+            } action: { _, width in
+                measuredScrollerWidth = width
             }
             .modifier(FollowTracking(
                 follow: $follow,
-                distanceFromBottom: $distanceFromBottom,
+                nearBottom: $nearBottom,
                 userScrolling: $userScrolling,
                 slack: Self.followSlack
             ))
@@ -100,14 +100,13 @@ struct ChatView: View {
             .onChange(of: store.pendingApprovals.count) { pin(proxy) }
             .onChange(of: store.pendingInputRequests.count) { pin(proxy) }
             .overlay(alignment: .bottom) {
-                if !follow && distanceFromBottom > Self.followSlack {
+                if !follow && !nearBottom {
                     Button {
                         follow = true
                         withAnimation { proxy.scrollTo(Self.bottomId, anchor: .bottom) }
                     } label: {
                         Label("Latest", systemImage: "arrow.down")
                     }
-                    .buttonStyle(.bordered)
                     .controlSize(.small)
                     .padding(.bottom, 8)
                 }
@@ -173,15 +172,15 @@ private struct DecisionNotice: View {
     var body: some View {
         Button(action: show) {
             HStack(spacing: 8) {
-                Image(systemName: "hand.raised.fill").foregroundStyle(Theme.amber)
+                Image(systemName: "hand.raised.fill").foregroundStyle(Theme.attention)
                 Text("Waiting for your decision")
-                    .foregroundStyle(Theme.bone)
-                Text("Open Decisions →").foregroundStyle(Theme.ash)
+                    .foregroundStyle(Theme.text)
+                Text("Open Decisions →").foregroundStyle(Theme.textMuted)
             }
             .font(.system(size: Theme.secondary))
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .card(fill: Theme.gateSurface)
+            .card(fill: Theme.attentionSurface)
         }
         .buttonStyle(.plain)
     }
@@ -194,9 +193,9 @@ private struct PendingChangesNotice: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Circle().fill(Theme.amber).frame(width: 6, height: 6)
+            Circle().fill(Theme.attentionFill).frame(width: 6, height: 6)
             Text("Pending changes apply at the next boundary")
-                .foregroundStyle(Theme.bone)
+                .foregroundStyle(Theme.text)
             Spacer(minLength: 8)
             Button("Apply changes now", action: apply)
                 .controlSize(.small)
@@ -205,15 +204,15 @@ private struct PendingChangesNotice: View {
         .font(.system(size: Theme.secondary))
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .card(fill: Theme.gateSurface)
+        .card(fill: Theme.attentionSurface)
         .help("Skills, memory, agents, preferences, or tools changed. Applying now rebuilds this chat's prompt; the next turn misses the prompt cache once.")
     }
 }
 
-/// Tracks distance from the bottom and breaks follow on a user scroll-up.
+/// Tracks whether the transcript sits at the bottom and breaks follow on a user scroll-up.
 private struct FollowTracking: ViewModifier {
     @Binding var follow: Bool
-    @Binding var distanceFromBottom: CGFloat
+    @Binding var nearBottom: Bool
     @Binding var userScrolling: Bool
     let slack: CGFloat
 
@@ -222,12 +221,13 @@ private struct FollowTracking: ViewModifier {
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .onScrollPhaseChange { _, phase in
                 userScrolling = phase == .interacting || phase == .tracking || phase == .decelerating
+                if phase == .interacting && !nearBottom { follow = false }
             }
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                geometry.contentSize.height - geometry.visibleRect.maxY
-            } action: { _, distance in
-                distanceFromBottom = distance
-                if distance <= slack {
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentSize.height - geometry.visibleRect.maxY <= slack
+            } action: { _, near in
+                nearBottom = near
+                if near {
                     follow = true
                 } else if userScrolling {
                     follow = false
@@ -267,11 +267,11 @@ private struct EmptyChatState: View {
                     .font(.system(size: compact ? Theme.headline : Theme.title + 6, weight: .semibold))
                 Text("What can I help you with today?")
                     .font(.system(size: compact ? Theme.secondary : Theme.body))
-                    .foregroundStyle(Theme.bone.opacity(0.85))
+                    .foregroundStyle(Theme.text)
                 if !compact {
                     Text("Pick a suggestion or type below. Messages go only to the model provider you choose in Settings.")
                         .font(.system(size: Theme.secondary))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: 440)
                         .padding(.top, 2)
@@ -292,8 +292,8 @@ private struct EmptyChatState: View {
                 Label("More ideas", systemImage: "arrow.triangle.2.circlepath")
                     .font(.system(size: Theme.micro))
             }
-            .buttonStyle(.borderless)
-            .foregroundStyle(Theme.ash)
+            .buttonStyle(.ghost)
+            .foregroundStyle(Theme.textMuted)
         }
         .frame(maxWidth: .infinity)
     }
@@ -311,22 +311,22 @@ private struct StarterCard: View {
             HStack(spacing: 10) {
                 Image(systemName: symbol)
                     .font(.system(size: 12))
-                    .foregroundStyle(Theme.moss)
+                    .foregroundStyle(Theme.accent)
                     .frame(width: 16)
                 Text(prompt)
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.bone)
+                    .foregroundStyle(Theme.text)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 Image(systemName: "arrow.up.left")
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(Theme.ash)
+                    .foregroundStyle(Theme.textMuted)
                     .opacity(hovering ? 1 : 0)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
-            .card(fill: hovering ? Theme.ridge : Theme.muted)
-            .contentShape(RoundedRectangle(cornerRadius: 6))
+            .card(fill: hovering ? Theme.selection : Theme.fill)
+            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.sm))
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }

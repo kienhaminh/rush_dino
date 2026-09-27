@@ -13,28 +13,28 @@ struct DecisionsPanel: View {
                 if store.decisionCount > 0 {
                     Text("\(store.decisionCount)")
                         .font(.system(size: Theme.micro, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Theme.ink)
+                        .foregroundStyle(Theme.onAttention)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1)
-                        .background(Theme.amber, in: Capsule())
+                        .background(Theme.attention, in: Capsule())
                 }
                 Spacer()
             }
             .padding(.horizontal, 16)
             .frame(height: RootView.titleBarHeight)
-            .background(Theme.panel)
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.ridge).frame(height: 1) }
+            .background(Theme.surface)
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
 
             if store.decisionCount == 0 {
                 VStack(spacing: 8) {
                     Image(systemName: "checkmark.seal")
                         .font(.system(size: 22))
-                        .foregroundStyle(Theme.moss)
+                        .foregroundStyle(Theme.success)
                     Text("Nothing needs your decision")
                         .font(.system(size: Theme.secondary, weight: .medium))
                     Text("Command and tool approvals and questions from the agent show up here.")
                         .font(.system(size: Theme.micro))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                         .multilineTextAlignment(.center)
                 }
                 .padding(24)
@@ -49,6 +49,7 @@ struct DecisionsPanel: View {
                             ) { approved in
                                 store.decide(approval, approved: approved)
                             }
+                            .environment(\.accentYielded, approval.id != leadID)
                         }
                         ForEach(store.decisionApprovals) { approval in
                             ApprovalCard(
@@ -58,11 +59,13 @@ struct DecisionsPanel: View {
                             ) { approved in
                                 store.decide(approval, approved: approved)
                             }
+                            .environment(\.accentYielded, approval.id != leadID)
                         }
                         ForEach(store.pendingInputRequests) { request in
                             InputRequestCard(request: request) { values in
                                 store.resolveInputRequest(request.requestId, values: values)
                             }
+                            .environment(\.accentYielded, request.id != leadID)
                         }
                     }
                     .padding(14)
@@ -70,7 +73,12 @@ struct DecisionsPanel: View {
                 .clipped()
             }
         }
-        .background(Theme.panel)
+        .background(Theme.surface)
+    }
+
+    /// The first card holds the panel's one accent; every later card yields it.
+    private var leadID: String? {
+        store.commandApprovals.first?.id ?? store.decisionApprovals.first?.id ?? store.pendingInputRequests.first?.id
     }
 }
 
@@ -84,9 +92,9 @@ struct DecisionsToggle: View {
         } label: {
             Image(systemName: "sidebar.right")
                 .font(.system(size: 14))
-                .foregroundStyle(store.decisionCount > 0 ? Theme.amber : Theme.ash)
+                .foregroundStyle(store.decisionCount > 0 ? Theme.attention : Theme.textMuted)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.icon)
         .help("Toggle Decisions (⌥⌘0)")
     }
 }

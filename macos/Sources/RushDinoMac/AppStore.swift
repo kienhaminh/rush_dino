@@ -112,7 +112,7 @@ final class AppStore {
     var agentCommandPending = false
     var agentError: String?
     /// Right-side main-agent chat panel on the Agents screen.
-    var agentChatVisible = true
+    var agentChatVisible = false
     /// The detail area shows the Agents screen.
     var showsAgents: Bool { selection == .workspace(.agents) }
 
@@ -474,22 +474,6 @@ final class AppStore {
 
     func dismissError() {
         error = nil
-    }
-
-    /// Title of the current selection, for the window toolbar.
-    var detailTitle: String {
-        switch selection {
-        case .workspace(let destination):
-            destination.title
-        case .conversation:
-            selectedConversation?.displayTitle ?? "Chat"
-        case .project(let id):
-            projects.first(where: { $0.id == id })?.name ?? "Project Workspace"
-        case .settings:
-            "Settings"
-        case nil:
-            "RushDino"
-        }
     }
 
     // MARK: Socket events

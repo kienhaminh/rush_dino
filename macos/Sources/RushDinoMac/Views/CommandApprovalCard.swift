@@ -10,10 +10,10 @@ struct CommandApprovalCard: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Rectangle().fill(Theme.amber).frame(width: 3)
+            Rectangle().fill(Theme.attentionFill).frame(width: 3)
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Eyebrow(text: approval.kind == "scope" ? "Scope request" : "Command request", color: Theme.amber)
+                    Eyebrow(text: approval.kind == "scope" ? "Scope request" : "Command request", color: Theme.attention)
                     Spacer()
                     Meta(text: source).lineLimit(1)
                 }
@@ -23,7 +23,7 @@ struct CommandApprovalCard: View {
                 if let command = approval.commandLine {
                     Text(command)
                         .font(.system(size: Theme.micro, design: .monospaced))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                         .textSelection(.enabled)
                         .lineLimit(4)
                 }
@@ -33,19 +33,19 @@ struct CommandApprovalCard: View {
                 ForEach(approval.effectLabels + approval.resourceLines, id: \.self) { line in
                     Label(line, systemImage: "arrow.turn.down.right")
                         .font(.system(size: Theme.micro))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                         .lineLimit(2)
                 }
                 if let expires = approval.expiresAt {
-                    (Text("Expires ") + Text(expires, style: .relative))
+                    Text("Expires \(Text(expires, style: .relative))")
                         .font(.system(size: Theme.micro, weight: .medium))
-                        .foregroundStyle(Theme.amber)
+                        .foregroundStyle(Theme.attention)
                 }
                 HStack(spacing: 8) {
                     Spacer()
                     Button("Deny", role: .destructive) { decide(false) }
                     Button("Approve") { decide(true) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.primary)
                 }
                 .controlSize(.small)
                 .padding(.top, 4)
@@ -53,7 +53,7 @@ struct CommandApprovalCard: View {
             .padding(14)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .card(fill: Theme.gateSurface)
+        .card(fill: Theme.attentionSurface)
         .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 }

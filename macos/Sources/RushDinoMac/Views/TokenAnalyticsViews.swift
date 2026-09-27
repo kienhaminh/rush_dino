@@ -34,8 +34,8 @@ struct BreakdownPane: View {
     private var analytics: TokenAnalytics { store.tokenAnalytics }
 
     static let partColors: [Color] = [
-        Theme.moss, MetricsPalette.sky, MetricsPalette.lilac, Theme.amber,
-        Theme.bone, Theme.brick, Color(hex: 0xC9B27F), Theme.ash,
+        Theme.accent, Theme.accent.opacity(0.7), Theme.accent.opacity(0.45), Theme.teal,
+        Theme.sky, Theme.rose, Theme.amber, Theme.borderStrong,
     ]
 
     private struct Segment: Identifiable {
@@ -58,20 +58,17 @@ struct BreakdownPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Eyebrow(text: "Prompt breakdown")
+                SectionTitle(text: "Prompt breakdown")
                 Spacer()
-                Picker("By", selection: Binding(
+                SegmentedControl(label: "By", selection: Binding(
                     get: { analytics.breakdownDimension },
                     set: { value in
                         analytics.breakdownDimension = value
                         Task { await store.loadTokenAnalytics() }
                     }
-                )) {
-                    ForEach(TokenAnalytics.breakdownDimensions) { Text($0.rawValue.capitalized).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 220)
+                ), options: TokenAnalytics.breakdownDimensions, title: \.rawValue.capitalized)
+                .controlSize(.small)
+                .fixedSize()
             }
             if segments.isEmpty {
                 Meta(text: "No LLM calls with a prompt breakdown in this range.")
@@ -89,7 +86,7 @@ struct BreakdownPane: View {
             }
         }
         .padding(16)
-        .card(fill: Theme.panel)
+        .card(fill: Theme.surface)
     }
 }
 
@@ -127,23 +124,22 @@ private struct CohortPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Eyebrow(text: title)
+            SectionTitle(text: title)
             ForEach(TokenAnalytics.cohortDimensions) { dimension in
-                Picker(dimension.rawValue.capitalized, selection: Binding(
-                    get: { filter[dimension] ?? "" },
-                    set: { value in
-                        filter[dimension] = value.isEmpty ? nil : value
-                        Task { await store.loadTokenAnalytics() }
-                    }
-                )) {
-                    Text("Any").tag("")
-                    ForEach(store.tokenAnalytics.options[dimension] ?? [], id: \.self) { Text($0).tag($0) }
+                LabeledContent(dimension.rawValue.capitalized) {
+                    MenuPicker(dimension.rawValue.capitalized, selection: Binding(
+                        get: { filter[dimension] ?? "" },
+                        set: { value in
+                            filter[dimension] = value.isEmpty ? nil : value
+                            Task { await store.loadTokenAnalytics() }
+                        }
+                    ), options: [""] + (store.tokenAnalytics.options[dimension] ?? [])) { $0.isEmpty ? "Any" : $0 }
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .card(fill: Theme.panel)
+        .card(fill: Theme.surface)
     }
 }
 
@@ -221,10 +217,10 @@ private struct CompareTable: View {
     var body: some View {
         Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
             GridRow {
-                Eyebrow(text: "Figure")
-                Eyebrow(text: "A")
-                Eyebrow(text: "B")
-                Eyebrow(text: "B − A")
+                SectionTitle(text: "Figure", size: .panel)
+                SectionTitle(text: "A", size: .panel)
+                SectionTitle(text: "B", size: .panel)
+                SectionTitle(text: "B − A", size: .panel)
             }
             Divider()
             ForEach(rows) { row in
@@ -234,13 +230,13 @@ private struct CompareTable: View {
                     Text(row.b).monospacedDigit()
                     Text(row.delta)
                         .monospacedDigit()
-                        .foregroundStyle(row.better.map { $0 ? Theme.moss : Theme.brick } ?? Theme.bone)
+                        .foregroundStyle(row.better.map { $0 ? Theme.success : Theme.danger } ?? Theme.text)
                 }
             }
         }
         .font(.system(size: Theme.secondary, design: .monospaced))
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(fill: Theme.panel)
+        .card(fill: Theme.surface)
     }
 }

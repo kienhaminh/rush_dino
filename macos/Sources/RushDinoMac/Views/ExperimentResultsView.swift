@@ -10,7 +10,7 @@ struct ExperimentResultsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Eyebrow(text: "Results")
+            SectionTitle(text: "Results")
             ForEach(results.inputs.reversed()) { input in
                 InputResultsCard(store: store, input: input)
             }
@@ -47,7 +47,7 @@ private struct InputResultsCard: View {
             outcome
         }
         .padding(16)
-        .card(fill: Theme.panel)
+        .card(fill: Theme.surface)
     }
 
     private var verdictControls: some View {
@@ -56,7 +56,7 @@ private struct InputResultsCard: View {
                 get: { verdict.tie },
                 set: { _ in model.updateVerdict(input.id) { $0.toggleTie() } }
             ))
-            .toggleStyle(.checkbox)
+            .toggleStyle(.tickBox)
             TextField("Note", text: Binding(
                 get: { verdict.note },
                 set: { note in model.updateVerdict(input.id) { $0.note = note } }
@@ -78,7 +78,8 @@ private struct InputResultsCard: View {
     @ViewBuilder private var judgements: some View {
         if !input.judgements.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                Eyebrow(text: "Blind judge · advisory, never the verdict", color: Theme.amber)
+                SectionTitle(text: "Blind judge", size: .panel)
+                Meta(text: "Advisory only. It never decides the verdict.")
                 ForEach(input.judgements) { judgement in
                     let preferred = judgement.preferredTrialId.flatMap(input.trial)
                     let name = preferred.flatMap { trial in input.variants.first { $0.variantId == trial.trial.variantId }?.name }
@@ -87,9 +88,9 @@ private struct InputResultsCard: View {
                         Text(judgement.tie ? "Tie" : name.map { "Prefers \($0)" } ?? judgement.status)
                             .font(.system(size: Theme.secondary))
                         if let reason = judgement.reason { Meta(text: reason).lineLimit(1) }
-                        if judgement.flag != nil { Meta(text: "shares a Variant's model").foregroundStyle(Theme.amber) }
+                        if judgement.flag != nil { Meta(text: "shares a Variant's model").foregroundStyle(Theme.attention) }
                         Button { store.openMetricsTrace(judgement.traceId) } label: { Image(systemName: "point.3.connected.trianglepath.dotted") }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(.icon)
                             .hoverHint("Open the judge's trace")
                     }
                 }
@@ -120,7 +121,7 @@ private struct InputResultsCard: View {
                 if let report {
                     Meta(text: "Applied \(report.applied.count), unchanged \(report.unchanged.count)"
                         + (report.conflicts.isEmpty ? "" : ", conflicts: \(report.conflicts.joined(separator: ", "))"))
-                        .foregroundStyle(report.conflicts.isEmpty ? Theme.moss : Theme.amber)
+                        .foregroundStyle(report.conflicts.isEmpty ? Theme.success : Theme.attention)
                 }
                 if let promotion { PromotionRow(store: store, promotion: promotion) }
             }
@@ -178,7 +179,7 @@ private struct TrialColumn: View {
             HStack(spacing: 6) {
                 Text("#\(trial.repeatIndex + 1) \(trial.status.label)")
                     .font(.system(size: Theme.micro, weight: .semibold))
-                    .foregroundStyle(trial.status == .completed ? Theme.moss : Theme.ash)
+                    .foregroundStyle(trial.status == .completed ? Theme.success : Theme.textMuted)
                 Spacer()
                 Button { model.updateVerdict(input.id) { $0.pickWinner(trial) } } label: {
                     Image(systemName: verdict.winnerTrialId == trial.id ? "trophy.fill" : "trophy")
@@ -194,26 +195,26 @@ private struct TrialColumn: View {
                 }
                 .hoverHint("Open the Trial's trace")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.icon)
             if let output = trial.output {
                 Text(output)
                     .font(.system(size: Theme.secondary))
                     .textSelection(.enabled)
                     .lineLimit(12)
             } else if let refusal = trial.workspaceRefusal {
-                Meta(text: refusal.summary).foregroundStyle(Theme.brick)
+                Meta(text: refusal.summary).foregroundStyle(Theme.danger)
             } else if let error = trial.error {
-                Meta(text: error).foregroundStyle(Theme.brick)
+                Meta(text: error).foregroundStyle(Theme.danger)
             }
             figures
             if let diff = result.diff { DiffList(diff: diff) }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.ink, in: RoundedRectangle(cornerRadius: 6))
+        .background(Theme.sunken, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
         .overlay {
             if verdict.winnerTrialId == trial.id {
-                RoundedRectangle(cornerRadius: 6).stroke(Theme.moss, lineWidth: 1)
+                RoundedRectangle(cornerRadius: Theme.Radius.md).stroke(Theme.accent, lineWidth: 1)
             }
         }
     }
@@ -243,14 +244,14 @@ private struct DiffList: View {
                     if file.binary {
                         Meta(text: "binary")
                     } else {
-                        Text("+\(file.linesAdded ?? 0)").foregroundStyle(Theme.moss)
-                        Text("−\(file.linesRemoved ?? 0)").foregroundStyle(Theme.brick)
+                        Text("+\(file.linesAdded ?? 0)").foregroundStyle(Theme.success)
+                        Text("−\(file.linesRemoved ?? 0)").foregroundStyle(Theme.danger)
                     }
                 }
                 .font(.system(size: Theme.micro))
             }
             if let preview = diff.applyPreview, !preview.conflicts.isEmpty {
-                Meta(text: "Would conflict: \(preview.conflicts.joined(separator: ", "))").foregroundStyle(Theme.amber)
+                Meta(text: "Would conflict: \(preview.conflicts.joined(separator: ", "))").foregroundStyle(Theme.attention)
             }
             if !diff.excludedChanged.isEmpty {
                 Meta(text: "Never applied: \(diff.excludedChanged.joined(separator: ", "))")

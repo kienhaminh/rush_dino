@@ -4,6 +4,7 @@ import SwiftUI
 @main
 struct RushDinoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @AppStorage(Appearance.storageKey) private var appearance: Appearance = .system
 
     init() {
         UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 400])
@@ -16,7 +17,7 @@ struct RushDinoApp: App {
         WindowGroup {
             RootView(store: appDelegate.store)
                 .frame(minWidth: 900, minHeight: 620)
-                .preferredColorScheme(.dark)
+                .onChange(of: appearance, initial: true) { appearance.apply() }
                 .task { await appDelegate.store.boot() }
         }
         .defaultSize(width: 1180, height: 780)
@@ -50,7 +51,13 @@ struct RushDinoApp: App {
         MenuBarExtra {
             MenuBarContent(store: appDelegate.store)
         } label: {
-            Image(systemName: appDelegate.store.killSwitchEngaged ? "poweroff" : "power")
+            if appDelegate.store.killSwitchEngaged {
+                Image(systemName: "poweroff")
+                    .accessibilityLabel("RushDino, kill switch enabled")
+            } else {
+                Image(nsImage: MenuBarIcon.image)
+                    .accessibilityLabel("RushDino")
+            }
         }
     }
 }

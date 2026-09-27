@@ -6,17 +6,18 @@ import SwiftUI
 /// and fade in on hover, so they never shift the transcript.
 struct UserTurn: View {
     let message: ChatMessage
+    var speaker = "you"
     /// Set on the latest user turn while the composer is free.
     var edit: (() -> Void)?
     /// Set when this turn got no reply; opens the trace of the failed run.
     var openTrace: (() -> Void)?
 
-    @State private var hovering = false
+    @State private var hover = TurnHover()
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
             HStack(spacing: 6) {
-                TurnActions(visible: hovering || openTrace != nil) {
+                TurnActions(hover: hover, pinned: openTrace != nil) {
                     CopyButton(text: message.content)
                     if let edit {
                         TurnActionButton(symbol: "pencil", help: "Edit", action: edit)
@@ -29,20 +30,21 @@ struct UserTurn: View {
                         )
                     }
                 }
-                Meta(text: message.createdAt.map { "you · \(shortTime($0))" } ?? "you")
+                Meta(text: message.createdAt.map { "\(speaker) · \(shortTime($0))" } ?? speaker)
             }
             Text(message.content)
                 .font(.system(size: Theme.body))
                 .lineSpacing(3)
+                .foregroundStyle(Theme.onAccent)
                 .textSelection(.enabled)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .card(fill: Theme.muted)
+                .background(Theme.accent, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
                 .frame(maxWidth: Theme.turnWidth, alignment: .trailing)
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .contentShape(Rectangle())
-        .onHover { hovering = $0 }
+        .onHover { hover.inside = $0 }
     }
 }
 
@@ -58,7 +60,7 @@ struct AgentTurnView: View {
     var openTrace: (() -> Void)?
     var inspectTask: ((String, String?) -> Void)?
 
-    @State private var hovering = false
+    @State private var hover = TurnHover()
 
     private var live: Bool { streamingSince != nil }
 
@@ -72,7 +74,7 @@ struct AgentTurnView: View {
                 switch segment {
                 case .text(let message):
                     MarkdownText(source: message.content)
-                        .frame(maxWidth: Theme.turnWidth, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 case .steps(let steps):
                     ToolStepsView(steps: steps, live: live, inspectTask: inspectTask)
                 }
@@ -86,7 +88,7 @@ struct AgentTurnView: View {
                     } else if stopped {
                         Meta(text: "· stopped")
                     }
-                    TurnActions(visible: hovering) {
+                    TurnActions(hover: hover) {
                         if !turn.text.isEmpty { CopyButton(text: turn.text) }
                         if let openTrace {
                             TurnActionButton(
@@ -108,7 +110,7 @@ struct AgentTurnView: View {
             }
         }
         .contentShape(Rectangle())
-        .onHover { hovering = $0 }
+        .onHover { hover.inside = $0 }
     }
 }
 
@@ -118,18 +120,26 @@ private struct ThinkingIndicator: View {
             let phase = Int(context.date.timeIntervalSinceReferenceDate / 0.4) % 4
             Text("Thinking" + String(repeating: ".", count: phase))
                 .font(.system(size: Theme.secondary))
-                .foregroundStyle(Theme.ash)
+                .foregroundStyle(Theme.textMuted)
         }
     }
+}
+
+/// Pointer-inside flag of a turn; only its action strip reads it.
+@Observable
+private final class TurnHover {
+    var inside = false
 }
 
 /// Hover-revealed action strip. Hidden actions stay in layout (and out of
 /// hit testing) so hovering never moves the text.
 private struct TurnActions<Content: View>: View {
-    let visible: Bool
+    let hover: TurnHover
+    var pinned = false
     @ViewBuilder let content: Content
 
     var body: some View {
+        let visible = pinned || hover.inside
         HStack(spacing: 2) { content }
             .id(visible)
             .opacity(visible ? 1 : 0)
@@ -145,13 +155,10 @@ private struct TurnActionButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Theme.ash)
-                .frame(width: 22, height: 18)
-                .contentShape(Rectangle())
+            Image(systemName: symbol).font(.system(size: 11, weight: .medium))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.icon)
+        .controlSize(.mini)
         .hoverHint(help)
     }
 }
@@ -173,11 +180,13 @@ private struct CopyButton: View {
     }
 }
 
+private let rfc3339 = ISO8601DateFormatter()
+
 /// RFC3339 timestamps become local HH:MM; other RFC3339-ish text keeps its
 /// own HH:MM; anything else passes through.
 func shortTime(_ timestamp: String) -> String {
     let wholeSeconds = timestamp.replacingOccurrences(of: #"\.\d+"#, with: "", options: .regularExpression)
-    if let date = ISO8601DateFormatter().date(from: wholeSeconds) {
+    if let date = rfc3339.date(from: wholeSeconds) {
         return date.formatted(date: .omitted, time: .shortened)
     }
     let chars = Array(timestamp)

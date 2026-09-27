@@ -22,17 +22,10 @@ struct MetricsView: View {
                 ErrorBanner(message: error) { store.metricsError = nil }
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 12) {
+                    PageTitle(text: Destination.metrics.title)
                     header
-                    Picker("Section", selection: Binding(
-                        get: { store.tokenAnalytics.section },
-                        set: { store.selectMetricsSection($0) }
-                    )) {
-                        ForEach(TokenAnalytics.Section.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(maxWidth: 520)
+                        .padding(.bottom, 8)
                     if store.tokenAnalytics.section != .overview {
                         TokenAnalyticsPane(store: store)
                     } else if let report = store.metricsReport {
@@ -46,8 +39,7 @@ struct MetricsView: View {
                         ProgressView().controlSize(.small)
                     }
                 }
-                .padding(.horizontal, 32)
-                .padding(.vertical, 16)
+                .pagePadding()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -56,20 +48,20 @@ struct MetricsView: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
-            PageTitle(text: "Metrics")
+            SegmentedControl("Section", selection: Binding(
+                get: { store.tokenAnalytics.section },
+                set: { store.selectMetricsSection($0) }
+            ), title: \.rawValue)
+            .fixedSize()
             if store.metricsLoading, store.metricsReport != nil {
                 ProgressView().controlSize(.mini)
             }
             Spacer()
-            Picker("Range", selection: Binding(
+            SegmentedControl("Range", selection: Binding(
                 get: { store.metricsRange },
                 set: { store.selectMetricsRange($0) }
-            )) {
-                ForEach(MetricsRange.allCases, id: \.self) { Text($0.label).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 260)
+            ), title: \.label)
+            .fixedSize()
             Button {
                 Task { await store.loadMetricsReport() }
             } label: {
@@ -79,7 +71,7 @@ struct MetricsView: View {
                     Image(systemName: "arrow.clockwise")
                 }
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.icon)
             .disabled(store.metricsLoading)
             .hoverHint("Refresh")
             .padding(6)
@@ -94,63 +86,63 @@ struct MetricsView: View {
                 value: MetricsFormat.compact(totals.totalTokens),
                 detail: "\(MetricsFormat.compact(totals.promptTokens)) in · \(MetricsFormat.compact(totals.completionTokens)) out",
                 symbol: "text.word.spacing",
-                tint: Theme.moss
+                tint: Theme.textMuted
             ),
             KPI(
                 title: "Est. cost",
                 value: MetricsFormat.cost(totals.estimatedCostUsd),
                 detail: "API-key usage only",
                 symbol: "dollarsign.circle",
-                tint: Theme.amber
+                tint: Theme.attention
             ),
             KPI(
                 title: "LLM calls",
                 value: MetricsFormat.compact(totals.llmCalls),
                 detail: "cache hit \(MetricsFormat.percent(totals.cacheReadTokens, of: totals.promptTokens))",
                 symbol: "cpu",
-                tint: MetricsPalette.sky
+                tint: Theme.textMuted
             ),
             KPI(
                 title: "Latency",
                 value: MetricsFormat.duration(totals.avgLatencyMs),
                 detail: "first token \(MetricsFormat.duration(totals.avgTtftMs))",
                 symbol: "timer",
-                tint: MetricsPalette.lilac
+                tint: Theme.textMuted
             ),
             KPI(
                 title: "Runs",
                 value: MetricsFormat.compact(totals.runs),
                 detail: "\(totals.failedRuns) failed",
                 symbol: "play.circle",
-                tint: totals.failedRuns > 0 ? Theme.brick : Theme.moss
+                tint: totals.failedRuns > 0 ? Theme.danger : Theme.success
             ),
             KPI(
                 title: "Tool calls",
                 value: MetricsFormat.compact(totals.toolCalls),
                 detail: "\(MetricsFormat.percent(totals.toolErrors, of: totals.toolCalls)) errors",
                 symbol: "wrench.and.screwdriver",
-                tint: totals.toolErrors > 0 ? Theme.amber : Theme.moss
+                tint: totals.toolErrors > 0 ? Theme.attention : Theme.success
             ),
             KPI(
                 title: "Conversations",
                 value: MetricsFormat.compact(totals.conversations),
                 detail: "\(MetricsFormat.compact(totals.messages)) messages",
                 symbol: "bubble.left.and.bubble.right",
-                tint: Theme.bone
+                tint: Theme.text
             ),
             KPI(
                 title: "Plans",
                 value: MetricsFormat.compact(totals.plans),
                 detail: "\(totals.cronRuns) automation runs",
                 symbol: "arrow.triangle.branch",
-                tint: Theme.bone
+                tint: Theme.text
             ),
             KPI(
                 title: "Log errors",
                 value: MetricsFormat.compact(totals.logErrors),
                 detail: "server runtime log",
                 symbol: "exclamationmark.triangle",
-                tint: totals.logErrors > 0 ? Theme.brick : Theme.ash
+                tint: totals.logErrors > 0 ? Theme.danger : Theme.textMuted
             ),
         ]
     }
@@ -173,7 +165,7 @@ private struct MetricTile: View {
                 Image(systemName: kpi.symbol)
                     .font(.system(size: Theme.micro, weight: .semibold))
                     .foregroundStyle(kpi.tint)
-                Eyebrow(text: kpi.title)
+                SectionTitle(text: kpi.title, size: .panel)
             }
             Text(kpi.value)
                 .font(.system(size: 24, weight: .semibold, design: .rounded))
@@ -184,7 +176,7 @@ private struct MetricTile: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .card(fill: Theme.panel)
+        .card(fill: Theme.surface)
     }
 }
 
@@ -194,7 +186,8 @@ enum MetricsFormat {
     }
 
     static func cost(_ value: Double) -> String {
-        let digits = value > 0 && value < 1 ? 4 : 2
+        if value > 0 && value < 0.000001 { return "<$0.000001" }
+        let digits = value > 0 && value < 0.0001 ? 6 : (value > 0 && value < 1 ? 4 : 2)
         return value.formatted(.currency(code: "USD").precision(.fractionLength(digits)))
     }
 

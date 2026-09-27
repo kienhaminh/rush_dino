@@ -11,37 +11,19 @@ struct ExperimentsView: View {
     private var model: Experiments { store.experiments }
 
     var body: some View {
-        HStack(spacing: 0) {
-            list
-                .frame(width: 220)
-                .background(Theme.panel)
-            Rectangle().fill(Theme.ridge).frame(width: 1)
-            VStack(spacing: 0) {
-                if let error = model.error {
-                    ErrorBanner(message: error) { model.error = nil }
-                }
-                if let view = model.view {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 24) {
-                            header(view)
-                            VariantsSection(store: store, view: view) { editing = EditingDraft(draft: $0) }
-                            RunPanel(store: store)
-                            if let results = model.results, !results.inputs.isEmpty {
-                                ExperimentResultsView(store: store, results: results)
-                            }
-                        }
-                        .padding(.horizontal, 32)
-                        .padding(.vertical, 16)
-                    }
-                } else if model.loading {
-                    ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    Text("Create an Experiment to compare Variants side by side.")
-                        .foregroundStyle(Theme.ash)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+        VStack(spacing: 0) {
+            if let error = model.error {
+                ErrorBanner(message: error) { model.error = nil }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            pageHeader
+            HStack(spacing: 0) {
+                list
+                    .frame(width: 220)
+                    .background(Theme.surface)
+                Rectangle().fill(Theme.border).frame(width: 1)
+                detail
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
         }
         .task {
             guard let api = store.api else { return }
@@ -57,39 +39,72 @@ struct ExperimentsView: View {
         }
     }
 
-    private var list: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Eyebrow(text: "Experiments")
-                Spacer()
-                Button { creating = true } label: { Image(systemName: "plus") }
-                    .buttonStyle(.borderless)
-                    .hoverHint("New Experiment")
+    private var pageHeader: some View {
+        HStack(spacing: 12) {
+            PageTitle(
+                text: Destination.experiments.title,
+                count: model.activeExperiments.isEmpty ? nil : model.activeExperiments.count
+            )
+            Spacer()
+            Button { creating = true } label: { Image(systemName: "plus") }
+                .buttonStyle(.icon)
+                .hoverHint("New Experiment")
+        }
+        .pagePadding()
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
+    }
+
+    @ViewBuilder private var detail: some View {
+        if let view = model.view {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    header(view)
+                    VariantsSection(store: store, view: view) { editing = EditingDraft(draft: $0) }
+                    RunPanel(store: store)
+                    if let results = model.results, !results.inputs.isEmpty {
+                        ExperimentResultsView(store: store, results: results)
+                    }
+                }
+                .pagePadding()
             }
-            .padding(12)
-            List(selection: Binding(
-                get: { model.selectedID },
-                set: { id in Task { if let api = store.api { await model.select(id, api: api) } } }
-            )) {
-                ForEach(model.activeExperiments) { experiment in
+        } else if model.loading {
+            ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            Text("Create an Experiment to compare Variants side by side.")
+                .foregroundStyle(Theme.textMuted)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var list: some View {
+        List {
+            ForEach(model.activeExperiments) { experiment in
+                SidebarRow(
+                    selected: model.selectedID == experiment.id,
+                    height: experiment.description.isEmpty ? 28 : 40
+                ) {
+                    Task { if let api = store.api { await model.select(experiment.id, api: api) } }
+                } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(experiment.name).lineLimit(1)
                         if !experiment.description.isEmpty {
                             Meta(text: experiment.description).lineLimit(1)
                         }
                     }
-                    .tag(experiment.id)
                 }
             }
-            .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
         }
+        .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
     }
 
     private func header(_ view: ExperimentView) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                PageTitle(text: view.name, count: view.activeVariants.count)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(view.name).font(.system(size: Theme.headline, weight: .semibold))
+                    Meta(text: "· \(view.activeVariants.count)")
+                }
                 if !view.description.isEmpty { Meta(text: view.description) }
             }
             Spacer()
@@ -102,8 +117,10 @@ struct ExperimentsView: View {
                 Button("Archive Experiment", role: .destructive) {
                     Task { if let api = store.api { await model.archive(api: api) } }
                 }
-            } label: { Image(systemName: "ellipsis.circle") }
-                .menuStyle(.borderlessButton)
+            } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.button)
+                .buttonStyle(.icon)
+                .menuIndicator(.hidden)
                 .fixedSize()
         }
     }
@@ -134,6 +151,7 @@ private struct NewExperimentSheet: View {
                         if await store.experiments.create(name: name, description: description, api: api) { dismiss() }
                     }
                 }
+                .buttonStyle(.primary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
@@ -151,7 +169,7 @@ private struct VariantsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Eyebrow(text: "Variants")
+            SectionTitle(text: "Variants")
             if view.activeVariants.isEmpty {
                 Meta(text: "Add at least two Variants to compare.")
             }
@@ -175,7 +193,7 @@ private struct VariantsSection: View {
             if let delta = store.experiments.saved[variant.id]?.deltaFromDefault {
                 Text("\(TokenDelta.signed(delta.total)) vs the live default")
                     .font(.system(size: Theme.micro))
-                    .foregroundStyle(delta.total > 0 ? Theme.amber : Theme.moss)
+                    .foregroundStyle(delta.total > 0 ? Theme.attention : Theme.success)
             }
             HStack {
                 Button(variant.usedAt == nil ? "Edit" : "Copy") { edit(VariantDraft(editing: variant)) }
@@ -187,7 +205,7 @@ private struct VariantsSection: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(fill: Theme.panel)
+        .card(fill: Theme.surface)
     }
 }
 
@@ -210,26 +228,31 @@ private struct RunPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Eyebrow(text: "Run an input")
+            SectionTitle(text: "Run an input")
             TextEditor(text: $input)
                 .font(.system(size: Theme.secondary))
                 .frame(minHeight: 60, maxHeight: 120)
                 .scrollContentBackground(.hidden)
                 .padding(6)
-                .card(fill: Theme.panel)
+                .fieldWell()
             HStack(spacing: 12) {
-                Menu("From a desktop turn") {
+                Menu {
                     ForEach(pastTurns, id: \.self) { turn in
                         Button(String(turn.prefix(80))) { input = turn }
                     }
+                } label: {
+                    MenuKeyLabel(text: "From a desktop turn")
                 }
+                .keyMenu()
                 .fixedSize()
                 .disabled(pastTurns.isEmpty)
-                Picker("Project", selection: $projectID) {
-                    Text("Empty folder").tag(String?.none)
-                    ForEach(store.projects) { Text($0.name).tag(Optional($0.id)) }
+                HStack(spacing: 8) {
+                    Text("Project").foregroundStyle(Theme.textMuted)
+                    MenuPicker("Project", selection: $projectID, options: [nil] + store.projects.map { Optional($0.id) }) { id in
+                        id.flatMap { id in store.projects.first { $0.id == id }?.name } ?? "Empty folder"
+                    }
+                    .frame(maxWidth: 220)
                 }
-                .frame(width: 220)
                 Stepper("Repeats: \(repeats)", value: $repeats, in: 1...10)
                     .fixedSize()
                 Spacer()
@@ -244,6 +267,7 @@ private struct RunPanel: View {
                             await model.run(input: input, projectID: projectID, repeats: repeats, api: api)
                         }
                     }
+                    .buttonStyle(.primary)
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         || (model.view?.activeVariants.isEmpty ?? true))
@@ -252,7 +276,7 @@ private struct RunPanel: View {
             if let refusal = model.refusal {
                 Label(refusal.summary, systemImage: "externaldrive.badge.exclamationmark")
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.brick)
+                    .foregroundStyle(Theme.danger)
             }
             if let running = model.running { progress(running) }
         }
@@ -266,7 +290,7 @@ private struct RunPanel: View {
     private func progress(_ running: TrialsResponse) -> some View {
         let finished = running.trials.filter(\.status.isFinished).count
         return VStack(alignment: .leading, spacing: 6) {
-            ProgressView(value: Double(finished), total: Double(max(running.trials.count, 1)))
+            Meter(value: Double(finished) / Double(max(running.trials.count, 1)))
             HStack(spacing: 16) {
                 Meta(text: "\(finished) of \(running.trials.count) Trials ended")
                 ForEach(statusCounts(running), id: \.0) { Meta(text: "\($0.1) \($0.0.lowercased())") }
@@ -274,11 +298,11 @@ private struct RunPanel: View {
                 if let cap = model.experimentCap {
                     Meta(text: "Experiment spend today \(MetricsFormat.cost(cap.usedUsd))"
                         + (cap.capUsd.map { " of \(MetricsFormat.cost($0))" } ?? ""))
-                        .foregroundStyle(cap.exceeded ? Theme.brick : Theme.ash)
+                        .foregroundStyle(cap.exceeded ? Theme.danger : Theme.textMuted)
                 }
             }
             ForEach(running.trials.compactMap(\.workspaceRefusal), id: \.summary) { refusal in
-                Meta(text: refusal.summary).foregroundStyle(Theme.brick)
+                Meta(text: refusal.summary).foregroundStyle(Theme.danger)
             }
         }
     }

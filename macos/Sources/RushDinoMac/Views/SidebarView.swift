@@ -7,81 +7,75 @@ struct SidebarView: View {
     @State private var projectsExpanded = true
     @State private var pendingDelete: ProjectSummary?
 
-    private static let chatTag = Selection.conversation(AppStore.defaultDesktopConversationID)
-
-    private var selection: Binding<Selection?> {
-        Binding(
-            get: {
-                switch store.selection {
-                case .workspace(.chat), .conversation: Self.chatTag
-                default: store.selection
-                }
-            },
-            set: { newValue in
-                switch newValue {
-                case .workspace(let destination): store.loadDestination(destination)
-                case .conversation: store.selectConversation(id: AppStore.defaultDesktopConversationID)
-                case .project(let id): store.openProject(id)
-                case .settings: store.openSettings()
-                case nil: break
-                }
-            }
-        )
+    private var chatSelected: Bool {
+        switch store.selection {
+        case .workspace(.chat), .conversation: true
+        default: false
+        }
     }
 
     var body: some View {
-        List(selection: selection) {
+        List {
             Section {
-                Label {
-                    HStack {
-                        Text(Destination.chat.title)
-                        Spacer(minLength: 4)
-                        if let count = store.conversationActivityCount[AppStore.defaultDesktopConversationID],
-                           count > 0 {
-                            Text(count > 99 ? "99+" : String(count))
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(Theme.panel)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Theme.moss, in: Capsule())
-                                .accessibilityLabel("\(count) new updates")
+                SidebarRow(selected: chatSelected) {
+                    store.selectConversation(id: AppStore.defaultDesktopConversationID)
+                } label: {
+                    Label {
+                        HStack {
+                            Text(Destination.chat.title)
+                            Spacer(minLength: 4)
+                            if let count = store.conversationActivityCount[AppStore.defaultDesktopConversationID],
+                               count > 0 {
+                                Text(count > 99 ? "99+" : String(count))
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(Theme.onAccent)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Theme.accent, in: Capsule())
+                                    .accessibilityLabel("\(count) new updates")
+                            }
                         }
+                    } icon: {
+                        Image(systemName: Destination.chat.symbol)
                     }
-                } icon: {
-                    Image(systemName: Destination.chat.symbol)
                 }
-                .tag(Self.chatTag)
                 ForEach(Destination.sections, id: \.self) { destination in
-                    Label(destination.title, systemImage: destination.symbol)
-                        .tag(Selection.workspace(destination))
+                    SidebarRow(selected: store.selection == .workspace(destination)) {
+                        store.loadDestination(destination)
+                    } label: {
+                        Label(destination.title, systemImage: destination.symbol)
+                    }
                 }
             }
 
             Section {
                 if projectsExpanded {
                     ForEach(store.projects) { project in
-                        ProjectRow(project: project)
-                            .padding(.vertical, 3)
-                            .tag(Selection.project(project.id))
-                            .contextMenu {
-                                Button("Open Project") { store.openProject(project.id) }
-                                if !project.path.isEmpty {
-                                    Button("Reveal in Finder") {
-                                        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: project.path)
-                                    }
+                        SidebarRow(selected: store.selection == .project(project.id), height: 34) {
+                            store.openProject(project.id)
+                        } label: {
+                            ProjectRow(project: project)
+                        }
+                        .contextMenu {
+                            Button("Open Project") { store.openProject(project.id) }
+                            if !project.path.isEmpty {
+                                Button("Reveal in Finder") {
+                                    NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: project.path)
                                 }
-                                Divider()
-                                Button("Delete Project…", role: .destructive) { pendingDelete = project }
                             }
+                            Divider()
+                            Button("Delete Project…", role: .destructive) { pendingDelete = project }
+                        }
                     }
                     if store.projects.isEmpty {
-                        Button {
-                            store.showingNewProjectSheet = true
-                        } label: {
-                            Label("New Project", systemImage: "plus")
-                                .foregroundStyle(Theme.ash)
-                        }
-                        .buttonStyle(.plain)
+                        Text("No projects yet")
+                            .font(.system(size: Theme.secondary))
+                            .foregroundStyle(Theme.textMuted)
+                            .padding(.horizontal, 8)
+                            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                            .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
                     }
                 }
             } header: {
@@ -92,10 +86,10 @@ struct SidebarView: View {
                         HStack(spacing: 5) {
                             Text("Projects")
                                 .font(.system(size: Theme.secondary, weight: .semibold))
-                                .foregroundStyle(Theme.bone)
+                                .foregroundStyle(Theme.text)
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(Theme.ash)
+                                .foregroundStyle(Theme.textMuted)
                                 .rotationEffect(.degrees(projectsExpanded ? 90 : 0))
                         }
                         .contentShape(Rectangle())
@@ -112,7 +106,7 @@ struct SidebarView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(Theme.ash)
+                    .foregroundStyle(Theme.textMuted)
                     .hoverHint("New project")
                 }
                 .padding(.top, 14)
@@ -123,7 +117,7 @@ struct SidebarView: View {
         .listStyle(.sidebar)
         // Flat panel color instead of the system's translucent sidebar material.
         .scrollContentBackground(.hidden)
-        .background(Theme.panel)
+        .background(Theme.surface)
         .safeAreaInset(edge: .top, spacing: 0) {
             Color.clear.frame(height: RootView.titleBarHeight)
         }
@@ -148,12 +142,17 @@ struct SidebarView: View {
     /// Pinned Settings row, styled like a list row and highlighted while open.
     private var footer: some View {
         VStack(spacing: 0) {
-            Rectangle().fill(Theme.ridge).frame(height: 1)
-            SettingsRow(selected: store.selection == .settings) { store.openSettings() }
-                .padding(.horizontal, 10)
+            Rectangle().fill(Theme.border).frame(height: 1)
+            SidebarRow(selected: store.selection == .settings) {
+                store.openSettings()
+            } label: {
+                Label("Settings", systemImage: "gearshape")
+            }
+            .help("Settings (⌘,)")
+            .padding(.horizontal, 10)
                 .padding(.vertical, 8)
         }
-        .background(Theme.panel)
+        .background(Theme.surface)
     }
 }
 
@@ -171,17 +170,17 @@ private struct ProjectRow: View {
                 if project.planCount > 0 {
                     Text("\(project.planCount)")
                         .font(.system(size: Theme.micro, design: .monospaced))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                         .accessibilityLabel("\(project.planCount) plans")
                 }
             }
         } icon: {
             Text(monogram)
                 .font(.system(size: Theme.micro, weight: .bold, design: .rounded))
-                .foregroundStyle(tint)
+                .foregroundStyle(Theme.textMuted)
                 .frame(width: 22, height: 22)
-                .background(tint.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(tint.opacity(0.35)))
+                .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
+                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.sm).strokeBorder(Theme.border))
         }
         .help(project.path.isEmpty ? project.name : project.path)
     }
@@ -189,33 +188,34 @@ private struct ProjectRow: View {
     private var monogram: String {
         project.name.first(where: { $0.isLetter || $0.isNumber }).map { String($0).uppercased() } ?? "#"
     }
-
-    private var tint: Color {
-        let palette = [Theme.moss, Theme.amber, Theme.brick, Color(hex: 0x7FA7C9), Color(hex: 0xB48EC4)]
-        let hash = project.id.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
-        return palette[hash % palette.count]
-    }
 }
 
-private struct SettingsRow: View {
+/// Sidebar-style row: tinted accent when selected, `fill` on hover.
+struct SidebarRow<Content: View>: View {
     let selected: Bool
+    var height: CGFloat = 28
     let action: () -> Void
+    @ViewBuilder let label: Content
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            Label("Settings", systemImage: "gearshape")
+            label
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 8)
-                .frame(height: 28)
+                .frame(height: height)
                 .contentShape(Rectangle())
+                .foregroundStyle(selected ? Theme.accentText : Theme.text)
                 .background(
-                    selected ? Theme.ridge : hovering ? Theme.muted : .clear,
-                    in: RoundedRectangle(cornerRadius: 6)
+                    selected ? Theme.accentSurface : hovering ? Theme.fill : .clear,
+                    in: RoundedRectangle(cornerRadius: Theme.Radius.sm)
                 )
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help("Settings (⌘,)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
     }
 }

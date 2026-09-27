@@ -10,10 +10,11 @@ struct ProjectCapsSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Eyebrow(text: "Daily caps")
+                SectionTitle(text: "Daily caps")
                 Spacer()
-                Button("Edit Caps…") { editing = true }
-                    .controlSize(.small)
+                Button { editing = true } label: { Image(systemName: "pencil") }
+                    .buttonStyle(.icon)
+                    .hoverHint("Edit daily caps")
             }
             VStack(alignment: .leading, spacing: 6) {
                 if let entry = store.limitsToday?.project(project.id) {
@@ -25,7 +26,7 @@ struct ProjectCapsSection: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .card(fill: Theme.panel)
+            .card(fill: Theme.surface)
         }
         .sheet(isPresented: $editing) {
             ProjectCapsSheet(store: store, project: project, isPresented: $editing)
@@ -78,7 +79,7 @@ private struct ProjectCapsSheet: View {
             Text("Daily caps for \(project.name)").font(.system(size: Theme.headline, weight: .semibold))
             Text("Leave a field empty to use the default from [limits]. Caps reset at local midnight.")
                 .font(.system(size: Theme.secondary))
-                .foregroundStyle(Theme.ash)
+                .foregroundStyle(Theme.textMuted)
             Form {
                 TextField("USD per day", text: $usd, prompt: Text("default"))
                 TextField("Tokens per day", text: $tokens, prompt: Text("default"))
@@ -86,7 +87,7 @@ private struct ProjectCapsSheet: View {
             if parsedUsd == nil || parsedTokens == nil {
                 Text("Enter a non-negative number, or leave the field empty.")
                     .font(.system(size: Theme.micro))
-                    .foregroundStyle(Theme.brick)
+                    .foregroundStyle(Theme.danger)
             }
             HStack {
                 Spacer()
@@ -100,6 +101,7 @@ private struct ProjectCapsSheet: View {
                         }
                     }
                 }
+                .buttonStyle(.primary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(parsedUsd == nil || parsedTokens == nil || store.projectCommandPending)
             }

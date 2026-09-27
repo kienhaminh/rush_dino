@@ -36,22 +36,21 @@ struct BrainView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(section.rawValue)
-                .font(.system(size: 28, weight: .semibold))
-                .padding(.bottom, 20)
+            PageTitle(text: Destination.brain.title)
+                .padding(.bottom, 12)
 
             if let error {
                 HStack(spacing: 10) {
                     Image(systemName: "exclamationmark.triangle")
-                        .foregroundStyle(Theme.brick)
+                        .foregroundStyle(Theme.danger)
                     Text(error)
                         .font(.system(size: Theme.secondary))
                     Spacer()
                     Button("Dismiss") { self.error = nil }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.ghost)
                 }
                 .padding(12)
-                .card(fill: Theme.errorSurface)
+                .card(fill: Theme.dangerSurface)
                 .padding(.bottom, 12)
             }
 
@@ -62,11 +61,9 @@ struct BrainView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.ridge))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.sm).stroke(Theme.border))
         }
-        .padding(.horizontal, 28)
-        .padding(.top, 24)
-        .padding(.bottom, 28)
+        .pagePadding()
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task { await loadMemory() }
         .task(id: factQuery) {
@@ -99,11 +96,11 @@ struct BrainView: View {
             HStack(spacing: 0) {
                 fileRail
                     .frame(width: geometry.size.width < 720 ? 190 : 250)
-                Rectangle().fill(Theme.ridge).frame(width: 1)
+                Rectangle().fill(Theme.border).frame(width: 1)
                 memoryEditor
                     .frame(maxWidth: .infinity)
                 if geometry.size.width >= 920 {
-                    Rectangle().fill(Theme.ridge).frame(width: 1)
+                    Rectangle().fill(Theme.border).frame(width: 1)
                     fileDetails
                         .frame(width: 220)
                 }
@@ -122,13 +119,13 @@ struct BrainView: View {
                 } label: {
                     Image(systemName: "plus")
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.icon)
                 .hoverHint("New note for today")
                 .disabled(saving || loadingMemory)
             }
             .padding(.horizontal, 14)
             .frame(height: 46)
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.ridge).frame(height: 1) }
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
 
             if loadingMemory && memory == nil {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -142,7 +139,7 @@ struct BrainView: View {
                                 HStack(alignment: .top, spacing: 10) {
                                     Image(systemName: file.isDaily ? "note.text" : "doc.text")
                                         .font(.system(size: 14))
-                                        .foregroundStyle(file.path == selectedFile?.path ? Theme.moss : Theme.ash)
+                                        .foregroundStyle(file.path == selectedFile?.path ? Theme.accent : Theme.textMuted)
                                         .frame(width: 18)
                                     VStack(alignment: .leading, spacing: 3) {
                                         HStack(spacing: 5) {
@@ -150,20 +147,20 @@ struct BrainView: View {
                                                 .font(.system(size: Theme.secondary, weight: .medium))
                                                 .lineLimit(1)
                                             if store.brainDrafts[file.path] != nil {
-                                                Circle().fill(Theme.amber).frame(width: 5, height: 5)
+                                                Circle().fill(Theme.attentionFill).frame(width: 5, height: 5)
                                             }
                                         }
                                         Text(file.isDaily ? "Daily note" : "Core memory")
                                             .font(.system(size: Theme.micro))
-                                            .foregroundStyle(Theme.ash)
+                                            .foregroundStyle(Theme.textMuted)
                                     }
                                     Spacer(minLength: 0)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 10)
-                                .background(file.path == selectedFile?.path ? Theme.moss.opacity(0.14) : .clear,
-                                            in: RoundedRectangle(cornerRadius: 5))
+                                .background(file.path == selectedFile?.path ? Theme.accentSurface : .clear,
+                                            in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -183,22 +180,21 @@ struct BrainView: View {
                     .lineLimit(1)
                 Spacer()
                 if let file = selectedFile, store.brainDrafts[file.path] != nil {
-                    Circle().fill(Theme.amber).frame(width: 6, height: 6)
+                    Circle().fill(Theme.attentionFill).frame(width: 6, height: 6)
                     Text("Unsaved changes")
                         .font(.system(size: Theme.micro))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                 }
                 Button("Save Changes") {
                     Task { await saveSelectedFile() }
                 }
                 .font(.system(size: Theme.secondary, weight: .semibold))
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.moss)
+                .buttonStyle(.primary)
                 .disabled(selectedFile == nil || saving || selectedFile.map { store.brainDrafts[$0.path] == nil } == true)
             }
             .padding(.horizontal, 18)
             .frame(height: 46)
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.ridge).frame(height: 1) }
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
 
             if let file = selectedFile {
                 TextEditor(text: Binding(
@@ -208,7 +204,7 @@ struct BrainView: View {
                     }
                 ))
                 .font(.system(size: 13, design: .monospaced))
-                .foregroundStyle(Theme.bone)
+                .foregroundStyle(Theme.text)
                 .scrollContentBackground(.hidden)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
@@ -230,10 +226,10 @@ struct BrainView: View {
                 detailRow("Lines", "\(file.lineCount)")
                 detailRow("Size", ByteCountFormatter.string(fromByteCount: Int64(file.sizeBytes), countStyle: .file))
                 detailRow("Updated", formattedDate(file.updatedAt))
-                Rectangle().fill(Theme.ridge).frame(height: 1)
+                Rectangle().fill(Theme.border).frame(height: 1)
                 Text(file.isDaily ? "Daily notes record recent events and decisions." : "Core memory stores information RushDino carries between conversations.")
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.ash)
+                    .foregroundStyle(Theme.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
@@ -247,7 +243,7 @@ struct BrainView: View {
             HStack(spacing: 0) {
                 factRail
                     .frame(width: geometry.size.width < 780 ? 280 : 350)
-                Rectangle().fill(Theme.ridge).frame(width: 1)
+                Rectangle().fill(Theme.border).frame(width: 1)
                 factDetails
                     .frame(maxWidth: .infinity)
             }
@@ -257,7 +253,7 @@ struct BrainView: View {
     private var factRail: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Theme.ash)
+                Image(systemName: "magnifyingglass").foregroundStyle(Theme.textMuted)
                 TextField("Search facts", text: $factQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: Theme.secondary))
@@ -265,30 +261,29 @@ struct BrainView: View {
                     Button { factQuery = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain)
                         .hoverHint("Clear")
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                 }
             }
             .padding(.horizontal, 12)
             .frame(height: 46)
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.ridge).frame(height: 1) }
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
             if loadingFacts && facts.isEmpty {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if !graphEnabled {
                 VStack(spacing: 12) {
                     Image(systemName: "point.3.connected.trianglepath.dotted")
                         .font(.system(size: 26))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                     Text("Knowledge Graph is off")
                         .font(.system(size: Theme.secondary, weight: .semibold))
                     Text("Turn it on to capture facts from conversations.")
                         .font(.system(size: Theme.secondary))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                         .multilineTextAlignment(.center)
                     Button("Enable Knowledge Graph") {
                         Task { await enableGraph() }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Theme.moss)
+                    .buttonStyle(.primary)
                 }
                 .padding(20)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -308,17 +303,17 @@ struct BrainView: View {
                                         .lineLimit(1)
                                     Text("\(fact.predicate.replacingOccurrences(of: "_", with: " "))  ·  \(fact.object)")
                                         .font(.system(size: Theme.secondary))
-                                        .foregroundStyle(Theme.ash)
+                                        .foregroundStyle(Theme.textMuted)
                                         .lineLimit(2)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 11)
-                                .background(fact.id == selectedFact?.id ? Theme.moss.opacity(0.14) : .clear)
+                                .background(fact.id == selectedFact?.id ? Theme.accentSurface : .clear)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            Rectangle().fill(Theme.ridge).frame(height: 1)
+                            Rectangle().fill(Theme.border).frame(height: 1)
                         }
                     }
                 }
@@ -335,13 +330,13 @@ struct BrainView: View {
                 if let selectedFact {
                     Button("Forget Fact", role: .destructive) { pendingDelete = selectedFact }
                         .font(.system(size: Theme.secondary))
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(Theme.brick)
+                        .buttonStyle(.ghost)
+                        .foregroundStyle(Theme.danger)
                 }
             }
             .frame(height: 46)
             .padding(.horizontal, 18)
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.ridge).frame(height: 1) }
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
 
             if let fact = selectedFact {
                 ScrollView {
@@ -351,15 +346,15 @@ struct BrainView: View {
                                 .font(.system(size: 22, weight: .semibold))
                             HStack(spacing: 8) {
                                 Text(fact.predicate.replacingOccurrences(of: "_", with: " "))
-                                    .foregroundStyle(Theme.moss)
+                                    .foregroundStyle(Theme.accentText)
                                 Image(systemName: "arrow.right")
-                                    .foregroundStyle(Theme.ash)
+                                    .foregroundStyle(Theme.textMuted)
                                 Text(fact.object)
                             }
                             .font(.system(size: 16))
                             .textSelection(.enabled)
                         }
-                        Rectangle().fill(Theme.ridge).frame(height: 1)
+                        Rectangle().fill(Theme.border).frame(height: 1)
                         HStack(spacing: 30) {
                             detailColumn("Confidence", "\(Int((fact.confidence * 100).rounded()))%")
                             detailColumn("Sources", "\(fact.supportCount)")
@@ -370,7 +365,7 @@ struct BrainView: View {
                                 .font(.system(size: Theme.secondary, weight: .semibold))
                             if fact.evidence.isEmpty {
                                 Text("No evidence snippet available.")
-                                    .foregroundStyle(Theme.ash)
+                                    .foregroundStyle(Theme.textMuted)
                             } else {
                                 ForEach(Array(fact.evidence.enumerated()), id: \.offset) { _, snippet in
                                     Text(snippet)
@@ -378,7 +373,7 @@ struct BrainView: View {
                                         .textSelection(.enabled)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .padding(12)
-                                        .background(Theme.muted, in: RoundedRectangle(cornerRadius: 5))
+                                        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
                                 }
                             }
                         }
@@ -395,26 +390,31 @@ struct BrainView: View {
 
     private func detailRow(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(label).font(.system(size: Theme.micro)).foregroundStyle(Theme.ash)
+            Text(label).font(.system(size: Theme.micro)).foregroundStyle(Theme.textMuted)
             Text(value).font(.system(size: Theme.secondary)).textSelection(.enabled)
         }
     }
 
     private func detailColumn(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(label).font(.system(size: Theme.micro)).foregroundStyle(Theme.ash)
+            Text(label).font(.system(size: Theme.micro)).foregroundStyle(Theme.textMuted)
             Text(value).font(.system(size: Theme.secondary, weight: .medium))
         }
     }
 
     private func formattedDate(_ raw: String?) -> String {
         guard let raw else { return "—" }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let date = fractional.date(from: raw) ?? ISO8601DateFormatter().date(from: raw)
+        let date = Self.fractionalDates.date(from: raw) ?? Self.wholeDates.date(from: raw)
         guard let date else { return "—" }
         return date.formatted(date: .abbreviated, time: .shortened)
     }
+
+    private static let wholeDates = ISO8601DateFormatter()
+    private static let fractionalDates: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
 
     private func loadMemory(selecting name: String? = nil) async {
         guard let api = store.api else { return }

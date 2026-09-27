@@ -44,6 +44,7 @@ struct VariantEditor: View {
                             get: { draft.includes(skill: skill) },
                             set: { _ in draft.toggle(skill: skill, available: options.skills) }
                         ))
+                        .toggleStyle(.tickBox)
                     }
                 }
                 Section("Tools · \(options.tools.filter { draft.includes(tool: $0) }.count) of \(options.tools.count)") {
@@ -52,6 +53,7 @@ struct VariantEditor: View {
                             get: { draft.includes(tool: tool) },
                             set: { _ in draft.toggle(tool: tool, available: options.tools) }
                         ))
+                        .toggleStyle(.tickBox)
                     }
                     Meta(text: "coding_agent, image and request_user_input are blocked in Trials.")
                 }
@@ -111,7 +113,7 @@ struct VariantEditor: View {
     private var footer: some View {
         HStack {
             if let validation {
-                Meta(text: validation).foregroundStyle(Theme.amber)
+                Meta(text: validation).foregroundStyle(Theme.attention)
             }
             Spacer()
             Button(lastSaved == nil ? "Cancel" : "Done") { dismiss() }
@@ -126,6 +128,7 @@ struct VariantEditor: View {
                     }
                 }
             }
+            .buttonStyle(.primary)
             .keyboardShortcut(.defaultAction)
             .disabled(validation != nil || saving)
         }

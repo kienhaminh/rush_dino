@@ -13,6 +13,7 @@ struct ProjectWorkspaceView: View {
     @State private var showingEditSheet = false
     @State private var showingLinkSheet = false
     @State private var pendingUnlink: PlanSummary?
+    @State private var wide = true
 
     private var project: ProjectSummary? {
         store.projectDetail?.project ?? store.projects.first { $0.id == projectID }
@@ -46,16 +47,19 @@ struct ProjectWorkspaceView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 28) {
                         header(project)
-                        ProjectCapsSection(store: store, project: project)
-                        foldersSection
-                        activitySection
-                        plansSection(project)
+                        if wide {
+                            HStack(alignment: .top, spacing: 32) {
+                                mainColumn(project)
+                                sideColumn(project).frame(width: 300)
+                            }
+                        } else {
+                            mainColumn(project)
+                            sideColumn(project)
+                        }
                     }
-                    .padding(.horizontal, 32)
-                    .padding(.top, 16)
-                    .padding(.bottom, 32)
-                    .frame(maxWidth: 960, alignment: .leading)
-                    .frame(maxWidth: .infinity)
+                    .pagePadding()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: Bool.self) { $0.size.width >= 900 } action: { wide = $0 }
                 }
             } else if store.projectDetailLoading {
                 ProgressView().controlSize(.small)
@@ -64,7 +68,7 @@ struct ProjectWorkspaceView: View {
                 notFound
             }
         }
-        .background(Theme.ink)
+        .background(Theme.canvas)
         .task(id: projectID) {
             await store.loadProjectDetail(projectID)
             while !Task.isCancelled {
@@ -104,13 +108,27 @@ struct ProjectWorkspaceView: View {
         VStack(spacing: 12) {
             Image(systemName: "folder.badge.questionmark")
                 .font(.system(size: 32))
-                .foregroundStyle(Theme.ash)
+                .foregroundStyle(Theme.textMuted)
             Text("Project not found")
                 .font(.system(size: Theme.headline, weight: .semibold))
             Button("Go to Chat") { store.loadDestination(.chat) }
-                .buttonStyle(.bordered)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func mainColumn(_ project: ProjectSummary) -> some View {
+        VStack(alignment: .leading, spacing: 28) {
+            plansSection(project)
+            activitySection
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func sideColumn(_ project: ProjectSummary) -> some View {
+        VStack(alignment: .leading, spacing: 28) {
+            ProjectCapsSection(store: store, project: project)
+            foldersSection
+        }
     }
 
     // MARK: Header
@@ -125,15 +143,13 @@ struct ProjectWorkspaceView: View {
                 }
                 iconButton("gearshape", help: "Project settings") { showingEditSheet = true }
                 Button("Link Plan") { showingLinkSheet = true }
-                    .buttonStyle(.bordered)
                     .help("Link a plan")
                 Button {
                     Task { await store.openProjectConversation(project) }
                 } label: {
                     Label("Project Chat", systemImage: "bubble.left.and.bubble.right")
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.moss)
+                .buttonStyle(.primary)
                 .disabled(store.projectCommandPending)
                 .help("Open this project's conversation")
             }
@@ -151,7 +167,7 @@ struct ProjectWorkspaceView: View {
             if !project.description.isEmpty {
                 Text(project.description)
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.ash)
+                    .foregroundStyle(Theme.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -161,21 +177,21 @@ struct ProjectWorkspaceView: View {
 
     private var stats: some View {
         HStack(spacing: 0) {
-            stat("Plans", allPlans.count, tint: Theme.bone)
+            stat("Plans", allPlans.count, tint: Theme.text)
             ForEach(PlanBucket.summarized, id: \.self) { bucket in
-                Rectangle().fill(Theme.ridge).frame(width: 1, height: 28)
+                Rectangle().fill(Theme.border).frame(width: 1, height: 28)
                 stat(bucket.title, count(bucket), tint: bucket.tint)
             }
         }
-        .card(fill: Theme.panel)
+        .card(fill: Theme.surface)
     }
 
     private func stat(_ label: String, _ value: Int, tint: Color) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("\(value)")
                 .font(.system(size: Theme.headline, weight: .semibold, design: .monospaced))
-                .foregroundStyle(value == 0 ? Theme.ash : tint)
-            Eyebrow(text: label)
+                .foregroundStyle(value == 0 ? Theme.textMuted : tint)
+            SectionTitle(text: label, size: .panel)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -194,15 +210,21 @@ struct ProjectWorkspaceView: View {
 
     private var activitySection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Eyebrow(text: activity.isEmpty ? "Activity" : "Activity · \(activity.count)")
+            SectionTitle(text: "Activity", count: activity.isEmpty ? nil : activity.count)
             if activity.isEmpty {
                 Text("No runs in this project's conversations yet.")
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.ash)
+                    .foregroundStyle(Theme.textMuted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.Radius.sm)
+                            .strokeBorder(Theme.border, style: StrokeStyle(lineWidth: 1, dash: [4]))
+                    )
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(activity.enumerated()), id: \.element.id) { index, run in
-                        if index > 0 { Rectangle().fill(Theme.ridge).frame(height: 1) }
+                        if index > 0 { Rectangle().fill(Theme.border).frame(height: 1) }
                         ActivityRow(
                             run: run,
                             conversation: conversationTitle(run.conversationId),
@@ -211,6 +233,7 @@ struct ProjectWorkspaceView: View {
                         )
                     }
                 }
+                .card(fill: Theme.surface)
             }
         }
     }
@@ -222,35 +245,36 @@ struct ProjectWorkspaceView: View {
     private var foldersSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Eyebrow(text: folders.isEmpty ? "Folders" : "Folders · \(folders.count)")
+                SectionTitle(text: "Folders", count: folders.isEmpty ? nil : folders.count)
                 Spacer()
                 iconButton("plus", help: "Add folder") { addFolderWithPicker() }
             }
 
             if folders.isEmpty {
-                HStack {
+                VStack(alignment: .leading, spacing: 8) {
                     Text("No folders yet. Add the directories this project works in.")
                         .font(.system(size: Theme.secondary))
-                        .foregroundStyle(Theme.ash)
-                    Spacer()
+                        .foregroundStyle(Theme.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
                     Button("Add Folder…") { addFolderWithPicker() }
                         .controlSize(.small)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(Theme.ridge, style: StrokeStyle(lineWidth: 1, dash: [4]))
+                    RoundedRectangle(cornerRadius: Theme.Radius.sm)
+                        .strokeBorder(Theme.border, style: StrokeStyle(lineWidth: 1, dash: [4]))
                 )
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(folders.enumerated()), id: \.element.id) { index, folder in
-                        if index > 0 { Rectangle().fill(Theme.ridge).frame(height: 1) }
+                        if index > 0 { Rectangle().fill(Theme.border).frame(height: 1) }
                         FolderRow(folder: folder) {
                             Task { await store.removeProjectFolder(projectID: projectID, folderID: folder.id) }
                         }
                     }
                 }
-                .card(fill: Theme.panel)
+                .card(fill: Theme.surface)
             }
         }
     }
@@ -274,22 +298,20 @@ struct ProjectWorkspaceView: View {
     private func plansSection(_ project: ProjectSummary) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Eyebrow(text: "Plans")
+                SectionTitle(text: "Plans")
                 Spacer()
                 if !allPlans.isEmpty {
-                    Picker("Filter", selection: $filter) {
-                        Text("All").tag(PlanBucket?.none)
-                        ForEach(PlanBucket.allCases, id: \.self) { bucket in
-                            Text(bucket.title).tag(Optional(bucket))
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
+                    SegmentedControl(
+                        label: "Filter",
+                        selection: $filter,
+                        options: [nil] + PlanBucket.allCases.map(Optional.some),
+                        title: { $0?.title ?? "All" }
+                    )
                     .controlSize(.small)
                     .fixedSize()
 
                     TextField("Search", text: $searchQuery)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.well)
                         .controlSize(.small)
                         .frame(width: 180)
                 }
@@ -300,18 +322,18 @@ struct ProjectWorkspaceView: View {
             } else if filteredPlans.isEmpty {
                 Text("No plans match the filter.")
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.ash)
+                    .foregroundStyle(Theme.textMuted)
                     .frame(maxWidth: .infinity)
                     .padding(24)
                     .card()
             } else {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(filteredPlans.enumerated()), id: \.element.id) { index, plan in
-                        if index > 0 { Rectangle().fill(Theme.ridge).frame(height: 1) }
+                        if index > 0 { Rectangle().fill(Theme.border).frame(height: 1) }
                         planRow(plan)
                     }
                 }
-                .card(fill: Theme.panel)
+                .card(fill: Theme.surface)
             }
         }
     }
@@ -326,13 +348,13 @@ struct ProjectWorkspaceView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(plan.objective)
                         .font(.system(size: Theme.secondary, weight: .medium))
-                        .foregroundStyle(Theme.bone)
+                        .foregroundStyle(Theme.text)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                     if let reason = plan.reason, !reason.isEmpty {
                         Text(reason)
                             .font(.system(size: Theme.micro))
-                            .foregroundStyle(Theme.amber)
+                            .foregroundStyle(Theme.attention)
                             .lineLimit(1)
                     }
                 }
@@ -340,7 +362,7 @@ struct ProjectWorkspaceView: View {
                 Meta(text: rowMeta(plan))
                 Image(systemName: "chevron.right")
                     .font(.system(size: Theme.micro))
-                    .foregroundStyle(Theme.ash)
+                    .foregroundStyle(Theme.textMuted)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -368,26 +390,26 @@ struct ProjectWorkspaceView: View {
         VStack(spacing: 10) {
             Image(systemName: "arrow.triangle.branch")
                 .font(.system(size: 24))
-                .foregroundStyle(Theme.ash)
+                .foregroundStyle(Theme.textMuted)
             Text("No plans yet")
                 .font(.system(size: Theme.body, weight: .medium))
             Text("Link an existing plan, or start a chat and ask the assistant to plan work for \(project.name).")
                 .font(.system(size: Theme.secondary))
-                .foregroundStyle(Theme.ash)
+                .foregroundStyle(Theme.textMuted)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 380)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 40)
         .overlay(
-            RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(Theme.ridge, style: StrokeStyle(lineWidth: 1, dash: [4]))
+            RoundedRectangle(cornerRadius: Theme.Radius.sm)
+                .strokeBorder(Theme.border, style: StrokeStyle(lineWidth: 1, dash: [4]))
         )
     }
 
     private func iconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: symbol) }
-            .buttonStyle(.borderless)
+            .buttonStyle(.icon)
             .hoverHint(help)
     }
 
@@ -410,7 +432,7 @@ private struct ActivityRow: View {
                     Meta(text: conversation)
                     Text(run.state)
                         .font(.system(size: Theme.secondary))
-                        .foregroundStyle(run.state == "failed" ? Theme.brick : Theme.ash)
+                        .foregroundStyle(run.state == "failed" ? Theme.danger : Theme.textMuted)
                 }
                 .contentShape(Rectangle())
             }
@@ -422,19 +444,19 @@ private struct ActivityRow: View {
                         Image(systemName: "list.bullet.indent")
                         Text(executions.total == 1 ? "1 execution" : "\(executions.total) executions")
                         if executions.failed > 0 {
-                            Text("\(executions.failed) failed").foregroundStyle(Theme.brick)
+                            Text("\(executions.failed) failed").foregroundStyle(Theme.danger)
                         }
                         if executions.unknown + executions.cleanupUnconfirmed > 0 {
                             Text("\(executions.unknown + executions.cleanupUnconfirmed) unresolved")
-                                .foregroundStyle(Theme.amber)
+                                .foregroundStyle(Theme.attention)
                         }
                         if executions.running > 0 {
-                            Text("\(executions.running) running").foregroundStyle(Theme.amber)
+                            Text("\(executions.running) running").foregroundStyle(Theme.attention)
                         }
                     }
                     .font(.system(size: Theme.micro, weight: .medium))
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.ghost)
                 .hoverHint("Inspect this task's executions")
             }
         }
@@ -452,14 +474,14 @@ private struct FolderRow: View {
         HStack(spacing: 10) {
             Image(systemName: "folder.fill")
                 .font(.system(size: Theme.secondary))
-                .foregroundStyle(Theme.moss)
+                .foregroundStyle(Theme.accent)
             Text(folder.name)
                 .font(.system(size: Theme.secondary, weight: .medium))
-                .foregroundStyle(Theme.bone)
+                .foregroundStyle(Theme.text)
                 .lineLimit(1)
             Text(folder.path)
                 .font(.system(size: Theme.micro, design: .monospaced))
-                .foregroundStyle(Theme.ash)
+                .foregroundStyle(Theme.textMuted)
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 8)
@@ -485,7 +507,7 @@ private struct FolderRow: View {
         Button(action: perform) {
             Image(systemName: symbol)
                 .font(.system(size: Theme.micro))
-                .foregroundStyle(Theme.ash)
+                .foregroundStyle(Theme.textMuted)
         }
         .buttonStyle(.plain)
         .hoverHint(help)
@@ -518,10 +540,10 @@ private enum PlanBucket: CaseIterable {
 
     var tint: Color {
         switch self {
-        case .running: Theme.amber
-        case .draft: Theme.ash
-        case .completed: Theme.moss
-        case .failed: Theme.brick
+        case .running: Theme.accentText
+        case .draft: Theme.textMuted
+        case .completed: Theme.success
+        case .failed: Theme.danger
         }
     }
 }

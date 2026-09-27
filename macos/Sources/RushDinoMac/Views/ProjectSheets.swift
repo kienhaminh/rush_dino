@@ -24,7 +24,7 @@ struct NewProjectSheet: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                 }
                 .buttonStyle(.plain)
                 .hoverHint("Close")
@@ -32,12 +32,12 @@ struct NewProjectSheet: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
 
-            Rectangle().fill(Theme.ridge).frame(height: 1)
+            Rectangle().fill(Theme.border).frame(height: 1)
 
             if let errorMessage {
                 Text(errorMessage)
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.brick)
+                    .foregroundStyle(Theme.danger)
                     .padding(.horizontal, 20)
                     .padding(.top, 12)
             }
@@ -46,26 +46,26 @@ struct NewProjectSheet: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("PROJECT NAME *")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                     TextField("e.g. RushDino Mobile, Data Pipeline", text: $name)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.well)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("DESCRIPTION")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                     TextField("Brief summary of what this project is for", text: $description)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.well)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("WORKSPACE DIRECTORY (OPTIONAL)")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                     HStack(spacing: 8) {
                         TextField("/path/to/project/folder", text: $path)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.well)
                         Button("Browse…") {
                             chooseDirectory()
                         }
@@ -76,7 +76,7 @@ struct NewProjectSheet: View {
 
             Spacer()
 
-            Rectangle().fill(Theme.ridge).frame(height: 1)
+            Rectangle().fill(Theme.border).frame(height: 1)
 
             HStack {
                 Button("Cancel") {
@@ -97,7 +97,7 @@ struct NewProjectSheet: View {
                         Text("Create Project")
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.primary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isCreating)
             }
@@ -105,7 +105,7 @@ struct NewProjectSheet: View {
             .padding(.vertical, 14)
         }
         .frame(width: 480, height: 380)
-        .background(Theme.panel)
+        .background(Theme.surface)
     }
 
     private func chooseDirectory() {
@@ -178,7 +178,7 @@ struct EditProjectSheet: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                 }
                 .buttonStyle(.plain)
                 .hoverHint("Close")
@@ -186,12 +186,12 @@ struct EditProjectSheet: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
 
-            Rectangle().fill(Theme.ridge).frame(height: 1)
+            Rectangle().fill(Theme.border).frame(height: 1)
 
             if let errorMessage {
                 Text(errorMessage)
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.brick)
+                    .foregroundStyle(Theme.danger)
                     .padding(.horizontal, 20)
                     .padding(.top, 12)
             }
@@ -200,26 +200,26 @@ struct EditProjectSheet: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("PROJECT NAME *")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                     TextField("Project Name", text: $name)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.well)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("DESCRIPTION")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                     TextField("Description", text: $description)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.well)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("WORKSPACE DIRECTORY")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                     HStack(spacing: 8) {
                         TextField("/path/to/project/folder", text: $path)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.well)
                         Button("Browse…") {
                             chooseDirectory()
                         }
@@ -232,23 +232,22 @@ struct EditProjectSheet: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Delete Project")
                             .font(.system(size: Theme.secondary, weight: .semibold))
-                            .foregroundStyle(Theme.brick)
+                            .foregroundStyle(Theme.danger)
                         Text("Removes project and plan links. Plans themselves are preserved.")
                             .font(.system(size: Theme.micro))
-                            .foregroundStyle(Theme.ash)
+                            .foregroundStyle(Theme.textMuted)
                     }
                     Spacer()
                     Button("Delete…", role: .destructive) {
                         confirmingDelete = true
                     }
-                    .buttonStyle(.bordered)
                 }
             }
             .padding(20)
 
             Spacer()
 
-            Rectangle().fill(Theme.ridge).frame(height: 1)
+            Rectangle().fill(Theme.border).frame(height: 1)
 
             HStack {
                 Button("Cancel") {
@@ -269,7 +268,7 @@ struct EditProjectSheet: View {
                         Text("Save Changes")
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.primary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSaving)
             }
@@ -277,7 +276,7 @@ struct EditProjectSheet: View {
             .padding(.vertical, 14)
         }
         .frame(width: 500, height: 440)
-        .background(Theme.panel)
+        .background(Theme.surface)
         .confirmationDialog(
             "Delete \(project.name)?",
             isPresented: $confirmingDelete,
@@ -374,7 +373,7 @@ struct LinkPlanSheet: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                 }
                 .buttonStyle(.plain)
                 .hoverHint("Close")
@@ -382,17 +381,17 @@ struct LinkPlanSheet: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
 
-            Rectangle().fill(Theme.ridge).frame(height: 1)
+            Rectangle().fill(Theme.border).frame(height: 1)
 
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
-                    .foregroundStyle(Theme.ash)
+                    .foregroundStyle(Theme.textMuted)
                 TextField("Search plans…", text: $query)
                     .textFieldStyle(.plain)
                 if !query.isEmpty {
                     Button { query = "" } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(Theme.ash)
+                            .foregroundStyle(Theme.textMuted)
                     }
                     .buttonStyle(.plain)
                     .hoverHint("Clear")
@@ -400,7 +399,7 @@ struct LinkPlanSheet: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .background(Theme.ink, in: RoundedRectangle(cornerRadius: 8))
+            .background(Theme.sunken, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
             .padding(.horizontal, 20)
             .padding(.top, 14)
             .padding(.bottom, 8)
@@ -409,10 +408,10 @@ struct LinkPlanSheet: View {
                 VStack(spacing: 8) {
                     Image(systemName: "arrow.triangle.branch")
                         .font(.system(size: 24))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                     Text("No plans available to link")
                         .font(.system(size: Theme.secondary))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -429,7 +428,7 @@ struct LinkPlanSheet: View {
                                         if let createdAt = plan.createdAt {
                                             Text(createdAt.prefix(10))
                                                 .font(.system(size: Theme.micro))
-                                                .foregroundStyle(Theme.ash)
+                                                .foregroundStyle(Theme.textMuted)
                                         }
                                     }
                                 }
@@ -450,32 +449,32 @@ struct LinkPlanSheet: View {
                                         Text("Link")
                                     }
                                 }
-                                .buttonStyle(.bordered)
                                 .disabled(linkingPlanID != nil)
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
-                            .card(fill: Theme.ink)
+                            .card(fill: Theme.sunken)
                         }
                     }
                     .padding(20)
                 }
             }
 
-            Rectangle().fill(Theme.ridge).frame(height: 1)
+            Rectangle().fill(Theme.border).frame(height: 1)
 
             HStack {
                 Spacer()
                 Button("Done") {
                     isPresented = false
                 }
+                .buttonStyle(.primary)
                 .keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
         }
         .frame(width: 520, height: 480)
-        .background(Theme.panel)
+        .background(Theme.surface)
         .task {
             await store.loadPlans()
         }

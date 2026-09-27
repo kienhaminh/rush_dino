@@ -18,12 +18,12 @@ struct TaskActivityPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             toolbar
-            Rectangle().fill(Theme.ridge).frame(height: 1)
+            Rectangle().fill(Theme.border).frame(height: 1)
             HStack(spacing: 0) {
                 ExecutionTree(inspector: inspector)
                     .frame(width: 340)
-                    .background(Theme.panel)
-                Rectangle().fill(Theme.ridge).frame(width: 1)
+                    .background(Theme.surface)
+                Rectangle().fill(Theme.border).frame(width: 1)
                 Group {
                     if let id = inspector.selectedExecutionID, let node = timeline.execution(id) {
                         ExecutionDetail(store: store, inspector: inspector, node: node)
@@ -35,8 +35,8 @@ struct TaskActivityPanel: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .background(Theme.ink)
-        .foregroundStyle(Theme.bone)
+        .background(Theme.canvas)
+        .foregroundStyle(Theme.text)
         .task { await inspector.refresh() }
         .onChange(of: store.commandEventCursors[timeline.taskID]) { _, cursor in
             guard let cursor, cursor > timeline.cursor else { return }
@@ -49,13 +49,13 @@ struct TaskActivityPanel: View {
 
     private var toolbar: some View {
         HStack(spacing: 12) {
-            Eyebrow(text: "Activity")
+            SectionTitle(text: "Activity")
             Meta(text: timeline.taskID).textSelection(.enabled).lineLimit(1)
             if let task = timeline.task {
                 TaskLifecycleBadge(lifecycle: task.lifecycle)
             }
             if let error = inspector.error {
-                Text(error).font(.system(size: Theme.micro)).foregroundStyle(Theme.brick).lineLimit(1)
+                Text(error).font(.system(size: Theme.micro)).foregroundStyle(Theme.danger).lineLimit(1)
             }
             Spacer()
             Meta(text: "\(timeline.events.count) steps · cursor \(timeline.cursor)")
@@ -64,7 +64,7 @@ struct TaskActivityPanel: View {
             } label: {
                 Image(systemName: "arrow.clockwise")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.icon)
             .hoverHint("Refresh")
             Button("Done") { store.taskActivityTarget = nil }
                 .keyboardShortcut(.cancelAction)
@@ -95,7 +95,7 @@ private struct ExecutionTree: View {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     TaskLifecycleHistory(timeline: inspector.timeline)
                     VerificationList(inspector: inspector)
-                    Eyebrow(text: "Executions · \(inspector.timeline.executions.count)")
+                    SectionTitle(text: "Executions", size: .panel, count: inspector.timeline.executions.count)
                         .padding(.bottom, 4)
                     ForEach(rows, id: \.node.id) { row in
                         Button { inspector.select(row.node.id) } label: {
@@ -129,7 +129,7 @@ private struct ExecutionRow: View {
             HStack(spacing: 6) {
                 Image(systemName: node.kind == "script" ? "curlybraces" : "gearshape.2")
                     .font(.system(size: 11))
-                    .foregroundStyle(Theme.ash)
+                    .foregroundStyle(Theme.textMuted)
                 Text(executionTitle(node, check: check))
                     .font(.system(size: Theme.secondary, weight: .medium))
                 Meta(text: String(node.id.suffix(8)))
@@ -140,7 +140,7 @@ private struct ExecutionRow: View {
                 if failedChildren > 0 {
                     Text("\(failedChildren) failed \(failedChildren == 1 ? "child" : "children")")
                         .font(.system(size: Theme.micro, weight: .semibold))
-                        .foregroundStyle(Theme.brick)
+                        .foregroundStyle(Theme.danger)
                 }
                 if let wait = node.remainingWait(now: now) {
                     Meta(text: "\(formatWait(wait)) left")
@@ -152,7 +152,7 @@ private struct ExecutionRow: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(fill: selected ? Theme.muted : Theme.panel)
+        .card(fill: selected ? Theme.fill : Theme.surface)
         .contentShape(Rectangle())
     }
 }
@@ -162,12 +162,12 @@ struct LifecycleBadge: View {
 
     private var tint: Color {
         switch lifecycle {
-        case .succeeded, .cancelled: Theme.moss
-        case .running, .queued, .awaitingApproval, .stopRequested, .cleaningUp: Theme.amber
-        case .unknown, .cleanupUnconfirmed: Theme.amber
-        case .failed, .expired: Theme.brick
-        case .reconciled: lifecycle.isFailure ? Theme.brick : Theme.moss
-        case .other: Theme.ash
+        case .succeeded, .cancelled: Theme.success
+        case .running, .queued, .awaitingApproval, .stopRequested, .cleaningUp: Theme.attention
+        case .unknown, .cleanupUnconfirmed: Theme.attention
+        case .failed, .expired: Theme.danger
+        case .reconciled: lifecycle.isFailure ? Theme.danger : Theme.success
+        case .other: Theme.textMuted
         }
     }
 
@@ -187,10 +187,10 @@ struct TaskLifecycleBadge: View {
 
     private var tint: Color {
         switch lifecycle {
-        case .verified: Theme.moss
-        case .failed, .expired: Theme.brick
-        case .cancelled, .other: Theme.ash
-        default: Theme.amber
+        case .verified: Theme.success
+        case .failed, .expired: Theme.danger
+        case .cancelled, .other: Theme.textMuted
+        default: Theme.attention
         }
     }
 
@@ -212,7 +212,7 @@ private struct TaskLifecycleHistory: View {
         let steps = timeline.taskHistory
         if !steps.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                Eyebrow(text: "Task lifecycle")
+                SectionTitle(text: "Task lifecycle", size: .panel)
                 ForEach(steps) { step in
                     HStack(spacing: 8) {
                         Meta(text: "#\(step.cursor)")
@@ -235,13 +235,13 @@ private struct VerificationList: View {
         let runs = inspector.timeline.verifications
         if !runs.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                Eyebrow(text: "Verifications · \(runs.count)")
+                SectionTitle(text: "Verifications", size: .panel, count: runs.count)
                 ForEach(runs.reversed()) { run in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             Image(systemName: "checkmark.seal")
                                 .font(.system(size: 11))
-                                .foregroundStyle(Theme.ash)
+                                .foregroundStyle(Theme.textMuted)
                             Text(run.outcomeLabel).font(.system(size: Theme.secondary, weight: .medium))
                             Meta(text: String(run.id.suffix(8)))
                             Spacer(minLength: 0)
@@ -255,8 +255,8 @@ private struct VerificationList: View {
                                     Meta(text: check.checkId)
                                     Text(check.result.replacingOccurrences(of: "_", with: " "))
                                         .font(.system(size: Theme.micro, weight: .semibold))
-                                        .foregroundStyle(check.result == "passed" ? Theme.moss
-                                            : check.result == "running" ? Theme.amber : Theme.brick)
+                                        .foregroundStyle(check.result == "passed" ? Theme.success
+                                            : check.result == "running" ? Theme.attention : Theme.danger)
                                     if let code = check.exitCode { Meta(text: "exit \(code)") }
                                 }
                             }
@@ -269,7 +269,7 @@ private struct VerificationList: View {
                     }
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .card(fill: Theme.panel)
+                    .card(fill: Theme.surface)
                 }
             }
             .padding(.bottom, 8)
@@ -280,7 +280,7 @@ private struct VerificationList: View {
 private struct VerificationBadge: View {
     let run: VerificationRun
 
-    private var tint: Color { run.passed ? Theme.moss : run.state == "running" ? Theme.amber : Theme.brick }
+    private var tint: Color { run.passed ? Theme.success : run.state == "running" ? Theme.attention : Theme.danger }
 
     var body: some View {
         Text((run.state == "running" ? "Verifying" : run.passed ? "Passed" : "Failed").uppercased())
@@ -316,7 +316,7 @@ private struct ExecutionDetail: View {
                         systemImage: "exclamationmark.triangle.fill"
                     )
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.amber)
+                    .foregroundStyle(Theme.attention)
                 }
                 status
                 failedChildren
@@ -326,7 +326,7 @@ private struct ExecutionDetail: View {
                 reconciliations
                 history
                 if let error = inspector.detailError {
-                    Text(error).font(.system(size: Theme.micro)).foregroundStyle(Theme.brick)
+                    Text(error).font(.system(size: Theme.micro)).foregroundStyle(Theme.danger)
                 }
             }
             .padding(18)
@@ -389,7 +389,7 @@ private struct ExecutionDetail: View {
         let failed = timeline.failedChildren(of: node.id)
         if !failed.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Eyebrow(text: "Failed children · \(failed.count)", color: Theme.brick)
+                SectionTitle(text: "Failed children", size: .panel, count: failed.count, color: Theme.danger)
                 if node.lifecycle == .succeeded {
                     Meta(text: "The script returned normally; these children still failed.")
                 }
@@ -401,7 +401,7 @@ private struct ExecutionDetail: View {
     @ViewBuilder private var calls: some View {
         if !node.calls.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Eyebrow(text: "Calls · \(node.calls.count)")
+                SectionTitle(text: "Calls", size: .panel, count: node.calls.count)
                 ForEach(node.calls) { call in CallRow(call: call, timeline: timeline, inspector: inspector) }
             }
         }
@@ -426,11 +426,11 @@ private struct ExecutionDetail: View {
         let listed = inspector.inspection?.artifacts ?? []
         if !listed.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Eyebrow(text: "Artifacts · \(listed.count)")
+                SectionTitle(text: "Artifacts", size: .panel, count: listed.count)
                 ForEach(listed, id: \.self) { artifact in
                     let id = artifact["artifactId"]?.stringValue ?? ""
                     HStack(spacing: 8) {
-                        Image(systemName: "doc.text").foregroundStyle(Theme.ash)
+                        Image(systemName: "doc.text").foregroundStyle(Theme.textMuted)
                         Text(artifact["displayName"]?.stringValue ?? id)
                             .font(.system(size: Theme.secondary))
                         Meta(text: [
@@ -460,7 +460,7 @@ private struct ExecutionDetail: View {
         let entries = inspector.inspection?.reconciliations ?? []
         if !entries.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Eyebrow(text: "Reconciliation")
+                SectionTitle(text: "Reconciliation", size: .panel)
                 ForEach(entries, id: \.self) { entry in
                     DetailSection(title: entry["createdAt"]?.stringValue ?? "", rows: [
                         ("Disposition", entry["disposition"]?.stringValue),
@@ -477,7 +477,7 @@ private struct ExecutionDetail: View {
 
     private var history: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Eyebrow(text: "History")
+            SectionTitle(text: "History", size: .panel)
             ForEach(timeline.history(of: node.id)) { event in
                 HStack(spacing: 8) {
                     Meta(text: "#\(event.cursor)")
@@ -511,7 +511,7 @@ private struct CallRow: View {
             Text(call.commandId).font(.system(size: Theme.secondary, design: .monospaced))
             Text(call.errorCode ?? call.status.replacingOccurrences(of: "_", with: " "))
                 .font(.system(size: Theme.micro, weight: .semibold))
-                .foregroundStyle(call.status == "failed" ? Theme.brick : Theme.ash)
+                .foregroundStyle(call.status == "failed" ? Theme.danger : Theme.textMuted)
             if let effect = call.invocationId.flatMap(timeline.effect(ofInvocation:)) {
                 Meta(text: effect.summary).lineLimit(1).truncationMode(.middle)
             }
@@ -536,7 +536,7 @@ private struct DetailSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Eyebrow(text: title)
+            SectionTitle(text: title, size: .panel)
             ForEach(rows, id: \.0) { label, value in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Meta(text: label).frame(width: 118, alignment: .leading)
@@ -556,7 +556,7 @@ private struct ExcerptBlock: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Eyebrow(text: title)
+            SectionTitle(text: title, size: .panel)
             ScrollView {
                 Text(text)
                     .font(.system(size: Theme.micro, design: .monospaced))
@@ -565,7 +565,7 @@ private struct ExcerptBlock: View {
             }
             .frame(maxHeight: 180)
             .padding(9)
-            .card(fill: Theme.ink)
+            .card(fill: Theme.canvas)
         }
     }
 }
