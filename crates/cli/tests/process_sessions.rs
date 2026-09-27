@@ -647,7 +647,16 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     assert_eq!(over["error"]["details"]["limit"], "session_input_bytes");
     let (status, stopping) = cancel(&lh, &cat_id).await;
     assert_eq!(status, 202, "{stopping}");
-    settle(&lh, &cat_id).await;
+    let cat_done = settle(&lh, &cat_id).await;
+    ev.record("A10.stop-closes-stdin-first", "http", cat_done.clone());
+    assert_eq!(cat_done["data"]["state"], "cancelled", "{cat_done}");
+    assert_eq!(
+        cat_done["data"]["exit"],
+        json!({"code": 0, "signal": null}),
+        "the stop closed stdin first and cat ended on EOF: {cat_done}"
+    );
+    assert_eq!(cat_done["data"]["output"]["truncated"], false);
+    assert_eq!(cat_done["data"]["cleanup"], "confirmed_stopped");
 
     // A program that never reads: the queue saturates, calls stay fast and
     // the stop is not delayed.
@@ -1399,7 +1408,8 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
         .unwrap_or_default();
     let stops: Vec<Value> = sqlx::query_scalar::<_, String>(
         "SELECT json_object('executionId', id, 'mode', mode, 'state', state, 'stopReason', stop_reason, \
-         'cleanup', cleanup, 'stopEvidence', json(stop_evidence), 'inputSequence', input_sequence) \
+         'cleanup', cleanup, 'exitCode', exit_code, 'exitSignal', exit_signal, 'outputTruncated', output_truncated, \
+         'stopEvidence', json(stop_evidence), 'inputSequence', input_sequence) \
          FROM command_executions WHERE stop_reason IS NOT NULL ORDER BY created_at",
     )
     .fetch_all(&db)
