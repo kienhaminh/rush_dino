@@ -208,6 +208,9 @@ trace; a check's process Span sits under its verification. Span loss or
 retention never removes these events. The desktop Activity inspector reads
 them after its last cursor. Task credentials cannot read the event feed.
 
+`machine.status` backs the desktop Machine page and agent health reviews;
+`machine.cleanup` empties allowlisted caches and is visible to the operator only.
+
 Operators should not need terminal-only knowledge for normal administration.
 
 ## Reference Architecture

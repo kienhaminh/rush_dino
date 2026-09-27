@@ -190,6 +190,8 @@ pub struct CommandsConfig {
     /// task deadline.
     pub approval_ttl_secs: u64,
     pub process: ProcessConfig,
+    /// Home folder `machine.*` measures and cleans; defaults to the user's home.
+    pub machine_home: Option<PathBuf>,
 }
 
 impl Default for CommandsConfig {
@@ -200,6 +202,7 @@ impl Default for CommandsConfig {
             inline_result_max_bytes: 32 << 10,
             approval_ttl_secs: 15 * 60,
             process: ProcessConfig::default(),
+            machine_home: None,
         }
     }
 }

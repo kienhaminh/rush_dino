@@ -51,9 +51,11 @@ public final class APIClient: Sendable {
 
     /// Signed JSON request for mutations (`PATCH`, `PUT`, `DELETE`, ...).
     @discardableResult
-    public func send(_ method: String, _ path: String, body: JSONValue? = nil) async throws -> JSONValue {
+    public func send(
+        _ method: String, _ path: String, body: JSONValue? = nil, timeout: TimeInterval = 30
+    ) async throws -> JSONValue {
         let data = try body.map { try JSONEncoder().encode($0) }
-        return JSONValue.parse(try await request(method, path, body: data))
+        return JSONValue.parse(try await request(method, path, body: data, timeout: timeout))
     }
 
     public func get<T: Decodable>(_ path: String, as type: T.Type = T.self) async throws -> T {
@@ -293,11 +295,11 @@ public final class APIClient: Sendable {
             ?? value
     }
 
-    private func request(_ method: String, _ path: String, body: Data?) async throws -> Data {
+    private func request(_ method: String, _ path: String, body: Data?, timeout: TimeInterval = 30) async throws -> Data {
         guard let url = URL(string: baseURL + path) else {
             throw APIError(message: "Invalid URL \(baseURL)\(path)")
         }
-        var request = URLRequest(url: url, timeoutInterval: 30)
+        var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = method
         if let body {
             request.httpBody = body
@@ -312,10 +314,14 @@ public final class APIClient: Sendable {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             // Response bodies can contain provider, workspace, or user data;
-            // only a refused workspace keeps its measured size.
+            // only command errors and a refused workspace keep their message.
+            let parsed = JSONValue.parse(data)
+            if path.hasPrefix("/api/commands/v1/"), let message = parsed["error"]?["message"]?.stringValue {
+                throw APIError(message: message, statusCode: status, code: parsed["error"]?["code"]?.stringValue)
+            }
             let code = APIError.code(from: data)
             let message = code == WorkspaceRefusal.code
-                ? JSONValue.parse(data)["error"]?.stringValue ?? "Server returned HTTP \(status)"
+                ? parsed["error"]?.stringValue ?? "Server returned HTTP \(status)"
                 : "Server returned HTTP \(status)"
             throw APIError(message: message, statusCode: status, code: code)
         }

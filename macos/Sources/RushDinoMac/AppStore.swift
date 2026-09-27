@@ -129,6 +129,12 @@ final class AppStore {
     var metricsRange: MetricsRange = .week
     var metricsLoading = false
     var metricsError: String?
+    var machineStatus: MachineStatus?
+    var machineLoading = false
+    var machineError: String?
+    /// Cleanup target with a cleanup in flight.
+    var cleaningTargetID: String?
+    var lastCleanup: CleanupResult?
     let tokenAnalytics = TokenAnalytics()
     let experiments = Experiments()
 
@@ -250,6 +256,22 @@ final class AppStore {
         }
     }
 
+    /// Opens the desktop chat and sends `prompt` once its socket is up; if it
+    /// never connects, the prompt stays in the composer.
+    func askInDesktopChat(_ prompt: String) {
+        selectConversation(id: Self.defaultDesktopConversationID)
+        composerText = prompt
+        Task {
+            var attempts = 0
+            while socket == nil || chatBusy || isSending, attempts < 50 {
+                attempts += 1
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard selectedConversationID == Self.defaultDesktopConversationID, composerText == prompt else { return }
+            sendMessage()
+        }
+    }
+
     func loadDestination(_ destination: Destination) {
         if destination == .search {
             searchVisible = true
@@ -266,6 +288,10 @@ final class AppStore {
         }
         if destination == .metrics {
             Task { await loadMetricsReport() }
+            return
+        }
+        if destination == .machine {
+            Task { await loadMachineStatus() }
             return
         }
         if destination == .automations { return }

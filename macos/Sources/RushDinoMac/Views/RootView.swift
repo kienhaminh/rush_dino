@@ -196,6 +196,8 @@ struct RootView: View {
             BrainView(store: store, section: $brainSection)
         case .workspace(.automations):
             AutomationsView(store: store)
+        case .workspace(.machine):
+            MachineView(store: store)
         case .workspace(let destination) where destination.apiPath != nil:
             ResourceListView(destination: destination, value: store.resources[destination])
         default:

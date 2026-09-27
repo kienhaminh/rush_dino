@@ -40,7 +40,7 @@ use support::{
 
 const SECRET: &str = "canary-operator-secret-5f1c9b";
 const VOLATILE: [&str; 3] = ["requestId", "invocationId", "trace"];
-const ADR_SCOPES: [&str; 19] = [
+const ADR_SCOPES: [&str; 20] = [
     "catalog",
     "files",
     "workspace",
@@ -60,6 +60,7 @@ const ADR_SCOPES: [&str; 19] = [
     "skill",
     "approval",
     "system",
+    "machine",
 ];
 
 type Requests = Arc<Mutex<Vec<Value>>>;
@@ -355,7 +356,8 @@ async fn documented_commands_are_discoverable_through_cli_http_and_agent_tool() 
             "execution",
             "artifact",
             "approval",
-            "system"
+            "system",
+            "machine"
         ]
     );
     let (_, exec_default) = http.get("/api/commands/v1/catalog?scope=exec").await;

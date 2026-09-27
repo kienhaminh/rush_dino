@@ -73,6 +73,12 @@ impl ServerServices {
                     rushdino_common::init::canonical_home_dir(),
                 ],
                 workspaces_dir: config.data_dir.join("command-workspaces"),
+                machine_home: config
+                    .commands
+                    .machine_home
+                    .clone()
+                    .or_else(dirs::home_dir)
+                    .unwrap_or_default(),
             },
             pool.clone(),
             crate::commands::ArtifactStore::new(
