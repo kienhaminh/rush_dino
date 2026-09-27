@@ -53,7 +53,7 @@ struct RootView: View {
                         ResizeHandle(width: $decisionsWidth, range: Self.panelWidthRange, edge: .leading)
                     }
                     .transition(.move(edge: .trailing))
-            } else if store.showsAgents && store.agentChatVisible {
+            } else if !store.showsChat && store.agentChatVisible {
                 MainAgentChatPanel(store: store)
                     .frame(width: agentChatWidth)
                     .overlay(alignment: .leading) {
@@ -94,7 +94,7 @@ struct RootView: View {
             if store.showsChat {
                 ToolbarItem(placement: .primaryAction) { DecisionsToggle(store: store) }
                     .sharedBackgroundVisibility(.hidden)
-            } else if store.showsAgents {
+            } else {
                 ToolbarItem(placement: .primaryAction) { MainAgentChatToggle(store: store) }
                     .sharedBackgroundVisibility(.hidden)
             }
@@ -153,7 +153,7 @@ struct RootView: View {
     private static let panelToggleInset: CGFloat = 64
 
     private var collapsedPanelToggle: Bool {
-        (store.showsChat && !store.decisionsVisible) || (store.showsAgents && !store.agentChatVisible)
+        store.showsChat ? !store.decisionsVisible : !store.agentChatVisible
     }
 
     private var header: some View {
