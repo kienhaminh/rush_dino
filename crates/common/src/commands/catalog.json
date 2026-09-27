@@ -1635,6 +1635,13 @@
           },
           "credential": {
             "type": "object"
+          },
+          "interruption": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "at and processMayAct when an execution of the task was interrupted; the task is then unknown or awaiting_agent"
           }
         },
         "additionalProperties": false
@@ -1850,6 +1857,13 @@
           "script": {
             "type": "object",
             "description": "For kind script: completion, reason, error, value, emitted, outputBytes, source, inputArtifactId, limits, children (sequence, requestId, commandId, status, errorCode, invocationId, executionId, executionState, replayed), failedChildren, pendingChildren"
+          },
+          "outcome": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "confirmed_success, confirmed_failure or abandoned_unknown once an operator reconciled an unknown execution"
           }
         },
         "additionalProperties": false
@@ -2056,6 +2070,13 @@
           "script": {
             "type": "object",
             "description": "For kind script: completion, reason, error, value, emitted, outputBytes, source, inputArtifactId, limits, children (sequence, requestId, commandId, status, errorCode, invocationId, executionId, executionState, replayed), failedChildren, pendingChildren"
+          },
+          "outcome": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "confirmed_success, confirmed_failure or abandoned_unknown once an operator reconciled an unknown execution"
           }
         },
         "additionalProperties": false
@@ -2371,6 +2392,197 @@
           "arguments": {
             "executionId": "exe_0123456789abcdef0123456789abcdef",
             "reason": "hung"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "operator",
+      "backend": null,
+      "followUps": [
+        "execution.get"
+      ],
+      "id": "execution.reconcile",
+      "scope": "execution",
+      "purpose": "The operator records a disposition for an execution whose outcome is unknown after an interruption: confirmed success, confirmed failure or stoppage, or abandoned. Evidence is checked against its authenticated source and the record is appended; nothing is launched again.",
+      "fits": [
+        "An execution is unknown after a crash, a lost Supervisor or a host reboot, and you have checked what it did.",
+        "You accept that an uncertain execution's effects stay unknown and want to settle it as abandoned."
+      ],
+      "doesNotFit": [
+        "You want the work to run again; admit a new command instead.",
+        "A task wants to settle its own execution; tasks and agents cannot reconcile.",
+        "The execution is still running or already settled; wait for it or read execution.get."
+      ],
+      "effects": [
+        "administration"
+      ],
+      "requiredCapabilities": [
+        "execution.reconcile"
+      ],
+      "resources": [
+        {
+          "resource": "execution",
+          "selector": "executionId of any task, in state unknown"
+        }
+      ],
+      "preconditions": [
+        "the caller is the signed operator outside any task",
+        "the execution is unknown and expectedVersion equals its version",
+        "confirmed_success needs a Supervisor record of a clean root exit with a confirmed stop; confirmed_failure needs a confirmed stop"
+      ],
+      "approval": "this command is the operator decision; it is never available to tasks, agents or JEV candidates",
+      "idempotency": "same requestId and arguments replay the recorded reconciliation; the same requestId with other arguments conflicts",
+      "recovery": "On execution_stale, read execution.get for the current state and version. On evidence_insufficient, the evidence does not support the disposition; abandon instead, which keeps process slots and the task blocked while any member may still act.",
+      "completionSignals": [
+        "data.state succeeded or failed with data.outcome confirmed_success, confirmed_failure or abandoned_unknown",
+        "data.processMayAct false once every member is confirmed stopped",
+        "data.taskState awaiting_agent once nothing the task launched can act; a reconciled success never completes the task"
+      ],
+      "artifactPolicy": "The prior state, launch record, validated evidence, cost treatment and result are appended to the execution's reconciliation history; the recovery evidence pin is released once the execution is confirmed stopped.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "disposition": {
+            "type": "string",
+            "enum": [
+              "confirmed_success",
+              "confirmed_failure",
+              "abandoned"
+            ]
+          },
+          "evidence": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "description": "References checked by the runtime: {\"kind\": \"supervisor\"} queries the task's Supervisor now, {\"kind\": \"stop_evidence\"} cites the recorded termination evidence, {\"kind\": \"artifact\", \"artifactId\": ...} cites an artifact of the same task",
+            "items": {
+              "type": "object"
+            }
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "executionId",
+          "expectedVersion",
+          "disposition",
+          "evidence"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "reconciliationId": {
+            "type": "string"
+          },
+          "executionId": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "disposition": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "confirmed_success",
+              "confirmed_failure",
+              "abandoned_unknown"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "succeeded",
+              "failed"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "cleanup": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "processMayAct": {
+            "type": "boolean"
+          },
+          "previous": {
+            "type": "object",
+            "description": "state, version, cleanup, launch, stopReason and stopEvidence before the reconciliation"
+          },
+          "evidence": {
+            "type": "array"
+          },
+          "cost": {
+            "type": "object"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "taskState": {
+            "type": "string"
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "execution_stale",
+          "when": "the execution is not unknown or its version differs"
+        },
+        {
+          "code": "evidence_insufficient",
+          "when": "the evidence does not establish a clean exit for confirmed_success or a confirmed stop for confirmed_failure"
+        },
+        {
+          "code": "request_conflict",
+          "when": "the requestId was used with other arguments"
+        },
+        {
+          "code": "not_found",
+          "when": "no execution has this ID, or a cited artifact is not the execution task's"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "the disposition is unknown, evidence is empty or malformed, or the note is too long"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Abandon an execution whose effects cannot be determined",
+          "arguments": {
+            "executionId": "exe_0123456789abcdef0123456789abcdef",
+            "expectedVersion": 3,
+            "disposition": "abandoned",
+            "evidence": [
+              {
+                "kind": "supervisor"
+              }
+            ]
           }
         }
       ]

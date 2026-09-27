@@ -12,6 +12,20 @@ pub(crate) const DEFAULT_MAX_ADMISSIONS: i64 = 64;
 pub(crate) const DEFAULT_DEADLINE_MS: i64 = 30 * 60 * 1000;
 const IN_FLIGHT_WAIT: Duration = Duration::from_secs(10);
 
+/// An execution `e` whose processes may still act: a live one, or one that
+/// spawned or ended unknown without a confirmed stop.
+pub(crate) const MAY_ACT: &str = "(e.state IN ('queued', 'running', 'cancel_requested') \
+     OR (COALESCE(e.cleanup, '') != 'confirmed_stopped' \
+         AND (e.domain_id IS NOT NULL OR e.state = 'unknown')))";
+
+/// A task's state as callers see it: an interrupted running task is
+/// `unknown` while anything it launched may act, then `awaiting_agent`.
+pub(crate) struct Standing {
+    pub state: String,
+    pub interrupted_at: Option<String>,
+    pub process_may_act: bool,
+}
+
 /// The task a call runs under, loaded from persistence.
 #[derive(Debug, Clone)]
 pub struct TaskBinding {
@@ -265,6 +279,59 @@ impl TaskStore {
         Ok(())
     }
 
+    pub(crate) async fn standing(&self, task_id: &str) -> Result<Standing, CommandError> {
+        let row = sqlx::query(&format!(
+            "SELECT t.state, t.interrupted_at, EXISTS(SELECT 1 FROM command_executions e \
+             WHERE e.task_id = t.id AND {MAY_ACT}) AS may_act FROM command_tasks t WHERE t.id = ?"
+        ))
+        .bind(task_id)
+        .fetch_optional(self.pool.as_ref())
+        .await
+        .map_err(store_error)?
+        .ok_or_else(|| task_not_found(task_id))?;
+        let stored: String = row.get("state");
+        let interrupted_at: Option<String> = row.get("interrupted_at");
+        let process_may_act: bool = row.get("may_act");
+        let state = match (&interrupted_at, stored.as_str(), process_may_act) {
+            (Some(_), "running", true) => "unknown".to_owned(),
+            (Some(_), "running", false) => "awaiting_agent".to_owned(),
+            _ => stored,
+        };
+        Ok(Standing {
+            state,
+            interrupted_at,
+            process_may_act,
+        })
+    }
+
+    /// Refuses further effects of an interrupted task; observation and
+    /// stopping stay open.
+    pub(crate) async fn check_continuable(&self, task_id: &str) -> Result<(), CommandError> {
+        let standing = self.standing(task_id).await?;
+        if standing.interrupted_at.is_none() || standing.state == "running" {
+            return Ok(());
+        }
+        Err(inactive(task_id, &standing.state).with_details(json!({
+            "taskId": task_id,
+            "state": standing.state,
+            "interruptedAt": standing.interrupted_at,
+            "processMayAct": standing.process_may_act,
+        })))
+    }
+
+    /// Credentials issued before this start stop working; the operator
+    /// renews a task's binding by replaying its admission.
+    pub(crate) async fn revoke_credentials(&self) -> Result<u64, sqlx::Error> {
+        Ok(sqlx::query(
+            "UPDATE command_task_grants SET token_digest = NULL, token_version = token_version + 1, \
+             updated_at = ? WHERE token_digest IS NOT NULL",
+        )
+        .bind(now())
+        .execute(self.pool.as_ref())
+        .await?
+        .rows_affected())
+    }
+
     pub async fn runs_command_task(&self, run_id: &str) -> rushdino_common::Result<bool> {
         Ok(
             sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM command_tasks WHERE run_id = ?)")
@@ -339,12 +406,18 @@ impl TaskStore {
         let approval_required: Value =
             serde_json::from_str(&row.get::<String, _>("approval_required")).unwrap_or_default();
         let metered_as_task = row.get::<String, _>("admitted_by") == "operator";
+        let standing = self.standing(task_id).await?;
+        let interruption = standing
+            .interrupted_at
+            .as_ref()
+            .map(|at| json!({"at": at, "processMayAct": standing.process_may_act}));
         Ok(json!({
             "taskId": row.get::<String, _>("id"),
             "runId": row.get::<String, _>("run_id"),
             "projectId": row.get::<String, _>("project_id"),
             "conversationId": row.get::<String, _>("conversation_id"),
-            "state": row.get::<String, _>("state"),
+            "state": standing.state,
+            "interruption": interruption,
             "mode": row.get::<String, _>("mode"),
             "limits": {
                 "maxAdmissions": row.get::<i64, _>("max_admissions"),

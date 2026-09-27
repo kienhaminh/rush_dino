@@ -19,9 +19,10 @@
 //!   or model fields;
 //! - a task is admitted into a conversation bound to another project or none;
 //! - a task credential reaches initial admission or any legacy route, works
-//!   for another task, survives rotation, or falls back to the operator
-//!   secret when it fails (with HMAC on or off); the CLI reads a task
-//!   credential from its environment;
+//!   for another task, survives rotation or a restart, is renewed without
+//!   the signed operator, or falls back to the operator secret when it
+//!   fails (with HMAC on or off); the CLI reads a task credential from its
+//!   environment;
 //! - concurrent invocations exceed the task's admission limit, or the limit,
 //!   deadline or consumption reset on restart or re-activation;
 //! - a pinned Epoch/catalog outranks deadline expiry or run abort;
@@ -1005,7 +1006,8 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     );
     assert!(global > 0);
 
-    // Restart on the same database with HMAC off.
+    // Restart on the same database: pre-restart credentials stop working
+    // and the operator renews live tasks through their admission receipts.
     let before_restart = count(
         &db,
         "SELECT COUNT(*) FROM runtime_runs WHERE conversation_id != ?",
@@ -1014,9 +1016,21 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     .await;
     phases.push(db_counts(&db, "before-restart").await);
     server.stop().await;
-    let open_config = write_home(home, port, false, SECRET, Some(&llm_base));
-    let _server = start_server(home, open_config).await;
-    let (status, survived) = Http::task(port, &t2_token)
+    let config = rushdino_common::AppConfig::load_from_path(&home.join("config.toml")).unwrap();
+    let server = start_server(home, config).await;
+    let (status, revoked) = Http::task(port, &t2_token)
+        .invoke("system.health", 1, json!({}))
+        .await;
+    ev.record(
+        "A15.restart-revokes",
+        "http",
+        json!({"status": status, "body": revoked}),
+    );
+    assert_eq!(status, 401, "a restart revokes task credentials: {revoked}");
+    let t1_renewed = support::renew(&http, home, &t1).await;
+    let t2_renewed = support::renew(&http, home, &t2).await;
+    let t1_http = Http::task(port, &t1_renewed);
+    let (status, survived) = Http::task(port, &t2_renewed)
         .invoke(
             "artifact.put",
             1,
@@ -1045,41 +1059,10 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         rejoined["data"]["consumed"]["admissions"].as_i64()
             > after["data"]["consumed"]["admissions"].as_i64()
     );
-    let (status, legacy) = t1_http.get("/api/config").await;
-    assert_eq!(
-        status, 403,
-        "task credential on a legacy route with HMAC off: {legacy}"
-    );
-    let (status, admit) = t1_http
-        .post(
-            "/api/commands/v1/tasks",
-            &admission(&uuid::Uuid::new_v4().to_string(), quiet.clone()),
-        )
-        .await;
-    assert_eq!(status, 403, "{admit}");
-    assert_error(&admit, "capability_denied");
-    let (status, anonymous) = Http::new(port, None)
-        .post(
-            "/api/commands/v1/tasks",
-            &admission(&uuid::Uuid::new_v4().to_string(), quiet.clone()),
-        )
-        .await;
-    assert_eq!(status, 401, "{anonymous}");
     let (status, _) = Http::task(port, &retry_token)
         .invoke("catalog.list", 1, json!({}))
         .await;
     assert_eq!(status, 401);
-    let (status, open_bogus) = Http::task(port, "rdtask_bogus")
-        .invoke("system.health", 1, json!({}))
-        .await;
-    ev.record(
-        "A28.no-fallback-hmac-off",
-        "http",
-        json!({"status": status, "body": open_bogus}),
-    );
-    assert_eq!(status, 401, "{open_bogus}");
-    let (status, open_task) = t1_http.invoke("system.health", 1, json!({})).await;
-    assert_eq!(status, 200, "{open_task}");
     let after_restart = count(
         &db,
         "SELECT COUNT(*) FROM runtime_runs WHERE conversation_id != ?",
@@ -1090,8 +1073,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     phases.push(db_counts(&db, "after-restart").await);
 
     // Deleting a project keeps its history and ends its tasks' authority.
-    let open = Http::new(port, None);
-    let (status, deleted) = open
+    let (status, deleted) = http
         .send("DELETE", &format!("/api/projects/{p2}"), None)
         .await;
     ev.record(
@@ -1100,10 +1082,10 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         json!({"status": status, "body": deleted}),
     );
     assert_eq!(status, 200, "{deleted}");
-    let (status, kept) = open.get(&format!("/api/conversations/{c2}")).await;
+    let (status, kept) = http.get(&format!("/api/conversations/{c2}")).await;
     assert_eq!(status, 200, "{kept}");
     assert_eq!(kept["projectId"], Value::Null);
-    let (status, orphaned) = Http::task(port, &t2_token)
+    let (status, orphaned) = Http::task(port, &t2_renewed)
         .invoke("system.health", 1, json!({}))
         .await;
     ev.record(
@@ -1117,6 +1099,57 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         orphaned["error"]["details"]["reason"],
         "project_binding_removed"
     );
+
+    // HMAC off: no operator exists to renew a credential, and a task
+    // credential never reaches a legacy route or falls back to the secret.
+    server.stop().await;
+    let open_config = write_home(home, port, false, SECRET, Some(&llm_base));
+    let _server = start_server(home, open_config).await;
+    let (status, legacy) = t1_http.get("/api/config").await;
+    assert_eq!(
+        status, 403,
+        "task credential on a legacy route with HMAC off: {legacy}"
+    );
+    let (status, admit) = t1_http
+        .post(
+            "/api/commands/v1/tasks",
+            &admission(&uuid::Uuid::new_v4().to_string(), quiet.clone()),
+        )
+        .await;
+    assert_eq!(status, 401, "{admit}");
+    let (status, anonymous) = Http::new(port, None)
+        .post(
+            "/api/commands/v1/tasks",
+            &admission(&uuid::Uuid::new_v4().to_string(), quiet.clone()),
+        )
+        .await;
+    assert_eq!(status, 401, "{anonymous}");
+    let (status, open_bogus) = Http::task(port, "rdtask_bogus")
+        .invoke("system.health", 1, json!({}))
+        .await;
+    ev.record(
+        "A28.no-fallback-hmac-off",
+        "http",
+        json!({"status": status, "body": open_bogus}),
+    );
+    assert_eq!(status, 401, "{open_bogus}");
+    let (status, open_task) = t1_http.invoke("system.health", 1, json!({})).await;
+    ev.record(
+        "A15.hmac-off-revoked",
+        "http",
+        json!({"status": status, "body": open_task}),
+    );
+    assert_eq!(status, 401, "a pre-restart credential is refused: {open_task}");
+    let t1_request: String =
+        sqlx::query_scalar("SELECT request_id FROM command_task_admissions WHERE task_id = ?")
+            .bind(&t1)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let (status, unrenewed) = http
+        .get(&format!("/api/commands/v1/receipts/{t1_request}"))
+        .await;
+    assert_eq!(status, 401, "no operator renews with HMAC off: {unrenewed}");
     let (status, empty) = Http::task(port, "")
         .invoke("system.health", 1, json!({}))
         .await;
@@ -1134,7 +1167,15 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
 
     // Redaction: no credential appears anywhere in the evidence.
     let transcript = redact(&ev.transcript());
-    for canary in [SECRET, PROVIDER_KEY, &t1_token, &retry_token, &t2_token] {
+    for canary in [
+        SECRET,
+        PROVIDER_KEY,
+        &t1_token,
+        &retry_token,
+        &t2_token,
+        &t1_renewed,
+        &t2_renewed,
+    ] {
         assert!(!transcript.contains(canary), "credential leaked");
     }
     for entry in &journal(client) {

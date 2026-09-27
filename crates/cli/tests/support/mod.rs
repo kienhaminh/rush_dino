@@ -336,6 +336,29 @@ impl Http {
     }
 }
 
+/// A restart revokes every task credential; the operator renews a live
+/// task's binding through its admission receipt, found by request ID.
+pub async fn renew(operator: &Http, home: &Path, task_id: &str) -> String {
+    let db = sqlx::SqlitePool::connect(&format!("sqlite://{}", home.join("data.db").display()))
+        .await
+        .expect("open db");
+    let request: String =
+        sqlx::query_scalar("SELECT request_id FROM command_task_admissions WHERE task_id = ?")
+            .bind(task_id)
+            .fetch_one(&db)
+            .await
+            .expect("admission request");
+    db.close().await;
+    let (status, receipt) = operator
+        .get(&format!("/api/commands/v1/receipts/{request}"))
+        .await;
+    assert_eq!(status, 202, "{receipt}");
+    receipt["data"]["credential"]["token"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no renewed credential: {receipt}"))
+        .to_owned()
+}
+
 pub fn stable(envelope: &Value, volatile: &[&str]) -> Value {
     let mut envelope = envelope.clone();
     for key in volatile {

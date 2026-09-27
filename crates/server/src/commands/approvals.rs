@@ -751,6 +751,7 @@ impl Approvals {
 
     async fn release(&self, call: &Invocation<'_>, record: &Record) -> Result<Value, CommandError> {
         let binding = self.live_task(call, record).await?;
+        call.tasks.check_continuable(&binding.task_id).await?;
         let stored: CommandRequest = record
             .request
             .as_deref()

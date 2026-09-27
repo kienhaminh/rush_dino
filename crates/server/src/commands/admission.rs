@@ -387,7 +387,12 @@ impl CommandService {
             })?;
         let task_id: String = row.get("task_id");
         receipt.replayed = true;
-        receipt.data["credential"] = self.tasks.rotate_credential(&task_id).await?;
+        let binding = self.tasks.for_operator(&task_id).await?;
+        receipt.data["credential"] = match self.tasks.check_live(&binding).await {
+            Ok(()) => self.tasks.rotate_credential(&task_id).await?,
+            Err(_) => Value::Null,
+        };
+        receipt.data["state"] = json!(self.tasks.standing(&task_id).await?.state);
         Ok(Some(receipt))
     }
 }

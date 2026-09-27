@@ -8,7 +8,7 @@ use rushdino_common::commands::{CommandError, ErrorCode};
 use serde_json::{json, Value};
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 
-use crate::commands::tasks::now;
+use crate::commands::tasks::{now, MAY_ACT};
 
 pub(crate) const TERMINAL: [&str; 5] = ["succeeded", "failed", "expired", "cancelled", "unknown"];
 const OBSERVED: [&str; 2] = ["running", "cancel_requested"];
@@ -51,6 +51,8 @@ pub(crate) struct Observation {
     pub stderr_bytes: i64,
     pub truncated: bool,
     pub input_closed: bool,
+    /// Why a domain ended while no Supervisor observed it.
+    pub ended: Option<String>,
 }
 
 /// The terminal state a confirmed stop settles to, by its reason.
@@ -86,6 +88,9 @@ impl Observation {
             "stopped" => stopped(stop_reason.as_deref()),
             _ => "unknown",
         };
+        let ended = (phase == "lost")
+            .then(|| status["stop"]["ended"].as_str().map(str::to_owned))
+            .flatten();
         Self {
             state,
             exit,
@@ -96,6 +101,7 @@ impl Observation {
             stderr_bytes: status["stderrBytes"].as_i64().unwrap_or(0),
             truncated: status["truncated"] == true,
             input_closed: status["session"]["closed"] == true,
+            ended,
         }
     }
 }
@@ -135,9 +141,10 @@ impl ExecutionStore {
         &self.pool
     }
 
-    /// Commits the intent unless the task has unconfirmed cleanup or, for a
-    /// process, holds `max_active` processes; both counts and the insert
-    /// share one transaction. A script worker holds no process slot.
+    /// Commits the intent unless an earlier execution of the task may still
+    /// act after it settled or, for a process, the task holds `max_active`
+    /// processes; both counts and the insert share one transaction. A script
+    /// worker holds no process slot.
     pub(crate) async fn admit_intent(
         &self,
         intent: &Intent<'_>,
@@ -149,11 +156,11 @@ impl ExecutionStore {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(store_error)?;
-        let held = sqlx::query(
-            "SELECT COALESCE(SUM(kind = 'process' AND state IN ('queued', 'running', 'cancel_requested')), 0) AS active, \
-             COALESCE(SUM(state = 'unknown' AND COALESCE(cleanup, '') != 'confirmed_stopped'), 0) AS unconfirmed \
-             FROM command_executions WHERE task_id = ?",
-        )
+        let held = sqlx::query(&format!(
+            "SELECT COALESCE(SUM(e.kind = 'process' AND e.state IN ('queued', 'running', 'cancel_requested')), 0) AS active, \
+             COALESCE(SUM(e.state NOT IN ('queued', 'running', 'cancel_requested') AND {MAY_ACT}), 0) AS unconfirmed \
+             FROM command_executions e WHERE e.task_id = ?"
+        ))
         .bind(intent.task_id)
         .fetch_one(&mut *tx)
         .await
@@ -522,7 +529,7 @@ impl ExecutionStore {
         tx.commit().await.map_err(store_error)
     }
 
-    fn changed(&self) {
+    pub(crate) fn changed(&self) {
         self.changes.send_modify(|n| *n += 1);
     }
 
@@ -542,65 +549,163 @@ impl ExecutionStore {
             .ok_or_else(|| not_found(id))
     }
 
-    /// Executions a previous server left unsettled. Unlaunched intents
-    /// become unknown; launched ones are handed back for observation.
-    pub(crate) async fn reconcile(&self) -> Result<Vec<(String, String)>, sqlx::Error> {
-        let stale = sqlx::query(
-            "SELECT id, task_id, request_id, invocation_id, kind, state, launch FROM command_executions \
+    /// Executions a previous server left unsettled.
+    pub(crate) async fn stale(&self) -> Result<Vec<Stale>, sqlx::Error> {
+        let rows = sqlx::query(
+            "SELECT id, task_id, request_id, invocation_id, kind = 'script' AS script, \
+             launch IS NOT NULL AS launched, created_at FROM command_executions \
              WHERE state IN ('queued', 'running', 'cancel_requested') AND server_boot != ?",
         )
         .bind(&self.boot)
         .fetch_all(self.pool.as_ref())
         .await?;
-        let mut resumed = Vec::new();
-        for row in stale {
-            let id: String = row.get("id");
-            let task_id: String = row.get("task_id");
-            let state: String = row.get("state");
-            let launched = row.get::<Option<String>, _>("launch").is_some();
-            if launched {
-                resumed.push((id.clone(), task_id.clone()));
-            } else {
-                self.record_outcome(&id, "unknown", &json!({"outcome": "unknown", "reason": "server_restarted_before_launch_receipt"}))
-                    .await;
-            }
-            let command = if row.get::<String, _>("kind") == "script" {
-                "exec.script"
-            } else {
-                "exec.process"
-            };
-            let mut receipt = rushdino_common::commands::CommandResult::failed(
-                Some(command.into()),
-                Some(1),
-                Some(row.get("request_id")),
-                CommandError::new(
-                    ErrorCode::ExecutionFailed,
-                    "the server stopped before this launch was acknowledged",
+        Ok(rows
+            .iter()
+            .map(|row| Stale {
+                id: row.get("id"),
+                task_id: row.get("task_id"),
+                request_id: row.get("request_id"),
+                invocation_id: row.get("invocation_id"),
+                script: row.get("script"),
+                launched: row.get("launched"),
+                created_ms: chrono::DateTime::parse_from_rfc3339(
+                    &row.get::<String, _>("created_at"),
                 )
-                .with_details(json!({"executionId": id, "state": if launched { "running" } else { "unknown" }})),
-            );
-            receipt.status = if launched {
-                receipt.error = None;
-                receipt.data = json!({"executionId": id, "state": state});
-                rushdino_common::commands::CommandStatus::Accepted
-            } else {
-                rushdino_common::commands::CommandStatus::Unknown
-            };
-            receipt.execution_id = Some(id.clone());
-            receipt.invocation_id = Some(row.get("invocation_id"));
-            sqlx::query(
-                "UPDATE command_invocations SET state = 'settled', result = ?, settled_at = ? \
-                 WHERE task_id = ? AND request_id = ? AND result IS NULL",
-            )
-            .bind(serde_json::to_string(&receipt).unwrap_or_default())
-            .bind(now())
-            .bind(&task_id)
-            .bind(row.get::<String, _>("request_id"))
-            .execute(self.pool.as_ref())
-            .await?;
-        }
-        Ok(resumed)
+                .map_or(0, |at| at.timestamp_millis()),
+            })
+            .collect())
     }
+
+    /// Settles an intent that never launched, as the Supervisor's intact
+    /// journal proves; nothing of it can act.
+    pub(crate) async fn record_not_launched(&self, id: &str, evidence: &Value) {
+        let now = now();
+        if let Err(error) = sqlx::query(
+            "UPDATE command_executions SET state = 'failed', version = version + 1, launch = ?, \
+             cleanup = 'confirmed_stopped', settled_at = ?, updated_at = ? \
+             WHERE id = ? AND state IN ('queued', 'cancel_requested') AND launch IS NULL",
+        )
+        .bind(json!({"outcome": "not_launched", "evidence": evidence}).to_string())
+        .bind(&now)
+        .bind(&now)
+        .bind(id)
+        .execute(self.pool.as_ref())
+        .await
+        {
+            tracing::error!(%error, id, "execution outcome was not recorded");
+        }
+        self.changed();
+    }
+
+    /// Settles an execution whose ownership cannot be verified: its effects
+    /// are unknown and its members may still act.
+    pub(crate) async fn record_unverifiable(&self, id: &str, reason: &str) {
+        let now = now();
+        if let Err(error) = sqlx::query(
+            "UPDATE command_executions SET state = 'unknown', version = version + 1, \
+             launch = json_set(COALESCE(launch, '{\"outcome\":\"unknown\"}'), '$.observation', ?), \
+             cleanup = 'unconfirmed', settled_at = ?, updated_at = ? \
+             WHERE id = ? AND state IN ('queued', 'running', 'cancel_requested')",
+        )
+        .bind(reason)
+        .bind(&now)
+        .bind(&now)
+        .bind(id)
+        .execute(self.pool.as_ref())
+        .await
+        {
+            tracing::error!(%error, id, "execution outcome was not recorded");
+        }
+        self.changed();
+    }
+
+    /// Marks a task whose execution was interrupted; it continues only
+    /// once nothing it launched can act and an agent resumes it.
+    pub(crate) async fn interrupt(&self, task_id: &str) {
+        if let Err(error) = sqlx::query(
+            "UPDATE command_tasks SET interrupted_at = COALESCE(interrupted_at, ?), updated_at = ? \
+             WHERE id = ?",
+        )
+        .bind(now())
+        .bind(now())
+        .bind(task_id)
+        .execute(self.pool.as_ref())
+        .await
+        {
+            tracing::error!(%error, task_id, "task interruption was not recorded");
+        }
+        self.changed();
+    }
+
+    /// The receipt of a launch whose reply a previous server lost: the
+    /// execution it found, or its explicit failure or unknown outcome.
+    pub(crate) async fn settle_recovered(&self, stale: &Stale, outcome: Recovered<'_>) {
+        use rushdino_common::commands::{CommandResult, CommandStatus};
+        let command = if stale.script {
+            "exec.script"
+        } else {
+            "exec.process"
+        };
+        let mut receipt = CommandResult::failed(
+            Some(command.into()),
+            Some(1),
+            Some(stale.request_id.clone()),
+            CommandError::new(
+                ErrorCode::ExecutionFailed,
+                "the server stopped before this launch was acknowledged",
+            )
+            .with_details(json!({"executionId": stale.id, "state": "unknown"})),
+        );
+        match outcome {
+            Recovered::Launched(state) => {
+                receipt.error = None;
+                receipt.status = CommandStatus::Accepted;
+                receipt.data = json!({"executionId": stale.id, "state": state});
+            }
+            Recovered::NotLaunched => {
+                receipt.error = Some(
+                    CommandError::new(
+                        ErrorCode::ExecutionFailed,
+                        "the server stopped before this launch started; it never ran",
+                    )
+                    .with_details(json!({"executionId": stale.id, "state": "failed"})),
+                );
+            }
+            Recovered::Unknown => receipt.status = CommandStatus::Unknown,
+        }
+        receipt.execution_id = Some(stale.id.clone());
+        receipt.invocation_id = Some(stale.invocation_id.clone());
+        if let Err(error) = sqlx::query(
+            "UPDATE command_invocations SET state = 'settled', result = ?, settled_at = ? \
+             WHERE task_id = ? AND request_id = ? AND result IS NULL",
+        )
+        .bind(serde_json::to_string(&receipt).unwrap_or_default())
+        .bind(now())
+        .bind(&stale.task_id)
+        .bind(&stale.request_id)
+        .execute(self.pool.as_ref())
+        .await
+        {
+            tracing::error!(%error, id = stale.id, "recovered receipt was not recorded");
+        }
+    }
+}
+
+/// An execution a previous server left unsettled.
+pub(crate) struct Stale {
+    pub id: String,
+    pub task_id: String,
+    pub request_id: String,
+    pub invocation_id: String,
+    pub script: bool,
+    pub launched: bool,
+    pub created_ms: i64,
+}
+
+pub(crate) enum Recovered<'a> {
+    Launched(&'a str),
+    NotLaunched,
+    Unknown,
 }
 
 /// One bounded page of a stream file, starting at `offset`.

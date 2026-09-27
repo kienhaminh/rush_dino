@@ -496,6 +496,11 @@ async fn command_approvals_are_durable_operator_only_and_release_once() {
     );
 
     server = restart(server, &home, 300, port, &llm, &helper, &read_roots).await;
+    let (status, revoked) = call(&th1, "system.health", &rid(), json!({})).await;
+    assert_eq!(status, 401, "a restart revokes task credentials: {revoked}");
+    let t1_token = support::renew(&http, &home, &t1.id).await;
+    tokens.push(t1_token.clone());
+    let th1 = Http::task(port, &t1_token);
     let after = get_approval(&http, &a1_id).await;
     ev.record("A13.after-restart", "http", after.clone());
     assert_eq!(after["state"], "pending");

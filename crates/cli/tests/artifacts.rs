@@ -1065,6 +1065,8 @@ async fn artifacts_are_immutable_scoped_bounded_and_recoverable() {
         .collect();
     let config = AppConfig::load_from_path(&home.join("config.toml")).unwrap();
     let _server = start_server(home, config).await;
+    let ah = Http::task(port, &support::renew(&http, home, &a.id).await);
+    let bh = Http::task(port, &support::renew(&http, home, &b.id).await);
     let after_files: BTreeSet<String> = files(&home.join("command-artifacts"))
         .iter()
         .map(|p| p.strip_prefix(home).unwrap().display().to_string())

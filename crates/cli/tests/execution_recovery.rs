@@ -125,6 +125,21 @@ int main(int argc, char **argv) {
 
 const TREE_ROLES: [&str; 4] = ["root", "child", "orphan", "pgroup"];
 
+const CHECKS: [&str; 12] = [
+    "A15 server loss journaled within 6 s of the last valid contact; domains keep running",
+    "A15 combined server and Supervisor loss: running domains adopted by label with their output, stopped on request",
+    "A15 a stop pending or a deadline passed while nothing ran is enforced at adoption",
+    "A15 a Supervisor killed mid-stop finishes the stop with its reason and never revives the domain",
+    "A15 lost launch receipt recovered from the journal; same-ID retry returns it; no second prepare",
+    "A15 intent without a prepare record fails as not launched only under an intact, older journal",
+    "A15 prepare without members, a foreign boot and a corrupt journal stay unknown; only the last may still act",
+    "A15 pre-start task credentials fail; the operator renews live tasks; a cancelled task gets none",
+    "A15 a run rolled back before queue entry is failed at restart, never replayed, one task and run",
+    "A29 only the operator reconciles; success needs an authenticated clean exit; no relaunch",
+    "A29 replay, changed payload and stale versions; abandon keeps holds while a member may act",
+    "A29 recovery evidence pinned until confirmed stop; held task spend unchanged; tasks await the agent",
+];
+
 /// Counts completions per task; a run whose objective holds `HANG` never
 /// gets an answer, so its spend stays reserved when the server goes away.
 #[derive(Clone, Default)]
@@ -448,7 +463,7 @@ async fn lose_receipt(db: &SqlitePool, id: &str) {
 fn probe(home: &Path, task: &str, body: Value) -> Value {
     let dir = sv_home(home, task);
     let key = std::fs::read(dir.join("supervisor.key")).unwrap();
-    rushdino_supervisor::protocol::request(&dir.join("c"), &key, body, Duration::from_secs(5))
+    rushdino_supervisor::protocol::request(&dir.join("c"), &key, body, Duration::from_secs(5), None)
         .expect("probe reply")
 }
 
@@ -1645,6 +1660,7 @@ async fn interrupted_executions_recover_and_reconcile_without_replay() {
             ("cessation.jsonl", cessation.iter().map(|c| format!("{c}\n")).collect()),
             ("reconciliations.jsonl", reconciliations),
             ("executions.jsonl", scrub(&executions, &canaries)),
+            ("checks.txt", CHECKS.join("\n") + "\n"),
         ],
     );
     for file in std::fs::read_dir(&dir).unwrap().flatten() {
