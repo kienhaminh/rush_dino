@@ -7,9 +7,9 @@ SDK 26.2, rustc 1.93.1, Apple clang 17.0.0. Scenarios and budgets were declared 
 `scripts/`), 12 MiB, 2,416 checksummed files.
 
 **Decision: FIXTURE_PASS for ad-hoc and Apple Development + hardened runtime on this
-host; Developer ID/notarized is HARNESS_LIMITED (no Developer ID certificate or notary
-profile).** All review budgets are met, launch and memory with wide margins; build
-overhead is within host noise. Recommendation below.
+host. The distribution mode is ad-hoc signed, not notarized (operator decision,
+2026-09-27: free public release without a Developer ID).** All review budgets are met,
+launch and memory with wide margins; build overhead is within host noise. Recommendation below.
 
 ## What was packaged
 
@@ -116,9 +116,9 @@ preflight spawn if tuning is ever needed; no budget requires it now.
 
 | Mode | Status |
 | --- | --- |
-| macOS 26.5.2 arm64, ad-hoc | FIXTURE_PASS (local development only; ad-hoc code is not distributable) |
+| macOS 26.5.2 arm64, ad-hoc | FIXTURE_PASS; distribution mode |
 | macOS 26.5.2 arm64, Apple Development + hardened runtime | FIXTURE_PASS |
-| Developer ID Application + notarization | HARNESS_LIMITED: no certificate or notary profile. Notarization's treatment of private SPI and `sandbox-exec` is unverified; no claim either way |
+| Developer ID Application + notarization | Not used for distribution; not tested |
 | Other macOS versions, Intel, macOS 27 | Not tested; unsupported until qualified |
 
 ## Supported APIs relied on
@@ -137,8 +137,10 @@ The native primitive is the Seatbelt label (deny-default SBPL plus a per-executi
 (#139 decision). It is technically viable on macOS 26 arm64 with large budget margins.
 Before M1 is opened:
 
-1. Qualify Developer ID + notarization with real credentials: rerun `qualify.py` with a
-   Developer ID mode added to `package.py`, then notarize and staple the bundle.
+1. Ship ad-hoc signed without notarization. Downloaded copies are quarantined, so the
+   operator allows the app once in System Settings › Privacy & Security (or clears
+   `com.apple.quarantine`), and each release has a new cdhash, so TCC grants may be
+   asked for again after an update.
 2. Accept the private-SPI and deprecated-`sandbox-exec` risk explicitly (operator
    decision), with a runtime self-test that reports `sandbox_unavailable` if any API stops
    behaving as measured.
@@ -165,14 +167,13 @@ remains #107.
 | L08 | Ignore graceful signals, close FDs, flood output, stall controller | S03 `pressure-flood`, `channels-probe`, `ipc-malformed`; stop is forced (0 s grace), so graceful-signal handling is not exercised | PASS (forced stop) |
 | L09 | Restart between intent, launch, ack, terminal persistence | S03 `crash-*` five points | PASS |
 | L10 | Stale generation/handle, cross-task, reused PID | S03 `ipc-stale`, S02 stale audit-token and pid-reuse checks, sentinel in every case | PASS |
-| L11 | Backend missing, setup/signing failure | S03 `helper-*`, S04 identity cases | PASS (ad-hoc/development); Developer ID HARNESS_LIMITED |
+| L11 | Backend missing, setup/signing failure | S03 `helper-*`, S04 identity cases | PASS |
 | L12 | Failure to confirm cleanup | S03 `cleanup-unconfirmed`, `helper-scanner-missing`, journal failure, `stale-boot` | PASS |
 | L13 | Launch through another local service | S02 delegation (`launchctl`, allowed names), S01 delegation | PASS |
-| L14 | H02 confinement and useful coding in packaged mode | S01 probe rerun on this host PASS; supervised clang build in the packaged helper; SwiftPM known incompatible | PARTIAL: S01 fixtures not driven through the packaged helper (handed off); Developer ID HARNESS_LIMITED |
+| L14 | H02 confinement and useful coding in packaged mode | S01 probe rerun on this host PASS; supervised clang build in the packaged helper; SwiftPM known incompatible | PARTIAL: S01 fixtures not driven through the packaged helper (handed off) |
 | — | Sleep/resume | #142 C30 not yet run | OPEN |
 
-#92 cannot pass on this evidence alone: L14 is partial, sleep/resume is open, and the
-distribution mode is HARNESS_LIMITED.
+#92 cannot pass on this evidence alone: L14 is partial and sleep/resume is open.
 
 ## Replay
 
