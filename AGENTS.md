@@ -85,5 +85,6 @@ Branch from an up-to-date `dev`; PRs target `dev` (`main` is release-only). Pick
 - `<topic>`: short kebab-case, e.g. `feat/plan-retries`, `fix/macos-sidebar-collapse`.
 - `<scope>`: the crate or area touched, without the `rushdino-` prefix: `orchestration`, `server`, `agent`, `macos`, `providers`, `cli`, ...
 - Subject: imperative, lowercase, no trailing period, under ~72 chars. Body explains *why* when not obvious.
+- Before every push, run the CI gate from "Build and verify".
 - One logical change per commit; a branch that mixes a fix into a feature gets two commits, each with its own type.
 - Breaking change to config, API, or DB schema: `feat(<scope>)!: ...` plus a `BREAKING CHANGE:` footer.
