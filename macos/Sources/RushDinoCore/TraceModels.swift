@@ -2,6 +2,7 @@ import Foundation
 
 public enum TraceSpanKind: Hashable, Sendable, Decodable {
     case request, planRun, nodeAttempt, delegation, codingAgentRun, llmCall, toolCall, control
+    case command, script, process
     case unknown(String)
 
     public init(rawValue: String) {
@@ -14,6 +15,9 @@ public enum TraceSpanKind: Hashable, Sendable, Decodable {
         case "llm_call": self = .llmCall
         case "tool_call": self = .toolCall
         case "control": self = .control
+        case "command": self = .command
+        case "script": self = .script
+        case "process": self = .process
         default: self = .unknown(rawValue)
         }
     }
@@ -32,6 +36,9 @@ public enum TraceSpanKind: Hashable, Sendable, Decodable {
         case .llmCall: "llm_call"
         case .toolCall: "tool_call"
         case .control: "control"
+        case .command: "command"
+        case .script: "script"
+        case .process: "process"
         case .unknown(let raw): raw
         }
     }
@@ -46,6 +53,9 @@ public enum TraceSpanKind: Hashable, Sendable, Decodable {
         case .llmCall: "LLM call"
         case .toolCall: "Tool call"
         case .control: "Control"
+        case .command: "Command"
+        case .script: "Script"
+        case .process: "Process"
         case .unknown(let raw): raw.replacingOccurrences(of: "_", with: " ").capitalized
         }
     }

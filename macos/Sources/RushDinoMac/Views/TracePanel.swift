@@ -456,6 +456,9 @@ private func kindSymbol(_ kind: TraceSpanKind) -> String {
     case .llmCall: "sparkles"
     case .toolCall: "wrench.and.screwdriver"
     case .control: "hand.raised"
+    case .command: "terminal"
+    case .script: "curlybraces"
+    case .process: "gearshape.2"
     case .unknown: "circle.dotted"
     }
 }

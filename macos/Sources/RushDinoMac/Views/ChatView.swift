@@ -145,7 +145,10 @@ struct ChatView: View {
                             stopped: agent.messageIDs.contains(where: store.stoppedMessageIDs.contains),
                             askAgain: idle && turn.id == turns.last?.id
                                 ? lastUser.map { user in { store.sendMessage(user.content) } } : nil,
-                            openTrace: agent.traceId == nil ? nil : { store.openTrace(for: agent) }
+                            openTrace: agent.traceId == nil ? nil : { store.openTrace(for: agent) },
+                            inspectTask: { task, execution in
+                                store.openTaskActivity(taskID: task, executionID: execution)
+                            }
                         )
                     }
                 }

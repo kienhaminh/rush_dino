@@ -118,6 +118,9 @@ final class AppStore {
 
     /// Open trace panel; `nil` when closed.
     var traceTarget: TraceTarget?
+    var taskActivityTarget: TaskActivityTarget?
+    /// Latest event cursor a socket notice reported per command task.
+    var commandEventCursors: [String: Int] = [:]
 
     var metricsReport: MetricsResponse?
     var metricsRange: MetricsRange = .week
@@ -598,6 +601,8 @@ final class AppStore {
             approvalQueue.removeAll { $0.requestId == requestId }
         case .commandApprovalChanged:
             Task { await loadDecisions() }
+        case .commandEvent(let taskId, let cursor):
+            commandEventCursors[taskId] = max(cursor, commandEventCursors[taskId] ?? 0)
         case .inputRequest(let request):
             if !pendingInputRequests.contains(where: { $0.requestId == request.requestId }) {
                 pendingInputRequests.append(request)

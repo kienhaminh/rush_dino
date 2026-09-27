@@ -132,6 +132,13 @@ struct RootView: View {
                     .frame(minWidth: 1080, idealWidth: 1240, minHeight: 620, idealHeight: 760)
             }
         }
+        .sheet(item: $store.taskActivityTarget) { target in
+            if let api = store.api {
+                TaskActivityPanel(store: store, api: api, target: target)
+                    .hintHost()
+                    .frame(minWidth: 980, idealWidth: 1160, minHeight: 600, idealHeight: 740)
+            }
+        }
         .hintHost()
         .enableHotReload()
     }
