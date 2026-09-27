@@ -12,7 +12,7 @@ func tokenAnalyticsRoundTrip(_ api: APIClient) async throws {
     func check(_ condition: Bool, _ message: String) throws {
         if !condition { throw APIError(message: "token analytics: \(message)") }
     }
-    let mock = try SmokeMockProvider(reply: analyticsReply)
+    let mock = try SmokeMockProvider { analyticsReply($0) }
     let port = try await mock.start()
     defer { mock.stop() }
     let base = "http://127.0.0.1:\(port)/v1"

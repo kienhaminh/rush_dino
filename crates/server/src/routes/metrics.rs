@@ -191,6 +191,10 @@ impl Window {
     }
 }
 
+pub(super) fn window_start(range: &str, offset_minutes: i32, now: DateTime<Utc>) -> Result<String> {
+    Window::new(range, offset_minutes, now).map(|(window, _)| window.since)
+}
+
 pub async fn get_metrics(
     State(state): State<AppState>,
     Query(query): Query<MetricsQuery>,

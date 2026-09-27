@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import RushDinoCore
 
@@ -5,14 +6,27 @@ import RushDinoCore
 /// the chat socket, and exit 0 on success. Used by `scripts/build-and-run.sh smoke`.
 enum SmokeTest {
     static func runAndExit() -> Never {
+        let environment = ProcessInfo.processInfo.environment
+        if environment["RUSHDINO_HERD_ARTIFACT_DIR"] == nil && environment["RUSHDINO_PAGES_ARTIFACT_DIR"] == nil
+            && environment["RUSHDINO_PROMPT_CACHE_ARTIFACT"] == nil {
+            Task.detached { exit(await run()) }
+            dispatchMain()
+        }
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
         Task.detached { exit(await run()) }
-        dispatchMain()
+        app.run()
+        fatalError("Smoke application stopped before completion")
     }
 
     private static func run() async -> Int32 {
         var backend: BackendProcess?
         defer { backend?.stop() }
         do {
+            if ProcessInfo.processInfo.environment["RUSHDINO_PROMPT_CACHE_ARTIFACT"] != nil {
+                try await renderPromptCacheArtifact()
+                return 0
+            }
             backend = try await BackendProcess.start()
             guard let backend else { return 1 }
             print("smoke: server healthy at \(backend.baseURL)")

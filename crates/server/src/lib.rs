@@ -154,6 +154,10 @@ pub async fn build_app_with_state(
         .route("/api/logs", get(routes::logs::get_logs))
         .route("/api/metrics", get(routes::metrics::get_metrics))
         .route(
+            "/api/metrics/prompt-cache",
+            get(routes::metrics_prompt_cache::get_prompt_cache),
+        )
+        .route(
             "/api/metrics/compare",
             get(routes::metrics_compare::compare),
         )
