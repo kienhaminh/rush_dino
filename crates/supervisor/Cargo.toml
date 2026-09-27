@@ -1,0 +1,26 @@
+[package]
+name = "rushdino-supervisor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "rushdino_supervisor"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rushdino-supervisor"
+path = "src/main.rs"
+
+[dependencies]
+hex.workspace = true
+hmac = "0.12"
+libc = "0.2"
+serde_json.workspace = true
+sha2.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rquickjs = "=0.11.0"
+
+[dev-dependencies]
+tempfile = "3"

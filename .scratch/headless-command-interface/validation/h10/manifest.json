@@ -1,0 +1,14 @@
+{
+  "approvalTtlSecs": [
+    600,
+    300,
+    2
+  ],
+  "arch": "aarch64",
+  "backend": "process_supervisor (Seatbelt)",
+  "commit": "e5f4feff05e82ad5b8326252f19ebad18f3754bf",
+  "llm": "recorded /v1/chat/completions",
+  "os": "macos",
+  "scenario": "H10 durable command approvals (A13, A14, A08)",
+  "serverLifetimes": 3
+}

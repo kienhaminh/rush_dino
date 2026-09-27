@@ -9,7 +9,8 @@
 //! Failure modes this guards:
 //! - an LLM path bypasses the ledger, so shown spend is below real spend;
 //! - estimated usage is settled as actual usage;
-//! - a denied Plan node fails the Plan instead of pausing it;
+//! - a denied Plan node fails the Plan instead of pausing it, or pauses it
+//!   without a `plan_paused` control Span under the Plan run;
 //! - Resume or availableActions only accept the operator `paused` reason;
 //! - the cap is read once at startup, so raising it does not unblock work;
 //! - cron still reaches the provider at the cap, or skips without a reason;
@@ -20,21 +21,18 @@ use crate::support;
 use std::{
     path::Path,
     sync::{Arc, Mutex},
-    time::Duration,
 };
 
 use axum::{extract::State, routing::post, Json, Router};
-use futures::{SinkExt, StreamExt};
 use rushdino_common::{
     config::{AuthMethod, LimitsConfig, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
-use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
 use serde_json::{json, Value};
-use tokio::net::TcpListener;
-use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{client::IntoClientRequest, Message},
+use support::{
+    server::wait_until,
+    signed::{serve, Signed},
+    two_part_plan::{plan_graph, text_of, verification},
 };
 
 const MODEL: &str = "gpt-6-astra";
@@ -64,54 +62,6 @@ impl Served {
 }
 
 type Log = Arc<Mutex<Served>>;
-
-fn text_of(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect::<Vec<_>>()
-            .join(""),
-        _ => String::new(),
-    }
-}
-
-fn plan_graph() -> Value {
-    json!({
-        "schemaVersion": 2,
-        "objective": "Write a two-part note",
-        "criteria": ["Part A is written", "Part B is written"],
-        "maxConcurrency": 1,
-        "nodes": [
-            {"id": "a", "capability": "agent", "instructions": "Write part A.", "dependsOn": [], "inputs": [], "outputs": ["part-a"], "timeoutSeconds": 60, "maxAttempts": 1},
-            {"id": "b", "capability": "agent", "instructions": "Write part B.", "dependsOn": ["a"], "inputs": ["part-a"], "outputs": ["part-b"], "timeoutSeconds": 60, "maxAttempts": 1}
-        ]
-    })
-}
-
-fn verification(user: &str) -> String {
-    let request: Value = serde_json::from_str(user).expect("node request JSON");
-    let outputs = request["inputs"]["outputs"].as_object().expect("outputs");
-    let criteria: Vec<Value> = request["criteria"]
-        .as_array()
-        .expect("criteria")
-        .iter()
-        .map(|criterion| {
-            let node = if criterion.as_str().unwrap_or_default().contains("Part A") {
-                "a"
-            } else {
-                "b"
-            };
-            json!({
-                "criterion": criterion,
-                "passed": true,
-                "evidence": [{"nodeId": node, "quote": outputs[node]}],
-            })
-        })
-        .collect();
-    json!({"passed": true, "criteria": criteria, "summary": "Both parts are written."}).to_string()
-}
 
 enum Reply {
     Text(String),
@@ -193,120 +143,6 @@ async fn mock_completions(State(log): State<Log>, Json(body): Json<Value>) -> St
     format!("data: {delta}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
 }
 
-async fn serve(app: Router) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
-    format!("http://{addr}")
-}
-
-fn authorization(method: &str, path: &str, body: &[u8]) -> String {
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("clock after epoch")
-        .as_secs();
-    let nonce = uuid::Uuid::new_v4().to_string();
-    let signature = compute_hmac(
-        SECRET.as_bytes(),
-        &canonical_message(timestamp, &nonce, method, path, body),
-    );
-    format!("HMAC-SHA256 {timestamp}.{nonce}.{signature}")
-}
-
-async fn turn(base: &str, message: &str) -> Value {
-    let ws_url = base.replacen("http://", "ws://", 1) + "/api/ws/chat";
-    let mut request = ws_url.into_client_request().expect("websocket request");
-    request.headers_mut().insert(
-        "authorization",
-        authorization("GET", "/api/ws/chat", b"").parse().unwrap(),
-    );
-    let (mut socket, _) = connect_async(request).await.expect("connect websocket");
-    socket
-        .send(Message::Text(
-            json!({"conversation_id": "desktop", "message": message}).to_string(),
-        ))
-        .await
-        .expect("send chat");
-    let reply = tokio::time::timeout(Duration::from_secs(20), async {
-        while let Some(Ok(frame)) = socket.next().await {
-            let Message::Text(text) = frame else { continue };
-            let payload: Value = serde_json::from_str(&text).unwrap_or_default();
-            match payload["type"].as_str() {
-                Some("assistant_message") if payload.get("plan_id").is_none() => return payload,
-                Some("error") => panic!("chat failed: {payload}"),
-                _ => {}
-            }
-        }
-        panic!("socket closed before the reply");
-    })
-    .await
-    .expect("reply within timeout");
-    let _ = socket.close(None).await;
-    reply
-}
-
-fn path_of(url: &str) -> String {
-    let path = url.splitn(4, '/').nth(3).unwrap_or_default();
-    format!("/{}", path.split('?').next().unwrap_or_default())
-}
-
-async fn get(client: &reqwest::Client, url: String) -> Value {
-    let response = client
-        .get(&url)
-        .header("authorization", authorization("GET", &path_of(&url), b""))
-        .send()
-        .await
-        .expect("GET");
-    assert!(
-        response.status().is_success(),
-        "GET {url}: {}",
-        response.status()
-    );
-    response.json().await.expect("JSON body")
-}
-
-async fn send(
-    client: &reqwest::Client,
-    method: reqwest::Method,
-    url: String,
-    body: Value,
-) -> Value {
-    let bytes = serde_json::to_vec(&body).expect("serialize body");
-    let response = client
-        .request(method.clone(), &url)
-        .header("content-type", "application/json")
-        .header(
-            "authorization",
-            authorization(method.as_str(), &path_of(&url), &bytes),
-        )
-        .body(bytes)
-        .send()
-        .await
-        .expect("request");
-    let status = response.status();
-    let body: Value = response.json().await.unwrap_or(Value::Null);
-    assert!(status.is_success(), "{url}: {status} {body}");
-    body
-}
-
-async fn wait_for_plan(client: &reqwest::Client, base: &str, plan: &str, state: &str) -> Value {
-    for _ in 0..200 {
-        let detail = get(client, format!("{base}/api/plans/{plan}")).await;
-        if detail["state"] == state {
-            return detail;
-        }
-        assert!(
-            !matches!(
-                detail["state"].as_str(),
-                Some("failed" | "cancelled" | "unknown")
-            ),
-            "plan ended early: {detail}"
-        );
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    panic!("plan {plan} never reached {state}");
-}
-
 fn assert_ledger_matches(limits: &Value, log: &Log) {
     let served = log.lock().unwrap().cost();
     let global = &limits["caps"][0];
@@ -346,6 +182,7 @@ async fn run(home: &Path) -> Value {
     config.knowledge_graph.enabled = true;
     config.limits = LimitsConfig {
         daily_usd_global: Some(0.5),
+        ..Default::default()
     };
     let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.to_owned()),
@@ -361,39 +198,37 @@ async fn run(home: &Path) -> Value {
         },
     );
     let app = support::build_test_app(home, config, credentials).await;
-    let base = serve(app).await;
-    let client = reqwest::Client::new();
+    let api = Signed::new(serve(app).await, SECRET);
 
-    let cron = send(
-        &client,
-        reqwest::Method::POST,
-        format!("{base}/api/cron"),
-        json!({
-            "name": "Budget cron",
-            "schedule": {"kind": "every", "interval_seconds": 3600},
-            "target": {"kind": "agent_turn", "message": "cron ping", "title": "Budget cron"},
-            "enabled": true
-        }),
-    )
-    .await;
+    let cron = api
+        .send(
+            reqwest::Method::POST,
+            "/api/cron",
+            json!({
+                "name": "Budget cron",
+                "schedule": {"kind": "every", "interval_seconds": 3600},
+                "target": {"kind": "agent_turn", "message": "cron ping", "title": "Budget cron"},
+                "enabled": true
+            }),
+        )
+        .await;
     let cron_id = cron["id"].as_str().expect("cron id").to_owned();
 
-    turn(&base, "draft plan").await;
-    let plans = get(&client, format!("{base}/api/plans")).await;
+    api.turn("desktop", "draft plan").await;
+    let plans = api.get("/api/plans").await;
     let plan = plans["items"][0]["planId"]
         .as_str()
         .expect("plan id")
         .to_owned();
     let version = plans["items"][0]["planVersion"].clone();
-    send(
-        &client,
+    api.send(
         reqwest::Method::POST,
-        format!("{base}/api/plans/{plan}/commands"),
+        &format!("/api/plans/{plan}/commands"),
         json!({"action": "start", "commandId": "spend-start", "expectedVersion": version}),
     )
     .await;
 
-    let paused = wait_for_plan(&client, &base, &plan, "waiting_for_input").await;
+    let paused = api.wait_for_plan(&plan, "waiting_for_input").await;
     let kg_before_cap = log.lock().unwrap().count("kg");
     assert!(kg_before_cap > 0, "knowledge graph extraction never ran");
     assert_eq!(paused["reason"], "budget_exhausted", "{paused}");
@@ -404,18 +239,37 @@ async fn run(home: &Path) -> Value {
             .contains(&json!("resume")),
         "{paused}"
     );
+    let pause_span = wait_until("the plan_paused control span", || async {
+        let plan_trace = api.get(&format!("/api/traces/trace_{plan}")).await;
+        plan_trace["spans"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|span| span["kind"] == "control" && span["name"] == "plan_paused")
+            .cloned()
+    })
+    .await;
+    assert_eq!(
+        pause_span["attributes"]["reason"], "budget_exhausted",
+        "{pause_span}"
+    );
+    assert_eq!(pause_span["planId"], plan.as_str(), "{pause_span}");
+    assert_eq!(
+        pause_span["parentSpanId"],
+        format!("plan_run_{plan}"),
+        "{pause_span}"
+    );
     let attempts = paused["attempts"].as_array().unwrap();
     assert_eq!(attempts.len(), 1, "node b must not start: {paused}");
     assert_eq!(attempts[0]["status"], "succeeded", "{paused}");
 
-    send(
-        &client,
+    api.send(
         reqwest::Method::POST,
-        format!("{base}/api/cron/{cron_id}/run"),
+        &format!("/api/cron/{cron_id}/run"),
         json!({}),
     )
     .await;
-    let runs = get(&client, format!("{base}/api/cron/{cron_id}/runs")).await;
+    let runs = api.get(&format!("/api/cron/{cron_id}/runs")).await;
     let cron_run = runs["items"][0].clone();
     assert_eq!(cron_run["status"], "blocked", "{runs}");
     assert!(
@@ -430,17 +284,17 @@ async fn run(home: &Path) -> Value {
         "cron reached the provider"
     );
 
-    let warned = turn(&base, "hello again").await;
+    let warned = api.turn("desktop", "hello again").await;
     assert_eq!(warned["budgetExceeded"], true, "{warned}");
     assert_eq!(warned["content"], "Still here.", "{warned}");
 
-    let over_http = send(
-        &client,
-        reqwest::Method::POST,
-        format!("{base}/api/chat"),
-        json!({"message": "hello over http", "conversation_id": "desktop"}),
-    )
-    .await;
+    let over_http = api
+        .send(
+            reqwest::Method::POST,
+            "/api/chat",
+            json!({"message": "hello over http", "conversation_id": "desktop"}),
+        )
+        .await;
     assert_eq!(over_http["budgetExceeded"], true, "{over_http}");
     assert_eq!(over_http["content"], "Still here.", "{over_http}");
     assert_eq!(
@@ -449,30 +303,26 @@ async fn run(home: &Path) -> Value {
         "background extraction reached the provider past the cap"
     );
 
-    let at_cap = get(&client, format!("{base}/api/limits/today")).await;
+    let at_cap = api.get("/api/limits/today").await;
     assert_eq!(at_cap["caps"][0]["capUsd"], 0.5, "{at_cap}");
     assert_eq!(at_cap["caps"][0]["exceeded"], true, "{at_cap}");
     assert_ledger_matches(&at_cap, &log);
 
-    send(
-        &client,
+    api.send(
         reqwest::Method::PATCH,
-        format!("{base}/api/config"),
+        "/api/config",
         json!({"limits": {"daily_usd_global": 100.0}}),
     )
     .await;
-    let resume = send(
-        &client,
-        reqwest::Method::POST,
-        format!("{base}/api/plans/{plan}/commands"),
+    let resume = api.send(reqwest::Method::POST, &format!("/api/plans/{plan}/commands"),
         json!({"action": "resume", "commandId": "spend-resume", "expectedVersion": paused["planVersion"]}),
     )
     .await;
     assert_eq!(resume["state"], "executing", "{resume}");
-    let completed = wait_for_plan(&client, &base, &plan, "completed").await;
+    let completed = api.wait_for_plan(&plan, "completed").await;
     assert_eq!(completed["reason"], "criteria_verified", "{completed}");
 
-    let after = get(&client, format!("{base}/api/limits/today")).await;
+    let after = api.get("/api/limits/today").await;
     assert_eq!(after["caps"][0]["exceeded"], false, "{after}");
     assert_ledger_matches(&after, &log);
 
@@ -480,6 +330,7 @@ async fn run(home: &Path) -> Value {
     json!({
         "planId": plan,
         "pausedPlan": {"state": paused["state"], "reason": paused["reason"], "availableActions": paused["availableActions"]},
+        "pauseSpan": pause_span,
         "cronRun": cron_run,
         "interactiveWarning": {"websocket": warned["budgetExceeded"], "http": over_http["budgetExceeded"]},
         "limitsAtCap": at_cap,

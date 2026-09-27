@@ -1,0 +1,17 @@
+{
+  "name": "controls-sentinel",
+  "nonce": "068a09fbfd3879b31c176daa",
+  "label": "org.rushdino.validation.label.068a09fbfd3879b31c176daa",
+  "control": "org.rushdino.validation.control.068a09fbfd3879b31c176daa",
+  "t0": 1790451302,
+  "directory": "/private/tmp/rushdino-s03-59hc0z6v/loss-controller/controls-sentinel",
+  "mode": "sleeper",
+  "confined": false,
+  "profile": "/Users/kien.ha/orca/workspaces/RushDino/h02-l06-l14/.scratch/seatbelt-supervisor/validation/h02/run-20260926T193306Z/adhoc/s03/loss-controller/controls-sentinel.sb",
+  "profile_sha256": "bfb71f4492f031bbc50ce34ded5d291355ba39f8780967600799be9d9f48b933",
+  "argv": [
+    "/private/tmp/rushdino-s03-59hc0z6v/loss-controller/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-s03-59hc0z6v/loss-controller/controls-sentinel"
+  ]
+}

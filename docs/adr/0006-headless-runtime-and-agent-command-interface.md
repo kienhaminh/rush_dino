@@ -98,6 +98,7 @@ labels identify when a scope is introduced; they do not grant agent access.
 | `skill` | Discover execution guidance: `list`, `get` | Visible skill versions and the run's prompt snapshot | Expansion |
 | `approval` | Request or inspect decisions: `request`, `get`; operator decisions: `resolve` | Caller-owned requests; resolution requires an authenticated operator | Core request path in coding; wider discovery later |
 | `system` | Inspect runtime health and perform administration: `health`, `status`, `configure`, `stop` | Redacted diagnostics; configuration and lifecycle mutations require operator authority | Diagnostics as needed; administration with background lifecycle |
+| `machine` | Inspect the host and its disk usage, and clear regenerable caches: `status`, `usage`, `scan`, `cleanup` | Host-wide load, memory, disk, processes and folder sizes; starting a scan and cleanup require operator authority | Expansion |
 
 Keep launch and lifecycle operations distinct: `exec` creates an execution,
 `execution` controls that execution, and `plan` controls durable orchestration.

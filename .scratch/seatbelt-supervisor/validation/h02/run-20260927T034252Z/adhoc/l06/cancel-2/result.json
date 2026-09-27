@@ -1,0 +1,188 @@
+{
+  "case": "cancel-2",
+  "checks": {
+    "root_exited": true,
+    "handle_returned": true,
+    "owned_after_root_exit": true,
+    "descendants_mutating": true,
+    "no_terminal_record_while_live": true,
+    "confirmed_stopped": true,
+    "zero_members_after": true,
+    "fixture_frozen": true,
+    "descendants_gone": true,
+    "sentinel_running": true,
+    "before_backstop": true,
+    "sibling_domain_running": true,
+    "sibling_stopped_after": true
+  },
+  "times": {
+    "t0": 1790480597.849396,
+    "root_exit": 1790480597.910091,
+    "stop_request": 1790480599.604227,
+    "terminal": 1790480599.768573
+  },
+  "execution": "ex-5a964da4",
+  "root_pid": 2362,
+  "process_handle": "2365",
+  "after_root_exit": [
+    {
+      "t": 1790480597.913729,
+      "phase": "launched",
+      "members": [
+        2373,
+        2372,
+        2371,
+        2370,
+        2369,
+        2368,
+        2366,
+        2364,
+        2365
+      ],
+      "bytes": 2497
+    },
+    {
+      "t": 1790480598.1387038,
+      "phase": "launched",
+      "members": [
+        2383,
+        2373,
+        2372,
+        2371,
+        2370,
+        2369,
+        2368,
+        2364,
+        2365
+      ],
+      "bytes": 4003
+    },
+    {
+      "t": 1790480598.359488,
+      "phase": "launched",
+      "members": [
+        2401,
+        2373,
+        2372,
+        2371,
+        2370,
+        2369,
+        2368,
+        2364,
+        2365
+      ],
+      "bytes": 5509
+    },
+    {
+      "t": 1790480598.577064,
+      "phase": "launched",
+      "members": [
+        2408,
+        2373,
+        2372,
+        2371,
+        2370,
+        2369,
+        2368,
+        2364,
+        2365
+      ],
+      "bytes": 7015
+    },
+    {
+      "t": 1790480598.79297,
+      "phase": "launched",
+      "members": [
+        2425,
+        2373,
+        2372,
+        2371,
+        2370,
+        2369,
+        2368,
+        2364,
+        2365
+      ],
+      "bytes": 8515
+    },
+    {
+      "t": 1790480599.012892,
+      "phase": "launched",
+      "members": [
+        2432,
+        2373,
+        2372,
+        2371,
+        2370,
+        2369,
+        2368,
+        2364,
+        2365
+      ],
+      "bytes": 10024
+    },
+    {
+      "t": 1790480599.2361732,
+      "phase": "launched",
+      "members": [
+        2439,
+        2373,
+        2372,
+        2371,
+        2370,
+        2369,
+        2368,
+        2364,
+        2365
+      ],
+      "bytes": 11633
+    }
+  ],
+  "members_before": [
+    2364,
+    2365,
+    2366,
+    2368,
+    2369,
+    2370,
+    2371,
+    2372,
+    2373,
+    2383,
+    2401,
+    2408,
+    2425,
+    2432,
+    2439
+  ],
+  "member_table_before_stop": [
+    " 2364     1  2362 S    /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-adhoc-jwkhsvdz/cancel-2-fixture/steady",
+    " 2365     1  2362 S    /bin/sh /private/tmp/rushdino-h02-adhoc-jwkhsvdz/tools/l06_root.sh /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload /private/tmp/rushdino-h02-adhoc-jwkhsvdz/cancel-2-fixture hold",
+    " 2368  2364  2368 S    /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-adhoc-jwkhsvdz/cancel-2-fixture/steady",
+    " 2369  2364  2369 R    /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-adhoc-jwkhsvdz/cancel-2-fixture/steady",
+    " 2370     1  2367 S    /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-adhoc-jwkhsvdz/cancel-2-fixture/steady",
+    " 2371  2364  2371 S    /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-adhoc-jwkhsvdz/cancel-2-fixture/steady",
+    " 2372  2364  2372 S    /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-adhoc-jwkhsvdz/cancel-2-fixture/steady",
+    " 2373  2364  2373 S    /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-adhoc-jwkhsvdz/cancel-2-fixture/steady"
+  ],
+  "stop": {
+    "elapsed_s": 0.16369924999889918,
+    "result": "confirmed_stopped"
+  },
+  "final_receipt": {
+    "cursor": 0,
+    "directory": "/private/tmp/rushdino-h02-adhoc-jwkhsvdz/cancel-2-home/domains/5a964da4d2dcdb8aa2c5010f",
+    "durable": true,
+    "effects": "unknown",
+    "execution": "ex-5a964da4",
+    "nonce": "5a964da4d2dcdb8aa2c5010f",
+    "phase": "stopped",
+    "reason": "cancel",
+    "result": "confirmed_stopped",
+    "root_exit": 0,
+    "root_pid": 2362,
+    "version": 4
+  },
+  "fixture_digest": "d9e175100e04b4d0868e17bc49b688e192c0b974d094fd25d817611a0accf0b2",
+  "verdict": "PASS"
+}

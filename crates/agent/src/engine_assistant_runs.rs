@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::{
     engine::{AgentConfig, AssistantRunJob, AssistantRunOverrides, WsStreamEvent},
-    engine_bootstrap::{resolve_skills_for_prompt, system_message, title_from, user_message},
+    engine_bootstrap::{title_from, user_message},
     react_loop::{run_react_loop, run_react_loop_streaming, StreamingEvent},
     runtime::{
         AgentRuntime, AssistantRunParams, RunCounts, RunDetail, RunListFilter, RunOriginMetadata,
@@ -66,6 +66,7 @@ impl crate::engine::AgentEngine {
                 thinking_level_override: None,
                 ws_event_tx: None,
                 completion_tx: Some(result_tx),
+                task_id: None,
             },
         );
 
@@ -131,6 +132,7 @@ impl crate::engine::AgentEngine {
                 thinking_level_override: overrides.thinking_level,
                 ws_event_tx: Some(event_tx),
                 completion_tx: None,
+                task_id: None,
             },
         );
 
@@ -218,7 +220,7 @@ impl crate::engine::AgentEngine {
         self.runtime.record_event(run_id, event_type, message).await
     }
 
-    async fn execute_assistant_run(self: Arc<Self>, mut job: AssistantRunJob) {
+    pub(crate) async fn execute_assistant_run(self: Arc<Self>, mut job: AssistantRunJob) {
         loop {
             let run_id = job.run_id.clone();
             let session_id = job.session_id.clone();
@@ -228,23 +230,42 @@ impl crate::engine::AgentEngine {
             let model = job.model.clone();
             let thinking_level_override = job.thinking_level_override.clone();
             let ws_event_tx = job.ws_event_tx.clone();
-            let spend = crate::spend::SpendScope::new(
-                self.spend.clone(),
-                crate::spend::Origin::Interactive,
-                Some(conversation_id.clone()),
-            );
+            let spend = match &job.task_id {
+                Some(task_id) => crate::spend::SpendScope::new(
+                    self.spend.clone(),
+                    crate::spend::Origin::Task,
+                    Some(task_id.clone()),
+                ),
+                None => crate::spend::SpendScope::new(
+                    self.spend.clone(),
+                    crate::spend::Origin::Interactive,
+                    Some(conversation_id.clone()),
+                ),
+            };
+            let scope = match self.conversation.get_conversation(&conversation_id).await {
+                Ok(conversation) => Some(crate::project_scope::of_conversation(
+                    conversation.project_id,
+                )),
+                Err(err) => {
+                    tracing::warn!(run_id = %run_id, "run conversation lookup failed: {err}");
+                    None
+                }
+            };
             let result = crate::spend::scoped(
                 spend.clone(),
-                self.execute_assistant_with_runtime(
-                    &run_id,
-                    &session_id,
-                    &conversation_id,
-                    &user_input,
-                    provider_override,
-                    &job.provider_name,
-                    &model,
-                    thinking_level_override,
-                    ws_event_tx.clone(),
+                crate::project_scope::within(
+                    scope,
+                    self.execute_assistant_with_runtime(
+                        &run_id,
+                        &session_id,
+                        &conversation_id,
+                        &user_input,
+                        provider_override,
+                        &job.provider_name,
+                        &model,
+                        thinking_level_override,
+                        ws_event_tx.clone(),
+                    ),
                 ),
             )
             .await;
@@ -365,9 +386,41 @@ impl crate::engine::AgentEngine {
         thinking_level_override: Option<rushdino_providers::types::ThinkingLevel>,
         ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
     ) -> Result<ChatResponse> {
-        let (messages, persist_offset) = self
-            .prepare_assistant_turn(conversation_id, user_input, provider_name, model)
-            .await?;
+        let auth_method_db = match self.auth_method {
+            rushdino_common::config::AuthMethod::ApiKey => "apikey",
+            rushdino_common::config::AuthMethod::OAuth => "oauth",
+            rushdino_common::config::AuthMethod::None => "none",
+        };
+        let turn_trace_id = self
+            .runtime
+            .get_run(run_id)
+            .await
+            .ok()
+            .and_then(|snapshot| snapshot.trace_id)
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        let trace = crate::tracing::TraceContext::new(
+            self.tracer.clone(),
+            turn_trace_id,
+            Some(conversation_id.to_owned()),
+            provider_name,
+            model,
+            auth_method_db,
+            Some(user_input),
+        );
+        let prepared = crate::tracing::scope::within(
+            Some(&trace),
+            self.prepare_assistant_turn(conversation_id, user_input, provider_name, model),
+        )
+        .await;
+        let (messages, user_msg_id, epoch_id) = match prepared {
+            Ok(prepared) => prepared,
+            Err(err) => {
+                trace.finish_error(Some(&err.to_string()));
+                return Err(err);
+            }
+        };
+        trace.bind_epoch(&epoch_id);
+        let history_ids = crate::epoch::history_ids(&messages);
 
         let (internal_tx, internal_rx) = mpsc::channel(128);
         let runtime = self.runtime.clone();
@@ -393,6 +446,7 @@ impl crate::engine::AgentEngine {
             run_id: Some(run_id.clone()),
             delegation_depth: 0,
             workspace_override: None,
+            root_run_id: None,
             parent_context: None,
             ws_event_tx: ws_event_tx.clone(),
         };
@@ -404,27 +458,6 @@ impl crate::engine::AgentEngine {
             ..self.config.clone()
         };
         let provider = provider_override.unwrap_or_else(|| self.provider.clone());
-        let auth_method_db = match self.auth_method {
-            rushdino_common::config::AuthMethod::ApiKey => "apikey",
-            rushdino_common::config::AuthMethod::OAuth => "oauth",
-            rushdino_common::config::AuthMethod::None => "none",
-        };
-        let turn_trace_id = self
-            .runtime
-            .get_run(&run_id)
-            .await
-            .ok()
-            .and_then(|snapshot| snapshot.trace_id)
-            .unwrap_or_else(|| Uuid::new_v4().to_string());
-        let trace = crate::tracing::TraceContext::new(
-            self.tracer.clone(),
-            turn_trace_id,
-            Some(conversation_id.clone()),
-            provider_name,
-            model,
-            auth_method_db,
-            Some(user_input),
-        );
         let result = if ws_event_tx.is_some() {
             with_tool_execution_context(
                 tool_context,
@@ -436,7 +469,7 @@ impl crate::engine::AgentEngine {
                     &effective_config,
                     internal_tx,
                     Some(run_id.as_str()),
-                    Some(trace.as_ref()),
+                    Some(&trace),
                 ),
             )
             .await
@@ -451,7 +484,7 @@ impl crate::engine::AgentEngine {
                     &effective_config,
                     Some(internal_tx),
                     Some(run_id.as_str()),
-                    Some(trace.as_ref()),
+                    Some(&trace),
                 ),
             )
             .await
@@ -461,14 +494,25 @@ impl crate::engine::AgentEngine {
             Ok((response, _, _)) => trace.finish_ok(Some(&response.content)),
             Err(err) => trace.finish_error(Some(&err.to_string())),
         }
+        self.tracer
+            .link_message(&trace.trace_id, &user_msg_id, &conversation_id)
+            .await;
         let (response, all_messages, _timing) = result?;
         let _ = forwarder.await;
-        self.persist_assistant_turn(
-            conversation_id.as_str(),
-            persist_offset,
-            &all_messages,
-            &response,
-            trace.as_ref(),
+        if crate::epoch::history_compacted(&history_ids, &all_messages) {
+            self.persist_compaction(&conversation_id, &history_ids, &user_msg_id, &all_messages)
+                .await?;
+            self.rebind_epoch(&conversation_id).await;
+        }
+        crate::tracing::scope::within(
+            Some(&trace),
+            self.persist_assistant_turn(
+                conversation_id.as_str(),
+                &user_msg_id,
+                &all_messages,
+                &response,
+                trace.as_ref(),
+            ),
         )
         .await?;
         Ok(response)
@@ -480,7 +524,7 @@ impl crate::engine::AgentEngine {
         user_input: &str,
         provider_name: &str,
         model: &str,
-    ) -> Result<(Vec<Message>, usize)> {
+    ) -> Result<(Vec<Message>, String, String)> {
         let mut messages = self
             .conversation
             .context_messages(conversation_id, &format!("{provider_name}/{model}"))
@@ -491,20 +535,11 @@ impl crate::engine::AgentEngine {
             last.cache_breakpoint = Some(true);
         }
 
-        let skills = resolve_skills_for_prompt(self.skill_manager.as_ref()).await;
-        messages.insert(
-            0,
-            system_message(
-                &self.config,
-                self.memory.as_ref(),
-                skills,
-                self.session_ctx.as_ref(),
-                &self.agent_manager.list(),
-            ),
-        );
+        let epoch = self.conversation_epoch(conversation_id).await?;
+        messages.insert(0, epoch.system_message());
 
         let (graph_context, memory_context) = tokio::join!(
-            self.build_graph_context_message(user_input, Some(conversation_id)),
+            self.build_graph_context_message(user_input),
             self.build_memory_context_message(user_input)
         );
         let mut ephemeral_parts = Vec::new();
@@ -534,21 +569,53 @@ impl crate::engine::AgentEngine {
             .await?;
         self.maybe_ingest_message("conversation_message", &user_msg)
             .await;
+        let user_msg_id = user_msg.id.clone();
         messages.push(user_msg);
+        Ok((messages, user_msg_id, epoch.id))
+    }
 
-        let persist_offset = messages.len();
-        Ok((messages, persist_offset))
+    async fn persist_compaction(
+        &self,
+        conversation_id: &str,
+        history_ids: &[String],
+        user_msg_id: &str,
+        all_messages: &[Message],
+    ) -> Result<()> {
+        let persisted = |m: &&Message| m.id == user_msg_id || history_ids.contains(&m.id);
+        let summary = all_messages
+            .iter()
+            .filter(|m| !persisted(m))
+            .find_map(crate::compaction::summary_of);
+        let start = all_messages.iter().find(persisted);
+        match (summary, start) {
+            (Some(summary), Some(start)) => {
+                self.conversation
+                    .compact_context(conversation_id, summary, &start.id)
+                    .await
+            }
+            _ => {
+                tracing::warn!(
+                    conversation_id,
+                    "compaction kept no stored message; not persisted"
+                );
+                Ok(())
+            }
+        }
     }
 
     async fn persist_assistant_turn(
         &self,
         conversation_id: &str,
-        persist_offset: usize,
+        user_msg_id: &str,
         all_messages: &[Message],
         response: &ChatResponse,
         trace: &crate::tracing::TraceContext,
     ) -> Result<()> {
-        for message in all_messages.iter().skip(persist_offset) {
+        let start = all_messages
+            .iter()
+            .position(|m| m.id == user_msg_id)
+            .map_or(all_messages.len(), |i| i + 1);
+        for message in &all_messages[start..] {
             if message.is_ephemeral == Some(true) {
                 continue;
             }

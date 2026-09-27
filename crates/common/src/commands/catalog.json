@@ -1,0 +1,6051 @@
+{
+  "catalogVersion": 1,
+  "scopes": [
+    {
+      "id": "catalog",
+      "purpose": "Discover scopes and command contracts.",
+      "resourceBoundary": "Contracts visible to the caller; no execution authority.",
+      "delivery": "coding",
+      "neighbors": [
+        {
+          "scope": "system",
+          "distinction": "system reports runtime health; catalog documents what commands exist."
+        },
+        {
+          "scope": "skill",
+          "distinction": "skill returns execution guidance; catalog returns command contracts."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Which commands can edit project files?",
+          "scope": "catalog"
+        },
+        {
+          "request": "Show the contract for files.patch",
+          "scope": "catalog"
+        }
+      ]
+    },
+    {
+      "id": "files",
+      "purpose": "Find, read, and edit project files.",
+      "resourceBoundary": "Selected workspace roots and explicitly granted paths.",
+      "delivery": "coding",
+      "neighbors": [
+        {
+          "scope": "workspace",
+          "distinction": "workspace inspects or isolates a whole checkout; files touches single files."
+        },
+        {
+          "scope": "plan",
+          "distinction": "plan.patch revises a task graph, files.patch edits source files."
+        },
+        {
+          "scope": "playbook",
+          "distinction": "playbook.patch revises an unpublished constraint draft, not a file."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Replace the typo in src/lib.rs",
+          "scope": "files"
+        },
+        {
+          "request": "Find every TODO in the project",
+          "scope": "files"
+        }
+      ]
+    },
+    {
+      "id": "workspace",
+      "purpose": "Inspect, isolate and integrate code changes.",
+      "resourceBoundary": "Assigned project checkout, isolated workspace, and integration target.",
+      "delivery": "coding",
+      "neighbors": [
+        {
+          "scope": "files",
+          "distinction": "files reads and edits individual files inside a workspace."
+        },
+        {
+          "scope": "exec",
+          "distinction": "exec runs builds or tests inside a workspace."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Show what changed in the checkout",
+          "scope": "workspace"
+        },
+        {
+          "request": "Apply the isolated diff to my checkout",
+          "scope": "workspace"
+        }
+      ]
+    },
+    {
+      "id": "exec",
+      "purpose": "Launch a program or agent-authored script.",
+      "resourceBoundary": "Task grants, working directory, environment, network scope, and execution limits.",
+      "delivery": "coding",
+      "neighbors": [
+        {
+          "scope": "execution",
+          "distinction": "execution observes or controls an execution that exec created."
+        },
+        {
+          "scope": "plan",
+          "distinction": "plan controls durable orchestration; exec never starts Plan nodes."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Run cargo test in the project",
+          "scope": "exec"
+        },
+        {
+          "request": "Run this script that composes file reads",
+          "scope": "exec"
+        }
+      ]
+    },
+    {
+      "id": "execution",
+      "purpose": "Observe and control an existing execution.",
+      "resourceBoundary": "Execution and process session IDs owned by or explicitly shared with the caller.",
+      "delivery": "coding",
+      "neighbors": [
+        {
+          "scope": "exec",
+          "distinction": "exec creates executions; execution only observes and controls them."
+        },
+        {
+          "scope": "plan",
+          "distinction": "cancelling an execution does not cancel its parent Plan."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Is the test run finished yet?",
+          "scope": "execution"
+        },
+        {
+          "request": "Stop the running build",
+          "scope": "execution"
+        }
+      ]
+    },
+    {
+      "id": "artifact",
+      "purpose": "Store and retrieve bounded outputs.",
+      "resourceBoundary": "Task and project artifacts, visibility, size limits, and retention.",
+      "delivery": "coding",
+      "neighbors": [
+        {
+          "scope": "files",
+          "distinction": "files edits project files; artifacts are immutable runtime evidence."
+        },
+        {
+          "scope": "execution",
+          "distinction": "execution reports lifecycle; artifacts hold its detailed output."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Fetch the full log of the failed test run",
+          "scope": "artifact"
+        },
+        {
+          "request": "Keep this report for later steps",
+          "scope": "artifact"
+        }
+      ]
+    },
+    {
+      "id": "project",
+      "purpose": "Read project context and manage project metadata or bindings.",
+      "resourceBoundary": "Authorized project IDs; folder and membership changes require separate authority.",
+      "delivery": "plan_playbook",
+      "neighbors": [
+        {
+          "scope": "plan",
+          "distinction": "plan coordinates work graphs within a project."
+        },
+        {
+          "scope": "files",
+          "distinction": "files reads project content; project manages its metadata."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Which Playbook is pinned to this project?",
+          "scope": "project"
+        },
+        {
+          "request": "List my projects",
+          "scope": "project"
+        }
+      ]
+    },
+    {
+      "id": "plan",
+      "purpose": "Create and coordinate dynamic Plans.",
+      "resourceBoundary": "Authorized project/conversation, Plan ID, expected version, pinned constraints, and PM role.",
+      "delivery": "plan_playbook",
+      "neighbors": [
+        {
+          "scope": "playbook",
+          "distinction": "playbook authors reusable constraints; plan applies them to one piece of work."
+        },
+        {
+          "scope": "files",
+          "distinction": "files.patch edits source files; plan.patch revises a task graph."
+        },
+        {
+          "scope": "execution",
+          "distinction": "execution controls a process; plan controls durable orchestration."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Retry the failed node in my Plan",
+          "scope": "plan"
+        },
+        {
+          "request": "Add a review step before deploy",
+          "scope": "plan"
+        }
+      ]
+    },
+    {
+      "id": "playbook",
+      "purpose": "Author and version reusable constraints.",
+      "resourceBoundary": "Global library visibility, draft ownership, version, and distinct publish authority.",
+      "delivery": "plan_playbook",
+      "neighbors": [
+        {
+          "scope": "plan",
+          "distinction": "plan instantiates work; playbook defines Stages and Gates."
+        },
+        {
+          "scope": "approval",
+          "distinction": "publishing a Playbook is a separate operator decision."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Draft a release Playbook with a QA Gate",
+          "scope": "playbook"
+        },
+        {
+          "request": "Diff the draft against the published version",
+          "scope": "playbook"
+        }
+      ]
+    },
+    {
+      "id": "agent",
+      "purpose": "Discover specialists and delegate tasks.",
+      "resourceBoundary": "Parent task, permitted agent roles, delegated grants, and allocated budget.",
+      "delivery": "expansion",
+      "neighbors": [
+        {
+          "scope": "execution",
+          "distinction": "delegation returns execution handles managed through execution."
+        },
+        {
+          "scope": "plan",
+          "distinction": "plan builds dependency graphs; agent delegates one task."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Which agent can review Swift code?",
+          "scope": "agent"
+        },
+        {
+          "request": "Delegate the migration to the backend agent",
+          "scope": "agent"
+        }
+      ]
+    },
+    {
+      "id": "conversation",
+      "purpose": "Recall and route messages.",
+      "resourceBoundary": "Authorized conversation IDs and separately granted send targets.",
+      "delivery": "expansion",
+      "neighbors": [
+        {
+          "scope": "memory",
+          "distinction": "memory holds durable facts; conversation holds message history."
+        },
+        {
+          "scope": "agent",
+          "distinction": "agent delegates work; conversation sends messages."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "What did I say about the API yesterday?",
+          "scope": "conversation"
+        },
+        {
+          "request": "Send the summary to the project chat",
+          "scope": "conversation"
+        }
+      ]
+    },
+    {
+      "id": "memory",
+      "purpose": "Recall and update durable facts and their graph.",
+      "resourceBoundary": "Project memory or explicitly granted shared memory and provenance.",
+      "delivery": "expansion",
+      "neighbors": [
+        {
+          "scope": "conversation",
+          "distinction": "conversation recalls messages; memory stores distilled facts."
+        },
+        {
+          "scope": "skill",
+          "distinction": "skill returns procedures; memory returns facts."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Remember that staging uses port 8443",
+          "scope": "memory"
+        },
+        {
+          "request": "What do we know about the billing service?",
+          "scope": "memory"
+        }
+      ]
+    },
+    {
+      "id": "web",
+      "purpose": "Retrieve external information.",
+      "resourceBoundary": "Network grants, allowed destinations, and bounded responses.",
+      "delivery": "expansion",
+      "neighbors": [
+        {
+          "scope": "browser",
+          "distinction": "browser operates an interactive session; web fetches documents."
+        },
+        {
+          "scope": "files",
+          "distinction": "files reads local project content."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Search for the latest tokio release notes",
+          "scope": "web"
+        },
+        {
+          "request": "Fetch this documentation page",
+          "scope": "web"
+        }
+      ]
+    },
+    {
+      "id": "browser",
+      "purpose": "Observe and operate browser sessions.",
+      "resourceBoundary": "Granted browser session, origins, and action permissions.",
+      "delivery": "expansion",
+      "neighbors": [
+        {
+          "scope": "web",
+          "distinction": "web fetches documents without a session."
+        },
+        {
+          "scope": "media",
+          "distinction": "media inspects images; browser navigates pages."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Log in to the dashboard and read the chart",
+          "scope": "browser"
+        },
+        {
+          "request": "Click the deploy button",
+          "scope": "browser"
+        }
+      ]
+    },
+    {
+      "id": "media",
+      "purpose": "Produce or inspect media.",
+      "resourceBoundary": "Granted inputs, output artifacts, provider access, and cost limits.",
+      "delivery": "expansion",
+      "neighbors": [
+        {
+          "scope": "artifact",
+          "distinction": "artifact stores outputs; media produces or inspects them."
+        },
+        {
+          "scope": "browser",
+          "distinction": "browser operates pages rather than producing images."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Generate an icon for the app",
+          "scope": "media"
+        },
+        {
+          "request": "Describe what this screenshot shows",
+          "scope": "media"
+        }
+      ]
+    },
+    {
+      "id": "cron",
+      "purpose": "Inspect and manage scheduled invocations.",
+      "resourceBoundary": "Schedule owner, target project/Plan, and explicit scheduled-run authority.",
+      "delivery": "expansion",
+      "neighbors": [
+        {
+          "scope": "plan",
+          "distinction": "plan runs work now; cron schedules later runs."
+        },
+        {
+          "scope": "execution",
+          "distinction": "execution controls running work, not schedules."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Run the report every Monday",
+          "scope": "cron"
+        },
+        {
+          "request": "Pause the nightly job",
+          "scope": "cron"
+        }
+      ]
+    },
+    {
+      "id": "skill",
+      "purpose": "Discover execution guidance.",
+      "resourceBoundary": "Visible skill versions and the run's prompt snapshot.",
+      "delivery": "expansion",
+      "neighbors": [
+        {
+          "scope": "catalog",
+          "distinction": "catalog documents commands; skill documents procedures."
+        },
+        {
+          "scope": "memory",
+          "distinction": "memory stores facts rather than procedures."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "How do we cut a release?",
+          "scope": "skill"
+        },
+        {
+          "request": "Show the plan-orchestration skill",
+          "scope": "skill"
+        }
+      ]
+    },
+    {
+      "id": "approval",
+      "purpose": "Request or inspect decisions; operators resolve them.",
+      "resourceBoundary": "Caller-owned requests; resolution requires an authenticated operator.",
+      "delivery": "coding_core_path",
+      "neighbors": [
+        {
+          "scope": "system",
+          "distinction": "system administration is operator-only and never requested through approval by a task."
+        },
+        {
+          "scope": "playbook",
+          "distinction": "publishing a Playbook is its own operator decision."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Ask the operator for network access",
+          "scope": "approval"
+        },
+        {
+          "request": "Was my request approved?",
+          "scope": "approval"
+        }
+      ]
+    },
+    {
+      "id": "system",
+      "purpose": "Inspect runtime health and perform administration.",
+      "resourceBoundary": "Redacted diagnostics; configuration and lifecycle mutations require operator authority.",
+      "delivery": "diagnostics_now_administration_with_background_lifecycle",
+      "neighbors": [
+        {
+          "scope": "catalog",
+          "distinction": "catalog documents commands; system reports whether the runtime can run them."
+        },
+        {
+          "scope": "execution",
+          "distinction": "execution reports one execution; system reports the runtime."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Is RushDino healthy?",
+          "scope": "system"
+        },
+        {
+          "request": "Can this runtime run processes right now?",
+          "scope": "system"
+        }
+      ]
+    },
+    {
+      "id": "machine",
+      "purpose": "Inspect the host's resources and disk usage, and clear regenerable caches.",
+      "resourceBoundary": "Host-wide load, memory, disk and processes, and folder sizes on the data volume; starting a disk scan and cleanup require operator authority.",
+      "delivery": "expansion",
+      "neighbors": [
+        {
+          "scope": "system",
+          "distinction": "system reports RushDino's runtime; machine reports the computer it runs on."
+        },
+        {
+          "scope": "files",
+          "distinction": "files edits project files; machine only measures and empties allowlisted cache folders."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Why is my Mac slow right now?",
+          "scope": "machine"
+        },
+        {
+          "request": "What is taking up space on my disk?",
+          "scope": "machine"
+        },
+        {
+          "request": "Which folders take the most space on my disk?",
+          "scope": "machine"
+        }
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "catalog.describe"
+      ],
+      "id": "catalog.list",
+      "scope": "catalog",
+      "purpose": "List command scopes, or the commands of one scope, visible to the caller.",
+      "fits": [
+        "You need to know which scopes or commands exist before choosing one.",
+        "You are routing a request and need the compact scope index."
+      ],
+      "doesNotFit": [
+        "You already know the command id and need its schema; use catalog.describe.",
+        "You want to know whether the runtime is healthy; use system.health."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "catalog.read"
+      ],
+      "resources": [
+        {
+          "resource": "catalog view",
+          "selector": "contracts visible to the authenticated caller"
+        }
+      ],
+      "preconditions": [
+        "the caller is an authenticated operator or an agent run",
+        "a cursor comes from the same caller view"
+      ],
+      "approval": "none; reading the catalog grants no capability",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "On cursor_expired, restart from the first page; on invalid_arguments, correct the input.",
+      "completionSignals": [
+        "status succeeded with data.items",
+        "data.nextCursor is null on the last page"
+      ],
+      "artifactPolicy": "Output is bounded inline; no artifacts.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "description": "List this scope's commands instead of scope summaries."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "nextCursor from the previous page of the same view."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Page size, 1-50 (default 20)."
+          },
+          "availableOnly": {
+            "type": "boolean",
+            "description": "Only executable entries (default true)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "catalogVersion": {
+            "type": "integer"
+          },
+          "catalogHash": {
+            "type": "string"
+          },
+          "viewHash": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "scopes",
+              "commands"
+            ]
+          },
+          "items": {
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "unknown field, wrong type, or limit outside 1-50"
+        },
+        {
+          "code": "unknown_scope",
+          "when": "the scope is not declared"
+        },
+        {
+          "code": "cursor_expired",
+          "when": "the cursor belongs to another view or catalog"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Scopes with executable commands",
+          "arguments": {}
+        },
+        {
+          "description": "Every command of the exec scope, including unavailable ones",
+          "arguments": {
+            "scope": "exec",
+            "availableOnly": false
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "catalog.list"
+      ],
+      "id": "catalog.describe",
+      "scope": "catalog",
+      "purpose": "Return the complete contract of one command, or the index of one scope, with its help and candidate description.",
+      "fits": [
+        "You chose a command and need its inputs, effects, preconditions and completion signals.",
+        "You need a scope's boundary and neighboring scopes to route a request."
+      ],
+      "doesNotFit": [
+        "You do not know which scope applies yet; use catalog.list.",
+        "You want to run the command; invoke it directly with the described contract version."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "catalog.read"
+      ],
+      "resources": [
+        {
+          "resource": "command contract",
+          "selector": "commandId or scope visible to the authenticated caller"
+        }
+      ],
+      "preconditions": [
+        "exactly one of commandId or scope is given",
+        "the command or scope is visible to the caller"
+      ],
+      "approval": "none; a description never grants the capability it declares",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "On unsupported_contract_version, describe without contractVersion to learn the supported one.",
+      "completionSignals": [
+        "status succeeded with data.contract or data.scope",
+        "data.candidate is null when the command cannot execute"
+      ],
+      "artifactPolicy": "Output is bounded inline; no artifacts.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "commandId": {
+            "type": "string",
+            "description": "Canonical command id, e.g. system.health."
+          },
+          "scope": {
+            "type": "string",
+            "description": "Scope id, e.g. files."
+          },
+          "contractVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Exact contract version to describe."
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "catalogVersion": {
+            "type": "integer"
+          },
+          "catalogHash": {
+            "type": "string"
+          },
+          "availability": {
+            "type": "string"
+          },
+          "unavailableReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "contract": {
+            "type": "object"
+          },
+          "scope": {
+            "type": "object"
+          },
+          "commands": {
+            "type": "array"
+          },
+          "help": {
+            "type": "string"
+          },
+          "candidate": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "neither or both of commandId and scope"
+        },
+        {
+          "code": "unknown_command",
+          "when": "the command does not exist or is not visible"
+        },
+        {
+          "code": "unknown_scope",
+          "when": "the scope is not declared"
+        },
+        {
+          "code": "unsupported_contract_version",
+          "when": "the requested version is not compiled in"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Contract of system.health",
+          "arguments": {
+            "commandId": "system.health"
+          }
+        },
+        {
+          "description": "Index of the files scope",
+          "arguments": {
+            "scope": "files"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "system.status"
+      ],
+      "id": "system.health",
+      "scope": "system",
+      "purpose": "Report runtime liveness and which command backends are available, without credentials.",
+      "fits": [
+        "You need to know whether the runtime answers and can run processes or scripts.",
+        "A command returned sandbox_unavailable and you want to confirm the backend state."
+      ],
+      "doesNotFit": [
+        "You need catalog or task status; use system.status.",
+        "You need a command's contract; use catalog.describe."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "system.read"
+      ],
+      "resources": [
+        {
+          "resource": "runtime diagnostics",
+          "selector": "redacted health of the runtime serving the caller"
+        }
+      ],
+      "preconditions": [
+        "the caller is an authenticated operator or an agent run"
+      ],
+      "approval": "none",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "If the transport is unavailable, the runtime is down; start it and retry with the same request.",
+      "completionSignals": [
+        "status succeeded with data.status",
+        "data.backends lists every command backend"
+      ],
+      "artifactPolicy": "Output is bounded inline; no artifacts.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "degraded"
+            ]
+          },
+          "startedAt": {
+            "type": "string"
+          },
+          "backends": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "available": {
+                  "type": "boolean"
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "any argument is supplied"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Check runtime health",
+          "arguments": {}
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "system.health",
+        "catalog.list"
+      ],
+      "id": "system.status",
+      "scope": "system",
+      "purpose": "Report the runtime mode, catalog and backend versions, caller-visible task status and the calling run's project; administration fields are operator-only.",
+      "fits": [
+        "You need the catalog hash or protocol version the runtime serves.",
+        "You need the status of tasks visible to you."
+      ],
+      "doesNotFit": [
+        "You only need liveness; use system.health.",
+        "You want to change configuration; system.configure is operator-only and reserved."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "system.read"
+      ],
+      "resources": [
+        {
+          "resource": "runtime status",
+          "selector": "redacted runtime state plus tasks visible to the caller"
+        }
+      ],
+      "preconditions": [
+        "the caller is an authenticated operator or an agent run"
+      ],
+      "approval": "none",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "On failure, check system.health; status has no side effects to reconcile.",
+      "completionSignals": [
+        "status succeeded with data.mode and data.catalogHash"
+      ],
+      "artifactPolicy": "Output is bounded inline; no artifacts.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "protocolVersion": {
+            "type": "integer"
+          },
+          "catalogVersion": {
+            "type": "integer"
+          },
+          "catalogHash": {
+            "type": "string"
+          },
+          "backends": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "available": {
+                  "type": "boolean"
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "tasks": {
+            "type": "array"
+          },
+          "project": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Project of the calling agent run's conversation; absent for operators."
+          },
+          "administration": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "any argument is supplied"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Show runtime status",
+          "arguments": {}
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "reserved",
+      "audience": "operator",
+      "backend": null,
+      "followUps": [],
+      "id": "system.configure",
+      "scope": "system",
+      "purpose": "Change runtime configuration.",
+      "fits": [
+        "The operator administers the runtime from a trusted terminal."
+      ],
+      "doesNotFit": [
+        "An agent task wants more authority; administration is never a task candidate."
+      ],
+      "effects": [
+        "administration"
+      ],
+      "requiredCapabilities": [
+        "system.administer"
+      ],
+      "resources": [
+        {
+          "resource": "runtime",
+          "selector": "the runtime owned by the authenticated operator"
+        }
+      ],
+      "preconditions": [
+        "the background lifecycle is implemented",
+        "the caller is the authenticated operator"
+      ],
+      "approval": "operator only",
+      "idempotency": "reserved; not executable in this runtime",
+      "recovery": "Use the desktop app or rushdino start/stop until this command is delivered.",
+      "completionSignals": [
+        "reserved: invocation returns command_unavailable"
+      ],
+      "artifactPolicy": "none",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "command_unavailable",
+          "when": "always, until the lifecycle milestone"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Reserved",
+          "arguments": {}
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "reserved",
+      "audience": "operator",
+      "backend": null,
+      "followUps": [],
+      "id": "system.stop",
+      "scope": "system",
+      "purpose": "Stop the runtime service.",
+      "fits": [
+        "The operator administers the runtime from a trusted terminal."
+      ],
+      "doesNotFit": [
+        "An agent task wants more authority; administration is never a task candidate."
+      ],
+      "effects": [
+        "administration"
+      ],
+      "requiredCapabilities": [
+        "system.administer"
+      ],
+      "resources": [
+        {
+          "resource": "runtime",
+          "selector": "the runtime owned by the authenticated operator"
+        }
+      ],
+      "preconditions": [
+        "the background lifecycle is implemented",
+        "the caller is the authenticated operator"
+      ],
+      "approval": "operator only",
+      "idempotency": "reserved; not executable in this runtime",
+      "recovery": "Use the desktop app or rushdino start/stop until this command is delivered.",
+      "completionSignals": [
+        "reserved: invocation returns command_unavailable"
+      ],
+      "artifactPolicy": "none",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "command_unavailable",
+          "when": "always, until the lifecycle milestone"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Reserved",
+          "arguments": {}
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": "process_supervisor",
+      "followUps": [
+        "execution.get",
+        "execution.wait",
+        "execution.input",
+        "execution.cancel"
+      ],
+      "id": "exec.process",
+      "scope": "exec",
+      "purpose": "Launch an exact argv inside a granted workspace under the confined process Supervisor, as a oneshot or a session with piped stdin, and return an execution handle.",
+      "fits": [
+        "You need to build, test or run a project tool inside the task's workspace.",
+        "You need a command's exit status and bounded output, not just a file.",
+        "You need to feed a running program input over several steps; launch it as a session."
+      ],
+      "doesNotFit": [
+        "You only need to read or edit a file; use the files scope.",
+        "The program needs a terminal (PTY); pty mode is not available and a session gives only piped stdin, stdout and stderr.",
+        "You want to change orchestration state; use the plan scope."
+      ],
+      "effects": [
+        "process_execution",
+        "project_modification"
+      ],
+      "requiredCapabilities": [
+        "exec.process"
+      ],
+      "resources": [
+        {
+          "resource": "workspace",
+          "selector": "workspaceId resolved against the task grant"
+        },
+        {
+          "resource": "process",
+          "selector": "argv, cwd, environment and limits within the grant"
+        }
+      ],
+      "preconditions": [
+        "a qualified confinement backend is available",
+        "the workspace belongs to the task's project",
+        "the kill switch is released",
+        "the task holds fewer than its maximum of active processes and none with unconfirmed cleanup",
+        "the requestId is journaled before sending"
+      ],
+      "approval": "additional authority beyond the task grant goes to the operator",
+      "idempotency": "same requestId and payload replays the launch receipt and never starts a second process; a changed payload is a conflict",
+      "recovery": "On unknown outcome, look up the receipt by requestId or retry with the same requestId; never relaunch with a new requestId. An execution whose launch cannot be confirmed stays unknown.",
+      "completionSignals": [
+        "status accepted with executionId and data.launch.outcome; data.sessionId in session mode",
+        "execution.wait or execution.get reports the terminal state, exit status and cleanup",
+        "status awaiting_approval with data.approvalId when the grant requires approval; the same requestId later replays the released launch"
+      ],
+      "artifactPolicy": "Output is kept up to the configured bound per execution and read in bounded pages with execution.get.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "A folder of the task's project"
+          },
+          "argv": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "description": "Exact argv; no shell is implied"
+          },
+          "cwd": {
+            "type": "string",
+            "description": "Relative to the workspace root, default the root"
+          },
+          "env": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Extra variables; HOME, TMPDIR, PATH, DYLD_*, LD_* and RUSHDINO_* are reserved"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1800000,
+            "description": "Deadline from launch, default 300000; never later than the task deadline"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "oneshot",
+              "session",
+              "pty"
+            ],
+            "description": "oneshot, or session for piped stdin through execution.input; pty is refused"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workspaceId",
+          "argv",
+          "mode"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string"
+          },
+          "launch": {
+            "type": "object",
+            "description": "outcome launched or launch_failed, with the failing stage and errno"
+          },
+          "limits": {
+            "type": "object",
+            "description": "timeoutMs, deadlineAt, clampedToTask, outputMaxBytes"
+          },
+          "receipt": {
+            "type": "object",
+            "description": "backend, protocolVersion, domainId, bootId, policySha256, grantSha256, helperSha256"
+          },
+          "mode": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "sandbox_unavailable",
+          "when": "the Supervisor backend is disabled, unsupported on this host, missing or fails verification"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "argv, cwd, env or limits are invalid or leave the workspace"
+        },
+        {
+          "code": "command_unavailable",
+          "when": "mode is pty; details.supported lists oneshot and session"
+        },
+        {
+          "code": "not_found",
+          "when": "the workspace is not a folder of the task's project"
+        },
+        {
+          "code": "halted",
+          "when": "the kill switch is engaged"
+        },
+        {
+          "code": "request_conflict",
+          "when": "the requestId was used with a different payload"
+        },
+        {
+          "code": "limit_exceeded",
+          "when": "details.limit active_processes: the task already runs its maximum; cleanup_unconfirmed: an earlier stop of this task was never confirmed"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Run the test suite",
+          "arguments": {
+            "workspaceId": "ws-1",
+            "argv": [
+              "cargo",
+              "test"
+            ],
+            "mode": "oneshot"
+          }
+        },
+        {
+          "description": "Start an interactive session",
+          "arguments": {
+            "workspaceId": "ws-1",
+            "argv": [
+              "python3",
+              "-i"
+            ],
+            "mode": "session"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": "script_worker",
+      "followUps": [
+        "execution.get",
+        "execution.wait"
+      ],
+      "id": "exec.script",
+      "scope": "exec",
+      "purpose": "Run a short agent-authored ECMAScript program in a fresh bounded worker that composes documented commands through rd.call and selects its output with rd.emit.",
+      "fits": [
+        "You need several file or process commands with ordinary branching and filtered output.",
+        "You want one reasoning turn to cover a bounded sequence of operations."
+      ],
+      "doesNotFit": [
+        "A single documented command does the job; invoke it directly.",
+        "You need state kept between invocations; use files or artifacts."
+      ],
+      "effects": [
+        "process_execution",
+        "project_modification"
+      ],
+      "requiredCapabilities": [
+        "exec.script"
+      ],
+      "resources": [
+        {
+          "resource": "script",
+          "selector": "inline source, or sourceArtifactId owned by the calling task"
+        },
+        {
+          "resource": "child commands",
+          "selector": "each rd.call is admitted under the same task grant, limits and approval rules"
+        }
+      ],
+      "preconditions": [
+        "a qualified Supervisor helper (the script worker runs inside it) is available",
+        "the task grant covers every child command",
+        "the kill switch is released"
+      ],
+      "approval": "child commands follow their own approval rules",
+      "idempotency": "same requestId and payload replays the admission receipt and never starts a second worker; a new script is a new execution, and a child call repeats an earlier effect only by passing that call's requestId, which replays its receipt",
+      "recovery": "On partial failure, read execution.get: every child call is listed with its requestId, receipt and state. Completed effects stay; retry one child by reusing its requestId rather than rerunning the whole script. If the runtime restarted while the script ran, the worker is stopped as interrupted and never rerun; each child pending at that moment is settled from its own receipt, or reported unknown when it had none.",
+      "completionSignals": [
+        "status accepted with executionId",
+        "execution.get data.script.completion is returned, threw, limit, stalled, expired, cancelled, crashed or interrupted",
+        "data.script.children lists every child call; data.script.failedChildren counts failures the script caught",
+        "script completion is not task success; verification is separate"
+      ],
+      "artifactPolicy": "Source and input are stored as immutable task artifacts before the worker starts; emitted values and the return value share a bounded output budget.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "UTF-8 body of an async function of (input, rd), at most 65536 bytes"
+          },
+          "sourceArtifactId": {
+            "type": "string",
+            "description": "A task artifact holding the source"
+          },
+          "input": {
+            "description": "JSON value passed frozen as input"
+          },
+          "limits": {
+            "type": "object",
+            "properties": {
+              "timeoutMs": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1800000,
+                "description": "Wall-clock deadline, default 300000, never past the task deadline"
+              },
+              "cpuMs": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000,
+                "description": "Continuous script CPU between host replies, default 10000"
+              },
+              "memoryBytes": {
+                "type": "integer",
+                "minimum": 1048576,
+                "maximum": 67108864,
+                "description": "Engine heap, default 67108864"
+              },
+              "maxCalls": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 64,
+                "description": "rd.call count, default 64"
+              },
+              "outputBytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 32768,
+                "description": "Emitted values plus return value, default 32768"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "script"
+          },
+          "state": {
+            "type": "string"
+          },
+          "source": {
+            "type": "object",
+            "description": "artifact reference: artifactId, sha256, sizeBytes, mimeType"
+          },
+          "input": {
+            "type": "object",
+            "description": "artifact reference of the stored input"
+          },
+          "launch": {
+            "type": "object"
+          },
+          "limits": {
+            "type": "object",
+            "description": "timeoutMs, deadlineAt, clampedToTask, cpuMs, memoryBytes, maxCalls, outputBytes, sourceBytes"
+          },
+          "receipt": {
+            "type": "object",
+            "description": "backend, protocolVersion, domainId, bootId, policySha256, grantSha256, helperSha256"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "sandbox_unavailable",
+          "when": "the Supervisor helper is disabled, unsupported on this host, missing or fails verification"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "both or neither of source and sourceArtifactId, or a limit above its default maximum"
+        },
+        {
+          "code": "limit_exceeded",
+          "when": "the source is larger than 65536 bytes (details.limit source)"
+        },
+        {
+          "code": "not_found",
+          "when": "sourceArtifactId is not an artifact of the calling task"
+        },
+        {
+          "code": "invalid_encoding",
+          "when": "the source artifact is not UTF-8 text"
+        },
+        {
+          "code": "halted",
+          "when": "the kill switch is engaged"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Run an inline script",
+          "arguments": {
+            "source": "return 1;",
+            "input": {}
+          }
+        },
+        {
+          "description": "Read a file and emit its size",
+          "arguments": {
+            "source": "const r = await rd.call(\"files.read\", {workspaceId: input.ws, path: \"README.md\"});\nrd.emit({size: r.data.size});\nreturn r.status;",
+            "input": {
+              "ws": "ws-1"
+            },
+            "limits": {
+              "maxCalls": 4
+            }
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "catalog.list",
+        "system.status"
+      ],
+      "id": "exec.task",
+      "scope": "exec",
+      "purpose": "Admit or join a bounded command task that owns the grant, limits and pinned Epoch for coding work in one project conversation.",
+      "fits": [
+        "The operator assigns a coding objective to a project conversation and wants one queued assistant run with task credentials.",
+        "An agent run or task credential needs its current task handle, limits and consumption."
+      ],
+      "doesNotFit": [
+        "You want to run a program or script now; use exec.process or exec.script inside the task.",
+        "You want a larger budget or another project; ask the operator, re-activation never widens a task."
+      ],
+      "effects": [
+        "orchestration_mutation"
+      ],
+      "requiredCapabilities": [
+        "exec.task"
+      ],
+      "resources": [
+        {
+          "resource": "project conversation",
+          "selector": "operator initial admission names projectId and a conversationId already bound to it"
+        },
+        {
+          "resource": "task",
+          "selector": "the caller's own task, or taskId validated against the operator"
+        }
+      ],
+      "preconditions": [
+        "initial admission comes from the signed operator, never from a task credential",
+        "the conversation's persisted project binding matches projectId",
+        "mode is reasoning; observe and auto need a validated JEV policy",
+        "the project and global spend caps are not exhausted",
+        "check definitions are closed, name folders of the project, and every pinned path exists"
+      ],
+      "approval": "operator initial admission is itself the decision; commands whose capability is in grant.approvalRequired wait for an operator approval each time; joining needs no approval",
+      "idempotency": "same principal, requestId and payload return the single admission receipt with a rotated credential; a changed payload returns request_conflict",
+      "recovery": "After a lost reply, retry with the same requestId and payload or read the receipt; never admit again under a new requestId.",
+      "completionSignals": [
+        "status accepted with taskId and runId for an initial admission",
+        "status succeeded with the existing task handle when joining"
+      ],
+      "artifactPolicy": "The admission receipt is stored without the credential; only a token digest is persisted.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "objective": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "reasoning",
+              "observe",
+              "auto"
+            ]
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "conversationId": {
+            "type": "string"
+          },
+          "checks": {
+            "type": "array",
+            "maxItems": 16,
+            "description": "Completion checks pinned at initial admission and never replaced. Each item: id (1-64 of [A-Za-z0-9._-], unique), criterion, evaluator deterministic|semantic; a deterministic check also names workspaceId (a folder of the project), argv, optional cwd, env, timeoutMs, outputs (relative directories the check may write) and pinnedPaths (relative files whose bytes are pinned now), and expect.exitCode (default 0). A semantic check names no command.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "candidates": {
+            "type": "array"
+          },
+          "limits": {
+            "type": "object",
+            "properties": {
+              "maxAdmissions": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 64,
+                "description": "Commands with effects beyond observation the task may admit; observations are bounded by concurrency instead"
+              },
+              "deadlineMs": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 1800000
+              }
+            },
+            "additionalProperties": false
+          },
+          "grant": {
+            "type": "object",
+            "properties": {
+              "capabilities": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Task capabilities to grant; defaults to every task capability"
+              },
+              "approvalRequired": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Granted capabilities whose every use beyond observation waits for an operator approval"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "conversationId": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "payloadDigest": {
+            "type": "string"
+          },
+          "limits": {
+            "type": "object"
+          },
+          "consumed": {
+            "type": "object"
+          },
+          "grant": {
+            "type": "object"
+          },
+          "pinned": {
+            "type": "object"
+          },
+          "credential": {
+            "type": "object"
+          },
+          "interruption": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "at and processMayAct when an execution of the task was interrupted; the task is then unknown or awaiting_agent"
+          },
+          "version": {
+            "type": "integer",
+            "description": "Task state version; execution.verify takes it as expectedVersion"
+          },
+          "checks": {
+            "type": "object",
+            "description": "criteriaVersion, sha256 of the pinned definitions and their ids"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "project_mismatch",
+          "when": "the conversation is not bound to projectId"
+        },
+        {
+          "code": "capability_denied",
+          "when": "grant names an operator-only capability or approvalRequired names one the grant lacks"
+        },
+        {
+          "code": "capability_denied",
+          "when": "a task credential attempts initial admission"
+        },
+        {
+          "code": "request_conflict",
+          "when": "the requestId was used with another payload"
+        },
+        {
+          "code": "task_active",
+          "when": "re-activation requests new limits for an existing task"
+        },
+        {
+          "code": "budget_exceeded",
+          "when": "the project or global spend cap is exhausted"
+        },
+        {
+          "code": "command_unavailable",
+          "when": "mode observe or auto without a validated JEV policy"
+        },
+        {
+          "code": "not_found",
+          "when": "a check names a workspace outside the project or a pinned path that does not exist"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "a check has unknown fields, a duplicate id, a command on a semantic criterion, or an output or pinned path outside the workspace or overlapping"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Operator admits a reasoning task",
+          "arguments": {
+            "projectId": "proj_1",
+            "conversationId": "conv_1",
+            "objective": "Fix the failing parser test",
+            "mode": "reasoning"
+          },
+          "cli": "rushdino exec task --project-id proj_1 --conversation-id conv_1 --objective 'Fix the failing parser test' --mode reasoning"
+        },
+        {
+          "description": "Join the current task",
+          "arguments": {
+            "mode": "reasoning"
+          },
+          "cli": "rushdino exec task --task-id task_1 --mode reasoning"
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "execution.wait",
+        "execution.input",
+        "execution.cancel"
+      ],
+      "id": "execution.get",
+      "scope": "execution",
+      "purpose": "Read the current snapshot of an execution the calling task launched, with a bounded page of its output.",
+      "fits": [
+        "You have an executionId and need its state, exit status or output.",
+        "You need the next page of stdout or stderr.",
+        "You need your task's lifecycle state, version or verification result; pass your taskId as executionId."
+      ],
+      "doesNotFit": [
+        "You want to block until it changes; use execution.wait.",
+        "You need files the process wrote; use the files scope."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "exec.process"
+      ],
+      "resources": [
+        {
+          "resource": "execution",
+          "selector": "executionId launched by the calling task"
+        },
+        {
+          "resource": "task",
+          "selector": "executionId equal to the calling task's own taskId"
+        }
+      ],
+      "preconditions": [
+        "the call runs under the task that launched the execution"
+      ],
+      "approval": "none",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "not_found means no execution of this task has the ID; it is not retried.",
+      "completionSignals": [
+        "data.state is terminal: succeeded, failed, expired, cancelled or unknown",
+        "output nextOffset equals the stream size",
+        "for a task: data.state leaves verifying; data.verification holds the latest verification and data.verifications every attempt"
+      ],
+      "artifactPolicy": "Output pages are clamped to 16384 bytes; offsets are byte cursors that only move forward by the bytes returned.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "stdoutOffset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "First stdout byte, default 0"
+          },
+          "stderrOffset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "First stderr byte, default 0"
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16384,
+            "description": "Page size per stream, default 8192"
+          }
+        },
+        "required": [
+          "executionId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "description": "queued, running, cancel_requested, succeeded, failed, expired, cancelled or unknown; for a task: running, awaiting_agent, verifying, succeeded, cancelled, expired, or unknown while an interrupted task may still act"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "argv": {
+            "type": "array"
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "launch": {
+            "type": "object"
+          },
+          "exit": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "stopReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cleanup": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "stopping, confirmed_stopped or unconfirmed"
+          },
+          "limits": {
+            "type": "object"
+          },
+          "receipt": {
+            "type": "object"
+          },
+          "output": {
+            "type": "object",
+            "description": "stdout and stderr pages with offset, nextOffset, sizeBytes, content, contentEncoding; truncated"
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timedOut": {
+            "type": "boolean"
+          },
+          "cursor": {
+            "type": "integer"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "session": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "inputSequence, inputBytes, inputClosed for a session"
+          },
+          "stop": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "requestedAt, reason, detail and the Supervisor's termination evidence"
+          },
+          "script": {
+            "type": "object",
+            "description": "For kind script: completion, reason, error, value, emitted, outputBytes, source, inputArtifactId, limits, children (sequence, requestId, commandId, status, errorCode, invocationId, executionId, executionState, replayed), failedChildren, pendingChildren"
+          },
+          "outcome": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "confirmed_success, confirmed_failure or abandoned_unknown once an operator reconciled an unknown execution"
+          },
+          "verification": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "For kind task: the latest verification with its bound check results, snapshots, targetAfter and, when verified, the receipt"
+          },
+          "verifications": {
+            "type": "array",
+            "description": "For kind task: every verification of the task, oldest first"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "conversationId": {
+            "type": "string"
+          },
+          "consumed": {
+            "type": "object"
+          },
+          "grant": {
+            "type": "object"
+          },
+          "pinned": {
+            "type": "object"
+          },
+          "checks": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "no execution of the calling task has this ID"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "an offset is beyond the stream"
+        },
+        {
+          "code": "task_not_found",
+          "when": "no task is bound to the call"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Read the latest snapshot",
+          "arguments": {
+            "executionId": "exe_0123456789abcdef0123456789abcdef"
+          }
+        },
+        {
+          "description": "Read the next stdout page",
+          "arguments": {
+            "executionId": "exe_0123456789abcdef0123456789abcdef",
+            "stdoutOffset": 8192
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "execution.get",
+        "execution.input",
+        "execution.cancel"
+      ],
+      "id": "execution.wait",
+      "scope": "execution",
+      "purpose": "Block up to 30 seconds until an execution of the calling task changes state or, for a session, writes past the given output offsets, then return its snapshot.",
+      "fits": [
+        "You launched a process and want its terminal state without busy polling.",
+        "You want to know when a running execution changes.",
+        "You need your task's lifecycle state, version or verification result; pass your taskId as executionId."
+      ],
+      "doesNotFit": [
+        "You only need the current snapshot; use execution.get.",
+        "You want to stop the process; waiting never stops it."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "exec.process"
+      ],
+      "resources": [
+        {
+          "resource": "execution",
+          "selector": "executionId launched by the calling task"
+        },
+        {
+          "resource": "task",
+          "selector": "executionId equal to the calling task's own taskId"
+        }
+      ],
+      "preconditions": [
+        "the call runs under the task that launched the execution"
+      ],
+      "approval": "none",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "A timeout or a dropped connection neither stops the process nor moves its deadline; wait again with the returned cursor.",
+      "completionSignals": [
+        "data.timedOut is false and data.cursor moved past the one you sent, or a session wrote past your offsets",
+        "data.state is terminal",
+        "for a task: data.state leaves verifying; data.verification holds the latest verification and data.verifications every attempt"
+      ],
+      "artifactPolicy": "Output pages are clamped to 16384 bytes; offsets are byte cursors that only move forward by the bytes returned.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "stdoutOffset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "First stdout byte, default 0"
+          },
+          "stderrOffset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "First stderr byte, default 0"
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16384,
+            "description": "Page size per stream, default 8192"
+          },
+          "cursor": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The last seen data.cursor; default 0 returns at once"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 30000,
+            "description": "Default 10000"
+          }
+        },
+        "required": [
+          "executionId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "description": "queued, running, cancel_requested, succeeded, failed, expired, cancelled or unknown; for a task: running, awaiting_agent, verifying, succeeded, cancelled, expired, or unknown while an interrupted task may still act"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "argv": {
+            "type": "array"
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "launch": {
+            "type": "object"
+          },
+          "exit": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "stopReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cleanup": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "stopping, confirmed_stopped or unconfirmed"
+          },
+          "limits": {
+            "type": "object"
+          },
+          "receipt": {
+            "type": "object"
+          },
+          "output": {
+            "type": "object",
+            "description": "stdout and stderr pages with offset, nextOffset, sizeBytes, content, contentEncoding; truncated"
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timedOut": {
+            "type": "boolean"
+          },
+          "cursor": {
+            "type": "integer"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "session": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "inputSequence, inputBytes, inputClosed for a session"
+          },
+          "stop": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "requestedAt, reason, detail and the Supervisor's termination evidence"
+          },
+          "script": {
+            "type": "object",
+            "description": "For kind script: completion, reason, error, value, emitted, outputBytes, source, inputArtifactId, limits, children (sequence, requestId, commandId, status, errorCode, invocationId, executionId, executionState, replayed), failedChildren, pendingChildren"
+          },
+          "outcome": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "confirmed_success, confirmed_failure or abandoned_unknown once an operator reconciled an unknown execution"
+          },
+          "verification": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "For kind task: the latest verification with its bound check results, snapshots, targetAfter and, when verified, the receipt"
+          },
+          "verifications": {
+            "type": "array",
+            "description": "For kind task: every verification of the task, oldest first"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "conversationId": {
+            "type": "string"
+          },
+          "consumed": {
+            "type": "object"
+          },
+          "grant": {
+            "type": "object"
+          },
+          "pinned": {
+            "type": "object"
+          },
+          "checks": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "no execution of the calling task has this ID"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "an offset is beyond the stream"
+        },
+        {
+          "code": "task_not_found",
+          "when": "no task is bound to the call"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "timeoutMs is above 30000"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Wait for the next change",
+          "arguments": {
+            "executionId": "exe_0123456789abcdef0123456789abcdef",
+            "cursor": 1,
+            "timeoutMs": 10000
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "execution.wait",
+        "execution.get"
+      ],
+      "id": "execution.input",
+      "scope": "execution",
+      "purpose": "Send bounded bytes to the stdin of a session the calling task launched, or close its stdin.",
+      "fits": [
+        "A session is waiting for a line, an answer or a file on stdin.",
+        "You are done with input and the program should see end of file."
+      ],
+      "doesNotFit": [
+        "The execution is a oneshot; it has no stdin.",
+        "You want to stop the program; use execution.cancel."
+      ],
+      "effects": [
+        "process_execution"
+      ],
+      "requiredCapabilities": [
+        "execution.input"
+      ],
+      "resources": [
+        {
+          "resource": "execution",
+          "selector": "executionId and sessionId launched by the calling task"
+        }
+      ],
+      "preconditions": [
+        "the session is running and its stdin is open",
+        "the kill switch is released",
+        "the requestId is journaled before sending"
+      ],
+      "approval": "none; the bytes go only to the task's own confined session",
+      "idempotency": "same requestId and payload replays the receipt and its sequence; the Supervisor applies each sequence once, so a retry never writes twice; a changed payload is a conflict",
+      "recovery": "A retry with the same requestId replays its receipt. If the receipt is execution_failed with details.state unknown, the input stays committed under its sequence and is resent before the next input, so do not send the same bytes again under a new requestId. session_closed and expired are final for the session; launch a new one if the task still needs it.",
+      "completionSignals": [
+        "data.sequence is the input's place in the session",
+        "execution.wait returns the program's answer past your output offsets"
+      ],
+      "artifactPolicy": "Input is bounded to 32768 bytes per call and 262144 bytes per session and is not echoed back.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": "string",
+            "description": "The sessionId exec.process returned"
+          },
+          "data": {
+            "type": "string",
+            "description": "Bytes to send, default empty"
+          },
+          "encoding": {
+            "type": "string",
+            "enum": [
+              "utf8",
+              "base64"
+            ],
+            "description": "Encoding of data, default utf8"
+          },
+          "closeInput": {
+            "type": "boolean",
+            "description": "Close stdin after data"
+          }
+        },
+        "required": [
+          "executionId",
+          "sessionId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "sequence": {
+            "type": "integer"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "closed": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "no session of the calling task has this executionId and sessionId"
+        },
+        {
+          "code": "session_closed",
+          "when": "stdin was closed, the program exited or the session is being stopped; details.reason says which"
+        },
+        {
+          "code": "expired",
+          "when": "the session reached its deadline"
+        },
+        {
+          "code": "payload_too_large",
+          "when": "data decodes to more than 32768 bytes"
+        },
+        {
+          "code": "limit_exceeded",
+          "when": "details.limit session_input_bytes: the session received 262144 bytes; input_queue: the program is not reading and its queue is full"
+        },
+        {
+          "code": "invalid_encoding",
+          "when": "data is not valid base64"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "neither data nor closeInput is given"
+        },
+        {
+          "code": "halted",
+          "when": "the kill switch is engaged"
+        },
+        {
+          "code": "request_conflict",
+          "when": "the requestId was used with a different payload"
+        },
+        {
+          "code": "task_not_found",
+          "when": "no task is bound to the call"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Answer a prompt",
+          "arguments": {
+            "executionId": "exe_0123456789abcdef0123456789abcdef",
+            "sessionId": "ses_0123456789abcdef0123456789abcdef",
+            "data": "yes\n"
+          }
+        },
+        {
+          "description": "Close stdin",
+          "arguments": {
+            "executionId": "exe_0123456789abcdef0123456789abcdef",
+            "sessionId": "ses_0123456789abcdef0123456789abcdef",
+            "closeInput": true
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "execution.wait",
+        "execution.get"
+      ],
+      "id": "execution.cancel",
+      "scope": "execution",
+      "purpose": "Stop an execution the calling task launched and every process it started: SIGTERM, a short grace, then a forced stop that must be confirmed.",
+      "fits": [
+        "A process hangs, loops or is no longer needed.",
+        "You must be sure nothing a launch started can still change the workspace."
+      ],
+      "doesNotFit": [
+        "You only want the program to see end of file; use execution.input with closeInput.",
+        "You want to cancel a Plan; cancelling an execution does not cancel its Plan."
+      ],
+      "effects": [
+        "process_execution"
+      ],
+      "requiredCapabilities": [
+        "execution.cancel"
+      ],
+      "resources": [
+        {
+          "resource": "execution",
+          "selector": "executionId launched by the calling task"
+        }
+      ],
+      "preconditions": [
+        "the call runs under the task that launched the execution"
+      ],
+      "approval": "none; stopping never needs an admission or budget and is allowed while the kill switch is engaged",
+      "idempotency": "repeatable; a stop already requested or finished is reported, not started again",
+      "recovery": "The receipt is not the outcome. Wait until state is cancelled with cleanup confirmed_stopped; unknown with cleanup unconfirmed means members may still act, the process slot stays held and the task launches nothing more.",
+      "completionSignals": [
+        "status accepted with data.state cancel_requested while the stop runs",
+        "execution.wait reports cancelled with cleanup confirmed_stopped, or unknown with cleanup unconfirmed"
+      ],
+      "artifactPolicy": "The stop reason, the caller's note and the Supervisor's termination evidence are kept on the execution.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "A short note kept with the stop"
+          }
+        },
+        "required": [
+          "executionId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "stopReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cleanup": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requestedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "alreadyTerminal": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "no execution of the calling task has this ID"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "reason is longer than 200 characters"
+        },
+        {
+          "code": "task_not_found",
+          "when": "no task is bound to the call"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Stop a hung build",
+          "arguments": {
+            "executionId": "exe_0123456789abcdef0123456789abcdef",
+            "reason": "hung"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "operator",
+      "backend": null,
+      "followUps": [
+        "execution.get"
+      ],
+      "id": "execution.reconcile",
+      "scope": "execution",
+      "purpose": "The operator records a disposition for an execution whose outcome is unknown after an interruption: confirmed success, confirmed failure or stoppage, or abandoned. Evidence is checked against its authenticated source and the record is appended; nothing is launched again.",
+      "fits": [
+        "An execution is unknown after a crash, a lost Supervisor or a host reboot, and you have checked what it did.",
+        "You accept that an uncertain execution's effects stay unknown and want to settle it as abandoned."
+      ],
+      "doesNotFit": [
+        "You want the work to run again; admit a new command instead.",
+        "A task wants to settle its own execution; tasks and agents cannot reconcile.",
+        "The execution is still running or already settled; wait for it or read execution.get."
+      ],
+      "effects": [
+        "administration"
+      ],
+      "requiredCapabilities": [
+        "execution.reconcile"
+      ],
+      "resources": [
+        {
+          "resource": "execution",
+          "selector": "executionId of any task, in state unknown"
+        }
+      ],
+      "preconditions": [
+        "the caller is the signed operator outside any task",
+        "the execution is unknown and expectedVersion equals its version",
+        "confirmed_success needs a Supervisor record of a clean root exit with a confirmed stop; confirmed_failure needs a confirmed stop"
+      ],
+      "approval": "this command is the operator decision; it is never available to tasks, agents or JEV candidates",
+      "idempotency": "same requestId and arguments replay the recorded reconciliation; the same requestId with other arguments conflicts",
+      "recovery": "On execution_stale, read execution.get for the current state and version. On evidence_insufficient, the evidence does not support the disposition; abandon instead, which keeps process slots and the task blocked while any member may still act.",
+      "completionSignals": [
+        "data.state succeeded or failed with data.outcome confirmed_success, confirmed_failure or abandoned_unknown",
+        "data.processMayAct false once every member is confirmed stopped",
+        "data.taskState awaiting_agent once nothing the task launched can act; a reconciled success never completes the task"
+      ],
+      "artifactPolicy": "The prior state, launch record, validated evidence, cost treatment and result are appended to the execution's reconciliation history; the recovery evidence pin is released once the execution is confirmed stopped.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "disposition": {
+            "type": "string",
+            "enum": [
+              "confirmed_success",
+              "confirmed_failure",
+              "abandoned"
+            ]
+          },
+          "evidence": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "description": "References checked by the runtime: {\"kind\": \"supervisor\"} queries the task's Supervisor now, {\"kind\": \"stop_evidence\"} cites the recorded termination evidence, {\"kind\": \"artifact\", \"artifactId\": ...} cites an artifact of the same task",
+            "items": {
+              "type": "object"
+            }
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "executionId",
+          "expectedVersion",
+          "disposition",
+          "evidence"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "reconciliationId": {
+            "type": "string"
+          },
+          "executionId": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "disposition": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "confirmed_success",
+              "confirmed_failure",
+              "abandoned_unknown"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "succeeded",
+              "failed"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "cleanup": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "processMayAct": {
+            "type": "boolean"
+          },
+          "previous": {
+            "type": "object",
+            "description": "state, version, cleanup, launch, stopReason and stopEvidence before the reconciliation"
+          },
+          "evidence": {
+            "type": "array"
+          },
+          "cost": {
+            "type": "object"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "taskState": {
+            "type": "string"
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "execution_stale",
+          "when": "the execution is not unknown or its version differs"
+        },
+        {
+          "code": "evidence_insufficient",
+          "when": "the evidence does not establish a clean exit for confirmed_success or a confirmed stop for confirmed_failure"
+        },
+        {
+          "code": "request_conflict",
+          "when": "the requestId was used with other arguments"
+        },
+        {
+          "code": "not_found",
+          "when": "no execution has this ID, or a cited artifact is not the execution task's"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "the disposition is unknown, evidence is empty or malformed, or the note is too long"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Abandon an execution whose effects cannot be determined",
+          "arguments": {
+            "executionId": "exe_0123456789abcdef0123456789abcdef",
+            "expectedVersion": 3,
+            "disposition": "abandoned",
+            "evidence": [
+              {
+                "kind": "supervisor"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": "process_supervisor",
+      "followUps": [
+        "execution.wait",
+        "execution.get"
+      ],
+      "id": "execution.verify",
+      "scope": "execution",
+      "purpose": "Ask the runtime to verify the calling task: it stops admitting work, settles the task's processes, snapshots each checked workspace and runs the checks pinned at admission against a read-only copy.",
+      "fits": [
+        "You believe the objective is met and want the pinned checks to decide.",
+        "An earlier verification failed and you have fixed the cause."
+      ],
+      "doesNotFit": [
+        "You want to run a test now and read its output; use exec.process.",
+        "You want to declare the task done yourself; no verdict is accepted, only the pinned checks decide."
+      ],
+      "effects": [
+        "process_execution",
+        "orchestration_mutation"
+      ],
+      "requiredCapabilities": [
+        "execution.verify"
+      ],
+      "resources": [
+        {
+          "resource": "task",
+          "selector": "executionId equal to the calling task's own taskId"
+        },
+        {
+          "resource": "workspace",
+          "selector": "the project folders the pinned checks name"
+        }
+      ],
+      "preconditions": [
+        "the task is running or awaiting_agent at expectedVersion",
+        "the call does not come from a script or process domain"
+      ],
+      "approval": "none unless execution.verify is in grant.approvalRequired",
+      "idempotency": "the same requestId and payload return the first receipt; a new verification needs a fresh requestId and the current version",
+      "recovery": "version_conflict: read the task with execution.get and retry with its version. The receipt is not the outcome: wait on the task until it leaves verifying; awaiting_agent carries the failed, incomplete or stale evidence, expired means the deadline ended the task.",
+      "completionSignals": [
+        "status accepted with data.state verifying and a verificationId",
+        "execution.wait on the task reports succeeded with verification.receipt, awaiting_agent with verification.outcome, or expired"
+      ],
+      "artifactPolicy": "Each snapshot manifest, each check's execution evidence and the verification receipt are stored as task artifacts; settled verifications and check results are immutable.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string",
+            "description": "The calling task's taskId"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The task version last read"
+          }
+        },
+        "required": [
+          "executionId",
+          "expectedVersion"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "verificationId": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "checksSha256": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "version_conflict",
+          "when": "the task version is not expectedVersion"
+        },
+        {
+          "code": "task_inactive",
+          "when": "the task is verifying, succeeded, cancelled or expired, or was interrupted (details.interruptedAt)"
+        },
+        {
+          "code": "not_found",
+          "when": "executionId is not the calling task"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "arguments carry a verdict or any other field"
+        },
+        {
+          "code": "capability_denied",
+          "when": "a script or process domain asks to verify its task"
+        },
+        {
+          "code": "halted",
+          "when": "the kill switch is engaged"
+        },
+        {
+          "code": "sandbox_unavailable",
+          "when": "the process Supervisor backend is not qualified on this host"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Verify the task at version 7",
+          "arguments": {
+            "executionId": "task_0123456789abcdef0123456789abcdef",
+            "expectedVersion": 7
+          },
+          "cli": "rushdino execution verify --execution-id task_0123456789abcdef0123456789abcdef --expected-version 7"
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "artifact.get",
+        "artifact.list"
+      ],
+      "id": "artifact.put",
+      "scope": "artifact",
+      "purpose": "Store bounded content as an immutable artifact owned by the calling task.",
+      "fits": [
+        "You need to keep evidence, notes or output for later steps of this task.",
+        "You need a stable SHA-256 and handle to cite content in a result."
+      ],
+      "doesNotFit": [
+        "You want to edit a project file; use the files scope.",
+        "You want to replace an existing artifact; artifacts are immutable, store a new one."
+      ],
+      "effects": [
+        "orchestration_mutation"
+      ],
+      "requiredCapabilities": [
+        "artifact.write"
+      ],
+      "resources": [
+        {
+          "resource": "artifact",
+          "selector": "a new opaque artifact owned by the calling task and its project"
+        }
+      ],
+      "preconditions": [
+        "the call runs under a live task",
+        "the content fits the per-artifact and task limits"
+      ],
+      "approval": "none within the task grant",
+      "idempotency": "same requestId and payload replays the stored artifact; a changed payload is a request_conflict",
+      "recovery": "On unknown outcome, look up the receipt by requestId; an interrupted put reports stored false and is sent again under a new requestId.",
+      "completionSignals": [
+        "status succeeded with data.artifactId and data.sha256",
+        "artifacts lists the new reference"
+      ],
+      "artifactPolicy": "Credentials and secret patterns are redacted before hashing; data.redacted reports it. Bytes are kept until expiresAt unless an open recovery or Issue pin holds them.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "Content in the stated encoding"
+          },
+          "encoding": {
+            "type": "string",
+            "enum": [
+              "utf8",
+              "base64"
+            ],
+            "description": "utf8 or base64"
+          },
+          "mimeType": {
+            "type": "string",
+            "description": "type/subtype, e.g. text/plain"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Label only; never a path"
+          }
+        },
+        "required": [
+          "content",
+          "encoding",
+          "mimeType"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "artifactId": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer"
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "encoding": {
+            "type": "string",
+            "enum": [
+              "utf8",
+              "base64"
+            ]
+          },
+          "displayName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "redacted": {
+            "type": "boolean"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "invocationId": {
+            "type": "string"
+          },
+          "producer": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "unknown fields, invalid base64, MIME type or display name"
+        },
+        {
+          "code": "payload_too_large",
+          "when": "the content exceeds the per-artifact limit"
+        },
+        {
+          "code": "limit_exceeded",
+          "when": "the task's live artifacts would exceed its aggregate limit"
+        },
+        {
+          "code": "task_not_found",
+          "when": "no task is bound to the call"
+        },
+        {
+          "code": "request_conflict",
+          "when": "the requestId was used with other content"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Store a test log excerpt",
+          "arguments": {
+            "content": "test result: ok\n",
+            "encoding": "utf8",
+            "mimeType": "text/plain",
+            "displayName": "test-log"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "artifact.list"
+      ],
+      "id": "artifact.get",
+      "scope": "artifact",
+      "purpose": "Read a byte range of an artifact owned by the calling task, with its metadata and hash.",
+      "fits": [
+        "You need content from an artifact handle returned by a command.",
+        "You need the next page of a large artifact."
+      ],
+      "doesNotFit": [
+        "You need to find artifacts; use artifact.list.",
+        "You need a project file; use the files scope."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "artifact.read"
+      ],
+      "resources": [
+        {
+          "resource": "artifact",
+          "selector": "artifactId owned by the calling task"
+        }
+      ],
+      "preconditions": [
+        "the call runs under a live task"
+      ],
+      "approval": "none",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "not_found means no artifact of this task has the ID; expired means its bytes passed retention. Neither is retried.",
+      "completionSignals": [
+        "status succeeded with data.content and data.range",
+        "data.nextOffsetBytes is null at the end"
+      ],
+      "artifactPolicy": "Ranges are clamped to the inline bound; truncated and nextOffsetBytes report the remainder.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "artifactId": {
+            "type": "string",
+            "description": "Opaque artifact ID"
+          },
+          "offsetBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "First byte, default 0"
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Requested length; clamped to the inline bound"
+          }
+        },
+        "required": [
+          "artifactId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "artifact": {
+            "type": "object",
+            "properties": {
+              "artifactId": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "sizeBytes": {
+                "type": "integer"
+              },
+              "mimeType": {
+                "type": "string"
+              },
+              "encoding": {
+                "type": "string",
+                "enum": [
+                  "utf8",
+                  "base64"
+                ]
+              },
+              "displayName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "redacted": {
+                "type": "boolean"
+              },
+              "taskId": {
+                "type": "string"
+              },
+              "projectId": {
+                "type": "string"
+              },
+              "invocationId": {
+                "type": "string"
+              },
+              "producer": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "expiresAt": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "range": {
+            "type": "object",
+            "properties": {
+              "offsetBytes": {
+                "type": "integer"
+              },
+              "lengthBytes": {
+                "type": "integer"
+              },
+              "sizeBytes": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": false
+          },
+          "content": {
+            "type": "string"
+          },
+          "contentEncoding": {
+            "type": "string",
+            "enum": [
+              "utf8",
+              "base64"
+            ]
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "nextOffsetBytes": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "no artifact of the calling task has this ID"
+        },
+        {
+          "code": "expired",
+          "when": "the task's artifact passed retention and its bytes were removed"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "offsetBytes is beyond the artifact size"
+        },
+        {
+          "code": "task_not_found",
+          "when": "no task is bound to the call"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Read the first page",
+          "arguments": {
+            "artifactId": "art_0123456789abcdef0123456789abcdef"
+          }
+        },
+        {
+          "description": "Read the next page",
+          "arguments": {
+            "artifactId": "art_0123456789abcdef0123456789abcdef",
+            "offsetBytes": 24576
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "artifact.get"
+      ],
+      "id": "artifact.list",
+      "scope": "artifact",
+      "purpose": "List the calling task's live artifacts with provenance and its storage usage.",
+      "fits": [
+        "You need the handles this task has stored.",
+        "You need artifacts produced by one invocation."
+      ],
+      "doesNotFit": [
+        "You need artifact content; use artifact.get.",
+        "You need another task's artifacts; they are not visible."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "artifact.read"
+      ],
+      "resources": [
+        {
+          "resource": "artifact",
+          "selector": "live artifacts owned by the calling task"
+        }
+      ],
+      "preconditions": [
+        "the call runs under a live task"
+      ],
+      "approval": "none",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "An invalid cursor is dropped and the listing restarted without it.",
+      "completionSignals": [
+        "status succeeded with data.items",
+        "data.nextCursor is null on the last page"
+      ],
+      "artifactPolicy": "Pages are bounded by limit and the inline bound; usage reports stored and permitted bytes.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invocationId": {
+            "type": "string",
+            "description": "Only artifacts produced by this invocation"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "nextCursor of the previous page"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Page size, default 50"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "artifactId": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string"
+                },
+                "sizeBytes": {
+                  "type": "integer"
+                },
+                "mimeType": {
+                  "type": "string"
+                },
+                "encoding": {
+                  "type": "string",
+                  "enum": [
+                    "utf8",
+                    "base64"
+                  ]
+                },
+                "displayName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "redacted": {
+                  "type": "boolean"
+                },
+                "taskId": {
+                  "type": "string"
+                },
+                "projectId": {
+                  "type": "string"
+                },
+                "invocationId": {
+                  "type": "string"
+                },
+                "producer": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "expiresAt": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "usage": {
+            "type": "object",
+            "properties": {
+              "storedBytes": {
+                "type": "integer"
+              },
+              "limitBytes": {
+                "type": "integer"
+              },
+              "artifactLimitBytes": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "the cursor is malformed or belongs to another listing"
+        },
+        {
+          "code": "task_not_found",
+          "when": "no task is bound to the call"
+        }
+      ],
+      "examples": [
+        {
+          "description": "List this task's artifacts",
+          "arguments": {}
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "files.read",
+        "files.search"
+      ],
+      "id": "files.find",
+      "scope": "files",
+      "purpose": "List workspace entries whose relative path matches a glob, without following links.",
+      "fits": [
+        "You need to know which files exist in a workspace.",
+        "You want the paths matching a pattern such as src/**/*.rs."
+      ],
+      "doesNotFit": [
+        "You need text inside files; use files.search.",
+        "You need file contents; use files.read."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "files.read"
+      ],
+      "resources": [
+        {
+          "resource": "workspace",
+          "selector": "workspaceId: a folder of the task's project, resolved on every call"
+        },
+        {
+          "resource": "files",
+          "selector": "paths inside that folder, excluding symbolic links and protected paths"
+        }
+      ],
+      "preconditions": [
+        "the task grant holds files.read",
+        "workspaceId is a folder of the task's project"
+      ],
+      "approval": "none within the task grant; other paths are not grantable by this command",
+      "idempotency": "repeatable observation; a fresh requestId reads current state",
+      "recovery": "On cursor_expired the tree changed; start again without a cursor.",
+      "completionSignals": [
+        "status succeeded with data.entries",
+        "data.nextCursor is null on the last page"
+      ],
+      "artifactPolicy": "Pages hold at most 100 entries; walks stop at 20000 entries and set truncated.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "A project folder id from the task's project"
+          },
+          "pattern": {
+            "type": "string",
+            "description": "Glob over relative paths (*, **, ?, [abc], {a,b}); default **"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "nextCursor from the previous page"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Page size, default 50"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workspaceId"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "file",
+                    "directory",
+                    "symlink",
+                    "other"
+                  ]
+                },
+                "size": {
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "the workspace is not a folder of the task's project, or the path does not exist"
+        },
+        {
+          "code": "path_denied",
+          "when": "the path uses `..`, leaves the workspace, crosses a symbolic link or names a protected path (.git, .env, credentials, runtime state)"
+        },
+        {
+          "code": "cursor_expired",
+          "when": "the tree changed since the cursor was issued"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "limit or cursor is invalid"
+        }
+      ],
+      "examples": [
+        {
+          "description": "List Rust sources",
+          "arguments": {
+            "workspaceId": "fld_1",
+            "pattern": "src/**/*.rs"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "files.read",
+        "files.patch"
+      ],
+      "id": "files.search",
+      "scope": "files",
+      "purpose": "Find a literal text in workspace files and return bounded matches with line, column and file digest.",
+      "fits": [
+        "You need every occurrence of an identifier or TODO.",
+        "You need the digest of a matching file before editing it."
+      ],
+      "doesNotFit": [
+        "You need a regular expression; version 1 matches literal text only.",
+        "You need the list of files; use files.find."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "files.read"
+      ],
+      "resources": [
+        {
+          "resource": "workspace",
+          "selector": "workspaceId: a folder of the task's project, resolved on every call"
+        },
+        {
+          "resource": "files",
+          "selector": "paths inside that folder, excluding symbolic links and protected paths"
+        }
+      ],
+      "preconditions": [
+        "the task grant holds files.read",
+        "workspaceId is a folder of the task's project"
+      ],
+      "approval": "none within the task grant; other paths are not grantable by this command",
+      "idempotency": "repeatable observation; a fresh requestId reads current state",
+      "recovery": "On cursor_expired a matching file changed; search again without a cursor.",
+      "completionSignals": [
+        "status succeeded with data.matches",
+        "data.nextCursor is null on the last page"
+      ],
+      "artifactPolicy": "Excerpts are cut at 200 characters; files over 1 MiB or with NUL bytes are skipped and counted.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "A project folder id from the task's project"
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Literal text, matched within one line"
+          },
+          "glob": {
+            "type": "string",
+            "description": "Glob over relative paths; default all files"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "nextCursor from the previous page"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Page size, default 50"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workspaceId",
+          "query"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "matches": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer"
+                },
+                "column": {
+                  "type": "integer"
+                },
+                "excerpt": {
+                  "type": "string"
+                },
+                "digest": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "filesScanned": {
+            "type": "integer"
+          },
+          "filesSkipped": {
+            "type": "integer"
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "the workspace is not a folder of the task's project, or the path does not exist"
+        },
+        {
+          "code": "path_denied",
+          "when": "the path uses `..`, leaves the workspace, crosses a symbolic link or names a protected path (.git, .env, credentials, runtime state)"
+        },
+        {
+          "code": "cursor_expired",
+          "when": "a matching file changed since the cursor was issued"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "query is empty or limit is invalid"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Find TODO markers",
+          "arguments": {
+            "workspaceId": "fld_1",
+            "query": "TODO"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "files.patch",
+        "files.write"
+      ],
+      "id": "files.read",
+      "scope": "files",
+      "purpose": "Read a byte range of one workspace file with its SHA-256 digest and size.",
+      "fits": [
+        "You need file contents before editing.",
+        "You need the expectedDigest for files.write or files.patch."
+      ],
+      "doesNotFit": [
+        "You only need to know whether a file exists; use files.find.",
+        "You need to change the file; use files.patch."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "files.read"
+      ],
+      "resources": [
+        {
+          "resource": "workspace",
+          "selector": "workspaceId: a folder of the task's project, resolved on every call"
+        },
+        {
+          "resource": "files",
+          "selector": "paths inside that folder, excluding symbolic links and protected paths"
+        }
+      ],
+      "preconditions": [
+        "the task grant holds files.read",
+        "the file is a regular file of at most 16 MiB"
+      ],
+      "approval": "none within the task grant; other paths are not grantable by this command",
+      "idempotency": "repeatable observation; a fresh requestId reads current state",
+      "recovery": "On content_conflict the file changed; read it again without expectedDigest.",
+      "completionSignals": [
+        "status succeeded with data.digest",
+        "data.truncated false once the last byte is returned"
+      ],
+      "artifactPolicy": "At most 24576 bytes inline per call; continue from data.nextOffsetBytes, or pass asArtifact to store the whole file as a task artifact (redacted like any artifact) and read it with artifact.get.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "A project folder id from the task's project"
+          },
+          "path": {
+            "type": "string",
+            "description": "Path relative to the workspace, or absolute under it"
+          },
+          "offsetBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "First byte, default 0"
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 24576,
+            "description": "Bytes to return, default 24576"
+          },
+          "expectedDigest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "SHA-256 hex of the file bytes"
+          },
+          "asArtifact": {
+            "type": "boolean",
+            "description": "true: store the whole file as a task artifact and return its reference instead of content"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workspaceId",
+          "path"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "offsetBytes": {
+            "type": "integer"
+          },
+          "length": {
+            "type": "integer"
+          },
+          "encoding": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "utf8",
+              "base64",
+              null
+            ]
+          },
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "nextOffsetBytes": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "artifact": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Reference to the stored file when asArtifact is true"
+          },
+          "redacted": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "the workspace is not a folder of the task's project, or the path does not exist"
+        },
+        {
+          "code": "path_denied",
+          "when": "the path uses `..`, leaves the workspace, crosses a symbolic link or names a protected path (.git, .env, credentials, runtime state)"
+        },
+        {
+          "code": "content_conflict",
+          "when": "expectedDigest does not match the file"
+        },
+        {
+          "code": "output_limit",
+          "when": "the file exceeds 16 MiB"
+        },
+        {
+          "code": "limit_exceeded",
+          "when": "asArtifact would exceed the task's artifact storage"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "the range or digest is malformed, or asArtifact is combined with a range"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Read the start of a file",
+          "arguments": {
+            "workspaceId": "fld_1",
+            "path": "src/lib.rs",
+            "maxBytes": 4096
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "files.read"
+      ],
+      "id": "files.write",
+      "scope": "files",
+      "purpose": "Create a file or atomically replace one whose digest is known.",
+      "fits": [
+        "You create a new file inside an existing directory.",
+        "You replace a whole file whose current digest you read."
+      ],
+      "doesNotFit": [
+        "You change part of a file; use files.patch.",
+        "You need to delete, chmod or create directories; version 1 does not."
+      ],
+      "effects": [
+        "project_modification"
+      ],
+      "requiredCapabilities": [
+        "files.write"
+      ],
+      "resources": [
+        {
+          "resource": "workspace",
+          "selector": "workspaceId: a folder of the task's project, resolved on every call"
+        },
+        {
+          "resource": "files",
+          "selector": "paths inside that folder, excluding symbolic links and protected paths"
+        }
+      ],
+      "preconditions": [
+        "the task grant holds files.write",
+        "the parent directory exists inside the workspace",
+        "exactly one of content or contentArtifactId",
+        "exactly one of expectedDigest or createOnly"
+      ],
+      "approval": "none within the task grant; other paths are not grantable by this command",
+      "idempotency": "same requestId and payload replays the recorded outcome without writing again; a changed payload is a conflict",
+      "recovery": "On an unknown outcome, look up the receipt by requestId or resend the same request; never retry with a new requestId. On content_conflict, read the file again and rebuild the change.",
+      "completionSignals": [
+        "status succeeded with data.newDigest",
+        "data.created tells creation from replacement"
+      ],
+      "artifactPolicy": "Content is inline within the 64 KiB argument bound, or taken from an artifact of this task (as stored, including any redaction) via contentArtifactId.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "A project folder id from the task's project"
+          },
+          "path": {
+            "type": "string",
+            "description": "Path relative to the workspace, or absolute under it"
+          },
+          "content": {
+            "type": "string",
+            "description": "New file content"
+          },
+          "encoding": {
+            "type": "string",
+            "enum": [
+              "utf8",
+              "base64"
+            ],
+            "description": "Encoding of content, default utf8"
+          },
+          "contentArtifactId": {
+            "type": "string",
+            "description": "An artifact of this task whose bytes become the file, instead of content"
+          },
+          "expectedDigest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "SHA-256 hex of the file bytes"
+          },
+          "createOnly": {
+            "type": "boolean",
+            "description": "true: the file must not exist"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workspaceId",
+          "path"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "created": {
+            "type": "boolean"
+          },
+          "oldDigest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "newDigest": {
+            "type": "string"
+          },
+          "bytesWritten": {
+            "type": "integer"
+          },
+          "sourceArtifact": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "artifactId, sha256 and redacted of contentArtifactId"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "the workspace is not a folder of the task's project, or the path does not exist"
+        },
+        {
+          "code": "path_denied",
+          "when": "the path uses `..`, leaves the workspace, crosses a symbolic link or names a protected path (.git, .env, credentials, runtime state)"
+        },
+        {
+          "code": "content_conflict",
+          "when": "the digest no longer matches, or createOnly finds an existing file"
+        },
+        {
+          "code": "invalid_encoding",
+          "when": "base64 content does not decode"
+        },
+        {
+          "code": "expired",
+          "when": "contentArtifactId passed retention"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "both or neither of content and contentArtifactId, or of expectedDigest and createOnly, are given"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Create a module file",
+          "arguments": {
+            "workspaceId": "fld_1",
+            "path": "src/util.rs",
+            "content": "pub fn util() {}\n",
+            "createOnly": true
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "files.read"
+      ],
+      "id": "files.patch",
+      "scope": "files",
+      "purpose": "Apply ordered exact-text replacements to one file in a single atomic write.",
+      "fits": [
+        "You change specific text in a file whose digest you read.",
+        "You rename one identifier throughout a file with replaceAll."
+      ],
+      "doesNotFit": [
+        "You rewrite the whole file; use files.write.",
+        "You need pattern-based edits; version 1 matches exact text only."
+      ],
+      "effects": [
+        "project_modification"
+      ],
+      "requiredCapabilities": [
+        "files.write"
+      ],
+      "resources": [
+        {
+          "resource": "workspace",
+          "selector": "workspaceId: a folder of the task's project, resolved on every call"
+        },
+        {
+          "resource": "files",
+          "selector": "paths inside that folder, excluding symbolic links and protected paths"
+        }
+      ],
+      "preconditions": [
+        "the task grant holds files.write",
+        "expectedDigest matches the file",
+        "the file is UTF-8 text"
+      ],
+      "approval": "none within the task grant; other paths are not grantable by this command",
+      "idempotency": "same requestId and payload replays the recorded outcome without writing again; a changed payload is a conflict",
+      "recovery": "On an unknown outcome, look up the receipt by requestId or resend the same request; never retry with a new requestId. On content_conflict, read the file again and rebuild the change.",
+      "completionSignals": [
+        "status succeeded with data.newDigest",
+        "data.applied counts each replacement"
+      ],
+      "artifactPolicy": "The patched file is written in place of the old one; no artifacts.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "A project folder id from the task's project"
+          },
+          "path": {
+            "type": "string",
+            "description": "Path relative to the workspace, or absolute under it"
+          },
+          "expectedDigest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "SHA-256 hex of the file bytes"
+          },
+          "replacements": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "properties": {
+                "oldText": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "newText": {
+                  "type": "string"
+                },
+                "replaceAll": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "oldText",
+                "newText",
+                "replaceAll"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workspaceId",
+          "path",
+          "expectedDigest",
+          "replacements"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "oldDigest": {
+            "type": "string"
+          },
+          "newDigest": {
+            "type": "string"
+          },
+          "applied": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "index": {
+                  "type": "integer"
+                },
+                "count": {
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "bytesWritten": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "the workspace is not a folder of the task's project, or the path does not exist"
+        },
+        {
+          "code": "path_denied",
+          "when": "the path uses `..`, leaves the workspace, crosses a symbolic link or names a protected path (.git, .env, credentials, runtime state)"
+        },
+        {
+          "code": "content_conflict",
+          "when": "the digest no longer matches, or an oldText does not occur"
+        },
+        {
+          "code": "ambiguous_match",
+          "when": "an oldText occurs more than once without replaceAll"
+        },
+        {
+          "code": "invalid_encoding",
+          "when": "the file is not UTF-8"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "a replacement is empty or malformed"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Change a constant",
+          "arguments": {
+            "workspaceId": "fld_1",
+            "path": "src/lib.rs",
+            "expectedDigest": "0000000000000000000000000000000000000000000000000000000000000000",
+            "replacements": [
+              {
+                "oldText": "41",
+                "newText": "42",
+                "replaceAll": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "workspace.diff",
+        "workspace.isolate"
+      ],
+      "id": "workspace.status",
+      "scope": "workspace",
+      "purpose": "Report a workspace's repository state and a bounded manifest of uncommitted changes with digests.",
+      "fits": [
+        "You need to know whether a checkout is dirty before isolating it.",
+        "You need the changed paths and their SHA-256 digests, including binary files."
+      ],
+      "doesNotFit": [
+        "You need the content of a change; use workspace.diff.",
+        "You need one file's bytes; use files.read."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "workspace.read",
+        "files.read"
+      ],
+      "resources": [
+        {
+          "resource": "workspace",
+          "selector": "workspaceId: a folder of the task's project, or a workspace this task isolated; resolved on every call"
+        },
+        {
+          "resource": "repository",
+          "selector": "only the folder's own .git; parent repositories, hooks, filters, fsmonitor, global and system config are never used"
+        }
+      ],
+      "preconditions": [
+        "the task grant holds workspace.read and files.read"
+      ],
+      "approval": "none within the task grant",
+      "idempotency": "repeatable observation; a fresh requestId reads current state",
+      "recovery": "On limit_exceeded the checkout is larger than one scan; inspect a narrower folder. Unsupported entries carry a reason instead of content.",
+      "completionSignals": [
+        "status succeeded with data.snapshot.digest",
+        "data.truncated false once every change is listed"
+      ],
+      "artifactPolicy": "Up to limit changes inline (default 200, at most 500); totalChanges counts all. Repository config values such as remote URLs are never reported.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "A project folder id or an isolated workspace id of the task"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "description": "Changes to list, default 200"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workspaceId"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "project_folder",
+              "isolated"
+            ]
+          },
+          "repository": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "kind git, headCommit, branch, detached; null without a repository of its own"
+          },
+          "baseSnapshotId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceWorkspaceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dirty": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "null when there is no base to compare with"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "path, change (modified|added|deleted|mode_changed|type_changed), supported, reason, binary, size, digest, mode, baseDigest, baseSize, baseMode"
+            }
+          },
+          "totalChanges": {
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "excluded": {
+            "type": "array",
+            "description": "Committed paths outside snapshots, with a reason such as protected_path, symlink, gitlink or too_large"
+          },
+          "snapshot": {
+            "type": "object",
+            "description": "digest identifying the compared state"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "the workspace is not a folder of the task's project or a workspace this task isolated"
+        },
+        {
+          "code": "limit_exceeded",
+          "when": "the workspace holds more than 20000 files or 1 GiB to scan"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "limit is out of range"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Show uncommitted changes of a folder",
+          "arguments": {
+            "workspaceId": "fld_1"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "artifact.get",
+        "workspace.integrate"
+      ],
+      "id": "workspace.diff",
+      "scope": "workspace",
+      "purpose": "Store a unified diff of a workspace against HEAD or an isolation snapshot as an artifact, with per-file base and current digests.",
+      "fits": [
+        "You need to review what changed in an isolated workspace.",
+        "You need what changed in the checkout since it was isolated; pass baseSnapshotId."
+      ],
+      "doesNotFit": [
+        "You only need the list of changed paths; use workspace.status.",
+        "You need to apply a diff to another workspace; use workspace.integrate."
+      ],
+      "effects": [
+        "observation",
+        "orchestration_mutation"
+      ],
+      "requiredCapabilities": [
+        "workspace.read",
+        "files.read"
+      ],
+      "resources": [
+        {
+          "resource": "workspace",
+          "selector": "workspaceId: a folder of the task's project, or a workspace this task isolated; resolved on every call"
+        },
+        {
+          "resource": "snapshot",
+          "selector": "baseSnapshotId: a snapshot this task created from the same workspace"
+        }
+      ],
+      "preconditions": [
+        "the task grant holds workspace.read and files.read",
+        "a project folder without baseSnapshotId has its own Git repository"
+      ],
+      "approval": "none within the task grant",
+      "idempotency": "repeatable observation; each call stores a new diff artifact",
+      "recovery": "On not_found for baseSnapshotId the snapshot belongs to another task or does not exist; use workspace.status for the workspace's own base.",
+      "completionSignals": [
+        "status succeeded with data.artifact when data.files is not empty",
+        "data.truncated false when every change has text or metadata"
+      ],
+      "artifactPolicy": "The diff text is a text/x-diff task artifact read with artifact.get; its provenance records the workspace and base. Binary, linked, oversize or unsupported entries carry metadata and digests without hunks. At most 500 files are listed and 8 MiB of text rendered. For an isolated workspace the listed files' paths, modes and base and current digests are recorded with the artifact for workspace.integrate.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "A project folder id or an isolated workspace id of the task"
+          },
+          "baseSnapshotId": {
+            "type": "string",
+            "description": "Compare against this snapshot instead of HEAD (isolated workspaces always use their own)"
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 256,
+            "description": "Relative files or directories to include"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workspaceId"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "base": {
+            "type": "object",
+            "description": "kind head or snapshot, commit, snapshotId"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "path, change, reason, binary, hunks, baseDigest, currentDigest, baseSize, currentSize, baseMode, currentMode"
+            }
+          },
+          "totalFiles": {
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "artifact": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Reference to the diff text"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "the workspace or snapshot is not visible to the task"
+        },
+        {
+          "code": "path_denied",
+          "when": "a path uses `..`, leaves the workspace or names a protected path"
+        },
+        {
+          "code": "limit_exceeded",
+          "when": "the workspace is too large to scan, or the diff would exceed the task's artifact storage"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "the folder has no repository and no baseSnapshotId, or the snapshot was taken from another workspace"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Diff an isolated workspace against its base",
+          "arguments": {
+            "workspaceId": "iws_1"
+          }
+        },
+        {
+          "description": "Diff selected paths of a folder against HEAD",
+          "arguments": {
+            "workspaceId": "fld_1",
+            "paths": [
+              "src"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "workspace.status",
+        "workspace.diff",
+        "files.patch"
+      ],
+      "id": "workspace.isolate",
+      "scope": "workspace",
+      "purpose": "Create a task-owned copy of a Git project folder at HEAD plus selected uncommitted changes, with an immutable base manifest; the source is not changed.",
+      "fits": [
+        "You want to edit without touching the user's checkout or losing their uncommitted work.",
+        "You need a reproducible base to diff your changes against."
+      ],
+      "doesNotFit": [
+        "You only need to read files; use files.read on the folder.",
+        "The folder has no Git repository of its own."
+      ],
+      "effects": [
+        "project_modification",
+        "orchestration_mutation"
+      ],
+      "requiredCapabilities": [
+        "workspace.isolate",
+        "files.read"
+      ],
+      "resources": [
+        {
+          "resource": "workspace",
+          "selector": "workspaceId: a folder of the task's project, or a workspace this task isolated; resolved on every call"
+        },
+        {
+          "resource": "isolated workspace",
+          "selector": "a new runtime-owned directory granted to this task only; its parent is not granted and it carries no Git metadata"
+        }
+      ],
+      "preconditions": [
+        "the task grant holds workspace.isolate and files.read",
+        "the folder has its own Git repository",
+        "every selected change is a regular file of at most 16 MiB whose mode is unchanged"
+      ],
+      "approval": "none within the task grant",
+      "idempotency": "requestId identifies one isolation; a replay returns the same workspace and snapshot",
+      "recovery": "On unsupported_snapshot nothing was created; details.unsupported lists each path and reason. Deselect those paths with selectedPaths or ask the user to resolve them.",
+      "completionSignals": [
+        "status succeeded with data.workspaceId and data.baseSnapshotId"
+      ],
+      "artifactPolicy": "The base manifest (path, mode, SHA-256, size, source) is a JSON task artifact; its digest is data.manifestSha256. Files are copied byte for byte, never redacted. Protected paths are excluded and listed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "A project folder id of the task's project"
+          },
+          "selectedPaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 256,
+            "description": "Changed files or directories to carry over; default all uncommitted changes"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workspaceId"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "The new isolated workspace"
+          },
+          "sourceWorkspaceId": {
+            "type": "string"
+          },
+          "baseSnapshotId": {
+            "type": "string"
+          },
+          "headCommit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entries": {
+            "type": "integer"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "selected": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "leftBehind": {
+            "type": "array",
+            "description": "Uncommitted changes not carried over; their HEAD content is used"
+          },
+          "leftBehindTotal": {
+            "type": "integer"
+          },
+          "excluded": {
+            "type": "array",
+            "description": "Committed protected paths not copied"
+          },
+          "manifestSha256": {
+            "type": "string"
+          },
+          "manifestArtifact": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "unsupported_snapshot",
+          "when": "the folder has no repository of its own, or a selected change or committed entry is a link, gitlink, mode change, special or oversize file"
+        },
+        {
+          "code": "content_conflict",
+          "when": "a file changed while it was being copied"
+        },
+        {
+          "code": "not_found",
+          "when": "the workspace is not a folder of the task's project"
+        },
+        {
+          "code": "path_denied",
+          "when": "a selected path uses `..` or names a protected path"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "a selected path matches no uncommitted change, or the workspace is already isolated"
+        },
+        {
+          "code": "limit_exceeded",
+          "when": "the repository is too large to scan"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Isolate the checkout with all uncommitted changes",
+          "arguments": {
+            "workspaceId": "fld_1"
+          }
+        },
+        {
+          "description": "Isolate carrying only changes under src",
+          "arguments": {
+            "workspaceId": "fld_1",
+            "selectedPaths": [
+              "src"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "workspace.status",
+        "artifact.get",
+        "files.read"
+      ],
+      "id": "workspace.integrate",
+      "scope": "workspace",
+      "purpose": "Apply a diff recorded by workspace.diff from an isolated workspace to the project folder it was isolated from, file by file, without overwriting changes the user made since isolation.",
+      "fits": [
+        "You finished edits in an isolated workspace and want them in the user's checkout.",
+        "An earlier integration stopped part-way and you need to know exactly which files it wrote."
+      ],
+      "doesNotFit": [
+        "You want to commit, push, reset or clean the checkout; integration never does.",
+        "You want to edit one file of the checkout directly; use files.write or files.patch.",
+        "You want to resolve a conflict automatically; conflicting paths are reported, never merged."
+      ],
+      "effects": [
+        "project_modification",
+        "orchestration_mutation"
+      ],
+      "requiredCapabilities": [
+        "workspace.integrate",
+        "files.read",
+        "files.write"
+      ],
+      "resources": [
+        {
+          "resource": "isolated workspace",
+          "selector": "workspaceId: a workspace this task isolated; its base snapshot must be baseSnapshotId"
+        },
+        {
+          "resource": "target workspace",
+          "selector": "targetWorkspaceId: the project folder the snapshot was taken from; resolved on every call"
+        },
+        {
+          "resource": "diff",
+          "selector": "diffArtifactId: an artifact this task's workspace.diff recorded for workspaceId against baseSnapshotId"
+        }
+      ],
+      "preconditions": [
+        "the task grant holds workspace.integrate, files.read and files.write",
+        "the diff was recorded by workspace.diff for workspaceId against its base snapshot, listed every change, and its artifact bytes are intact",
+        "the isolated files still hold the bytes the diff recorded",
+        "every change is an added, modified or deleted regular file whose mode is unchanged; added files are not executable"
+      ],
+      "approval": "none within the task grant; an operator admission listing workspace.integrate in grant.approvalRequired makes each integration wait for the operator",
+      "idempotency": "requestId identifies one integration; a replay returns its recorded result and never writes again. A new requestId with the same diff reports already written files as alreadyApplied.",
+      "recovery": "On content_conflict the listed conflicts were left untouched and data or details list what was applied; reconcile the conflicting paths with the user or re-isolate. On an interruption the receipt or a same-requestId retry reports the applied prefix, notApplied and unknown paths; nothing is rolled back. Rejections before any write (invalid_arguments, unsupported_snapshot, content_conflict with reason isolated_changed) change nothing.",
+      "completionSignals": [
+        "status succeeded with data.state integrated: every change is applied or already present",
+        "error content_conflict with details.state conflicts or stopped: details.applied were written, details.conflicts were left unchanged, details.notApplied were not attempted",
+        "error execution_failed with details.state interrupted: the integration stopped without a result; details list the applied prefix"
+      ],
+      "artifactPolicy": "Each integration that reaches the target stores its journal (every path with its base, new and observed digests and final state) as a JSON task artifact, referenced by journalArtifact. Files are written byte for byte from the isolated workspace and verified against the recorded diff, never from the redactable diff text.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "The isolated workspace holding the changes"
+          },
+          "targetWorkspaceId": {
+            "type": "string",
+            "description": "The project folder the workspace was isolated from"
+          },
+          "baseSnapshotId": {
+            "type": "string",
+            "description": "The isolated workspace's base snapshot"
+          },
+          "diffArtifactId": {
+            "type": "string",
+            "description": "The artifact workspace.diff returned for workspaceId"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workspaceId",
+          "targetWorkspaceId",
+          "baseSnapshotId",
+          "diffArtifactId"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "integrationId": {
+            "type": "string"
+          },
+          "workspaceId": {
+            "type": "string"
+          },
+          "targetWorkspaceId": {
+            "type": "string"
+          },
+          "baseSnapshotId": {
+            "type": "string"
+          },
+          "diffArtifactId": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "integrated",
+              "conflicts",
+              "stopped",
+              "interrupted"
+            ]
+          },
+          "applied": {
+            "type": "array",
+            "description": "path, change, oldDigest, newDigest, createdDirs of each file written"
+          },
+          "alreadyApplied": {
+            "type": "array",
+            "description": "Paths that already held the new content"
+          },
+          "conflicts": {
+            "type": "array",
+            "description": "path, change, reason, phase (preflight or apply), baseDigest, newDigest, currentDigest; left unchanged"
+          },
+          "notApplied": {
+            "type": "array",
+            "description": "Paths not attempted after the integration stopped"
+          },
+          "unknown": {
+            "type": "array",
+            "description": "Paths whose outcome could not be observed"
+          },
+          "counts": {
+            "type": "object"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "journalArtifact": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "content_conflict",
+          "when": "the user changed a target path since isolation (details.conflicts; other paths still apply), a user edit landed while applying (the integration stops), or the isolated files changed after the diff (reason isolated_changed; nothing written)"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "details.reason not_isolated, wrong_snapshot, wrong_target, not_a_recorded_diff, diff_provenance or diff_truncated; nothing written"
+        },
+        {
+          "code": "unsupported_snapshot",
+          "when": "the diff has a mode change, an added executable, a link, special, oversize or protected entry; details.unsupported lists them and nothing is written"
+        },
+        {
+          "code": "not_found",
+          "when": "a workspace or the artifact is not visible to the task"
+        },
+        {
+          "code": "execution_failed",
+          "when": "the artifact bytes were altered (reason artifact_altered), the journal could not be written, or the integration was interrupted (details.state interrupted)"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Integrate an isolated diff into its source folder",
+          "arguments": {
+            "workspaceId": "iws_1",
+            "targetWorkspaceId": "fld_1",
+            "baseSnapshotId": "wss_1",
+            "diffArtifactId": "art_1"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "approval.get"
+      ],
+      "id": "approval.request",
+      "scope": "approval",
+      "purpose": "Ask the operator for capabilities the task grant lacks, or look up the approval an admitted command is waiting on. The runtime normalizes the request; the task never declares it approved.",
+      "fits": [
+        "A needed command is missing from the catalog because the task grant lacks its capability.",
+        "A command returned awaiting_approval and you want its approval record by invocationId."
+      ],
+      "doesNotFit": [
+        "You want to approve something; only the operator resolves approvals.",
+        "You want an operator-only capability such as approval.resolve or system.administer; those are never grantable."
+      ],
+      "effects": [
+        "orchestration_mutation"
+      ],
+      "requiredCapabilities": [
+        "approval.request"
+      ],
+      "resources": [
+        {
+          "resource": "approval",
+          "selector": "approvals of the calling task"
+        },
+        {
+          "resource": "grant",
+          "selector": "the calling task's grant"
+        }
+      ],
+      "preconditions": [
+        "the call runs under a live task",
+        "requested capabilities are task capabilities the grant does not hold yet"
+      ],
+      "approval": "this command only asks; the signed operator resolves it in the desktop Decisions panel or with approval.resolve",
+      "idempotency": "same requestId and payload replays the request receipt; an open request for the same invocation is returned, never duplicated",
+      "recovery": "Poll approval.get for the latest state; on expired or denied return to reasoning rather than asking again with the same scope.",
+      "completionSignals": [
+        "status awaiting_approval with data.state pending and data.expiresAt",
+        "approval.get reports approved, denied, expired, stale, revoked or cancelled"
+      ],
+      "artifactPolicy": "The request, its displayed scope, the decision and its actor are kept on the approval record.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invocationId": {
+            "type": "string",
+            "description": "An invocation that is awaiting approval"
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 8
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Why the task needs the capabilities"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "approvalId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "operation",
+              "scope"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "released",
+              "approved",
+              "denied",
+              "expired",
+              "stale",
+              "revoked",
+              "cancelled"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "commandId": {
+            "type": "string"
+          },
+          "contractVersion": {
+            "type": "integer"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "effects": {
+            "type": "array"
+          },
+          "resources": {
+            "type": "array"
+          },
+          "arguments": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "capabilitiesDelta": {
+            "type": "array"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grantVersion": {
+            "type": "integer"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "decision": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "outcome": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "conversationId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "capability_denied",
+          "when": "a requested capability is operator-only or not a task capability"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "neither or both of invocationId and capabilities are given, reason is missing for capabilities, or the grant already holds them"
+        },
+        {
+          "code": "not_found",
+          "when": "no approval of the calling task has this invocationId"
+        },
+        {
+          "code": "limit_exceeded",
+          "when": "the task already has the maximum number of open approvals"
+        },
+        {
+          "code": "task_not_found",
+          "when": "no task is bound to the call"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Ask to write files",
+          "arguments": {
+            "capabilities": [
+              "files.write"
+            ],
+            "reason": "apply the fix to src/lib.rs"
+          }
+        },
+        {
+          "description": "Look up the approval a launch waits on",
+          "arguments": {
+            "invocationId": "0b7c9a52-5d7e-4f61-9d57-4a4a2c1f0e11"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "approval.request"
+      ],
+      "id": "approval.get",
+      "scope": "approval",
+      "purpose": "Read one approval: its state, version, displayed effects and resources, expiry, decision and the released invocation or execution.",
+      "fits": [
+        "A command returned awaiting_approval and you want to know whether it was released.",
+        "You asked for a capability and want the outcome."
+      ],
+      "doesNotFit": [
+        "You want another task's approvals; they are not visible.",
+        "You want the command's own result; retry it with the same requestId or read its receipt."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "approval.request"
+      ],
+      "resources": [
+        {
+          "resource": "approval",
+          "selector": "approvalId of the calling task, or any approval for the operator"
+        }
+      ],
+      "preconditions": [
+        "the approval belongs to the calling task, or the caller is the operator outside a task"
+      ],
+      "approval": "none; reading an approval grants nothing",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "On not_found, check the approvalId from the awaiting_approval result.",
+      "completionSignals": [
+        "data.state is released, approved, denied, expired, stale, revoked or cancelled"
+      ],
+      "artifactPolicy": "None; the approval record is the evidence.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "approvalId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "approvalId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "approvalId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "operation",
+              "scope"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "released",
+              "approved",
+              "denied",
+              "expired",
+              "stale",
+              "revoked",
+              "cancelled"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "commandId": {
+            "type": "string"
+          },
+          "contractVersion": {
+            "type": "integer"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "effects": {
+            "type": "array"
+          },
+          "resources": {
+            "type": "array"
+          },
+          "arguments": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "capabilitiesDelta": {
+            "type": "array"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grantVersion": {
+            "type": "integer"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "decision": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "outcome": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "conversationId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "no approval visible to the caller has this ID"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Check a launch approval",
+          "arguments": {
+            "approvalId": "apr_0123456789abcdef0123456789abcdef"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "operator",
+      "backend": null,
+      "followUps": [
+        "approval.get"
+      ],
+      "id": "approval.resolve",
+      "scope": "approval",
+      "purpose": "The operator approves, denies or revokes one approval at an exact version. Approving revalidates the payload, grant version and resources, then releases the operation once through normal admission or applies exactly the displayed capability delta.",
+      "fits": [
+        "Approve or deny a pending command shown in the Decisions panel.",
+        "Withdraw an approval whose work must stop."
+      ],
+      "doesNotFit": [
+        "A task wants to approve its own request; tasks and agents cannot resolve.",
+        "You want to change a grant beyond the displayed delta; admit a new task instead."
+      ],
+      "effects": [
+        "administration"
+      ],
+      "requiredCapabilities": [
+        "approval.resolve"
+      ],
+      "resources": [
+        {
+          "resource": "approval",
+          "selector": "approvalId of any task"
+        }
+      ],
+      "preconditions": [
+        "the caller is the signed operator outside any task",
+        "expectedVersion equals the approval's version",
+        "approve and deny need a pending approval; revoke needs a released or approved one"
+      ],
+      "approval": "this command is the operator decision; it is never available to tasks, agents or JEV candidates",
+      "idempotency": "same requestId replays the recorded resolution; the operation is released at most once",
+      "recovery": "On approval_stale, read approval.get: the request changed, expired or was resolved, and a changed operation needs a new request.",
+      "completionSignals": [
+        "data.state released with data.release holding the invocation and execution",
+        "data.state approved with the widened grant",
+        "data.state denied or revoked"
+      ],
+      "artifactPolicy": "The decision, its actor and time, and the release receipt are kept on the approval record.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "approvalId": {
+            "type": "string"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "deny",
+              "revoke"
+            ]
+          }
+        },
+        "required": [
+          "approvalId",
+          "expectedVersion",
+          "decision"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "approvalId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "operation",
+              "scope"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "released",
+              "approved",
+              "denied",
+              "expired",
+              "stale",
+              "revoked",
+              "cancelled"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "commandId": {
+            "type": "string"
+          },
+          "contractVersion": {
+            "type": "integer"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "effects": {
+            "type": "array"
+          },
+          "resources": {
+            "type": "array"
+          },
+          "arguments": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "capabilitiesDelta": {
+            "type": "array"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grantVersion": {
+            "type": "integer"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "decision": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "outcome": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "release": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "grant": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "decidedAt": {
+            "type": "string"
+          },
+          "conversationId": {
+            "type": "string"
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "stop": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "approval_stale",
+          "when": "the version differs, the approval is no longer open, or its payload, grant or resources changed since it was requested"
+        },
+        {
+          "code": "not_found",
+          "when": "no approval has this ID"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "decision is not approve, deny or revoke"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Approve a pending launch",
+          "arguments": {
+            "approvalId": "apr_0123456789abcdef0123456789abcdef",
+            "expectedVersion": 1,
+            "decision": "approve"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [],
+      "id": "machine.status",
+      "scope": "machine",
+      "purpose": "Snapshot the host: load, memory, disk, the processes using the most CPU and memory, and the size of each allowlisted cache folder.",
+      "fits": [
+        "The user asks why the computer is slow or which apps use the most resources.",
+        "The user asks what takes up disk space or what can be cleaned up."
+      ],
+      "doesNotFit": [
+        "You need RushDino's own runtime health; use system.health.",
+        "You need to delete something; propose it and let the user clean it from the Machine page."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "system.read"
+      ],
+      "resources": [
+        {
+          "resource": "host",
+          "selector": "load average, memory, and the disk holding the user's home"
+        },
+        {
+          "resource": "processes",
+          "selector": "the ten processes using the most CPU and the ten using the most memory"
+        },
+        {
+          "resource": "cache folders",
+          "selector": "allowlisted folders in the user's home, measured without following links"
+        }
+      ],
+      "preconditions": [
+        "the caller is an authenticated operator or an agent run"
+      ],
+      "approval": "none",
+      "idempotency": "repeatable observation; any fresh requestId reads current state",
+      "recovery": "A target in state unreadable needs Full Disk Access for RushDino; partial means the walk hit its time bound and sizeBytes is a lower bound.",
+      "completionSignals": [
+        "status succeeded with data.cleanupTargets"
+      ],
+      "artifactPolicy": "Output is bounded inline; each target lists at most five largest entries.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "collectedAt": {
+            "type": "string"
+          },
+          "host": {
+            "type": "object",
+            "properties": {
+              "os": {
+                "type": "string"
+              },
+              "cores": {
+                "type": "integer"
+              },
+              "loadAverage": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "number"
+                }
+              },
+              "uptimeSecs": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "memory": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "totalBytes": {
+                "type": "integer"
+              },
+              "usedBytes": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": false
+          },
+          "disk": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "totalBytes": {
+                "type": "integer"
+              },
+              "availableBytes": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": false
+          },
+          "processes": {
+            "type": "object",
+            "properties": {
+              "topCpu": {
+                "type": "array",
+                "maxItems": 10,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "pid": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "cpuPercent": {
+                      "type": "number"
+                    },
+                    "memoryBytes": {
+                      "type": "integer"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "topMemory": {
+                "type": "array",
+                "maxItems": 10,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "pid": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "cpuPercent": {
+                      "type": "number"
+                    },
+                    "memoryBytes": {
+                      "type": "integer"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "cleanupTargets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "enum": [
+                    "user-caches",
+                    "user-logs",
+                    "xcode-derived-data",
+                    "simulator-caches",
+                    "npm-cache",
+                    "cargo-registry-cache",
+                    "trash"
+                  ]
+                },
+                "label": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "ok",
+                    "missing",
+                    "unreadable",
+                    "partial"
+                  ]
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "sizeBytes": {
+                  "type": "integer"
+                },
+                "entries": {
+                  "type": "integer"
+                },
+                "largest": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "sizeBytes": {
+                        "type": "integer"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "any argument is supplied"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Check the computer's health",
+          "arguments": {}
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "operator",
+      "backend": null,
+      "followUps": [
+        "machine.status"
+      ],
+      "id": "machine.cleanup",
+      "scope": "machine",
+      "purpose": "Permanently delete the contents of one allowlisted cache folder; the folder itself stays.",
+      "fits": [
+        "The operator chose to reclaim the space one cache folder uses."
+      ],
+      "doesNotFit": [
+        "An agent wants to free space; it proposes targets and the operator cleans them.",
+        "The files are not in an allowlisted cache folder."
+      ],
+      "effects": [
+        "administration"
+      ],
+      "requiredCapabilities": [
+        "machine.clean"
+      ],
+      "resources": [
+        {
+          "resource": "cache folder",
+          "selector": "targetId: one allowlisted folder in the user's home, never a path"
+        }
+      ],
+      "preconditions": [
+        "the caller is the authenticated operator",
+        "the target folder is a real folder, not a symbolic link"
+      ],
+      "approval": "operator only",
+      "idempotency": "repeatable; cleaning an empty or missing folder frees nothing",
+      "recovery": "failedEntries counts entries that could not be removed, usually because an app holds them or Full Disk Access is missing; quit the app and retry.",
+      "completionSignals": [
+        "status succeeded with data.freedBytes"
+      ],
+      "artifactPolicy": "Output is bounded inline; at most five errors are listed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "targetId": {
+            "type": "string",
+            "enum": [
+              "user-caches",
+              "user-logs",
+              "xcode-derived-data",
+              "simulator-caches",
+              "npm-cache",
+              "cargo-registry-cache",
+              "trash"
+            ],
+            "description": "An id from machine.status cleanupTargets"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "targetId"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "targetId": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "freedBytes": {
+            "type": "integer"
+          },
+          "removedEntries": {
+            "type": "integer"
+          },
+          "failedEntries": {
+            "type": "integer"
+          },
+          "errors": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "targetId is missing or not an allowlisted id"
+        },
+        {
+          "code": "path_denied",
+          "when": "the target folder is a symbolic link"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Empty the user's app caches",
+          "arguments": {
+            "targetId": "user-caches"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [],
+      "id": "machine.usage",
+      "scope": "machine",
+      "purpose": "List one folder from the last whole-disk scan: its size and its children sorted by size, with small entries grouped.",
+      "fits": [
+        "The user asks which folders or files take the most disk space.",
+        "You want to drill into a large folder found by an earlier listing."
+      ],
+      "doesNotFit": [
+        "No scan has finished; ask the user to run one from the Machine page.",
+        "You need live sizes of the cleanup targets; use machine.status."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "system.read"
+      ],
+      "resources": [
+        {
+          "resource": "scan result",
+          "selector": "path: the scan root or a folder inside it, resolved against the last finished scan; the filesystem is not read"
+        }
+      ],
+      "preconditions": [
+        "the caller is an authenticated operator or an agent run"
+      ],
+      "approval": "none",
+      "idempotency": "repeatable observation of the last finished scan",
+      "recovery": "On not_found the folder was absent or grouped in the last scan; list its parent. Sizes are from scan.finishedAt.",
+      "completionSignals": [
+        "status succeeded with data.children",
+        "data.scan.state is done"
+      ],
+      "artifactPolicy": "Output is bounded inline: at most 50 children plus one group of smaller entries.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Absolute folder path under data.scan.root; default the root"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "scan": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "idle",
+                  "scanning",
+                  "done",
+                  "failed"
+                ]
+              },
+              "root": {
+                "type": "string"
+              },
+              "startedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "finishedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "entries": {
+                "type": "integer"
+              },
+              "bytes": {
+                "type": "integer"
+              },
+              "unreadable": {
+                "type": "integer"
+              },
+              "error": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "path": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer"
+          },
+          "items": {
+            "type": "integer"
+          },
+          "children": {
+            "type": "array",
+            "maxItems": 51,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "dir",
+                    "file",
+                    "group"
+                  ]
+                },
+                "sizeBytes": {
+                  "type": "integer"
+                },
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "unaccountedBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "At the root: used disk space the scan did not see (system, snapshots, unreadable folders)"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "path is outside the scan root or contains . or .."
+        },
+        {
+          "code": "not_found",
+          "when": "path is not a listed folder in the last scan"
+        }
+      ],
+      "examples": [
+        {
+          "description": "List the largest folders on the disk",
+          "arguments": {}
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "operator",
+      "backend": null,
+      "followUps": [
+        "machine.usage"
+      ],
+      "id": "machine.scan",
+      "scope": "machine",
+      "purpose": "Start a background walk of the data volume that measures every folder, or report the walk already running.",
+      "fits": [
+        "The operator wants current folder sizes for the whole disk."
+      ],
+      "doesNotFit": [
+        "An agent wants sizes; it reads machine.usage and asks the operator to rescan."
+      ],
+      "effects": [
+        "administration"
+      ],
+      "requiredCapabilities": [
+        "machine.scan"
+      ],
+      "resources": [
+        {
+          "resource": "data volume",
+          "selector": "the configured scan root, on its own volume, without following links"
+        }
+      ],
+      "preconditions": [
+        "the caller is the authenticated operator"
+      ],
+      "approval": "operator only",
+      "idempotency": "joins a running walk; after it finishes a new request starts a fresh walk",
+      "recovery": "Folders macOS denies are counted in unreadable; grant RushDino Full Disk Access and rescan.",
+      "completionSignals": [
+        "data.state is scanning or done",
+        "machine.usage reports scan.state done"
+      ],
+      "artifactPolicy": "Output is bounded inline; the result is kept in memory until the next scan.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "scanning",
+              "done",
+              "failed"
+            ]
+          },
+          "root": {
+            "type": "string"
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entries": {
+            "type": "integer"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "unreadable": {
+            "type": "integer"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "any argument is supplied"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Scan the disk",
+          "arguments": {}
+        }
+      ]
+    }
+  ]
+}

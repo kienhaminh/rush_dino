@@ -30,3 +30,21 @@ pub struct ExtractedTriple {
     pub confidence: Option<f32>,
     pub evidence_snippet: Option<String>,
 }
+
+/// Which facts a query may see, by the Projects of their sources.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FactScope {
+    All,
+    Global,
+    Project(String),
+}
+
+impl FactScope {
+    pub(crate) fn binds(&self) -> (bool, Option<&str>) {
+        match self {
+            Self::All => (true, None),
+            Self::Global => (false, None),
+            Self::Project(id) => (false, Some(id)),
+        }
+    }
+}

@@ -35,6 +35,9 @@ struct RootView: View {
             }
             VStack(spacing: 0) {
                 header
+                if store.killSwitchEngaged {
+                    MasterSwitchBanner(store: store)
+                }
                 if let error = store.error {
                     ErrorBanner(message: error) { store.dismissError() }
                 }
@@ -50,7 +53,7 @@ struct RootView: View {
                         ResizeHandle(width: $decisionsWidth, range: Self.panelWidthRange, edge: .leading)
                     }
                     .transition(.move(edge: .trailing))
-            } else if store.showsAgents && store.agentChatVisible {
+            } else if !store.showsChat && store.agentChatVisible {
                 MainAgentChatPanel(store: store)
                     .frame(width: agentChatWidth)
                     .overlay(alignment: .leading) {
@@ -91,7 +94,7 @@ struct RootView: View {
             if store.showsChat {
                 ToolbarItem(placement: .primaryAction) { DecisionsToggle(store: store) }
                     .sharedBackgroundVisibility(.hidden)
-            } else if store.showsAgents {
+            } else {
                 ToolbarItem(placement: .primaryAction) { MainAgentChatToggle(store: store) }
                     .sharedBackgroundVisibility(.hidden)
             }
@@ -120,7 +123,23 @@ struct RootView: View {
         .animation(.easeInOut(duration: 0.16), value: store.searchVisible)
         .sheet(isPresented: $store.showingNewProjectSheet) {
             NewProjectSheet(store: store, isPresented: $store.showingNewProjectSheet)
+                .hintHost()
         }
+        .sheet(item: $store.traceTarget) { target in
+            if let api = store.api {
+                TracePanel(api: api, target: target) { store.traceTarget = nil }
+                    .hintHost()
+                    .frame(minWidth: 1080, idealWidth: 1240, minHeight: 620, idealHeight: 760)
+            }
+        }
+        .sheet(item: $store.taskActivityTarget) { target in
+            if let api = store.api {
+                TaskActivityPanel(store: store, api: api, target: target)
+                    .hintHost()
+                    .frame(minWidth: 980, idealWidth: 1160, minHeight: 600, idealHeight: 740)
+            }
+        }
+        .hintHost()
         .enableHotReload()
     }
 
@@ -128,6 +147,13 @@ struct RootView: View {
     private var placeholderToolbarItem: some ToolbarContent {
         ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
             .sharedBackgroundVisibility(.hidden)
+    }
+
+    /// Trailing space the toolbar's panel toggle occupies when its panel is hidden.
+    private static let panelToggleInset: CGFloat = 64
+
+    private var collapsedPanelToggle: Bool {
+        store.showsChat ? !store.decisionsVisible : !store.agentChatVisible
     }
 
     private var header: some View {
@@ -140,9 +166,13 @@ struct RootView: View {
                     .frame(width: 260, height: 28)
             }
             Spacer()
+            TitleBarHosted(content: AutonomyHeaderControls(store: store))
+                .fixedSize()
+                .padding(.trailing, collapsedPanelToggle ? Self.panelToggleInset : 16)
         }
         .padding(.leading, store.sidebarVisible ? 20 : Self.collapsedTitleInset)
         .frame(height: Self.titleBarHeight)
+        .background(Theme.ink)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.ridge).frame(height: 1) }
     }
 
@@ -160,8 +190,14 @@ struct RootView: View {
             AgentsView(store: store)
         case .workspace(.metrics):
             MetricsView(store: store)
+        case .workspace(.experiments):
+            ExperimentsView(store: store)
         case .workspace(.brain):
             BrainView(store: store, section: $brainSection)
+        case .workspace(.automations):
+            AutomationsView(store: store)
+        case .workspace(.machine):
+            MachineView(store: store)
         case .workspace(let destination) where destination.apiPath != nil:
             ResourceListView(destination: destination, value: store.resources[destination])
         default:
@@ -345,6 +381,7 @@ struct ErrorBanner: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(action: dismiss) { Image(systemName: "xmark") }
                 .buttonStyle(.borderless)
+                .hoverHint("Dismiss")
                 .padding(.trailing, 16)
         }
         .fixedSize(horizontal: false, vertical: true)

@@ -39,6 +39,15 @@ pub async fn patch_config(
         .map_err(|e| AppError::Validation(format!("invalid config: {e}")))?;
     updated.save_to_path(&state.config_path)?;
     state.orchestration.spend.set_limits(updated.limits.clone());
+    state
+        .orchestration
+        .spend
+        .set_experiment_limits(&updated.experiments);
+    state
+        .orchestration
+        .safety
+        .auto_pause
+        .set_threshold(updated.limits.consecutive_failures_before_pause);
     if execution_runtime_reload_required_from_config(&current, &updated) {
         crate::refresh_engine_provider(&state).await?;
     }

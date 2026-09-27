@@ -1,0 +1,43 @@
+{
+  "specification": {
+    "issue_number": 139,
+    "url": "https://github.com/kienhaminh/rush_dino/issues/139"
+  },
+  "children": {
+    "S01": {
+      "number": 140,
+      "url": "https://github.com/kienhaminh/rush_dino/issues/140",
+      "file": "issues/01-seatbelt-resource-boundary.md",
+      "title": "[Headless S01 \u00b7 M0] Qualify Seatbelt policy and inherited authority"
+    },
+    "S02": {
+      "number": 141,
+      "url": "https://github.com/kienhaminh/rush_dino/issues/141",
+      "file": "issues/02-native-domain-proof.md",
+      "title": "[Headless S02 \u00b7 M0] Prove native process membership and identity-safe stop"
+    },
+    "S03": {
+      "number": 142,
+      "url": "https://github.com/kienhaminh/rush_dino/issues/142",
+      "file": "issues/03-supervisor-fault-proof.md",
+      "title": "[Headless S03 \u00b7 M0] Validate separate Supervisor launch and failure recovery"
+    },
+    "S04": {
+      "number": 143,
+      "url": "https://github.com/kienhaminh/rush_dino/issues/143",
+      "file": "issues/04-package-performance-gate.md",
+      "title": "[Headless S04 \u00b7 M0] Qualify packaged Supervisor and measure local overhead"
+    }
+  },
+  "updatedExistingIssues": [
+    90,
+    92,
+    98,
+    99,
+    105,
+    106,
+    107
+  ],
+  "branch": "feat/headless-command-interface",
+  "productionEnabled": false
+}

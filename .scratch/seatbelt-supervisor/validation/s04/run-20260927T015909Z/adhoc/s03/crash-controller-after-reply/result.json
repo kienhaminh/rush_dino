@@ -1,0 +1,172 @@
+{
+  "case": "crash-controller-after-reply",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_workload": "94b18ae732d84e5bdc847b6f05bfbb7f9189e142e46b379e87b8ff2a9c7010c8"
+  },
+  "checks": {
+    "first": {
+      "error": "controller-exited"
+    },
+    "before_restart": {
+      "supervisors": [
+        347
+      ],
+      "prepares": 1,
+      "launches": 1
+    },
+    "reconciled": {
+      "r1": "launched"
+    },
+    "ledger_state": "launched",
+    "retry": {
+      "receipt": {
+        "cursor": 0,
+        "directory": "/private/tmp/rushdino-s03-f5ywxni1/crash-controller-after-reply/home/domains/07b18f2d553b7047a029b5dd",
+        "durable": true,
+        "effects": null,
+        "execution": "ex-07b18f2d",
+        "nonce": "07b18f2d553b7047a029b5dd",
+        "phase": "launched",
+        "reason": null,
+        "result": null,
+        "root_exit": null,
+        "root_pid": 360,
+        "version": 2
+      },
+      "duplicate": true
+    },
+    "prepares": 1,
+    "roots": [
+      360
+    ],
+    "journal_kinds": [
+      "generation",
+      "server",
+      "prepare",
+      "launch",
+      "server"
+    ],
+    "stop": {
+      "reply": {
+        "mac": "63684190055238611080c17975415197f890c953a98352705a97b2169363e11b",
+        "ok": true,
+        "receipt": {
+          "cursor": 0,
+          "directory": "/private/tmp/rushdino-s03-f5ywxni1/crash-controller-after-reply/home/domains/07b18f2d553b7047a029b5dd",
+          "durable": true,
+          "effects": "unknown",
+          "execution": "ex-07b18f2d",
+          "nonce": "07b18f2d553b7047a029b5dd",
+          "phase": "stopping",
+          "reason": "cancel",
+          "result": null,
+          "root_exit": null,
+          "root_pid": 360,
+          "version": 3
+        },
+        "reply_to": "stop",
+        "started": true,
+        "sup_gen": 1,
+        "v": 1
+      },
+      "receipt": {
+        "cursor": 0,
+        "directory": "/private/tmp/rushdino-s03-f5ywxni1/crash-controller-after-reply/home/domains/07b18f2d553b7047a029b5dd",
+        "durable": true,
+        "effects": "unknown",
+        "execution": "ex-07b18f2d",
+        "nonce": "07b18f2d553b7047a029b5dd",
+        "phase": "stopped",
+        "reason": "cancel",
+        "result": "confirmed_stopped",
+        "root_exit": null,
+        "root_pid": 360,
+        "version": 4
+      },
+      "stop_seconds": 0.16517179101356305,
+      "journal": [
+        {
+          "continuous": 173773.163167,
+          "elapsed": 0.125935667,
+          "execution": "ex-07b18f2d",
+          "kind": "stopped",
+          "prev": "ef8aa17beb799c323c17561733513e16e38422de80f555bbc3b5c9f1e86b6870",
+          "reason": "cancel",
+          "requested_wall": 1790475154.525804,
+          "result": "confirmed_stopped",
+          "scanner": {
+            "elapsed_ms": 122,
+            "final_passes": 1,
+            "kill_signals": 1,
+            "members_left": 0,
+            "seen": 1,
+            "seen_alive": 0,
+            "stop": "confirmed_stopped",
+            "stop_rounds": 2,
+            "uncertain": 0
+          },
+          "seq": 7,
+          "wall": 1790475154.65707
+        }
+      ],
+      "observation": {
+        "stable": true,
+        "members_left": 0,
+        "others_continue": true,
+        "samples": 48
+      },
+      "ok": true
+    }
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 343,
+          "pidversion": 8010062,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            343,
+            100023,
+            8010062
+          ],
+          "role": "sleeper",
+          "ppid": 98272
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 342,
+          "pidversion": 8010060,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            342,
+            100023,
+            8010060
+          ],
+          "role": "sleeper",
+          "ppid": 98272
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}

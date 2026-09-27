@@ -90,11 +90,12 @@ public struct PlanAttempt: Decodable, Identifiable, Hashable, Sendable {
     public let error: String?
     public let startedAt: String?
     public let completedAt: String?
+    public let traceId: String?
 
     public var id: String { attemptId }
 
     enum CodingKeys: String, CodingKey {
-        case attemptId, revisionId, nodeId, ordinal, status, output, error, startedAt, completedAt
+        case attemptId, revisionId, nodeId, ordinal, status, output, error, startedAt, completedAt, traceId
     }
 }
 

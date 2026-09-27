@@ -128,6 +128,15 @@ impl ProviderService {
         Ok(self.static_model_catalog())
     }
 
+    /// Subscription/OAuth auth: calls are metered in tokens, not USD.
+    pub fn subscription_auth(&self) -> bool {
+        match self {
+            Self::Ollama(_) => false,
+            Self::OpenAI(p) => p.is_codex(),
+            Self::Anthropic(p) => p.is_oauth(),
+        }
+    }
+
     pub fn model(&self) -> &str {
         match self {
             Self::Ollama(p) => &p.model,
@@ -142,4 +151,17 @@ impl ProviderService {
         }
         Ok(())
     }
+}
+
+/// Runs a stream reader until it ends or the caller drops the receiver.
+pub(crate) fn spawn_stream<F>(caller: mpsc::Sender<ChatChunk>, reader: F)
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    tokio::spawn(async move {
+        tokio::select! {
+            () = caller.closed() => {}
+            () = reader => {}
+        }
+    });
 }

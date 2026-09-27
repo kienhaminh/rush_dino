@@ -119,6 +119,47 @@ impl ConversationManager {
             .await
     }
 
+    /// A user conversation bound to `project_id`; the binding never changes.
+    pub async fn create_project_conversation(
+        &self,
+        owner_id: &str,
+        project_id: &str,
+        title: &str,
+    ) -> Result<Conversation> {
+        let id = Uuid::new_v4().to_string();
+        let now = Utc::now().to_rfc3339();
+        sqlx::query(
+            "INSERT INTO conversations \
+             (id, title, created_at, updated_at, kind, owner_id, source, project_id) \
+             VALUES (?1, ?2, ?3, ?3, 'user', ?4, 'desktop', ?5)",
+        )
+        .bind(&id)
+        .bind(title)
+        .bind(now)
+        .bind(owner_id)
+        .bind(project_id)
+        .execute(self.pool.as_ref())
+        .await?;
+        self.get_conversation(&id).await
+    }
+
+    pub async fn list_project_conversations(
+        &self,
+        owner_id: &str,
+        project_id: &str,
+    ) -> Result<Vec<Conversation>> {
+        let rows = sqlx::query(
+            "SELECT id, title, created_at, updated_at, owner_id, source, kind, project_id \
+             FROM conversations WHERE owner_id = ?1 AND kind = 'user' AND project_id = ?2 \
+             ORDER BY updated_at DESC",
+        )
+        .bind(owner_id)
+        .bind(project_id)
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        rows.into_iter().map(map_conversation).collect()
+    }
+
     /// Read history only after the conversation has been explicitly created.
     pub async fn ensure_conversation(
         &self,
@@ -130,17 +171,20 @@ impl ConversationManager {
     }
 
     /// History sent to `model` for the next turn. A model switch restarts the
-    /// context at the last `SWITCH_CONTEXT_EXCHANGES` user turns; the full
-    /// transcript stays stored.
+    /// context at the last `SWITCH_CONTEXT_EXCHANGES` user turns; compaction
+    /// restarts it at the kept messages behind a summary. The full transcript
+    /// stays stored.
     pub async fn context_messages(&self, id: &str, model: &str) -> Result<Vec<Message>> {
-        let row =
-            sqlx::query("SELECT context_model, context_start_id FROM conversations WHERE id = ?1")
-                .bind(id)
-                .fetch_optional(self.pool.as_ref())
-                .await?
-                .ok_or_else(|| AppError::NotFound(format!("conversation {id} not found")))?;
+        let row = sqlx::query(
+            "SELECT context_model, context_start_id, context_summary FROM conversations WHERE id = ?1",
+        )
+        .bind(id)
+        .fetch_optional(self.pool.as_ref())
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("conversation {id} not found")))?;
         let previous_model: Option<String> = row.get("context_model");
         let mut start_id: Option<String> = row.get("context_start_id");
+        let mut summary: Option<String> = row.get("context_summary");
         let mut messages = self.get_messages(id).await?;
 
         if previous_model.as_deref() != Some(model) {
@@ -151,21 +195,44 @@ impl ConversationManager {
                     .rev()
                     .nth(SWITCH_CONTEXT_EXCHANGES - 1)
                     .map(|m| m.id.clone());
+                summary = None;
             }
             sqlx::query(
-                "UPDATE conversations SET context_model = ?1, context_start_id = ?2 WHERE id = ?3",
+                "UPDATE conversations SET context_model = ?1, context_start_id = ?2, context_summary = ?3 WHERE id = ?4",
             )
             .bind(model)
             .bind(&start_id)
+            .bind(&summary)
             .bind(id)
             .execute(self.pool.as_ref())
             .await?;
         }
 
-        let start = start_id
-            .and_then(|start_id| messages.iter().position(|m| m.id == start_id))
-            .unwrap_or(0);
-        Ok(messages.split_off(start))
+        let Some(start) =
+            start_id.and_then(|start_id| messages.iter().position(|m| m.id == start_id))
+        else {
+            return Ok(messages);
+        };
+        let mut context: Vec<Message> = summary
+            .as_deref()
+            .map(|summary| crate::compaction::summary_pair(summary).to_vec())
+            .unwrap_or_default();
+        context.extend(messages.split_off(start));
+        Ok(context)
+    }
+
+    /// Records compaction: later turns send `summary`, then the history from
+    /// `start_id` on.
+    pub async fn compact_context(&self, id: &str, summary: &str, start_id: &str) -> Result<()> {
+        sqlx::query(
+            "UPDATE conversations SET context_start_id = ?1, context_summary = ?2 WHERE id = ?3",
+        )
+        .bind(start_id)
+        .bind(summary)
+        .bind(id)
+        .execute(self.pool.as_ref())
+        .await?;
+        Ok(())
     }
 
     pub async fn list_conversations(&self) -> Result<Vec<Conversation>> {
@@ -174,7 +241,7 @@ impl ConversationManager {
 
     pub async fn list_owned_conversations(&self, owner_id: &str) -> Result<Vec<Conversation>> {
         let rows = sqlx::query(
-            "SELECT id, title, created_at, updated_at, owner_id, source, kind \
+            "SELECT id, title, created_at, updated_at, owner_id, source, kind, project_id \
              FROM conversations WHERE owner_id = ?1 AND kind = 'user' \
              ORDER BY updated_at DESC",
         )
@@ -187,7 +254,7 @@ impl ConversationManager {
 
     pub async fn list_agent_conversations(&self) -> Result<Vec<Conversation>> {
         let rows = sqlx::query(
-            "SELECT id, title, created_at, updated_at, owner_id, source, kind FROM conversations \
+            "SELECT id, title, created_at, updated_at, owner_id, source, kind, project_id FROM conversations \
              WHERE kind = 'agent' \
              ORDER BY updated_at DESC LIMIT 50",
         )
@@ -198,7 +265,7 @@ impl ConversationManager {
 
     pub async fn get_conversation(&self, id: &str) -> Result<Conversation> {
         let row = sqlx::query(
-            "SELECT id, title, created_at, updated_at, owner_id, source, kind \
+            "SELECT id, title, created_at, updated_at, owner_id, source, kind, project_id \
              FROM conversations WHERE id = ?1",
         )
         .bind(id)
@@ -211,7 +278,7 @@ impl ConversationManager {
 
     pub async fn get_owned_conversation(&self, owner_id: &str, id: &str) -> Result<Conversation> {
         let row = sqlx::query(
-            "SELECT id, title, created_at, updated_at, owner_id, source, kind \
+            "SELECT id, title, created_at, updated_at, owner_id, source, kind, project_id \
              FROM conversations WHERE owner_id = ?1 AND id = ?2 AND kind = 'user'",
         )
         .bind(owner_id)
@@ -224,7 +291,7 @@ impl ConversationManager {
 
     pub async fn get_conversation_record(&self, id: &str) -> Result<ConversationRecord> {
         let row = sqlx::query(
-            "SELECT id, title, created_at, updated_at, archived_at, owner_id, source, kind \
+            "SELECT id, title, created_at, updated_at, archived_at, owner_id, source, kind, project_id \
              FROM conversations WHERE id = ?1",
         )
         .bind(id)
@@ -296,11 +363,13 @@ impl ConversationManager {
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        let result = sqlx::query("UPDATE conversations SET updated_at = ?1 WHERE id = ?2")
-            .bind(updated)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        let result = sqlx::query(
+            "UPDATE conversations SET updated_at = ?1, context_start_id = NULL, context_summary = NULL WHERE id = ?2",
+        )
+        .bind(updated)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
         if result.rows_affected() == 0 {
             return Err(AppError::NotFound(format!("conversation {id} not found")));
         }

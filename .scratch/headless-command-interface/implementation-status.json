@@ -1,0 +1,466 @@
+{
+  "baseline": "cff44b3",
+  "branch": "feat/headless-command-interface",
+  "worktree": ".worktrees/headless-command-interface",
+  "scope": {
+    "requested": [
+      91,
+      120
+    ],
+    "phase1Policy": "Leave Phase 1 prerequisites open; do not implement #79\u2013#88 in this branch."
+  },
+  "issues": [
+    {
+      "number": 91,
+      "title": "[Headless H01 \u00b7 M0] Validate an isolated ECMAScript worker and host-call bridge",
+      "githubState": "OPEN",
+      "implementationStatus": "validation_passed_pr_review",
+      "dependsOn": [],
+      "localTicket": "issues/01-validate-js-worker.md",
+      "evidence": "validation/h01/decision.md"
+    },
+    {
+      "number": 92,
+      "title": "[Headless H02 \u00b7 M0] Prove macOS process confinement and scoped CLI transport",
+      "githubState": "OPEN",
+      "implementationStatus": "validation_no_go",
+      "dependsOn": [
+        140,
+        141,
+        142,
+        143
+      ],
+      "localTicket": "issues/02-validate-macos-confinement.md",
+      "evidence": "validation/h02/decision.md",
+      "blocker": "Native ownership primitive unqualified; positive S01\u2013S04 evidence required"
+    },
+    {
+      "number": 93,
+      "title": "[Headless H03 \u00b7 M1] Discover documented commands through CLI, HTTP and agent adapters",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        91,
+        92
+      ],
+      "localTicket": "issues/03-catalog-adapter-tracer.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 94,
+      "title": "[Headless H04 \u00b7 M1] Bind coding Activity to an authenticated project conversation",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        93
+      ],
+      "localTicket": "issues/04-project-conversation-binding.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 95,
+      "title": "[Headless H05 \u00b7 M1] Admit scoped tasks and recover request identities across lost replies",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        94,
+        81,
+        83,
+        85
+      ],
+      "localTicket": "issues/05-task-admission-receipts.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 96,
+      "title": "[Headless H06 \u00b7 M1] Read and edit project files with grants and optimistic digests",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        95
+      ],
+      "localTicket": "issues/06-scoped-file-commands.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 97,
+      "title": "[Headless H07 \u00b7 M1] Store and retrieve immutable bounded execution artifacts",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        95
+      ],
+      "localTicket": "issues/07-scoped-artifact-evidence.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 98,
+      "title": "[Headless H08 \u00b7 M1] Launch contained processes with durable handles and receipts",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        95,
+        97,
+        84,
+        92
+      ],
+      "localTicket": "issues/08-contained-process-launch.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 99,
+      "title": "[Headless H09 \u00b7 M1] Interact with process sessions and stop every owned descendant",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        98
+      ],
+      "localTicket": "issues/09-sessions-cancellation.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 100,
+      "title": "[Headless H10 \u00b7 M1] Resolve durable command approvals from the desktop",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        95,
+        99
+      ],
+      "localTicket": "issues/10-durable-approvals.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 101,
+      "title": "[Headless H11 \u00b7 M1] Inspect and isolate a dirty coding workspace without losing edits",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        96,
+        97
+      ],
+      "localTicket": "issues/11-workspace-snapshots.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 102,
+      "title": "[Headless H12 \u00b7 M1] Integrate a recorded diff while preserving concurrent user changes",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        101,
+        100
+      ],
+      "localTicket": "issues/12-workspace-integration.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 103,
+      "title": "[Headless H13 \u00b7 M1] Compose file and process commands in a fresh bounded script worker",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        96,
+        97,
+        99,
+        100
+      ],
+      "localTicket": "issues/13-composed-scripts.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 104,
+      "title": "[Headless H14 \u00b7 M1] Verify pinned coding checks against an immutable final snapshot",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        101,
+        103,
+        100
+      ],
+      "localTicket": "issues/14-deterministic-verification.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 105,
+      "title": "[Headless H15 \u00b7 M1] Recover and reconcile interrupted executions without replaying effects",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        99,
+        100
+      ],
+      "localTicket": "issues/15-reconcile-unknown-execution.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 106,
+      "title": "[Headless H16 \u00b7 M1] Inspect nested command executions and evidence in desktop traces",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        103,
+        105,
+        86,
+        88
+      ],
+      "localTicket": "issues/16-desktop-command-traces.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 107,
+      "title": "[Headless H17 \u00b7 M1] Qualify the complete coding command path with reproducible E2E evidence",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        102,
+        104,
+        105,
+        106
+      ],
+      "localTicket": "issues/17-coding-release-gate.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 108,
+      "title": "[Headless H18 \u00b7 M2] Observe typed JEV choices over documented immutable candidates",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        107
+      ],
+      "localTicket": "issues/18-jev-observe-choice.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 109,
+      "title": "[Headless H19 \u00b7 M2] Run a bounded JEV next-step loop with reasoning fallback and resume",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        108
+      ],
+      "localTicket": "issues/19-bounded-jev-controller.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 110,
+      "title": "[Headless H20 \u00b7 M2] Calibrate JEV policy and compare tools, scripts and automatic execution",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        109,
+        85
+      ],
+      "localTicket": "issues/20-jev-calibration-rollout.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 111,
+      "title": "[Headless H21 \u00b7 M3] Route project work through a persisted PM authority boundary",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        110,
+        94,
+        100
+      ],
+      "localTicket": "issues/21-project-pm-authority.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 112,
+      "title": "[Headless H22 \u00b7 M3] Draft and diff constrained Playbooks through commands and desktop",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        111
+      ],
+      "localTicket": "issues/22-playbook-drafts.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 113,
+      "title": "[Headless H23 \u00b7 M3] Publish reviewed Playbooks and pin exact versions to projects",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        112,
+        100
+      ],
+      "localTicket": "issues/23-publish-pin-playbooks.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 114,
+      "title": "[Headless H24 \u00b7 M3] Create and patch Plans with shared Stage and Gate enforcement",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        113
+      ],
+      "localTicket": "issues/24-plan-patch-invariants.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 115,
+      "title": "[Headless H25 \u00b7 M3] Use shared Plan commands for lifecycle and migrate revision callers",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        114
+      ],
+      "localTicket": "issues/25-plan-lifecycle-migration.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 116,
+      "title": "[Headless H26 \u00b7 M3] Verify semantic completion with a separately attributed Verifier",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        115,
+        104
+      ],
+      "localTicket": "issues/26-independent-verifier.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 117,
+      "title": "[Headless H27 \u00b7 M4] Qualify the next reserved scope before enabling new commands",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        116
+      ],
+      "localTicket": "issues/27-scope-expansion-intake.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 118,
+      "title": "[Headless H28 \u00b7 M5] Validate packaged macOS background service ownership and helper lifecycle",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        110
+      ],
+      "localTicket": "issues/28-validate-service-packaging.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 119,
+      "title": "[Headless H29 \u00b7 M5] Enforce one runtime owner across desktop and background service",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        118,
+        105,
+        84
+      ],
+      "localTicket": "issues/29-single-runtime-owner.md",
+      "gateBlocker": 92
+    },
+    {
+      "number": 120,
+      "title": "[Headless H30 \u00b7 M5] Opt into background work and recover it from the desktop",
+      "githubState": "OPEN",
+      "implementationStatus": "blocked_by_dependencies",
+      "dependsOn": [
+        119,
+        106,
+        100
+      ],
+      "localTicket": "issues/30-background-desktop-release.md",
+      "gateBlocker": 92
+    }
+  ],
+  "externalPrerequisites": [
+    81,
+    83,
+    84,
+    85,
+    86,
+    88
+  ],
+  "pullRequest": "https://github.com/kienhaminh/rush_dino/pull/122",
+  "productionEnabled": false,
+  "h02LatestManifest": "validation/h02/evidence/20260926T074041Z/manifest.json",
+  "verification": {
+    "workspaceTestsPassed": 422,
+    "h01CasesPassed": 30,
+    "h02Candidate": "NO-GO",
+    "h02MeasuredPasses": 7,
+    "h02HardFailures": [
+      "R6",
+      "R8"
+    ],
+    "productionEnabled": false,
+    "verifiedHead": "f8c07d29cd3080fcfc278bc2e383411d19ebab0d"
+  },
+  "lifetimeFollowup": {
+    "decision": "validation/lifetime/decision.md",
+    "manifest": "validation/lifetime/evidence/20260926T074044780612Z/manifest.json",
+    "outcome": "NO-GO",
+    "measuredCases": 5,
+    "productionEnabled": false,
+    "nextArchitectureDecision": "Native Seatbelt plus separate Supervisor selected; lifetime primitive unqualified. See specification #139 and validation #140\u2013#143.",
+    "interruptCheck": "validation/lifetime/evidence/20260926T064530739700Z/interruption-check.json",
+    "cleanupInterruptCheck": "validation/lifetime/evidence/20260926T064532343243Z/interruption-check.json"
+  },
+  "supervisorSpecification": {
+    "issue": 139,
+    "path": "../seatbelt-supervisor/spec.md",
+    "research": "../seatbelt-supervisor/research.md",
+    "validationIssues": [
+      140,
+      141,
+      142,
+      143
+    ],
+    "productionOwners": [
+      98,
+      99,
+      105,
+      106,
+      107
+    ],
+    "productionEnabled": false,
+    "S02": {
+      "issue": 141,
+      "status": "investigation_no_go_positive_proof_blocked",
+      "evidence": "../seatbelt-supervisor/validation/s02/decision.md",
+      "runtimeProof": "not_run_no_qualified_candidate",
+      "productionEnabled": false
+    },
+    "validationPullRequest": "https://github.com/kienhaminh/rush_dino/pull/152",
+    "S01": {
+      "issue": 140,
+      "status": "resource_validation_passed_pending_pr_merge",
+      "evidence": "../seatbelt-supervisor/validation/s01/decision.md",
+      "manifest": "../seatbelt-supervisor/validation/s01/20260926T085140445306Z/manifest.json",
+      "passedGroups": 8,
+      "productionEnabled": false,
+      "interruptionCheck": "../seatbelt-supervisor/validation/s01/interruption/20260926T085145470587Z/interruption-check.json",
+      "startupInterruptionCheck": "../seatbelt-supervisor/validation/s01/interruption/20260926T085107748155Z/interruption-check.json"
+    }
+  },
+  "externalPrerequisiteStatus": {
+    "checkedDate": "2026-09-26",
+    "closedOnGitHub": [
+      81,
+      83
+    ],
+    "openOnGitHub": [
+      84,
+      85,
+      86,
+      88
+    ],
+    "localDev": "6721079",
+    "featureWorktreeIntegrationVerified": true,
+    "integratedDev": "60b7aef006bec25671fec54d62426fd84cd94dac",
+    "featureWorktreeHeadAfterMerge": "88fc1d4ce8266ed8eb325439cfeadd00fba2ffb6"
+  },
+  "pullRequestState": "MERGED",
+  "mergeCommit": "88fc1d4ce8266ed8eb325439cfeadd00fba2ffb6"
+}

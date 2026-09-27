@@ -14,9 +14,24 @@ public struct AgentSummary: Decodable, Identifiable, Hashable, Sendable {
     public let inboxEnabled: Bool
     public let dataCapable: Bool
     public let claimTags: String?
+    public let health: ItemHealth
 
     enum CodingKeys: String, CodingKey {
         case id, name, emoji, workspace, description, tools, inboxEnabled, dataCapable, claimTags
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        emoji = try container.decode(String.self, forKey: .emoji)
+        workspace = try container.decode(String.self, forKey: .workspace)
+        description = try container.decode(String.self, forKey: .description)
+        tools = try container.decodeIfPresent(String.self, forKey: .tools)
+        inboxEnabled = try container.decode(Bool.self, forKey: .inboxEnabled)
+        dataCapable = try container.decode(Bool.self, forKey: .dataCapable)
+        claimTags = try container.decodeIfPresent(String.self, forKey: .claimTags)
+        health = try ItemHealth(from: decoder)
     }
 }
 

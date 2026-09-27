@@ -1,0 +1,3 @@
+{"event":"extension-consume","pid":98960,"role":"extension-consumer","sequence":0,"touched_bytes":0,"resident_size":1359872}
+{"event":"tick","pid":98960,"role":"extension-consumer","sequence":1,"touched_bytes":0,"resident_size":1359872}
+{"event":"tick","pid":98960,"role":"extension-consumer","sequence":2,"touched_bytes":0,"resident_size":1359872}

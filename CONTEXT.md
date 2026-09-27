@@ -43,6 +43,41 @@ One execution of a Plan, with or without a Playbook; a scheduled run admits a ne
 **Activity**:
 Any piece of work visible on a Project: a direct delegation or a Run.
 
+### Specs and documents
+
+**Spec**:
+A living Document stating the goal, scope, and acceptance criteria of one feature or area of a Project; its approved revision constrains Plans and supplies the Verifier's criteria.
+_Avoid_: Requirements doc, PRD, ticket
+
+**Spec revision**:
+One immutable version of a Spec; a change request that alters an approved Spec is proposed as a new revision, and each Activity records the revisions it worked against.
+_Avoid_: Change proposal, delta
+
+**Spec drift**:
+An Issue raised when a Run's output departs from an approved Spec revision it touched without a new revision.
+
+**Document**:
+A file the operator or an agent writes on purpose (Spec, decision, research note, upload) and that a Project treats as a source of truth.
+_Avoid_: Knowledge, note
+
+**Glossary**:
+The one Document per Project that defines its canonical terms; always pinned.
+
+**Decision**:
+A Document recording a hard-to-reverse choice, its alternatives, and why; agents write it without approval and the operator can revert it.
+_Avoid_: ADR (inside a Project)
+
+**Library**:
+A Project's collection of Documents: a RushDino-managed folder agents write to, plus linked Project folders agents only read from.
+_Avoid_: Docs store, knowledge base
+
+**Pinned Document**:
+A Document the Project's conversations load into context at each Epoch boundary; the Glossary and the criteria and changed sections of every approved Spec are pinned automatically.
+
+**Knowledge**:
+Facts and relations extracted automatically from conversations, Runs, and Documents; derived, so it can be stale or wrong and never overrides a Document.
+_Avoid_: Document, memory
+
 ### Quality and improvement
 
 **Verifier**:
@@ -50,6 +85,9 @@ An agent, independent of the executor, that scores a Run's output against its cr
 
 **Span**:
 One timed step in the trace tree of a request, from Main down to a single LLM or tool call.
+
+**Purpose**:
+Why an LLM call was made (`chat`, `tool_loop`, `compaction`, `kg_extraction`, ...); recorded on its Span and kept with its Epoch in the daily rollups.
 
 **Issue**:
 A group of similar failures, with occurrence count, affected agents or Playbooks, and evidence runs.
@@ -60,3 +98,35 @@ A proposed or applied change to a skill, prompt, memory, preference, or Playbook
 
 **Epoch**:
 The snapshot of prompts, skills, and memory an agent loads at a boundary and keeps until the next one.
+
+### Experiments
+
+**Variant**:
+An immutable bundle of model, prompt layer overrides, skill subset, tool subset, and compaction settings that a Trial runs with.
+
+**Experiment**:
+A named set of Variants and the inputs the operator runs against them.
+
+**Trial**:
+One input run once against one Variant, in its own trial conversation, on its own copy of the workspace.
+_Avoid_: Replay, A/B split
+
+**Suite**:
+A saved, versioned set of inputs, with the web responses its first run recorded as fixtures, run against any Variants as one Experiment.
+_Avoid_: Benchmark, eval set
+
+**Drift run**:
+A Suite run a schedule starts against the current configuration; the operator creates and enables the schedule, and the results are for review only.
+
+### Plugins
+
+**Plugin**:
+A locally installed, versioned package that RushDino authors for itself, made of one or more Contributions and a manifest of the permissions they need.
+_Avoid_: Extension, add-on, module
+
+**Extension point**:
+A slot RushDino defines for Plugins to fill (tool, hook, verifier, evaluator, trigger, Plan node type, ...), each with its own contract and risk tier.
+_Avoid_: Hook point, slot
+
+**Contribution**:
+One thing a Plugin adds at exactly one Extension point.

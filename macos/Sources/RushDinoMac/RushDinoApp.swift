@@ -6,6 +6,7 @@ struct RushDinoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     init() {
+        UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 400])
         if CommandLine.arguments.contains("--smoke") {
             SmokeTest.runAndExit()
         }
@@ -26,9 +27,9 @@ struct RushDinoApp: App {
                 Button("Toggle Sidebar") { appDelegate.store.sidebarVisible.toggle() }
                     .keyboardShortcut("s", modifiers: [.command, .control])
                 // One shortcut for the current screen's right-hand panel.
-                Button(appDelegate.store.showsAgents ? "Toggle Main Agent Chat" : "Toggle Decisions") {
+                Button(appDelegate.store.showsChat ? "Toggle Decisions" : "Toggle Main Agent Chat") {
                     let store = appDelegate.store
-                    if store.showsAgents { store.agentChatVisible.toggle() } else { store.decisionsVisible.toggle() }
+                    if store.showsChat { store.decisionsVisible.toggle() } else { store.agentChatVisible.toggle() }
                 }
                 .keyboardShortcut("0", modifiers: [.command, .option])
             }
@@ -45,6 +46,11 @@ struct RushDinoApp: App {
                 Button("Settings…") { appDelegate.store.openSettings() }
                     .keyboardShortcut(",")
             }
+        }
+        MenuBarExtra {
+            MenuBarContent(store: appDelegate.store)
+        } label: {
+            Image(systemName: appDelegate.store.killSwitchEngaged ? "poweroff" : "power")
         }
     }
 }

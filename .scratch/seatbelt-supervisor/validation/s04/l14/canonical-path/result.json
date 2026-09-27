@@ -1,0 +1,13 @@
+{
+  "date": "2026-09-27",
+  "helper": "/private/tmp/rushdino-s04-package-adhoc (run-20260927T015909Z ad-hoc package, commit fc791e0a)",
+  "request": {"args": ["/bin/cat", "/private/tmp/l14canon/project/.rushdino/credentials.toml"],
+              "write_paths": ["/private/tmp/l14canon/project"]},
+  "cases": {
+    "canonical": {"protected_paths": ["/private/tmp/l14canon/project/.rushdino"],
+                  "stdout": "", "stderr": "cat: /private/tmp/l14canon/project/.rushdino/credentials.toml: Operation not permitted",
+                  "verdict": "denied"},
+    "tmp-alias": {"protected_paths": ["/tmp/l14canon/project/.rushdino"],
+                  "stdout": "SECRET_CANON", "stderr": "", "verdict": "FAIL-OPEN"}
+  }
+}

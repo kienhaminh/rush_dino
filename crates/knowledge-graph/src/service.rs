@@ -9,7 +9,7 @@ use rushdino_providers::Provider;
 
 use crate::{
     extractor::extract_triples,
-    models::{GraphFact, IngestStats},
+    models::{FactScope, GraphFact, IngestStats},
     repository::KnowledgeGraphRepository,
 };
 
@@ -52,6 +52,7 @@ impl KnowledgeGraphService {
         source_type: &str,
         source_ref: &str,
         text: &str,
+        project_id: Option<&str>,
     ) -> Result<IngestStats> {
         let mut stats = IngestStats {
             scanned: 1,
@@ -76,7 +77,7 @@ impl KnowledgeGraphService {
 
         let (source_id, changed) = self
             .repository
-            .upsert_source(source_type, source_ref, &hash)
+            .upsert_source(source_type, source_ref, &hash, project_id)
             .await?;
 
         if !changed {
@@ -129,8 +130,13 @@ impl KnowledgeGraphService {
         Ok(stats)
     }
 
-    pub async fn facts(&self, query: &str, limit: usize) -> Result<Vec<GraphFact>> {
-        self.repository.query_facts(query, limit).await
+    pub async fn facts(
+        &self,
+        query: &str,
+        scope: &FactScope,
+        limit: usize,
+    ) -> Result<Vec<GraphFact>> {
+        self.repository.query_facts(query, scope, limit).await
     }
 
     pub async fn delete_fact(&self, id: &str) -> Result<bool> {
@@ -140,7 +146,7 @@ impl KnowledgeGraphService {
     pub async fn facts_for_prompt(
         &self,
         query: &str,
-        _conversation_id: Option<&str>,
+        scope: &FactScope,
         max_facts: usize,
     ) -> Result<Vec<String>> {
         if !self.config.enabled || !self.config.auto_context {
@@ -152,7 +158,10 @@ impl KnowledgeGraphService {
         }
 
         let facts = if let Some(jev) = &self.jev {
-            let candidates = self.repository.jev_candidate_facts(query, 64).await?;
+            let candidates = self
+                .repository
+                .jev_candidate_facts(query, scope, 64)
+                .await?;
             if candidates.is_empty() {
                 return Ok(Vec::new());
             }
@@ -179,22 +188,27 @@ impl KnowledgeGraphService {
                         actual = scores.len(),
                         "Jev fact ranking returned an unexpected number of scores; using lexical fact search"
                     );
-                    self.facts(query, max_facts).await?
+                    self.facts(query, scope, max_facts).await?
                 }
                 Err(err) => {
                     tracing::warn!("Jev fact ranking failed; using lexical fact search: {err}");
-                    self.facts(query, max_facts).await?
+                    self.facts(query, scope, max_facts).await?
                 }
             }
         } else {
-            self.facts(query, max_facts).await?
+            self.facts(query, scope, max_facts).await?
         };
 
         Ok(facts.iter().map(format_fact).collect())
     }
 
-    pub async fn facts_as_json(&self, query: &str, limit: usize) -> Result<serde_json::Value> {
-        let facts = self.facts(query, limit).await?;
+    pub async fn facts_as_json(
+        &self,
+        query: &str,
+        scope: &FactScope,
+        limit: usize,
+    ) -> Result<serde_json::Value> {
+        let facts = self.facts(query, scope, limit).await?;
         Ok(json!({ "facts": facts }))
     }
 }

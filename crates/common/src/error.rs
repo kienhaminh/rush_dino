@@ -14,6 +14,8 @@ pub enum AppError {
     Io(#[from] std::io::Error),
     #[error("provider error: {0}")]
     Provider(String),
+    #[error("provider error ({}): {}", .0.kind.as_str(), .0.message)]
+    ProviderFailed(crate::provider_failure::ProviderFailure),
     #[error("agent error: {0}")]
     Agent(String),
     #[error("not found: {0}")]
@@ -24,6 +26,39 @@ pub enum AppError {
     Conflict(String),
     #[error("budget_exceeded: {0}")]
     BudgetExceeded(String),
+    /// Autonomous work refused or aborted by the kill switch or an auto-pause.
+    #[error("{}: {1}", .0.as_str())]
+    Halted(HaltReason, String),
+    #[error("loop detected: {0}")]
+    LoopStall(String),
+    /// A refusal clients can match on by `code`.
+    #[error("{code}: {message}")]
+    Refused {
+        kind: RefusalKind,
+        code: &'static str,
+        message: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HaltReason {
+    KillSwitch,
+    AgentPaused,
+}
+
+impl HaltReason {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::KillSwitch => "kill_switch",
+            Self::AgentPaused => "agent_paused",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusalKind {
+    Invalid,
+    Conflict,
 }
 
 pub type Result<T> = std::result::Result<T, AppError>;
@@ -49,6 +84,8 @@ impl From<figment::Error> for AppError {
 #[derive(Debug, Serialize)]
 struct ErrorBody {
     error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
 }
 
 impl IntoResponse for AppError {
@@ -58,7 +95,20 @@ impl IntoResponse for AppError {
             Self::Validation(_) => StatusCode::BAD_REQUEST,
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::BudgetExceeded(_) => StatusCode::TOO_MANY_REQUESTS,
-            Self::Config(_) | Self::Provider(_) | Self::Agent(_) => StatusCode::BAD_GATEWAY,
+            Self::Halted(..) => StatusCode::LOCKED,
+            Self::Refused {
+                kind: RefusalKind::Invalid,
+                ..
+            } => StatusCode::BAD_REQUEST,
+            Self::Refused {
+                kind: RefusalKind::Conflict,
+                ..
+            } => StatusCode::CONFLICT,
+            Self::Config(_)
+            | Self::Provider(_)
+            | Self::ProviderFailed(_)
+            | Self::Agent(_)
+            | Self::LoopStall(_) => StatusCode::BAD_GATEWAY,
             Self::Db(_) | Self::Migrate(_) | Self::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
 
@@ -72,8 +122,13 @@ impl IntoResponse for AppError {
             other => other.to_string(),
         };
 
+        let code = match &self {
+            Self::Refused { code, .. } => Some(*code),
+            _ => None,
+        };
         let body = Json(ErrorBody {
             error: client_message,
+            code,
         });
         (status, body).into_response()
     }

@@ -13,8 +13,7 @@ pub struct ApiClient {
 }
 
 impl ApiClient {
-    pub fn try_new() -> Result<Self> {
-        let config = AppConfig::load()?;
+    fn unsigned(config: &AppConfig) -> Result<Self> {
         let host = match config.host.as_str() {
             "0.0.0.0" => "127.0.0.1",
             "::" => "[::1]",
@@ -24,7 +23,18 @@ impl ApiClient {
             Ok(std::net::IpAddr::V6(ip)) => format!("[{ip}]"),
             _ => host.to_owned(),
         };
-        let base_url = format!("http://{}:{}", host, config.port);
+        Ok(Self {
+            client: Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|_| AppError::Agent("Cannot initialize HTTP client".into()))?,
+            base_url: format!("http://{}:{}", host, config.port),
+            signing_secret: None,
+        })
+    }
+
+    pub fn try_new() -> Result<Self> {
+        let config = AppConfig::load()?;
         let signing_secret = if config.security.hmac_auth_enabled {
             let credentials = CredentialsConfig::load()?;
             let secret = credentials
@@ -39,13 +49,19 @@ impl ApiClient {
             None
         };
         Ok(Self {
-            client: Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .map_err(|_| AppError::Agent("Cannot initialize HTTP client".into()))?,
-            base_url,
             signing_secret,
+            ..Self::unsigned(&config)?
         })
+    }
+
+    /// True when a server answers on the configured address, whatever the status.
+    pub async fn reachable(&self) -> bool {
+        self.client
+            .get(format!("{}/healthz", self.base_url))
+            .timeout(std::time::Duration::from_secs(2))
+            .send()
+            .await
+            .is_ok()
     }
 
     pub async fn get(&self, path: &str) -> Result<Value> {
@@ -69,12 +85,37 @@ impl ApiClient {
         self.request_raw(method, path, bytes).await
     }
 
+    /// POSTs JSON bytes and returns the status and body text whatever the
+    /// status; `Err` means nothing usable came back.
+    pub async fn post_raw(&self, path: &str, body: Vec<u8>) -> Result<(u16, String)> {
+        let response = self
+            .signed(Method::POST, path, Some(body))
+            .send()
+            .await
+            .map_err(|e| AppError::Agent(format!("Request failed: {e}")))?;
+        let status = response.status().as_u16();
+        let text = response
+            .text()
+            .await
+            .map_err(|e| AppError::Agent(format!("Response lost: {e}")))?;
+        Ok((status, text))
+    }
+
     async fn request_raw(
         &self,
         method: Method,
         path: &str,
         body: Option<Vec<u8>>,
     ) -> Result<Value> {
+        let response = self
+            .signed(method, path, body)
+            .send()
+            .await
+            .map_err(|e| AppError::Agent(format!("Request failed: {e}")))?;
+        self.parse_response(response).await
+    }
+
+    fn signed(&self, method: Method, path: &str, body: Option<Vec<u8>>) -> reqwest::RequestBuilder {
         let url = format!("{}{}", self.base_url, path);
         let bytes = body.as_deref().unwrap_or_default();
         let mut request = self.client.request(method.clone(), &url);
@@ -105,11 +146,7 @@ impl ApiClient {
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .body(body);
         }
-        let response = request
-            .send()
-            .await
-            .map_err(|e| AppError::Agent(format!("Request failed: {e}")))?;
-        self.parse_response(response).await
+        request
     }
 
     async fn parse_response(&self, res: reqwest::Response) -> Result<Value> {

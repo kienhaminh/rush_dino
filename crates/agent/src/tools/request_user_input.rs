@@ -551,6 +551,7 @@ mod tests {
             run_id: Some("run-1".to_owned()),
             delegation_depth: 0,
             workspace_override: None,
+            root_run_id: None,
             parent_context: None,
             ws_event_tx: None,
         }

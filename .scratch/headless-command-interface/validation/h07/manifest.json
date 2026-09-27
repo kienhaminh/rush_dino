@@ -1,0 +1,22 @@
+{
+  "arch": "aarch64",
+  "backends": {
+    "process_supervisor": "sandbox_unavailable",
+    "script_worker": "sandbox_unavailable"
+  },
+  "catalogHash": "sha256:9b6e061bbdfb2fc7c8c866be9763794cd378c2f7f9436ada87ff67ec9bfad54a",
+  "catalogVersion": 1,
+  "commit": "3c65c32c65033196af595f70dedaf21e452bd753",
+  "crashResidue": "planted while stopped: temp file, orphan blob with admitted put receipt, committed put without receipt, expired and pinned artifacts",
+  "events": 26,
+  "limits": {
+    "artifactMaxBytes": 16384,
+    "inlineResultMaxBytes": 2048,
+    "rangeMaxBytes": 1536,
+    "taskArtifactMaxBytes": 49152
+  },
+  "model": "recorded OpenAI-compatible stream (no live inference)",
+  "os": "macos",
+  "runtimeHome": "disposable tempdir, removed after the test",
+  "scenario": "H07 immutable bounded execution artifacts (A10, A21)"
+}

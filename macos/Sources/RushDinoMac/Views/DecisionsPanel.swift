@@ -22,6 +22,7 @@ struct DecisionsPanel: View {
             }
             .padding(.horizontal, 16)
             .frame(height: RootView.titleBarHeight)
+            .background(Theme.panel)
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.ridge).frame(height: 1) }
 
             if store.decisionCount == 0 {
@@ -31,7 +32,7 @@ struct DecisionsPanel: View {
                         .foregroundStyle(Theme.moss)
                     Text("Nothing needs your decision")
                         .font(.system(size: Theme.secondary, weight: .medium))
-                    Text("Tool approvals and questions from the agent show up here.")
+                    Text("Command and tool approvals and questions from the agent show up here.")
                         .font(.system(size: Theme.micro))
                         .foregroundStyle(Theme.ash)
                         .multilineTextAlignment(.center)
@@ -41,6 +42,14 @@ struct DecisionsPanel: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
+                        ForEach(store.commandApprovals) { approval in
+                            CommandApprovalCard(
+                                approval: approval,
+                                source: store.decisionSource(approval.conversationId)
+                            ) { approved in
+                                store.decide(approval, approved: approved)
+                            }
+                        }
                         ForEach(store.decisionApprovals) { approval in
                             ApprovalCard(
                                 tool: approval.tool,
@@ -58,6 +67,7 @@ struct DecisionsPanel: View {
                     }
                     .padding(14)
                 }
+                .clipped()
             }
         }
         .background(Theme.panel)

@@ -197,13 +197,22 @@ async fn jev_selects_relevant_memory_and_facts_without_embeddings() {
     )
     .with_jev(Arc::new(jev));
     let facts = graph
-        .facts_for_prompt("Which editor does the user prefer?", None, 4)
+        .facts_for_prompt(
+            "Which editor does the user prefer?",
+            &rushdino_knowledge_graph::FactScope::All,
+            4,
+        )
         .await
         .expect("selected facts");
     assert_eq!(facts.len(), 1);
     assert!(facts[0].contains("Neovim"));
     let skipped = graph
-        .ingest_text("conversation_message", "greeting-1", "Hello, how are you?")
+        .ingest_text(
+            "conversation_message",
+            "greeting-1",
+            "Hello, how are you?",
+            None,
+        )
         .await
         .expect("greeting admission");
     assert_eq!(skipped.skipped, 1);
@@ -300,9 +309,11 @@ async fn selected_memory_reaches_openai_compatible_provider_system_prompt() {
         default_model: "llama3.2".to_owned(),
         base_url: Some(provider_url),
     };
-    let mut config = AppConfig::default();
-    config.default_profile_id = Some(profile.id.clone());
-    config.profiles = vec![profile];
+    let config = AppConfig {
+        default_profile_id: Some(profile.id.clone()),
+        profiles: vec![profile],
+        ..AppConfig::default()
+    };
     let credentials = CredentialsConfig {
         typesafe_api_key: Some("jev-test-key".to_owned()),
         ..CredentialsConfig::default()

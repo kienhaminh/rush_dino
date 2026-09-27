@@ -1,0 +1,3 @@
+{"event":"ready","helper":"native","pid":5871,"sup_gen":1,"t":1790480646.265885}
+{"error":"Malformed","event":"rejected-frame","t":1790480646.697525}
+{"error":"invalid-paths","event":"rejected","t":1790480657.033987,"type":"start"}

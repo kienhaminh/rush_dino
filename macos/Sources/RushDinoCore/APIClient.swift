@@ -3,11 +3,22 @@ import Foundation
 public struct APIError: LocalizedError, Sendable {
     public let message: String
     public let statusCode: Int?
+    /// Machine code from the body's `error`, e.g. `kill_switch_engaged`.
+    public let code: String?
     public var errorDescription: String? { message }
 
-    public init(message: String, statusCode: Int? = nil) {
+    public init(message: String, statusCode: Int? = nil, code: String? = nil) {
         self.message = message
         self.statusCode = statusCode
+        self.code = code
+    }
+
+    /// The part of `{"error": "<code>: <detail>"}` before the colon.
+    static func code(from body: Data) -> String? {
+        guard let error = JSONValue.parse(body)["error"]?.stringValue else { return nil }
+        let code = error.split(separator: ":", maxSplits: 1).first.map(String.init) ?? error
+        let trimmed = code.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty || trimmed.contains(" ") ? nil : trimmed
     }
 }
 
@@ -40,9 +51,11 @@ public final class APIClient: Sendable {
 
     /// Signed JSON request for mutations (`PATCH`, `PUT`, `DELETE`, ...).
     @discardableResult
-    public func send(_ method: String, _ path: String, body: JSONValue? = nil) async throws -> JSONValue {
+    public func send(
+        _ method: String, _ path: String, body: JSONValue? = nil, timeout: TimeInterval = 30
+    ) async throws -> JSONValue {
         let data = try body.map { try JSONEncoder().encode($0) }
-        return JSONValue.parse(try await request(method, path, body: data))
+        return JSONValue.parse(try await request(method, path, body: data, timeout: timeout))
     }
 
     public func get<T: Decodable>(_ path: String, as type: T.Type = T.self) async throws -> T {
@@ -72,6 +85,26 @@ public final class APIClient: Sendable {
 
     public func getMetrics(range: MetricsRange, tzOffsetMinutes: Int) async throws -> MetricsResponse {
         try await get("/api/metrics?range=\(range.rawValue)&tzOffsetMinutes=\(tzOffsetMinutes)")
+    }
+
+    public func getTraces(_ query: TraceQuery) async throws -> TraceListResponse {
+        try await get(query.path)
+    }
+
+    public func getTrace(_ traceID: String) async throws -> TraceDetail {
+        try await get("/api/traces/\(Self.pathSegment(traceID))")
+    }
+
+    public func getTaskEvents(taskID: String, after cursor: Int, limit: Int = 100) async throws -> CommandEventPage {
+        try await get("/api/commands/v1/tasks/\(Self.pathSegment(taskID))/events?cursor=\(cursor)&limit=\(limit)")
+    }
+
+    public func getTaskExecution(taskID: String, executionID: String, maxBytes: Int = 16384) async throws -> ExecutionInspection {
+        try await get("/api/commands/v1/tasks/\(Self.pathSegment(taskID))/executions/\(Self.pathSegment(executionID))?maxBytes=\(maxBytes)")
+    }
+
+    public func getTaskArtifact(taskID: String, artifactID: String, maxBytes: Int = 65536) async throws -> ArtifactInspection {
+        try await get("/api/commands/v1/tasks/\(Self.pathSegment(taskID))/artifacts/\(Self.pathSegment(artifactID))?maxBytes=\(maxBytes)")
     }
 
     public func getAgents() async throws -> AgentListResponse {
@@ -106,6 +139,12 @@ public final class APIClient: Sendable {
 
     public func getProject(_ id: String) async throws -> ProjectDetail {
         try await get("/api/projects/\(Self.pathSegment(id))")
+    }
+
+    public func createProjectConversation(projectID: String, title: String? = nil) async throws -> ConversationSummary {
+        let body = try JSONEncoder().encode(CreateProjectConversationRequest(title: title))
+        let data = try await self.request("POST", "/api/projects/\(Self.pathSegment(projectID))/conversations", body: body)
+        return try JSONDecoder().decode(ConversationSummary.self, from: data)
     }
 
     public func createProject(_ request: CreateProjectRequest) async throws -> ProjectSummary {
@@ -205,6 +244,50 @@ public final class APIClient: Sendable {
         ]))
     }
 
+    public func getKillSwitch() async throws -> KillSwitchState {
+        try await get("/api/system/kill-switch")
+    }
+
+    public func setKillSwitch(engaged: Bool) async throws -> KillSwitchState {
+        let body: JSONValue = .object(["engaged": .bool(engaged), "source": .string("desktop")])
+        let data = try await request("POST", "/api/system/kill-switch", body: try JSONEncoder().encode(body))
+        return try JSONDecoder().decode(KillSwitchState.self, from: data)
+    }
+
+    public func getLimitsToday() async throws -> LimitsToday {
+        try await get("/api/limits/today")
+    }
+
+    public func getCronJobs() async throws -> CronJobListResponse {
+        try await get("/api/cron")
+    }
+
+    public func resumeCronJob(_ id: String) async throws -> CronJob {
+        let data = try await request("POST", "/api/cron/\(Self.pathSegment(id))/resume", body: nil)
+        return try JSONDecoder().decode(CronJob.self, from: data)
+    }
+
+    public func resumeAgent(_ id: String) async throws -> AgentSummary {
+        let data = try await request("POST", "/api/agents/\(Self.pathSegment(id))/resume", body: nil)
+        return try JSONDecoder().decode(AgentSummary.self, from: data)
+    }
+
+    /// Sets or clears (`nil`) both per-Project cap overrides.
+    public func setProjectCaps(_ id: String, dailyUsdCap: Double?, dailyTokensCap: Int?) async throws -> ProjectSummary {
+        let body: JSONValue = .object([
+            "dailyUsdCap": dailyUsdCap.map { .number($0) } ?? .null,
+            "dailyTokensCap": dailyTokensCap.map { .number(Double($0)) } ?? .null,
+        ])
+        let data = try await request("PATCH", "/api/projects/\(Self.pathSegment(id))", body: try JSONEncoder().encode(body))
+        return try JSONDecoder().decode(ProjectSummary.self, from: data)
+    }
+
+    public func refreshEpoch(conversationID: String) async throws -> EpochRefresh {
+        let path = "/api/conversations/\(Self.pathSegment(conversationID))/epoch/refresh"
+        let data = try await request("POST", path, body: Data("{}".utf8))
+        return try JSONDecoder().decode(EpochRefresh.self, from: data)
+    }
+
     public static func pathSegment(_ value: String) -> String {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
@@ -212,11 +295,11 @@ public final class APIClient: Sendable {
             ?? value
     }
 
-    private func request(_ method: String, _ path: String, body: Data?) async throws -> Data {
+    private func request(_ method: String, _ path: String, body: Data?, timeout: TimeInterval = 30) async throws -> Data {
         guard let url = URL(string: baseURL + path) else {
             throw APIError(message: "Invalid URL \(baseURL)\(path)")
         }
-        var request = URLRequest(url: url, timeoutInterval: 30)
+        var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = method
         if let body {
             request.httpBody = body
@@ -230,8 +313,17 @@ public final class APIClient: Sendable {
         let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            // Response bodies can contain provider, workspace, or user data.
-            throw APIError(message: "Server returned HTTP \(status)", statusCode: status)
+            // Response bodies can contain provider, workspace, or user data;
+            // only command errors and a refused workspace keep their message.
+            let parsed = JSONValue.parse(data)
+            if path.hasPrefix("/api/commands/v1/"), let message = parsed["error"]?["message"]?.stringValue {
+                throw APIError(message: message, statusCode: status, code: parsed["error"]?["code"]?.stringValue)
+            }
+            let code = APIError.code(from: data)
+            let message = code == WorkspaceRefusal.code
+                ? parsed["error"]?.stringValue ?? "Server returned HTTP \(status)"
+                : "Server returned HTTP \(status)"
+            throw APIError(message: message, statusCode: status, code: code)
         }
         return data
     }

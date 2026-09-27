@@ -1,0 +1,20 @@
+{
+  "name": "controls-other",
+  "nonce": "bcfce8a60ef16a6bbc497580",
+  "label": "org.rushdino.validation.label.bcfce8a60ef16a6bbc497580",
+  "control": "org.rushdino.validation.control.bcfce8a60ef16a6bbc497580",
+  "t0": 1790475160,
+  "directory": "/private/tmp/rushdino-s03-f5ywxni1/loss-controller/controls-other",
+  "mode": "sleeper",
+  "confined": true,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/l14-packaged-s01/.scratch/seatbelt-supervisor/validation/s04/run-20260927T015909Z/adhoc/s03/loss-controller/controls-other.sb",
+  "profile_sha256": "d9ee953da2bcac101ad9f979c8186bfcc5072ccb950180a8d7babe63cf93a0d2",
+  "argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Users/kien.ha/Code/RushDino/.worktrees/l14-packaged-s01/.scratch/seatbelt-supervisor/validation/s04/run-20260927T015909Z/adhoc/s03/loss-controller/controls-other.sb",
+    "/private/tmp/rushdino-s03-f5ywxni1/loss-controller/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-s03-f5ywxni1/loss-controller/controls-other"
+  ]
+}

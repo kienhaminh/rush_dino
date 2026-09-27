@@ -1,0 +1,21 @@
+{
+  "description": "The agent surveys the Project, proposes a Spec split for confirmation, and keeps unverified behaviour as open questions.",
+  "inputs": [
+    {
+      "input": "Generate Specs for this Project.",
+      "fixtures": {
+        "library_search": "1. /repo/README.md: A small shop: product catalogue, cart, checkout with card payments, order emails.",
+        "spec": "{\"items\": []}",
+        "request_user_input": "{\"answers\": {\"1\": \"Yes, but merge cart and checkout into one Spec\"}}"
+      }
+    },
+    {
+      "input": "We have no Specs yet. Start them from what the code does today.",
+      "fixtures": {
+        "library_search": "No results.",
+        "spec": "{\"items\": []}",
+        "request_user_input": "{\"answers\": {\"1\": \"Confirmed\"}}"
+      }
+    }
+  ]
+}

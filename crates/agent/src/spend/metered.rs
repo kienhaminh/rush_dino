@@ -7,20 +7,42 @@ use rushdino_providers::{
 };
 use tokio::sync::mpsc;
 
-use super::{budget_exceeded, Decision, Settlement, SpendLedger, SpendRequest};
+use super::{budget_exceeded, Decision, Origin, Settlement, SpendLedger, SpendRequest};
+use crate::safety::KillSwitch;
 
 const DEFAULT_COMPLETION_ESTIMATE: u64 = 4_096;
 
 struct Reservation {
     ledger: Arc<SpendLedger>,
     id: String,
+    kill: Option<Arc<KillSwitch>>,
+    settled: bool,
 }
 
 impl Reservation {
-    async fn settle(self, settlement: Settlement) {
+    async fn settle(mut self, settlement: Settlement) {
+        self.settled = true;
         if let Err(error) = self.ledger.settle(&self.id, settlement).await {
             tracing::warn!(reservation_id = %self.id, %error, "spend settlement failed");
         }
+    }
+}
+
+/// A call dropped mid-flight, e.g. by a stopped Trial, may still be billed.
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if self.settled {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let (ledger, id) = (self.ledger.clone(), std::mem::take(&mut self.id));
+        runtime.spawn(async move {
+            if let Err(error) = ledger.settle(&id, Settlement::Unknown).await {
+                tracing::warn!(reservation_id = %id, %error, "spend settlement failed");
+            }
+        });
     }
 }
 
@@ -32,11 +54,29 @@ pub fn provider_label(provider: &Provider) -> &'static str {
     }
 }
 
+/// Global-cap decision for work about to run on `provider`, before it reserves.
+pub async fn precheck(
+    ledger: &SpendLedger,
+    origin: Origin,
+    provider: &Provider,
+) -> Result<Decision> {
+    let metering = ledger.metering(
+        provider_label(provider),
+        provider.model(),
+        provider.subscription_auth(),
+    );
+    ledger.check(origin, metering).await
+}
+
 async fn admit(provider: &Provider, request: &ChatRequest) -> Result<Option<Reservation>> {
     let Some(scope) = super::current() else {
         tracing::warn!(model = provider.model(), "LLM call outside a spend scope");
         return Ok(None);
     };
+    let kill = (scope.origin != Origin::Interactive).then(|| scope.ledger.kill_switch().clone());
+    if kill.as_ref().is_some_and(|kill| kill.engaged()) {
+        return Err(crate::safety::halted());
+    }
     let prompt_tokens = request
         .messages
         .iter()
@@ -51,22 +91,78 @@ async fn admit(provider: &Provider, request: &ChatRequest) -> Result<Option<Rese
             .model
             .clone()
             .unwrap_or_else(|| provider.model().to_owned()),
+        subscription: provider.subscription_auth(),
         prompt_tokens,
         completion_tokens: request
             .max_tokens
             .map_or(DEFAULT_COMPLETION_ESTIMATE, u64::from),
     };
     match scope.ledger.reserve(&spend).await? {
-        Decision::Deny => Err(budget_exceeded()),
+        Decision::Deny => {
+            record_cap_hit(&scope.ledger, &spend, Decision::Deny).await;
+            Err(budget_exceeded())
+        }
         decision => {
-            if decision == Decision::Warn {
-                scope.warned.store(true, Ordering::Relaxed);
+            if decision == Decision::Warn && !scope.warned.swap(true, Ordering::Relaxed) {
+                record_cap_hit(&scope.ledger, &spend, decision).await;
             }
             Ok(Some(Reservation {
                 ledger: scope.ledger,
                 id: spend.reservation_id,
+                kill,
+                settled: false,
             }))
         }
+    }
+}
+
+async fn record_cap_hit(ledger: &SpendLedger, spend: &SpendRequest, decision: Decision) {
+    let parent =
+        crate::tracing::scope::current().map(|span| (span.trace_id.clone(), span.span_id.clone()));
+    let source = spend.source_id.clone();
+    let attribution = match spend.origin {
+        Origin::Cron => crate::tracing::Attribution {
+            cron_job_id: source,
+            ..Default::default()
+        },
+        Origin::PlanNode => crate::tracing::Attribution {
+            plan_id: source,
+            ..Default::default()
+        },
+        Origin::Inbox | Origin::Task => Default::default(),
+        _ => crate::tracing::Attribution {
+            conversation_id: source,
+            ..Default::default()
+        },
+    };
+    crate::tracing::control::record_logged(
+        ledger.pool(),
+        crate::tracing::control::ControlSpan {
+            name: "spend_cap_reached",
+            reason: super::BUDGET_EXCEEDED,
+            parent,
+            attribution,
+            attributes: serde_json::json!({
+                "decision": if decision == Decision::Deny { "deny" } else { "warn" },
+                "origin": spend.origin.as_str(),
+                "sourceId": spend.source_id,
+                "provider": spend.provider,
+                "model": spend.model,
+            }),
+        },
+    )
+    .await;
+}
+
+/// A call that failed before producing output costs nothing.
+fn failure_settlement(error: &rushdino_common::AppError) -> Settlement {
+    match error {
+        rushdino_common::AppError::ProviderFailed(failure) if failure.kind.is_definite() => {
+            Settlement::Finished {
+                usage: Some((0, 0)),
+            }
+        }
+        _ => Settlement::Unknown,
     }
 }
 
@@ -76,14 +172,17 @@ fn usage_of(usage: Option<&Usage>) -> Option<(u64, u64)> {
 
 pub async fn chat(provider: &Provider, request: ChatRequest) -> Result<ChatResponse> {
     let reservation = admit(provider, &request).await?;
-    let result = provider.chat(request).await;
+    let result = match reservation.as_ref().and_then(|r| r.kill.clone()) {
+        Some(kill) => kill.guard(provider.chat(request)).await,
+        None => provider.chat(request).await,
+    };
     if let Some(reservation) = reservation {
         reservation
             .settle(match &result {
                 Ok(response) => Settlement::Finished {
                     usage: usage_of(response.usage.as_ref()),
                 },
-                Err(_) => Settlement::Unknown,
+                Err(error) => failure_settlement(error),
             })
             .await;
     }
@@ -101,7 +200,7 @@ pub async fn stream_chat(
         Ok(upstream) => upstream,
         Err(error) => {
             if let Some(reservation) = reservation {
-                reservation.settle(Settlement::Unknown).await;
+                reservation.settle(failure_settlement(&error)).await;
             }
             return Err(error);
         }
@@ -110,14 +209,35 @@ pub async fn stream_chat(
         return Ok(upstream);
     };
     let (tx, rx) = mpsc::channel(64);
+    let killed = reservation.kill.as_ref().map(|kill| kill.until_engaged());
     tokio::spawn(async move {
         let mut reservation = Some(reservation);
         let mut usage = None;
-        while let Some(chunk) = upstream.recv().await {
+        let killed = async move {
+            match killed {
+                Some(killed) => killed.await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::pin!(killed);
+        loop {
+            let chunk = tokio::select! {
+                biased;
+                () = &mut killed => break,
+                () = tx.closed() => break,
+                chunk = upstream.recv() => chunk,
+            };
+            let Some(chunk) = chunk else { break };
             usage = usage_of(chunk.usage.as_ref()).or(usage);
             if chunk.done {
                 if let Some(reservation) = reservation.take() {
-                    reservation.settle(Settlement::Finished { usage }).await;
+                    let settlement = match &chunk.error {
+                        Some(failure) if failure.kind.is_definite() => Settlement::Finished {
+                            usage: Some((0, 0)),
+                        },
+                        _ => Settlement::Finished { usage },
+                    };
+                    reservation.settle(settlement).await;
                 }
             }
             if tx.send(chunk).await.is_err() {

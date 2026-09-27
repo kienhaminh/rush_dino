@@ -1,0 +1,20 @@
+{
+  "case": "channels-probe",
+  "verdict": "HARNESS_LIMITED",
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_workload": "94b18ae732d84e5bdc847b6f05bfbb7f9189e142e46b379e87b8ff2a9c7010c8"
+  },
+  "error": "RuntimeError('fixture not ready: controls-other: ')",
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "pid": 50704,
+        "kind": "unreaped direct-child bootstrap rescue"
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}

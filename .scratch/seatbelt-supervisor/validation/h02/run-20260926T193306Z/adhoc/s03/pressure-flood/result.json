@@ -1,0 +1,144 @@
+{
+  "case": "pressure-flood",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_workload": "4804d704a8c118a469501ca0def897ae20fd72941aaef3255a72d8dc84faa254"
+  },
+  "checks": {
+    "stop": {
+      "reply": {
+        "mac": "a1af642b85bfbbccd8a624ce6757b719db36d87d77e02e5311b9618113731771",
+        "ok": true,
+        "receipt": {
+          "cursor": 49152,
+          "directory": "/private/tmp/rushdino-s03-59hc0z6v/pressure-flood/home/domains/57a1c9a7e5c2c4817f9f6a1a",
+          "durable": true,
+          "effects": "unknown",
+          "execution": "ex-57a1c9a7",
+          "nonce": "57a1c9a7e5c2c4817f9f6a1a",
+          "phase": "stopping",
+          "reason": "cancel",
+          "result": null,
+          "root_exit": null,
+          "root_pid": 56217,
+          "version": 3
+        },
+        "reply_to": "stop",
+        "started": true,
+        "sup_gen": 1,
+        "v": 1
+      },
+      "receipt": {
+        "cursor": 49152,
+        "directory": "/private/tmp/rushdino-s03-59hc0z6v/pressure-flood/home/domains/57a1c9a7e5c2c4817f9f6a1a",
+        "durable": true,
+        "effects": "unknown",
+        "execution": "ex-57a1c9a7",
+        "nonce": "57a1c9a7e5c2c4817f9f6a1a",
+        "phase": "stopped",
+        "reason": "cancel",
+        "result": "confirmed_stopped",
+        "root_exit": null,
+        "root_pid": 56217,
+        "version": 4
+      },
+      "stop_seconds": 0.1703614580037538,
+      "journal": [
+        {
+          "continuous": 150059.667658,
+          "elapsed": 0.1532045,
+          "execution": "ex-57a1c9a7",
+          "kind": "stopped",
+          "prev": "c147ecd53f92220d13666f916b19b8716648dd4e2d175f806eec09e264b24817",
+          "reason": "cancel",
+          "requested_wall": 1790451441.04394,
+          "result": "confirmed_stopped",
+          "scanner": {
+            "elapsed_ms": 146,
+            "final_passes": 1,
+            "kill_signals": 1,
+            "members_left": 0,
+            "seen": 1,
+            "seen_alive": 0,
+            "stop": "confirmed_stopped",
+            "stop_rounds": 2,
+            "uncertain": 0
+          },
+          "seq": 9,
+          "wall": 1790451441.204492
+        }
+      ],
+      "observation": {
+        "stable": true,
+        "members_left": 0,
+        "others_continue": true,
+        "samples": 47
+      },
+      "ok": true
+    },
+    "stdout_bytes": 67108951,
+    "stalled_clients": 32,
+    "observe_sizes": [
+      16384,
+      16384,
+      16384
+    ]
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 56211,
+          "pidversion": 7075456,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            56211,
+            100023,
+            7075456
+          ],
+          "role": "sleeper",
+          "ppid": 50416
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 56210,
+          "pidversion": 7075454,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            56210,
+            100023,
+            7075454
+          ],
+          "role": "sleeper",
+          "ppid": 50416
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": [
+    {
+      "original": "timeline.jsonl",
+      "archive": "timeline.jsonl.gz",
+      "uncompressed_bytes": 53922,
+      "uncompressed_sha256": "201f5caddf105339c82f6cb1a54ae99878e2a41f17406b66bad5dbc64dd6e6ac"
+    }
+  ]
+}

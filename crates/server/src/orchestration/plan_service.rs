@@ -6,10 +6,15 @@ use rushdino_agent::PlanToolContext;
 use rushdino_common::{AppError, Result};
 use serde_json::{json, Value};
 use sqlx::Row;
-use std::sync::{Arc, Weak};
+use std::sync::Weak;
 
-struct GraphDispatcher {
-    store: super::plan_store::PlanStore,
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct KillSwitchChange {
+    #[serde(flatten)]
+    state: rushdino_agent::safety::KillSwitchState,
+    paused_plans: Vec<String>,
+    resumed_plans: Vec<String>,
 }
 
 impl OrchestrationService {
@@ -142,10 +147,27 @@ impl OrchestrationService {
         } else {
             None
         };
+        let epoch = self.admission_epoch(command.action).await?;
         self.store
-            .graph_command(owner, work, command, admission)
+            .graph_command(owner, work, command, admission, epoch.as_deref())
             .await
             .map_err(store_error)
+    }
+
+    /// The Epoch a Start admits the Run with: the prompts as they are now.
+    pub(crate) async fn admission_epoch(&self, action: GraphAction) -> Result<Option<String>> {
+        if action != GraphAction::Start {
+            return Ok(None);
+        }
+        let Some(engine) = self
+            .runtime
+            .get()
+            .and_then(Weak::upgrade)
+            .and_then(|runtime| runtime.engine_opt())
+        else {
+            return Ok(None);
+        };
+        Ok(Some(engine.capture_run_epoch().await?))
     }
 
     pub(crate) async fn graph_tool(
@@ -271,133 +293,65 @@ impl OrchestrationService {
         }
         let command: GraphCommand = serde_json::from_value(args)
             .map_err(|e| AppError::Validation(format!("invalid work command: {e}")))?;
-        self.execute_graph_command(
-            &work,
-            &command,
-            Some(&context.conversation_id),
-            Some(&context.run_id),
-        )
-        .await
+        let project = match &command.graph {
+            Some(graph) => {
+                super::plan_specs::admit(
+                    self.store.pool(),
+                    &self.specs(),
+                    &context.conversation_id,
+                    graph,
+                )
+                .await?
+            }
+            None => None,
+        };
+        let result = self
+            .execute_graph_command(
+                &work,
+                &command,
+                Some(&context.conversation_id),
+                Some(&context.run_id),
+            )
+            .await?;
+        if let (Some(project), "create") = (project, action.as_str()) {
+            sqlx::query(
+                "INSERT OR IGNORE INTO project_workflows (project_id, work_id, created_at) VALUES (?, ?, ?)",
+            )
+            .bind(project)
+            .bind(&work)
+            .bind(chrono::Utc::now().to_rfc3339())
+            .execute(self.store.pool())
+            .await?;
+        }
+        Ok(result)
     }
 
-    pub(crate) async fn start_graph_dispatch(
-        self: &Arc<Self>,
-        runtime: Weak<crate::runtime_state::RuntimeState>,
-        broadcast: tokio::sync::broadcast::Sender<Value>,
-    ) -> Result<()> {
-        if self.graph_ownership.is_none() {
-            return Ok(());
-        }
-        self.store.graph_recover().await.map_err(store_error)?;
-        // Graph tasks must not keep the dispatcher lock after the application drops.
-        let ownership = Arc::downgrade(self.graph_ownership.as_ref().expect("ownership checked"));
-        let service = Arc::new(GraphDispatcher {
-            store: self.store.clone(),
-        });
-        tokio::spawn(async move {
-            let semaphore = Arc::new(tokio::sync::Semaphore::new(4));
-            loop {
-                if runtime.strong_count() == 0 {
-                    break;
-                }
-                let Some(dispatch_guard) = ownership.upgrade() else {
-                    break;
-                };
-                if let Err(error) = service.store.graph_expire().await {
-                    tracing::warn!("plan deadline enforcement: {error}");
-                }
-                match service.store.graph_publish().await {
-                    Ok(frames) => {
-                        for frame in frames {
-                            let _ = broadcast.send(frame);
-                        }
-                    }
-                    Err(error) => tracing::warn!("plan transcript delivery: {error}"),
-                }
-                let Some(runtime) = runtime.upgrade() else {
-                    break;
-                };
-                let Some(engine) = runtime.engine_opt() else {
-                    drop(runtime);
-                    drop(dispatch_guard);
-                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                    continue;
-                };
-                let profile = runtime.status().effective_profile_id;
-                drop(runtime);
-                let Ok(permit) = semaphore.clone().try_acquire_owned() else {
-                    drop(dispatch_guard);
-                    drop(engine);
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                    continue;
-                };
-                match service.store.graph_claim(engine.plan_provider()).await {
-                    Ok(Some(launch)) => {
-                        let service = service.clone();
-                        tokio::spawn(async move {
-                            let _permit = permit;
-                            let _ownership = dispatch_guard;
-                            if profile.as_deref() != Some(&launch.provider_profile_id)
-                                || engine.plan_model() != launch.model
-                            {
-                                if let Err(error) = service
-                                    .store
-                                    .graph_no_launch(&launch, "pinned_provider_unavailable")
-                                    .await
-                                {
-                                    tracing::error!("plan no-launch settlement: {error}");
-                                }
-                                return;
-                            }
-                            let request = match engine.prepare_plan_node(
-                                &launch.node,
-                                &launch.objective,
-                                &launch.criteria,
-                                &launch.inputs,
-                            ) {
-                                Ok(request) => request,
-                                Err(error) => {
-                                    if let Err(error) = service
-                                        .store
-                                        .graph_no_launch(&launch, &error.to_string())
-                                        .await
-                                    {
-                                        tracing::error!("plan preflight settlement: {error}");
-                                    }
-                                    return;
-                                }
-                            };
-                            let (result, uncertain) = {
-                                match tokio::time::timeout(std::time::Duration::from_secs(launch.node.timeout_seconds),engine.execute_prepared_plan_node(request)).await {
-                                    Ok(Ok(value))=>(Ok(value),false),
-                                    Ok(Err(error))=>(Err(error.to_string()),true),
-                                    Err(_)=>(Err("provider deadline exceeded; request outcome is unknown".into()),true)
-                                }
-                            };
-                            if let Err(error) =
-                                service.store.graph_finish(&launch, result, uncertain).await
-                            {
-                                tracing::error!(plan_id=%launch.plan_id,"plan result commit failed: {error}");
-                            }
-                        });
-                    }
-                    Ok(None) => {
-                        drop(permit);
-                        drop(dispatch_guard);
-                        drop(engine);
-                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                    }
-                    Err(error) => {
-                        drop(permit);
-                        drop(dispatch_guard);
-                        drop(engine);
-                        tracing::warn!("plan scheduler: {error}");
-                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                    }
-                }
-            }
-        });
-        Ok(())
+    /// Engaging pauses executing Plans; releasing resumes only those it paused.
+    pub(crate) async fn set_kill_switch(
+        &self,
+        engaged: bool,
+        actor: &str,
+    ) -> Result<KillSwitchChange> {
+        let state = self.safety.kill_switch.set(engaged, actor).await?;
+        let (paused_plans, resumed_plans) = self.apply_kill_switch(engaged).await?;
+        Ok(KillSwitchChange {
+            state,
+            paused_plans,
+            resumed_plans,
+        })
+    }
+
+    pub(super) async fn apply_kill_switch(
+        &self,
+        engaged: bool,
+    ) -> Result<(Vec<String>, Vec<String>)> {
+        Ok(if engaged {
+            let paused = self.store.graph_pause_for_kill_switch().await;
+            (paused.map_err(store_error)?, Vec::new())
+        } else {
+            let resumed = self.store.graph_resume_after_kill_switch().await;
+            (Vec::new(), resumed.map_err(store_error)?)
+        })
     }
 }
 

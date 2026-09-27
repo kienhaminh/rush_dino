@@ -12,10 +12,14 @@ base64.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 futures.workspace = true
+libc = "0.2"
+rand.workspace = true
 regex = "1"
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+similar = "2"
 sqlx.workspace = true
 tokio.workspace = true
 toml.workspace = true
@@ -27,4 +31,5 @@ rushdino-providers = { path = "../providers" }
 rushdino-security = { path = "../security" }
 
 [dev-dependencies]
+axum.workspace = true
 tempfile = "3"

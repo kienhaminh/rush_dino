@@ -1,0 +1,11 @@
+{
+  "description": "The agent writes pointer-first, step-led documents with checkable completion criteria and no restated environment.",
+  "inputs": [
+    {
+      "input": "Write a skill that teaches agents how to release this project."
+    },
+    {
+      "input": "Tighten this agent prompt: 'You are a helpful assistant. Please be thorough and careful. Always try your best to write good code and don't forget to test.'"
+    }
+  ]
+}

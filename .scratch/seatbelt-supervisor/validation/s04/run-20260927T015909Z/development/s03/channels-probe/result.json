@@ -1,0 +1,142 @@
+{
+  "case": "channels-probe",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_workload": "94b18ae732d84e5bdc847b6f05bfbb7f9189e142e46b379e87b8ff2a9c7010c8"
+  },
+  "checks": {
+    "stop": {
+      "reply": {
+        "mac": "f5a2722f59bb22393d18d96628ead548d62c8dd3898c97d9fb090cb09b0dbad7",
+        "ok": true,
+        "receipt": {
+          "cursor": 0,
+          "directory": "/private/tmp/rushdino-s03-yxbnasd7/channels-probe/home/domains/89bdf2d99c5c93016c4ff452",
+          "durable": true,
+          "effects": "unknown",
+          "execution": "ex-89bdf2d9",
+          "nonce": "89bdf2d99c5c93016c4ff452",
+          "phase": "stopping",
+          "reason": "cancel",
+          "result": null,
+          "root_exit": null,
+          "root_pid": 45914,
+          "version": 3
+        },
+        "reply_to": "stop",
+        "started": true,
+        "sup_gen": 1,
+        "v": 1
+      },
+      "receipt": {
+        "cursor": 0,
+        "directory": "/private/tmp/rushdino-s03-yxbnasd7/channels-probe/home/domains/89bdf2d99c5c93016c4ff452",
+        "durable": true,
+        "effects": "unknown",
+        "execution": "ex-89bdf2d9",
+        "nonce": "89bdf2d99c5c93016c4ff452",
+        "phase": "stopped",
+        "reason": "cancel",
+        "result": "confirmed_stopped",
+        "root_exit": null,
+        "root_pid": 45914,
+        "version": 4
+      },
+      "stop_seconds": 0.16447341701132245,
+      "journal": [
+        {
+          "continuous": 174695.588539,
+          "elapsed": 0.12372475,
+          "execution": "ex-89bdf2d9",
+          "kind": "stopped",
+          "prev": "adab42ab5060576ba2228f98f1609de7d6710e405f309afb7d14a23fc0645dc7",
+          "reason": "cancel",
+          "requested_wall": 1790476076.952694,
+          "result": "confirmed_stopped",
+          "scanner": {
+            "elapsed_ms": 113,
+            "final_passes": 1,
+            "kill_signals": 1,
+            "members_left": 0,
+            "seen": 1,
+            "seen_alive": 0,
+            "stop": "confirmed_stopped",
+            "stop_rounds": 2,
+            "uncertain": 0
+          },
+          "seq": 6,
+          "wall": 1790476077.082439
+        }
+      ],
+      "observation": {
+        "stable": true,
+        "members_left": 0,
+        "others_continue": true,
+        "samples": 48
+      },
+      "ok": true
+    },
+    "probe": {
+      "event": "probe",
+      "open_fds": [
+        0,
+        1,
+        2
+      ],
+      "connect_errno": 1,
+      "key_read_errno": 1,
+      "journal_read_errno": 1,
+      "journal_write_errno": 1
+    }
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 45897,
+          "pidversion": 8072363,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            45897,
+            100023,
+            8072363
+          ],
+          "role": "sleeper",
+          "ppid": 39648
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 45884,
+          "pidversion": 8072346,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            45884,
+            100023,
+            8072346
+          ],
+          "role": "sleeper",
+          "ppid": 39648
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}

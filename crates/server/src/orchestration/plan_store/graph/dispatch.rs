@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 impl PlanStore {
     pub(crate) async fn graph_expire(&self) -> Result<(), StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let rows:Vec<(String,String)>=sqlx::query_as("SELECT w.owner_id,w.work_id FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.state IN ('queued','executing','waiting_for_input') AND w.deadline_at<=? LIMIT 64").bind(stamp(now())).fetch_all(&mut *tx).await?;
+        let rows:Vec<(String,String)>=sqlx::query_as("SELECT w.owner_id,w.work_id FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.state IN ('queued','executing','waiting_for_input') AND w.paused_at IS NULL AND w.deadline_at<=? LIMIT 64").bind(stamp(now())).fetch_all(&mut *tx).await?;
         for (owner, work) in rows {
             set_state(&mut tx, &owner, &work, "failed", "deadline_expired").await?;
         }
@@ -69,6 +69,7 @@ impl PlanStore {
     pub(crate) async fn graph_claim(
         &self,
         provider: &str,
+        subscription: bool,
     ) -> Result<Option<GraphLaunch>, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let works=sqlx::query("SELECT w.* FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.state='executing' ORDER BY w.updated_at,w.work_id").fetch_all(&mut *tx).await?;
@@ -81,7 +82,7 @@ impl PlanStore {
                 continue;
             }
             let graph = commands::load_graph(&mut tx, &revision).await?;
-            let attempts=sqlx::query("SELECT node_id,status,output,output_digest,ordinal FROM workflow_attempts WHERE revision_id=? ORDER BY ordinal").bind(&revision).fetch_all(&mut *tx).await?;
+            let attempts=sqlx::query("SELECT node_id,status,output,output_digest,ordinal,error FROM workflow_attempts WHERE revision_id=? ORDER BY ordinal").bind(&revision).fetch_all(&mut *tx).await?;
             let active = attempts
                 .iter()
                 .filter(|r| r.get::<String, _>("status") == "running")
@@ -92,9 +93,13 @@ impl PlanStore {
             let mut successes = HashMap::new();
             let mut counts = HashMap::new();
             let mut unavailable = HashSet::new();
+            let mut killed: HashMap<String, i64> = HashMap::new();
             for a in &attempts {
                 let node: String = a.get("node_id");
                 counts.insert(node.clone(), a.get::<i64, _>("ordinal"));
+                if a.get::<Option<String>, _>("error").as_deref() == Some(KILLED) {
+                    *killed.entry(node.clone()).or_default() += 1;
+                }
                 match a.get::<String, _>("status").as_str() {
                     "succeeded" => {
                         let output: String = a.get("output");
@@ -131,7 +136,7 @@ impl PlanStore {
                 continue;
             };
             let ordinal = counts.get(&node.id).copied().unwrap_or(0) + 1;
-            if ordinal > i64::from(node.max_attempts) {
+            if ordinal - killed.get(&node.id).copied().unwrap_or(0) > i64::from(node.max_attempts) {
                 set_state(&mut tx, &owner, &id, "failed", "node_attempt_limit_reached").await?;
                 continue;
             }
@@ -168,11 +173,12 @@ impl PlanStore {
                     source_id: Some(id.clone()),
                     provider: provider.to_owned(),
                     model: model.clone(),
+                    subscription,
                     prompt_tokens: NODE_TOKEN_LIMIT - NODE_COMPLETION_ESTIMATE,
                     completion_tokens: NODE_COMPLETION_ESTIMATE,
                 };
                 if spend.reserve_tx(&mut tx, &request).await? == Decision::Deny {
-                    pause_for_budget(&mut tx, &owner, &id).await?;
+                    system_pause(&mut tx, &owner, &id, PauseReason::BudgetExhausted).await?;
                     continue;
                 }
             }
@@ -209,6 +215,13 @@ impl PlanStore {
                 &stamp(now()),
             )
             .await?;
+            let criteria = if node.id == "__verify" {
+                crate::orchestration::plan_specs::verifier_criteria(&mut tx, &id, &graph)
+                    .await
+                    .map_err(|_| StoreError::Corrupt("plan spec criteria"))?
+            } else {
+                graph.criteria.clone()
+            };
             let launch = GraphLaunch {
                 owner,
                 plan_id: id,
@@ -216,7 +229,7 @@ impl PlanStore {
                 attempt_id: attempt,
                 node,
                 objective: graph.objective,
-                criteria: graph.criteria,
+                criteria,
                 inputs,
                 provider_profile_id: policy["providerProfileId"]
                     .as_str()
@@ -236,11 +249,11 @@ impl PlanStore {
         launch: &GraphLaunch,
         result: Result<(String, Option<(u64, u64)>), String>,
         uncertain: bool,
-    ) -> Result<(), StoreError> {
+    ) -> Result<Option<&'static str>, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let status:String=sqlx::query_scalar("SELECT status FROM workflow_attempts WHERE attempt_id=? AND owner_id=? AND revision_id=?").bind(&launch.attempt_id).bind(&launch.owner).bind(&launch.revision_id).fetch_one(&mut *tx).await?;
         if status != "running" {
-            return Ok(());
+            return Ok(None);
         }
         let at = stamp(now());
         let (mut status, output, mut error, usage) = match result {
@@ -268,6 +281,11 @@ impl PlanStore {
         {
             status = "failed";
             error = Some("plan criteria were not verified".into());
+            let raw = output.as_deref().unwrap_or_default();
+            let failed = unverified_criteria(raw, &launch.criteria, &launch.inputs);
+            crate::orchestration::plan_specs::record_drift(&mut tx, &launch.plan_id, &failed, raw)
+                .await
+                .map_err(|_| StoreError::Corrupt("spec drift"))?;
         }
         let tokens = usage.map(|(prompt, completion)| prompt.saturating_add(completion));
         if tokens.is_some_and(|used| used > NODE_TOKEN_LIMIT) {
@@ -318,12 +336,13 @@ impl PlanStore {
             &at,
         )
         .await?;
-        let row = sqlx::query("SELECT state,deadline_at FROM works WHERE work_id=?")
+        let row = sqlx::query("SELECT state,deadline_at,paused_at FROM works WHERE work_id=?")
             .bind(&launch.plan_id)
             .fetch_one(&mut *tx)
             .await?;
         let mut state: String = row.get("state");
         if matches!(state.as_str(), "executing" | "waiting_for_input")
+            && row.get::<Option<String>, _>("paused_at").is_none()
             && row.get::<String, _>("deadline_at") <= at
         {
             set_state(
@@ -377,6 +396,7 @@ impl PlanStore {
             let verified = output
                 .as_deref()
                 .is_some_and(|raw| verification_passed(raw, &launch.criteria, &launch.inputs));
+
             set_state(
                 &mut tx,
                 &launch.owner,
@@ -391,13 +411,13 @@ impl PlanStore {
             .await?;
         }
         tx.commit().await?;
-        Ok(())
+        Ok(Some(status))
     }
 
     pub(crate) async fn graph_recover(&self) -> Result<(), StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let rows = sqlx::query(
-            "SELECT owner_id,work_id,attempt_id FROM workflow_attempts WHERE status='running'",
+            "SELECT a.owner_id,a.work_id,a.attempt_id,a.node_id,w.reason FROM workflow_attempts a JOIN works w ON w.work_id=a.work_id WHERE a.status='running'",
         )
         .fetch_all(&mut *tx)
         .await?;
@@ -405,6 +425,18 @@ impl PlanStore {
             let owner: String = row.get("owner_id");
             let work: String = row.get("work_id");
             let attempt: String = row.get("attempt_id");
+            if row.get::<String, _>("reason") == PauseReason::KillSwitch.as_str() {
+                super::kill_switch::close_killed_tx(
+                    &mut tx,
+                    self.spend.as_deref(),
+                    &owner,
+                    &work,
+                    &attempt,
+                    &row.get::<String, _>("node_id"),
+                )
+                .await?;
+                continue;
+            }
             sqlx::query("UPDATE workflow_attempts SET status='unknown',error='server restarted before result commit' WHERE attempt_id=?").bind(&attempt).execute(&mut *tx).await?;
             budget_settlement::settle_tx(
                 &mut tx,
@@ -437,12 +469,16 @@ impl PlanStore {
 
 const NODE_COMPLETION_ESTIMATE: u64 = 8_192;
 
+/// Error of an attempt aborted by the kill switch; it does not count toward `maxAttempts`.
+pub(super) const KILLED: &str = rushdino_agent::safety::KILL_SWITCH;
+
 /// Pauses through a receipted graph command so the pause is replay-safe and
 /// audited like an operator command.
-async fn pause_for_budget(
+pub(super) async fn system_pause(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &str,
     plan: &str,
+    reason: PauseReason,
 ) -> Result<(), StoreError> {
     let version: i64 =
         sqlx::query_scalar("SELECT work_version FROM works WHERE owner_id=? AND work_id=?")
@@ -452,10 +488,10 @@ async fn pause_for_budget(
             .await?;
     let command = GraphCommand {
         action: GraphAction::Pause,
-        command_id: format!("system:budget_exhausted:{plan}:{version}"),
+        command_id: format!("system:{}:{plan}:{version}", reason.as_str()),
         expected_version: version as u64,
         graph: None,
-        reason: Some(PauseReason::BudgetExhausted),
+        reason: Some(reason),
     };
     commands::command_tx(tx, owner, plan, &command, None).await?;
     Ok(())
@@ -474,33 +510,52 @@ pub(super) fn verification_passed(raw: &str, criteria: &[String], inputs: &Value
             .is_some_and(|s| !s.trim().is_empty())
         && value["criteria"].as_array().is_some_and(|items| {
             items.len() == criteria.len()
-                && criteria.iter().all(|criterion| {
-                    items
-                        .iter()
-                        .filter(|item| {
-                            item["criterion"].as_str() == Some(criterion)
-                                && item["passed"] == true
-                                && item["evidence"].as_array().is_some_and(|evidence| {
-                                    !evidence.is_empty()
-                                        && evidence.len() <= 16
-                                        && evidence.iter().all(|source| {
-                                            let Some(node) = source["nodeId"].as_str() else {
-                                                return false;
-                                            };
-                                            let Some(quote) = source["quote"]
-                                                .as_str()
-                                                .filter(|s| !s.trim().is_empty())
-                                            else {
-                                                return false;
-                                            };
-                                            inputs["outputs"][node]
-                                                .as_str()
-                                                .is_some_and(|output| output.contains(quote))
-                                        })
-                                })
+                && criteria
+                    .iter()
+                    .all(|criterion| criterion_verified(items, criterion, inputs))
+        })
+}
+
+/// The criteria a verification output does not show as passed with evidence.
+pub(super) fn unverified_criteria<'a>(
+    raw: &str,
+    criteria: &'a [String],
+    inputs: &Value,
+) -> Vec<&'a String> {
+    let items = serde_json::from_str::<Value>(raw)
+        .ok()
+        .and_then(|value| value["criteria"].as_array().cloned())
+        .unwrap_or_default();
+    criteria
+        .iter()
+        .filter(|criterion| !criterion_verified(&items, criterion, inputs))
+        .collect()
+}
+
+fn criterion_verified(items: &[Value], criterion: &str, inputs: &Value) -> bool {
+    items
+        .iter()
+        .filter(|item| {
+            item["criterion"].as_str() == Some(criterion)
+                && item["passed"] == true
+                && item["evidence"].as_array().is_some_and(|evidence| {
+                    !evidence.is_empty()
+                        && evidence.len() <= 16
+                        && evidence.iter().all(|source| {
+                            let Some(node) = source["nodeId"].as_str() else {
+                                return false;
+                            };
+                            let Some(quote) =
+                                source["quote"].as_str().filter(|s| !s.trim().is_empty())
+                            else {
+                                return false;
+                            };
+                            inputs["outputs"][node]
+                                .as_str()
+                                .is_some_and(|output| output.contains(quote))
                         })
-                        .count()
-                        == 1
                 })
         })
+        .count()
+        == 1
 }

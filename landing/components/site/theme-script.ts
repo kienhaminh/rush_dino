@@ -1,0 +1,2 @@
+/** Sets data-theme before first paint: the stored choice, else the system setting (followed live). */
+export const THEME_SCRIPT = `(function(){var d=document.documentElement;try{var m=matchMedia("(prefers-color-scheme: dark)");var pick=function(){var s=localStorage.getItem("theme");d.dataset.theme=s==="dark"||s==="light"?s:m.matches?"dark":"light"};pick();m.addEventListener("change",pick)}catch(e){d.dataset.theme="light"}})()`;

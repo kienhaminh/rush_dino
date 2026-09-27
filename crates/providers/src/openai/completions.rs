@@ -11,7 +11,7 @@ use reqwest::Client;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use rushdino_common::{models::ToolCall, Result};
+use rushdino_common::{models::ToolCall, AppError, ProviderFailure, Result};
 
 use crate::types::{ChatChunk, ChatRequest, ChatResponse, ToolDefinition, Usage};
 
@@ -406,6 +406,9 @@ impl CompletionsProvider {
         let mut total_ms = None;
 
         while let Some(chunk) = rx.recv().await {
+            if let Some(error) = chunk.error {
+                return Err(AppError::ProviderFailed(error));
+            }
             content.push_str(&chunk.delta);
             tool_calls.extend(chunk.tool_calls);
             if chunk.done {
@@ -548,7 +551,7 @@ impl CompletionsProvider {
         }
 
         let call_start = std::time::Instant::now();
-        tokio::spawn(async move {
+        crate::spawn_stream(tx.clone(), async move {
             let mut req = client
                 .post(&url)
                 .headers(headers)
@@ -563,15 +566,12 @@ impl CompletionsProvider {
                 Ok(r) => r,
                 Err(e) => {
                     let _ = tx
-                        .send(ChatChunk {
-                            delta: format!("Request failed: {e}"),
-                            tool_calls: vec![],
-                            done: true,
-                            usage: None,
-                            thinking_delta: None,
-                            total_ms: None,
-                            ttft_ms: None,
-                        })
+                        .send(ChatChunk::failed(
+                            rushdino_common::ProviderFailure::request(
+                                &e,
+                                std::time::Duration::from_secs(300),
+                            ),
+                        ))
                         .await;
                     return;
                 }
@@ -581,15 +581,9 @@ impl CompletionsProvider {
                 let status = response.status();
                 let body_text = response.text().await.unwrap_or_default();
                 let _ = tx
-                    .send(ChatChunk {
-                        delta: format!("HTTP {status}: {body_text}"),
-                        tool_calls: vec![],
-                        done: true,
-                        usage: None,
-                        thinking_delta: None,
-                        total_ms: None,
-                        ttft_ms: None,
-                    })
+                    .send(ChatChunk::failed(rushdino_common::ProviderFailure::http(
+                        status, &body_text,
+                    )))
                     .await;
                 return;
             }
@@ -606,8 +600,16 @@ impl CompletionsProvider {
             // Track time-to-first-token (ms from request sent to first text delta received).
             let mut ttft_ms: Option<i64> = None;
 
+            let mut finished = false;
             while let Some(item) = stream.next().await {
-                let Ok(chunk) = item else { break };
+                let chunk = match item {
+                    Ok(chunk) => chunk,
+                    Err(e) => {
+                        let failure = ProviderFailure::stream(format!("stream dropped: {e}"));
+                        let _ = tx.send(ChatChunk::failed(failure)).await;
+                        return;
+                    }
+                };
                 buffer.push_str(&String::from_utf8_lossy(&chunk));
 
                 while let Some(idx) = buffer.find('\n') {
@@ -628,6 +630,7 @@ impl CompletionsProvider {
                                 thinking_delta: None,
                                 total_ms: Some(call_start.elapsed().as_millis() as i64),
                                 ttft_ms,
+                                error: None,
                             })
                             .await;
                         return;
@@ -636,6 +639,21 @@ impl CompletionsProvider {
                     let Ok(value) = serde_json::from_str::<Value>(data) else {
                         continue;
                     };
+                    if let Some(error) = value.get("error") {
+                        let message = error
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .map_or_else(|| error.to_string(), str::to_owned);
+                        let failure = ProviderFailure::stream(format!("stream error: {message}"));
+                        let _ = tx.send(ChatChunk::failed(failure)).await;
+                        return;
+                    }
+                    if value
+                        .pointer("/choices/0/finish_reason")
+                        .is_some_and(|reason| !reason.is_null())
+                    {
+                        finished = true;
+                    }
 
                     // Usage event: OpenAI sends a chunk with empty choices[] and a usage field
                     // when stream_options.include_usage=true. Capture it before the [DONE] event.
@@ -756,6 +774,7 @@ impl CompletionsProvider {
                                 thinking_delta: None,
                                 total_ms: None,
                                 ttft_ms: None,
+                                error: None,
                             })
                             .await;
                     }
@@ -766,7 +785,11 @@ impl CompletionsProvider {
                 }
             }
 
-            // Stream ended without [DONE]
+            if !finished {
+                let failure = ProviderFailure::stream("stream ended before the response finished");
+                let _ = tx.send(ChatChunk::failed(failure)).await;
+                return;
+            }
             let _ = tx
                 .send(ChatChunk {
                     delta: String::new(),
@@ -776,6 +799,7 @@ impl CompletionsProvider {
                     thinking_delta: None,
                     total_ms: Some(call_start.elapsed().as_millis() as i64),
                     ttft_ms,
+                    error: None,
                 })
                 .await;
         });

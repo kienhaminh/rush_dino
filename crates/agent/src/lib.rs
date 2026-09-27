@@ -1,6 +1,7 @@
 pub mod agent_manager;
 pub mod agent_message_store;
 pub mod agent_progress;
+mod agent_run_prompt;
 pub mod agent_task_memory;
 pub mod compaction;
 pub mod context;
@@ -11,19 +12,35 @@ pub mod engine;
 mod engine_assistant_runs;
 pub mod engine_bootstrap;
 mod engine_chat;
+mod engine_command_tasks;
 mod engine_cron;
 pub mod engine_deps;
+mod engine_epoch;
+mod engine_experiments;
 mod engine_mgmt;
 mod engine_plan_nodes;
 mod engine_progress;
+mod engine_promotions;
+mod engine_suites;
+mod engine_trial_results;
+mod engine_trial_workspace;
+mod engine_trials;
+pub mod epoch;
+pub mod experiments;
 pub mod inbox_dispatcher;
 pub mod knowledge_graph;
+pub mod library;
 pub mod memory;
 pub mod memory_bootstrap;
+pub mod project_scope;
 pub mod prompt_cache;
 pub mod react_loop;
+mod react_loop_guard;
 pub mod runtime;
+pub mod safety;
+pub mod seatbelt;
 pub mod skill_manager;
+pub mod specs;
 pub mod spend;
 pub mod system_broker;
 pub mod system_prompt;
@@ -32,6 +49,7 @@ pub mod tool_registry;
 pub mod tools;
 pub mod tracing;
 pub mod usage_metrics_store;
+pub mod workspace_fork;
 
 pub use agent_manager::{AgentManager, AgentTemplate};
 pub use agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore};
@@ -44,6 +62,11 @@ pub use cron_manager::{
     CronScheduleInput, CronTargetInput, UpdateCronJobInput,
 };
 pub use engine::{AgentConfig, AgentEngine, AssistantRunOutput};
+pub use engine_promotions::revert_files;
+pub use engine_suites::SuiteInputRun;
+pub use engine_trial_results::{VerdictSaved, WinnerOffer};
+pub use engine_trial_workspace::{sweep_trials, TRIAL_DISCARDED, TRIAL_INTERRUPTED, TRIAL_STOPPED};
+pub use engine_trials::TrialRun;
 pub use knowledge_graph::KnowledgeGraphAccess;
 pub use runtime::{
     AbortRunOutcome, AgentRuntime, RunCounts, RunDetail, RunEventRecord, RunKind, RunListFilter,
@@ -51,10 +74,10 @@ pub use runtime::{
 };
 pub use skill_manager::{Skill, SkillManager};
 pub use system_broker::{
-    CodingAgentOutcome, CodingAgentTask, InputFieldOption, InputFieldSpec, InputFieldType,
-    InputRequest, InputRequestKind, InputRequestPayload, InputRequestResult, InputRequestSpec,
-    InputRequestStatus, PlanToolContext, SharedSystemBroker, ShellExecRequest, ShellExecResult,
-    SystemBroker,
+    CodingAgentOutcome, CodingAgentTask, CommandCallContext, InputFieldOption, InputFieldSpec,
+    InputFieldType, InputRequest, InputRequestKind, InputRequestPayload, InputRequestResult,
+    InputRequestSpec, InputRequestStatus, PlanToolContext, SharedSystemBroker, ShellExecRequest,
+    ShellExecResult, SystemBroker,
 };
 pub use tool_registry::{Tool, ToolRegistry};
 pub use usage_metrics_store::{UsageMetricRow, UsageMetricSnapshot, UsageMetricsStore};

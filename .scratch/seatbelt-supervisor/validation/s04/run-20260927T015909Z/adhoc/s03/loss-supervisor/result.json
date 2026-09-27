@@ -1,0 +1,151 @@
+{
+  "case": "loss-supervisor",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_workload": "94b18ae732d84e5bdc847b6f05bfbb7f9189e142e46b379e87b8ff2a9c7010c8"
+  },
+  "checks": {
+    "continued": true,
+    "root_ppid": 1,
+    "server_absent": [],
+    "info_spawned": 2308,
+    "adopted": [
+      {
+        "continuous": 173805.36894,
+        "execution": "ex-8ebd8aa6",
+        "kind": "adopted",
+        "members": 1,
+        "prev": "76a47fdae4367ba350f67559b04ba5410cec30bb997ccadb52f8b394b9f9d092",
+        "seq": 7,
+        "sup_gen": 2,
+        "wall": 1790475186.862843
+      }
+    ],
+    "stale_generation": "stale-generation",
+    "cursor_first": 400,
+    "resume_offset": 400,
+    "sequence_contiguous": true,
+    "root_name": "label_workload",
+    "stop": {
+      "reply": {
+        "mac": "a2a4f28ba95311e63ced1d50bac9c32eb9891c29cab2634745ae89b120f9ac93",
+        "ok": true,
+        "receipt": {
+          "cursor": 800,
+          "directory": "/private/tmp/rushdino-s03-f5ywxni1/loss-supervisor/home/domains/8ebd8aa6de89722e47d253da",
+          "durable": true,
+          "effects": "unknown",
+          "execution": "ex-8ebd8aa6",
+          "nonce": "8ebd8aa6de89722e47d253da",
+          "phase": "stopping",
+          "reason": "cancel",
+          "result": null,
+          "root_exit": null,
+          "root_pid": 2107,
+          "version": 4
+        },
+        "reply_to": "stop",
+        "started": true,
+        "sup_gen": 2,
+        "v": 1
+      },
+      "receipt": {
+        "cursor": 800,
+        "directory": "/private/tmp/rushdino-s03-f5ywxni1/loss-supervisor/home/domains/8ebd8aa6de89722e47d253da",
+        "durable": true,
+        "effects": "unknown",
+        "execution": "ex-8ebd8aa6",
+        "nonce": "8ebd8aa6de89722e47d253da",
+        "phase": "stopped",
+        "reason": "cancel",
+        "result": "confirmed_stopped",
+        "root_exit": null,
+        "root_pid": 2107,
+        "version": 5
+      },
+      "stop_seconds": 0.1602556249999907,
+      "journal": [
+        {
+          "continuous": 173805.547778,
+          "elapsed": 0.124873042,
+          "execution": "ex-8ebd8aa6",
+          "kind": "stopped",
+          "prev": "37711abe2648e54e2b3ce3f4996786ed413124411e6469fc30f204f5a5e223ec",
+          "reason": "cancel",
+          "requested_wall": 1790475186.912662,
+          "result": "confirmed_stopped",
+          "scanner": {
+            "elapsed_ms": 122,
+            "final_passes": 1,
+            "kill_signals": 1,
+            "members_left": 0,
+            "seen": 1,
+            "seen_alive": 0,
+            "stop": "confirmed_stopped",
+            "stop_rounds": 2,
+            "uncertain": 0
+          },
+          "seq": 11,
+          "wall": 1790475187.041681
+        }
+      ],
+      "observation": {
+        "stable": true,
+        "members_left": 0,
+        "others_continue": true,
+        "samples": 49
+      },
+      "ok": true
+    }
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 2099,
+          "pidversion": 8012240,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            2099,
+            100023,
+            8012240
+          ],
+          "role": "sleeper",
+          "ppid": 98272
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 2093,
+          "pidversion": 8012228,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            2093,
+            100023,
+            8012228
+          ],
+          "role": "sleeper",
+          "ppid": 98272
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}

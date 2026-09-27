@@ -145,9 +145,11 @@ async fn provider_model_routes_report_catalog_metadata_without_provider_or_crede
         ..CredentialsConfig::default()
     };
 
-    let mut config = AppConfig::default();
-    config.default_profile_id = Some("offline-ollama".to_owned());
-    config.profiles = profiles.clone();
+    let config = AppConfig {
+        default_profile_id: Some("offline-ollama".to_owned()),
+        profiles: profiles.clone(),
+        ..AppConfig::default()
+    };
     let app = support::build_test_app(home.path(), config, credentials).await;
     let credentials_path = home.path().join("credentials.toml");
     let credentials_before = std::fs::read(&credentials_path).expect("read fixture credentials");

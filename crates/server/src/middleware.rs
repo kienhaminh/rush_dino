@@ -7,13 +7,17 @@ use std::{
 use ipnet::IpNet;
 
 use axum::{
+    body::Body,
     extract::{ConnectInfo, Request},
     http::{header, HeaderValue, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
+    Json,
 };
+use futures::StreamExt;
 use tower_http::cors::CorsLayer;
 
+use rushdino_common::commands::{CommandError, CommandResult, ErrorCode};
 use rushdino_common::AppConfig;
 use rushdino_security::auth_hmac::{verify_request, AuthError, NonceCache};
 
@@ -58,6 +62,48 @@ pub fn cors_layer(config: &AppConfig) -> CorsLayer {
 }
 
 // ---------------------------------------------------------------------------
+// Request body limit
+// ---------------------------------------------------------------------------
+
+pub const BODY_MAX_BYTES: usize = 2 * 1024 * 1024;
+const BODY_DRAIN_MAX_BYTES: usize = 16 * BODY_MAX_BYTES;
+
+/// Buffers every request body up to [`BODY_MAX_BYTES`]. A larger body is
+/// read to its end, up to [`BODY_DRAIN_MAX_BYTES`], then refused with a
+/// typed 413.
+pub async fn body_limit_middleware(request: Request, next: Next) -> Response {
+    let (parts, body) = request.into_parts();
+    let mut stream = body.into_data_stream();
+    let mut buffered = Vec::new();
+    let mut seen = 0usize;
+    while let Some(chunk) = stream.next().await {
+        let Ok(chunk) = chunk else {
+            return (StatusCode::BAD_REQUEST, "failed to read request body").into_response();
+        };
+        seen += chunk.len();
+        if seen <= BODY_MAX_BYTES {
+            buffered.extend_from_slice(&chunk);
+        } else if seen > BODY_DRAIN_MAX_BYTES {
+            break;
+        }
+    }
+    if seen > BODY_MAX_BYTES {
+        let error = CommandError::new(
+            ErrorCode::PayloadTooLarge,
+            format!("request body exceeds {BODY_MAX_BYTES} bytes"),
+        )
+        .with_details(serde_json::json!({"limitBytes": BODY_MAX_BYTES}));
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(CommandResult::failed(None, None, None, error)),
+        )
+            .into_response();
+    }
+    next.run(Request::from_parts(parts, Body::from(buffered)))
+        .await
+}
+
+// ---------------------------------------------------------------------------
 // HMAC auth middleware
 // ---------------------------------------------------------------------------
 
@@ -92,6 +138,24 @@ pub async fn hmac_auth_middleware(
         return next.run(request).await;
     }
 
+    // Task credentials are validated by the command routes and nowhere else.
+    if request
+        .headers()
+        .contains_key(crate::commands::http::TASK_TOKEN_HEADER)
+    {
+        if !path.starts_with("/api/commands/v1/") {
+            return (
+                StatusCode::FORBIDDEN,
+                axum::Json(serde_json::json!({"error": "task_credential_not_accepted"})),
+            )
+                .into_response();
+        }
+        if request.headers().contains_key(header::AUTHORIZATION) {
+            return (StatusCode::UNAUTHORIZED, "ambiguous credentials").into_response();
+        }
+        return next.run(request).await;
+    }
+
     let hmac_state = match &state.hmac_auth {
         Some(s) => s,
         None => return next.run(request).await, // auth not enabled
@@ -111,7 +175,7 @@ pub async fn hmac_auth_middleware(
 
     // Buffer the body so we can hash it, then reconstruct the request
     let (mut parts, body) = request.into_parts();
-    let body_bytes = match axum::body::to_bytes(body, 1024 * 1024).await {
+    let body_bytes = match axum::body::to_bytes(body, BODY_MAX_BYTES).await {
         Ok(b) => b,
         Err(_) => return (StatusCode::BAD_REQUEST, "failed to read request body").into_response(),
     };

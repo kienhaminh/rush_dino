@@ -47,6 +47,8 @@ pub struct SessionSummary {
 pub struct SessionDetail {
     pub session: SessionSummary,
     pub messages: Vec<rushdino_common::models::Message>,
+    #[serde(flatten)]
+    pub epoch: rushdino_agent::epoch::EpochStatus,
 }
 
 #[derive(Debug, Serialize)]
@@ -72,7 +74,12 @@ pub async fn get_session(
     let engine = state.engine()?;
     let messages = engine.get_conversation_messages(&id).await?;
     let session = build_session_summary(state, &id).await?;
-    Ok(Json(SessionDetail { session, messages }))
+    let epoch = engine.conversation_epoch_status(&id).await?;
+    Ok(Json(SessionDetail {
+        session,
+        messages,
+        epoch,
+    }))
 }
 
 pub async fn reset_session(

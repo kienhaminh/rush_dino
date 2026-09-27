@@ -16,6 +16,41 @@ extension AppStore {
         }
     }
 
+    /// Selects the project's bound conversation, creating one on first use.
+    func openProjectConversation(_ project: ProjectSummary) async {
+        guard let api else { return }
+        let known = conversations + (projectDetail?.conversations ?? [])
+        if let id = ProjectConversationPicker.pick(projectID: project.id, from: known) {
+            selectConversation(id: id)
+            return
+        }
+        projectCommandPending = true
+        defer { projectCommandPending = false }
+        do {
+            let created = try await api.createProjectConversation(projectID: project.id, title: project.name)
+            await reloadConversations()
+            selectConversation(id: created.id)
+        } catch {
+            projectError = "Could not open the project conversation: \(error.localizedDescription)"
+        }
+    }
+
+    /// Sends `prompt` in the project's conversation, opening it first. If the
+    /// socket never connects, the prompt stays in the composer.
+    func askInProjectChat(_ project: ProjectSummary, prompt: String) async {
+        await openProjectConversation(project)
+        guard selectedConversation?.projectID == project.id else { return }
+        let conversationID = selectedConversationID
+        composerText = prompt
+        var attempts = 0
+        while socket == nil || chatBusy || isSending, attempts < 50 {
+            attempts += 1
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard selectedConversationID == conversationID, composerText == prompt else { return }
+        sendMessage()
+    }
+
     func loadProjects() async {
         guard let api else { return }
         let requestID = UUID()

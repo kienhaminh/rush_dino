@@ -4,10 +4,10 @@
 //! replaces the oldest groups with a single LLM-generated summary exchange, preserving
 //! key facts without consuming the full token budget.
 
-use chrono::Utc;
 use uuid::Uuid;
 
 use rushdino_common::{
+    config::CompactionConfig,
     models::{Message, Role},
     Result,
 };
@@ -18,17 +18,17 @@ use rushdino_providers::{
 
 use crate::context::estimate_tokens;
 
-/// Trigger compaction when total estimated tokens exceed this fraction of `max_tokens`.
-const COMPACT_THRESHOLD: f64 = 0.75;
-/// Keep the most-recent groups that together fit within this fraction of `max_tokens` verbatim.
-const KEEP_RECENT_BUDGET: f64 = 0.40;
 /// Maximum output tokens for the compaction LLM call.
 const SUMMARY_MAX_TOKENS: u32 = 2048;
 
-/// Returns `true` when total estimated tokens exceed `COMPACT_THRESHOLD * max_tokens`.
-pub fn needs_compaction(messages: &[Message], max_tokens: usize) -> bool {
+/// Returns `true` when total estimated tokens exceed the threshold fraction of `max_tokens`.
+pub fn needs_compaction(
+    messages: &[Message],
+    max_tokens: usize,
+    ratios: &CompactionConfig,
+) -> bool {
     let total: usize = messages.iter().map(|m| estimate_tokens(&m.content)).sum();
-    (total as f64) > (max_tokens as f64 * COMPACT_THRESHOLD)
+    (total as f64) > (max_tokens as f64 * ratios.threshold)
 }
 
 /// Returns (start_inclusive, end_exclusive) index pairs for each atomic group.
@@ -60,7 +60,8 @@ fn group_indices(messages: &[Message]) -> Vec<(usize, usize)> {
 /// Compact the oldest message groups into a summary exchange.
 ///
 /// - The system prompt group (index 0) is always kept verbatim.
-/// - The most-recent groups that fit within `KEEP_RECENT_BUDGET * max_tokens` are kept verbatim.
+/// - The most-recent groups that fit within `keep_recent * max_tokens` are kept verbatim,
+///   and always the latest group.
 /// - Groups in between are summarised into a synthetic `[User] Compacted history` /
 ///   `[Assistant] Understood` exchange.
 /// - Returns `messages` unchanged if there is nothing to compact or the LLM call fails.
@@ -68,6 +69,7 @@ pub async fn compact_messages(
     provider: &Provider,
     messages: Vec<Message>,
     max_tokens: usize,
+    ratios: &CompactionConfig,
 ) -> Vec<Message> {
     let groups = group_indices(&messages);
 
@@ -75,7 +77,7 @@ pub async fn compact_messages(
         return messages; // system + at most one other group — nothing to compact
     }
 
-    let keep_budget = (max_tokens as f64 * KEEP_RECENT_BUDGET) as usize;
+    let keep_budget = (max_tokens as f64 * ratios.keep_recent) as usize;
     let mut used = 0usize;
     let mut keep_count = 0usize;
 
@@ -84,7 +86,7 @@ pub async fn compact_messages(
             .iter()
             .map(|m| estimate_tokens(&m.content))
             .sum();
-        if used + cost > keep_budget {
+        if keep_count > 0 && used + cost > keep_budget {
             break;
         }
         used += cost;
@@ -120,35 +122,35 @@ pub async fn compact_messages(
     );
 
     let mut result = messages[..sys_end].to_vec();
-    result.push(Message {
-        id: Uuid::new_v4().to_string(),
-        role: Role::User,
-        content: format!("[Conversation history — compacted]\n\n{summary}"),
-        tool_calls: None,
-        rich_content: None,
-        thinking: None,
-        trace_id: None,
-        cache_breakpoint: None,
-        is_ephemeral: None,
-        system_layers: None,
-        created_at: Utc::now(),
-    });
-    result.push(Message {
-        id: Uuid::new_v4().to_string(),
-        role: Role::Assistant,
-        content: "Understood, I have the context from the earlier part of this conversation."
-            .to_owned(),
-        tool_calls: None,
-        rich_content: None,
-        thinking: None,
-        trace_id: None,
-        cache_breakpoint: None,
-        is_ephemeral: None,
-        system_layers: None,
-        created_at: Utc::now(),
-    });
+    result.extend(summary_pair(&summary));
     result.extend_from_slice(&messages[keep_start..]);
     result
+}
+
+const SUMMARY_PREFIX: &str = "[Conversation history — compacted]\n\n";
+
+/// The exchange that stands in for compacted history.
+pub fn summary_pair(summary: &str) -> [Message; 2] {
+    [
+        Message::new(
+            Uuid::new_v4().to_string(),
+            Role::User,
+            format!("{SUMMARY_PREFIX}{summary}"),
+        ),
+        Message::new(
+            Uuid::new_v4().to_string(),
+            Role::Assistant,
+            "Understood, I have the context from the earlier part of this conversation.".to_owned(),
+        ),
+    ]
+}
+
+/// The summary text when `message` opens a compacted exchange.
+pub fn summary_of(message: &Message) -> Option<&str> {
+    if message.role != Role::User {
+        return None;
+    }
+    message.content.strip_prefix(SUMMARY_PREFIX)
 }
 
 /// Truncate `s` to at most `max_bytes` bytes, ensuring the result ends on a
@@ -194,7 +196,7 @@ async fn summarize_history(provider: &Provider, messages: &[Message]) -> Result<
          Conversation history:\n{history}"
     );
 
-    let response = crate::spend::chat(
+    let response = crate::tracing::traced::chat(
         provider,
         ChatRequest {
             messages: vec![Message::new(Uuid::new_v4().to_string(), Role::User, prompt)],
@@ -206,6 +208,8 @@ async fn summarize_history(provider: &Provider, messages: &[Message]) -> Result<
             prompt_cache_key: None,
             system_layers: None,
         },
+        crate::tracing::Purpose::Compaction,
+        None,
     )
     .await?;
 
@@ -226,14 +230,14 @@ mod tests {
     fn no_compaction_when_under_threshold() {
         let messages: Vec<_> = (0..10).map(|_| msg(Role::User, &"a".repeat(100))).collect();
         // 10 * (100/4) = 250 tokens, threshold 75% of 1000 = 750 — not reached
-        assert!(!needs_compaction(&messages, 1000));
+        assert!(!needs_compaction(&messages, 1000, &Default::default()));
     }
 
     #[test]
     fn compaction_needed_when_over_threshold() {
         let messages: Vec<_> = (0..10).map(|_| msg(Role::User, &"a".repeat(400))).collect();
         // 10 * 100 = 1000 tokens, threshold 75% of 1000 = 750 — exceeded
-        assert!(needs_compaction(&messages, 1000));
+        assert!(needs_compaction(&messages, 1000, &Default::default()));
     }
 
     #[test]

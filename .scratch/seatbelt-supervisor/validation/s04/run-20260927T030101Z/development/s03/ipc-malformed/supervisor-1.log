@@ -1,0 +1,19 @@
+{"event":"ready","helper":"native","pid":86408,"sup_gen":1,"t":1790480316.810149}
+{"error":"stale-generation","event":"rejected","t":1790480316.852165,"type":"probe"}
+{"error":"Oversized","event":"rejected-frame","t":1790480316.959679}
+{"error":"Oversized","event":"rejected-frame","t":1790480316.961731}
+{"error":"Oversized","event":"rejected-frame","t":1790480316.962209}
+{"error":"Io(Error { kind: UnexpectedEof, message: \"failed to fill whole buffer\" })","event":"rejected-frame","t":1790480316.962836}
+{"error":"Malformed","event":"rejected-frame","t":1790480316.963284}
+{"error":"Malformed","event":"rejected-frame","t":1790480316.963787}
+{"error":"unauthenticated","event":"rejected","t":1790480316.964312,"type":"fence"}
+{"error":"unauthenticated","event":"rejected","t":1790480316.964755,"type":"status"}
+{"error":"Malformed","event":"rejected-frame","t":1790480316.965114}
+{"error":"Io(Os { code: 35, kind: WouldBlock, message: \"Resource temporarily unavailable\" })","event":"rejected-frame","t":1790480318.959137}
+{"error":"Io(Os { code: 35, kind: WouldBlock, message: \"Resource temporarily unavailable\" })","event":"rejected-frame","t":1790480318.960379}
+{"error":"Io(Os { code: 35, kind: WouldBlock, message: \"Resource temporarily unavailable\" })","event":"rejected-frame","t":1790480318.960532}
+{"error":"Io(Os { code: 35, kind: WouldBlock, message: \"Resource temporarily unavailable\" })","event":"rejected-frame","t":1790480318.960582}
+{"error":"Io(Os { code: 35, kind: WouldBlock, message: \"Resource temporarily unavailable\" })","event":"rejected-frame","t":1790480318.964599}
+{"error":"Io(Os { code: 35, kind: WouldBlock, message: \"Resource temporarily unavailable\" })","event":"rejected-frame","t":1790480318.96463}
+{"error":"Io(Os { code: 35, kind: WouldBlock, message: \"Resource temporarily unavailable\" })","event":"rejected-frame","t":1790480318.960452}
+{"error":"Io(Os { code: 35, kind: WouldBlock, message: \"Resource temporarily unavailable\" })","event":"rejected-frame","t":1790480318.960582}

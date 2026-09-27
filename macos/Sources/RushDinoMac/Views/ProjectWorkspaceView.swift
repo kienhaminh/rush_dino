@@ -2,7 +2,7 @@ import AppKit
 import RushDinoCore
 import SwiftUI
 
-/// Project page: header, workspace folders, and the project's plans.
+/// Project page: header, workspace folders, Specs, activity, and the project's plans.
 @MainActor
 struct ProjectWorkspaceView: View {
     @Bindable var store: AppStore
@@ -46,7 +46,11 @@ struct ProjectWorkspaceView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 28) {
                         header(project)
+                        ProjectCapsSection(store: store, project: project)
                         foldersSection
+                        ProjectSpecsSection(store: store, projectID: projectID)
+                        ProjectPinsSection(store: store, projectID: projectID)
+                        activitySection
                         plansSection(project)
                     }
                     .padding(.horizontal, 32)
@@ -74,10 +78,12 @@ struct ProjectWorkspaceView: View {
         .sheet(isPresented: $showingEditSheet) {
             if let project {
                 EditProjectSheet(store: store, project: project, isPresented: $showingEditSheet)
+                    .hintHost()
             }
         }
         .sheet(isPresented: $showingLinkSheet) {
             LinkPlanSheet(store: store, projectID: projectID, isPresented: $showingLinkSheet)
+                .hintHost()
         }
         .confirmationDialog(
             "Unlink this plan?",
@@ -122,15 +128,16 @@ struct ProjectWorkspaceView: View {
                 iconButton("gearshape", help: "Project settings") { showingEditSheet = true }
                 Button("Link Plan") { showingLinkSheet = true }
                     .buttonStyle(.bordered)
-                    .help("Link an existing plan to this project")
+                    .help("Link a plan")
                 Button {
-                    startProjectChat(project)
+                    Task { await store.openProjectConversation(project) }
                 } label: {
-                    Label("Start Chat", systemImage: "bubble.left.and.bubble.right")
+                    Label("Project Chat", systemImage: "bubble.left.and.bubble.right")
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Theme.moss)
-                .help("Chat with this project's context")
+                .disabled(store.projectCommandPending)
+                .help("Open this project's conversation")
             }
 
             if !project.path.isEmpty, !folders.contains(where: { $0.path == project.path }) {
@@ -183,12 +190,43 @@ struct ProjectWorkspaceView: View {
 
     // MARK: Folders
 
+    private var activity: [ProjectActivity] {
+        store.projectDetail?.activity ?? []
+    }
+
+    private var activitySection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Eyebrow(text: activity.isEmpty ? "Activity" : "Activity · \(activity.count)")
+            if activity.isEmpty {
+                Text("No runs in this project's conversations yet.")
+                    .font(.system(size: Theme.secondary))
+                    .foregroundStyle(Theme.ash)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(activity.enumerated()), id: \.element.id) { index, run in
+                        if index > 0 { Rectangle().fill(Theme.ridge).frame(height: 1) }
+                        ActivityRow(
+                            run: run,
+                            conversation: conversationTitle(run.conversationId),
+                            open: { store.selectConversation(id: run.conversationId) },
+                            inspect: run.taskId.map { taskID in { store.openTaskActivity(taskID: taskID) } }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private func conversationTitle(_ id: String) -> String {
+        store.projectDetail?.conversations.first { $0.id == id }?.displayTitle ?? id
+    }
+
     private var foldersSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Eyebrow(text: folders.isEmpty ? "Folders" : "Folders · \(folders.count)")
                 Spacer()
-                iconButton("plus", help: "Add folder to this project") { addFolderWithPicker() }
+                iconButton("plus", help: "Add folder") { addFolderWithPicker() }
             }
 
             if folders.isEmpty {
@@ -352,14 +390,58 @@ struct ProjectWorkspaceView: View {
     private func iconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: symbol) }
             .buttonStyle(.borderless)
-            .help(help)
+            .hoverHint(help)
     }
 
-    private func startProjectChat(_ project: ProjectSummary) {
-        store.selectConversation(id: AppStore.defaultDesktopConversationID)
-        if store.composerText.isEmpty {
-            store.composerText = "Let's work on project \"\(project.name)\"."
+}
+
+private struct ActivityRow: View {
+    let run: ProjectActivity
+    let conversation: String
+    let open: () -> Void
+    var inspect: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(action: open) {
+                HStack(spacing: 10) {
+                    Text(run.title)
+                        .font(.system(size: Theme.body))
+                        .lineLimit(1)
+                    Spacer()
+                    Meta(text: conversation)
+                    Text(run.state)
+                        .font(.system(size: Theme.secondary))
+                        .foregroundStyle(run.state == "failed" ? Theme.brick : Theme.ash)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Open the conversation for this run")
+            if let inspect, let executions = run.executions {
+                Button(action: inspect) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "list.bullet.indent")
+                        Text(executions.total == 1 ? "1 execution" : "\(executions.total) executions")
+                        if executions.failed > 0 {
+                            Text("\(executions.failed) failed").foregroundStyle(Theme.brick)
+                        }
+                        if executions.unknown + executions.cleanupUnconfirmed > 0 {
+                            Text("\(executions.unknown + executions.cleanupUnconfirmed) unresolved")
+                                .foregroundStyle(Theme.amber)
+                        }
+                        if executions.running > 0 {
+                            Text("\(executions.running) running").foregroundStyle(Theme.amber)
+                        }
+                    }
+                    .font(.system(size: Theme.micro, weight: .medium))
+                }
+                .buttonStyle(.borderless)
+                .hoverHint("Inspect this task's executions")
+            }
         }
+        .padding(.vertical, 8)
+        .padding(.horizontal, 12)
     }
 }
 
@@ -408,7 +490,7 @@ private struct FolderRow: View {
                 .foregroundStyle(Theme.ash)
         }
         .buttonStyle(.plain)
-        .help(help)
+        .hoverHint(help)
     }
 }
 

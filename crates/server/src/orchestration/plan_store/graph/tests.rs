@@ -29,6 +29,7 @@ fn graph() -> PlanGraph {
             "State a supported conclusion".into(),
         ],
         max_concurrency: 2,
+        specs: Vec::new(),
         nodes: vec![
             PlanNode {
                 id: "collect".into(),
@@ -40,6 +41,7 @@ fn graph() -> PlanGraph {
                 outputs: vec!["source-notes".into()],
                 timeout_seconds: 120,
                 max_attempts: 2,
+                covers: Vec::new(),
             },
             PlanNode {
                 id: "left".into(),
@@ -51,6 +53,7 @@ fn graph() -> PlanGraph {
                 outputs: vec!["left-summary".into()],
                 timeout_seconds: 120,
                 max_attempts: 2,
+                covers: Vec::new(),
             },
             PlanNode {
                 id: "right".into(),
@@ -62,6 +65,7 @@ fn graph() -> PlanGraph {
                 outputs: vec!["right-summary".into()],
                 timeout_seconds: 120,
                 max_attempts: 2,
+                covers: Vec::new(),
             },
             PlanNode {
                 id: "synthesize".into(),
@@ -73,6 +77,7 @@ fn graph() -> PlanGraph {
                 outputs: vec!["final-summary".into()],
                 timeout_seconds: 180,
                 max_attempts: 1,
+                covers: Vec::new(),
             },
         ],
     }
@@ -101,7 +106,7 @@ async fn create_graph(store: &PlanStore, graph: PlanGraph) -> (String, GraphComm
     let work = format!("work_{}", uuid::Uuid::new_v4());
     let command = command(GraphAction::Create, 0, Some(graph));
     let response = store
-        .graph_command("owner-a", &work, &command, Some(admission()))
+        .graph_command("owner-a", &work, &command, Some(admission()), None)
         .await
         .unwrap();
     (work, command, response)
@@ -115,7 +120,7 @@ async fn transition(
     expected_version: u64,
 ) -> Result<Value, StoreError> {
     let command = command(action, expected_version, None);
-    store.graph_command(owner, work, &command, None).await
+    store.graph_command(owner, work, &command, None, None).await
 }
 
 #[tokio::test]
@@ -127,7 +132,7 @@ async fn fresh_migrations_create_graph_tables_and_create_replay_revision_is_immu
     assert_eq!(first["revisionId"].as_str().unwrap().len(), 36);
 
     let replay = store
-        .graph_command("owner-a", &work, &create, Some(admission()))
+        .graph_command("owner-a", &work, &create, Some(admission()), None)
         .await
         .unwrap();
     assert_eq!(replay["replayed"], true);
@@ -153,7 +158,7 @@ async fn fresh_migrations_create_graph_tables_and_create_replay_revision_is_immu
         Some(revised_graph.clone()),
     );
     let revised = store
-        .graph_command("owner-a", &work, &revise, None)
+        .graph_command("owner-a", &work, &revise, None, None)
         .await
         .unwrap();
     assert_ne!(revised["revisionId"], first["revisionId"]);
@@ -197,7 +202,7 @@ async fn fork_join_dispatch_waits_for_all_inputs_and_finishes_with_verification(
     .await
     .unwrap();
 
-    let collect = store.graph_claim("openai").await.unwrap().unwrap();
+    let collect = store.graph_claim("openai", false).await.unwrap().unwrap();
     assert_eq!(collect.node.id, "collect");
     assert_eq!(collect.inputs["outputs"], json!({}));
     store
@@ -205,8 +210,8 @@ async fn fork_join_dispatch_waits_for_all_inputs_and_finishes_with_verification(
         .await
         .unwrap();
 
-    let left = store.graph_claim("openai").await.unwrap().unwrap();
-    let right = store.graph_claim("openai").await.unwrap().unwrap();
+    let left = store.graph_claim("openai", false).await.unwrap().unwrap();
+    let right = store.graph_claim("openai", false).await.unwrap().unwrap();
     assert_eq!(
         (left.node.id.as_str(), right.node.id.as_str()),
         ("left", "right")
@@ -217,13 +222,13 @@ async fn fork_join_dispatch_waits_for_all_inputs_and_finishes_with_verification(
         .graph_finish(&left, Ok(("left details".into(), Some((12, 0)))), false)
         .await
         .unwrap();
-    assert!(store.graph_claim("openai").await.unwrap().is_none());
+    assert!(store.graph_claim("openai", false).await.unwrap().is_none());
     store
         .graph_finish(&right, Ok(("right details".into(), Some((12, 0)))), false)
         .await
         .unwrap();
 
-    let synthesize = store.graph_claim("openai").await.unwrap().unwrap();
+    let synthesize = store.graph_claim("openai", false).await.unwrap().unwrap();
     assert_eq!(synthesize.node.id, "synthesize");
     assert_eq!(synthesize.inputs["outputs"]["left-summary"], "left details");
     assert_eq!(
@@ -239,7 +244,7 @@ async fn fork_join_dispatch_waits_for_all_inputs_and_finishes_with_verification(
         .await
         .unwrap();
 
-    let verify = store.graph_claim("openai").await.unwrap().unwrap();
+    let verify = store.graph_claim("openai", false).await.unwrap().unwrap();
     assert_eq!(verify.node.id, "__verify");
     let result = json!({
         "passed": true,
@@ -272,7 +277,7 @@ async fn pause_stops_dispatch_and_cancel_waits_for_the_running_attempt() {
     )
     .await
     .unwrap();
-    let launch = store.graph_claim("openai").await.unwrap().unwrap();
+    let launch = store.graph_claim("openai", false).await.unwrap().unwrap();
     assert_eq!(launch.node.id, "collect");
 
     let active = store.graph_get("owner-a", &work).await.unwrap();
@@ -296,7 +301,7 @@ async fn pause_stops_dispatch_and_cancel_waits_for_the_running_attempt() {
         .as_array()
         .unwrap()
         .contains(&json!("revise")));
-    assert!(store.graph_claim("openai").await.unwrap().is_none());
+    assert!(store.graph_claim("openai", false).await.unwrap().is_none());
 
     transition(
         &store,
@@ -310,7 +315,7 @@ async fn pause_stops_dispatch_and_cancel_waits_for_the_running_attempt() {
     let cancelling = store.graph_get("owner-a", &work).await.unwrap();
     assert_eq!(cancelling["state"], "cancelling");
     assert_eq!(cancelling["reason"], "waiting_for_attempts");
-    assert!(store.graph_claim("openai").await.unwrap().is_none());
+    assert!(store.graph_claim("openai", false).await.unwrap().is_none());
 
     store
         .graph_finish(&launch, Ok(("source notes".into(), Some((10, 0)))), false)
@@ -334,7 +339,7 @@ async fn crash_recovery_keeps_unknown_attempt_and_its_budget_hold() {
     )
     .await
     .unwrap();
-    let launch = store.graph_claim("openai").await.unwrap().unwrap();
+    let launch = store.graph_claim("openai", false).await.unwrap().unwrap();
 
     store.graph_recover().await.unwrap();
     let attempt_status: String =
@@ -399,7 +404,7 @@ async fn cancellation_preflight_releases_budget_and_preserves_cancel() {
     )
     .await
     .unwrap();
-    let launch = store.graph_claim("openai").await.unwrap().unwrap();
+    let launch = store.graph_claim("openai", false).await.unwrap().unwrap();
     let active = store.graph_get("owner-a", &work).await.unwrap();
     transition(
         &store,
@@ -462,6 +467,7 @@ async fn historical_feedback_keeps_original_revision_and_is_persisted_once() {
                 Some(revised),
             ),
             None,
+            None,
         )
         .await
         .unwrap();
@@ -494,12 +500,12 @@ async fn failed_verifier_retry_is_bounded_and_deadline_cannot_be_revived() {
     )
     .await
     .unwrap();
-    let first = store.graph_claim("openai").await.unwrap().unwrap();
+    let first = store.graph_claim("openai", false).await.unwrap().unwrap();
     store
         .graph_finish(&first, Ok(("evidence".into(), Some((10, 0)))), false)
         .await
         .unwrap();
-    let verifier = store.graph_claim("openai").await.unwrap().unwrap();
+    let verifier = store.graph_claim("openai", false).await.unwrap().unwrap();
     store
         .graph_finish(
             &verifier,
@@ -519,14 +525,14 @@ async fn failed_verifier_retry_is_bounded_and_deadline_cannot_be_revived() {
     )
     .await
     .unwrap();
-    let retry = store.graph_claim("openai").await.unwrap().unwrap();
+    let retry = store.graph_claim("openai", false).await.unwrap().unwrap();
     assert_eq!(retry.node.id, "__verify");
     sqlx::query("UPDATE works SET state='failed',reason='deadline_expired' WHERE work_id=?")
         .bind(&work)
         .execute(&pool)
         .await
         .unwrap();
-    assert!(store.graph_claim("openai").await.unwrap().is_none());
+    assert!(store.graph_claim("openai", false).await.unwrap().is_none());
     let output=json!({"passed":true,"criteria":[{"criterion":"Cover the supplied evidence","passed":true,"evidence":[{"nodeId":"collect","quote":"evidence"}]},{"criterion":"State a supported conclusion","passed":true,"evidence":[{"nodeId":"collect","quote":"evidence"}]}],"summary":"summary"}).to_string();
     store
         .graph_finish(&retry, Ok((output, Some((10, 0)))), false)
@@ -579,7 +585,7 @@ async fn operator_can_discard_unknown_content_result_without_erasing_usage() {
     )
     .await
     .unwrap();
-    store.graph_claim("openai").await.unwrap().unwrap();
+    store.graph_claim("openai", false).await.unwrap().unwrap();
     store.graph_recover().await.unwrap();
     let unknown = store.graph_get("owner-a", &work).await.unwrap();
     assert!(unknown["availableActions"]
@@ -629,7 +635,7 @@ async fn read_queries_report_node_status_attempt_history_and_events() {
         .iter()
         .all(|node| node["status"] == "pending" && node["attempts"] == 0));
 
-    let collect = store.graph_claim("openai").await.unwrap().unwrap();
+    let collect = store.graph_claim("openai", false).await.unwrap().unwrap();
     assert_eq!(collect.node.id, "collect");
     let running = store.graph_nodes("owner-a", &work).await.unwrap();
     let collect_status = running["nodes"]
@@ -645,8 +651,8 @@ async fn read_queries_report_node_status_attempt_history_and_events() {
         .await
         .unwrap();
 
-    let left = store.graph_claim("openai").await.unwrap().unwrap();
-    store.graph_claim("openai").await.unwrap().unwrap();
+    let left = store.graph_claim("openai", false).await.unwrap().unwrap();
+    store.graph_claim("openai", false).await.unwrap().unwrap();
     store
         .graph_finish(&left, Err("left exploded".into()), false)
         .await

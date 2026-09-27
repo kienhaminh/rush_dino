@@ -376,7 +376,9 @@ async fn extract_with_llm(provider: &Provider, url: &str, text: &str) -> Result<
         system_layers: None,
     };
 
-    let response = crate::spend::chat(provider, request).await?;
+    let response =
+        crate::tracing::traced::chat(provider, request, crate::tracing::Purpose::WebFetch, None)
+            .await?;
     Ok(response.content)
 }
 

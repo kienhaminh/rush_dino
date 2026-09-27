@@ -1,5 +1,6 @@
 mod api_client;
 mod commands;
+mod journal;
 mod service;
 
 use clap::{Parser, Subcommand};
@@ -47,6 +48,8 @@ enum Command {
     Plan(commands::plan::PlanArgs),
     Cron(commands::cron::CronArgs),
     Approvals(commands::approval::ApprovalsArgs),
+    /// Halt or resume all autonomous work; works while the server is down
+    KillSwitch(commands::kill_switch::KillSwitchArgs),
 }
 
 #[cfg(test)]
@@ -55,6 +58,13 @@ mod tests;
 
 #[tokio::main]
 async fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args
+        .get(1)
+        .is_some_and(|word| commands::scoped::handles(word))
+    {
+        std::process::exit(commands::scoped::run(args).await);
+    }
     if let Err(err) = run().await {
         eprintln!("rushdino error: {err}");
         std::process::exit(1);
@@ -89,5 +99,6 @@ async fn run() -> Result<()> {
         Command::Plan(args) => commands::plan::run(args).await,
         Command::Cron(args) => commands::cron::run(args).await,
         Command::Approvals(args) => commands::approval::run(args).await,
+        Command::KillSwitch(args) => commands::kill_switch::run(args).await,
     }
 }

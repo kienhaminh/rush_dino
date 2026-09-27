@@ -85,6 +85,14 @@ struct AgentsView: View {
                             AgentListRow(agent: agent, selected: store.selectedAgentID == agent.id) {
                                 store.openAgent(agent.id)
                             }
+                            .overlay(alignment: .trailing) {
+                                if agent.health.autoPaused {
+                                    Button("Resume") { Task { await store.resumeAgent(agent.id) } }
+                                        .controlSize(.mini)
+                                        .disabled(store.resumingItemID != nil)
+                                        .padding(.trailing, 8)
+                                }
+                            }
                             .contextMenu {
                                 Button("Edit") {
                                     store.openAgent(agent.id)
@@ -129,7 +137,7 @@ struct AgentsView: View {
     private func iconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: symbol) }
             .buttonStyle(.borderless)
-            .help(help)
+            .hoverHint(help)
     }
 
     // MARK: Detail
@@ -190,6 +198,9 @@ private struct AgentListRow: View {
                     Text(agent.name)
                         .font(.system(size: Theme.secondary, weight: .medium))
                         .lineLimit(1)
+                    if agent.health.autoPaused {
+                        PauseBadge(text: "Auto-paused: \(agent.health.consecutiveFailures) failures", tint: Theme.brick)
+                    }
                     Text(agent.description.isEmpty ? "No description" : agent.description)
                         .font(.system(size: Theme.micro))
                         .foregroundStyle(Theme.ash)
@@ -207,44 +218,8 @@ private struct AgentListRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(agent.description)
-    }
-}
-
-/// Right-hand chat with the main agent on the Agents screen. Same shape as
-/// the Decisions panel: full window height, toggled from the toolbar.
-struct MainAgentChatPanel: View {
-    @Bindable var store: AppStore
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("Main Agent").font(.system(size: 13, weight: .semibold))
-                Spacer()
-            }
-            .padding(.horizontal, 16)
-            .frame(height: RootView.titleBarHeight)
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.ridge).frame(height: 1) }
-            ChatView(store: store, compact: true)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .background(Theme.panel)
-    }
-}
-
-/// Title-bar toggle for the main-agent chat panel.
-struct MainAgentChatToggle: View {
-    @Bindable var store: AppStore
-
-    var body: some View {
-        Button {
-            store.agentChatVisible.toggle()
-        } label: {
-            Image(systemName: "sidebar.right")
-                .font(.system(size: 14))
-                .foregroundStyle(Theme.ash)
-        }
-        .buttonStyle(.borderless)
-        .help("Toggle Main Agent Chat (⌥⌘0)")
+        .help(agent.health.autoPaused
+            ? "Failing runs: \(agent.health.failingRunIds.joined(separator: ", "))"
+            : agent.description)
     }
 }

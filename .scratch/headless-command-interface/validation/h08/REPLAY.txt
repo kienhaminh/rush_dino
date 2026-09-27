@@ -1,0 +1,1 @@
+cargo build -p rushdino-supervisor && cargo test -p rushdino-cli --test contained_process -- --nocapture

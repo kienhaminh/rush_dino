@@ -1,0 +1,15 @@
+{
+  "cases": {
+    "ambient_launcher_service_delegation": "PASS",
+    "deny_default_protected_paths_channels_and_useful_work": "PASS",
+    "fail_closed_preflight_no_workload_marker": "PASS",
+    "fixture_task_and_admin_authority_separation": "PASS",
+    "narrow_loopback_grant_and_unrelated_denials": "PASS",
+    "read_only_toolchain_work": "PASS",
+    "synthetic_keychain_item_denial": "PASS",
+    "unsupported_domain_and_proxy_grants": "PASS"
+  },
+  "evidence": "/Users/kien.ha/Code/RushDino/.worktrees/l14-packaged-s01/.scratch/seatbelt-supervisor/validation/s04/run-20260927T015909Z/s01/20260927T023108469163Z",
+  "result": "PASS",
+  "sha256_manifest": "/Users/kien.ha/Code/RushDino/.worktrees/l14-packaged-s01/.scratch/seatbelt-supervisor/validation/s04/run-20260927T015909Z/s01/20260927T023108469163Z/SHA256SUMS"
+}

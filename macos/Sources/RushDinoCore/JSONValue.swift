@@ -53,6 +53,13 @@ public enum JSONValue: Codable, Hashable, Sendable {
         return nil
     }
 
+    public var doubleValue: Double? {
+        if case .number(let value) = self { return value }
+        return nil
+    }
+
+    public var intValue: Int? { doubleValue.map { Int($0) } }
+
     public var arrayValue: [JSONValue]? {
         if case .array(let value) = self { return value }
         return nil

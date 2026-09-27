@@ -5,15 +5,29 @@ use serde_json::json;
 use sqlx::Row;
 
 impl PlanStore {
+    /// Applies one graph command; a Start that admits the Run binds `epoch` to it.
     pub(crate) async fn graph_command(
         &self,
         owner: &str,
         work: &str,
         command: &GraphCommand,
         admission: Option<GraphAdmission<'_>>,
+        epoch: Option<&str>,
     ) -> Result<Value, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let response = command_tx(&mut tx, owner, work, command, admission).await?;
+        if let Some(epoch) = epoch.filter(|_| {
+            command.action == GraphAction::Start && response["replayed"] == json!(false)
+        }) {
+            sqlx::query(
+                "INSERT OR IGNORE INTO plan_run_epochs (plan_id, epoch_id, bound_at) VALUES (?, ?, ?)",
+            )
+            .bind(work)
+            .bind(epoch)
+            .bind(chrono::Utc::now().to_rfc3339())
+            .execute(&mut *tx)
+            .await?;
+        }
         tx.commit().await?;
         Ok(response)
     }
@@ -53,6 +67,13 @@ pub(super) async fn command_tx(
             object.insert("uiTarget".into(),json!(format!("rushdino://plans/{work}")));
             response["replayed"]=json!(true);
             return Ok(response);
+        }
+        if matches!(
+            command.action,
+            GraphAction::Start | GraphAction::Resume | GraphAction::Retry
+        ) && rushdino_agent::safety::KillSwitch::engaged_tx(tx).await?
+        {
+            return Err(StoreError::conflict("kill_switch_engaged"));
         }
         let at = stamp(now());
         if command.action == GraphAction::Create {
@@ -160,7 +181,7 @@ pub(super) async fn command_tx(
                         return Err(StoreError::conflict("verification_attempt_limit_reached"));
                     }
                     for node in &graph.nodes {
-                        let (count,success):(i64,i64)=sqlx::query_as("SELECT COUNT(*),COALESCE(MAX(status='succeeded'),0) FROM workflow_attempts WHERE revision_id=? AND node_id=?").bind(&revision).bind(&node.id).fetch_one(&mut **tx).await?;
+                        let (count,success):(i64,i64)=sqlx::query_as("SELECT COALESCE(SUM(COALESCE(error,'')!=?),0),COALESCE(MAX(status='succeeded'),0) FROM workflow_attempts WHERE revision_id=? AND node_id=?").bind(super::dispatch::KILLED).bind(&revision).bind(&node.id).fetch_one(&mut **tx).await?;
                         if success == 0 && count >= i64::from(node.max_attempts) {
                             return Err(StoreError::conflict("node_attempt_limit_reached"));
                         }
@@ -190,6 +211,9 @@ pub(super) async fn command_tx(
                 _ => return Err(StoreError::conflict("invalid_plan_transition")),
             };
             set_state(tx, owner, work, next, reason).await?;
+            if command.action == GraphAction::Pause {
+                crate::orchestration::plan_trace::record_pause_tx(tx, work, reason).await?;
+            }
         }
         let row=sqlx::query("SELECT state,reason,work_version,event_cursor,revision_id FROM works WHERE work_id=? AND owner_id=?").bind(work).bind(owner).fetch_one(&mut **tx).await?;
         let receipt = uuid::Uuid::new_v4().to_string();

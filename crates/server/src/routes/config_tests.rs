@@ -8,8 +8,10 @@ use super::{
 #[test]
 fn config_reload_triggers_for_default_profile_change() {
     let current = AppConfig::default();
-    let mut updated = AppConfig::default();
-    updated.default_profile_id = Some("profile-1".to_owned());
+    let updated = AppConfig {
+        default_profile_id: Some("profile-1".to_owned()),
+        ..AppConfig::default()
+    };
 
     assert!(execution_runtime_reload_required_from_config(
         &current, &updated

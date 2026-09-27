@@ -1,6 +1,7 @@
 pub mod agents;
 pub mod asset_sync;
 pub mod cleanup_manifests;
+pub mod commands;
 pub mod config;
 pub mod db;
 pub mod error;
@@ -9,8 +10,10 @@ pub mod jev;
 pub mod models;
 pub mod orchestration;
 pub mod pricing;
+pub mod provider_failure;
 pub mod release_check;
 pub mod rich_content;
+pub mod skill_format;
 pub mod skills;
 pub mod templates;
 
@@ -18,8 +21,9 @@ pub use config::{
     AppConfig, CredentialsConfig, ExecutionConfig, McpServerConfig, Provider,
     ShellExecSandboxConfig,
 };
-pub use error::{AppError, Result};
+pub use error::{AppError, HaltReason, RefusalKind, Result};
 pub use orchestration::{command_digest, PilotBudget};
+pub use provider_failure::{ProviderErrorKind, ProviderFailure};
 pub use rich_content::{LinkTarget, RichContent, RichContentBlock, TextFormat};
 
 #[cfg(test)]

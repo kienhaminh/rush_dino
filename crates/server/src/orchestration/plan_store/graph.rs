@@ -2,6 +2,7 @@
 mod commands;
 mod delivery;
 mod dispatch;
+mod kill_switch;
 mod queries;
 
 use rushdino_common::orchestration::PlanGraph;
@@ -9,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{Sqlite, Transaction};
 
-use super::{events, now, stamp, StoreError};
+use super::{budget_accounting::parse_date, events, now, stamp, StoreError};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -36,8 +37,8 @@ impl PauseReason {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::BudgetExhausted => "budget_exhausted",
-            Self::KillSwitch => "kill_switch",
-            Self::AutoPausedFailures => "auto_paused_failures",
+            Self::KillSwitch => rushdino_agent::safety::KILL_SWITCH,
+            Self::AutoPausedFailures => rushdino_agent::safety::AUTO_PAUSED_FAILURES,
         }
     }
 }
@@ -106,13 +107,37 @@ async fn set_state(
     state: &str,
     reason: &str,
 ) -> Result<(), StoreError> {
-    sqlx::query("UPDATE works SET state=?,reason=? WHERE owner_id=? AND work_id=?")
-        .bind(state)
-        .bind(reason)
+    let at = now();
+    if state == "waiting_for_input" && is_paused_reason(reason) {
+        sqlx::query("UPDATE works SET state=?,reason=?,paused_at=COALESCE(paused_at,?) WHERE owner_id=? AND work_id=?")
+            .bind(state)
+            .bind(reason)
+            .bind(stamp(at))
+            .bind(owner)
+            .bind(work)
+            .execute(&mut **tx)
+            .await?;
+    } else {
+        let (deadline, paused): (String, Option<String>) = sqlx::query_as(
+            "SELECT deadline_at,paused_at FROM works WHERE owner_id=? AND work_id=?",
+        )
         .bind(owner)
         .bind(work)
-        .execute(&mut **tx)
+        .fetch_one(&mut **tx)
         .await?;
+        let deadline = match paused {
+            Some(paused) => stamp(parse_date(&deadline)? + (at - parse_date(&paused)?)),
+            None => deadline,
+        };
+        sqlx::query("UPDATE works SET state=?,reason=?,deadline_at=?,paused_at=NULL WHERE owner_id=? AND work_id=?")
+            .bind(state)
+            .bind(reason)
+            .bind(deadline)
+            .bind(owner)
+            .bind(work)
+            .execute(&mut **tx)
+            .await?;
+    }
     let revision: String =
         sqlx::query_scalar("SELECT revision_id FROM works WHERE owner_id=? AND work_id=?")
             .bind(owner)

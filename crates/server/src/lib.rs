@@ -1,6 +1,7 @@
 pub mod approval_gate;
 mod chat_broadcast;
 pub mod coding_agents;
+pub mod commands;
 mod cron_runtime;
 pub mod guardrail_broker;
 pub mod input_request_gate;
@@ -15,7 +16,9 @@ mod runtime_state;
 pub mod secret_vault;
 mod startup;
 pub mod state;
+pub mod suite_schedules;
 mod system_broker;
+mod trace_retention;
 mod usage_pricing;
 pub mod ws;
 
@@ -35,7 +38,10 @@ use tower_http::trace::TraceLayer;
 use rushdino_common::{asset_sync, db, init, AppConfig, AppError, CredentialsConfig, Result};
 
 use crate::{
-    middleware::{cors_layer, hmac_auth_middleware, rate_limit_middleware, HmacAuthState},
+    middleware::{
+        body_limit_middleware, cors_layer, hmac_auth_middleware, rate_limit_middleware,
+        HmacAuthState,
+    },
     provider_runtime::refresh_runtime_from_disk,
     runtime_log_store::RuntimeLogStore,
 };
@@ -82,10 +88,33 @@ pub async fn build_app_with_state(
         credentials_path,
         pool,
         orchestration,
-    );
+    )?;
     let state = services.start().await?;
     let app = Router::new()
         .route("/healthz", get(routes::health::healthz))
+        .route("/api/commands/v1/catalog", get(commands::http::list))
+        .route(
+            "/api/commands/v1/catalog/:command_id",
+            get(commands::http::describe),
+        )
+        .route("/api/commands/v1/invoke", post(commands::http::invoke))
+        .route("/api/commands/v1/tasks", post(commands::http::tasks))
+        .route(
+            "/api/commands/v1/receipts/:request_id",
+            get(commands::http::receipt),
+        )
+        .route(
+            "/api/commands/v1/tasks/:task_id/events",
+            get(commands::http::task_events),
+        )
+        .route(
+            "/api/commands/v1/tasks/:task_id/executions/:execution_id",
+            get(commands::http::task_execution),
+        )
+        .route(
+            "/api/commands/v1/tasks/:task_id/artifacts/:artifact_id",
+            get(commands::http::task_artifact),
+        )
         .route("/api/chat", post(routes::chat::chat))
         .route("/api/ws/chat", get(ws::ws_chat))
         .route(
@@ -125,6 +154,14 @@ pub async fn build_app_with_state(
         .route("/api/logs", get(routes::logs::get_logs))
         .route("/api/metrics", get(routes::metrics::get_metrics))
         .route(
+            "/api/metrics/compare",
+            get(routes::metrics_compare::compare),
+        )
+        .route(
+            "/api/metrics/bottlenecks",
+            get(routes::metrics_bottlenecks::bottlenecks),
+        )
+        .route(
             "/api/coding-agents",
             get(routes::coding_agents::list_coding_agents),
         )
@@ -145,6 +182,10 @@ pub async fn build_app_with_state(
             get(routes::system::get_system_summary),
         )
         .route("/api/system/doctor", get(routes::system::get_doctor_report))
+        .route(
+            "/api/system/kill-switch",
+            get(routes::kill_switch::get_kill_switch).post(routes::kill_switch::set_kill_switch),
+        )
         .route(
             "/api/system/thinking-level",
             patch(routes::system::patch_thinking_level),
@@ -189,6 +230,7 @@ pub async fn build_app_with_state(
             "/api/agents/:id/handoff",
             post(routes::agent_team::handoff_agent_work),
         )
+        .route("/api/agents/:id/resume", post(routes::agents::resume_agent))
         .route(
             "/api/agents/:id/runtime",
             get(routes::agents::get_agent_runtime),
@@ -223,6 +265,23 @@ pub async fn build_app_with_state(
             "/api/projects/:id/folders/:folder_id",
             axum::routing::delete(routes::projects::delete_project_folder),
         )
+        .route(
+            "/api/projects/:id/pins",
+            get(routes::library::list)
+                .post(routes::library::pin)
+                .delete(routes::library::unpin),
+        )
+        .route("/api/projects/:id/specs", get(routes::specs::list))
+        .route("/api/projects/:id/specs/:slug", get(routes::specs::get))
+        .route(
+            "/api/projects/:id/specs/:slug/revisions/:revision/decision",
+            post(routes::specs::decide),
+        )
+        .route(
+            "/api/projects/:id/conversations",
+            get(routes::projects::list_project_conversations)
+                .post(routes::projects::create_project_conversation),
+        )
         .route("/api/plans", get(orchestration::plans_api::list))
         .route("/api/plans/:id", get(orchestration::plans_api::get))
         .route(
@@ -232,6 +291,122 @@ pub async fn build_app_with_state(
         .route(
             "/api/conversations/:id",
             get(routes::conversations::get_conversation),
+        )
+        .route(
+            "/api/conversations/:id/epoch/refresh",
+            post(routes::conversations::refresh_epoch),
+        )
+        .route("/api/epochs", get(routes::epochs::list_epochs))
+        .route("/api/epochs/:a/diff/:b", get(routes::epochs::diff_epochs))
+        .route(
+            "/api/experiments",
+            get(routes::experiments::list_experiments).post(routes::experiments::create_experiment),
+        )
+        .route(
+            "/api/experiments/:id",
+            get(routes::experiments::get_experiment),
+        )
+        .route(
+            "/api/experiments/:id/archive",
+            post(routes::experiments::archive_experiment),
+        )
+        .route(
+            "/api/experiments/:id/variants",
+            post(routes::experiments::create_variant),
+        )
+        .route(
+            "/api/experiments/:id/variants/:variant_id",
+            axum::routing::put(routes::experiments::update_variant),
+        )
+        .route(
+            "/api/experiments/:id/variants/:variant_id/archive",
+            post(routes::experiments::archive_variant),
+        )
+        .route(
+            "/api/experiments/:id/stop",
+            post(routes::experiments::stop_trials),
+        )
+        .route(
+            "/api/experiments/:id/trials",
+            post(routes::trials::run_trials),
+        )
+        .route(
+            "/api/experiments/:id/inputs/:input_id",
+            get(routes::trials::get_input_trials),
+        )
+        .route(
+            "/api/experiments/:id/trials/:trial_id/diff",
+            get(routes::trials::get_trial_diff),
+        )
+        .route(
+            "/api/experiments/:id/trials/:trial_id/apply",
+            post(routes::trials::apply_trial),
+        )
+        .route(
+            "/api/experiments/:id/results",
+            get(routes::trial_results::get_results),
+        )
+        .route(
+            "/api/experiments/:id/inputs/:input_id/verdict",
+            axum::routing::put(routes::trial_results::put_verdict),
+        )
+        .route(
+            "/api/experiments/:id/inputs/:input_id/judgements",
+            post(routes::trial_results::judge_input),
+        )
+        .route(
+            "/api/experiments/:id/variants/:variant_id/promote",
+            post(routes::promotions::promote_variant),
+        )
+        .route("/api/promotions", get(routes::promotions::list_promotions))
+        .route(
+            "/api/promotions/:id",
+            get(routes::promotions::get_promotion),
+        )
+        .route(
+            "/api/promotions/:id/approve",
+            post(routes::promotions::approve_promotion),
+        )
+        .route(
+            "/api/promotions/:id/reject",
+            post(routes::promotions::reject_promotion),
+        )
+        .route(
+            "/api/promotions/:id/revert",
+            post(routes::promotions::revert_promotion),
+        )
+        .route(
+            "/api/experiments/:id/suite-runs",
+            post(routes::suites::run_suite),
+        )
+        .route(
+            "/api/suites",
+            get(routes::suites::list_suites).post(routes::suites::create_suite),
+        )
+        .route("/api/suites/:id", get(routes::suites::get_suite))
+        .route(
+            "/api/suites/:id/versions",
+            post(routes::suites::add_version),
+        )
+        .route(
+            "/api/suites/:id/versions/:version/fixtures",
+            get(routes::suites::get_web_fixtures),
+        )
+        .route(
+            "/api/suites/:id/archive",
+            post(routes::suites::archive_suite),
+        )
+        .route(
+            "/api/suites/:id/schedules",
+            post(routes::suites::create_schedule),
+        )
+        .route(
+            "/api/suite-schedules/:id",
+            axum::routing::put(routes::suites::update_schedule),
+        )
+        .route(
+            "/api/suite-runs/:run_id",
+            get(routes::suites::get_suite_run),
         )
         .route("/api/traces", get(routes::traces::list_traces))
         .route("/api/traces/:trace_id", get(routes::traces::get_trace))
@@ -326,6 +501,7 @@ pub async fn build_app_with_state(
             state.clone(),
             hmac_auth_middleware,
         ))
+        .layer(axum_middleware::from_fn(body_limit_middleware))
         .layer(cors_layer(&config))
         .layer(TraceLayer::new_for_http())
         .with_state(state.clone());

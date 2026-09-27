@@ -21,6 +21,7 @@ use crate::{
     conversation::ConversationManager,
     engine::{AgentConfig, WsStreamEvent},
     engine_bootstrap::title_from,
+    epoch::EpochStore,
     react_loop::{run_react_loop, StreamingEvent},
     tool_registry::{SessionToolContext, Tool, ToolRegistry},
     tools::bash::{
@@ -77,31 +78,8 @@ pub struct DelegateToAgentTool {
     pub conversation: Arc<ConversationManager>,
     /// Home directory (~/.rushdino) used to create per-agent workspace dirs.
     pub home_dir: PathBuf,
-}
-
-impl DelegateToAgentTool {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        agent_manager: Arc<AgentManager>,
-        provider: Arc<Provider>,
-        config: AgentConfig,
-        registry: Weak<ToolRegistry>,
-        session_ctx: Weak<SessionToolContext>,
-        task_memory: Arc<AgentTaskMemory>,
-        conversation: Arc<ConversationManager>,
-        home_dir: PathBuf,
-    ) -> Self {
-        Self {
-            agent_manager,
-            provider,
-            config,
-            registry,
-            session_ctx,
-            task_memory,
-            conversation,
-            home_dir,
-        }
-    }
+    pub safety: Arc<crate::safety::Safety>,
+    pub epochs: Arc<EpochStore>,
 }
 
 #[async_trait]
@@ -150,6 +128,7 @@ impl Tool for DelegateToAgentTool {
             run_id: None,
             delegation_depth: 0,
             workspace_override: None,
+            root_run_id: None,
             parent_context: None,
             ws_event_tx: None,
         });
@@ -168,6 +147,18 @@ impl Tool for DelegateToAgentTool {
             .get(agent_name)
             .ok_or_else(|| AppError::Agent(format!("unknown agent: {agent_name}")))?;
 
+        if self.safety.kill_switch.engaged() {
+            return Err(crate::safety::halted());
+        }
+        if self
+            .safety
+            .auto_pause
+            .is_paused(crate::safety::ItemKind::Agent, agent_name)
+            .await?
+        {
+            return Err(crate::safety::agent_paused(agent_name));
+        }
+
         // Upgrade the Weak<ToolRegistry> — the registry must still be alive.
         let registry = self
             .registry
@@ -177,6 +168,18 @@ impl Tool for DelegateToAgentTool {
             .session_ctx
             .upgrade()
             .ok_or_else(|| AppError::Agent("session context unavailable".to_owned()))?;
+
+        let caller = parent_ctx.conversation_id.as_deref().ok_or_else(|| {
+            AppError::Validation("delegation needs a calling conversation".to_owned())
+        })?;
+        let binding = self
+            .epochs
+            .conversation_binding(caller)
+            .await?
+            .ok_or_else(|| {
+                AppError::Validation(format!("conversation {caller} has no bound epoch"))
+            })?;
+        let (epoch, variant) = (binding.epoch, binding.variant);
 
         // --- Per-agent tool scoping ---
         // Parse the template's `tools` field and create a filtered SessionToolContext.
@@ -208,71 +211,53 @@ impl Tool for DelegateToAgentTool {
         std::fs::create_dir_all(&agent_workspace)
             .map_err(|e| AppError::Agent(format!("failed to create agent workspace: {e}")))?;
 
-        // Build the full system content: agent prompt + workspace/tool context + task history.
-        let mut system_content = template.system_prompt.clone();
-
-        // Inform the agent about its workspace and tool constraints.
-        system_content.push_str(&format!(
-            "\n\n## Workspace\nYour working directory is: {}\n\
-             Confine all file operations to this directory unless explicitly instructed otherwise.",
-            agent_workspace.display()
-        ));
-
-        // List available tools so the agent knows its boundaries.
         let tool_names: Vec<String> = scoped_ctx
             .active_definitions()
             .iter()
             .map(|d| d.name.clone())
             .collect();
-        if !tool_names.is_empty() {
-            system_content.push_str(&format!(
-                "\n\n## Available Tools\nYou have access to: {}.\n\
-                 Do not attempt to call tools not in this list.",
-                tool_names.join(", ")
-            ));
-        }
+        let mut messages = crate::agent_run_prompt::agent_run_messages(
+            epoch.require_agent_prompt(agent_name)?,
+            &agent_workspace,
+            &tool_names,
+            &[
+                (
+                    "Your Task History",
+                    self.task_memory.load_task_log(agent_name),
+                ),
+                ("Parent Context", parent_ctx.parent_context.clone()),
+            ],
+        );
 
-        // Inject the agent's task history if available.
-        if let Some(log) = self.task_memory.load_task_log(agent_name) {
-            system_content.push_str(&format!("\n\n## Your Task History\n\n{log}"));
-        }
-
-        // Inject parent context summary so the child agent knows what the delegating agent was doing.
-        if let Some(parent_ctx_str) =
-            current_tool_execution_context().and_then(|ctx| ctx.parent_context.clone())
-        {
-            system_content.push_str(&format!("\n\n## Parent Context\n\n{parent_ctx_str}"));
-        }
-
-        // Build parent context for the child: what we're doing and why we're delegating
         let child_parent_context = Some(format!(
             "Delegated by parent agent. Task: {}",
             if task.len() > 500 { &task[..500] } else { task }
         ));
 
-        // Create an isolated conversation for this delegation so the sub-agent's
-        // message history is persisted and traceable independently.
         // Use agent name as the stable session ID so each team agent gets one persistent session.
         let conv_id_str = agent_name.to_lowercase().replace(' ', "-");
         let conv_title = format!("{agent_name}: {}", title_from(task));
         self.conversation
             .create_agent_conversation_with_id(&conv_id_str, &conv_title)
             .await?;
+        self.epochs
+            .bind_conversation(&conv_id_str, &epoch.id, variant)
+            .await?;
 
-        // Build the initial message list: target system prompt followed by the task.
-        let sys_msg = Message::new(Uuid::new_v4().to_string(), Role::System, system_content);
-        let user_msg = Message::new(Uuid::new_v4().to_string(), Role::User, task.to_owned());
-
+        messages.push(Message::new(
+            Uuid::new_v4().to_string(),
+            Role::User,
+            task.to_owned(),
+        ));
         // Persist the opening messages before the loop so they are visible
         // even if the react loop errors out.
-        self.conversation
-            .save_message(&conv_id_str, &sys_msg)
-            .await?;
-        self.conversation
-            .save_message(&conv_id_str, &user_msg)
-            .await?;
-
-        let messages = vec![sys_msg, user_msg];
+        let mut persisted = std::collections::HashSet::new();
+        for message in messages.iter().filter(|m| m.is_ephemeral != Some(true)) {
+            self.conversation
+                .save_message(&conv_id_str, message)
+                .await?;
+            persisted.insert(message.id.clone());
+        }
 
         // Build the child context: isolated conversation, workspace, incremented depth.
         // Use the sub-agent's own conv_id as its session_id so that tool calls
@@ -286,6 +271,7 @@ impl Tool for DelegateToAgentTool {
             run_id: None,
             delegation_depth: current_depth + 1,
             workspace_override: Some(agent_workspace),
+            root_run_id: parent_ctx.run_id.clone().or(parent_ctx.root_run_id.clone()),
             parent_context: child_parent_context,
             ws_event_tx: parent_ws_tx.clone(),
         };
@@ -353,28 +339,60 @@ impl Tool for DelegateToAgentTool {
             None
         };
 
-        let (response, all_messages, _timing) = crate::spend::rescope(
+        let trace = crate::tracing::scope::current().map(|parent| {
+            parent.child(crate::tracing::SpanStart {
+                input_excerpt: Some(task),
+                attributes: Some(serde_json::json!({
+                    "agentName": agent_name,
+                    "delegationDepth": current_depth + 1,
+                })),
+                attribution: crate::tracing::Attribution {
+                    conversation_id: Some(conv_id_str.clone()),
+                    agent_id: Some(agent_name.to_owned()),
+                    ..Default::default()
+                },
+                ..crate::tracing::SpanStart::new(crate::tracing::SpanKind::Delegation, agent_name)
+            })
+        });
+        if let Some(trace) = &trace {
+            trace.bind_epoch(&epoch.id);
+        }
+        let delegation = crate::spend::rescope(
             crate::spend::Origin::Delegation,
             Some(conv_id_str.clone()),
             with_tool_execution_context(
                 child_ctx,
-                run_react_loop(
-                    self.provider.clone(),
-                    registry,
-                    scoped_ctx,
-                    messages,
-                    &child_config,
-                    child_event_tx,
-                    None,
-                    None,
+                crate::tracing::purpose::within(
+                    crate::tracing::Purpose::Delegation,
+                    Box::pin(run_react_loop(
+                        self.provider.clone(),
+                        registry,
+                        scoped_ctx,
+                        messages,
+                        &child_config,
+                        child_event_tx,
+                        None,
+                        trace.as_ref(),
+                    )),
                 ),
             ),
-        )
-        .await?;
+        );
+        let result = self.safety.kill_switch.guard(delegation).await;
+        self.safety
+            .record_agent_outcome(agent_name, &conv_id_str, &result)
+            .await;
+        if let Some(trace) = &trace {
+            match &result {
+                Ok((response, _, _)) => trace.finish_ok(Some(&response.content)),
+                Err(err) => trace.finish_error(Some(&err.to_string())),
+            }
+        }
+        let (response, all_messages, _timing) = result?;
 
-        // Persist all messages produced during the react loop. The first two
-        // (system + user) were already saved above, so skip them.
-        for message in all_messages.iter().skip(2) {
+        for message in all_messages
+            .iter()
+            .filter(|m| m.is_ephemeral != Some(true) && !persisted.contains(&m.id))
+        {
             if let Err(e) = self.conversation.save_message(&conv_id_str, message).await {
                 tracing::warn!(
                     agent = agent_name,
@@ -436,15 +454,15 @@ mod tests {
 
     /// Creates an in-memory SQLite pool for tests. Error-path tests never reach
     /// the conversation layer, so no migrations are needed.
-    async fn make_test_conversation() -> Arc<ConversationManager> {
+    async fn make_test_pool() -> Arc<SqlitePool> {
         let opts = SqliteConnectOptions::from_str("sqlite::memory:").unwrap();
-        let pool = Arc::new(SqlitePool::connect_with(opts).await.unwrap());
-        Arc::new(ConversationManager::new(pool))
+        Arc::new(SqlitePool::connect_with(opts).await.unwrap())
     }
 
     async fn make_tool_with_manager(dir: &std::path::Path) -> DelegateToAgentTool {
         use crate::agent_task_memory::AgentTaskMemory;
 
+        let pool = make_test_pool().await;
         DelegateToAgentTool {
             agent_manager: Arc::new(AgentManager::new(dir.to_owned())),
             provider: make_dummy_provider(),
@@ -453,8 +471,10 @@ mod tests {
             registry: Weak::new(),
             session_ctx: Weak::new(),
             task_memory: Arc::new(AgentTaskMemory::new(dir.to_owned())),
-            conversation: make_test_conversation().await,
+            conversation: Arc::new(ConversationManager::new(pool.clone())),
             home_dir: dir.to_owned(),
+            safety: crate::safety::test_safety().await,
+            epochs: Arc::new(EpochStore::new(pool, None)),
         }
     }
 
@@ -499,6 +519,7 @@ mod tests {
             })
             .unwrap();
 
+        let pool = make_test_pool().await;
         let tool = DelegateToAgentTool {
             agent_manager: manager,
             provider: make_dummy_provider(),
@@ -507,8 +528,10 @@ mod tests {
             registry: Weak::new(),
             session_ctx: Weak::new(),
             task_memory: Arc::new(crate::agent_task_memory::AgentTaskMemory::new(dir.clone())),
-            conversation: make_test_conversation().await,
+            conversation: Arc::new(ConversationManager::new(pool.clone())),
             home_dir: dir.clone(),
+            safety: crate::safety::test_safety().await,
+            epochs: Arc::new(EpochStore::new(pool, None)),
         };
 
         // Set the context to the maximum depth already reached.
@@ -518,6 +541,7 @@ mod tests {
             delegation_depth: MAX_DELEGATION_DEPTH,
             run_id: None,
             workspace_override: None,
+            root_run_id: None,
             parent_context: None,
             ws_event_tx: None,
         };

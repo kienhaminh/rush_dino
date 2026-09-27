@@ -1,0 +1,20 @@
+{
+  "name": "controls-other",
+  "nonce": "388902a01289d8e679b840fd",
+  "label": "org.rushdino.validation.label.388902a01289d8e679b840fd",
+  "control": "org.rushdino.validation.control.388902a01289d8e679b840fd",
+  "t0": 1790450586,
+  "directory": "/private/tmp/rushdino-s03-4i4r6upa/deadline-polling/controls-other",
+  "mode": "sleeper",
+  "confined": true,
+  "profile": "/Users/kien.ha/orca/workspaces/RushDino/h02-l06-l14/.scratch/seatbelt-supervisor/validation/h02/run-20260926T191242Z/development/s03/deadline-polling/controls-other.sb",
+  "profile_sha256": "bc4d5b5091dc0499a1c71d2803b63ad8f5d960074afa891dad14a62b65f6adfd",
+  "argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Users/kien.ha/orca/workspaces/RushDino/h02-l06-l14/.scratch/seatbelt-supervisor/validation/h02/run-20260926T191242Z/development/s03/deadline-polling/controls-other.sb",
+    "/private/tmp/rushdino-s03-4i4r6upa/deadline-polling/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-s03-4i4r6upa/deadline-polling/controls-other"
+  ]
+}

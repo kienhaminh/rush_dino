@@ -1,0 +1,21 @@
+{
+  "arch": "aarch64",
+  "backends": {
+    "process_supervisor": "sandbox_unavailable",
+    "script_worker": "sandbox_unavailable"
+  },
+  "catalogHash": "sha256:7170999f33d41bdf5853049d9f989641c3bc2cede14997df6f04c524d1f356aa",
+  "catalogVersion": 1,
+  "commit": "5bd547f8f65fba8b1ff57ddce62ff62e04fb5f13",
+  "events": 35,
+  "model": "recorded OpenAI-compatible stream (no live inference)",
+  "modes": {
+    "auto": "unavailable",
+    "observe": "unavailable",
+    "reasoning": "admitted"
+  },
+  "os": "macos",
+  "restart": "same database, HMAC on then off",
+  "runtimeHome": "disposable tempdir, removed after the test",
+  "scenario": "H05 task admission and request identity recovery (A01, A06, A15, A27, A28)"
+}

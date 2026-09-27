@@ -129,6 +129,24 @@ pub struct ChatChunk {
     /// Milliseconds from request sent to first token received (set on the final done chunk, streaming only).
     #[serde(default)]
     pub ttft_ms: Option<i64>,
+    /// Set on the final chunk when the provider call failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<rushdino_common::ProviderFailure>,
+}
+
+impl ChatChunk {
+    pub fn failed(error: rushdino_common::ProviderFailure) -> Self {
+        Self {
+            delta: String::new(),
+            tool_calls: Vec::new(),
+            done: true,
+            usage: None,
+            thinking_delta: None,
+            total_ms: None,
+            ttft_ms: None,
+            error: Some(error),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -157,10 +157,13 @@ pub struct McpServerConfig {
 
 /// Local span store and trace API settings (P1-A1).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct TracingConfig {
     pub enabled: bool,
     pub max_excerpt_bytes: usize,
     pub channel_capacity: usize,
+    /// Days to keep detailed spans before rollup deletes them.
+    pub retention_days: u32,
 }
 
 impl Default for TracingConfig {
@@ -169,6 +172,70 @@ impl Default for TracingConfig {
             enabled: true,
             max_excerpt_bytes: 4096,
             channel_capacity: 1024,
+            retention_days: 30,
+        }
+    }
+}
+
+/// Bounds on command outputs and task artifacts (ADR 0006).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct CommandsConfig {
+    pub artifact_max_bytes: u64,
+    /// Live artifact bytes one task may hold.
+    pub task_artifact_max_bytes: u64,
+    /// Larger result data is stored as a task artifact.
+    pub inline_result_max_bytes: usize,
+    /// How long a command approval waits for the operator, capped by the
+    /// task deadline.
+    pub approval_ttl_secs: u64,
+    pub process: ProcessConfig,
+    /// Home folder `machine.*` measures and cleans; defaults to the user's home.
+    pub machine_home: Option<PathBuf>,
+    /// Folder `machine.scan` walks; defaults to the data volume.
+    pub machine_scan_root: Option<PathBuf>,
+}
+
+impl Default for CommandsConfig {
+    fn default() -> Self {
+        Self {
+            artifact_max_bytes: 20 << 20,
+            task_artifact_max_bytes: 200 << 20,
+            inline_result_max_bytes: 32 << 10,
+            approval_ttl_secs: 15 * 60,
+            process: ProcessConfig::default(),
+            machine_home: None,
+            machine_scan_root: None,
+        }
+    }
+}
+
+/// The confined `exec.process` backend. Off unless enabled on a qualified
+/// host with a verified Supervisor.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ProcessConfig {
+    pub enabled: bool,
+    /// Defaults to `rushdino-supervisor` next to the server executable.
+    pub supervisor_path: Option<PathBuf>,
+    /// Read-only roots (toolchains, SDKs) every domain may read and execute.
+    pub read_roots: Vec<PathBuf>,
+    /// stdout and stderr bytes kept per execution; more stops it.
+    pub output_max_bytes: u64,
+    pub supervisor_idle_exit_secs: u64,
+    /// Processes one task may hold at once, counting any not yet confirmed stopped.
+    pub max_active_per_task: u32,
+}
+
+impl Default for ProcessConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            supervisor_path: None,
+            read_roots: Vec::new(),
+            output_max_bytes: 8 << 20,
+            supervisor_idle_exit_secs: 60,
+            max_active_per_task: 2,
         }
     }
 }
@@ -181,12 +248,116 @@ pub struct CodingAgentsConfig {
     pub bin_dirs: Vec<PathBuf>,
 }
 
-/// Spend caps enforced on every LLM call.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+/// Spend caps, failure limits and loop guards for autonomous work.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct LimitsConfig {
     /// USD per local calendar day across all work; `None` disables the cap.
-    #[serde(default)]
     pub daily_usd_global: Option<f64>,
+    /// USD per local calendar day for each Project without its own override.
+    pub daily_usd_per_project: Option<f64>,
+    /// Tokens per local calendar day across calls under subscription/OAuth
+    /// auth or to unpriced models.
+    pub daily_tokens_global: Option<u64>,
+    /// Token cap for each Project without its own override.
+    pub daily_tokens_per_project: Option<u64>,
+    /// Consecutive failed runs after which a cron job or Agent is paused.
+    #[serde(default = "default_consecutive_failures_before_pause")]
+    pub consecutive_failures_before_pause: u32,
+    /// Identical tool calls in a row that stop a turn as `loop_stall`.
+    pub repeated_tool_calls: usize,
+}
+
+fn default_consecutive_failures_before_pause() -> u32 {
+    3
+}
+
+impl Default for LimitsConfig {
+    fn default() -> Self {
+        Self {
+            daily_usd_global: None,
+            daily_usd_per_project: None,
+            daily_tokens_global: None,
+            daily_tokens_per_project: None,
+            consecutive_failures_before_pause: default_consecutive_failures_before_pause(),
+            repeated_tool_calls: 3,
+        }
+    }
+}
+
+/// Trials of an Experiment (ADR 0007); metered under the `experiment` origin
+/// and still bound by the global caps.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ExperimentsConfig {
+    /// USD per local calendar day for priced Trial calls; `None` disables the cap.
+    pub daily_usd: Option<f64>,
+    /// Tokens per local calendar day for subscription or unpriced Trial calls.
+    pub daily_tokens: Option<u64>,
+    /// Trials per input and Variant.
+    pub repeats: u32,
+    /// Trials of one input running at the same time.
+    pub max_parallel: usize,
+    /// Largest manifested workspace a Trial copies.
+    pub max_workspace_bytes: u64,
+    pub max_workspace_files: u64,
+    /// Days a finished Trial's diff artifact is kept.
+    pub artifact_retention_days: u32,
+}
+
+impl Default for ExperimentsConfig {
+    fn default() -> Self {
+        Self {
+            daily_usd: Some(5.0),
+            daily_tokens: Some(2_000_000),
+            repeats: 3,
+            max_parallel: 2,
+            max_workspace_bytes: 1 << 30,
+            max_workspace_files: 20_000,
+            artifact_retention_days: 7,
+        }
+    }
+}
+
+/// Installed skills and tools left out of the live configuration.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct CapabilitiesConfig {
+    pub disabled_skills: Vec<String>,
+    pub disabled_tools: Vec<String>,
+}
+
+/// Fractions of the context window: compaction starts above `threshold`
+/// and keeps the most recent `keep_recent` verbatim.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CompactionConfig {
+    pub threshold: f64,
+    pub keep_recent: f64,
+}
+
+impl Default for CompactionConfig {
+    fn default() -> Self {
+        Self {
+            threshold: 0.75,
+            keep_recent: 0.40,
+        }
+    }
+}
+
+/// Prompt Epoch settings.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PromptConfig {
+    /// Local `HH:MM` after which conversations pick up pending changes on their next turn.
+    pub epoch_window: String,
+}
+
+impl Default for PromptConfig {
+    fn default() -> Self {
+        Self {
+            epoch_window: "04:00".to_owned(),
+        }
+    }
 }
 
 /// Bootstrap file injection limits for the system prompt.
@@ -252,6 +423,16 @@ pub struct AppConfig {
     pub tracing: TracingConfig,
     #[serde(default)]
     pub limits: LimitsConfig,
+    #[serde(default)]
+    pub prompt: PromptConfig,
+    #[serde(default)]
+    pub experiments: ExperimentsConfig,
+    #[serde(default)]
+    pub capabilities: CapabilitiesConfig,
+    #[serde(default)]
+    pub compaction: CompactionConfig,
+    #[serde(default)]
+    pub commands: CommandsConfig,
 }
 
 impl Default for AppConfig {
@@ -287,6 +468,11 @@ impl Default for AppConfig {
             coding_agents: CodingAgentsConfig::default(),
             tracing: TracingConfig::default(),
             limits: LimitsConfig::default(),
+            prompt: PromptConfig::default(),
+            experiments: ExperimentsConfig::default(),
+            capabilities: CapabilitiesConfig::default(),
+            compaction: CompactionConfig::default(),
+            commands: CommandsConfig::default(),
         }
     }
 }

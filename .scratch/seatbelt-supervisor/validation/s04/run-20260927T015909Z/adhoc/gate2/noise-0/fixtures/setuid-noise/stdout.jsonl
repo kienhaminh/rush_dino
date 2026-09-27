@@ -1,0 +1,2 @@
+{"event":"setuid-result","spawn_error":0,"child_pid":18588,"euid":0,"ruid":501,"euid_change_exercised":true}
+{"event":"ready","pid":18587,"role":"setuid-noise","touched_bytes":0,"resident_size":1425408}

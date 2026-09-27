@@ -5,14 +5,8 @@ import RushDinoCore
 /// the chat socket, and exit 0 on success. Used by `scripts/build-and-run.sh smoke`.
 enum SmokeTest {
     static func runAndExit() -> Never {
-        let semaphore = DispatchSemaphore(value: 0)
-        let status = LockedStatus()
-        Task.detached {
-            status.value = await run()
-            semaphore.signal()
-        }
-        semaphore.wait()
-        exit(status.value)
+        Task.detached { exit(await run()) }
+        dispatchMain()
     }
 
     private static func run() async -> Int32 {
@@ -47,6 +41,10 @@ enum SmokeTest {
             print("smoke: chat send answered with \(reply)")
             try await chatControlsRoundTrip(api)
             try await settingsRoundTrip(api)
+            try await autonomyRoundTrip(api)
+            try await tokenAnalyticsRoundTrip(api)
+            try await experimentsRoundTrip(api)
+            try await machineRoundTrip(api)
             return 0
         } catch {
             print("smoke: FAILED: \(error.localizedDescription)")
@@ -90,6 +88,7 @@ private func chatControlsRoundTrip(_ api: APIClient) async throws {
         throw APIError(message: "chat: run not terminal after abort (\(state))")
     }
     print("smoke: chat stop ok (run \(runID) \(state))")
+    try await traceRoundTrip(api, conversationID: desktop)
 
     guard try await !api.getConversation(desktop).messages.isEmpty else {
         throw APIError(message: "chat: sent message missing from history before reset")
@@ -111,7 +110,154 @@ private func chatControlsRoundTrip(_ api: APIClient) async throws {
         }
     }
     print("smoke: metrics report ok")
+    try await projectConversationRoundTrip(api)
+    try await commandApprovalRoundTrip(api)
     try await api.deleteProfile(id: profileID)
+}
+
+/// Project Chat: the bound conversation is picked, a frame claiming another
+/// project is refused, and the accepted run shows as project Activity
+/// without a Plan.
+private func projectConversationRoundTrip(_ api: APIClient) async throws {
+    let alpha = try await api.createProject(CreateProjectRequest(name: "Smoke Alpha"))
+    let beta = try await api.createProject(CreateProjectRequest(name: "Smoke Beta"))
+    let created = try await api.createProjectConversation(projectID: alpha.id, title: alpha.name)
+    guard created.projectID == alpha.id else { throw APIError(message: "project chat: binding missing") }
+    let listed = try await api.getConversations().items
+    guard ProjectConversationPicker.pick(projectID: alpha.id, from: listed) == created.id else {
+        throw APIError(message: "project chat: bound conversation not picked")
+    }
+
+    let socket = try ChatSocket(api: api, conversationID: created.id)
+    try await socket.connect(conversationID: created.id)
+    defer { socket.close() }
+    try await socket.sendChat("wrong project", projectID: beta.id)
+    let refused = try await firstEvent(socket.events, timeout: .seconds(10)) {
+        if case .runAccepted = $0 { return true }
+        if case .failure = $0 { return true }
+        return false
+    }
+    guard case .failure = refused else {
+        throw APIError(message: "project chat: other project's run was accepted")
+    }
+    try await socket.sendChat("right project", projectID: alpha.id)
+    let accepted = try await firstEvent(socket.events, timeout: .seconds(10)) {
+        if case .runAccepted = $0 { return true }
+        if case .failure = $0 { return true }
+        return false
+    }
+    guard case .runAccepted(let runID) = accepted else {
+        throw APIError(message: "project chat: expected run_accepted, got \(accepted)")
+    }
+    let runPath = "/api/runs/\(APIClient.pathSegment(runID))"
+    _ = try await api.send("POST", "\(runPath)/abort")
+    _ = try await api.getJSON("\(runPath)/wait?timeout_ms=10000&require_terminal=true")
+
+    let detail = try await api.getProject(alpha.id)
+    guard detail.conversations.map(\.id) == [created.id],
+          detail.activity.map(\.id) == [runID],
+          detail.plans.isEmpty else {
+        throw APIError(message: "project chat: activity \(detail.activity.map(\.id)) plans \(detail.plans.count)")
+    }
+    try await api.deleteProject(alpha.id)
+    try await api.deleteProject(beta.id)
+    print("smoke: project conversation ok (run \(runID) in \(alpha.id), other project refused)")
+}
+
+/// Decisions: a task write that needs approval is listed with its
+/// workspace and expiry, and the card's resolve envelope releases it once.
+private func commandApprovalRoundTrip(_ api: APIClient) async throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("rushdino-smoke-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let project = try await api.createProject(CreateProjectRequest(name: "Smoke Approvals", path: folder.path))
+    let conversation = try await api.createProjectConversation(projectID: project.id, title: project.name)
+    guard let workspace = try await api.getProject(project.id).folders.first?.id else {
+        throw APIError(message: "approvals: project has no folder")
+    }
+    let admitted = try await api.send("POST", "/api/commands/v1/tasks", body: .object([
+        "protocolVersion": .number(1), "commandId": .string("exec.task"), "contractVersion": .number(1),
+        "requestId": .string(UUID().uuidString),
+        "arguments": .object([
+            "projectId": .string(project.id), "conversationId": .string(conversation.id),
+            "objective": .string("smoke approval"), "mode": .string("reasoning"),
+            "grant": .object(["approvalRequired": .array([.string("files.write")])]),
+        ]),
+    ]))
+    guard let token = admitted["data"]?["credential"]?["token"]?.stringValue,
+          let taskID = admitted["data"]?["taskId"]?.stringValue else {
+        throw APIError(message: "approvals: admission returned no credential")
+    }
+    let socket = try ChatSocket(api: api, conversationID: conversation.id)
+    try await socket.connect(conversationID: conversation.id)
+    defer { socket.close() }
+    var request = URLRequest(url: URL(string: api.baseURL + "/api/commands/v1/invoke")!)
+    request.httpMethod = "POST"
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.setValue(token, forHTTPHeaderField: "x-rushdino-task-token")
+    request.httpBody = try JSONEncoder().encode(JSONValue.object([
+        "protocolVersion": .number(1), "commandId": .string("files.write"), "contractVersion": .number(1),
+        "requestId": .string(UUID().uuidString),
+        "arguments": .object([
+            "workspaceId": .string(workspace), "path": .string("smoke.txt"),
+            "content": .string("approved"), "createOnly": .bool(true),
+        ]),
+    ]))
+    let waiting = JSONValue.parse(try await URLSession.shared.data(for: request).0)
+    guard waiting["status"]?.stringValue == "awaiting_approval",
+          let approvalID = waiting["data"]?["approvalId"]?.stringValue else {
+        throw APIError(message: "approvals: write did not wait for approval: \(waiting)")
+    }
+    let commands = try await api.getJSON("/api/approvals")["commands"] ?? .null
+    let queue = try JSONDecoder().decode([CommandApproval].self, from: JSONEncoder().encode(commands))
+    guard let approval = queue.first(where: { $0.id == approvalID }),
+          approval.resourceLines.contains(where: { $0.hasSuffix(folder.lastPathComponent) }),
+          approval.expiresAt != nil else {
+        throw APIError(message: "approvals: queue lacks \(approvalID) with its workspace and expiry")
+    }
+    let resolved = try await api.send(
+        "POST", "/api/commands/v1/invoke",
+        body: approval.resolveEnvelope(requestID: UUID().uuidString, approved: true)
+    )
+    let written = try? String(contentsOf: folder.appendingPathComponent("smoke.txt"), encoding: .utf8)
+    guard resolved["data"]?["state"]?.stringValue == "released", written == "approved" else {
+        throw APIError(message: "approvals: release failed: \(resolved)")
+    }
+    try await taskActivityRoundTrip(api, socket: socket, taskID: taskID, projectID: project.id)
+    try await api.deleteProject(project.id)
+    print("smoke: command approval ok (\(approvalID) released once)")
+}
+
+/// Activity: the task's persisted events load into the inspector from
+/// cursor 0, a socket notice names the task, a second read after the
+/// cursor adds nothing, and the project's Activity row links the task.
+@MainActor
+private func taskActivityRoundTrip(_ api: APIClient, socket: ChatSocket, taskID: String, projectID: String) async throws {
+    let notice = try await firstEvent(socket.events, timeout: .seconds(10)) {
+        if case .commandEvent(let task, _) = $0 { return task == taskID }
+        return false
+    }
+    guard case .commandEvent(_, let cursor) = notice else {
+        throw APIError(message: "activity: no command_event notice for \(taskID)")
+    }
+    let inspector = TaskActivityInspector(api: api, target: TaskActivityTarget(taskID: taskID))
+    await inspector.refresh()
+    let timeline = inspector.timeline
+    let kinds = Set(timeline.events.map(\.kind))
+    guard inspector.error == nil, timeline.cursor >= cursor,
+          kinds.isSuperset(of: [.approvalState, .commandStarted, .commandResult]) else {
+        throw APIError(message: "activity: timeline \(timeline.events.map(\.kind)) error \(inspector.error ?? "-")")
+    }
+    let again = try await api.getTaskEvents(taskID: taskID, after: timeline.cursor)
+    guard again.events.isEmpty, again.nextCursor == timeline.cursor else {
+        throw APIError(message: "activity: a read after cursor \(timeline.cursor) returned \(again.events.count) events")
+    }
+    let row = try await api.getProject(projectID).activity.first { $0.taskId == taskID }
+    guard row?.executions != nil else {
+        throw APIError(message: "activity: the project's Activity does not link \(taskID)")
+    }
+    print("smoke: task activity ok (\(timeline.events.count) events to cursor \(timeline.cursor))")
 }
 
 /// Drives the Settings screen's mutations against the live server and checks
@@ -181,6 +327,79 @@ private func settingsRoundTrip(_ api: APIClient) async throws {
     print("smoke: settings profile delete ok")
 }
 
+/// Opens the stopped turn's trace the way the trace panel does: from the
+/// turn's `traceId`, through the recent-traces list, down to the span tree.
+/// Writes the decoded tree to `$RUSHDINO_HOME/smoke-trace.json`.
+private func traceRoundTrip(_ api: APIClient, conversationID: String) async throws {
+    func check(_ condition: Bool, _ message: String) throws {
+        if !condition { throw APIError(message: "trace: \(message)") }
+    }
+    let deadline = Date().addingTimeInterval(10)
+    var traceID: String?
+    var detail: TraceDetail?
+    while Date() < deadline {
+        let turns = ChatTranscript.turns(try await api.getConversation(conversationID).messages)
+        let last: String? = switch turns.last {
+        case .agent(let turn)?: turn.traceId
+        case .user(let message)?: ChatTranscript.unansweredTraces(turns)[message.id]
+        case nil: nil
+        }
+        if let id = last {
+            traceID = id
+            let loaded = try? await api.getTrace(id)
+            if let loaded, let root = loaded.root, root.span.status != .running {
+                detail = loaded
+                break
+            }
+        }
+        try await Task.sleep(for: .milliseconds(200))
+    }
+    guard let traceID, let detail, let root = detail.root else {
+        throw APIError(message: "trace: stopped turn has no closed trace (traceId \(traceID ?? "none"))")
+    }
+    try check(root.span.kind == .request, "root kind is \(root.span.kind.rawValue)")
+    try check(root.children.contains { $0.span.kind == .llmCall }, "no llm_call under the request")
+    try check(detail.spans.count == detail.spans.filter { $0.traceId == traceID }.count, "foreign spans in tree")
+
+    let listed = try await api.getTraces(TraceQuery(conversationId: conversationID))
+    try check(listed.items.contains { $0.traceId == traceID }, "trace missing from the conversation's list")
+
+    let browser = await TraceBrowser(
+        api: api,
+        target: TraceTarget(traceID: traceID, scope: TraceQuery(conversationId: conversationID))
+    )
+    await browser.loadList()
+    await browser.loadDetail()
+    let (opened, selected, rows, recent) = await MainActor.run {
+        (browser.detail?.traceId, browser.selectedSpanID, browser.rows.map(\.node.id), browser.recent.map(\.traceId))
+    }
+    try check(opened == traceID, "panel opened \(opened ?? "nothing")")
+    try check(selected != nil, "panel selected no span")
+    try check(rows.count == detail.spans.count, "panel shows \(rows.count) of \(detail.spans.count) spans")
+    try check(recent.contains(traceID), "panel list is missing the trace")
+    await MainActor.run { browser.window = .day }
+    await browser.loadList()
+    let dayRecent = await MainActor.run { browser.recent.map(\.traceId) }
+    try check(dayRecent.contains(traceID), "24-hour window is missing the trace")
+
+    if let home = ProcessInfo.processInfo.environment["RUSHDINO_HOME"] {
+        let raw = try await api.getJSON("/api/traces/\(APIClient.pathSegment(traceID))")
+        let artifact: JSONValue = .object([
+            "traceId": .string(traceID),
+            "rootStatus": .string(root.span.status.rawValue),
+            "spanKinds": .array(detail.spans.map { .string($0.kind.rawValue) }),
+            "panelRows": .array(rows.map(JSONValue.string)),
+            "trace": raw,
+        ])
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let url = URL(fileURLWithPath: home).appendingPathComponent("smoke-trace.json")
+        try encoder.encode(artifact).write(to: url)
+        print("smoke: trace artifact \(url.path)")
+    }
+    print("smoke: trace panel opened \(traceID) (\(rows.count) spans, root \(root.span.status.rawValue))")
+}
+
 private func firstEvent(
     _ events: AsyncStream<ChatSocketEvent>,
     timeout: Duration,
@@ -200,8 +419,4 @@ private func firstEvent(
         guard let first else { throw APIError(message: "no reply to chat send") }
         return first
     }
-}
-
-private final class LockedStatus: @unchecked Sendable {
-    var value: Int32 = 1
 }

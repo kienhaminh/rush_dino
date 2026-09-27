@@ -6,9 +6,9 @@
 //! never fails the turn. Writes `traces.json`, `traces_redaction.json`, and
 //! `traces_backpressure.json` to `$CARGO_TARGET_TMPDIR`.
 use crate::support;
+use crate::support::{server::write_artifact, signed::serve};
 
 use std::{
-    path::Path,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -19,7 +19,6 @@ use rushdino_common::{
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
-use tokio::net::TcpListener;
 
 type Counter = Arc<Mutex<usize>>;
 
@@ -75,13 +74,6 @@ async fn mock_text_only(Json(_): Json<Value>) -> String {
     sse_text()
 }
 
-async fn serve(app: Router) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
-    format!("http://{addr}")
-}
-
 fn profile(mock: &str) -> ProviderProfile {
     ProviderProfile {
         id: "trace-mock".to_owned(),
@@ -105,7 +97,8 @@ async fn post_chat(base: &str, message: &str) -> Value {
     response.json().await.expect("chat json")
 }
 
-async fn poll_list(base: &str, query: &str) -> Value {
+/// With `settled`, waits until the newest root is closed.
+async fn poll_list(base: &str, query: &str, settled: bool) -> Value {
     tokio::time::timeout(Duration::from_secs(25), async {
         loop {
             let list: Value = reqwest::get(format!("{base}/api/traces{query}"))
@@ -114,7 +107,9 @@ async fn poll_list(base: &str, query: &str) -> Value {
                 .json()
                 .await
                 .expect("traces json");
-            if list["total"].as_i64().unwrap_or(0) > 0 {
+            if list["total"].as_i64().unwrap_or(0) > 0
+                && (!settled || list["items"][0]["status"] != "running")
+            {
                 return list;
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
@@ -138,11 +133,6 @@ fn excerpts(spans: &[Value]) -> Vec<String> {
         .collect()
 }
 
-fn write_artifact(name: &str, payload: &Value) {
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    std::fs::write(&path, serde_json::to_string_pretty(payload).unwrap()).expect("write artifact");
-}
-
 #[tokio::test]
 async fn chat_turn_records_parent_child_tree_with_tokens_and_cost() {
     let home = tempfile::tempdir().expect("temp home");
@@ -158,7 +148,7 @@ async fn chat_turn_records_parent_child_tree_with_tokens_and_cost() {
     let chat = post_chat(&base, "please greet me").await;
     assert_eq!(chat["status"], "completed", "{chat}");
 
-    let list = poll_list(&base, "?conversationId=desktop&limit=10").await;
+    let list = poll_list(&base, "?conversationId=desktop&limit=10", true).await;
     let trace_id = list["items"][0]["traceId"]
         .as_str()
         .expect("traceId")
@@ -277,7 +267,7 @@ async fn credential_values_never_appear_in_excerpts() {
     let chat = post_chat(&base, &format!("my key is {secret} please proceed")).await;
     assert_eq!(chat["status"], "completed", "{chat}");
 
-    let list = poll_list(&base, "?conversationId=desktop&limit=10").await;
+    let list = poll_list(&base, "?conversationId=desktop&limit=10", true).await;
     let trace_id = list["items"][0]["traceId"]
         .as_str()
         .expect("traceId")
@@ -315,7 +305,7 @@ async fn saturated_span_buffer_never_fails_the_turn() {
     let chat = post_chat(&base, "hello under backpressure").await;
     assert_eq!(chat["status"], "completed", "{chat}");
 
-    let list = poll_list(&base, "?conversationId=desktop&limit=10").await;
+    let list = poll_list(&base, "?conversationId=desktop&limit=10", false).await;
     let trace_id = list["items"][0]["traceId"]
         .as_str()
         .expect("traceId")
@@ -327,7 +317,7 @@ async fn saturated_span_buffer_never_fails_the_turn() {
         .await
         .expect("trace json");
     assert!(
-        detail["spans"].as_array().expect("spans").len() >= 1,
+        !detail["spans"].as_array().expect("spans").is_empty(),
         "{detail}",
     );
 

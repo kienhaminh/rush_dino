@@ -2,6 +2,11 @@
 use rushdino_common::{config::ProviderProfile, db, init, AppConfig, CredentialsConfig};
 use std::{path::Path, sync::Arc};
 
+pub mod server;
+pub mod signed;
+pub mod tool_llm;
+pub mod two_part_plan;
+
 // The CLI tests include this file and use only build_test_app.
 #[allow(dead_code)]
 pub async fn create_test_app(home: &Path, profiles: Vec<ProviderProfile>) -> axum::Router {

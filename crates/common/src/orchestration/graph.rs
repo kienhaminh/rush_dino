@@ -44,6 +44,20 @@ pub struct PlanGraph {
     pub criteria: Vec<String>,
     pub nodes: Vec<PlanNode>,
     pub max_concurrency: u32,
+    /// Approved Spec revisions this Plan implements.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub specs: Vec<PlanSpecRef>,
+}
+
+/// One approved Spec revision a Plan is bound to; every criterion of it is
+/// covered by a node or listed as out of scope for this Run.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlanSpecRef {
+    pub slug: String,
+    pub revision: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub out_of_scope: Vec<String>,
 }
 
 /// A node is an agent task. `agentId` is a routing hint resolved by trusted server
@@ -61,6 +75,9 @@ pub struct PlanNode {
     pub outputs: Vec<String>,
     pub timeout_seconds: u64,
     pub max_attempts: u32,
+    /// Spec criteria this node delivers, as `<slug>#AC-<n>`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub covers: Vec<String>,
 }
 
 /// The only capability admitted by schema v2. Adding capabilities requires an
@@ -290,6 +307,8 @@ pub fn validate_plan_graph(graph: &PlanGraph) -> Result<(), Vec<PlanGraphDiagnos
         }
     }
 
+    validate_spec_refs(graph, &mut out);
+
     // The serialized limit applies to the admitted typed value as well as input
     // bytes, so callers that construct values directly receive the same bound.
     if serde_json::to_vec(graph).is_ok_and(|bytes| bytes.len() > MAX_PLAN_GRAPH_BYTES) {
@@ -352,6 +371,20 @@ pub fn plan_graph_schema() -> Value {
                 "items": {"type": "string", "minLength": 1, "maxLength": MAX_PLAN_GRAPH_CRITERION_BYTES}
             },
             "maxConcurrency": {"type": "integer", "minimum": 1, "maximum": MAX_PLAN_GRAPH_CONCURRENCY},
+            "specs": {
+                "type": "array",
+                "description": "Approved Spec revisions this Plan implements. Every criterion of each must be covered by a node or listed in outOfScope.",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["slug", "revision"],
+                    "properties": {
+                        "slug": id,
+                        "revision": {"type": "integer", "minimum": 1},
+                        "outOfScope": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^AC-[0-9]+$"}}
+                    }
+                }
+            },
             "nodes": {
                 "type": "array",
                 "minItems": 1,
@@ -369,12 +402,57 @@ pub fn plan_graph_schema() -> Value {
                         "inputs": {"type": "array", "maxItems": MAX_PLAN_GRAPH_REFERENCES_PER_NODE, "uniqueItems": true, "items": id},
                         "outputs": {"type": "array", "maxItems": MAX_PLAN_GRAPH_REFERENCES_PER_NODE, "uniqueItems": true, "items": id},
                         "timeoutSeconds": {"type": "integer", "minimum": 1, "maximum": MAX_PLAN_GRAPH_NODE_TIMEOUT_SECONDS},
-                        "maxAttempts": {"type": "integer", "minimum": 1, "maximum": MAX_PLAN_GRAPH_NODE_ATTEMPTS}
+                        "maxAttempts": {"type": "integer", "minimum": 1, "maximum": MAX_PLAN_GRAPH_NODE_ATTEMPTS},
+                        "covers": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_.-]*#AC-[0-9]+$"}}
                     }
                 }
             }
         }
     })
+}
+
+/// Spec refs are unique by slug, and every covered or out-of-scope criterion
+/// names a bound Spec and an `AC-<n>` id. Coverage against the approved
+/// revision is checked at admission, where the Spec store is available.
+fn validate_spec_refs(graph: &PlanGraph, out: &mut Vec<PlanGraphDiagnostic>) {
+    let mut slugs = HashSet::new();
+    for (index, spec) in graph.specs.iter().enumerate() {
+        let path = format!("graph.specs[{index}]");
+        if !is_graph_id(&spec.slug) || spec.revision == 0 {
+            push(out, "spec_ref_invalid", path.clone());
+        } else if !slugs.insert(spec.slug.as_str()) {
+            push(out, "spec_ref_duplicate", path.clone());
+        }
+        for (ac, id) in spec.out_of_scope.iter().enumerate() {
+            if !is_criterion_id(id) {
+                push(
+                    out,
+                    "spec_criterion_invalid",
+                    format!("{path}.outOfScope[{ac}]"),
+                );
+            }
+        }
+    }
+    for (index, node) in graph.nodes.iter().enumerate() {
+        for (cover, reference) in node.covers.iter().enumerate() {
+            let valid = reference
+                .split_once('#')
+                .is_some_and(|(slug, id)| slugs.contains(slug) && is_criterion_id(id));
+            if !valid {
+                push(
+                    out,
+                    "spec_cover_invalid",
+                    format!("graph.nodes[{index}].covers[{cover}]"),
+                );
+            }
+        }
+    }
+}
+
+fn is_criterion_id(value: &str) -> bool {
+    value
+        .strip_prefix("AC-")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn validate_unique_ids(

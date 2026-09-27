@@ -1,0 +1,30 @@
+{
+  "arch": "aarch64",
+  "backend": "process_supervisor (Seatbelt) + script_worker (QuickJS-NG via rquickjs 0.11.0)",
+  "catalogHash": "sha256:28d32f6e9375fd391e96c3a03ed205e57feb7193ecf170572a74cba7f6768685",
+  "catalogVersion": 1,
+  "cleanup": {
+    "liveWorkers": 0,
+    "scratchDirsLeft": 0,
+    "scriptDomains": 17
+  },
+  "commit": "5198edf573836f9218c8012f3c962cada3da117d",
+  "llm": "recorded /v1/chat/completions",
+  "os": "macos",
+  "scenario": "H13 composed script worker (A03, A09, A10, A11)",
+  "summary": {
+    "fixScript": {
+      "children": 9,
+      "executionId": "exe_fee74dbf04274f6cb8059ddbb008f13b",
+      "modelTurns": 2
+    },
+    "fixture": {
+      "calc.c": {
+        "final": "638217b37e06e3e5f0f2faeca9d28832152575b6e2f495de55a462b9fba1395d",
+        "initial": "f22fb66a2d1f2284983c1abd773e432f9fb5c35d7974c1a66bf1f49b261e512c"
+      }
+    },
+    "helperSha256": "00ae852d1ebee9bb65d1119975e819bce0f040e4698c7df0f85c853b0954c9c1",
+    "prepares": 25
+  }
+}

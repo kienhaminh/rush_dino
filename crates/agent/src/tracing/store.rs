@@ -1,6 +1,9 @@
-use std::sync::{
-    atomic::{AtomicU64, Ordering},
-    Arc,
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
 };
 
 use chrono::Utc;
@@ -13,18 +16,24 @@ use rushdino_common::Result;
 use super::{
     cost::estimate_cost_micro_usd,
     redact::ExcerptRedactor,
-    types::{SpanKind, SpanRecord, SpanStatus},
+    types::{FailureClass, SpanKind, SpanRecord, SpanStatus},
 };
 
 enum QueuedOp {
     Insert(Box<SpanRecord>),
-    Finish {
-        span_id: String,
-        status: SpanStatus,
-        output_excerpt: Option<String>,
-        ended_at: String,
-        duration_ms: i64,
-    },
+    Finish(Box<SpanFinish>, String),
+    Reopen(String),
+}
+
+pub struct SpanFinish {
+    pub span_id: String,
+    pub epoch_id: Option<String>,
+    pub status: SpanStatus,
+    pub failure_class: Option<FailureClass>,
+    pub caused_by: Option<String>,
+    pub attributes: Option<serde_json::Value>,
+    pub output_excerpt: Option<String>,
+    pub duration_ms: i64,
 }
 
 pub struct TraceStore {
@@ -33,7 +42,10 @@ pub struct TraceStore {
     redactor: Arc<ExcerptRedactor>,
     pub dropped_excerpts: Arc<AtomicU64>,
     pub dropped_spans: Arc<AtomicU64>,
+    prefixes: Mutex<HashMap<(String, String), String>>,
 }
+
+const MAX_TRACKED_PREFIXES: usize = 4096;
 
 impl TraceStore {
     pub fn new(
@@ -50,6 +62,7 @@ impl TraceStore {
             redactor: Arc::new(ExcerptRedactor::new(secrets, max_excerpt_bytes)),
             dropped_excerpts: Arc::new(AtomicU64::new(0)),
             dropped_spans: Arc::new(AtomicU64::new(0)),
+            prefixes: Mutex::default(),
         });
         let worker = store.clone();
         tokio::spawn(async move {
@@ -68,6 +81,24 @@ impl TraceStore {
 
     pub fn redact_optional(&self, text: Option<&str>) -> Option<String> {
         self.redactor.redact_optional(text)
+    }
+
+    /// Remembers `digest` as the latest prompt prefix of the conversation in
+    /// `epoch`; returns the previous one when it differs.
+    pub fn swap_prefix(
+        &self,
+        conversation_id: &str,
+        epoch_id: &str,
+        digest: &str,
+    ) -> Option<String> {
+        let mut prefixes = self.prefixes.lock().ok()?;
+        let key = (conversation_id.to_owned(), epoch_id.to_owned());
+        if prefixes.len() >= MAX_TRACKED_PREFIXES && !prefixes.contains_key(&key) {
+            prefixes.clear();
+        }
+        prefixes
+            .insert(key, digest.to_owned())
+            .filter(|previous| previous != digest)
     }
 
     pub fn dropped_counts(&self) -> (u64, u64) {
@@ -100,36 +131,24 @@ impl TraceStore {
         }
     }
 
-    pub fn finish(&self, span_id: &str, status: SpanStatus, output_excerpt: Option<&str>) {
-        let output_excerpt = output_excerpt.map(|t| self.redact(t));
-        let op = QueuedOp::Finish {
-            span_id: span_id.to_owned(),
-            status,
-            output_excerpt,
-            ended_at: Utc::now().to_rfc3339(),
-            duration_ms: 0,
-        };
-        if self.tx.try_send(op).is_err() {
+    pub fn finish(&self, mut finish: SpanFinish) {
+        finish.output_excerpt = finish.output_excerpt.as_deref().map(|t| self.redact(t));
+        if self
+            .tx
+            .try_send(QueuedOp::Finish(Box::new(finish), Utc::now().to_rfc3339()))
+            .is_err()
+        {
             self.dropped_spans.fetch_add(1, Ordering::Relaxed);
         }
     }
 
-    pub fn finish_with_duration(
-        &self,
-        span_id: &str,
-        status: SpanStatus,
-        output_excerpt: Option<&str>,
-        duration_ms: i64,
-    ) {
-        let output_excerpt = output_excerpt.map(|t| self.redact(t));
-        let op = QueuedOp::Finish {
-            span_id: span_id.to_owned(),
-            status,
-            output_excerpt,
-            ended_at: Utc::now().to_rfc3339(),
-            duration_ms,
-        };
-        if self.tx.try_send(op).is_err() {
+    /// Marks a closed span running again, e.g. a Plan run resumed by a retry.
+    pub fn reopen(&self, span_id: &str) {
+        if self
+            .tx
+            .try_send(QueuedOp::Reopen(span_id.to_owned()))
+            .is_err()
+        {
             self.dropped_spans.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -162,24 +181,14 @@ impl TraceStore {
                         tracing::warn!("trace span write failed: {err}");
                     }
                 }
-                QueuedOp::Finish {
-                    span_id,
-                    status,
-                    output_excerpt,
-                    ended_at,
-                    duration_ms,
-                } => {
-                    if let Err(err) = finish_span(
-                        self.pool.as_ref(),
-                        &span_id,
-                        &status,
-                        output_excerpt.as_deref(),
-                        &ended_at,
-                        duration_ms,
-                    )
-                    .await
-                    {
+                QueuedOp::Finish(finish, ended_at) => {
+                    if let Err(err) = finish_span(self.pool.as_ref(), &finish, &ended_at).await {
                         tracing::warn!("trace span finish failed: {err}");
+                    }
+                }
+                QueuedOp::Reopen(span_id) => {
+                    if let Err(err) = reopen_span(self.pool.as_ref(), &span_id).await {
+                        tracing::warn!("trace span reopen failed: {err}");
                     }
                 }
             }
@@ -243,7 +252,10 @@ pub fn cost_for(provider: &str, model: &str, usage: &rushdino_providers::types::
     estimate_cost_micro_usd(provider, model, usage)
 }
 
-async fn insert_span(pool: &SqlitePool, span: &SpanRecord) -> Result<()> {
+pub(crate) async fn insert_span<'e, E>(executor: E, span: &SpanRecord) -> Result<()>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
     let now = Utc::now().to_rfc3339();
     sqlx::query(
         "INSERT OR IGNORE INTO trace_spans \
@@ -284,27 +296,41 @@ async fn insert_span(pool: &SqlitePool, span: &SpanRecord) -> Result<()> {
     .bind(&span.started_at)
     .bind(&span.ended_at)
     .bind(now)
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
+async fn finish_span(pool: &SqlitePool, finish: &SpanFinish, ended_at: &str) -> Result<()> {
+    sqlx::query(
+        "UPDATE trace_spans SET status = ?1, output_excerpt = COALESCE(?2, output_excerpt), \
+         ended_at = ?3, duration_ms = COALESCE(NULLIF(?4, 0), duration_ms), \
+         failure_class = COALESCE(?5, failure_class), epoch_id = COALESCE(?9, epoch_id), \
+         attributes_json = CASE WHEN ?6 IS NULL AND ?8 IS NULL THEN attributes_json \
+           ELSE json_patch(json_patch(COALESCE(attributes_json, '{}'), COALESCE(?8, '{}')), \
+             CASE WHEN ?6 IS NULL THEN '{}' ELSE json_object('causedBySpanId', ?6) END) END \
+         WHERE span_id = ?7",
+    )
+    .bind(finish.status.as_str())
+    .bind(&finish.output_excerpt)
+    .bind(ended_at)
+    .bind(finish.duration_ms)
+    .bind(finish.failure_class.map(|class| class.as_str()))
+    .bind(&finish.caused_by)
+    .bind(&finish.span_id)
+    .bind(finish.attributes.as_ref().map(|a| a.to_string()))
+    .bind(&finish.epoch_id)
     .execute(pool)
     .await?;
     Ok(())
 }
 
-async fn finish_span(
-    pool: &SqlitePool,
-    span_id: &str,
-    status: &SpanStatus,
-    output_excerpt: Option<&str>,
-    ended_at: &str,
-    duration_ms: i64,
-) -> Result<()> {
+async fn reopen_span(pool: &SqlitePool, span_id: &str) -> Result<()> {
     sqlx::query(
-        "UPDATE trace_spans SET status = ?1, output_excerpt = COALESCE(?2, output_excerpt), \
-         ended_at = ?3, duration_ms = COALESCE(NULLIF(?4, 0), duration_ms) WHERE span_id = ?5",
+        "UPDATE trace_spans SET status = 'running', ended_at = NULL, failure_class = NULL, \
+         attributes_json = json_remove(attributes_json, '$.causedBySpanId') \
+         WHERE span_id = ?1 AND status <> 'running'",
     )
-    .bind(status.as_str())
-    .bind(output_excerpt)
-    .bind(ended_at)
-    .bind(duration_ms)
     .bind(span_id)
     .execute(pool)
     .await?;

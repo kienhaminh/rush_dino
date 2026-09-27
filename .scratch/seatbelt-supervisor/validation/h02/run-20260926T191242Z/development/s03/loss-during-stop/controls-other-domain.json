@@ -1,0 +1,20 @@
+{
+  "name": "controls-other",
+  "nonce": "ee8ed4a7c3541733d78d602d",
+  "label": "org.rushdino.validation.label.ee8ed4a7c3541733d78d602d",
+  "control": "org.rushdino.validation.control.ee8ed4a7c3541733d78d602d",
+  "t0": 1790450520,
+  "directory": "/private/tmp/rushdino-s03-4i4r6upa/loss-during-stop/controls-other",
+  "mode": "sleeper",
+  "confined": true,
+  "profile": "/Users/kien.ha/orca/workspaces/RushDino/h02-l06-l14/.scratch/seatbelt-supervisor/validation/h02/run-20260926T191242Z/development/s03/loss-during-stop/controls-other.sb",
+  "profile_sha256": "fc653d24e00ab3584ee6cd7a9ed22858edbff2b3f39fbcab597610fefebb6aee",
+  "argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Users/kien.ha/orca/workspaces/RushDino/h02-l06-l14/.scratch/seatbelt-supervisor/validation/h02/run-20260926T191242Z/development/s03/loss-during-stop/controls-other.sb",
+    "/private/tmp/rushdino-s03-4i4r6upa/loss-during-stop/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-s03-4i4r6upa/loss-during-stop/controls-other"
+  ]
+}

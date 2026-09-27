@@ -1,15 +1,21 @@
 use axum::{
     extract::{Path, State},
     http::StatusCode,
-    Json,
+    response::{IntoResponse, Response},
+    Extension, Json,
 };
 use chrono::Utc;
-use rushdino_common::{orchestration::PlanGraph, AppError, Result};
+use rushdino_common::{
+    models::{Conversation, LOCAL_CONVERSATION_OWNER_ID},
+    orchestration::PlanGraph,
+    AppError, Result,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::Row;
 
-use crate::state::AppState;
+use super::project_limits::{self, CapOverrides};
+use crate::{orchestration::AuthenticatedOperator, state::AppState};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,6 +25,8 @@ pub struct ProjectSummary {
     pub description: String,
     pub path: String,
     pub plan_count: i64,
+    pub daily_usd_cap: Option<f64>,
+    pub daily_tokens_cap: Option<i64>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -39,6 +47,8 @@ pub struct CreateProjectRequest {
     pub name: String,
     pub description: Option<String>,
     pub path: Option<String>,
+    #[serde(flatten)]
+    pub caps: CapOverrides,
 }
 
 #[derive(Debug, Deserialize)]
@@ -47,6 +57,14 @@ pub struct UpdateProjectRequest {
     pub name: Option<String>,
     pub description: Option<String>,
     pub path: Option<String>,
+    #[serde(flatten)]
+    pub caps: CapOverrides,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateProjectConversationRequest {
+    pub title: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -66,9 +84,10 @@ pub async fn list_projects(State(state): State<AppState>) -> Result<Json<Value>>
     let pool = state.pool();
     let rows = sqlx::query(
         "SELECT p.id, p.name, p.description, p.path, p.created_at, p.updated_at,
-                COUNT(pw.work_id) as workflow_count
+                COUNT(pw.work_id) as workflow_count, l.daily_usd, l.daily_tokens
          FROM projects p
          LEFT JOIN project_workflows pw ON pw.project_id = p.id
+         LEFT JOIN project_limits l ON l.project_id = p.id
          GROUP BY p.id
          ORDER BY p.updated_at DESC, p.created_at DESC",
     )
@@ -83,6 +102,8 @@ pub async fn list_projects(State(state): State<AppState>) -> Result<Json<Value>>
             description: r.get("description"),
             path: r.get("path"),
             plan_count: r.get("workflow_count"),
+            daily_usd_cap: r.get("daily_usd"),
+            daily_tokens_cap: r.get("daily_tokens"),
             created_at: r.get("created_at"),
             updated_at: r.get("updated_at"),
         })
@@ -99,6 +120,7 @@ pub async fn create_project(
     if name.is_empty() {
         return Err(AppError::Validation("project name cannot be empty".into()));
     }
+    payload.caps.validate()?;
     let description = payload.description.unwrap_or_default().trim().to_string();
     let path = payload.path.unwrap_or_default().trim().to_string();
     let id = format!(
@@ -144,12 +166,16 @@ pub async fn create_project(
         .await;
     }
 
+    let (daily_usd_cap, daily_tokens_cap) =
+        project_limits::store(pool.as_ref(), &id, &payload.caps).await?;
     let item = ProjectSummary {
         id,
         name,
         description,
         path,
         plan_count: 0,
+        daily_usd_cap,
+        daily_tokens_cap,
         created_at: now.clone(),
         updated_at: now,
     };
@@ -196,12 +222,15 @@ pub async fn get_project(
         })
         .collect();
 
+    let (daily_usd_cap, daily_tokens_cap) = project_limits::load(pool.as_ref(), &id).await?;
     let project = json!({
         "id": row.get::<String, _>("id"),
         "name": row.get::<String, _>("name"),
         "description": row.get::<String, _>("description"),
         "path": row.get::<String, _>("path"),
         "planCount": row.get::<i64, _>("workflow_count"),
+        "dailyUsdCap": daily_usd_cap,
+        "dailyTokensCap": daily_tokens_cap,
         "folders": folders,
         "createdAt": row.get::<String, _>("created_at"),
         "updatedAt": row.get::<String, _>("updated_at"),
@@ -239,10 +268,133 @@ pub async fn get_project(
         })
         .collect();
 
+    let engine = state.engine()?;
+    let conversations = engine
+        .list_project_conversations(LOCAL_CONVERSATION_OWNER_ID, &id)
+        .await?;
+    let activity = project_activity(pool.as_ref(), &id).await?;
+
     Ok(Json(json!({
         "project": project,
         "plans": plans,
+        "conversations": conversations,
+        "activity": activity,
     })))
+}
+
+/// Recent runs in the project's bound conversations, Plan or not, with
+/// the command task a run carries and its execution counts.
+async fn project_activity(pool: &sqlx::SqlitePool, project_id: &str) -> Result<Vec<Value>> {
+    let rows = sqlx::query(
+        "SELECT r.id, r.conversation_id, r.kind, r.state, r.title, r.created_at, r.completed_at,
+                r.trace_id, t.id AS task_id,
+                (SELECT COUNT(*) FROM command_executions x WHERE x.task_id = t.id) AS total,
+                (SELECT COUNT(*) FROM command_executions x WHERE x.task_id = t.id
+                 AND x.state IN ('queued', 'running', 'cancel_requested')) AS running,
+                (SELECT COUNT(*) FROM command_executions x WHERE x.task_id = t.id
+                 AND x.state IN ('failed', 'expired')) AS failed,
+                (SELECT COUNT(*) FROM command_executions x WHERE x.task_id = t.id
+                 AND x.state = 'unknown') AS unknown,
+                (SELECT COUNT(*) FROM command_executions x WHERE x.task_id = t.id
+                 AND x.cleanup = 'unconfirmed') AS unconfirmed
+         FROM runtime_runs r
+         JOIN conversations c ON c.id = r.conversation_id
+         LEFT JOIN command_tasks t ON t.run_id = r.id
+         WHERE c.project_id = ?
+         ORDER BY r.created_at DESC
+         LIMIT 50",
+    )
+    .bind(project_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let task_id = r.get::<Option<String>, _>("task_id");
+            let executions = task_id.as_ref().map(|_| {
+                json!({
+                    "total": r.get::<i64, _>("total"),
+                    "running": r.get::<i64, _>("running"),
+                    "failed": r.get::<i64, _>("failed"),
+                    "unknown": r.get::<i64, _>("unknown"),
+                    "cleanupUnconfirmed": r.get::<i64, _>("unconfirmed"),
+                })
+            });
+            json!({
+                "id": r.get::<String, _>("id"),
+                "conversationId": r.get::<String, _>("conversation_id"),
+                "kind": r.get::<String, _>("kind"),
+                "state": r.get::<String, _>("state"),
+                "title": r.get::<String, _>("title"),
+                "createdAt": r.get::<String, _>("created_at"),
+                "completedAt": r.get::<Option<String>, _>("completed_at"),
+                "traceId": r.get::<Option<String>, _>("trace_id"),
+                "taskId": task_id,
+                "executions": executions,
+            })
+        })
+        .collect())
+}
+
+async fn ensure_project(pool: &sqlx::SqlitePool, id: &str) -> Result<()> {
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)")
+        .bind(id)
+        .fetch_one(pool)
+        .await?;
+    if exists {
+        Ok(())
+    } else {
+        Err(AppError::NotFound(format!("project {id} not found")))
+    }
+}
+
+pub async fn list_project_conversations(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>> {
+    ensure_project(state.pool().as_ref(), &id).await?;
+    let items = state
+        .engine()?
+        .list_project_conversations(LOCAL_CONVERSATION_OWNER_ID, &id)
+        .await?;
+    Ok(Json(json!({ "items": items })))
+}
+
+/// The binding comes from the path; owner and source are fixed by the server.
+/// Binding needs the signed operator even when HMAC is off for the legacy API.
+pub async fn create_project_conversation(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Json(payload): Json<CreateProjectConversationRequest>,
+) -> std::result::Result<(StatusCode, Json<Conversation>), Response> {
+    let signed = matches!(
+        (state.orchestration.principal(), principal),
+        (Some(expected), Some(Extension(actual))) if expected.id == actual.id
+    );
+    if !signed {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "sign the request with the configured operator credential"})),
+        )
+            .into_response());
+    }
+    let created = async {
+        ensure_project(state.pool().as_ref(), &id).await?;
+        let title = payload
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .unwrap_or("Project conversation");
+        state
+            .engine()?
+            .create_project_conversation(LOCAL_CONVERSATION_OWNER_ID, &id, title)
+            .await
+    }
+    .await
+    .map_err(IntoResponse::into_response)?;
+    Ok((StatusCode::CREATED, Json(created)))
 }
 
 pub async fn update_project(
@@ -250,6 +402,7 @@ pub async fn update_project(
     State(state): State<AppState>,
     Json(payload): Json<UpdateProjectRequest>,
 ) -> Result<Json<ProjectSummary>> {
+    payload.caps.validate()?;
     let pool = state.pool();
     let project = sqlx::query(
         "SELECT p.id, p.name, p.description, p.path, p.created_at, p.updated_at,
@@ -319,12 +472,16 @@ pub async fn update_project(
         .await;
     }
 
+    let (daily_usd_cap, daily_tokens_cap) =
+        project_limits::store(pool.as_ref(), &id, &payload.caps).await?;
     Ok(Json(ProjectSummary {
         id,
         name,
         description,
         path,
         plan_count,
+        daily_usd_cap,
+        daily_tokens_cap,
         created_at,
         updated_at: now,
     }))
@@ -342,6 +499,10 @@ pub async fn delete_project(
     if result.rows_affected() == 0 {
         return Err(AppError::NotFound(format!("project {id} not found")));
     }
+    sqlx::query("DELETE FROM library_fts WHERE project_id = ?")
+        .bind(&id)
+        .execute(pool.as_ref())
+        .await?;
     Ok(Json(json!({ "ok": true })))
 }
 

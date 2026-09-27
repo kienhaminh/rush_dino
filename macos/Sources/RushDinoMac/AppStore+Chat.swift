@@ -46,6 +46,7 @@ extension AppStore {
             pendingApprovals = []
             pendingInputRequests = []
             finishStreaming()
+            Task { await adoptStoppedTurnTraceID() }
         }
     }
 

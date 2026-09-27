@@ -4,26 +4,50 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum SpanKind {
     Request,
+    PlanRun,
+    NodeAttempt,
+    Delegation,
+    CodingAgentRun,
     LlmCall,
     ToolCall,
     Control,
+    Command,
+    Script,
+    Process,
+    Verification,
 }
 
 impl SpanKind {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Request => "request",
+            Self::PlanRun => "plan_run",
+            Self::NodeAttempt => "node_attempt",
+            Self::Delegation => "delegation",
+            Self::CodingAgentRun => "coding_agent_run",
             Self::LlmCall => "llm_call",
             Self::ToolCall => "tool_call",
             Self::Control => "control",
+            Self::Command => "command",
+            Self::Script => "script",
+            Self::Process => "process",
+            Self::Verification => "verification",
         }
     }
 
     pub fn parse(value: &str) -> Self {
         match value {
+            "plan_run" => Self::PlanRun,
+            "node_attempt" => Self::NodeAttempt,
+            "delegation" => Self::Delegation,
+            "coding_agent_run" => Self::CodingAgentRun,
             "llm_call" => Self::LlmCall,
             "tool_call" => Self::ToolCall,
             "control" => Self::Control,
+            "command" => Self::Command,
+            "script" => Self::Script,
+            "process" => Self::Process,
+            "verification" => Self::Verification,
             _ => Self::Request,
         }
     }
@@ -51,6 +75,45 @@ impl SpanStatus {
             "ok" => Self::Ok,
             "error" => Self::Error,
             _ => Self::Running,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureClass {
+    ToolError,
+    Timeout,
+    ProviderError,
+    BudgetExceeded,
+    LoopStall,
+    RetriesExhausted,
+    Cancelled,
+    Killed,
+}
+
+impl FailureClass {
+    pub const ALL: [Self; 8] = [
+        Self::ToolError,
+        Self::Timeout,
+        Self::ProviderError,
+        Self::BudgetExceeded,
+        Self::LoopStall,
+        Self::RetriesExhausted,
+        Self::Cancelled,
+        Self::Killed,
+    ];
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::ToolError => "tool_error",
+            Self::Timeout => "timeout",
+            Self::ProviderError => "provider_error",
+            Self::BudgetExceeded => "budget_exceeded",
+            Self::LoopStall => "loop_stall",
+            Self::RetriesExhausted => "retries_exhausted",
+            Self::Cancelled => "cancelled",
+            Self::Killed => "killed",
         }
     }
 }

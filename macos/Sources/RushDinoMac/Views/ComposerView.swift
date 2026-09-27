@@ -20,52 +20,52 @@ struct ComposerView: View {
     }
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 4) {
-            VStack(spacing: 0) {
-                ZStack(alignment: .topLeading) {
-                    if store.composerText.isEmpty {
-                        Text("Message RushDino")
-                            .lineLimit(1)
-                            .foregroundStyle(Theme.ash)
-                            .padding(.leading, 5)
-                            .allowsHitTesting(false)
-                    }
-                    TextEditor(text: $store.composerText)
-                        .scrollContentBackground(.hidden)
-                        .scrollIndicators(.never)
-                        .focused(focused)
-                        .onKeyPress(.return, phases: .down) { press in
-                            handleReturn(press)
-                        }
-                        .frame(minHeight: 22, maxHeight: 132)
-                        .fixedSize(horizontal: false, vertical: true)
+        VStack(spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                if store.composerText.isEmpty {
+                    Text("Message RushDino")
+                        .lineLimit(1)
+                        .foregroundStyle(Theme.ash)
+                        .padding(.leading, 5)
+                        .allowsHitTesting(false)
                 }
-                .font(.system(size: Theme.body))
-                .padding(.horizontal, 12)
-                .padding(.top, 10)
-                .padding(.bottom, 6)
-
-                Rectangle()
-                    .fill(Theme.ridge)
-                    .frame(height: 1)
-
-                HStack(spacing: 8) {
-                    addMenu
-                    if let metrics = store.latestMetrics {
-                        ContextUsageView(metrics: metrics)
+                TextEditor(text: $store.composerText)
+                    .scrollContentBackground(.hidden)
+                    .scrollIndicators(.never)
+                    .focused(focused)
+                    .onKeyPress(.return, phases: .down) { press in
+                        handleReturn(press)
                     }
-                    Spacer(minLength: 8)
-                    Meta(text: store.isSending ? "⌘. stop" : "↩ send · ⇧↩ newline")
-                        .opacity(canSend || store.canStopRun ? 1 : 0)
-                    profilePicker
-                    sendButton
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+                    .frame(minHeight: 22, maxHeight: 132)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .background(Theme.muted, in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.ridge))
+            .font(.system(size: Theme.body))
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
+
+            Rectangle()
+                .fill(Theme.ridge)
+                .frame(height: 1)
+
+            HStack(spacing: 8) {
+                addMenu
+                if let metrics = store.latestMetrics {
+                    ContextUsageView(metrics: metrics)
+                }
+                Spacer(minLength: 8)
+                Meta(text: store.isSending ? "⌘. stop" : "↩ send · ⇧↩ newline")
+                    .opacity(canSend || store.canStopRun ? 1 : 0)
+                    .lineLimit(1)
+                profilePicker
+                sendButton
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
         }
+        .frame(maxWidth: .infinity)
+        .background(Theme.muted, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.ridge))
         .frame(maxWidth: Theme.column)
         .frame(maxWidth: .infinity)
         .onAppear { focused.wrappedValue = true }
@@ -105,7 +105,7 @@ struct ComposerView: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .disabled(!store.booted || store.isSending)
-        .help("Add a skill or file")
+        .hoverHint("Add skill or file")
     }
 
     private var sendButton: some View {
@@ -116,14 +116,14 @@ struct ComposerView: View {
                     ComposerButtonFace(symbol: "stop.fill", fill: Theme.bone, enabled: store.canStopRun)
                 }
                 .keyboardShortcut(".", modifiers: .command)
-                .help("Stop (⌘.)")
+                .hoverHint("Stop (⌘.)")
                 .disabled(!store.canStopRun)
             } else {
                 Button(action: send) {
                     ComposerButtonFace(symbol: "arrow.up", fill: Theme.moss, enabled: canSend)
                 }
                 .keyboardShortcut(.return, modifiers: .command)
-                .help("Send (↩)")
+                .hoverHint("Send (↩)")
                 .disabled(!canSend)
             }
         }

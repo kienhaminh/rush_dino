@@ -1,0 +1,4 @@
+--- a/calc.c
++++ b/calc.c
+-    return a - b;
++    return a + b;

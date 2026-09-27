@@ -37,6 +37,25 @@ impl crate::engine::AgentEngine {
             .create_owned_conversation(owner_id, source, title)
             .await
     }
+    pub async fn create_project_conversation(
+        &self,
+        owner_id: &str,
+        project_id: &str,
+        title: &str,
+    ) -> Result<rushdino_common::models::Conversation> {
+        self.conversation
+            .create_project_conversation(owner_id, project_id, title)
+            .await
+    }
+    pub async fn list_project_conversations(
+        &self,
+        owner_id: &str,
+        project_id: &str,
+    ) -> Result<Vec<rushdino_common::models::Conversation>> {
+        self.conversation
+            .list_project_conversations(owner_id, project_id)
+            .await
+    }
     pub async fn list_conversations(&self) -> Result<Vec<rushdino_common::models::Conversation>> {
         self.conversation.list_conversations().await
     }
@@ -119,6 +138,19 @@ impl crate::engine::AgentEngine {
 
     pub fn trace_store(&self) -> &Arc<crate::tracing::TraceStore> {
         &self.tracer
+    }
+
+    pub fn trace_identity(&self) -> crate::tracing::ModelIdentity {
+        crate::tracing::ModelIdentity {
+            provider: self.provider_name.clone(),
+            model: self.provider.model().to_owned(),
+            auth_method: match self.auth_method {
+                rushdino_common::config::AuthMethod::ApiKey => "apikey",
+                rushdino_common::config::AuthMethod::OAuth => "oauth",
+                rushdino_common::config::AuthMethod::None => "none",
+            }
+            .to_owned(),
+        }
     }
 
     /// Ensure the desktop conversation exists.

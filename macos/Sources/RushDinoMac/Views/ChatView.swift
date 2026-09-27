@@ -18,6 +18,8 @@ struct ChatView: View {
     @State private var follow = true
     @State private var distanceFromBottom: CGFloat = 0
     @State private var userScrolling = false
+    @State private var scrollWidth: CGFloat = 0
+    @State private var scrollContentWidth: CGFloat = 0
 
     /// How close to the bottom (pt) counts as "at the bottom".
     private static let followSlack: CGFloat = 32
@@ -32,6 +34,10 @@ struct ChatView: View {
 
     private var gutter: CGFloat { compact ? 16 : 40 }
 
+    private var scrollerWidth: CGFloat {
+        isEmpty ? 0 : max(scrollWidth - scrollContentWidth, 0)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if isEmpty {
@@ -45,8 +51,18 @@ struct ChatView: View {
             } else {
                 messageScroll
             }
+            if store.conversationPendingChanges {
+                PendingChangesNotice(applying: store.epochRefreshPending) {
+                    Task { await store.applyPendingChanges() }
+                }
+                .frame(maxWidth: Theme.column)
+                .padding(.horizontal, gutter)
+                .padding(.trailing, scrollerWidth)
+                .padding(.bottom, 8)
+            }
             ComposerView(store: store, focused: $composerFocused)
                 .padding(.horizontal, gutter)
+                .padding(.trailing, scrollerWidth)
                 .padding(.bottom, 20)
         }
         .enableHotReload()
@@ -63,12 +79,23 @@ struct ChatView: View {
                     .frame(maxWidth: .infinity)
                 Color.clear.frame(height: 1).id(Self.bottomId)
             }
+            .clipped()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { scrollWidth = $0 }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.width } action: { _, width in
+                scrollContentWidth = width
+            }
             .modifier(FollowTracking(
                 follow: $follow,
                 distanceFromBottom: $distanceFromBottom,
                 userScrolling: $userScrolling,
                 slack: Self.followSlack
             ))
+            .task {
+                for delay in [0, 80, 250] {
+                    try? await Task.sleep(for: .milliseconds(delay))
+                    pin(proxy)
+                }
+            }
             .onChange(of: store.messages) { pin(proxy) }
             .onChange(of: store.pendingApprovals.count) { pin(proxy) }
             .onChange(of: store.pendingInputRequests.count) { pin(proxy) }
@@ -94,6 +121,7 @@ struct ChatView: View {
 
     private var transcript: some View {
         let turns = ChatTranscript.turns(store.messages)
+        let unanswered = ChatTranscript.unansweredTraces(turns)
         let lastUser = store.messages.last { $0.role == .user }
         let idle = !store.isSending && !store.chatBusy
         return VStack(alignment: .leading, spacing: 28) {
@@ -106,7 +134,8 @@ struct ChatView: View {
                             edit: idle && message.id == lastUser?.id ? {
                                 store.editInComposer(message.content)
                                 composerFocused = true
-                            } : nil
+                            } : nil,
+                            openTrace: unanswered[message.id].map { id in { store.openTurnTrace(id) } }
                         )
                     case .agent(let agent):
                         AgentTurnView(
@@ -115,7 +144,11 @@ struct ChatView: View {
                                 ? store.streamingStartedAt ?? Date() : nil,
                             stopped: agent.messageIDs.contains(where: store.stoppedMessageIDs.contains),
                             askAgain: idle && turn.id == turns.last?.id
-                                ? lastUser.map { user in { store.sendMessage(user.content) } } : nil
+                                ? lastUser.map { user in { store.sendMessage(user.content) } } : nil,
+                            openTrace: agent.traceId == nil ? nil : { store.openTrace(for: agent) },
+                            inspectTask: { task, execution in
+                                store.openTaskActivity(taskID: task, executionID: execution)
+                            }
                         )
                     }
                 }
@@ -151,6 +184,29 @@ private struct DecisionNotice: View {
             .card(fill: Theme.gateSurface)
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Skills, memory, agents, or tools changed since this chat's Epoch was bound.
+private struct PendingChangesNotice: View {
+    let applying: Bool
+    let apply: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle().fill(Theme.amber).frame(width: 6, height: 6)
+            Text("Pending changes apply at the next boundary")
+                .foregroundStyle(Theme.bone)
+            Spacer(minLength: 8)
+            Button("Apply changes now", action: apply)
+                .controlSize(.small)
+                .disabled(applying)
+        }
+        .font(.system(size: Theme.secondary))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .card(fill: Theme.gateSurface)
+        .help("Skills, memory, agents, preferences, or tools changed. Applying now rebuilds this chat's prompt; the next turn misses the prompt cache once.")
     }
 }
 

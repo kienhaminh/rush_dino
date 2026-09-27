@@ -3,7 +3,7 @@ use reqwest::{Client, RequestBuilder};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use rushdino_common::{models::ToolCall, AppError, Result};
+use rushdino_common::{models::ToolCall, AppError, ProviderFailure, Result};
 
 use crate::types::{AnthropicAuth, ChatChunk, ChatRequest, ChatResponse, ThinkingLevel, Usage};
 
@@ -64,7 +64,7 @@ impl AnthropicProvider {
         }
     }
 
-    fn is_oauth(&self) -> bool {
+    pub fn is_oauth(&self) -> bool {
         matches!(self.auth, AnthropicAuth::OAuth { .. })
     }
 
@@ -82,13 +82,18 @@ impl AnthropicProvider {
             .timeout(std::time::Duration::from_secs(60))
             .send()
             .await
-            .map_err(|e| AppError::Provider(format!("anthropic request failed: {e}")))?;
+            .map_err(|e| {
+                AppError::ProviderFailed(ProviderFailure::request(
+                    &e,
+                    std::time::Duration::from_secs(60),
+                ))
+            })?;
 
         if !response.status().is_success() {
             let status = response.status();
             let err_body = response.text().await.unwrap_or_default();
-            return Err(AppError::Provider(format!(
-                "anthropic status error: HTTP {status}: {err_body}"
+            return Err(AppError::ProviderFailed(ProviderFailure::http(
+                status, &err_body,
             )));
         }
 
@@ -155,17 +160,22 @@ impl AnthropicProvider {
             .timeout(std::time::Duration::from_secs(60))
             .send()
             .await
-            .map_err(|e| AppError::Provider(format!("anthropic stream request failed: {e}")))?;
+            .map_err(|e| {
+                AppError::ProviderFailed(ProviderFailure::request(
+                    &e,
+                    std::time::Duration::from_secs(60),
+                ))
+            })?;
 
         if !response.status().is_success() {
             let status = response.status();
             let err_body = response.text().await.unwrap_or_default();
-            return Err(AppError::Provider(format!(
-                "anthropic stream error: HTTP {status}: {err_body}"
+            return Err(AppError::ProviderFailed(ProviderFailure::http(
+                status, &err_body,
             )));
         }
 
-        tokio::spawn(async move {
+        crate::spawn_stream(tx.clone(), async move {
             let mut stream = response.bytes_stream();
             let mut buffer = String::new();
 
@@ -182,8 +192,13 @@ impl AnthropicProvider {
             let mut ttft_ms: Option<i64> = None;
 
             while let Some(item) = stream.next().await {
-                let Ok(chunk) = item else {
-                    break;
+                let chunk = match item {
+                    Ok(chunk) => chunk,
+                    Err(e) => {
+                        let failure = ProviderFailure::stream(format!("stream dropped: {e}"));
+                        let _ = tx.send(ChatChunk::failed(failure)).await;
+                        return;
+                    }
                 };
                 buffer.push_str(&String::from_utf8_lossy(&chunk));
 
@@ -205,6 +220,16 @@ impl AnthropicProvider {
                     let event_type = value.get("type").and_then(Value::as_str).unwrap_or("");
 
                     match event_type {
+                        "error" => {
+                            let message = value
+                                .pointer("/error/message")
+                                .and_then(Value::as_str)
+                                .unwrap_or("unknown error");
+                            let failure =
+                                ProviderFailure::stream(format!("stream error: {message}"));
+                            let _ = tx.send(ChatChunk::failed(failure)).await;
+                            return;
+                        }
                         "message_start" => {
                             if let Some(u) = value.pointer("/message/usage") {
                                 let (input, read, write) = anthropic_input_usage(u);
@@ -253,6 +278,7 @@ impl AnthropicProvider {
                                         thinking_delta: None,
                                         total_ms: None,
                                         ttft_ms: None,
+                                        error: None,
                                     })
                                     .await;
                             }
@@ -269,6 +295,7 @@ impl AnthropicProvider {
                                         thinking_delta: Some(thinking.to_owned()),
                                         total_ms: None,
                                         ttft_ms: None,
+                                        error: None,
                                     })
                                     .await;
                             }
@@ -310,6 +337,7 @@ impl AnthropicProvider {
                                         thinking_delta: None,
                                         total_ms: None,
                                         ttft_ms: None,
+                                        error: None,
                                     })
                                     .await;
                             }
@@ -330,6 +358,7 @@ impl AnthropicProvider {
                         thinking_delta: None,
                         total_ms: None,
                         ttft_ms: None,
+                        error: None,
                     })
                     .await;
             }
@@ -356,6 +385,7 @@ impl AnthropicProvider {
                     thinking_delta: None,
                     total_ms: Some(call_start.elapsed().as_millis() as i64),
                     ttft_ms,
+                    error: None,
                 })
                 .await;
         });
@@ -779,7 +809,7 @@ mod tests {
         let mut msg_sys = rushdino_common::models::Message::new(
             "s1",
             rushdino_common::models::Role::System,
-            &"system prompt layer ".repeat(300), // > 1024 tokens
+            "system prompt layer ".repeat(300), // > 1024 tokens
         );
         msg_sys.cache_breakpoint = Some(true);
 

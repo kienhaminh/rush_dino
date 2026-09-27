@@ -72,6 +72,9 @@ impl CodexResponsesProvider {
         let mut usage = None;
 
         while let Some(chunk) = rx.recv().await {
+            if let Some(error) = chunk.error {
+                return Err(AppError::ProviderFailed(error));
+            }
             content.push_str(&chunk.delta);
             tool_calls.extend(chunk.tool_calls);
             if chunk.usage.is_some() {
@@ -170,7 +173,7 @@ impl CodexResponsesProvider {
         let client = self.client.clone();
         let access_token = self.access_token.clone();
 
-        tokio::spawn(async move {
+        crate::spawn_stream(tx.clone(), async move {
             let response = match client
                 .post(CODEX_URL)
                 .bearer_auth(&access_token)
@@ -186,15 +189,9 @@ impl CodexResponsesProvider {
                 Ok(r) => r,
                 Err(e) => {
                     let _ = tx
-                        .send(ChatChunk {
-                            delta: format!("Request failed: {e}"),
-                            tool_calls: vec![],
-                            done: true,
-                            usage: None,
-                            thinking_delta: None,
-                            total_ms: None,
-                            ttft_ms: None,
-                        })
+                        .send(ChatChunk::failed(
+                            rushdino_common::ProviderFailure::request(&e, Duration::from_secs(300)),
+                        ))
                         .await;
                     return;
                 }
@@ -204,15 +201,9 @@ impl CodexResponsesProvider {
                 let status = response.status();
                 let body_text = response.text().await.unwrap_or_default();
                 let _ = tx
-                    .send(ChatChunk {
-                        delta: format!("HTTP {status}: {body_text}"),
-                        tool_calls: vec![],
-                        done: true,
-                        usage: None,
-                        thinking_delta: None,
-                        total_ms: None,
-                        ttft_ms: None,
-                    })
+                    .send(ChatChunk::failed(rushdino_common::ProviderFailure::http(
+                        status, &body_text,
+                    )))
                     .await;
                 return;
             }

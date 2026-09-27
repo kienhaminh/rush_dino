@@ -2,7 +2,10 @@ use axum::{extract::Path, extract::State, Json};
 use serde::Serialize;
 use tracing::debug;
 
-use rushdino_agent::{InputRequest, RunSnapshot, RunState};
+use rushdino_agent::{
+    epoch::{EpochRefresh, EpochStatus},
+    InputRequest, RunSnapshot, RunState,
+};
 use rushdino_common::{
     models::{Conversation, LOCAL_CONVERSATION_OWNER_ID},
     AppError, Result,
@@ -34,14 +37,17 @@ pub struct ConversationMetrics {
 #[serde(rename_all = "camelCase")]
 pub struct ConversationDetail {
     pub id: String,
+    pub project_id: Option<String>,
     pub messages: Vec<rushdino_common::models::Message>,
     pub pending_input_requests: Vec<InputRequest>,
     pub latest_metrics: Option<ConversationMetrics>,
     pub active_run: Option<RunSnapshot>,
+    #[serde(flatten)]
+    pub epoch: EpochStatus,
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateConversationRequest {
     pub title: Option<String>,
     pub source: Option<String>,
@@ -83,7 +89,7 @@ pub async fn get_conversation(
     State(state): State<AppState>,
 ) -> Result<Json<ConversationDetail>> {
     let engine = state.engine()?;
-    let _conversation = engine
+    let conversation = engine
         .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &id)
         .await?;
     let messages = engine.get_conversation_messages(&id).await?;
@@ -99,13 +105,28 @@ pub async fn get_conversation(
                 RunState::Running | RunState::AwaitingApproval | RunState::AwaitingInput
             )
         });
+    let epoch = engine.conversation_epoch_status(&id).await?;
     Ok(Json(ConversationDetail {
         id,
+        project_id: conversation.project_id,
         messages,
         pending_input_requests,
         latest_metrics,
         active_run,
+        epoch,
     }))
+}
+
+/// POST /api/conversations/:id/epoch/refresh — apply pending changes now.
+pub async fn refresh_epoch(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<EpochRefresh>> {
+    let engine = state.engine()?;
+    engine
+        .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &id)
+        .await?;
+    Ok(Json(engine.refresh_conversation_epoch(&id).await?))
 }
 
 async fn build_latest_metrics(

@@ -1,0 +1,2 @@
+{"event":"ready","helper":"native","pid":86076,"sup_gen":1,"t":1790450026.903181}
+{"error":"Io(Error { kind: UnexpectedEof, message: \"failed to fill whole buffer\" })","event":"rejected-frame","t":1790450029.898693}

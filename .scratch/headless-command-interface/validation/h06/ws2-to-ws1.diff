@@ -1,0 +1,29 @@
+Only in <base>/ws1: dup.txt
+Only in <base>/ws1: interrupted.txt
+Only in <base>/ws1: lost.txt
+Only in <base>/ws1/race-real: w-10.txt
+Only in <base>/ws1/race-real: w-13.txt
+Only in <base>/ws1/race-real: w-15.txt
+Only in <base>/ws1/race-real: w-20.txt
+Only in <base>/ws1/race-real: w-24.txt
+Only in <base>/ws1/race-real: w-25.txt
+Only in <base>/ws1/race-real: w-27.txt
+Only in <base>/ws1/race-real: w-9.txt
+diff -ru --no-dereference <base>/ws2/scripts/run.sh <base>/ws1/scripts/run.sh
+--- <base>/ws2/scripts/run.sh	2026-09-27 06:23:01
++++ <base>/ws1/scripts/run.sh	2026-09-27 06:23:14
+@@ -1,2 +1,2 @@
+ #!/bin/sh
+-echo build
++echo ok
+Only in <base>/ws1/src: from_artifact.rs
+diff -ru --no-dereference <base>/ws2/src/lib.rs <base>/ws1/src/lib.rs
+--- <base>/ws2/src/lib.rs	2026-09-27 06:23:07
++++ <base>/ws1/src/lib.rs	2026-09-27 06:23:16
+@@ -1,4 +1,4 @@
+-pub fn answer() -> u32 {
++pub fn answer_2() -> u32 {
+     42
+ }
+ // TODO: explain the answer
+Only in <base>/ws1/src: paged.rs

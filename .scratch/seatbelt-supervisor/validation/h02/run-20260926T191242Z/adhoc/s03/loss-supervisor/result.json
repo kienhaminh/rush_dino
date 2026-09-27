@@ -1,0 +1,151 @@
+{
+  "case": "loss-supervisor",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_workload": "4804d704a8c118a469501ca0def897ae20fd72941aaef3255a72d8dc84faa254"
+  },
+  "checks": {
+    "continued": true,
+    "root_ppid": 1,
+    "server_absent": [],
+    "info_spawned": 90169,
+    "adopted": [
+      {
+        "continuous": 148737.754619,
+        "execution": "ex-2cd92177",
+        "kind": "adopted",
+        "members": 1,
+        "prev": "63ae51a8bb3f9d2e8f544d4f9ae259fe7b9dd627c6ed128b721353565ab0f373",
+        "seq": 7,
+        "sup_gen": 2,
+        "wall": 1790450119.201554
+      }
+    ],
+    "stale_generation": "stale-generation",
+    "cursor_first": 400,
+    "resume_offset": 400,
+    "sequence_contiguous": true,
+    "root_name": "label_workload",
+    "stop": {
+      "reply": {
+        "mac": "9218f9ecd1fa9aad59e2641062c7535061c66335da84bc46290893604e745a59",
+        "ok": true,
+        "receipt": {
+          "cursor": 800,
+          "directory": "/private/tmp/rushdino-s03-06479ebw/loss-supervisor/home/domains/2cd9217716e76684ce17768e",
+          "durable": true,
+          "effects": "unknown",
+          "execution": "ex-2cd92177",
+          "nonce": "2cd9217716e76684ce17768e",
+          "phase": "stopping",
+          "reason": "cancel",
+          "result": null,
+          "root_exit": null,
+          "root_pid": 89972,
+          "version": 4
+        },
+        "reply_to": "stop",
+        "started": true,
+        "sup_gen": 2,
+        "v": 1
+      },
+      "receipt": {
+        "cursor": 800,
+        "directory": "/private/tmp/rushdino-s03-06479ebw/loss-supervisor/home/domains/2cd9217716e76684ce17768e",
+        "durable": true,
+        "effects": "unknown",
+        "execution": "ex-2cd92177",
+        "nonce": "2cd9217716e76684ce17768e",
+        "phase": "stopped",
+        "reason": "cancel",
+        "result": "confirmed_stopped",
+        "root_exit": null,
+        "root_pid": 89972,
+        "version": 5
+      },
+      "stop_seconds": 0.1719635420013219,
+      "journal": [
+        {
+          "continuous": 148737.941892,
+          "elapsed": 0.1238665,
+          "execution": "ex-2cd92177",
+          "kind": "stopped",
+          "prev": "20370a5d2715ac75003d5f2b6b9593e9b5f909fd97e15bf601ed9e7c86360acc",
+          "reason": "cancel",
+          "requested_wall": 1790450119.259989,
+          "result": "confirmed_stopped",
+          "scanner": {
+            "elapsed_ms": 121,
+            "final_passes": 1,
+            "kill_signals": 1,
+            "members_left": 0,
+            "seen": 1,
+            "seen_alive": 0,
+            "stop": "confirmed_stopped",
+            "stop_rounds": 2,
+            "uncertain": 0
+          },
+          "seq": 11,
+          "wall": 1790450119.388821
+        }
+      ],
+      "observation": {
+        "stable": true,
+        "members_left": 0,
+        "others_continue": true,
+        "samples": 47
+      },
+      "ok": true
+    }
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 89960,
+          "pidversion": 6978402,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            89960,
+            100023,
+            6978402
+          ],
+          "role": "sleeper",
+          "ppid": 87171
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 89957,
+          "pidversion": 6978397,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            89957,
+            100023,
+            6978397
+          ],
+          "role": "sleeper",
+          "ppid": 87171
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}

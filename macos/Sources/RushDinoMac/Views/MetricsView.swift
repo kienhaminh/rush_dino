@@ -24,7 +24,18 @@ struct MetricsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     header
-                    if let report = store.metricsReport {
+                    Picker("Section", selection: Binding(
+                        get: { store.tokenAnalytics.section },
+                        set: { store.selectMetricsSection($0) }
+                    )) {
+                        ForEach(TokenAnalytics.Section.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 520)
+                    if store.tokenAnalytics.section != .overview {
+                        TokenAnalyticsPane(store: store)
+                    } else if let report = store.metricsReport {
                         LazyVGrid(columns: tiles, spacing: 12) {
                             ForEach(kpis(report.totals), id: \.title) { MetricTile(kpi: $0) }
                         }
@@ -70,7 +81,7 @@ struct MetricsView: View {
             }
             .buttonStyle(.borderless)
             .disabled(store.metricsLoading)
-            .help("Refresh")
+            .hoverHint("Refresh")
             .padding(6)
             .contentShape(Rectangle())
         }

@@ -344,7 +344,6 @@ async fn submit_assistant_run_with_origin_persists_override_metadata() {
             fallback_profile_id: Some("secondary"),
             origin: RunOriginMetadata {
                 source: Some("desktop".to_owned()),
-                ..RunOriginMetadata::default()
             },
         })
         .await

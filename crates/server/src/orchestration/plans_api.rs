@@ -27,9 +27,15 @@ pub(crate) async fn get(
     principal: Option<Extension<AuthenticatedOperator>>,
 ) -> Result<Json<Value>, PilotApiError> {
     let owner = state.orchestration.owner(principal)?;
-    Ok(Json(
-        state.orchestration.store.graph_get(&owner, &id).await?,
-    ))
+    let mut detail = state.orchestration.store.graph_get(&owner, &id).await?;
+    if let Some(engine) = state.runtime.engine_opt() {
+        let epoch_id = engine
+            .plan_run_epoch_id(&id)
+            .await
+            .map_err(PilotApiError::Application)?;
+        detail["epochId"] = serde_json::json!(epoch_id);
+    }
+    Ok(Json(detail))
 }
 
 pub(crate) async fn command(
@@ -60,11 +66,16 @@ pub(crate) async fn command(
             "Plan dispatcher is owned by another server.",
         ));
     }
+    let epoch = state
+        .orchestration
+        .admission_epoch(command.action)
+        .await
+        .map_err(PilotApiError::Application)?;
     Ok(Json(
         state
             .orchestration
             .store
-            .graph_command(&owner, &id, &command, None)
+            .graph_command(&owner, &id, &command, None, epoch.as_deref())
             .await?,
     ))
 }

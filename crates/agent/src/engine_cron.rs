@@ -77,6 +77,22 @@ impl crate::engine::AgentEngine {
         self.cron_manager.resume_job(id).await
     }
 
+    async fn record_cron_outcome(&self, job_id: &str, run_id: &str, failed: bool) -> Result<()> {
+        let kind = crate::safety::ItemKind::CronJob;
+        if !failed {
+            return self.safety.auto_pause.record_success(kind, job_id).await;
+        }
+        if self
+            .safety
+            .auto_pause
+            .record_failure(kind, job_id, run_id)
+            .await?
+        {
+            self.cron_manager.pause_job(job_id).await?;
+        }
+        Ok(())
+    }
+
     pub async fn delete_cron_job(&self, id: &str) -> Result<()> {
         self.cron_manager.delete_job(id).await
     }
@@ -144,6 +160,8 @@ impl crate::engine::AgentEngine {
                 .unwrap_or(state);
             let successful = state == "completed";
             let error = (!successful).then(|| format!("scheduled Plan ended in {state}: {reason}"));
+            self.record_cron_outcome(&pending.job_id, &pending.run_id, !successful)
+                .await?;
             self.cron_manager
                 .complete_plan_run(CompletePlanRunParams {
                     job_id: &pending.job_id,
@@ -188,8 +206,25 @@ impl crate::engine::AgentEngine {
             .cron_manager
             .begin_run(job_id, trigger_kind, Utc::now())
             .await?;
-        if self.spend.check(crate::spend::Origin::Cron).await? == crate::spend::Decision::Deny {
+        let trace = self.open_cron_trace(&job, &run_id, trigger_kind);
+        if self.safety.kill_switch.engaged() {
+            return self.block_cron_run(job_id, &run_id, &trace).await;
+        }
+        if crate::spend::precheck(&self.spend, crate::spend::Origin::Cron, &self.provider).await?
+            == crate::spend::Decision::Deny
+        {
             let reason = crate::spend::budget_exceeded().to_string();
+            trace.record_control(
+                "spend_cap_reached",
+                crate::spend::BUDGET_EXCEEDED,
+                serde_json::json!({"decision": "deny", "origin": "cron"}),
+            );
+            trace.finish(
+                crate::tracing::SpanStatus::Error,
+                Some(crate::tracing::FailureClass::BudgetExceeded),
+                None,
+                Some(&reason),
+            );
             let updated = self
                 .cron_manager
                 .complete_run(CompleteRunParams {
@@ -210,8 +245,10 @@ impl crate::engine::AgentEngine {
             crate::spend::Origin::Cron,
             Some(job_id.to_owned()),
         );
-        let execution: Result<(Option<String>, Option<String>, &'static str)> =
-            crate::spend::scoped(scope, async {
+        let execution: Result<(Option<String>, Option<String>, &'static str)> = self
+            .safety
+            .kill_switch
+            .guard(crate::spend::scoped(scope, async {
                 match &job.target {
                     CronTargetInput::PlanRun { plan_id, input } => {
                         let result = self
@@ -245,14 +282,26 @@ impl crate::engine::AgentEngine {
                                 .await?;
                             id
                         };
-                        let _ = self.chat(&conversation, message).await?;
+                        let _ = self
+                            .chat_traced(&conversation, message, Some(trace.clone()))
+                            .await?;
                         Ok((Some(conversation), None, "agent turn completed"))
                     }
                 }
-            })
+            }))
             .await;
+        if execution.as_ref().is_err_and(crate::safety::is_halted) {
+            return self.block_cron_run(job_id, &run_id, &trace).await;
+        }
 
         let error_message = execution.as_ref().err().map(ToString::to_string);
+        match &execution {
+            Ok((_, plan_id, summary)) => trace.finish_ok(Some(&match plan_id {
+                Some(plan_id) => format!("{summary}: {plan_id}"),
+                None => (*summary).to_owned(),
+            })),
+            Err(_) => trace.finish_error(error_message.as_deref()),
+        }
         let now = Utc::now();
         let (session_id, plan_id, summary) = match &execution {
             Ok((session_id, plan_id, summary)) => {
@@ -283,8 +332,77 @@ impl crate::engine::AgentEngine {
                 })
                 .await?
         };
+        let over_budget = matches!(execution, Err(AppError::BudgetExceeded(_)));
+        let updated = if (plan_id.is_none() || execution.is_err()) && !over_budget {
+            self.record_cron_outcome(job_id, &run_id, execution.is_err())
+                .await?;
+            self.cron_manager.get_job(job_id).await?
+        } else {
+            updated
+        };
 
         let (session_id, plan_id, _) = execution?;
         Ok((updated, session_id, plan_id))
+    }
+
+    async fn block_cron_run(
+        &self,
+        job_id: &str,
+        run_id: &str,
+        trace: &crate::tracing::TraceContext,
+    ) -> Result<(CronJobRecord, Option<String>, Option<String>)> {
+        let reason = crate::safety::halted().to_string();
+        trace.finish(
+            crate::tracing::SpanStatus::Error,
+            Some(crate::tracing::FailureClass::Killed),
+            None,
+            Some(&reason),
+        );
+        let updated = self
+            .cron_manager
+            .complete_run(CompleteRunParams {
+                job_id,
+                run_id,
+                status: CronRunStatus::Blocked,
+                summary: Some("skipped: kill switch engaged"),
+                error: Some(&reason),
+                session_id: None,
+                plan_id: None,
+                now: Utc::now(),
+            })
+            .await?;
+        Ok((updated, None, None))
+    }
+
+    fn open_cron_trace(
+        &self,
+        job: &CronJobRecord,
+        run_id: &str,
+        trigger_kind: &str,
+    ) -> std::sync::Arc<crate::tracing::TraceContext> {
+        let input = match &job.target {
+            CronTargetInput::AgentTurn { message, .. } => Some(message.as_str()),
+            CronTargetInput::PlanRun { .. } => None,
+        };
+        let name = format!("cron: {}", job.name);
+        crate::tracing::TraceContext::root(
+            self.tracer.clone(),
+            uuid::Uuid::new_v4().to_string(),
+            self.trace_identity(),
+            crate::tracing::SpanStart {
+                input_excerpt: input,
+                attributes: Some(serde_json::json!({
+                    "cronJobId": job.id,
+                    "cronJobName": job.name,
+                    "cronRunId": run_id,
+                    "trigger": trigger_kind,
+                })),
+                attribution: crate::tracing::Attribution {
+                    cron_job_id: Some(job.id.clone()),
+                    ..Default::default()
+                },
+                ..crate::tracing::SpanStart::new(crate::tracing::SpanKind::Request, &name)
+            },
+        )
     }
 }

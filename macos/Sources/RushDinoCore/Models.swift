@@ -13,6 +13,7 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
     public var toolCalls: [ToolCallInfo]?
     /// Set on tool messages streamed live over the socket.
     public var liveStep: ToolStep?
+    public var traceId: String?
 
     public init(
         role: ChatRole,
@@ -32,6 +33,11 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
         case id, role, content
         case createdAt = "created_at"
         case toolCalls = "tool_calls"
+        case traceId
+    }
+
+    private enum ServerKeys: String, CodingKey {
+        case richContent = "rich_content"
     }
 
     public init(from decoder: Decoder) throws {
@@ -40,9 +46,13 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
         let id = try container.decodeIfPresent(String.self, forKey: .id) ?? ""
         self.id = id.isEmpty ? UUID().uuidString : id
         role = try container.decode(ChatRole.self, forKey: .role)
-        content = try container.decodeIfPresent(String.self, forKey: .content) ?? ""
+        let server = try decoder.container(keyedBy: ServerKeys.self)
+        let rich = try? server.decodeIfPresent(JSONValue.self, forKey: .richContent)
+        content = try RichContent.markdown(of: rich ?? nil)
+            ?? container.decodeIfPresent(String.self, forKey: .content) ?? ""
         createdAt = try container.decodeIfPresent(String.self, forKey: .createdAt)
         toolCalls = try? container.decodeIfPresent([ToolCallInfo].self, forKey: .toolCalls)
+        traceId = try container.decodeIfPresent(String.self, forKey: .traceId)
     }
 }
 
@@ -59,6 +69,10 @@ public struct ConversationDetail: Decodable, Sendable {
     /// first received them closed.
     public let pendingInputRequests: [InputRequest]?
     public let latestMetrics: ConversationMetrics?
+    /// Nil until the first turn binds an Epoch.
+    public let epochId: String?
+    /// Skills, memory, agents, preferences, or tools differ from the bound Epoch.
+    public let pendingChanges: Bool?
 }
 
 /// Token usage of the conversation's last recorded turn.
@@ -93,6 +107,8 @@ public struct ConversationSummary: Decodable, Identifiable, Hashable, Sendable {
     public let kind: String
     public let createdAt: String?
     public let updatedAt: String?
+    /// The project this conversation is bound to; nil for unbound history.
+    public let projectID: String?
 
     public var displayTitle: String {
         if let title, !title.isEmpty { return title }
@@ -102,6 +118,7 @@ public struct ConversationSummary: Decodable, Identifiable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, title, source, kind, createdAt, updatedAt
         case ownerID = "ownerId"
+        case projectID = "projectId"
         // Accept the first snake_case development responses as well as the
         // canonical camelCase API contract.
         case ownerIDSnake = "owner_id"
@@ -121,6 +138,7 @@ public struct ConversationSummary: Decodable, Identifiable, Hashable, Sendable {
             ?? container.decodeIfPresent(String.self, forKey: .createdAtSnake)
         updatedAt = try container.decodeIfPresent(String.self, forKey: .updatedAt)
             ?? container.decodeIfPresent(String.self, forKey: .updatedAtSnake)
+        projectID = try container.decodeIfPresent(String.self, forKey: .projectID)
     }
 }
 
@@ -249,11 +267,11 @@ public struct InputRequest: Decodable, Identifiable, Hashable, Sendable {
 
 /// Sidebar navigation destinations (workspace sections).
 public enum Destination: String, CaseIterable, Hashable, Sendable {
-    case chat, search, automations, agents, sessions, plans, brain, approvals, metrics
+    case chat, search, automations, agents, sessions, plans, brain, approvals, metrics, experiments, machine
 
     /// Sections listed under the chat row, in sidebar order.
     public static let sections: [Destination] = [
-        .plans, .automations, .agents, .brain, .metrics,
+        .plans, .automations, .agents, .brain, .metrics, .experiments, .machine,
     ]
 
     public var title: String {
@@ -267,6 +285,8 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         case .brain: "Brain"
         case .approvals: "Approvals"
         case .metrics: "Metrics"
+        case .experiments: "Experiments"
+        case .machine: "Machine"
         }
     }
 
@@ -282,6 +302,8 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         case .brain: "brain.head.profile"
         case .approvals: "checkmark.shield"
         case .metrics: "chart.bar.xaxis"
+        case .experiments: "flask"
+        case .machine: "desktopcomputer"
         }
     }
 
@@ -291,7 +313,7 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         case .agents: "/api/agents"
         case .sessions: "/api/agent-sessions"
         case .plans: "/api/plans"
-        case .brain, .metrics: nil
+        case .brain, .metrics, .experiments, .machine: nil
         case .approvals: "/api/approvals"
         case .automations: "/api/cron"
         case .chat, .search: nil

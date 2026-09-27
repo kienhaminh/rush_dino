@@ -23,7 +23,9 @@ pub async fn facts(
     })?;
     let q = query.q.unwrap_or_default();
     let limit = query.limit.unwrap_or(20).clamp(1, 100);
-    let items = service.facts(&q, limit).await?;
+    let items = service
+        .facts(&q, &rushdino_knowledge_graph::FactScope::All, limit)
+        .await?;
     Ok(Json(serde_json::json!({ "items": items })))
 }
 

@@ -1,8 +1,11 @@
 //! Durable plan authority: operator identity, graph dispatch ownership and Plan storage.
 #[path = "orchestration/activation.rs"]
 mod activation;
+mod plan_dispatch;
 mod plan_service;
+mod plan_specs;
 mod plan_store;
+pub(crate) mod plan_trace;
 pub(crate) mod plans_api;
 use axum::{
     http::StatusCode,
@@ -25,12 +28,19 @@ pub struct AuthenticatedOperator {
 pub struct OrchestrationService {
     store: plan_store::PlanStore,
     pub(crate) spend: Arc<rushdino_agent::spend::SpendLedger>,
+    pub(crate) safety: Arc<rushdino_agent::safety::Safety>,
     operator_id: Option<String>,
     graph_ownership: Option<Arc<activation::DispatchOwnership>>,
     graph_profile: std::sync::RwLock<Option<(String, String)>>,
+    runtime: std::sync::OnceLock<std::sync::Weak<crate::runtime_state::RuntimeState>>,
+    home: std::path::PathBuf,
 }
 
 impl OrchestrationService {
+    pub(crate) fn specs(&self) -> rushdino_agent::specs::SpecStore {
+        rushdino_agent::specs::SpecStore::new(self.store.pool().clone(), self.home.clone())
+    }
+
     pub(crate) async fn new(config: &AppConfig, pool: &SqlitePool) -> Result<Self> {
         let operator_id = if config.security.hmac_auth_enabled {
             sqlx::query("INSERT OR IGNORE INTO operator (singleton, operator_id) VALUES (1, ?)")
@@ -51,17 +61,29 @@ impl OrchestrationService {
         )
         .ok()
         .map(Arc::new);
+        let safety = Arc::new(
+            rushdino_agent::safety::Safety::load(
+                pool.clone(),
+                config.limits.consecutive_failures_before_pause,
+            )
+            .await?,
+        );
         let spend = Arc::new(rushdino_agent::spend::SpendLedger::new(
             pool.clone(),
             config.limits.clone(),
             crate::usage_pricing::usage_cost_usd,
+            safety.kill_switch.clone(),
         ));
+        spend.set_experiment_limits(&config.experiments);
         Ok(Self {
             store: plan_store::PlanStore::new(pool.clone()).with_spend(spend.clone()),
             spend,
+            safety,
             operator_id,
             graph_ownership,
             graph_profile: std::sync::RwLock::new(None),
+            runtime: std::sync::OnceLock::new(),
+            home: config.data_dir.clone(),
         })
     }
 

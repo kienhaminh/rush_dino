@@ -1,0 +1,20 @@
+{
+  "name": "controls-other",
+  "nonce": "6f240afe7ecf9625ad2f1aed",
+  "label": "org.rushdino.validation.label.6f240afe7ecf9625ad2f1aed",
+  "control": "org.rushdino.validation.control.6f240afe7ecf9625ad2f1aed",
+  "t0": 1790431958,
+  "directory": "/private/tmp/rushdino-s03-q56zi5zi/trigger-deadline/controls-other",
+  "mode": "sleeper",
+  "confined": true,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s03/.scratch/seatbelt-supervisor/validation/s03/run-20260926T141015706682Z/trigger-deadline/controls-other.sb",
+  "profile_sha256": "ded9d9dc57766f1c9ea5e6ba018014149295805d2205221f917ac44ead18d999",
+  "argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Users/kien.ha/Code/RushDino/.worktrees/seatbelt-supervisor-s03/.scratch/seatbelt-supervisor/validation/s03/run-20260926T141015706682Z/trigger-deadline/controls-other.sb",
+    "/private/tmp/rushdino-s03-q56zi5zi/trigger-deadline/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-s03-q56zi5zi/trigger-deadline/controls-other"
+  ]
+}

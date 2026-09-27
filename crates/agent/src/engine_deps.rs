@@ -23,10 +23,12 @@ use crate::{
     tool_registry::{SessionToolContext, ToolRegistry},
     tools::{
         agent_inbox::AgentInboxTool,
+        agent_turn::AgentTurnCtx,
         bash::ShellExecTool,
         coding_agent::CodingAgentTool,
+        command::{CommandTaskGate, CommandTool},
         conversation_history::ConversationHistoryTool,
-        cron_tools::{cron_list_tool, cron_manage_tool, AgentTurnCtx},
+        cron_tools::{cron_list_tool, cron_manage_tool},
         delegate_to_agent::DelegateToAgentTool,
         file_edit::FileEditTool,
         file_read::FileReadTool,
@@ -35,6 +37,8 @@ use crate::{
         grep_search::GrepSearchTool,
         image::ImageTool,
         knowledge_graph::KnowledgeGraphTool,
+        library_guard::LibraryGuard,
+        library_search::LibrarySearchTool,
         memory_search::MemorySearchTool,
         memory_write::MemoryWriteTool,
         plan::PlanTool,
@@ -42,9 +46,11 @@ use crate::{
         request_user_input::RequestUserInputTool,
         session_tools::{SessionManageTool, SessionSendTool},
         spawn_agent::SpawnAgentTool,
+        spec::SpecTool,
         web_fetch::WebFetchTool,
         web_search::WebSearchTool,
     },
+    tracing::{ModelIdentity, SpanOpener, TraceStore},
 };
 
 /// All inputs required to build a set of agent engine dependencies.
@@ -62,11 +68,12 @@ pub struct EngineBuildInput {
     // TODO(Task 10): wire guardrail pipeline to web tools for network policy enforcement.
     pub guardrail_pipeline: Option<Arc<GuardrailPipeline>>,
     pub broadcast_tx: tokio::sync::broadcast::Sender<serde_json::Value>,
-    #[allow(dead_code)]
     pub tracing_config: rushdino_common::config::TracingConfig,
-    #[allow(dead_code)]
     pub trace_secrets: Vec<String>,
     pub spend: Arc<crate::spend::SpendLedger>,
+    pub safety: Arc<crate::safety::Safety>,
+    pub prompt_config: rushdino_common::config::PromptConfig,
+    pub capabilities: rushdino_common::config::CapabilitiesConfig,
 }
 
 pub struct EngineDeps {
@@ -84,9 +91,16 @@ pub struct EngineDeps {
     pub home_dir: std::path::PathBuf,
     pub broadcast_tx: tokio::sync::broadcast::Sender<serde_json::Value>,
     pub message_notify: Arc<tokio::sync::Notify>,
+    pub epochs: Arc<crate::epoch::EpochStore>,
+    pub tracer: Arc<TraceStore>,
+    pub spans: SpanOpener,
+    pub turn_ctx: AgentTurnCtx,
 }
 
-pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
+pub fn build_engine_deps(
+    input: EngineBuildInput,
+    trace_identity: ModelIdentity,
+) -> Result<EngineDeps> {
     let EngineBuildInput {
         provider,
         pool,
@@ -100,12 +114,28 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
         jev,
         guardrail_pipeline: _guardrail_pipeline,
         broadcast_tx,
-        tracing_config: _tracing_config,
-        trace_secrets: _trace_secrets,
+        tracing_config,
+        trace_secrets,
         spend: _,
+        safety,
+        prompt_config,
+        capabilities,
     } = input;
+    let epochs = Arc::new(crate::epoch::EpochStore::new(
+        pool.clone(),
+        crate::epoch::parse_window(&prompt_config.epoch_window),
+    ));
+    let tracer = TraceStore::new(
+        pool.clone(),
+        trace_secrets,
+        tracing_config.max_excerpt_bytes,
+        tracing_config.channel_capacity,
+    );
+    let spans = SpanOpener::new(tracer.clone(), trace_identity);
     let memory = Arc::new(MemoryManager::new(home_dir.clone()));
-    let skills = Arc::new(SkillManager::new(home_dir.join("skills")));
+    let skills = Arc::new(
+        SkillManager::new(home_dir.join("skills")).with_disabled(capabilities.disabled_skills),
+    );
     let cron_manager = Arc::new(CronManager::new(pool.clone()));
     let task_memory = Arc::new(AgentTaskMemory::new(home_dir.clone()));
     let message_notify = Arc::new(tokio::sync::Notify::new());
@@ -129,6 +159,12 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
     let system_broker_c = system_broker.clone();
     let graph_c = knowledge_graph.clone();
     let jev_c = jev.clone();
+    let pool_c = pool.clone();
+    let library = Arc::new(crate::library::Library::new(
+        (*pool).clone(),
+        home_dir.clone(),
+        jev.clone(),
+    ));
     let tool_timeout = config.tool_timeout_secs;
 
     // First Arc::new_cyclic builds the ToolRegistry. DelegateToAgentTool is
@@ -149,18 +185,60 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
             gemini_api_key,
             home_c.join("documents/images"),
         ));
-        r.register(FileReadTool::new(home_c.clone()));
-        r.register(FileWriteTool::new(home_c.clone()).with_broker(system_broker_c.clone()));
-        r.register(FileEditTool::new(home_c.clone()).with_broker(system_broker_c.clone()));
-        r.register(GlobSearchTool::new(home_c.clone()));
-        r.register(GrepSearchTool::new(home_c.clone()));
+        let broker = &system_broker_c;
+        r.register(CommandTaskGate::wrap(
+            LibraryGuard::wrap(
+                FileReadTool::new(home_c.clone()),
+                library.clone(),
+                home_c.clone(),
+            ),
+            broker.clone(),
+        ));
+        r.register(CommandTaskGate::wrap(
+            LibraryGuard::wrap(
+                FileWriteTool::new(home_c.clone()).with_broker(broker.clone()),
+                library.clone(),
+                home_c.clone(),
+            ),
+            broker.clone(),
+        ));
+        r.register(CommandTaskGate::wrap(
+            LibraryGuard::wrap(
+                FileEditTool::new(home_c.clone()).with_broker(broker.clone()),
+                library.clone(),
+                home_c.clone(),
+            ),
+            broker.clone(),
+        ));
+        r.register(CommandTaskGate::wrap(
+            LibraryGuard::wrap(
+                GlobSearchTool::new(home_c.clone()),
+                library.clone(),
+                home_c.clone(),
+            ),
+            broker.clone(),
+        ));
+        r.register(CommandTaskGate::wrap(
+            LibraryGuard::wrap(
+                GrepSearchTool::new(home_c.clone()),
+                library.clone(),
+                home_c.clone(),
+            ),
+            broker.clone(),
+        ));
         r.register(shell_exec);
         r.register(PresentMessageTool::new());
         r.register(RequestUserInputTool::new(system_broker_c.clone()));
+        r.register(LibrarySearchTool::new(library.clone()));
+        r.register(SpecTool::new(Arc::new(crate::specs::SpecStore::new(
+            (*pool_c).clone(),
+            home_c.clone(),
+        ))));
         r.register(MemorySearchTool::new(memory_c.clone(), jev_c));
         r.register(MemoryWriteTool::new(memory_c, graph_c.clone()));
         r.register(PlanTool::new(system_broker_c.clone()));
         r.register(CodingAgentTool::new(system_broker_c.clone()));
+        r.register(CommandTool::new(system_broker_c.clone()));
         if let Some(graph) = graph_c {
             r.register(KnowledgeGraphTool::new(graph));
         }
@@ -186,16 +264,22 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
     // DelegateToAgentTool, cron_manage_tool) can be registered/constructed inside the
     // closure without a retain cycle:
     //   SessionToolContext.pool → Arc<Tool> → Weak<SessionToolContext>
+    let mut turn_out = None;
     let session_ctx = Arc::new_cyclic(|weak: &Weak<SessionToolContext>| {
-        registry.register(SessionSendTool::new(
-            conversation.clone(),
-            provider.clone(),
-            Arc::downgrade(&registry),
-            weak.clone(),
-            memory.clone(),
-            skills.clone(),
-            config.clone(),
-        ));
+        let turn_ctx = AgentTurnCtx {
+            agent_manager: agent_manager.clone(),
+            conversation: conversation.clone(),
+            provider: provider.clone(),
+            registry: Arc::downgrade(&registry),
+            session_ctx: weak.clone(),
+            memory: memory.clone(),
+            skill_manager: skills.clone(),
+            config: config.clone(),
+            epochs: epochs.clone(),
+            spans: spans.clone(),
+        };
+        turn_out = Some(turn_ctx.clone());
+        registry.register(SessionSendTool::new(turn_ctx.clone()));
         // DelegateToAgentTool needs both Weak<ToolRegistry> and Weak<SessionToolContext>.
         // Registered here (inside session_ctx's Arc::new_cyclic) so that `weak` is the
         // live back-reference rather than the permanently-dead Weak::new() sentinel that
@@ -209,22 +293,16 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
             task_memory: task_memory.clone(),
             conversation: conversation.clone(),
             home_dir: home_dir.clone(),
+            safety: safety.clone(),
+            epochs: epochs.clone(),
         });
         registry.register(cron_manage_tool(
             cron_manager.clone(),
-            AgentTurnCtx {
-                conversation: conversation.clone(),
-                provider: provider.clone(),
-                registry: Arc::downgrade(&registry),
-                session_ctx: weak.clone(),
-                memory: memory.clone(),
-                skill_manager: skills.clone(),
-                config: config.clone(),
-            },
+            turn_ctx,
             system_broker.clone(),
         ));
-        let pool = registry.all_tools();
-        SessionToolContext::new(pool)
+        registry.set_disabled(capabilities.disabled_tools);
+        SessionToolContext::with_external(registry.enabled_tools(), registry.clone())
     });
 
     Ok(EngineDeps {
@@ -242,5 +320,9 @@ pub fn build_engine_deps(input: EngineBuildInput) -> Result<EngineDeps> {
         home_dir,
         broadcast_tx,
         message_notify,
+        epochs,
+        tracer,
+        spans,
+        turn_ctx: turn_out.expect("session context built"),
     })
 }
