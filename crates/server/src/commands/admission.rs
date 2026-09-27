@@ -247,6 +247,13 @@ impl CommandService {
             )
             .with_details(json!({"projectId": args.project_id})));
         }
+        let checks = super::checks::pin(
+            pool,
+            &args.project_id,
+            &self.runtime.protected_dirs,
+            args.checks,
+        )
+        .await?;
         let epoch = engine
             .pin_conversation_epoch(&args.conversation_id)
             .await
@@ -262,9 +269,9 @@ impl CommandService {
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.map_err(internal)?;
         sqlx::query(
             "INSERT INTO command_tasks (id, owner_id, project_id, conversation_id, run_id, admitted_by, \
-             objective, mode, checks, candidates, state, max_admissions, deadline_at, catalog_version, \
-             catalog_hash, epoch_id, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, 'operator', ?, 'reasoning', ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?)",
+             objective, mode, checks, checks_sha256, candidates, state, max_admissions, deadline_at, \
+             catalog_version, catalog_hash, epoch_id, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, 'operator', ?, 'reasoning', ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&task_id)
         .bind(rushdino_common::models::LOCAL_CONVERSATION_OWNER_ID)
@@ -272,7 +279,8 @@ impl CommandService {
         .bind(&args.conversation_id)
         .bind(&run_id)
         .bind(&args.objective)
-        .bind(Value::Array(args.checks).to_string())
+        .bind(&checks.text)
+        .bind(&checks.sha256)
         .bind(Value::Array(args.candidates).to_string())
         .bind(max_admissions)
         .bind(&deadline)
@@ -308,7 +316,9 @@ impl CommandService {
             "projectId": args.project_id,
             "conversationId": args.conversation_id,
             "state": "running",
+            "version": 1,
             "mode": "reasoning",
+            "checks": {"criteriaVersion": 1, "sha256": checks.sha256, "ids": checks.ids},
             "limits": {"maxAdmissions": max_admissions, "deadlineAt": deadline},
             "consumed": {"admissions": 0, "tokens": 0, "meteredAs": "task"},
             "grant": {
@@ -408,7 +418,7 @@ impl CommandService {
     ) -> Result<CommandResult, CommandError> {
         if caller.own_task().is_some() || task_id.is_some() {
             let binding = self
-                .bind_task(caller, task_id)
+                .bind_task(caller, task_id, tasks::Access::Observe)
                 .await?
                 .ok_or_else(|| tasks::receipt_not_found(request_id))?;
             let receipt = self

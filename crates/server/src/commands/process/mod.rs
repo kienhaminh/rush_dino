@@ -30,6 +30,7 @@ pub(crate) mod reason {
     pub const KILL_SWITCH: &str = "kill_switch";
     pub const APPROVAL_REVOKED: &str = "approval_revoked";
     pub const HOST_LOST: &str = "host_lost";
+    pub const VERIFICATION: &str = "verification";
 }
 
 use super::TaskBinding;
@@ -71,6 +72,8 @@ pub(crate) struct Launch {
     pub task_deadline: chrono::DateTime<chrono::Utc>,
     /// A script worker runs in its private scratch, not the workspace.
     pub script: Option<ScriptIntent>,
+    /// A read-only workspace writable only under these subtrees.
+    pub outputs: Option<Vec<PathBuf>>,
 }
 
 fn unavailable(detail: impl Into<String>) -> CommandError {
@@ -89,6 +92,11 @@ impl ProcessService {
             sessions: sessions::Locks::default(),
             host: std::sync::OnceLock::new(),
         }
+    }
+
+    /// The command service, once attached.
+    pub(crate) fn service(&self) -> Option<Arc<super::CommandService>> {
+        self.host.get().and_then(std::sync::Weak::upgrade)
     }
 
     /// The command service domains call back into through their channel.
@@ -248,6 +256,7 @@ impl ProcessService {
             scratch: scratch.clone(),
             read_roots,
             protected: vec![self.backend.root().to_path_buf()],
+            outputs: launch.outputs.clone(),
         };
         let policy = compile(&grant).map_err(|error| {
             let _ = std::fs::remove_dir_all(&scratch);

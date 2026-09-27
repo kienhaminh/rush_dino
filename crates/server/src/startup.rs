@@ -186,6 +186,7 @@ impl ServerServices {
         commands.start_artifact_retention().await;
         commands.recover_executions().await;
         commands.recover_integrations().await;
+        commands.recover_verifications().await;
 
         // Always enable rate limiting
         let rate_limiters = Some(Arc::new(EndpointLimiters::new()));

@@ -198,6 +198,7 @@ impl CommandHandler for Script {
                             .to_owned(),
                         limits: limits.clone(),
                     }),
+                    outputs: None,
                 },
             )
             .await?;
