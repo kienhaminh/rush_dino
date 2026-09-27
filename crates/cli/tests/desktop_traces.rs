@@ -26,7 +26,12 @@
 //! - events, spans, detail views or WebSocket frames carry credentials,
 //!   argv secrets or task tokens; output bounds and truncation flags are
 //!   lost in the desktop view;
-//! - Activity does not link a command task run to its executions.
+//! - Activity does not link a command task run to its executions;
+//! - a verified task's lifecycle (verifying, awaiting agent, succeeded) and
+//!   its verifications are missing from the feed, a failed attempt vanishes
+//!   once a later one passes, a check is not bound to its execution, or
+//!   verification and check spans are unjoinable to the verify command;
+//! - verification events or spans carry check argv, env or criterion text.
 mod support;
 
 use std::{
@@ -45,8 +50,9 @@ use sqlx::SqlitePool;
 use support::{
     assert_error, free_port, head_commit,
     process::{
-        add_conversation, admit, call, configure, create_project, developer_dir, launch, rid,
-        scrub, settle, sha, supervisor_binary, wait_run,
+        add_conversation, admit, admit_checks, call, configure, create_project, developer_dir,
+        launch, rid, scrub, settle, sh, sha, supervisor_binary, verification_settled, wait_run,
+        Task,
     },
     start_isolated_server, Evidence, Http, IsolatedServer, PROVIDER_KEY,
 };
@@ -56,6 +62,7 @@ use tokio_tungstenite::{
 };
 
 const SECRET: &str = "h16-operator-secret-5c2d";
+const CHECK_CANARY: &str = "h16-check-canary-7e1a";
 
 /// Writes a file, runs a failing check, reads a missing file and stores an
 /// evidence artifact, then reports success anyway.
@@ -91,6 +98,9 @@ A21 command, script and process spans join the run's trace with project, convers
 addendum stop requested and cleanup in progress are recorded before a confirmed stop; a corrupt journal leaves unknown with unconfirmed cleanup until an operator reconciles\n\
 addendum purging a trace's span rows leaves events, receipts, detail and reconciliation history intact; the one-slot span buffer run records its drop count\n\
 addendum events, spans, detail views and WebSocket frames carry no credentials, argv secrets or task tokens; output bounds survive\n\
+addendum a verified task's transitions running, verifying, awaiting_agent, verifying, succeeded are task.state events with the stored version\n\
+addendum each verification is started, check and finished events bound to its invocation, check execution, evidence and receipt digest; the failed attempt stays\n\
+addendum verification spans sit under the execution.verify command span, carry outcome and check results, and parent their check process spans; no check definition leaks\n\
 activity a command task run lists its task and execution counts\n";
 
 #[derive(Clone, Default)]
@@ -466,6 +476,9 @@ fn leaks(text: &str) -> Vec<&'static str> {
     if text.contains("rdtask_") {
         found.push("task token");
     }
+    if text.contains(CHECK_CANARY) {
+        found.push("check definition");
+    }
     found
 }
 
@@ -825,6 +838,214 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
     assert_eq!(entry["executions"]["failed"], 1, "{entry}");
     assert_eq!(entry["executions"]["unknown"], 0, "{entry}");
 
+    // --- A verified task: lifecycle states and verifications in the feed and the trace.
+    std::fs::write(project.join("h16-state.txt"), "draft\n").unwrap();
+    let verified_conversation = add_conversation(&http, &alpha, "verified").await;
+    let ready = json!({
+        "id": "ready",
+        "criterion": format!("the state file says ready {CHECK_CANARY}"),
+        "evaluator": "deterministic",
+        "workspaceId": ws,
+        "argv": sh(&format!("grep -qx ready h16-state.txt # {CHECK_CANARY}")),
+        "env": {"H16_CANARY": CHECK_CANARY},
+        "timeoutMs": 30_000,
+    });
+    let (status, admitted) =
+        admit_checks(&http, &alpha, &verified_conversation, json!([ready]), None).await;
+    assert_eq!(status, 202, "{admitted}");
+    let verified = Task {
+        id: admitted["data"]["taskId"].as_str().unwrap().to_owned(),
+        run: admitted["data"]["runId"].as_str().unwrap().to_owned(),
+        token: admitted["data"]["credential"]["token"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+    };
+    assert_eq!(wait_run(&http, &verified.run).await["state"], "completed");
+    let vh = verified.http(port);
+    let mut attempts = Vec::new();
+    for content in [None, Some("ready\n")] {
+        if let Some(content) = content {
+            let (status, read) = call(
+                &vh,
+                "files.read",
+                &rid(),
+                json!({"workspaceId": ws, "path": "h16-state.txt"}),
+            )
+            .await;
+            assert_eq!(status, 200, "{read}");
+            let (status, wrote) = call(
+                &vh,
+                "files.write",
+                &rid(),
+                json!({"workspaceId": ws, "path": "h16-state.txt", "content": content,
+                       "expectedDigest": read["data"]["digest"]}),
+            )
+            .await;
+            assert_eq!(status, 200, "{wrote}");
+        }
+        let version = task_version(&vh, &verified.id).await;
+        let (status, started) = call(
+            &vh,
+            "execution.verify",
+            &rid(),
+            json!({"executionId": verified.id, "expectedVersion": version}),
+        )
+        .await;
+        assert_eq!(status, 202, "{started}");
+        let settled = verification_settled(&vh, &verified.id).await;
+        ev.record("verified.settled", "http", settled["verification"].clone());
+        attempts.push(settled);
+    }
+    assert_eq!(attempts[0]["state"], "awaiting_agent", "{}", attempts[0]);
+    assert_eq!(attempts[0]["verification"]["outcome"], "checks_failed");
+    assert_eq!(attempts[1]["state"], "succeeded", "{}", attempts[1]);
+    assert_eq!(attempts[1]["verification"]["outcome"], "verified");
+    let verifications: Vec<Value> = attempts.iter().map(|a| a["verification"].clone()).collect();
+
+    let verified_events = events_after(&http, &verified.id, 0, 5).await;
+    strictly_increasing(&verified_events);
+    invocations_complete(&db, &verified_events, &verified.id).await;
+    let task_states: Vec<(&str, &str)> = of_kind(&verified_events, "task.state")
+        .iter()
+        .map(|e| {
+            (
+                e["detail"]["priorState"].as_str().unwrap(),
+                e["state"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    ev.record(
+        "verified.task-states",
+        "http",
+        json!({"transitions": task_states, "cursors": cursors(&verified_events)}),
+    );
+    assert_eq!(
+        task_states,
+        [
+            ("running", "verifying"),
+            ("verifying", "awaiting_agent"),
+            ("awaiting_agent", "verifying"),
+            ("verifying", "succeeded"),
+        ]
+    );
+    let final_version: i64 = sqlx::query_scalar("SELECT version FROM command_tasks WHERE id = ?")
+        .bind(&verified.id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        of_kind(&verified_events, "task.state").last().unwrap()["detail"]["version"],
+        final_version
+    );
+    let vtrace = run_trace(&db, &verified.run).await;
+    let vtree = spans(&db, &vtrace).await;
+    let vepoch = task_epoch(&db, &verified.id).await;
+    let cursor_of = |e: &Value| e["cursor"].as_i64().unwrap();
+    for verification in &verifications {
+        let id = verification["verificationId"].as_str().unwrap();
+        let own = |kind: &str| -> Vec<&Value> {
+            of_kind(&verified_events, kind)
+                .into_iter()
+                .filter(|e| e["detail"]["verificationId"] == id)
+                .collect()
+        };
+        let (started, checks, finished) = (
+            own("verification.started"),
+            own("verification.check"),
+            own("verification.finished"),
+        );
+        assert_eq!(started.len(), 1, "{started:?}");
+        assert_eq!(finished.len(), 1, "{finished:?}");
+        let (started, finished) = (started[0], finished[0]);
+        assert_eq!(started["invocationId"], verification["invocationId"]);
+        assert_eq!(started["requestId"], verification["requestId"]);
+        assert_eq!(
+            started["detail"]["checksSha256"],
+            verification["checksSha256"]
+        );
+        assert_eq!(finished["state"], verification["state"], "{finished}");
+        assert_eq!(finished["detail"]["outcome"], verification["outcome"]);
+        assert_eq!(finished["detail"]["taskState"], verification["taskState"]);
+        assert_eq!(
+            finished["detail"]["receiptSha256"], verification["receiptSha256"],
+            "{finished}"
+        );
+        assert_eq!(
+            checks
+                .iter()
+                .map(|e| e["state"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["running", "running", check_result(verification)],
+            "{checks:?}"
+        );
+        let bound = checks.last().unwrap();
+        let execution = verification["checks"][0]["executionId"].as_str().unwrap();
+        assert_eq!(bound["executionId"], execution, "{bound}");
+        assert_eq!(bound["detail"]["checkId"], "ready");
+        assert_eq!(
+            bound["detail"]["exitCode"],
+            verification["checks"][0]["exitCode"]
+        );
+        assert_eq!(
+            bound["detail"]["evidenceArtifactId"],
+            verification["checks"][0]["evidenceArtifactId"]
+        );
+        assert!(checks
+            .iter()
+            .all(|c| cursor_of(started) < cursor_of(c) && cursor_of(c) < cursor_of(finished)));
+        versions_complete(&db, &verified_events, execution).await;
+
+        let span = vtree.get(id).expect("verification span").clone();
+        ev.record("verified.span", "db", span.clone());
+        assert_eq!(span["kind"], "verification", "{span}");
+        let passed = verification["state"] == "passed";
+        assert_eq!(
+            span["status"],
+            if passed { "ok" } else { "error" },
+            "{span}"
+        );
+        assert_eq!(
+            span["attributes"]["outcome"], verification["outcome"],
+            "{span}"
+        );
+        assert_eq!(
+            span["attributes"]["checks"]["ready"],
+            check_result(verification),
+            "{span}"
+        );
+        assert!(span["endedAt"].is_string(), "{span}");
+        let command = vtree
+            .get(span["parentSpanId"].as_str().expect("verification parent"))
+            .expect("execution.verify command span");
+        assert_eq!(command["kind"], "command");
+        assert_eq!(command["name"], "execution.verify");
+        let process = vtree.get(execution).expect("check process span");
+        assert_eq!(process["kind"], "process", "{process}");
+        assert_eq!(process["parentSpanId"], id, "{process}");
+        for span in [&span, command, process] {
+            assert_eq!(span["projectId"], alpha.as_str(), "{span}");
+            assert_eq!(
+                span["conversationId"],
+                verified_conversation.as_str(),
+                "{span}"
+            );
+            assert_eq!(span["epochId"], json!(vepoch), "{span}");
+        }
+    }
+    for event in &verified_events {
+        assert_eq!(event["traceId"], vtrace.as_str(), "{event}");
+        if event["kind"] != "task.state" {
+            let span = event["spanId"].as_str().expect("span id");
+            assert!(
+                vtree.contains_key(span),
+                "event span {span} not in the trace"
+            );
+        }
+    }
+    let tail = verified_events.last().unwrap()["cursor"].as_i64().unwrap();
+    frames_seen.extend(frames_until(&mut socket, &verified.id, tail).await);
+
     // --- Stop visibility: requested and cleaning up before confirmed stopped.
     let stop_conversation = add_conversation(&http, &alpha, "stop").await;
     let stop = admit(&http, &alpha, &stop_conversation, "idle").await;
@@ -1058,12 +1279,12 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
 
     // --- Nothing secret in any desktop-facing record.
     let mut desktop = Vec::new();
-    for task in [&a09.id, &stop.id, &unknown.id, &other.id] {
+    for task in [&a09.id, &verified.id, &stop.id, &unknown.id, &other.id] {
         desktop.extend(events_after(&http, task, 0, 100).await);
     }
     let span_rows: Vec<String> = sqlx::query_scalar(
         "SELECT COALESCE(attributes_json, '') || COALESCE(input_excerpt, '') || COALESCE(output_excerpt, '') \
-         FROM trace_spans WHERE kind IN ('command', 'script', 'process')",
+         FROM trace_spans WHERE kind IN ('command', 'script', 'process', 'verification')",
     )
     .fetch_all(&db)
     .await
@@ -1117,7 +1338,8 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
             "harnessRescue": [rescued],
             "desktopEvents": desktop.len(),
             "frames": frames_seen.len(),
-            "notExercised": "SwiftUI rendering is covered by swift test and the packaged smoke; H14 verifying/awaiting_agent task states are not on dev",
+            "verifiedTask": {"taskId": verified.id, "verifications": verifications.iter().map(|v| json!({"verificationId": v["verificationId"], "state": v["state"], "outcome": v["outcome"], "receiptSha256": v["receiptSha256"]})).collect::<Vec<_>>()},
+            "notExercised": "SwiftUI rendering is covered by swift test and the packaged smoke",
         }),
         &events,
         "cargo build -p rushdino-supervisor && cargo test -p rushdino-cli --test desktop_traces -- --nocapture\n",
@@ -1127,6 +1349,16 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
         ],
     );
     eprintln!("evidence: {}", dir.display());
+}
+
+async fn task_version(http: &Http, task: &str) -> i64 {
+    let (status, view) = call(http, "execution.get", &rid(), json!({"executionId": task})).await;
+    assert_eq!(status, 200, "{view}");
+    view["data"]["version"].as_i64().unwrap()
+}
+
+fn check_result(verification: &Value) -> &str {
+    verification["checks"][0]["result"].as_str().unwrap()
 }
 
 fn sw_version() -> String {

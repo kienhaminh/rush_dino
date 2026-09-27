@@ -45,8 +45,9 @@ use sqlx::SqlitePool;
 use support::{
     assert_error, cli, free_port, head_commit,
     process::{
-        add_conversation, call, configure, create_project, developer_dir, launch, rid, scrub,
-        sdk_path, settle, sh, sha, supervisor_binary, tool, wait_run, Task,
+        add_conversation, admit_checks, call, configure, create_project, developer_dir, launch,
+        rid, scrub, sdk_path, settle, sh, sha, supervisor_binary, tool, verification_settled,
+        wait_run, Task,
     },
     renew, start_isolated_server, Evidence, Http, PROVIDER_KEY,
 };
@@ -94,38 +95,6 @@ async fn recorded_llm(Json(_body): Json<Value>) -> String {
     format!("data: {chunk}\n\ndata: [DONE]\n\n")
 }
 
-/// Operator admission with `checks` and optional `limits`; returns the
-/// status and envelope unchanged.
-async fn admit_checks(
-    http: &Http,
-    project: &str,
-    conversation: &str,
-    checks: Value,
-    limits: Option<Value>,
-) -> (u16, Value) {
-    let mut arguments = json!({
-        "projectId": project,
-        "conversationId": conversation,
-        "objective": "idle",
-        "mode": "reasoning",
-        "checks": checks,
-    });
-    if let Some(limits) = limits {
-        arguments["limits"] = limits;
-    }
-    http.post(
-        "/api/commands/v1/tasks",
-        &json!({
-            "protocolVersion": 1,
-            "commandId": "exec.task",
-            "contractVersion": 1,
-            "requestId": rid(),
-            "arguments": arguments,
-        }),
-    )
-    .await
-}
-
 async fn admitted(
     http: &Http,
     project: &str,
@@ -161,31 +130,6 @@ async fn verify(http: &Http, task: &str, version: i64) -> (u16, Value) {
         json!({"executionId": task, "expectedVersion": version}),
     )
     .await
-}
-
-/// Long-polls the task until its verification settles.
-async fn settled(http: &Http, task: &str) -> Value {
-    let started = Instant::now();
-    let mut cursor = 0i64;
-    loop {
-        let (status, waited) = call(
-            http,
-            "execution.wait",
-            &rid(),
-            json!({"executionId": task, "cursor": cursor, "timeoutMs": 5000}),
-        )
-        .await;
-        assert_eq!(status, 200, "{waited}");
-        let data = waited["data"].clone();
-        if data["state"] != "verifying" && data["verification"]["state"] != "running" {
-            return data;
-        }
-        cursor = data["cursor"].as_i64().unwrap();
-        assert!(
-            started.elapsed() < Duration::from_secs(120),
-            "verification of {task} never settled: {data}"
-        );
-    }
 }
 
 async fn db_scalar(db: &SqlitePool, sql: &str, task: &str) -> i64 {
@@ -462,7 +406,7 @@ async fn pinned_checks_verify_an_immutable_final_snapshot() {
     ev.record("A03.frozen", "http", frozen.clone());
     assert_eq!(status, 409, "{frozen}");
     assert_error(&frozen, "task_inactive");
-    let first = settled(&ah, &a.id).await;
+    let first = verification_settled(&ah, &a.id).await;
     ev.record("A03.verify-1.settled", "http", first.clone());
     assert_eq!(first["state"], "awaiting_agent", "{first}");
     let v1 = &first["verification"];
@@ -524,7 +468,7 @@ async fn pinned_checks_verify_an_immutable_final_snapshot() {
     let version = task_view(&ah, &a.id).await["version"].as_i64().unwrap();
     let (status, started) = verify(&ah, &a.id, version).await;
     assert_eq!(status, 202, "{started}");
-    let second = settled(&ah, &a.id).await;
+    let second = verification_settled(&ah, &a.id).await;
     ev.record("A03.verify-2.settled", "http", second.clone());
     assert_eq!(second["state"], "awaiting_agent", "{second}");
     assert_eq!(
@@ -585,7 +529,7 @@ async fn pinned_checks_verify_an_immutable_final_snapshot() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     std::fs::write(project.join("notes.txt"), "edited during verification\n").unwrap();
-    let third = settled(&ah, &a.id).await;
+    let third = verification_settled(&ah, &a.id).await;
     ev.record("A27.verify-3.settled", "http", third.clone());
     assert_eq!(third["state"], "awaiting_agent", "{third}");
     let v3 = &third["verification"];
@@ -612,7 +556,7 @@ async fn pinned_checks_verify_an_immutable_final_snapshot() {
     ev.cli("A03.verify-4.cli", &cli_args, &out);
     let started = out.envelope();
     assert_eq!(started["status"], "accepted", "{started}");
-    let fourth = settled(&ah, &a.id).await;
+    let fourth = verification_settled(&ah, &a.id).await;
     ev.record("A03.verify-4.settled", "http", fourth.clone());
     assert_eq!(fourth["state"], "succeeded", "{fourth}");
     let v4 = fourth["verification"].clone();
@@ -739,7 +683,7 @@ async fn pinned_checks_verify_an_immutable_final_snapshot() {
     let version = task_view(&bh, &b.id).await["version"].as_i64().unwrap();
     let (status, started) = verify(&bh, &b.id, version).await;
     assert_eq!(status, 202, "{started}");
-    let confined = settled(&bh, &b.id).await;
+    let confined = verification_settled(&bh, &b.id).await;
     ev.record("A03.confined", "http", confined.clone());
     assert_eq!(confined["state"], "awaiting_agent", "{confined}");
     let vb = &confined["verification"];
@@ -788,7 +732,7 @@ async fn pinned_checks_verify_an_immutable_final_snapshot() {
     let version = task_view(&chh, &c.id).await["version"].as_i64().unwrap();
     let (status, _) = verify(&chh, &c.id, version).await;
     assert_eq!(status, 202);
-    let semantic = settled(&chh, &c.id).await;
+    let semantic = verification_settled(&chh, &c.id).await;
     ev.record("A03.semantic", "http", semantic.clone());
     assert_eq!(semantic["state"], "awaiting_agent", "{semantic}");
     assert_eq!(
@@ -818,7 +762,7 @@ async fn pinned_checks_verify_an_immutable_final_snapshot() {
     let version = task_view(&dh, &d.id).await["version"].as_i64().unwrap();
     let (status, _) = verify(&dh, &d.id, version).await;
     assert_eq!(status, 202);
-    let unchecked = settled(&dh, &d.id).await;
+    let unchecked = verification_settled(&dh, &d.id).await;
     ev.record("A03.no-checks", "http", unchecked.clone());
     assert_eq!(unchecked["state"], "awaiting_agent", "{unchecked}");
     assert_eq!(
@@ -842,7 +786,7 @@ async fn pinned_checks_verify_an_immutable_final_snapshot() {
     let version = task_view(&eh, &e.id).await["version"].as_i64().unwrap();
     let (status, _) = verify(&eh, &e.id, version).await;
     assert_eq!(status, 202);
-    let view = settled(&eh, &e.id).await;
+    let view = verification_settled(&eh, &e.id).await;
     let expired = json!({"state": view["state"], "outcome": view["verification"]["outcome"]});
     ev.record("A03.expired", "http", expired.clone());
     assert_eq!(expired["state"], "expired", "{expired}");
