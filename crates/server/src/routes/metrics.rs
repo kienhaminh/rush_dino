@@ -31,6 +31,8 @@ pub struct MetricsTotals {
     pub cache_read_tokens: i64,
     pub total_tokens: i64,
     pub estimated_cost_usd: f64,
+    pub service_cost_usd: f64,
+    pub unpriced_service_requests: i64,
     pub avg_ttft_ms: Option<f64>,
     pub avg_latency_ms: Option<f64>,
     pub runs: i64,
@@ -99,6 +101,8 @@ pub struct MetricsResponse {
     pub models: Vec<ModelMetrics>,
     pub tools: Vec<ToolMetrics>,
     pub tool_quality: super::metrics_tool_quality::ToolQualityMetrics,
+    pub services: Vec<super::metrics_services::ServiceMetrics>,
+    pub subscriptions: Vec<super::metrics_subscriptions::SubscriptionMetrics>,
     pub run_states: Vec<LabelCount>,
     pub run_kinds: Vec<LabelCount>,
     pub plan_states: Vec<LabelCount>,
@@ -216,6 +220,15 @@ pub async fn get_metrics(
     let mut totals = MetricsTotals::default();
 
     let models = collect_usage(pool, &window, &mut buckets, &mut totals).await?;
+    let services = super::metrics_services::collect(
+        pool,
+        &window.since,
+        window.format,
+        &window.modifier,
+        &mut buckets,
+        &mut totals,
+    )
+    .await?;
     collect_runs(pool, &window, &mut buckets, &mut totals).await?;
     collect_tool_timeline(pool, &window, &mut buckets, &mut totals).await?;
 
@@ -256,6 +269,8 @@ pub async fn get_metrics(
         models,
         tools,
         tool_quality: super::metrics_tool_quality::collect(pool, &window.since).await?,
+        services,
+        subscriptions: super::metrics_subscriptions::collect(&state).await?,
         run_states,
         run_kinds,
         plan_states,

@@ -26,7 +26,7 @@ fn codex_tool_call_providers() -> HashSet<String> {
         .collect()
 }
 
-fn extract_account_id(token: &str) -> Result<String> {
+pub(crate) fn extract_account_id(token: &str) -> Result<String> {
     let parts: Vec<&str> = token.split('.').collect();
     if parts.len() != 3 {
         return Err(AppError::Provider(

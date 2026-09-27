@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, time::Duration};
 use reqwest::StatusCode;
 use serde_json::{json, Value};
 
-use crate::{AppError, Result};
+use crate::{service_usage::ServiceUsageStore, AppError, Result};
 
 const DEFAULT_ENDPOINT: &str = "https://api.typesafe.ai/v1/systemone";
 const MODEL: &str = "jev-latest";
@@ -14,6 +14,7 @@ pub struct JevClient {
     http: reqwest::Client,
     api_key: String,
     endpoint: String,
+    usage_store: Option<std::sync::Arc<ServiceUsageStore>>,
 }
 
 impl JevClient {
@@ -41,7 +42,13 @@ impl JevClient {
             http,
             api_key,
             endpoint,
+            usage_store: None,
         })
+    }
+
+    pub fn with_usage_store(mut self, usage_store: std::sync::Arc<ServiceUsageStore>) -> Self {
+        self.usage_store = Some(usage_store);
+        self
     }
 
     pub async fn has_durable_fact(&self, text: &str) -> Result<bool> {
@@ -147,8 +154,18 @@ impl JevClient {
                 .bearer_auth(&self.api_key)
                 .json(&request)
                 .send()
-                .await
-                .map_err(|err| AppError::Provider(format!("TypeSafe request failed: {err}")))?;
+                .await;
+            let response = match response {
+                Ok(response) => response,
+                Err(err) => {
+                    if let Some(usage_store) = &self.usage_store {
+                        usage_store.record("typesafe", "jev.evaluate", None).await;
+                    }
+                    return Err(AppError::Provider(format!(
+                        "TypeSafe request failed: {err}"
+                    )));
+                }
+            };
             let status = response.status();
             if (status == StatusCode::TOO_MANY_REQUESTS || status.as_u16() == 529) && attempt < 2 {
                 tokio::time::sleep(Duration::from_millis(200 * (1 << attempt))).await;
@@ -160,9 +177,19 @@ impl JevClient {
                     status.as_u16()
                 )));
             }
+            let usage_id = if let Some(usage_store) = &self.usage_store {
+                Some(usage_store.record_pending("typesafe", "jev.evaluate").await)
+            } else {
+                None
+            };
             let body: Value = response.json().await.map_err(|err| {
                 AppError::Provider(format!("TypeSafe returned invalid JSON: {err}"))
             })?;
+            if let (Some(usage_store), Some(usage_id)) = (&self.usage_store, usage_id) {
+                usage_store
+                    .set_estimated_cost(usage_id, typesafe_estimated_cost(&body))
+                    .await;
+            }
             let answers = body["answers"]
                 .as_object()
                 .ok_or_else(|| AppError::Provider("TypeSafe response lacks answers".to_owned()))?;
@@ -185,4 +212,12 @@ impl JevClient {
             "TypeSafe retry limit reached".to_owned(),
         ))
     }
+}
+
+fn typesafe_estimated_cost(body: &Value) -> Option<f64> {
+    if body.get("model")?.as_str()? != "jev-1.13.0" {
+        return None;
+    }
+    let input_tokens = body.pointer("/usage/input_tokens")?.as_u64()?;
+    Some(input_tokens as f64 * 0.042 / 1_000_000.0)
 }

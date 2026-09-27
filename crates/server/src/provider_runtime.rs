@@ -11,6 +11,7 @@ use rushdino_auth::{refresh_access_token, refresh_anthropic_token};
 use rushdino_common::jev::JevClient;
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    service_usage::ServiceUsageStore,
     AppConfig, AppError, CredentialsConfig, Result,
 };
 use rushdino_knowledge_graph::KnowledgeGraphService;
@@ -206,6 +207,7 @@ pub async fn refresh_runtime_from_disk(
     match resolve_res {
         Ok(resolved) => {
             let pool = runtime.pool();
+            let service_usage = Arc::new(ServiceUsageStore::new(pool.clone()));
             let provider = Arc::new(ProviderService::from_config(&resolved.provider_config)?);
 
             let jev = credentials
@@ -217,7 +219,10 @@ pub async fn refresh_runtime_from_disk(
                         .ok()
                         .filter(|key| !key.trim().is_empty())
                 })
-                .map(|key| JevClient::new(key).map(Arc::new))
+                .map(|key| {
+                    JevClient::new(key)
+                        .map(|client| Arc::new(client.with_usage_store(service_usage.clone())))
+                })
                 .transpose()?;
             let background_spans: Arc<std::sync::OnceLock<rushdino_agent::tracing::SpanOpener>> =
                 Arc::default();
@@ -579,7 +584,7 @@ fn resolve_ollama(config: &AppConfig) -> ResolvedRuntimeProvider {
     }
 }
 
-async fn provider_config_from_profile(
+pub(crate) async fn provider_config_from_profile(
     _config: &AppConfig,
     credentials: &mut CredentialsConfig,
     credentials_path: &Path,

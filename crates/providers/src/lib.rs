@@ -1,6 +1,7 @@
 mod anthropic;
 pub mod catalog;
 mod openai;
+pub mod subscription_quota;
 pub mod types;
 
 use tokio::sync::mpsc;

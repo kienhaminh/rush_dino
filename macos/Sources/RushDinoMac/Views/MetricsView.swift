@@ -38,6 +38,8 @@ struct MetricsView: View {
                         if let quality = report.toolQuality {
                             ToolQualityMetricsCard(quality: quality, store: store)
                         }
+                        SubscriptionMetricsCard(subscriptions: report.subscriptions)
+                        ServiceMetricsCard(services: report.services)
                     } else if store.metricsLoading {
                         ProgressView().controlSize(.small)
                     }
@@ -94,7 +96,9 @@ struct MetricsView: View {
             KPI(
                 title: "Est. cost",
                 value: MetricsFormat.cost(totals.estimatedCostUsd),
-                detail: "API-key usage only",
+                detail: totals.unpricedServiceRequests > 0
+                    ? "\(totals.unpricedServiceRequests) API requests unpriced"
+                    : "LLM + tools · before credits",
                 symbol: "dollarsign.circle",
                 tint: Theme.attention
             ),

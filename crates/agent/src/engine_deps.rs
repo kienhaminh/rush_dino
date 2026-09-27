@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Weak},
 };
 
-use rushdino_common::{jev::JevClient, Result};
+use rushdino_common::{jev::JevClient, service_usage::ServiceUsageStore, Result};
 use rushdino_providers::Provider;
 use rushdino_security::guardrail::pipeline::GuardrailPipeline;
 use sqlx::SqlitePool;
@@ -118,6 +118,8 @@ pub fn build_engine_deps(
         prompt_config,
         capabilities,
     } = input;
+    let usage_store = Arc::new(ServiceUsageStore::new(pool.clone()));
+    let jev = jev.map(|client| Arc::new((*client).clone().with_usage_store(usage_store.clone())));
     let epochs = Arc::new(crate::epoch::EpochStore::new(
         pool.clone(),
         crate::epoch::parse_window(&prompt_config.epoch_window),
@@ -161,6 +163,7 @@ pub fn build_engine_deps(
     let system_broker_c = system_broker.clone();
     let graph_c = knowledge_graph.clone();
     let jev_c = jev.clone();
+    let usage_c = usage_store.clone();
     let tool_timeout = config.tool_timeout_secs;
 
     // First Arc::new_cyclic builds the ToolRegistry. DelegateToAgentTool is
@@ -175,12 +178,13 @@ pub fn build_engine_deps(
         let web_search = WebSearchTool::new(
             "https://api.search.brave.com/res/v1/web/search".to_owned(),
             brave_c,
-        );
+        )
+        .with_usage_store(usage_c.clone());
         r.register(web_search);
-        r.register(ImageTool::new(
-            gemini_api_key,
-            home_c.join("documents/images"),
-        ));
+        r.register(
+            ImageTool::new(gemini_api_key, home_c.join("documents/images"))
+                .with_usage_store(usage_c.clone()),
+        );
         let broker = &system_broker_c;
         r.register(CommandTaskGate::wrap(
             FileReadTool::new(home_c.clone()),
