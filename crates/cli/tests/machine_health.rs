@@ -1,5 +1,6 @@
-//! Machine health: the host snapshot behind the desktop Machine page and the
-//! operator-only cleanup of regenerable caches. Production server, real
+//! Machine health: the host snapshot behind the desktop Machine page, the
+//! operator-only cleanup of regenerable caches, and the whole-disk usage
+//! scan. Production server, real
 //! migrations, HMAC auth, the real `rushdino` CLI and the agent `command`
 //! tool driven by a recorded LLM. The machine home is a disposable folder, so
 //! the operator's real caches are never measured or touched.
@@ -14,7 +15,14 @@
 //! - a missing or unreadable cache folder fails the whole snapshot;
 //! - reported sizes or freed bytes disagree with what is on disk;
 //! - status omits host memory, disk or processes on a supported host;
-//! - CLI, HTTP and agent adapters disagree on the snapshot's shape.
+//! - CLI, HTTP and agent adapters disagree on the snapshot's shape;
+//! - a usage scan follows a symlink out of its root;
+//! - an agent run starts a scan (whole-disk I/O and privacy prompts);
+//! - a listing path escapes the root through `..` or a shared prefix;
+//! - a listing is not sorted by size, drops small entries instead of grouping
+//!   them, or outgrows the inline bound and comes back empty;
+//! - a rescan hides the previous result;
+//! - an unreadable folder fails the scan instead of being counted.
 mod support;
 
 use std::{
@@ -286,7 +294,7 @@ async fn machine_status_and_operator_cleanup_stay_inside_allowlisted_caches() {
         .iter()
         .map(|c| c["id"].as_str().unwrap())
         .collect();
-    assert_eq!(listed_ids, ["machine.status"], "{listed}");
+    assert_eq!(listed_ids, ["machine.status", "machine.usage"], "{listed}");
     assert!(caches.join("loose.bin").exists());
 
     // M05: targetId is an allowlist key, never a path.
@@ -350,6 +358,228 @@ async fn machine_status_and_operator_cleanup_stay_inside_allowlisted_caches() {
         &json!({"test": "machine_health", "commit": head_commit(), "targets": TARGETS}),
         &evidence.events,
         "cargo test -p rushdino-cli --test machine_health\n",
+        &[],
+    );
+    eprintln!("evidence: {}", dir.display());
+}
+
+async fn wait_for_scan(http: &Http, evidence: &mut Evidence) -> Value {
+    for _ in 0..200 {
+        let (_, usage) = http.invoke("machine.usage", 1, json!({})).await;
+        if usage["data"]["scan"]["state"] == "done" {
+            evidence.record("U.done", "http", usage.clone());
+            return usage;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("scan did not finish");
+}
+
+fn names(listing: &Value) -> Vec<String> {
+    listing["data"]["children"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{listing}"))
+        .iter()
+        .map(|c| c["name"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn disk_usage_scan_is_operator_started_sorted_and_bounded() {
+    let mut evidence = Evidence::default();
+    let requests: Requests = Arc::default();
+    let llm = serve(
+        Router::new()
+            .route("/v1/chat/completions", post(recorded_llm))
+            .with_state(requests.clone()),
+    )
+    .await;
+    let home_dir = tempfile::tempdir().expect("home");
+    let home = home_dir.path();
+    let root_dir = tempfile::tempdir().expect("scan root");
+    let root = root_dir.path().canonicalize().unwrap();
+    let outside_dir = tempfile::tempdir().expect("outside");
+    write(&outside_dir.path().join("huge.bin"), 100 << 20);
+
+    write(&root.join("big/a.bin"), 4 << 20);
+    write(&root.join("big/nested/b.bin"), 2 << 20);
+    write(&root.join("medium.bin"), 3 << 20);
+    write(&root.join("small/c.bin"), 2 << 20);
+    for i in 0..70 {
+        let long = format!("{i:03}-{}", "x".repeat(200));
+        write(&root.join("many").join(long), 1 << 20 | 4096);
+    }
+    for i in 0..40 {
+        write(&root.join(format!("tiny-{i}.txt")), 10);
+    }
+    symlink(outside_dir.path(), root.join("link-out")).unwrap();
+    let locked = root.join("locked");
+    write(&locked.join("secret.bin"), 1 << 20);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    let port = free_port();
+    let mut config = write_home(home, port, true, SECRET, Some(&llm));
+    config.commands.machine_scan_root = Some(root.clone());
+    config
+        .save_to_path(&home.join("config.toml"))
+        .expect("save config");
+    let _server = start_server(home, config).await;
+    let http = Http::new(port, Some(SECRET));
+    let (_, conversation) = http
+        .post("/api/conversations", &json!({"title": "disk usage"}))
+        .await;
+    let conversation = conversation["id"].as_str().unwrap().to_owned();
+
+    // U01: before any scan the listing is idle, and an agent cannot start one.
+    let (_, idle) = http.invoke("machine.usage", 1, json!({})).await;
+    evidence.record("U01.idle", "http", idle.clone());
+    assert_eq!(idle["status"], "succeeded", "{idle}");
+    assert_eq!(idle["data"]["scan"]["state"], "idle", "{idle}");
+    assert_eq!(idle["data"]["children"], json!([]), "{idle}");
+    let agent_scan = agent_call(
+        &http,
+        &requests,
+        &conversation,
+        json!({"commandId": "machine.scan", "contractVersion": 1, "arguments": {}}),
+    )
+    .await;
+    evidence.record("U01.agent_scan", "agent", agent_scan.clone());
+    assert_error(&agent_scan, "unknown_command");
+    let (_, still_idle) = http.invoke("machine.usage", 1, json!({})).await;
+    assert_eq!(still_idle["data"]["scan"]["state"], "idle", "{still_idle}");
+
+    // U02: the operator starts the scan.
+    let (code, started) = http.invoke("machine.scan", 1, json!({})).await;
+    evidence.record("U02.scan", "http", started.clone());
+    assert_eq!(code, 200, "{started}");
+    assert!(
+        ["scanning", "done"].contains(&started["data"]["state"].as_str().unwrap()),
+        "{started}"
+    );
+    let done = wait_for_scan(&http, &mut evidence).await;
+
+    // U03: children are sorted by size, small entries are grouped, the link
+    // is counted as a link, and the locked folder is counted as unreadable.
+    let children = done["data"]["children"].as_array().unwrap();
+    let sizes: Vec<u64> = children
+        .iter()
+        .map(|c| c["sizeBytes"].as_u64().unwrap())
+        .collect();
+    assert!(sizes.windows(2).all(|w| w[0] >= w[1]), "sorted: {done}");
+    assert_eq!(names(&done)[0], "many", "{done}");
+    let total: u64 = sizes.iter().sum();
+    let listed = done["data"]["sizeBytes"].as_u64().unwrap();
+    assert!(
+        total <= listed && listed - total < 64 << 10,
+        "children add up: {done}"
+    );
+    assert!(total < 100 << 20, "the link target is not counted: {done}");
+    let group = children
+        .iter()
+        .find(|c| c["kind"] == "group")
+        .expect("tiny files grouped");
+    assert!(group["items"].as_u64().unwrap() >= 40, "{group}");
+    let link = children
+        .iter()
+        .find(|c| c["name"] == "link-out")
+        .map(|c| c["kind"].clone());
+    assert!(
+        link.is_none() || link == Some(json!("group")),
+        "a link is never a folder: {done}"
+    );
+    assert!(
+        done["data"]["scan"]["unreadable"].as_u64().unwrap() >= 1,
+        "{done}"
+    );
+    assert_eq!(done["data"]["path"], root.display().to_string());
+
+    // U04: drilling in resolves names from the scan, bounded and sorted.
+    let (_, many) = http
+        .invoke(
+            "machine.usage",
+            1,
+            json!({"path": root.join("many").display().to_string()}),
+        )
+        .await;
+    evidence.record("U04.many", "http", many.clone());
+    assert_eq!(many["status"], "succeeded", "{many}");
+    assert_eq!(many["truncated"], false, "{many}");
+    let many_children = many["data"]["children"].as_array().unwrap();
+    assert!(many_children.len() <= 51, "{many}");
+    assert_eq!(many_children.last().unwrap()["kind"], "group", "{many}");
+    assert!(many.to_string().len() < 32 << 10);
+    let (_, big) = http
+        .invoke(
+            "machine.usage",
+            1,
+            json!({"path": root.join("big").display().to_string()}),
+        )
+        .await;
+    assert_eq!(names(&big), ["a.bin", "nested"], "{big}");
+
+    // U05: paths outside the root or through `..` are refused; unknown
+    // folders are not found; nothing is read from disk for a listing.
+    let sibling = format!("{}-evil", root.display());
+    for bad in [
+        "/".to_owned(),
+        sibling,
+        format!("{}/big/../..", root.display()),
+        format!("{}/./big", root.display()),
+    ] {
+        let (_, refused) = http.invoke("machine.usage", 1, json!({"path": bad})).await;
+        evidence.record("U05.refused", "http", refused.clone());
+        assert_error(&refused, "invalid_arguments");
+    }
+    let (_, missing) = http
+        .invoke(
+            "machine.usage",
+            1,
+            json!({"path": root.join("nope").display().to_string()}),
+        )
+        .await;
+    assert_error(&missing, "not_found");
+    let (_, file) = http
+        .invoke(
+            "machine.usage",
+            1,
+            json!({"path": root.join("medium.bin").display().to_string()}),
+        )
+        .await;
+    assert_error(&file, "not_found");
+
+    // U06: an agent reads the finished scan through the command tool.
+    let agent_usage = agent_call(
+        &http,
+        &requests,
+        &conversation,
+        json!({"commandId": "machine.usage", "contractVersion": 1, "arguments": {"path": root.join("big").display().to_string()}}),
+    )
+    .await;
+    evidence.record("U06.agent_usage", "agent", agent_usage.clone());
+    assert_eq!(agent_usage["status"], "succeeded", "{agent_usage}");
+    assert_eq!(names(&agent_usage), ["a.bin", "nested"]);
+
+    // U07: a rescan keeps serving the previous result until it finishes.
+    write(&root.join("new.bin"), 16 << 20);
+    let (_, rescan) = http.invoke("machine.scan", 1, json!({})).await;
+    assert_ne!(
+        rescan["data"]["startedAt"], started["data"]["startedAt"],
+        "{rescan}"
+    );
+    let (_, during) = http.invoke("machine.usage", 1, json!({})).await;
+    assert!(
+        !names(&during).is_empty(),
+        "previous result stays visible: {during}"
+    );
+    let after = wait_for_scan(&http, &mut evidence).await;
+    assert!(names(&after).contains(&"new.bin".to_owned()), "{after}");
+
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let dir = write_evidence(
+        "machine_disk_usage",
+        &json!({"test": "machine_disk_usage", "commit": head_commit()}),
+        &evidence.events,
+        "cargo test -p rushdino-cli --test machine_health disk_usage\n",
         &[],
     );
     eprintln!("evidence: {}", dir.display());

@@ -2,10 +2,18 @@ import RushDinoCore
 import SwiftUI
 
 /// Host load, memory, disk, the heaviest processes, and cache folders the
-/// operator can empty. The agent reviews the same snapshot on request.
+/// operator can empty, plus whole-disk usage. The agent reviews the same
+/// data on request.
 struct MachineView: View {
     @Bindable var store: AppStore
     @State private var pendingClean: CleanupTarget?
+    @State private var section: Section = .overview
+
+    enum Section: String, CaseIterable, Identifiable {
+        case overview = "Overview"
+        case disk = "Disk Usage"
+        var id: String { rawValue }
+    }
 
     private let tiles = [
         GridItem(.flexible(minimum: 0), spacing: 12),
@@ -21,7 +29,11 @@ struct MachineView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     header
-                    if let status = store.machineStatus {
+                    SegmentedControl("Section", selection: $section, title: \.rawValue)
+                        .fixedSize()
+                    if section == .disk {
+                        DiskUsageView(store: store)
+                    } else if let status = store.machineStatus {
                         LazyVGrid(columns: tiles, spacing: 12) {
                             cpuTile(status.host)
                             memoryTile(status.memory)

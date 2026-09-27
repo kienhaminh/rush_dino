@@ -97,7 +97,7 @@ fn run(program: &str, args: &[&str]) -> Option<String> {
 }
 
 #[cfg(target_os = "macos")]
-fn disk_bytes(path: &Path) -> Option<(u64, u64)> {
+pub(super) fn disk_bytes(path: &Path) -> Option<(u64, u64)> {
     let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
     // SAFETY: statfs fills the zeroed struct for a NUL-terminated path.
     let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
@@ -110,7 +110,7 @@ fn disk_bytes(path: &Path) -> Option<(u64, u64)> {
 
 #[cfg(not(target_os = "macos"))]
 #[allow(clippy::unnecessary_cast)]
-fn disk_bytes(path: &Path) -> Option<(u64, u64)> {
+pub(super) fn disk_bytes(path: &Path) -> Option<(u64, u64)> {
     let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
     // SAFETY: statvfs fills the zeroed struct for a NUL-terminated path.
     let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };

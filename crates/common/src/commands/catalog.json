@@ -505,8 +505,8 @@
     },
     {
       "id": "machine",
-      "purpose": "Inspect the host's resources and clear regenerable caches.",
-      "resourceBoundary": "Host-wide load, memory, disk and process figures; cleanup is limited to allowlisted cache folders in the user's home and requires operator authority.",
+      "purpose": "Inspect the host's resources and disk usage, and clear regenerable caches.",
+      "resourceBoundary": "Host-wide load, memory, disk and processes, and folder sizes on the data volume; starting a disk scan and cleanup require operator authority.",
       "delivery": "expansion",
       "neighbors": [
         {
@@ -525,6 +525,10 @@
         },
         {
           "request": "What is taking up space on my disk?",
+          "scope": "machine"
+        },
+        {
+          "request": "Which folders take the most space on my disk?",
           "scope": "machine"
         }
       ]
@@ -5776,6 +5780,270 @@
           "arguments": {
             "targetId": "user-caches"
           }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [],
+      "id": "machine.usage",
+      "scope": "machine",
+      "purpose": "List one folder from the last whole-disk scan: its size and its children sorted by size, with small entries grouped.",
+      "fits": [
+        "The user asks which folders or files take the most disk space.",
+        "You want to drill into a large folder found by an earlier listing."
+      ],
+      "doesNotFit": [
+        "No scan has finished; ask the user to run one from the Machine page.",
+        "You need live sizes of the cleanup targets; use machine.status."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "system.read"
+      ],
+      "resources": [
+        {
+          "resource": "scan result",
+          "selector": "path: the scan root or a folder inside it, resolved against the last finished scan; the filesystem is not read"
+        }
+      ],
+      "preconditions": [
+        "the caller is an authenticated operator or an agent run"
+      ],
+      "approval": "none",
+      "idempotency": "repeatable observation of the last finished scan",
+      "recovery": "On not_found the folder was absent or grouped in the last scan; list its parent. Sizes are from scan.finishedAt.",
+      "completionSignals": [
+        "status succeeded with data.children",
+        "data.scan.state is done"
+      ],
+      "artifactPolicy": "Output is bounded inline: at most 50 children plus one group of smaller entries.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Absolute folder path under data.scan.root; default the root"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "scan": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "idle",
+                  "scanning",
+                  "done",
+                  "failed"
+                ]
+              },
+              "root": {
+                "type": "string"
+              },
+              "startedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "finishedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "entries": {
+                "type": "integer"
+              },
+              "bytes": {
+                "type": "integer"
+              },
+              "unreadable": {
+                "type": "integer"
+              },
+              "error": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "path": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer"
+          },
+          "items": {
+            "type": "integer"
+          },
+          "children": {
+            "type": "array",
+            "maxItems": 51,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "dir",
+                    "file",
+                    "group"
+                  ]
+                },
+                "sizeBytes": {
+                  "type": "integer"
+                },
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "unaccountedBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "At the root: used disk space the scan did not see (system, snapshots, unreadable folders)"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "path is outside the scan root or contains . or .."
+        },
+        {
+          "code": "not_found",
+          "when": "path is not a listed folder in the last scan"
+        }
+      ],
+      "examples": [
+        {
+          "description": "List the largest folders on the disk",
+          "arguments": {}
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "operator",
+      "backend": null,
+      "followUps": [
+        "machine.usage"
+      ],
+      "id": "machine.scan",
+      "scope": "machine",
+      "purpose": "Start a background walk of the data volume that measures every folder, or report the walk already running.",
+      "fits": [
+        "The operator wants current folder sizes for the whole disk."
+      ],
+      "doesNotFit": [
+        "An agent wants sizes; it reads machine.usage and asks the operator to rescan."
+      ],
+      "effects": [
+        "administration"
+      ],
+      "requiredCapabilities": [
+        "machine.scan"
+      ],
+      "resources": [
+        {
+          "resource": "data volume",
+          "selector": "the configured scan root, on its own volume, without following links"
+        }
+      ],
+      "preconditions": [
+        "the caller is the authenticated operator"
+      ],
+      "approval": "operator only",
+      "idempotency": "joins a running walk; after it finishes a new request starts a fresh walk",
+      "recovery": "Folders macOS denies are counted in unreadable; grant RushDino Full Disk Access and rescan.",
+      "completionSignals": [
+        "data.state is scanning or done",
+        "machine.usage reports scan.state done"
+      ],
+      "artifactPolicy": "Output is bounded inline; the result is kept in memory until the next scan.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "scanning",
+              "done",
+              "failed"
+            ]
+          },
+          "root": {
+            "type": "string"
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entries": {
+            "type": "integer"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "unreadable": {
+            "type": "integer"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "any argument is supplied"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Scan the disk",
+          "arguments": {}
         }
       ]
     }

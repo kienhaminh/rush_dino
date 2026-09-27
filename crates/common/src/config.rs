@@ -219,6 +219,8 @@ pub struct CommandsConfig {
     pub process: ProcessConfig,
     /// Home folder `machine.*` measures and cleans; defaults to the user's home.
     pub machine_home: Option<PathBuf>,
+    /// Folder `machine.scan` walks; defaults to the data volume.
+    pub machine_scan_root: Option<PathBuf>,
 }
 
 impl Default for CommandsConfig {
@@ -230,6 +232,7 @@ impl Default for CommandsConfig {
             approval_ttl_secs: 15 * 60,
             process: ProcessConfig::default(),
             machine_home: None,
+            machine_scan_root: None,
         }
     }
 }
