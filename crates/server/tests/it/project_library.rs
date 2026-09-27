@@ -11,6 +11,7 @@
 //! - user text breaks FTS5 query syntax;
 //! - `read` or `grep` reach another Project's Library by path;
 //! - Knowledge from one Project leaks into another Project's queries;
+//! - an agent the PM delegates to loses the Project scope;
 //! - work outside any Project (no scope) can search Libraries;
 //! - deleting a Project leaves its index rows behind.
 use crate::support::{self, signed::serve, signed::Signed};
@@ -47,7 +48,11 @@ async fn recorded_llm(State(requests): State<Requests>, Json(body): Json<Value>)
     let last = messages.last().cloned().unwrap_or_default();
     let content = last["content"].as_str().unwrap_or_default();
     let call: Option<Value> = (last["role"] == "user")
-        .then(|| serde_json::from_str(content).ok())
+        .then(|| {
+            let start = content.find("{\"")?;
+            let end = content.rfind('}')?;
+            serde_json::from_str(&content[start..=end]).ok()
+        })
         .flatten();
     let chunk = match call {
         Some(call) => json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
@@ -281,12 +286,46 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
         json!({"query": "zebracorn"}),
     )
     .await;
-    let cold_ms = started.elapsed().as_millis();
+    let cold_run_ms = started.elapsed().as_millis();
     let paths = hit_paths(&found);
-    evidence.record("alpha.search", json!({"result": found, "coldMs": cold_ms}));
+    evidence.record(
+        "alpha.search",
+        json!({"result": found, "coldRunMs": cold_run_ms}),
+    );
     assert_eq!(paths.len(), 2, "{found}");
     assert!(paths.iter().any(|p| p.ends_with("specs/login.md")));
     assert!(paths.iter().any(|p| p.ends_with("docs/overview.md")));
+
+    // A delegated agent keeps the Project scope of the run that delegated.
+    std::fs::write(
+        home.path().join("agents/librarian.md"),
+        "---\nname: librarian\ndescription: searches the Library\ntools: library_search\n---\n\nYou search.\n",
+    )
+    .unwrap();
+    let before = requests.lock().unwrap().len();
+    let task = json!({"tool": "library_search", "args": {"query": "zebracorn"}}).to_string();
+    tool(
+        &api,
+        &requests,
+        &conv_a,
+        "delegate",
+        json!({"agent_name": "librarian", "task": task}),
+    )
+    .await;
+    let delegated: Vec<String> = requests.lock().unwrap()[before..]
+        .iter()
+        .filter_map(|request| request["messages"].as_array().cloned())
+        .flatten()
+        .filter(|m| m["role"] == "tool")
+        .filter_map(|m| m["content"].as_str().map(str::to_owned))
+        .filter(|content| content.contains("\"hits\""))
+        .collect();
+    evidence.record("alpha.delegated_search", json!({"results": delegated}));
+    assert!(!delegated.is_empty(), "the delegate never searched");
+    assert!(
+        delegated.iter().all(|result| hit_paths(result).len() == 2),
+        "{delegated:?}"
+    );
 
     let started = Instant::now();
     let found = tool(
@@ -297,18 +336,18 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
         json!({"query": "quokkaline"}),
     )
     .await;
-    let warm_ms = started.elapsed().as_millis();
+    let warm_run_ms = started.elapsed().as_millis();
     evidence.record(
         "alpha.foreign_search",
-        json!({"result": found, "warmMs": warm_ms}),
+        json!({"result": found, "warmRunMs": warm_run_ms}),
     );
     assert!(
         hit_paths(&found).is_empty(),
         "Alpha found Beta's Documents: {found}"
     );
     assert!(
-        warm_ms < 5_000,
-        "warm search over 2 000 files took {warm_ms} ms"
+        warm_run_ms < 5_000,
+        "warm search over 2 000 files took {warm_run_ms} ms"
     );
 
     let found = tool(
@@ -497,8 +536,8 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
         "linkedFiles": 2_004,
-        "coldSearchMs": cold_ms,
-        "warmSearchMs": warm_ms,
+        "coldRunMs": cold_run_ms,
+        "warmRunMs": warm_run_ms,
         "model": "recorded OpenAI-compatible stream (no live inference)",
         "runtimeHome": "disposable tempdirs, removed after the test",
         "events": evidence.0.len(),
