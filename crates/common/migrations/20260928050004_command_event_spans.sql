@@ -8,7 +8,8 @@ BEGIN
   INSERT OR IGNORE INTO trace_spans (span_id, trace_id, parent_span_id, kind, name, status,
     conversation_id, project_id, epoch_id, attributes_json, retention_pin, started_at, created_at)
   SELECT NEW.span_id, NEW.trace_id, NEW.parent_span_id, 'command', NEW.command_id, 'running',
-    t.conversation_id, t.project_id, t.epoch_id,
+    t.conversation_id, t.project_id,
+    COALESCE(t.epoch_id, (SELECT epoch_id FROM conversation_epochs WHERE conversation_id = t.conversation_id)),
     json_object('taskId', NEW.task_id, 'invocationId', NEW.invocation_id,
       'requestId', NEW.request_id, 'eventCursor', NEW.cursor),
     0, NEW.created_at, NEW.created_at
@@ -37,7 +38,8 @@ BEGIN
   SELECT NEW.span_id, NEW.trace_id, NEW.parent_span_id,
     CASE json_extract(NEW.detail, '$.kind') WHEN 'script' THEN 'script' ELSE 'process' END,
     CASE json_extract(NEW.detail, '$.kind') WHEN 'script' THEN 'script' ELSE 'process' END,
-    'running', t.conversation_id, t.project_id, t.epoch_id,
+    'running', t.conversation_id, t.project_id,
+    COALESCE(t.epoch_id, (SELECT epoch_id FROM conversation_epochs WHERE conversation_id = t.conversation_id)),
     json_object('taskId', NEW.task_id, 'executionId', NEW.execution_id,
       'parentExecutionId', NEW.parent_execution_id, 'mode', json_extract(NEW.detail, '$.mode')),
     0, NEW.created_at, NEW.created_at

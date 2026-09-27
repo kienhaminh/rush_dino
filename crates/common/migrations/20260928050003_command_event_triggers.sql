@@ -1,5 +1,6 @@
--- Records a command event for every invocation, execution, script call,
--- artifact, approval and reconciliation change, so no write path can skip one.
+-- Records a command event for every invocation, recorded effect, execution,
+-- script call, artifact, approval and reconciliation change, so no write path
+-- can skip one.
 CREATE TRIGGER command_events_invocation_started AFTER INSERT ON command_invocations
 BEGIN
   INSERT INTO command_events (task_id, kind, parent_execution_id, invocation_id, request_id,
@@ -40,16 +41,38 @@ WHEN NEW.state = 'settled' AND OLD.state <> 'settled'
 BEGIN
   INSERT INTO command_events (task_id, kind, execution_id, parent_execution_id, invocation_id,
     request_id, command_id, state, detail, trace_id, span_id, parent_span_id, created_at)
-  SELECT NEW.task_id, 'command.result', json_extract(NEW.result, '$.executionId'),
+  SELECT NEW.task_id, 'command.result', json_extract(s.result, '$.executionId'),
     s.parent_execution_id, NEW.invocation_id, NEW.request_id, NEW.command_id,
-    json_extract(NEW.result, '$.status'),
+    COALESCE(json_extract(s.result, '$.status'), 'unknown'),
     json_object('commandId', NEW.command_id,
-      'status', json_extract(NEW.result, '$.status'),
-      'errorCode', json_extract(NEW.result, '$.error.code'),
-      'executionId', json_extract(NEW.result, '$.executionId'),
-      'artifacts', COALESCE(json_array_length(NEW.result, '$.artifacts'), 0),
-      'truncated', json(CASE WHEN json_extract(NEW.result, '$.truncated') THEN 'true' ELSE 'false' END),
-      'replayed', json(CASE WHEN json_extract(NEW.result, '$.replayed') THEN 'true' ELSE 'false' END)),
+      'status', COALESCE(json_extract(s.result, '$.status'), 'unknown'),
+      'errorCode', json_extract(s.result, '$.error.code'),
+      'executionId', json_extract(s.result, '$.executionId'),
+      'artifacts', COALESCE(json_array_length(s.result, '$.artifacts'), 0),
+      'truncated', json(CASE WHEN json_extract(s.result, '$.truncated') THEN 'true' ELSE 'false' END),
+      'replayed', json(CASE WHEN json_extract(s.result, '$.replayed') THEN 'true' ELSE 'false' END),
+      'effect', json(CASE WHEN json_valid(NEW.effect) THEN NEW.effect END)),
+    s.trace_id, NEW.invocation_id, s.parent_span_id,
+    strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  FROM (SELECT
+      CASE WHEN json_valid(NEW.result) THEN NEW.result ELSE '{}' END AS result,
+      (SELECT parent_execution_id FROM command_events
+       WHERE invocation_id = NEW.invocation_id AND kind = 'command.started') AS parent_execution_id,
+      (SELECT trace_id FROM command_events
+       WHERE invocation_id = NEW.invocation_id AND kind = 'command.started') AS trace_id,
+      (SELECT parent_span_id FROM command_events
+       WHERE invocation_id = NEW.invocation_id AND kind = 'command.started') AS parent_span_id
+  ) s;
+END;
+
+CREATE TRIGGER command_events_invocation_effect AFTER UPDATE OF effect ON command_invocations
+WHEN NEW.effect IS NOT NULL AND NEW.effect IS NOT OLD.effect AND json_valid(NEW.effect)
+BEGIN
+  INSERT INTO command_events (task_id, kind, parent_execution_id, invocation_id, request_id,
+    command_id, state, detail, trace_id, span_id, parent_span_id, created_at)
+  SELECT NEW.task_id, 'command.effect', s.parent_execution_id, NEW.invocation_id,
+    NEW.request_id, NEW.command_id, NEW.state,
+    json_object('commandId', NEW.command_id, 'effect', json(NEW.effect)),
     s.trace_id, NEW.invocation_id, s.parent_span_id,
     strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
   FROM (SELECT
@@ -75,11 +98,11 @@ BEGIN
     json_object('kind', NEW.kind, 'mode', NEW.mode, 'state', NEW.state, 'version', NEW.version,
       'outcome', NEW.outcome, 'cleanup', NEW.cleanup, 'stopReason', NEW.stop_reason,
       'stopRequestedAt', NEW.stop_requested_at, 'exitCode', NEW.exit_code,
-      'exitSignal', NEW.exit_signal, 'launch', json_extract(NEW.launch, '$.outcome'),
+      'exitSignal', NEW.exit_signal, 'launch', CASE WHEN json_valid(NEW.launch) THEN json_extract(NEW.launch, '$.outcome') END,
       'deadlineAt', NEW.deadline_at, 'backend', 'process_supervisor',
       'policySha256', NEW.policy_sha256, 'grantSha256', NEW.grant_sha256,
       'helperSha256', NEW.helper_sha256, 'outputTruncated', NEW.output_truncated,
-      'stopEvidence', json(NEW.stop_evidence)),
+      'stopEvidence', json(CASE WHEN json_valid(NEW.stop_evidence) THEN NEW.stop_evidence END)),
     (SELECT trace_id FROM command_events
      WHERE invocation_id = NEW.invocation_id AND kind = 'command.started'),
     NEW.id, NEW.invocation_id,
@@ -98,11 +121,11 @@ BEGIN
     json_object('kind', NEW.kind, 'mode', NEW.mode, 'state', NEW.state, 'version', NEW.version,
       'outcome', NEW.outcome, 'cleanup', NEW.cleanup, 'stopReason', NEW.stop_reason,
       'stopRequestedAt', NEW.stop_requested_at, 'exitCode', NEW.exit_code,
-      'exitSignal', NEW.exit_signal, 'launch', json_extract(NEW.launch, '$.outcome'),
+      'exitSignal', NEW.exit_signal, 'launch', CASE WHEN json_valid(NEW.launch) THEN json_extract(NEW.launch, '$.outcome') END,
       'deadlineAt', NEW.deadline_at, 'backend', 'process_supervisor',
       'policySha256', NEW.policy_sha256, 'grantSha256', NEW.grant_sha256,
       'helperSha256', NEW.helper_sha256, 'outputTruncated', NEW.output_truncated,
-      'stopEvidence', json(NEW.stop_evidence)),
+      'stopEvidence', json(CASE WHEN json_valid(NEW.stop_evidence) THEN NEW.stop_evidence END)),
     first.trace_id, NEW.id, NEW.invocation_id,
     strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
   FROM (SELECT

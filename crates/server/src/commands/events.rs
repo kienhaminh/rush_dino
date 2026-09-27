@@ -251,6 +251,7 @@ impl CommandService {
         let artifact = self.artifacts.owned(task_id, artifact_id).await?;
         let mut page = content_page(&self.artifacts, artifact, offset, max_bytes).await?;
         page["taskId"] = json!(task_id);
+        self.artifacts.redactor().redact_value(&mut page);
         Ok(page)
     }
 }
