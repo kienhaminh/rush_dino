@@ -13,14 +13,14 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from s01_delegation import DelegationFixture
-from s01_evidence import digest_tree, observe_rescued_groups, result, run, sha256
-from s01_listeners import ListenerSet, host_file, host_tcp, host_unix
-from s01_policy import profile_text, validate_grant
+from delegation import DelegationFixture
+from evidence import digest_tree, observe_rescued_groups, result, run, sha256
+from listeners import ListenerSet, host_file, host_tcp, host_unix
+from profile import profile_text, validate_grant
 
 
-from s01_fixture import ROOT, SCRIPT_DIR, EVIDENCE_ROOT, KEYCHAIN_SOURCE, write_fixture_tree, write_helper_bundle, launch_case
-from s01_packaged import launch_worker, probe_rejection
+from fixture import ROOT, SCRIPT_DIR, EVIDENCE_ROOT, KEYCHAIN_SOURCE, write_fixture_tree, write_helper_bundle, launch_case
+from via_packaged_helper import launch_worker, probe_rejection
 
 
 def main():
@@ -60,14 +60,14 @@ def main():
             "mode": helper_package["mode"], "bundle": helper_package["bundle"], "helper_cdhash": helper_package["helper"]["cdhash"],
             "helper_sources": helper_package["sources"]},
         "lifetime_gate": "NOT_TESTED_BY_S01; H02 lifetime NO-GO evidence remains authoritative",
-        "replay_command": "python3 scripts/headless-confinement/s01_probe.py"
+        "replay_command": "python3 scripts/sandbox-validation/confinement/run_confinement.py"
             + (f" --package {args.package}" if helper_package else ""),
         "result": "IN_PROGRESS",
         "cases": {},
     }
     manifest["source_hashes"] = {
         str(path.relative_to(ROOT)): sha256(path)
-        for path in [*sorted(SCRIPT_DIR.glob("s01_*.py")), KEYCHAIN_SOURCE,
+        for path in [*sorted(SCRIPT_DIR.glob("*.py")), KEYCHAIN_SOURCE,
                      ROOT / ".scratch/seatbelt-supervisor/validation/s01/failure-inventory.md"]
     }
     temp_root = None

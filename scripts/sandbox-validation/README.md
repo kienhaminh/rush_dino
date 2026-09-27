@@ -1,59 +1,54 @@
-# macOS process lifetime discrimination probe
+# Sandbox validation suites
 
-This bounded H02 follow-up tests whether launchd process-group cleanup and denying
-`setsid`/`setpgid` syscall entry establish the required ownership boundary. It does
-not register a production backend or qualify the full lifetime specification.
+Bounded macOS validation for the headless runtime (#92): Seatbelt confinement, process
+membership, execution lifetime, and the packaged helper that combines them. These are
+fixture harnesses, not production code; they write evidence under
+`.scratch/seatbelt-supervisor/validation/` and never touch a real RushDino home or
+credential. Entry points start with `run_`; other files are modules they import.
 
-```sh
-python3 scripts/headless-lifetime/probe.py
-```
+| Directory | Checks | Stage / #92 rows | Entry points |
+| --- | --- | --- | --- |
+| `confinement/` | File, credential, keychain, network, descriptor, environment and delegation boundaries; useful coding with a read-only toolchain | S01 (#140), L14 | `run_confinement.py`, `run_interrupt_cleanup.py` |
+| `membership/` | The Seatbelt label marks every process of an execution; the scanner stops them all | S02 (#141), L01, L02, L07, L10, L13 | `run_spawn_membership.py` (Gate 1), `run_control_races.py` (Gate 2) |
+| `lifetime/` | Crashes, owner loss, deadlines, cancellation, journal faults, root exit, sleep/resume | S03 (#142), L03–L06, L08, L09, L12 | `run_fault_suite.py` |
+| `packaged-helper/` | Signed Rust helper: identity, budgets, and replays of the other suites through it | S04 (#143), L06, L11, L14 | `run_qualification.py`, `run_identity_and_perf.py`, `run_lifetime_and_confinement.py`, `build_bundle.py` |
 
-Run on macOS in an environment permitted to execute `sandbox-exec` and bootstrap
-per-user launchd jobs. An outer tooling sandbox may require an authorized escalation.
-No root access, persistent LaunchAgents installation, real RushDino runtime home or
-operator credential is used. Only uniquely named `org.rushdino.validation.lifetime.*`
-jobs created by this invocation are removed.
+Decisions and manifests under `.scratch/` record the paths used when they ran:
 
-The runner compiles and ad-hoc signs its C fixture. It compares direct group/session
-changes with `posix_spawn` attributes, then kills the root of five disposable jobs.
-Children ignore SIGTERM and mutate a synthetic marker. Each has an independent
-30-second backstop. Measurement uses a 5-second shutdown bound and 5-second observation;
-fixture backstop and outer rescue cleanup never count as candidate success.
+| Recorded path | Current path |
+| --- | --- |
+| `scripts/headless-confinement/s01_probe.py`, `s01_interrupt.py` | `confinement/run_confinement.py`, `run_interrupt_cleanup.py` |
+| `scripts/headless-confinement/s01_<name>.py` | `confinement/<name>.py` (`s01_launch` → `direct_launcher`, `s01_policy` → `profile`, `s01_packaged` → `via_packaged_helper`) |
+| `scripts/headless-lifetime/label/gate1.py`, `gate2.py`, `gate2_owner.py`, `gate2_support.py` | `membership/run_spawn_membership.py`, `run_control_races.py`, `owner.py`, `support.py` |
+| `scripts/headless-lifetime/supervisor/s03.py` | `lifetime/run_fault_suite.py` |
+| `scripts/headless-lifetime/supervisor-native/qualify.py`, `s04.py`, `h02.py`, `package.py` | `packaged-helper/run_qualification.py`, `run_identity_and_perf.py`, `run_lifetime_and_confinement.py`, `build_bundle.py` |
 
-Recorded self audit tokens target fixture signals by PID and generation. An invalid
-generation must return ESRCH while the live marker continues. This probes an identity
-primitive only: fixture-provided identities are not a general trusted descendant
-registry, and libproc's exported declarations do not imply a stable public API.
+The earlier H02 NO-GO probes (`scripts/headless-confinement/probe.py`,
+`scripts/headless-lifetime/probe.py`) are not kept; replay them from the commits their
+decisions cite.
 
-Evidence is written to `.scratch/headless-command-interface/validation/lifetime/evidence/`.
-It includes source and binary hashes, exact commands, profiles/job definitions,
-identities, effects, cleanup and checksums. `--output PATH` selects a new evidence
-directory. Do not overwrite an earlier run.
-
-The probe returns 1 for NO-GO, HARNESS_LIMITED, INTERRUPTED or incomplete qualification; inspect
-`manifest.json` for the distinction. A `FIXTURE_PASS` only describes that case.
-If cleanup cannot be confirmed, the temporary directory is retained and named in the
-manifest. Original H02 evidence remains unchanged.
-
-Real operator-interruption regression (sends SIGINT after first fixture readiness):
+## Confinement
 
 ```sh
-python3 scripts/headless-lifetime/check_interrupt.py --phase ready
-python3 scripts/headless-lifetime/check_interrupt.py --phase cleanup
+python3 scripts/sandbox-validation/confinement/run_confinement.py [--package <package.json>]
 ```
 
-The check returns 0 only when no later case starts and cleanup is confirmed. It
-retains the probe manifest and `interruption-check.json` with its own source hash.
+Eight cases against a synthetic project, runtime home, keychain, listeners and launchd
+jobs. Without `--package` the fixture launches its worker through `sandbox-exec` with its
+own profile (`direct_launcher.py`, `profile.py`); with `--package` the packaged helper is
+the only launcher and generates the profile (`via_packaged_helper.py`).
+`run_interrupt_cleanup.py` interrupts a run and checks conservative cleanup reporting.
+Evidence goes to `.scratch/seatbelt-supervisor/validation/s01/` by default.
 
-## Seatbelt-label candidate
+## Membership
 
-`label/` probes the #141 Seatbelt-label candidate: a unique `mach-lookup` rule in the
+`membership/` probes the #141 Seatbelt-label candidate: a unique `mach-lookup` rule in the
 deny-default profile marks every process of one execution, and `label_scan` classifies
 processes through `sandbox_check_by_audit_token` (private SPI). Gate 1 checks whether a
 member can lose the label:
 
 ```sh
-python3 scripts/headless-lifetime/label/gate1.py
+python3 scripts/sandbox-validation/membership/run_spawn_membership.py
 ```
 
 Evidence goes to `.scratch/seatbelt-supervisor/validation/s02/label/`. See
@@ -64,7 +59,7 @@ as a pass.
 Gate 2 exercises the stop and adoption candidate with real bounded workloads:
 
 ```sh
-python3 scripts/headless-lifetime/label/gate2.py
+python3 scripts/sandbox-validation/membership/run_control_races.py
 ```
 
 The default suite runs three staggered fork races (128 MiB touched memory), three
@@ -87,7 +82,7 @@ and candidate failure is `NO-GO`. Rescue cleanup is separate from candidate succ
 Interruption replay (expected nonzero exit with `INTERRUPTED` and confirmed rescue):
 
 ```sh
-python3 scripts/headless-lifetime/label/gate2.py --case race --repetitions 1 --interrupt-after-ready
+python3 scripts/sandbox-validation/membership/run_control_races.py --case race --repetitions 1 --interrupt-after-ready
 ```
 
 The suite also runs `label_scan_faults.c` before the real-process cases. It stubs the
@@ -105,12 +100,12 @@ and kills it by pid after the stop; an interrupted run leaves it to exit within 
 seconds. SwiftPM must reach the specific nested `sandbox_apply` denial;
 loader, working-directory, SDK or license-check errors remain `UNRESOLVED`.
 
-## S03 separate Supervisor prototype
+## Lifetime
 
-`supervisor/` holds a bounded Supervisor, a server stand-in and the S03 runner:
+`lifetime/` holds a bounded Supervisor, a server stand-in and the S03 runner:
 
 ```sh
-python3 scripts/headless-lifetime/supervisor/s03.py [--case NAME]
+python3 scripts/sandbox-validation/lifetime/run_fault_suite.py [--case NAME]
 ```
 
 Each case uses a temporary runtime home under `/private/tmp`, the S02 label scanner and
@@ -123,11 +118,11 @@ Mac for at least 30 seconds and is not part of the default suite. Evidence goes 
 `.scratch/seatbelt-supervisor/validation/s03/`; see `failure-inventory.md` and
 `decision.md` there.
 
-## S04 packaged Supervisor
+## Packaged helper
 
-`supervisor-native/` is a disposable Rust helper (own Cargo workspace, not
+`packaged-helper/` is a disposable Rust helper (own Cargo workspace, not
 `crates/supervisor`) that speaks the S03 protocol and journal format and shells out to the
-bundled `label_scan`. `package.py --mode adhoc|development` builds a signed
+bundled `label_scan`. `build_bundle.py --mode adhoc|development` builds a signed
 `RushDinoS04.app` (development mode uses the local Apple Development identity with the
 hardened runtime) and writes `package.json` with cdhashes and designated requirements.
 The controller verifies the helper (`codesign --verify --strict -R`, pinned cdhash,
@@ -139,22 +134,22 @@ non-canonical paths and grants that overlap its own home, and places an optional
 socket, passed with `SCM_RIGHTS` on the control socket, at fd 3.
 
 ```sh
-python3 scripts/headless-lifetime/supervisor-native/qualify.py [--mode adhoc development]
+python3 scripts/sandbox-validation/packaged-helper/run_qualification.py [--mode adhoc development]
 ```
 
 runs, per signing mode: packaging, helper identity cases, launch/resource/throughput/build
-measurements (`s04.py`), the S03 suite against the native helper, and S02 Gate 2 with the
+measurements (`run_identity_and_perf.py`), the S03 suite against the native helper, and S02 Gate 2 with the
 bundled scanner, and the S01 probe launched only through the packaged helper
-(`s01_probe.py --package <package.json>`, L14); then the S01 probe once on the host.
+(`run_confinement.py --package`, L14); then the S01 probe once on the host.
 Evidence goes to `.scratch/seatbelt-supervisor/validation/s04/`. Distribution is ad-hoc
 signed without notarization.
 
-## H02 L06/L14 in packaged mode
+### L06/L14 through the packaged helper
 
-`supervisor-native/h02.py` drives the S04 bundle, per signing mode, through two #92 rows:
+`run_lifetime_and_confinement.py` drives the S04 bundle, per signing mode, through two #92 rows:
 
 ```sh
-python3 scripts/headless-lifetime/supervisor-native/h02.py [--mode adhoc development] [--case l06 l14]
+python3 scripts/sandbox-validation/packaged-helper/run_lifetime_and_confinement.py [--mode adhoc development] [--case l06 l14]
 ```
 
 L06: a `/bin/sh` root starts a `label_workload steady` tree (setsid, double fork, reparented

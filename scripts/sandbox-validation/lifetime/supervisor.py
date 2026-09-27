@@ -16,8 +16,8 @@ import threading
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "label"))
-from gate2_support import profile  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "membership"))
+from support import profile  # noqa: E402
 from protocol import (FrameError, Journal, JournalError, boot_id, continuous, fault, recv, seal,  # noqa: E402
                       send, verify)
 

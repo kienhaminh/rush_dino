@@ -11,9 +11,9 @@ import sys
 import time
 from pathlib import Path
 
-from s01_fixture import ROOT, TASK_TOKEN, socket_line
+from fixture import ROOT, TASK_TOKEN, socket_line
 
-sys.path.insert(0, str(ROOT / "scripts/headless-lifetime/supervisor"))
+sys.path.insert(0, str(ROOT / "scripts/sandbox-validation/lifetime"))
 from controller import Unavailable, verify_helper  # noqa: E402
 from protocol import FrameError, request  # noqa: E402
 
