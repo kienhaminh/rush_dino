@@ -1,8 +1,9 @@
 //! Domain membership by Seatbelt label: a process is a member when its
 //! sandbox allows the domain's unique `mach-lookup` label and denies the
 //! paired control name. Unsandboxed and foreign-domain processes fail one
-//! of the two checks. Stop freezes then kills members by audit token and
-//! confirms only after repeated clean passes.
+//! of the two checks. Stop sends SIGTERM for a grace period, then freezes
+//! and kills members by audit token and confirms only after repeated clean
+//! passes.
 use std::{
     ffi::{c_char, c_int, c_void, CString},
     time::{Duration, Instant},
@@ -338,8 +339,12 @@ impl Label {
                 (Class::Uncertain, true) => result.uncertain += 1,
                 (Class::Member { mut token, stopped }, _) => {
                     result.members += 1;
-                    if !seen.contains(&token) && seen.len() < MAX_SEEN {
+                    let fresh = !seen.contains(&token);
+                    if fresh && seen.len() < MAX_SEEN {
                         seen.push(token);
+                    }
+                    if signal == libc::SIGTERM && !fresh {
+                        continue;
                     }
                     if signal == libc::SIGSTOP && stopped {
                         result.stopped += 1;
@@ -390,6 +395,30 @@ impl Label {
     pub fn members(&self) -> Option<usize> {
         let pass = self.pass(0, &mut Vec::new());
         (!pass.enumeration_error && pass.uncertain == 0).then_some(pass.members)
+    }
+
+    /// Sends SIGTERM once to every member, including members forked during
+    /// the grace, until none is left or `grace` passes.
+    pub fn terminate(&self, grace: Duration) -> Value {
+        let started = Instant::now();
+        let mut signalled = Vec::new();
+        let mut left = None;
+        let mut rounds = 0;
+        while started.elapsed() < grace && rounds < MAX_PASSES {
+            let pass = self.pass(libc::SIGTERM, &mut signalled);
+            rounds += 1;
+            let clean = !pass.enumeration_error && pass.uncertain == 0;
+            left = clean.then_some(pass.members);
+            if left == Some(0) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        json!({
+            "termSignals": signalled.len(),
+            "graceMs": started.elapsed().as_millis() as u64,
+            "membersAfterGrace": left,
+        })
     }
 
     /// Freezes then kills every member; `confirmed` only after three clean
