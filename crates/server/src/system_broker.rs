@@ -23,6 +23,7 @@ pub struct LocalSystemBroker {
     runtime: Arc<AgentRuntime>,
     secret_vault: SharedSecretVault,
     work: Option<Arc<crate::orchestration::OrchestrationService>>,
+    commands: Option<Arc<crate::commands::CommandService>>,
     safety: Arc<rushdino_agent::safety::Safety>,
     coding_agents: CodingAgentProbe,
 }
@@ -41,6 +42,7 @@ impl LocalSystemBroker {
             runtime,
             secret_vault,
             work: None,
+            commands: None,
             safety,
             coding_agents: CodingAgentProbe::from_config(&Default::default()),
         }
@@ -56,6 +58,11 @@ impl LocalSystemBroker {
         work: Arc<crate::orchestration::OrchestrationService>,
     ) -> Self {
         self.work = Some(work);
+        self
+    }
+
+    pub(crate) fn with_commands(mut self, commands: Arc<crate::commands::CommandService>) -> Self {
+        self.commands = Some(commands);
         self
     }
 
@@ -245,6 +252,23 @@ impl SystemBroker for LocalSystemBroker {
             .ok_or_else(|| AppError::Agent("plan service unavailable".into()))?
             .graph_tool(context, args)
             .await
+    }
+    async fn command(
+        &self,
+        context: rushdino_agent::CommandCallContext,
+        request: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let commands = self
+            .commands
+            .as_ref()
+            .ok_or_else(|| AppError::Agent("command service unavailable".into()))?;
+        let caller = crate::commands::Caller::AgentRun {
+            run_id: context.run_id,
+            tool_call_id: context.tool_call_id,
+            delegated: context.delegated,
+        };
+        serde_json::to_value(commands.invoke(&caller, request).await)
+            .map_err(|error| AppError::Agent(error.to_string()))
     }
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult> {
         let cwd = resolve_cwd(request.host_cwd.as_deref())?;

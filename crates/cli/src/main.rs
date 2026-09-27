@@ -57,6 +57,13 @@ mod tests;
 
 #[tokio::main]
 async fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args
+        .get(1)
+        .is_some_and(|word| commands::scoped::handles(word))
+    {
+        std::process::exit(commands::scoped::run(args).await);
+    }
     if let Err(err) = run().await {
         eprintln!("rushdino error: {err}");
         std::process::exit(1);

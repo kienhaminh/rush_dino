@@ -70,10 +70,10 @@ pub use runtime::{
 };
 pub use skill_manager::{Skill, SkillManager};
 pub use system_broker::{
-    CodingAgentOutcome, CodingAgentTask, InputFieldOption, InputFieldSpec, InputFieldType,
-    InputRequest, InputRequestKind, InputRequestPayload, InputRequestResult, InputRequestSpec,
-    InputRequestStatus, PlanToolContext, SharedSystemBroker, ShellExecRequest, ShellExecResult,
-    SystemBroker,
+    CodingAgentOutcome, CodingAgentTask, CommandCallContext, InputFieldOption, InputFieldSpec,
+    InputFieldType, InputRequest, InputRequestKind, InputRequestPayload, InputRequestResult,
+    InputRequestSpec, InputRequestStatus, PlanToolContext, SharedSystemBroker, ShellExecRequest,
+    ShellExecResult, SystemBroker,
 };
 pub use tool_registry::{Tool, ToolRegistry};
 pub use usage_metrics_store::{UsageMetricRow, UsageMetricSnapshot, UsageMetricsStore};

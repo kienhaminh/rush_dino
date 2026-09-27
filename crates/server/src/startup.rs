@@ -29,6 +29,7 @@ use sqlx::SqlitePool;
 pub(crate) struct ServerServices {
     config: Arc<AppConfig>,
     orchestration: Arc<crate::orchestration::OrchestrationService>,
+    commands: Arc<crate::commands::CommandService>,
     credentials: Arc<CredentialsConfig>,
     config_path: PathBuf,
     credentials_path: PathBuf,
@@ -51,7 +52,7 @@ impl ServerServices {
         credentials_path: PathBuf,
         pool: Arc<SqlitePool>,
         orchestration: Arc<crate::orchestration::OrchestrationService>,
-    ) -> Self {
+    ) -> Result<Self> {
         let chat_broadcast = Arc::new(ChatBroadcastHub::new());
         let runtime_logs = Arc::new(RuntimeLogStore::new(
             pool.clone(),
@@ -61,6 +62,14 @@ impl ServerServices {
         let input_gate = InputRequestGate::new();
         let secret_vault = crate::secret_vault::SecretVault::new();
         let runtime = Arc::new(AgentRuntime::new(pool.clone()));
+        let commands = Arc::new(crate::commands::CommandService::new(
+            crate::commands::RuntimeFacts {
+                started_at: chrono::Utc::now().to_rfc3339(),
+                listen: format!("{}:{}", config.host, config.port),
+                hmac_auth: config.security.hmac_auth_enabled,
+                kill_switch: orchestration.safety.kill_switch.clone(),
+            },
+        )?);
         let system_broker = Arc::new(
             LocalSystemBroker::new(
                 gate.clone(),
@@ -70,6 +79,7 @@ impl ServerServices {
                 orchestration.safety.clone(),
             )
             .with_plan(orchestration.clone())
+            .with_commands(commands.clone())
             .with_coding_agents(crate::coding_agents::CodingAgentProbe::from_config(
                 &config.coding_agents,
             )),
@@ -90,8 +100,9 @@ impl ServerServices {
         let guardrail_registry = state::GuardrailRegistry::new();
         let pending_oauth = state::PendingOAuthStore::new();
         let mcp_manager = McpManager::new();
-        Self {
+        Ok(Self {
             orchestration,
+            commands,
             config,
             credentials,
             config_path,
@@ -105,7 +116,7 @@ impl ServerServices {
             guardrail_registry,
             pending_oauth,
             mcp_manager,
-        }
+        })
     }
 
     /// Starts legacy workers once for this application. Keep the launch order:
@@ -114,6 +125,7 @@ impl ServerServices {
     pub(crate) async fn start(self) -> Result<AppState> {
         let Self {
             orchestration,
+            commands,
             config,
             credentials,
             config_path,
@@ -198,6 +210,7 @@ impl ServerServices {
             input_gate,
             hmac_auth,
             orchestration,
+            commands,
             rate_limiters,
             runtime_logs: runtime_logs.clone(),
             chat_broadcast,
