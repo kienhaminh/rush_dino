@@ -1,0 +1,10 @@
+binary: target/debug/deps/artifacts-aba7abcbe5636421  git: f6fff6f1+dirty
+run 1: pass
+run 2: pass
+run 3: pass
+run 4: pass
+run 5: pass
+run 6: pass
+run 7: pass
+run 8: pass
+total=8 pass=8 fail=0

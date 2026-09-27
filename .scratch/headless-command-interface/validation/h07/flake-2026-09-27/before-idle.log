@@ -1,0 +1,58 @@
+binary: target/debug/deps/artifacts-aba7abcbe5636421  git: dbfadf66
+run 1: pass
+run 2: pass
+run 3: pass
+run 4: pass
+run 5: FAIL
+thread 'artifacts_are_immutable_scoped_bounded_and_recoverable' (17270413) panicked at crates/cli/tests/support/mod.rs:306:45:
+http send: reqwest::Error { kind: Request, url: "http://127.0.0.1:55875/api/commands/v1/invoke", source: hyper_util::client::legacy::Error(SendRequest, hyper::Error(BodyWrite, Os { code: 54, kind: ConnectionReset, message: "Connection reset by peer" })) }
+run 6: pass
+run 7: pass
+run 8: pass
+run 9: pass
+run 10: pass
+run 11: pass
+run 12: pass
+run 13: FAIL
+thread 'artifacts_are_immutable_scoped_bounded_and_recoverable' (17286730) panicked at crates/cli/tests/support/mod.rs:306:45:
+http send: reqwest::Error { kind: Request, url: "http://127.0.0.1:56399/api/commands/v1/invoke", source: hyper_util::client::legacy::Error(SendRequest, hyper::Error(BodyWrite, Os { code: 54, kind: ConnectionReset, message: "Connection reset by peer" })) }
+run 14: pass
+run 15: pass
+run 16: pass
+run 17: FAIL
+thread 'artifacts_are_immutable_scoped_bounded_and_recoverable' (17305553) panicked at crates/cli/tests/support/mod.rs:306:45:
+http send: reqwest::Error { kind: Request, url: "http://127.0.0.1:56676/api/commands/v1/invoke", source: hyper_util::client::legacy::Error(SendRequest, hyper::Error(BodyWrite, Os { code: 54, kind: ConnectionReset, message: "Connection reset by peer" })) }
+run 18: FAIL
+thread 'artifacts_are_immutable_scoped_bounded_and_recoverable' (17307388) panicked at crates/cli/tests/support/mod.rs:306:45:
+http send: reqwest::Error { kind: Request, url: "http://127.0.0.1:56729/api/commands/v1/invoke", source: hyper_util::client::legacy::Error(SendRequest, hyper::Error(BodyWrite, Os { code: 54, kind: ConnectionReset, message: "Connection reset by peer" })) }
+run 19: FAIL
+thread 'artifacts_are_immutable_scoped_bounded_and_recoverable' (17308027) panicked at crates/cli/tests/support/mod.rs:306:45:
+http send: reqwest::Error { kind: Request, url: "http://127.0.0.1:56776/api/commands/v1/invoke", source: hyper_util::client::legacy::Error(SendRequest, hyper::Error(BodyWrite, Os { code: 54, kind: ConnectionReset, message: "Connection reset by peer" })) }
+run 20: pass
+run 21: pass
+run 22: FAIL
+thread 'artifacts_are_immutable_scoped_bounded_and_recoverable' (17312498) panicked at crates/cli/tests/support/mod.rs:306:45:
+http send: reqwest::Error { kind: Request, url: "http://127.0.0.1:56887/api/commands/v1/invoke", source: hyper_util::client::legacy::Error(SendRequest, hyper::Error(BodyWrite, Os { code: 54, kind: ConnectionReset, message: "Connection reset by peer" })) }
+run 23: pass
+run 24: pass
+run 25: pass
+run 26: pass
+run 27: pass
+run 28: pass
+run 29: pass
+run 30: pass
+run 31: pass
+run 32: pass
+run 33: FAIL
+thread 'artifacts_are_immutable_scoped_bounded_and_recoverable' (17333023) panicked at crates/cli/tests/support/mod.rs:306:45:
+http send: reqwest::Error { kind: Request, url: "http://127.0.0.1:57522/api/commands/v1/invoke", source: hyper_util::client::legacy::Error(SendRequest, hyper::Error(BodyWrite, Os { code: 54, kind: ConnectionReset, message: "Connection reset by peer" })) }
+run 34: FAIL
+thread 'artifacts_are_immutable_scoped_bounded_and_recoverable' (17336735) panicked at crates/cli/tests/support/mod.rs:306:45:
+http send: reqwest::Error { kind: Request, url: "http://127.0.0.1:57555/api/commands/v1/invoke", source: hyper_util::client::legacy::Error(SendRequest, hyper::Error(BodyWrite, Os { code: 32, kind: BrokenPipe, message: "Broken pipe" })) }
+run 35: pass
+run 36: pass
+run 37: pass
+run 38: pass
+run 39: pass
+run 40: pass
+total=40 pass=32 fail=8
