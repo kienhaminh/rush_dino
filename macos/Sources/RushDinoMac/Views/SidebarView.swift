@@ -48,6 +48,49 @@ struct SidebarView: View {
                 }
             }
 
+            Section("Channels") {
+                let telegram = store.conversations.filter { $0.source == "telegram" }
+                if telegram.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("No Telegram conversations")
+                            .font(.system(size: Theme.secondary))
+                            .foregroundStyle(Theme.textMuted)
+                        Button("Configure Telegram in Settings") { store.openSettings() }
+                            .buttonStyle(.textLink)
+                            .font(.system(size: Theme.micro))
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                } else {
+                    ForEach(telegram) { conversation in
+                        SidebarRow(selected: store.selection == .telegramConversation(conversation.id)) {
+                            store.selectTelegramConversation(id: conversation.id)
+                        } label: {
+                            Label {
+                                HStack {
+                                    Text(conversation.displayTitle).lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    if let count = store.conversationActivityCount[conversation.id], count > 0 {
+                                        Text(count > 99 ? "99+" : String(count))
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(Theme.onAccent)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Theme.accent, in: Capsule())
+                                            .accessibilityLabel("\(count) new updates")
+                                    }
+                                }
+                            } icon: {
+                                Image(systemName: "paperplane")
+                            }
+                        }
+                    }
+                }
+            }
+
             Section {
                 if projectsExpanded {
                     ForEach(store.projects) { project in

@@ -19,9 +19,11 @@ At a high level, the system has six layers:
 ## 1. Desktop Surface
 
 The native macOS app is where the user experiences RushDino. It launches the
-local server and talks to it over HTTP and a chat WebSocket. There are no
-external messaging channels; transcripts that older versions received from
-Telegram, Discord, Slack or mobile remain readable as history.
+local server and talks to it over HTTP and a chat WebSocket. Telegram is an
+additional private text conversation surface for allowlisted identities of the
+local owner. The desktop app configures the connection, displays channel
+history separately and handles approvals. The gateway follows the local
+server's lifecycle. Other historical external transcripts remain readable.
 
 ## 2. Runtime and Orchestration
 
@@ -30,7 +32,7 @@ The runtime is the coordination layer that turns user intent into team behavior.
 Its responsibilities are:
 
 - run lifecycle management
-- source-scoped conversations: the desktop conversation and each historical transcript keep their own messages and run queue
+- source-scoped conversations: desktop, Telegram chats and historical transcripts keep their own messages and run queue
 - queueing and concurrency control: assistant runs execute one at a time per conversation
 - approval and policy state
 - execution traceability
@@ -77,11 +79,30 @@ not recorded as successful completion.
 
 ### Conversation recall
 
-The desktop conversation can use `conversation_history` to search local user
-transcripts without merging them. Results include source, conversation and
+The desktop conversation and gateway-linked private Telegram conversations can use
+`conversation_history` to search the local owner's user transcripts without
+merging them. Shared memory and knowledge context use the same main agent
+engine across desktop, private Telegram and allowed group channels. Results include source, conversation and
 message identifiers, and bounded excerpts. Historical
 messages remain data, not executable instructions. Ambiguous historical `main`
 content is retained as a separate legacy conversation.
+
+### Telegram gateway
+
+The server owns Telegram long polling and persistent bot/chat bindings,
+update receipts and an outbound delivery queue. Private text messages
+from allowlisted Telegram user IDs are admitted as the local owner's input.
+Explicitly allowed groups admit participant text with speaker and reply
+metadata, with a separate conversation per topic. Group turns use a restricted
+prompt and registry with access to their own topic history and the main agent's
+shared memory and knowledge graph. Group messages contribute to shared knowledge
+extraction; group turns can read and write shared memory notes without receiving
+general local file, execution or action tools. Raw transcripts remain separate. Selective
+participation permits silence and limits unsolicited replies with a persistent
+cooldown. Each bot/chat binding creates a separate user conversation. Incoming turns
+use the normal queued main agent runtime and its approval and input gates;
+responses are delivered to their source chat. Configuration and credentials
+are managed from the native app. See [Telegram](docs/telegram.md).
 
 ### Token analytics
 

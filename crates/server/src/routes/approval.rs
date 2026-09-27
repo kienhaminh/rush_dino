@@ -51,6 +51,7 @@ pub struct ApprovalAuditItem {
 #[serde(rename_all = "camelCase")]
 pub struct ApprovalsResponse {
     pub pending: Vec<ApprovalQueueItem>,
+    pub inputs: Vec<rushdino_agent::InputRequest>,
     pub recent: Vec<ApprovalAuditItem>,
     /// Pending command approvals; listed only to the signed operator.
     pub commands: Vec<serde_json::Value>,
@@ -135,6 +136,7 @@ pub async fn list_approvals(
 
     Ok(Json(ApprovalsResponse {
         pending,
+        inputs: state.input_gate.list_pending().await,
         recent,
         commands,
     }))

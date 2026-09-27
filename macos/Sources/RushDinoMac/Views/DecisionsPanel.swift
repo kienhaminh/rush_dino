@@ -61,9 +61,15 @@ struct DecisionsPanel: View {
                             }
                             .environment(\.accentYielded, approval.id != leadID)
                         }
-                        ForEach(store.pendingInputRequests) { request in
-                            InputRequestCard(request: request) { values in
-                                store.resolveInputRequest(request.requestId, values: values)
+                        ForEach(store.decisionInputRequests) { request in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("From \(store.decisionSource(request.conversationId))")
+                                    .font(.system(size: Theme.micro, weight: .medium))
+                                    .foregroundStyle(Theme.textMuted)
+                                    .padding(.leading, 4)
+                                InputRequestCard(request: request) { values in
+                                    store.resolveInputRequest(request.requestId, values: values)
+                                }
                             }
                             .environment(\.accentYielded, request.id != leadID)
                         }
@@ -78,7 +84,7 @@ struct DecisionsPanel: View {
 
     /// The first card holds the panel's one accent; every later card yields it.
     private var leadID: String? {
-        store.commandApprovals.first?.id ?? store.decisionApprovals.first?.id ?? store.pendingInputRequests.first?.id
+        store.commandApprovals.first?.id ?? store.decisionApprovals.first?.id ?? store.decisionInputRequests.first?.id
     }
 }
 

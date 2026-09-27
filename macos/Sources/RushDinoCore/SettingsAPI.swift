@@ -39,6 +39,7 @@ public enum CredentialKey: String, CaseIterable, Identifiable, Sendable {
     case braveAPIKey = "brave_api_key"
     case geminiAPIKey = "gemini_api_key"
     case typesafeAPIKey = "typesafe_api_key"
+    case telegramBotToken = "telegram_bot_token"
 
     public var id: String { rawValue }
 
@@ -55,6 +56,7 @@ public enum CredentialKey: String, CaseIterable, Identifiable, Sendable {
         case .braveAPIKey: "Brave Search API key"
         case .geminiAPIKey: "Gemini API key (images)"
         case .typesafeAPIKey: "TypeSafe API key"
+        case .telegramBotToken: "Telegram bot token"
         }
     }
 
@@ -62,6 +64,8 @@ public enum CredentialKey: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .typesafeAPIKey:
             "Jev sends conversation text, tool descriptions and redacted tool-call excerpts, and Memory and Knowledge Graph candidates to TypeSafe to select what to keep and use. The key is stored in credentials.toml."
+        case .telegramBotToken:
+            "Messages and agent replies pass through your Telegram bot while the local RushDino server is running. The token is stored in credentials.toml and never shown again."
         default:
             "Stored in credentials.toml, never shown again."
         }

@@ -169,6 +169,9 @@ struct RootView: View {
         switch store.selection {
         case .settings:
             SettingsView(store: store)
+        case .telegramConversation(let id):
+            TelegramConversationView(store: store, conversationID: id)
+                .id(id)
         case .conversation:
             ChatView(store: store)
         case .project(let id):

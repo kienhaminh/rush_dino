@@ -400,14 +400,16 @@ impl crate::engine::AgentEngine {
             self.prepare_assistant_turn(conversation_id, user_input, provider_name, model),
         )
         .await;
-        let (messages, user_msg_id, epoch_id) = match prepared {
+        let (messages, user_msg_id, epoch_id, is_telegram_group) = match prepared {
             Ok(prepared) => prepared,
             Err(err) => {
                 trace.finish_error(Some(&err.to_string()));
                 return Err(err);
             }
         };
-        trace.bind_epoch(&epoch_id);
+        if let Some(epoch_id) = epoch_id.as_deref() {
+            trace.bind_epoch(epoch_id);
+        }
         let history_ids = crate::epoch::history_ids(&messages);
 
         let (internal_tx, internal_rx) = mpsc::channel(128);
@@ -444,16 +446,26 @@ impl crate::engine::AgentEngine {
             model_override: Some(model.to_owned()),
             thinking_level: thinking_level_override
                 .unwrap_or_else(|| self.effective_thinking_level()),
+            tool_selection: if is_telegram_group {
+                rushdino_common::config::ToolSelection::Agent
+            } else {
+                self.config.tool_selection
+            },
             ..self.config.clone()
         };
         let provider = provider_override.unwrap_or_else(|| self.provider.clone());
+        let (tool_registry, session_ctx) = if is_telegram_group {
+            self.telegram_group_tooling()
+        } else {
+            (self.tool_registry.clone(), self.session_ctx.clone())
+        };
         let result = if ws_event_tx.is_some() {
             with_tool_execution_context(
                 tool_context,
                 run_react_loop_streaming(
                     provider.clone(),
-                    self.tool_registry.clone(),
-                    self.session_ctx.clone(),
+                    tool_registry,
+                    session_ctx,
                     messages,
                     &effective_config,
                     internal_tx,
@@ -467,8 +479,8 @@ impl crate::engine::AgentEngine {
                 tool_context,
                 run_react_loop(
                     provider,
-                    self.tool_registry.clone(),
-                    self.session_ctx.clone(),
+                    tool_registry,
+                    session_ctx,
                     messages,
                     &effective_config,
                     Some(internal_tx),
@@ -491,7 +503,9 @@ impl crate::engine::AgentEngine {
         if crate::epoch::history_compacted(&history_ids, &all_messages) {
             self.persist_compaction(&conversation_id, &history_ids, &user_msg_id, &all_messages)
                 .await?;
-            self.rebind_epoch(&conversation_id).await;
+            if !is_telegram_group {
+                self.rebind_epoch(&conversation_id).await;
+            }
         }
         crate::tracing::scope::within(
             Some(&trace),
@@ -501,6 +515,7 @@ impl crate::engine::AgentEngine {
                 &all_messages,
                 &response,
                 trace.as_ref(),
+                is_telegram_group,
             ),
         )
         .await?;
@@ -513,7 +528,8 @@ impl crate::engine::AgentEngine {
         user_input: &str,
         provider_name: &str,
         model: &str,
-    ) -> Result<(Vec<Message>, String, String)> {
+    ) -> Result<(Vec<Message>, String, Option<String>, bool)> {
+        let is_telegram_group = self.is_telegram_group_conversation(conversation_id).await?;
         let mut messages = self
             .conversation
             .context_messages(conversation_id, &format!("{provider_name}/{model}"))
@@ -524,32 +540,47 @@ impl crate::engine::AgentEngine {
             last.cache_breakpoint = Some(true);
         }
 
-        let epoch = self.conversation_epoch(conversation_id).await?;
-        messages.insert(0, epoch.system_message());
+        let epoch_id = if is_telegram_group {
+            messages.insert(0, self.telegram_group_system_message());
+            None
+        } else {
+            let epoch = self.conversation_epoch(conversation_id).await?;
+            messages.insert(0, epoch.system_message());
+            Some(epoch.id)
+        };
 
-        let (graph_context, memory_context) = tokio::join!(
-            self.build_graph_context_message(user_input, Some(conversation_id)),
-            self.build_memory_context_message(user_input)
-        );
-        let mut ephemeral_parts = Vec::new();
-        if let Some(graph_message) = graph_context {
-            if !graph_message.content.trim().is_empty() {
-                ephemeral_parts.push(graph_message.content);
-            }
-        }
-        if let Some(memory_message) = memory_context {
-            if !memory_message.content.trim().is_empty() {
-                ephemeral_parts.push(memory_message.content);
-            }
-        }
-        if !ephemeral_parts.is_empty() {
-            let mut ephem_msg = Message::new(
-                uuid::Uuid::new_v4().to_string(),
-                Role::User,
-                ephemeral_parts.join("\n\n"),
+        {
+            let metadata = is_telegram_group
+                .then(|| serde_json::from_str::<serde_json::Value>(user_input).ok())
+                .flatten();
+            let recall_query = metadata
+                .as_ref()
+                .and_then(|value| value["text"].as_str())
+                .unwrap_or(user_input);
+            let (graph_context, memory_context) = tokio::join!(
+                self.build_graph_context_message(recall_query, Some(conversation_id)),
+                self.build_memory_context_message(recall_query)
             );
-            ephem_msg.is_ephemeral = Some(true);
-            messages.push(ephem_msg);
+            let mut ephemeral_parts = Vec::new();
+            if let Some(graph_message) = graph_context {
+                if !graph_message.content.trim().is_empty() {
+                    ephemeral_parts.push(graph_message.content);
+                }
+            }
+            if let Some(memory_message) = memory_context {
+                if !memory_message.content.trim().is_empty() {
+                    ephemeral_parts.push(memory_message.content);
+                }
+            }
+            if !ephemeral_parts.is_empty() {
+                let mut ephem_msg = Message::new(
+                    uuid::Uuid::new_v4().to_string(),
+                    Role::User,
+                    ephemeral_parts.join("\n\n"),
+                );
+                ephem_msg.is_ephemeral = Some(true);
+                messages.push(ephem_msg);
+            }
         }
 
         let user_msg = user_message(user_input);
@@ -560,7 +591,7 @@ impl crate::engine::AgentEngine {
             .await;
         let user_msg_id = user_msg.id.clone();
         messages.push(user_msg);
-        Ok((messages, user_msg_id, epoch.id))
+        Ok((messages, user_msg_id, epoch_id, is_telegram_group))
     }
 
     async fn persist_compaction(
@@ -599,13 +630,23 @@ impl crate::engine::AgentEngine {
         all_messages: &[Message],
         response: &ChatResponse,
         trace: &crate::tracing::TraceContext,
+        is_telegram_group: bool,
     ) -> Result<()> {
+        let silent_group_turn = is_telegram_group
+            && response.content.trim() == crate::engine::telegram_groups::TELEGRAM_SILENT;
         let start = all_messages
             .iter()
             .position(|m| m.id == user_msg_id)
             .map_or(all_messages.len(), |i| i + 1);
         for message in &all_messages[start..] {
             if message.is_ephemeral == Some(true) {
+                continue;
+            }
+            if silent_group_turn
+                && message.role == Role::Assistant
+                && message.tool_calls.is_none()
+                && message.content.trim() == crate::engine::telegram_groups::TELEGRAM_SILENT
+            {
                 continue;
             }
             self.conversation

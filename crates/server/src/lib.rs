@@ -18,6 +18,7 @@ mod startup;
 pub mod state;
 pub mod suite_schedules;
 mod system_broker;
+mod telegram;
 mod trace_retention;
 mod usage_pricing;
 pub mod ws;
@@ -436,6 +437,7 @@ pub async fn build_app_with_state(
             axum::routing::delete(routes::skills::delete_skill),
         )
         .route("/api/mcp/status", get(routes::mcp::get_mcp_status))
+        .route("/api/telegram/status", get(telegram::status))
         .route(
             "/api/profiles/:id",
             axum::routing::put(routes::providers::update_profile)

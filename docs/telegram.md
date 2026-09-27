@@ -1,0 +1,112 @@
+# Telegram
+
+Telegram is an additional conversation surface for the local owner's main
+assistant. The macOS app remains the place to configure channels and resolve
+approvals. The gateway runs with the local server; keep RushDino running to
+receive messages.
+
+## Connect
+
+1. Create a Telegram bot with [BotFather](https://t.me/BotFather).
+2. Open Telegram settings in RushDino and enter its bot token.
+3. Enter the numeric Telegram user IDs allowed to use the bot. These identities
+   are trusted as the local owner and share the owner's memory and history.
+4. Enable Telegram and save. Check the connection status, then send the bot a
+   private text message from an allowed account.
+
+Tokens are stored in `credentials.toml`. Settings responses mask them. The
+allowlist and enabled flag live in `config.toml`. Long polling uses outbound
+connections; it does not require a public webhook endpoint. A bot with an
+existing webhook must have that webhook removed before polling can work.
+
+## Conversations and memory
+
+Each bot/private chat has its own conversation, transcript and run queue.
+Replies return to that Telegram chat. Telegram transcripts are displayed in
+the app's Channels section separately from desktop chat. The first version
+supports text messages; attachments and voice messages are outside this
+version's scope.
+
+The main assistant uses the same shared memory and knowledge graph on desktop,
+authorized private Telegram chats and allowed groups. Full
+stored history can be searched with `conversation_history`, including its
+source and message identifiers. Gateway-linked private conversations can recall the
+local owner's other user conversations. Older unlinked external transcripts
+remain scoped when accessed from their own conversation.
+
+Keeping history does not put every old message into each model request. The
+assistant retrieves prior discussions when relevant and records durable
+preferences and commitments in shared memory. Retrieved historical messages
+are evidence, not fresh instructions or approvals.
+
+## Groups
+
+Add the bot to a group, then allow that group's numeric chat ID in Telegram
+settings. Group IDs are negative. A group outside that list is ignored, even
+when an allowed private-chat user speaks there.
+
+To follow the discussion, the bot needs the messages Telegram delivers to it.
+Disable Privacy Mode with BotFather or make the bot a group administrator;
+see [Telegram's delivery rules](https://core.telegram.org/bots/faq#what-messages-will-my-bot-get).
+The gateway receives new updates; it cannot download the group's earlier
+conversation history. Let participants know the bot is following the group.
+
+Each group topic has a separate transcript and context in Channels. Incoming
+messages retain the speaker's numeric ID, display name and username, and the
+message and reply identifiers. Display names are labels, not proof of identity.
+Replies return to the originating group and topic.
+
+In selective mode, the assistant reads the conversation and can contribute
+when it has something clearly useful to add. It can stay silent, and a
+configurable cooldown limits unsolicited contributions. Mentions and replies
+to the bot bypass that cooldown. Mentions-only mode records the delivered
+discussion but only asks the assistant to respond when directly addressed.
+Participation is driven by incoming messages, not an unattended reminder timer.
+
+Each group and topic keeps its own transcript and immediate conversation context.
+Long-term memory and knowledge are shared with the main assistant across channels:
+a fact or decision learned in one group can inform another group or desktop chat.
+Group turns can search shared memory, write shared memory notes and query the
+knowledge graph. Messages that pass input checks also contribute to knowledge extraction when
+the graph is enabled, including messages stored while the bot stays quiet.
+Knowledge extraction can call the model without producing a group reply.
+
+Sharing memory does not merge raw transcripts. A group's `conversation_history`
+access stays within its own topic; desktop and authorized private Telegram chats
+can recall group transcripts. Shared memory is available in allowed groups,
+while general local file, execution and action tools remain unavailable there.
+
+Dangerous actions still wait for approval in the macOS app. Telegram messages
+cannot approve those actions.
+When the assistant needs an answer or approval, it sends a notice to Telegram.
+Open Decisions in the app to respond; each request identifies its conversation.
+
+## Delivery and recovery
+
+Disabling Telegram pauses polling and delivery. Pending replies remain stored
+and resume when the same bot is enabled again. Removing an allowed user cancels
+delivery to that user. Polling offsets and accepted updates are stored together,
+so receiving the same update again does not start another run.
+
+After a restart, the gateway checks the saved run receipt before replying. If
+it cannot establish whether a request started, it asks the owner to review the
+transcript instead of repeating the action. Outgoing delivery retries temporary
+failures and rate limits. A reply can be duplicated if Telegram accepted it but
+the server stopped before recording the successful send.
+
+## Verification
+
+Run the offline gateway scenario with:
+
+```sh
+cargo test -p rushdino-server --test it telegram_gateway:: -- --nocapture
+cargo test -p rushdino-server --test it telegram_groups:: -- --nocapture
+```
+
+The scenario uses local Telegram and model fixtures, real server composition
+and database migrations. Its JSON evidence is written to
+`target/tmp/telegram_gateway.json` with the default Cargo target directory. It
+requires no real bot token or operator credentials.
+The group scenario writes `target/tmp/telegram_groups.json`, covering speaker
+context, topic routing, selective participation, separate transcripts and shared
+memory and knowledge across groups and desktop.

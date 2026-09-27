@@ -55,6 +55,7 @@ enum SmokeTest {
             print("smoke: chat send answered with \(reply)")
             try await chatControlsRoundTrip(api)
             try await settingsRoundTrip(api)
+            try await telegramRoundTrip(api)
             try await autonomyRoundTrip(api)
             try await tokenAnalyticsRoundTrip(api)
             try await experimentsRoundTrip(api)

@@ -253,6 +253,14 @@ impl ServerServices {
             mcp_manager: mcp_manager.clone(),
             secret_vault,
         });
+        crate::telegram::spawn(
+            state.pool(),
+            state.runtime.clone(),
+            state.gate.clone(),
+            state.input_gate.clone(),
+            state.config_path.clone(),
+            state.credentials_path.clone(),
+        );
         crate::suite_schedules::spawn_suite_scheduler(state.clone());
         Ok(state)
     }

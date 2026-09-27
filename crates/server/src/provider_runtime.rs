@@ -85,6 +85,7 @@ pub fn collect_trace_secrets(credentials: &CredentialsConfig) -> Vec<String> {
         credentials.typesafe_api_key.as_ref(),
         credentials.gemini_api_key.as_ref(),
         credentials.api_secret.as_ref(),
+        credentials.telegram_bot_token.as_ref(),
     ] {
         if let Some(value) = key.map(|s| s.trim()).filter(|v| !v.is_empty()) {
             secrets.push(value.to_owned());
@@ -195,7 +196,8 @@ pub async fn refresh_runtime_from_disk(
     mcp_manager: Option<&McpManager>,
 ) -> Result<()> {
     let config = Arc::new(AppConfig::load_from_path(runtime.config_path())?);
-    let mut credentials = CredentialsConfig::load_from_path(runtime.credentials_path())?;
+    let mut credentials =
+        CredentialsConfig::load_from_path(runtime.credentials_path())?.with_env_fallbacks();
     let mut status = runtime_status_from_config(config.as_ref(), &credentials);
     let resolve_res = resolve_default_profile_provider(
         config.as_ref(),

@@ -22,6 +22,7 @@ struct SettingsView: View {
                     }
                     general
                     aiProviders(settings)
+                    TelegramSettingsSection(store: store, settings: settings)
                     codingAgents
                     apiKeys(settings)
                     security(settings)

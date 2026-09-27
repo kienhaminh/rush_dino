@@ -37,6 +37,8 @@ mod provider_routes;
 mod runtime_clock;
 mod spend_cap;
 mod system_smoke;
+mod telegram_gateway;
+mod telegram_groups;
 mod tool_discovery;
 mod trace_analytics;
 mod trace_autonomous;

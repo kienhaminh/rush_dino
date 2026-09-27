@@ -1,3 +1,6 @@
+#[path = "engine_telegram_groups.rs"]
+pub(crate) mod telegram_groups;
+
 use std::{
     collections::HashMap,
     sync::{Arc, RwLock},
@@ -77,6 +80,7 @@ pub struct AssistantRunOutput {
 
 pub struct AgentEngine {
     pub(crate) provider: Arc<Provider>,
+    pub(crate) pool: Arc<sqlx::SqlitePool>,
     pub(crate) conversation: Arc<ConversationManager>,
     pub tool_registry: Arc<ToolRegistry>,
     pub(crate) memory: Arc<MemoryManager>,
@@ -226,6 +230,7 @@ impl AgentEngine {
 
         Ok(Self {
             provider,
+            pool: deps.pool,
             conversation: deps.conversation,
             tool_registry: deps.tool_registry,
             memory: deps.memory,

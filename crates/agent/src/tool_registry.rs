@@ -225,6 +225,24 @@ impl SessionToolContext {
         }
     }
 
+    /// Creates a context with only the named built-in tools and no discovery,
+    /// external tools, tool selection, or tool evaluation.
+    pub fn restricted_to(&self, allowed: &[&str]) -> Self {
+        Self {
+            tools: self
+                .tools
+                .iter()
+                .filter(|tool| allowed.contains(&tool.name()))
+                .cloned()
+                .collect(),
+            external: None,
+            discovery: None,
+            jev: None,
+            tool_metrics: None,
+            tool_discovery: false,
+        }
+    }
+
     pub fn with_tool_metrics(
         mut self,
         store: Arc<crate::tool_call_metrics::ToolCallMetricsStore>,

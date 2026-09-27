@@ -414,6 +414,118 @@ impl Default for KnowledgeGraphConfig {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct TelegramConfig {
+    pub enabled: bool,
+    pub allowed_user_ids: Vec<i64>,
+    pub api_base_url: String,
+    pub allowed_group_ids: Vec<i64>,
+    pub group_response_mode: TelegramGroupResponseMode,
+    pub group_cooldown_secs: u64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TelegramGroupResponseMode {
+    #[default]
+    Selective,
+    MentionsOnly,
+}
+
+impl Default for TelegramConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            allowed_user_ids: Vec::new(),
+            api_base_url: "https://api.telegram.org".to_owned(),
+            allowed_group_ids: Vec::new(),
+            group_response_mode: TelegramGroupResponseMode::Selective,
+            group_cooldown_secs: 60,
+        }
+    }
+}
+
+impl TelegramConfig {
+    pub fn validate(&self) -> crate::Result<()> {
+        if self.enabled && self.allowed_user_ids.is_empty() && self.allowed_group_ids.is_empty() {
+            return Err(crate::AppError::Validation(
+                "telegram.allowed_user_ids or telegram.allowed_group_ids must contain an allowed destination when Telegram is enabled".to_owned(),
+            ));
+        }
+        if self
+            .allowed_user_ids
+            .iter()
+            .any(|id| *id <= 0 || *id > 4_503_599_627_370_495)
+        {
+            return Err(crate::AppError::Validation(
+                "telegram.allowed_user_ids must contain positive Telegram user IDs no larger than 2^52-1".to_owned(),
+            ));
+        }
+        if self
+            .allowed_group_ids
+            .iter()
+            .any(|id| *id >= 0 || *id < -4_503_599_627_370_495)
+        {
+            return Err(crate::AppError::Validation(
+                "telegram.allowed_group_ids must contain negative Telegram group IDs no smaller than -(2^52-1)".to_owned(),
+            ));
+        }
+        if !(10..=3_600).contains(&self.group_cooldown_secs) {
+            return Err(crate::AppError::Validation(
+                "telegram.group_cooldown_secs must be between 10 and 3600 seconds".to_owned(),
+            ));
+        }
+
+        let parsed = reqwest::Url::parse(self.api_base_url.trim()).map_err(|_| {
+            crate::AppError::Validation("telegram.api_base_url is invalid".to_owned())
+        })?;
+        let local_http = parsed.scheme() == "http"
+            && (parsed.host_str() == Some("localhost")
+                || parsed
+                    .host_str()
+                    .and_then(|host| host.parse::<std::net::IpAddr>().ok())
+                    .is_some_and(|ip| ip.is_loopback()));
+        let official_https = parsed.scheme() == "https"
+            && parsed.host_str() == Some("api.telegram.org")
+            && parsed.port_or_known_default() == Some(443);
+        if (!local_http && !official_https)
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+            || !matches!(parsed.path(), "" | "/")
+        {
+            return Err(crate::AppError::Validation(
+                "telegram.api_base_url must be https://api.telegram.org or an HTTP loopback URL"
+                    .to_owned(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub fn validate_telegram_bot_token(token: &str) -> crate::Result<()> {
+    let Some((bot_id, secret)) = token.trim().split_once(':') else {
+        return Err(crate::AppError::Validation(
+            "credentials.telegram_bot_token is not a valid Telegram bot token".to_owned(),
+        ));
+    };
+    let parsed_bot_id = bot_id.parse::<u64>().ok();
+    if parsed_bot_id.is_none_or(|id| id == 0 || id > 4_503_599_627_370_495)
+        || secret.len() < 20
+        || secret.len() > 128
+        || !secret
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        return Err(crate::AppError::Validation(
+            "credentials.telegram_bot_token is not a valid Telegram bot token".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub host: String,
@@ -457,6 +569,8 @@ pub struct AppConfig {
     pub compaction: CompactionConfig,
     #[serde(default)]
     pub commands: CommandsConfig,
+    #[serde(default)]
+    pub telegram: TelegramConfig,
 }
 
 impl Default for AppConfig {
@@ -497,6 +611,7 @@ impl Default for AppConfig {
             capabilities: CapabilitiesConfig::default(),
             compaction: CompactionConfig::default(),
             commands: CommandsConfig::default(),
+            telegram: TelegramConfig::default(),
         }
     }
 }
@@ -513,6 +628,8 @@ pub struct CredentialsConfig {
     pub gemini_api_key: Option<String>,
     /// HMAC-SHA256 API secret (hex-encoded 256-bit key).  Generated on `rushdino init`.
     pub api_secret: Option<String>,
+    #[serde(default)]
+    pub telegram_bot_token: Option<String>,
 }
 
 impl CredentialsConfig {
@@ -746,7 +863,8 @@ impl CredentialsConfig {
 
     /// Fill in missing credential values from well-known environment variables.
     /// Call this after `load` / `load_from_path` to support `BRAVE_API_KEY`,
-    /// `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` env vars as
+    /// `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, and
+    /// `TELEGRAM_BOT_TOKEN` env vars as
     /// fallbacks when `credentials.toml` doesn't contain them.
     pub fn with_env_fallbacks(mut self) -> Self {
         let env_fallback = |field: &mut Option<String>, var: &str| {
@@ -763,6 +881,7 @@ impl CredentialsConfig {
         env_fallback(&mut self.openai_api_key, "OPENAI_API_KEY");
         env_fallback(&mut self.anthropic_api_key, "ANTHROPIC_API_KEY");
         env_fallback(&mut self.gemini_api_key, "GEMINI_API_KEY");
+        env_fallback(&mut self.telegram_bot_token, "TELEGRAM_BOT_TOKEN");
         if let Ok(secret) = std::env::var("RUSH_DINO_API_SECRET") {
             if !secret.is_empty() {
                 self.api_secret = Some(secret);
