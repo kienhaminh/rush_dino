@@ -43,6 +43,41 @@ One execution of a Plan, with or without a Playbook; a scheduled run admits a ne
 **Activity**:
 Any piece of work visible on a Project: a direct delegation or a Run.
 
+### Specs and documents
+
+**Spec**:
+A living Document stating the goal, scope, and acceptance criteria of one feature or area of a Project; its approved revision constrains Plans and supplies the Verifier's criteria.
+_Avoid_: Requirements doc, PRD, ticket
+
+**Spec revision**:
+One immutable version of a Spec; a change request that alters an approved Spec is proposed as a new revision, and each Activity records the revisions it worked against.
+_Avoid_: Change proposal, delta
+
+**Spec drift**:
+An Issue raised when a Run's output departs from an approved Spec revision it touched without a new revision.
+
+**Document**:
+A file the operator or an agent writes on purpose (Spec, decision, research note, upload) and that a Project treats as a source of truth.
+_Avoid_: Knowledge, note
+
+**Glossary**:
+The one Document per Project that defines its canonical terms; always pinned.
+
+**Decision**:
+A Document recording a hard-to-reverse choice, its alternatives, and why; agents write it without approval and the operator can revert it.
+_Avoid_: ADR (inside a Project)
+
+**Library**:
+A Project's collection of Documents: a RushDino-managed folder agents write to, plus linked Project folders agents only read from.
+_Avoid_: Docs store, knowledge base
+
+**Pinned Document**:
+A Document every agent working in the Project loads into context at each Epoch boundary; approved Specs of the current Activity are pinned automatically.
+
+**Knowledge**:
+Facts and relations extracted automatically from conversations, Runs, and Documents; derived, so it can be stale or wrong and never overrides a Document.
+_Avoid_: Document, memory
+
 ### Quality and improvement
 
 **Verifier**:
