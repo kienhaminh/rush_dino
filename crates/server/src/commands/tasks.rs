@@ -72,6 +72,8 @@ pub(crate) struct NewInvocation<'a> {
     pub principal: &'a str,
     pub reserve: bool,
     pub release: Option<Release<'a>>,
+    /// The trace and parent span the caller runs under, if it carries one.
+    pub trace: Option<(&'a str, &'a str)>,
 }
 
 pub(crate) struct Release<'a> {
@@ -513,6 +515,7 @@ impl TaskStore {
             principal,
             reserve,
             release,
+            trace,
         } = new;
         let started = std::time::Instant::now();
         loop {
@@ -637,8 +640,8 @@ impl TaskStore {
             );
             sqlx::query(
                 "INSERT INTO command_invocations (task_id, request_id, invocation_id, command_id, \
-                 contract_version, payload_digest, principal, state, created_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, 'admitted', ?)",
+                 contract_version, payload_digest, principal, state, created_at, trace_id, \
+                 parent_span_id) VALUES (?, ?, ?, ?, ?, ?, ?, 'admitted', ?, ?, ?)",
             )
             .bind(task_id)
             .bind(request_id)
@@ -648,6 +651,8 @@ impl TaskStore {
             .bind(digest)
             .bind(principal)
             .bind(now())
+            .bind(trace.map(|(trace, _)| trace))
+            .bind(trace.map(|(_, span)| span))
             .execute(&mut *tx)
             .await
             .map_err(store_error)?;

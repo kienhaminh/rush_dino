@@ -103,6 +103,18 @@ pub async fn build_app_with_state(
             "/api/commands/v1/receipts/:request_id",
             get(commands::http::receipt),
         )
+        .route(
+            "/api/commands/v1/tasks/:task_id/events",
+            get(commands::http::task_events),
+        )
+        .route(
+            "/api/commands/v1/tasks/:task_id/executions/:execution_id",
+            get(commands::http::task_execution),
+        )
+        .route(
+            "/api/commands/v1/tasks/:task_id/artifacts/:artifact_id",
+            get(commands::http::task_artifact),
+        )
         .route("/api/chat", post(routes::chat::chat))
         .route("/api/ws/chat", get(ws::ws_chat))
         .route(

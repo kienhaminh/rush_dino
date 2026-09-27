@@ -250,3 +250,119 @@ pub async fn receipt(
         Err(error) => respond(CommandResult::failed(None, None, Some(request_id), error)),
     }
 }
+
+/// Operator-only inspection; a task credential never reads an event feed,
+/// not even its own.
+async fn inspector(
+    state: &AppState,
+    principal: &Option<Extension<AuthenticatedOperator>>,
+    headers: &HeaderMap,
+) -> Result<(), Response> {
+    match caller(state, principal, headers).await? {
+        Caller::Operator => Ok(()),
+        _ => Err(rejected(CommandError::new(
+            ErrorCode::CapabilityDenied,
+            "only the operator inspects task executions",
+        ))),
+    }
+}
+
+fn inspected(outcome: Result<Value, CommandError>) -> Response {
+    match outcome {
+        Ok(view) => Json(view).into_response(),
+        Err(error) => rejected(error),
+    }
+}
+
+fn number(query: &HashMap<String, String>, key: &str) -> Result<Option<u64>, CommandError> {
+    query
+        .get(key)
+        .map(|raw| {
+            raw.parse::<u64>()
+                .map_err(|_| CommandError::invalid(format!("{key} must be a non-negative integer")))
+        })
+        .transpose()
+}
+
+/// `GET /api/commands/v1/tasks/:task_id/events` — events after `cursor`.
+pub async fn task_events(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    headers: HeaderMap,
+    Path(task_id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    if let Err(response) = inspector(&state, &principal, &headers).await {
+        return response;
+    }
+    let outcome = async {
+        let cursor = number(&query, "cursor")?.unwrap_or(0);
+        let limit = number(&query, "limit")?;
+        state
+            .commands
+            .task_events(
+                &task_id,
+                i64::try_from(cursor).unwrap_or(i64::MAX),
+                limit.map(|l| i64::try_from(l).unwrap_or(i64::MAX)),
+            )
+            .await
+    }
+    .await;
+    inspected(outcome)
+}
+
+/// `GET /api/commands/v1/tasks/:task_id/executions/:execution_id`.
+pub async fn task_execution(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    headers: HeaderMap,
+    Path((task_id, execution_id)): Path<(String, String)>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    if let Err(response) = inspector(&state, &principal, &headers).await {
+        return response;
+    }
+    let outcome = async {
+        let offsets = (
+            number(&query, "stdoutOffset")?.unwrap_or(0),
+            number(&query, "stderrOffset")?.unwrap_or(0),
+        );
+        state
+            .commands
+            .inspect_execution(
+                &task_id,
+                &execution_id,
+                offsets,
+                number(&query, "maxBytes")?,
+            )
+            .await
+    }
+    .await;
+    inspected(outcome)
+}
+
+/// `GET /api/commands/v1/tasks/:task_id/artifacts/:artifact_id`.
+pub async fn task_artifact(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    headers: HeaderMap,
+    Path((task_id, artifact_id)): Path<(String, String)>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    if let Err(response) = inspector(&state, &principal, &headers).await {
+        return response;
+    }
+    let outcome = async {
+        state
+            .commands
+            .inspect_artifact(
+                &task_id,
+                &artifact_id,
+                number(&query, "offsetBytes")?,
+                number(&query, "maxBytes")?,
+            )
+            .await
+    }
+    .await;
+    inspected(outcome)
+}

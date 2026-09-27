@@ -86,7 +86,7 @@ A21 events read from cursor 0 in pages, again after a restart and resumed from a
 A21 another task's credential cannot read the task's events, trace or artifacts; the operator route refuses a mismatched task pair\n\
 A21 command, script and process spans join the run's trace with project, conversation and Epoch attribution; events carry the same trace and span IDs\n\
 addendum stop requested and cleanup in progress are recorded before a confirmed stop; a corrupt journal leaves unknown with unconfirmed cleanup until an operator reconciles\n\
-addendum purged spans and a one-slot span buffer leave events, receipts and reconciliation history intact\n\
+addendum purging a trace's span rows leaves events, receipts, detail and reconciliation history intact; the one-slot span buffer run records its drop count\n\
 addendum events, spans, detail views and WebSocket frames carry no credentials, argv secrets or task tokens; output bounds survive\n\
 activity a command task run lists its task and execution counts\n";
 
@@ -189,7 +189,10 @@ async fn events_after(http: &Http, task: &str, cursor: i64, limit: u32) -> Vec<V
 }
 
 fn cursors(events: &[Value]) -> Vec<i64> {
-    events.iter().map(|e| e["cursor"].as_i64().unwrap()).collect()
+    events
+        .iter()
+        .map(|e| e["cursor"].as_i64().unwrap())
+        .collect()
 }
 
 fn strictly_increasing(events: &[Value]) {
@@ -353,6 +356,39 @@ async fn settled_state(db: &SqlitePool, id: &str) -> Value {
 
 fn sv_home(home: &Path, task: &str) -> PathBuf {
     home.join("sv").join(&sha(task.as_bytes())[..16])
+}
+
+/// The PID of the Supervisor serving `task`, by its home in `ps`.
+fn sv_pid(home: &Path, task: &str) -> Option<i32> {
+    let needle = sv_home(home, task).display().to_string();
+    let out = std::process::Command::new("/bin/ps")
+        .args(["-axo", "pid=,args="])
+        .output()
+        .expect("ps");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find(|l| l.contains("rushdino-supervisor") && l.contains(" serve ") && l.contains(&needle))
+        .and_then(|l| l.split_whitespace().next()?.parse().ok())
+}
+
+extern "C" {
+    #[link_name = "kill"]
+    fn libc_kill(pid: i32, signal: i32) -> i32;
+}
+
+/// SIGKILLs the Supervisor serving `task`, as a combined server and
+/// Supervisor loss.
+async fn kill_supervisor(home: &Path, task: &str) -> i32 {
+    let pid = sv_pid(home, task).expect("a Supervisor serves the task");
+    // SAFETY: SIGKILL to a Supervisor this test found by its home.
+    unsafe { libc_kill(pid, 9) };
+    let started = Instant::now();
+    // SAFETY: signal 0 only checks existence.
+    while unsafe { libc_kill(pid, 0) } == 0 {
+        assert!(started.elapsed() < Duration::from_secs(5), "{pid} survived");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    pid
 }
 
 /// Harness rescue by argv; never part of the contract under test.
@@ -546,7 +582,10 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
     let last_child = child_states.last().unwrap();
     assert_eq!(last_child["state"], "failed", "{last_child}");
     assert_eq!(last_child["detail"]["exitCode"], 3, "{last_child}");
-    assert_eq!(states_of(&a09_events, &script_id).last().unwrap()["state"], "succeeded");
+    assert_eq!(
+        states_of(&a09_events, &script_id).last().unwrap()["state"],
+        "succeeded"
+    );
     let calls: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM command_script_calls WHERE execution_id = ?")
             .bind(&script_id)
@@ -554,7 +593,11 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
             .await
             .unwrap();
     let script_calls = of_kind(&a09_events, "script.call");
-    assert_eq!(script_calls.len() as i64, calls * 2, "pending + settled per call");
+    assert_eq!(
+        script_calls.len() as i64,
+        calls * 2,
+        "pending + settled per call"
+    );
     assert!(script_calls
         .iter()
         .all(|e| e["parentExecutionId"] == script_id.as_str()));
@@ -584,14 +627,21 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
     );
     assert_eq!(script_span["kind"], "script");
     assert_eq!(script_span["status"], "ok");
-    assert_eq!(script_span["attributes"]["failedChildren"], 2, "{script_span}");
+    assert_eq!(
+        script_span["attributes"]["failedChildren"], 2,
+        "{script_span}"
+    );
     let script_command = tree
         .get(script_span["parentSpanId"].as_str().expect("script parent"))
         .expect("exec.script command span");
     assert_eq!(script_command["kind"], "command");
     assert_eq!(script_command["name"], "exec.script");
     let agent_parent = tree
-        .get(script_command["parentSpanId"].as_str().expect("command parent"))
+        .get(
+            script_command["parentSpanId"]
+                .as_str()
+                .expect("command parent"),
+        )
         .expect("the run's request span");
     assert_eq!(agent_parent["kind"], "request");
     assert_eq!(child_span["kind"], "process");
@@ -610,7 +660,10 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
     for event in &a09_events {
         assert_eq!(event["traceId"], trace.as_str(), "{event}");
         let span = event["spanId"].as_str().expect("span id");
-        assert!(tree.contains_key(span), "event span {span} not in the trace");
+        assert!(
+            tree.contains_key(span),
+            "event span {span} not in the trace"
+        );
     }
     let (status, trace_view) = http.get(&format!("/api/traces/{trace}")).await;
     assert_eq!(status, 200, "{trace_view}");
@@ -672,28 +725,47 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
     // --- A21: cross-task access is denied at every seam.
     let oh = other.http(port);
     let (status, cross) = call(&oh, "artifact.get", &rid(), json!({"artifactId": note_id})).await;
-    ev.record("A21.cross-artifact", "http", json!({"status": status, "body": cross}));
+    ev.record(
+        "A21.cross-artifact",
+        "http",
+        json!({"status": status, "body": cross}),
+    );
     assert_eq!(status, 404, "{cross}");
     assert_error(&cross, "not_found");
     let (status, cross) = oh
         .get(&format!("/api/commands/v1/tasks/{}/events", a09.id))
         .await;
-    ev.record("A21.cross-events", "http", json!({"status": status, "body": cross}));
+    ev.record(
+        "A21.cross-events",
+        "http",
+        json!({"status": status, "body": cross}),
+    );
     assert_eq!(status, 403, "{cross}");
     assert_error(&cross, "capability_denied");
     let (status, cross) = oh
         .get(&format!("/api/commands/v1/tasks/{}/events", other.id))
         .await;
-    assert_eq!(status, 403, "a task reads no event feed, even its own: {cross}");
+    assert_eq!(
+        status, 403,
+        "a task reads no event feed, even its own: {cross}"
+    );
     let (status, cross) = oh.get(&format!("/api/traces/{trace}")).await;
-    ev.record("A21.cross-trace", "http", json!({"status": status, "body": cross}));
+    ev.record(
+        "A21.cross-trace",
+        "http",
+        json!({"status": status, "body": cross}),
+    );
     assert_eq!(status, 403, "{cross}");
     for path in [
         format!("/api/commands/v1/tasks/{}/artifacts/{note_id}", other.id),
         format!("/api/commands/v1/tasks/{}/executions/{script_id}", other.id),
     ] {
         let (status, mismatched) = http.get(&path).await;
-        ev.record("A21.mismatched-pair", "http", json!({"path": path, "status": status, "body": mismatched}));
+        ev.record(
+            "A21.mismatched-pair",
+            "http",
+            json!({"path": path, "status": status, "body": mismatched}),
+        );
         assert_eq!(status, 404, "{mismatched}");
         assert_error(&mismatched, "not_found");
     }
@@ -751,7 +823,9 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
     let held_states = states_of(&stop_events, &held);
     let requested = held_states
         .iter()
-        .position(|e| e["detail"]["stopRequestedAt"].is_string() && e["detail"]["cleanup"] == "stopping")
+        .position(|e| {
+            e["detail"]["stopRequestedAt"].is_string() && e["detail"]["cleanup"] == "stopping"
+        })
         .expect("a stop requested / cleaning up step");
     let confirmed = held_states
         .iter()
@@ -759,9 +833,12 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
         .expect("a confirmed stop step");
     assert!(requested < confirmed, "{held_states:?}");
     assert_eq!(held_states[confirmed]["state"], "cancelled");
-    assert!(held_states[..confirmed]
-        .iter()
-        .all(|e| e["state"] != "cancelled"), "cancelled shown before a confirmed stop");
+    assert!(
+        held_states[..confirmed]
+            .iter()
+            .all(|e| e["state"] != "cancelled"),
+        "cancelled shown before a confirmed stop"
+    );
     assert_eq!(held_states[confirmed]["detail"]["stopReason"], "cancel");
     let last_stop_cursor = stop_events.last().unwrap()["cursor"].as_i64().unwrap();
     frames_seen.extend(frames_until(&mut socket, &stop.id, last_stop_cursor).await);
@@ -788,6 +865,13 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
         .as_i64()
         .unwrap();
     server.stop().await;
+    let killed = kill_supervisor(&home, &unknown.id).await;
+    ev.record(
+        "unknown.supervisor-killed",
+        "process",
+        json!({"pid": killed}),
+    );
+    until_growing(&tick).await;
     let journal = sv_home(&home, &unknown.id).join("journal.jsonl");
     let mut bytes = std::fs::read(&journal).unwrap();
     let at = bytes.iter().position(|b| *b == b'"').unwrap() + 3;
@@ -820,10 +904,15 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
         .await
         .remove(&lost)
         .expect("unknown span");
-    assert_eq!(lost_span["retentionPin"], 1, "an unknown span is pinned: {lost_span}");
+    assert_eq!(
+        lost_span["retentionPin"], 1,
+        "an unknown span is pinned: {lost_span}"
+    );
 
     let rescued = rescue(tick.to_str().unwrap());
-    let version = execution_state(&db, &lost).await["version"].as_i64().unwrap();
+    let version = execution_state(&db, &lost).await["version"]
+        .as_i64()
+        .unwrap();
     let (status, abandoned) = call(
         &http,
         "execution.reconcile",
@@ -832,7 +921,11 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
                "disposition": "abandoned", "evidence": [{"kind": "supervisor"}]}),
     )
     .await;
-    ev.record("unknown.reconciled", "http", json!({"status": status, "body": abandoned}));
+    ev.record(
+        "unknown.reconciled",
+        "http",
+        json!({"status": status, "body": abandoned}),
+    );
     assert_eq!(status, 200, "{abandoned}");
     assert_eq!(abandoned["data"]["outcome"], "abandoned_unknown");
     let reconciled = events_after(&http, &unknown.id, 0, 100).await;
@@ -850,7 +943,10 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
 
     // --- Reconnect after the restart: resume from a middle cursor.
     let full = events_after(&http, &stop.id, 0, 100).await;
-    assert_eq!(full, before_restart, "stored events are stable across restarts");
+    assert_eq!(
+        full, before_restart,
+        "stored events are stable across restarts"
+    );
     let resumed = events_after(&http, &stop.id, middle, 2).await;
     let joined: Vec<Value> = before_restart
         .iter()
@@ -858,7 +954,10 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
         .cloned()
         .chain(resumed.iter().cloned())
         .collect();
-    assert_eq!(joined, full, "no missing or duplicate steps across the reconnect");
+    assert_eq!(
+        joined, full,
+        "no missing or duplicate steps across the reconnect"
+    );
     ev.record(
         "A21.reconnect",
         "http",
@@ -906,10 +1005,17 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
     assert_eq!(status, 200, "{detail}");
     assert_eq!(detail["execution"]["script"]["failedChildren"], 2);
     let (status, detail) = http
-        .get(&format!("/api/commands/v1/tasks/{}/executions/{lost}", unknown.id))
+        .get(&format!(
+            "/api/commands/v1/tasks/{}/executions/{lost}",
+            unknown.id
+        ))
         .await;
     assert_eq!(status, 200, "{detail}");
-    assert_eq!(detail["reconciliations"].as_array().unwrap().len(), 1, "{detail}");
+    assert_eq!(
+        detail["reconciliations"].as_array().unwrap().len(),
+        1,
+        "{detail}"
+    );
     ev.record(
         "spans.lossy",
         "db",
@@ -937,7 +1043,12 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
         assert!(leaks(&text).is_empty(), "{label} leak {:?}", leaks(&text));
     }
     for frame in &frames_seen {
-        let keys: BTreeSet<&str> = frame.as_object().unwrap().keys().map(String::as_str).collect();
+        let keys: BTreeSet<&str> = frame
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
         assert_eq!(
             keys,
             BTreeSet::from(["type", "task_id", "conversation_id", "cursor"]),
