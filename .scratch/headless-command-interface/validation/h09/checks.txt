@@ -1,12 +1,12 @@
-# Gate output at 40f597c0 (cargo check / clippy / test tails)
+# Gate output at bc237f93 (cargo check / clippy / test tails)
 $ cargo check --workspace
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.56s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.62s
 $ cargo clippy --workspace -- -D warnings
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.26s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.37s
 $ cargo test --workspace --no-fail-fast
 test processes_launch_contained_once_with_durable_handles ... ok
 test sessions_take_input_and_every_trigger_stops_all_descendants ... ok
 test control_channel_admits_only_the_current_task_generation ... ok
 aggregate: 484 passed; 0 failed
-$ cargo test -p rushdino-cli --test process_sessions (three consecutive runs before recording)
-3 of 3 passed at 11f6c318 (before the catalog-text-only commit 40f597c0): 80.6s, 80.4s, 80.5s
+$ cargo test -p rushdino-cli --test process_sessions (repeat runs)
+3 of 3 passed at 11f6c318 (80.6s, 80.4s, 80.5s); 2 of 2 passed with bc237f93's assertions (80.0s standalone, plus the gate run above)
