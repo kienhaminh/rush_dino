@@ -66,6 +66,7 @@ final class AppStore {
     var chatBusy = false
     /// Server-wide pending approvals, shown in the Decisions panel.
     var approvalQueue: [ApprovalQueueItem] = []
+    var commandApprovals: [CommandApproval] = []
     var decisionsVisible = true
     @ObservationIgnored var decisionsPollingTask: Task<Void, Never>?
 
@@ -595,6 +596,8 @@ final class AppStore {
         case .approvalResolved(let requestId):
             pendingApprovals.removeAll { $0.requestId == requestId }
             approvalQueue.removeAll { $0.requestId == requestId }
+        case .commandApprovalChanged:
+            Task { await loadDecisions() }
         case .inputRequest(let request):
             if !pendingInputRequests.contains(where: { $0.requestId == request.requestId }) {
                 pendingInputRequests.append(request)

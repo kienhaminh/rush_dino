@@ -30,7 +30,7 @@ extension AppStore {
         return socketOnly + queued
     }
 
-    var decisionCount: Int { decisionApprovals.count + pendingInputRequests.count }
+    var decisionCount: Int { commandApprovals.count + decisionApprovals.count + pendingInputRequests.count }
 
     /// Where a decision came from, for its card.
     func decisionSource(_ conversationID: String?) -> String {
@@ -39,10 +39,33 @@ extension AppStore {
     }
 
     func loadDecisions() async {
+        guard let api, let queue = try? await api.getJSON("/api/approvals") else { return }
+        if let pending = queue["pending"] {
+            let data = (try? JSONEncoder().encode(pending)) ?? Data()
+            approvalQueue = (try? JSONDecoder().decode([ApprovalQueueItem].self, from: data)) ?? approvalQueue
+        }
+        if let commands = queue["commands"] {
+            let data = (try? JSONEncoder().encode(commands)) ?? Data()
+            commandApprovals = (try? JSONDecoder().decode([CommandApproval].self, from: data)) ?? commandApprovals
+        }
+    }
+
+    /// Resolves at the displayed version; a changed request is reloaded
+    /// rather than approved blind.
+    func decide(_ approval: CommandApproval, approved: Bool) {
         guard let api else { return }
-        guard let pending = try? await api.getJSON("/api/approvals")["pending"] else { return }
-        let data = (try? JSONEncoder().encode(pending)) ?? Data()
-        approvalQueue = (try? JSONDecoder().decode([ApprovalQueueItem].self, from: data)) ?? approvalQueue
+        commandApprovals.removeAll { $0.id == approval.id }
+        let envelope = approval.resolveEnvelope(requestID: UUID().uuidString, approved: approved)
+        Task {
+            do {
+                try await api.send("POST", "/api/commands/v1/invoke", body: envelope)
+            } catch let failure as APIError where failure.statusCode == 409 {
+                self.error = "The request changed before your decision; review it again."
+            } catch {
+                self.error = "Could not send the decision: \(error.localizedDescription)"
+            }
+            await loadDecisions()
+        }
     }
 
     /// Approvals from other conversations raise no event on this socket, so poll.
