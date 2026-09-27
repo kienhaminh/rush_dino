@@ -1,0 +1,22 @@
+{
+  "arch": "aarch64",
+  "backends": {
+    "process_supervisor": "not used",
+    "workspace": "in-process descriptor-relative writes; no Git invoked on the target"
+  },
+  "catalogHash": "sha256:ad066c8a903eefa3396da7fd6220a4398d7db5b6151ecf9d13f83cd8344e8a56",
+  "catalogVersion": 1,
+  "commit": "391f2322671966815938ce040008e0cf82d41fe2",
+  "events": 28,
+  "fixtureTreeSha256": "ba71d42ff0fad7504621bc94a5574ecf725b8f97a2b37e1da5360a4338540621",
+  "git": "git version 2.50.1 (Apple Git-155)",
+  "headCommit": "1777b3b5560580cb6c80e31f3cf751c8569389ad",
+  "model": "recorded OpenAI-compatible stream (no live inference)",
+  "os": "macos",
+  "runtimeHome": "disposable tempdir, removed after the test",
+  "scenario": "H12 integrate a recorded isolated diff while preserving concurrent user changes (A12, A11, A06)",
+  "taskIds": [
+    "task_bb8664f272fd48ed8eb80a703784d287",
+    "task_c01bc1831c3b4e05a020ff544901556b"
+  ]
+}
