@@ -70,6 +70,11 @@ impl ServerServices {
                 kill_switch: orchestration.safety.kill_switch.clone(),
             },
             pool.clone(),
+            crate::commands::ArtifactStore::new(
+                pool.clone(),
+                &config,
+                crate::provider_runtime::collect_trace_secrets(&credentials),
+            ),
         )?);
         let system_broker = Arc::new(
             LocalSystemBroker::new(
@@ -161,6 +166,7 @@ impl ServerServices {
         });
         spawn_cron_runtime(runtime_state.clone());
         crate::trace_retention::spawn_trace_retention(runtime_state.clone());
+        commands.start_artifact_retention().await;
 
         // Always enable rate limiting
         let rate_limiters = Some(Arc::new(EndpointLimiters::new()));

@@ -20,6 +20,10 @@ acceptance gate; a documented reserved command is not an executable capability.
 - Results include provenance, per-operation failures, truncation, and artifact
   handles independently of caller-selected projections. A projection cannot hide
   mandatory status/error fields.
+- Result `data` above the inline bound (32 KiB by default) is replaced by
+  `{truncated, originalBytes, artifact, reason}`: `artifact` is the task artifact
+  holding the full JSON, or null with `reason` `no_task` or the storage error code.
+  The envelope's `truncated` is set and `artifacts` lists the reference.
 - Cursor pagination is stable within a bounded snapshot. A changed/expired snapshot
   returns a typed error instead of silently skipping or repeating records.
 - Every mutating/launch request uses a stable `requestId`. Observation calls can use

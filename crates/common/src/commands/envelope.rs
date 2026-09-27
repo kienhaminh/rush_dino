@@ -77,6 +77,8 @@ pub enum ErrorCode {
     ProjectMismatch,
     RequestConflict,
     ReceiptNotFound,
+    NotFound,
+    Expired,
     LimitExceeded,
     BudgetExceeded,
     ExecutionFailed,
@@ -96,7 +98,9 @@ impl ErrorCode {
             | Self::UnknownScope
             | Self::CommandUnavailable
             | Self::TaskNotFound
-            | Self::ReceiptNotFound => 404,
+            | Self::ReceiptNotFound
+            | Self::NotFound
+            | Self::Expired => 404,
             Self::CursorExpired
             | Self::TaskInactive
             | Self::TaskActive
@@ -126,6 +130,8 @@ impl ErrorCode {
             | Self::TaskActive
             | Self::RequestConflict
             | Self::ReceiptNotFound
+            | Self::NotFound
+            | Self::Expired
             | Self::LimitExceeded
             | Self::BudgetExceeded => 4,
             Self::ExecutionFailed => 5,
@@ -148,6 +154,8 @@ impl ErrorCode {
             | Self::TaskNotFound
             | Self::RequestConflict
             | Self::ReceiptNotFound
+            | Self::NotFound
+            | Self::Expired
             | Self::ExecutionFailed => Recovery::InspectState,
             Self::TaskActive => Recovery::ReturnToReasoning,
             Self::TaskInactive | Self::LimitExceeded | Self::BudgetExceeded => Recovery::Stop,
