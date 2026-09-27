@@ -7,6 +7,7 @@ mod files;
 pub(crate) mod http;
 pub mod process;
 mod process_commands;
+mod process_stops;
 mod redaction;
 mod system_commands;
 mod task_commands;
@@ -33,10 +34,12 @@ pub use tasks::{TaskBinding, TaskStore};
 
 const MAX_ARGUMENT_BYTES: usize = 64 * 1024;
 const MAX_REQUEST_ID_LEN: usize = 128;
-pub(crate) const AGENT_CAPABILITIES: [&str; 11] = [
+pub(crate) const AGENT_CAPABILITIES: [&str; 13] = [
     "catalog.read",
     "system.read",
     "exec.process",
+    "execution.input",
+    "execution.cancel",
     "exec.script",
     "exec.task",
     "artifact.read",
@@ -223,6 +226,12 @@ pub trait CommandHandler: Send + Sync {
     /// The execution a result starts; such results are `accepted`.
     fn execution_id(&self, _data: &Value) -> Option<String> {
         None
+    }
+
+    /// Whether a mutation spends one of the task's admissions. Stopping
+    /// work never does.
+    fn needs_admission(&self) -> bool {
+        true
     }
 }
 
@@ -441,6 +450,8 @@ impl CommandService {
             Arc::new(process_commands::Launch),
             Arc::new(process_commands::Get),
             Arc::new(process_commands::Wait),
+            Arc::new(process_commands::Input),
+            Arc::new(process_commands::Cancel),
         ];
         let registry = Registry::build(
             Arc::new(Catalog::compiled().clone()),
@@ -463,9 +474,10 @@ impl CommandService {
     }
 
     /// Settles executions a previous server left unacknowledged before any
-    /// new launch is admitted.
-    pub async fn recover_executions(&self) {
+    /// new launch is admitted, then keeps every stop trigger enforced.
+    pub async fn recover_executions(self: &Arc<Self>) {
         self.processes.recover().await;
+        self.start_stop_sweeper();
     }
 
     /// A run bound to a command task reaches processes only through
@@ -754,7 +766,7 @@ impl CommandService {
                 (&contract.id, contract.contract_version),
                 digest.as_deref().unwrap_or_default(),
                 call.caller.label(),
-                !observation,
+                !observation && handler.needs_admission(),
             )
             .await?
         {
