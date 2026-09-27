@@ -1,6 +1,7 @@
 pub mod approval_gate;
 mod chat_broadcast;
 pub mod coding_agents;
+pub mod commands;
 mod cron_runtime;
 pub mod guardrail_broker;
 pub mod input_request_gate;
@@ -84,10 +85,21 @@ pub async fn build_app_with_state(
         credentials_path,
         pool,
         orchestration,
-    );
+    )?;
     let state = services.start().await?;
     let app = Router::new()
         .route("/healthz", get(routes::health::healthz))
+        .route("/api/commands/v1/catalog", get(commands::http::list))
+        .route(
+            "/api/commands/v1/catalog/:command_id",
+            get(commands::http::describe),
+        )
+        .route("/api/commands/v1/invoke", post(commands::http::invoke))
+        .route("/api/commands/v1/tasks", post(commands::http::tasks))
+        .route(
+            "/api/commands/v1/receipts/:request_id",
+            get(commands::http::receipt),
+        )
         .route("/api/chat", post(routes::chat::chat))
         .route("/api/ws/chat", get(ws::ws_chat))
         .route(
@@ -237,6 +249,11 @@ pub async fn build_app_with_state(
         .route(
             "/api/projects/:id/folders/:folder_id",
             axum::routing::delete(routes::projects::delete_project_folder),
+        )
+        .route(
+            "/api/projects/:id/conversations",
+            get(routes::projects::list_project_conversations)
+                .post(routes::projects::create_project_conversation),
         )
         .route("/api/plans", get(orchestration::plans_api::list))
         .route("/api/plans/:id", get(orchestration::plans_api::get))

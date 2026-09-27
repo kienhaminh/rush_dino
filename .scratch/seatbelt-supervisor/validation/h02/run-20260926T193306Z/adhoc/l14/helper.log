@@ -1,0 +1,3 @@
+{"event":"ready","helper":"native","pid":49844,"sup_gen":1,"t":1790451245.222434}
+{"error":"Io(Error { kind: UnexpectedEof, message: \"failed to fill whole buffer\" })","event":"rejected-frame","t":1790451245.464451}
+{"error":"invalid-paths","event":"rejected","t":1790451252.135521,"type":"start"}

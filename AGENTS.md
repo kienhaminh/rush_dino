@@ -1,6 +1,6 @@
 # AGENTS.md
 
-RushDino is a local AI assistant platform: a Rust workspace with an Axum API server (port `28847`, no browser UI), a native macOS client (SwiftUI, `macos/`), and a recovery CLI. The macOS app is the only user surface. Current focus is **Plans** (the `plan` tool, immutable DAG revisions, source-scoped conversations) and **token analytics and Experiments** (traced prompt breakdowns, cohort comparison, side-by-side Trials on workspace copies, Variant promotion); domain terms are in `CONTEXT.md`, decisions in `docs/adr/`.
+RushDino is a local AI workspace: a persistent agent team with one outward identity carries out the user's work across projects on the user's own machine. The goal is delegated work the user can trust, backed by approval gates, full tracing, quality control, and self-improvement from measured results. It ships as a native macOS app (the only user surface) that launches a local Rust server (port `28847`), plus a recovery CLI; domain terms are in `CONTEXT.md`, decisions in `docs/adr/`.
 
 ## Rules
 - NEVER write unit tests after you write code.
@@ -13,11 +13,12 @@ RushDino is a local AI assistant platform: a Rust workspace with an Axum API ser
 
 | Path                                    | Role                                                                                                                                                                                                                                               |
 | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `crates/common`                         | Config (`config.rs`), SQLite pool + migrations (`db.rs`, `migrations/`), shared models, Plan graph types                                                                                                                                           |
-| `crates/server`                         | Axum server binary `rushdino-server`: `routes/`, WebSocket chat, approval/guardrail gates, `orchestration/` (Plan dispatch, Plan store), `coding_agents/` (local coding-agent CLIs: detection, headless Claude Code runs behind the approval gate) |
+| `crates/common`                         | Config (`config.rs`), SQLite pool + migrations (`db.rs`, `migrations/`), shared models, Plan graph types, command contracts and envelope (`commands/`)                                                                                             |
+| `crates/server`                         | Axum server binary `rushdino-server`: `routes/`, WebSocket chat, approval/guardrail gates, `orchestration/` (Plan dispatch, Plan store), `coding_agents/` (local coding-agent CLIs: detection, headless Claude Code runs behind the approval gate), `commands/` (command admission for HTTP, CLI and the agent `command` tool) |
 | `crates/agent`                          | Agent engine (`engine_*.rs`), agent team, Plan node execution, cron, compaction                                                                                                                                                                    |
 | `crates/providers`                      | LLM providers (OpenAI-compatible, Anthropic) + model catalog                                                                                                                                                                                       |
-| `crates/security`                       | Policy, audit, HMAC auth, taint, guardrails, rate limits, validation                                                                                                                                                                               |
+| `crates/security`                       | Policy, audit, HMAC auth, taint, guardrails, rate limits, validation, Seatbelt domain policy (`confinement.rs`)                                                                                                                                                                               |
+| `crates/supervisor`                     | Binary `rushdino-supervisor`: per-task native helper that journals, launches, observes and stops Seatbelt-confined `exec.process` domains; the server speaks its HMAC protocol (`protocol.rs`) |
 | `crates/cli`                            | Binary `rushdino` (init/start/stop/upgrade, Plan repair commands)                                                                                                                                                                                  |
 | `crates/auth`, `crates/knowledge-graph` | OAuth PKCE, local SQLite knowledge graph                                                                                                                                                                                                           |
 | `macos/`                                | Desktop client: SwiftUI Swift package, binary `RushDino`; bundles and launches `rushdino-server`                                                                                                                                                   |
@@ -85,5 +86,6 @@ Branch from an up-to-date `dev`; PRs target `dev` (`main` is release-only). Pick
 - `<topic>`: short kebab-case, e.g. `feat/plan-retries`, `fix/macos-sidebar-collapse`.
 - `<scope>`: the crate or area touched, without the `rushdino-` prefix: `orchestration`, `server`, `agent`, `macos`, `providers`, `cli`, ...
 - Subject: imperative, lowercase, no trailing period, under ~72 chars. Body explains *why* when not obvious.
+- Before every push, run the CI gate from "Build and verify".
 - One logical change per commit; a branch that mixes a fix into a feature gets two commits, each with its own type.
 - Breaking change to config, API, or DB schema: `feat(<scope>)!: ...` plus a `BREAKING CHANGE:` footer.

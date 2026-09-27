@@ -1,0 +1,39 @@
+diff a/README.md b/README.md
+deleted 100644 -> -
+index 7e98df7437f1b50bc0ea2ba7180f28bdb7a043cd2c6045e1783124cdba2fdcc5..0
+--- a/README.md
++++ /dev/null
+@@ -1 +0,0 @@
+-# Fixture
+diff a/assets/logo.bin b/assets/logo.bin
+modified 100644 -> 100644
+index da9feb9bbfff6712a37c444df5959c3779eb2ef005601dec4aeefffaae1af7a6..0c204c3cdb8edbf9b073de8d69c974373f6823832970474cc9f1341e11a09222
+Binary files a/assets/logo.bin and b/assets/logo.bin differ
+diff a/big.dat b/big.dat
+added - -> -
+index 0..0
+Not compared: too_large
+diff a/link-out b/link-out
+added - -> -
+index 0..0
+Not compared: symlink
+diff a/scripts/run.sh b/scripts/run.sh
+mode_changed 100755 -> 100644
+index 39993e331f8fd19dadcf53c122576dab80316d0946b13c2e5767792f98eae843..39993e331f8fd19dadcf53c122576dab80316d0946b13c2e5767792f98eae843
+diff a/src/lib.rs b/src/lib.rs
+modified 100644 -> 100644
+index 10e457e13ad15a2047403a5ebee81fe1473b69ea9096dfca676cffd7c1c39ee5..ff0a4d55fe70c3a546a8f0215485eab19e6c8147f26a82499d0b4a37c0983e21
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,3 +1,3 @@
+ pub fn answer() -> u32 {
+-    41
++    42
+ }
+diff a/src/new.rs b/src/new.rs
+added - -> 100644
+index 0..309ad55eb52ffdedf9b9f90c69b57ba076db0afd06db48c27165374e80673224
+--- /dev/null
++++ b/src/new.rs
+@@ -0,0 +1 @@
++pub fn new() {}

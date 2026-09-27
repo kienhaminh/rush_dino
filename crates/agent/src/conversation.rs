@@ -119,6 +119,47 @@ impl ConversationManager {
             .await
     }
 
+    /// A user conversation bound to `project_id`; the binding never changes.
+    pub async fn create_project_conversation(
+        &self,
+        owner_id: &str,
+        project_id: &str,
+        title: &str,
+    ) -> Result<Conversation> {
+        let id = Uuid::new_v4().to_string();
+        let now = Utc::now().to_rfc3339();
+        sqlx::query(
+            "INSERT INTO conversations \
+             (id, title, created_at, updated_at, kind, owner_id, source, project_id) \
+             VALUES (?1, ?2, ?3, ?3, 'user', ?4, 'desktop', ?5)",
+        )
+        .bind(&id)
+        .bind(title)
+        .bind(now)
+        .bind(owner_id)
+        .bind(project_id)
+        .execute(self.pool.as_ref())
+        .await?;
+        self.get_conversation(&id).await
+    }
+
+    pub async fn list_project_conversations(
+        &self,
+        owner_id: &str,
+        project_id: &str,
+    ) -> Result<Vec<Conversation>> {
+        let rows = sqlx::query(
+            "SELECT id, title, created_at, updated_at, owner_id, source, kind, project_id \
+             FROM conversations WHERE owner_id = ?1 AND kind = 'user' AND project_id = ?2 \
+             ORDER BY updated_at DESC",
+        )
+        .bind(owner_id)
+        .bind(project_id)
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        rows.into_iter().map(map_conversation).collect()
+    }
+
     /// Read history only after the conversation has been explicitly created.
     pub async fn ensure_conversation(
         &self,
@@ -200,7 +241,7 @@ impl ConversationManager {
 
     pub async fn list_owned_conversations(&self, owner_id: &str) -> Result<Vec<Conversation>> {
         let rows = sqlx::query(
-            "SELECT id, title, created_at, updated_at, owner_id, source, kind \
+            "SELECT id, title, created_at, updated_at, owner_id, source, kind, project_id \
              FROM conversations WHERE owner_id = ?1 AND kind = 'user' \
              ORDER BY updated_at DESC",
         )
@@ -213,7 +254,7 @@ impl ConversationManager {
 
     pub async fn list_agent_conversations(&self) -> Result<Vec<Conversation>> {
         let rows = sqlx::query(
-            "SELECT id, title, created_at, updated_at, owner_id, source, kind FROM conversations \
+            "SELECT id, title, created_at, updated_at, owner_id, source, kind, project_id FROM conversations \
              WHERE kind = 'agent' \
              ORDER BY updated_at DESC LIMIT 50",
         )
@@ -224,7 +265,7 @@ impl ConversationManager {
 
     pub async fn get_conversation(&self, id: &str) -> Result<Conversation> {
         let row = sqlx::query(
-            "SELECT id, title, created_at, updated_at, owner_id, source, kind \
+            "SELECT id, title, created_at, updated_at, owner_id, source, kind, project_id \
              FROM conversations WHERE id = ?1",
         )
         .bind(id)
@@ -237,7 +278,7 @@ impl ConversationManager {
 
     pub async fn get_owned_conversation(&self, owner_id: &str, id: &str) -> Result<Conversation> {
         let row = sqlx::query(
-            "SELECT id, title, created_at, updated_at, owner_id, source, kind \
+            "SELECT id, title, created_at, updated_at, owner_id, source, kind, project_id \
              FROM conversations WHERE owner_id = ?1 AND id = ?2 AND kind = 'user'",
         )
         .bind(owner_id)
@@ -250,7 +291,7 @@ impl ConversationManager {
 
     pub async fn get_conversation_record(&self, id: &str) -> Result<ConversationRecord> {
         let row = sqlx::query(
-            "SELECT id, title, created_at, updated_at, archived_at, owner_id, source, kind \
+            "SELECT id, title, created_at, updated_at, archived_at, owner_id, source, kind, project_id \
              FROM conversations WHERE id = ?1",
         )
         .bind(id)

@@ -16,6 +16,25 @@ extension AppStore {
         }
     }
 
+    /// Selects the project's bound conversation, creating one on first use.
+    func openProjectConversation(_ project: ProjectSummary) async {
+        guard let api else { return }
+        let known = conversations + (projectDetail?.conversations ?? [])
+        if let id = ProjectConversationPicker.pick(projectID: project.id, from: known) {
+            selectConversation(id: id)
+            return
+        }
+        projectCommandPending = true
+        defer { projectCommandPending = false }
+        do {
+            let created = try await api.createProjectConversation(projectID: project.id, title: project.name)
+            await reloadConversations()
+            selectConversation(id: created.id)
+        } catch {
+            projectError = "Could not open the project conversation: \(error.localizedDescription)"
+        }
+    }
+
     func loadProjects() async {
         guard let api else { return }
         let requestID = UUID()

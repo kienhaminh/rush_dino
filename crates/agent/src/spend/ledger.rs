@@ -174,6 +174,25 @@ impl SpendLedger {
         ))
     }
 
+    /// Like `check`, also counting `project`'s daily cap.
+    pub async fn check_project(
+        &self,
+        origin: Origin,
+        metering: Metering,
+        project: &str,
+    ) -> Result<Decision> {
+        let mut tx = self.pool.begin().await?;
+        let mut exceeded = self
+            .global_caps()
+            .exceeded(metering, &totals(&mut tx, None).await?);
+        let (usd, tokens) = project_override(&mut tx, project).await?;
+        exceeded |= self
+            .project_caps(usd, tokens)
+            .exceeded(metering, &totals(&mut tx, Some(project)).await?);
+        tx.commit().await?;
+        Ok(verdict(origin, exceeded))
+    }
+
     /// The cap an `experiment` call on `metering` would hit now, if any:
     /// `experiment_cap` or `global_cap`.
     pub async fn experiment_block(&self, metering: Metering) -> Result<Option<&'static str>> {
@@ -427,21 +446,30 @@ fn verdict(origin: Origin, exceeded: bool) -> Decision {
     }
 }
 
-/// Plan node spend counts against the Project the Plan is linked to.
+/// The Project a call counts against: a Plan's linked Project, a command
+/// task's Project, or the Project a conversation is bound to.
 async fn project_of(
     tx: &mut Transaction<'_, Sqlite>,
     request: &SpendRequest,
 ) -> Result<Option<String>> {
-    let (Origin::PlanNode, Some(plan)) = (request.origin, &request.source_id) else {
+    let Some(source) = &request.source_id else {
         return Ok(None);
     };
-    Ok(sqlx::query_scalar(
-        "SELECT project_id FROM project_workflows WHERE work_id = ? \
-         ORDER BY created_at, project_id LIMIT 1",
-    )
-    .bind(plan)
-    .fetch_optional(&mut **tx)
-    .await?)
+    let sql = match request.origin {
+        Origin::PlanNode => {
+            "SELECT project_id FROM project_workflows WHERE work_id = ? \
+             ORDER BY created_at, project_id LIMIT 1"
+        }
+        Origin::Task => "SELECT project_id FROM command_tasks WHERE id = ?",
+        Origin::Interactive | Origin::Delegation => {
+            "SELECT project_id FROM conversations WHERE id = ? AND project_id IS NOT NULL"
+        }
+        _ => return Ok(None),
+    };
+    Ok(sqlx::query_scalar(sql)
+        .bind(source)
+        .fetch_optional(&mut **tx)
+        .await?)
 }
 
 async fn project_override(

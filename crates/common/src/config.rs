@@ -177,6 +177,63 @@ impl Default for TracingConfig {
     }
 }
 
+/// Bounds on command outputs and task artifacts (ADR 0006).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct CommandsConfig {
+    pub artifact_max_bytes: u64,
+    /// Live artifact bytes one task may hold.
+    pub task_artifact_max_bytes: u64,
+    /// Larger result data is stored as a task artifact.
+    pub inline_result_max_bytes: usize,
+    /// How long a command approval waits for the operator, capped by the
+    /// task deadline.
+    pub approval_ttl_secs: u64,
+    pub process: ProcessConfig,
+}
+
+impl Default for CommandsConfig {
+    fn default() -> Self {
+        Self {
+            artifact_max_bytes: 20 << 20,
+            task_artifact_max_bytes: 200 << 20,
+            inline_result_max_bytes: 32 << 10,
+            approval_ttl_secs: 15 * 60,
+            process: ProcessConfig::default(),
+        }
+    }
+}
+
+/// The confined `exec.process` backend. Off unless enabled on a qualified
+/// host with a verified Supervisor.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ProcessConfig {
+    pub enabled: bool,
+    /// Defaults to `rushdino-supervisor` next to the server executable.
+    pub supervisor_path: Option<PathBuf>,
+    /// Read-only roots (toolchains, SDKs) every domain may read and execute.
+    pub read_roots: Vec<PathBuf>,
+    /// stdout and stderr bytes kept per execution; more stops it.
+    pub output_max_bytes: u64,
+    pub supervisor_idle_exit_secs: u64,
+    /// Processes one task may hold at once, counting any not yet confirmed stopped.
+    pub max_active_per_task: u32,
+}
+
+impl Default for ProcessConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            supervisor_path: None,
+            read_roots: Vec::new(),
+            output_max_bytes: 8 << 20,
+            supervisor_idle_exit_secs: 60,
+            max_active_per_task: 2,
+        }
+    }
+}
+
 /// Local coding-agent CLIs (Claude Code, Codex, ...).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CodingAgentsConfig {
@@ -368,6 +425,8 @@ pub struct AppConfig {
     pub capabilities: CapabilitiesConfig,
     #[serde(default)]
     pub compaction: CompactionConfig,
+    #[serde(default)]
+    pub commands: CommandsConfig,
 }
 
 impl Default for AppConfig {
@@ -407,6 +466,7 @@ impl Default for AppConfig {
             experiments: ExperimentsConfig::default(),
             capabilities: CapabilitiesConfig::default(),
             compaction: CompactionConfig::default(),
+            commands: CommandsConfig::default(),
         }
     }
 }

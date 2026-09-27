@@ -26,6 +26,7 @@ use crate::{
         agent_turn::AgentTurnCtx,
         bash::ShellExecTool,
         coding_agent::CodingAgentTool,
+        command::{CommandTaskGate, CommandTool},
         conversation_history::ConversationHistoryTool,
         cron_tools::{cron_list_tool, cron_manage_tool},
         delegate_to_agent::DelegateToAgentTool,
@@ -175,11 +176,27 @@ pub fn build_engine_deps(
             gemini_api_key,
             home_c.join("documents/images"),
         ));
-        r.register(FileReadTool::new(home_c.clone()));
-        r.register(FileWriteTool::new(home_c.clone()).with_broker(system_broker_c.clone()));
-        r.register(FileEditTool::new(home_c.clone()).with_broker(system_broker_c.clone()));
-        r.register(GlobSearchTool::new(home_c.clone()));
-        r.register(GrepSearchTool::new(home_c.clone()));
+        let broker = &system_broker_c;
+        r.register(CommandTaskGate::wrap(
+            FileReadTool::new(home_c.clone()),
+            broker.clone(),
+        ));
+        r.register(CommandTaskGate::wrap(
+            FileWriteTool::new(home_c.clone()).with_broker(broker.clone()),
+            broker.clone(),
+        ));
+        r.register(CommandTaskGate::wrap(
+            FileEditTool::new(home_c.clone()).with_broker(broker.clone()),
+            broker.clone(),
+        ));
+        r.register(CommandTaskGate::wrap(
+            GlobSearchTool::new(home_c.clone()),
+            broker.clone(),
+        ));
+        r.register(CommandTaskGate::wrap(
+            GrepSearchTool::new(home_c.clone()),
+            broker.clone(),
+        ));
         r.register(shell_exec);
         r.register(PresentMessageTool::new());
         r.register(RequestUserInputTool::new(system_broker_c.clone()));
@@ -187,6 +204,7 @@ pub fn build_engine_deps(
         r.register(MemoryWriteTool::new(memory_c, graph_c.clone()));
         r.register(PlanTool::new(system_broker_c.clone()));
         r.register(CodingAgentTool::new(system_broker_c.clone()));
+        r.register(CommandTool::new(system_broker_c.clone()));
         if let Some(graph) = graph_c {
             r.register(KnowledgeGraphTool::new(graph));
         }

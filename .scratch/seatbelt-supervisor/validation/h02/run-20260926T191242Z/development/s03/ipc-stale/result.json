@@ -1,0 +1,180 @@
+{
+  "case": "ipc-stale",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_workload": "4804d704a8c118a469501ca0def897ae20fd72941aaef3255a72d8dc84faa254"
+  },
+  "checks": {
+    "stop": {
+      "reply": {
+        "mac": "a41c25a606a9335a4a553a1c5be94ffa6ef222dd47f9227651ce1a1a5525a9c3",
+        "ok": true,
+        "receipt": {
+          "cursor": 0,
+          "directory": "/private/tmp/rushdino-s03-4i4r6upa/ipc-stale/home/domains/fd013e414ae2b065526ebdad",
+          "durable": true,
+          "effects": "unknown",
+          "execution": "ex-fd013e41",
+          "nonce": "fd013e414ae2b065526ebdad",
+          "phase": "stopping",
+          "reason": "cancel",
+          "result": null,
+          "root_exit": null,
+          "root_pid": 19161,
+          "version": 3
+        },
+        "reply_to": "stop",
+        "started": true,
+        "sup_gen": 1,
+        "v": 1
+      },
+      "receipt": {
+        "cursor": 0,
+        "directory": "/private/tmp/rushdino-s03-4i4r6upa/ipc-stale/home/domains/fd013e414ae2b065526ebdad",
+        "durable": true,
+        "effects": "unknown",
+        "execution": "ex-fd013e41",
+        "nonce": "fd013e414ae2b065526ebdad",
+        "phase": "stopped",
+        "reason": "cancel",
+        "result": "confirmed_stopped",
+        "root_exit": null,
+        "root_pid": 19161,
+        "version": 4
+      },
+      "stop_seconds": 0.17044416698627174,
+      "journal": [
+        {
+          "continuous": 149234.087861,
+          "elapsed": 0.134347833,
+          "execution": "ex-fd013e41",
+          "kind": "stopped",
+          "prev": "3f05fff33015d2798beadcb3dd25af2c03b1174c42e3d45625dfd6b301ad2989",
+          "reason": "cancel",
+          "requested_wall": 1790450615.392805,
+          "result": "confirmed_stopped",
+          "scanner": {
+            "elapsed_ms": 132,
+            "final_passes": 1,
+            "kill_signals": 1,
+            "members_left": 0,
+            "seen": 1,
+            "seen_alive": 0,
+            "stop": "confirmed_stopped",
+            "stop_rounds": 2,
+            "uncertain": 0
+          },
+          "seq": 6,
+          "wall": 1790450615.534795
+        }
+      ],
+      "observation": {
+        "stable": true,
+        "members_left": 0,
+        "others_continue": true,
+        "samples": 47
+      },
+      "ok": true
+    },
+    "attempts": {
+      "cross_task_stop": {
+        "error": "cross-task",
+        "mac": "889843c16ec2def88f3a9362785b67a7c899f5a7dbc1f519ecb4e91a73ccc7a2",
+        "reply_to": "stop",
+        "sup_gen": 1,
+        "v": 1
+      },
+      "cross_task_fence": {
+        "error": "cross-task",
+        "mac": "d05ec7181059eabc82fc6ffd0f1f7d9838139c908ed5eb86e187c0920274a6fd",
+        "reply_to": "fence",
+        "sup_gen": 1,
+        "v": 1
+      },
+      "wrong_key": {
+        "error": "FrameError('unauthenticated reply')"
+      },
+      "stale_generation": {
+        "error": "stale-generation",
+        "mac": "4a6b963c1e666c90eaf172cf3f30f8ee678c24ef69f0c71b514374e4d3bd4c38",
+        "reply_to": "stop",
+        "sup_gen": 1,
+        "v": 1
+      },
+      "stale_hello": {
+        "error": "stale-generation",
+        "mac": "2e8e3fbcb982537c2aa22363e56b6589e553e9350908842e0999372b9d8f4dc2",
+        "reply_to": "hello",
+        "sup_gen": 1,
+        "v": 1
+      },
+      "stale_version": {
+        "error": "stale-version",
+        "mac": "0ce5efffd0522aa00ab0a697e8cc924dd50e63958c46dc53bd884e3584fc8475",
+        "reply_to": "stop",
+        "sup_gen": 1,
+        "v": 1,
+        "version": 2
+      },
+      "unknown_execution": {
+        "error": "unknown-execution",
+        "mac": "03e42b3f1a7f427ed3aa58eaaf23ab18802ddce2645af5736c6c5cba470b5065",
+        "reply_to": "stop",
+        "sup_gen": 1,
+        "v": 1
+      }
+    },
+    "still_running": true,
+    "state_changes": []
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 19133,
+          "pidversion": 7022388,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            19133,
+            100023,
+            7022388
+          ],
+          "role": "sleeper",
+          "ppid": 9859
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 19130,
+          "pidversion": 7022386,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            19130,
+            100023,
+            7022386
+          ],
+          "role": "sleeper",
+          "ppid": 9859
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}

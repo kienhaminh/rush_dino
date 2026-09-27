@@ -1,16 +1,21 @@
 use axum::{
     extract::{Path, State},
     http::StatusCode,
-    Json,
+    response::{IntoResponse, Response},
+    Extension, Json,
 };
 use chrono::Utc;
-use rushdino_common::{orchestration::PlanGraph, AppError, Result};
+use rushdino_common::{
+    models::{Conversation, LOCAL_CONVERSATION_OWNER_ID},
+    orchestration::PlanGraph,
+    AppError, Result,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::Row;
 
 use super::project_limits::{self, CapOverrides};
-use crate::state::AppState;
+use crate::{orchestration::AuthenticatedOperator, state::AppState};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,6 +59,12 @@ pub struct UpdateProjectRequest {
     pub path: Option<String>,
     #[serde(flatten)]
     pub caps: CapOverrides,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateProjectConversationRequest {
+    pub title: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -257,10 +268,108 @@ pub async fn get_project(
         })
         .collect();
 
+    let engine = state.engine()?;
+    let conversations = engine
+        .list_project_conversations(LOCAL_CONVERSATION_OWNER_ID, &id)
+        .await?;
+    let activity = project_activity(pool.as_ref(), &id).await?;
+
     Ok(Json(json!({
         "project": project,
         "plans": plans,
+        "conversations": conversations,
+        "activity": activity,
     })))
+}
+
+/// Recent runs in the project's bound conversations, Plan or not.
+async fn project_activity(pool: &sqlx::SqlitePool, project_id: &str) -> Result<Vec<Value>> {
+    let rows = sqlx::query(
+        "SELECT r.id, r.conversation_id, r.kind, r.state, r.title, r.created_at, r.completed_at
+         FROM runtime_runs r
+         JOIN conversations c ON c.id = r.conversation_id
+         WHERE c.project_id = ?
+         ORDER BY r.created_at DESC
+         LIMIT 50",
+    )
+    .bind(project_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "id": r.get::<String, _>("id"),
+                "conversationId": r.get::<String, _>("conversation_id"),
+                "kind": r.get::<String, _>("kind"),
+                "state": r.get::<String, _>("state"),
+                "title": r.get::<String, _>("title"),
+                "createdAt": r.get::<String, _>("created_at"),
+                "completedAt": r.get::<Option<String>, _>("completed_at"),
+            })
+        })
+        .collect())
+}
+
+async fn ensure_project(pool: &sqlx::SqlitePool, id: &str) -> Result<()> {
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)")
+        .bind(id)
+        .fetch_one(pool)
+        .await?;
+    if exists {
+        Ok(())
+    } else {
+        Err(AppError::NotFound(format!("project {id} not found")))
+    }
+}
+
+pub async fn list_project_conversations(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>> {
+    ensure_project(state.pool().as_ref(), &id).await?;
+    let items = state
+        .engine()?
+        .list_project_conversations(LOCAL_CONVERSATION_OWNER_ID, &id)
+        .await?;
+    Ok(Json(json!({ "items": items })))
+}
+
+/// The binding comes from the path; owner and source are fixed by the server.
+/// Binding needs the signed operator even when HMAC is off for the legacy API.
+pub async fn create_project_conversation(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Json(payload): Json<CreateProjectConversationRequest>,
+) -> std::result::Result<(StatusCode, Json<Conversation>), Response> {
+    let signed = matches!(
+        (state.orchestration.principal(), principal),
+        (Some(expected), Some(Extension(actual))) if expected.id == actual.id
+    );
+    if !signed {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "sign the request with the configured operator credential"})),
+        )
+            .into_response());
+    }
+    let created = async {
+        ensure_project(state.pool().as_ref(), &id).await?;
+        let title = payload
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .unwrap_or("Project conversation");
+        state
+            .engine()?
+            .create_project_conversation(LOCAL_CONVERSATION_OWNER_ID, &id, title)
+            .await
+    }
+    .await
+    .map_err(IntoResponse::into_response)?;
+    Ok((StatusCode::CREATED, Json(created)))
 }
 
 pub async fn update_project(

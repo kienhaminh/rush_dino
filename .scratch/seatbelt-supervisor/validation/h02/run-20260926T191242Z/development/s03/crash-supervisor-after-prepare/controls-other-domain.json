@@ -1,0 +1,20 @@
+{
+  "name": "controls-other",
+  "nonce": "26725f9c896cb8bc50a9b390",
+  "label": "org.rushdino.validation.label.26725f9c896cb8bc50a9b390",
+  "control": "org.rushdino.validation.control.26725f9c896cb8bc50a9b390",
+  "t0": 1790450434,
+  "directory": "/private/tmp/rushdino-s03-4i4r6upa/crash-supervisor-after-prepare/controls-other",
+  "mode": "sleeper",
+  "confined": true,
+  "profile": "/Users/kien.ha/orca/workspaces/RushDino/h02-l06-l14/.scratch/seatbelt-supervisor/validation/h02/run-20260926T191242Z/development/s03/crash-supervisor-after-prepare/controls-other.sb",
+  "profile_sha256": "4ef1e5f94df968deffff50c1203cf55fbae8593dc2a02002dbde8eb9e11e78d2",
+  "argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Users/kien.ha/orca/workspaces/RushDino/h02-l06-l14/.scratch/seatbelt-supervisor/validation/h02/run-20260926T191242Z/development/s03/crash-supervisor-after-prepare/controls-other.sb",
+    "/private/tmp/rushdino-s03-4i4r6upa/crash-supervisor-after-prepare/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-s03-4i4r6upa/crash-supervisor-after-prepare/controls-other"
+  ]
+}

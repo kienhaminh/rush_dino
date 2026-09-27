@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use walkdir::WalkDir;
 
 use rushdino_common::{AppError, Result};
+use rushdino_security::glob::glob_matches;
 
 use crate::{tool_registry::Tool, tools::bash::current_tool_execution_context};
 
@@ -29,42 +30,6 @@ fn should_skip(name: &str) -> bool {
         name,
         ".git" | "node_modules" | "target" | ".next" | "dist" | "__pycache__" | ".venv"
     )
-}
-
-/// Simple glob matching for file filters (supports `*` and `?`).
-fn file_glob_matches(pattern: &str, filename: &str) -> bool {
-    let pat: Vec<char> = pattern.chars().collect();
-    let name: Vec<char> = filename.chars().collect();
-    file_glob_chars(&pat, &name)
-}
-
-fn file_glob_chars(pat: &[char], name: &[char]) -> bool {
-    if pat.is_empty() {
-        return name.is_empty();
-    }
-    match pat[0] {
-        '*' => {
-            if file_glob_chars(&pat[1..], name) {
-                return true;
-            }
-            if !name.is_empty() {
-                return file_glob_chars(pat, &name[1..]);
-            }
-            false
-        }
-        '?' => {
-            if name.is_empty() {
-                return false;
-            }
-            file_glob_chars(&pat[1..], &name[1..])
-        }
-        c => {
-            if name.is_empty() || name[0] != c {
-                return false;
-            }
-            file_glob_chars(&pat[1..], &name[1..])
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -250,12 +215,7 @@ impl Tool for GrepSearchTool {
             // Apply file glob filter.
             if let Some(glob_pattern) = file_glob {
                 let filename = entry.file_name().to_string_lossy();
-                // Support brace expansion in glob filter.
-                let alternatives = expand_file_glob_braces(glob_pattern);
-                let matches_any = alternatives
-                    .iter()
-                    .any(|alt| file_glob_matches(alt, &filename));
-                if !matches_any {
+                if !glob_matches(glob_pattern, &filename) {
                     continue;
                 }
             }
@@ -346,32 +306,9 @@ impl Tool for GrepSearchTool {
     }
 }
 
-/// Expand `{a,b,c}` brace patterns in file glob filters.
-fn expand_file_glob_braces(pattern: &str) -> Vec<String> {
-    if let Some(open) = pattern.find('{') {
-        if let Some(close) = pattern[open..].find('}') {
-            let close = open + close;
-            let prefix = &pattern[..open];
-            let suffix = &pattern[close + 1..];
-            let alternatives = &pattern[open + 1..close];
-            return alternatives
-                .split(',')
-                .flat_map(|alt| expand_file_glob_braces(&format!("{prefix}{alt}{suffix}")))
-                .collect();
-        }
-    }
-    vec![pattern.to_owned()]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn file_glob_brace_expansion() {
-        let alts = expand_file_glob_braces("*.{ts,tsx}");
-        assert_eq!(alts, vec!["*.ts", "*.tsx"]);
-    }
 
     #[tokio::test]
     async fn searches_files_in_temp_dir() {

@@ -38,6 +38,9 @@ codesign --force --options runtime --timestamp \
   "${APP_PATH}/Contents/Resources/rushdino-server"
 codesign --force --options runtime --timestamp \
   --sign "${APPLE_SIGNING_IDENTITY}" \
+  "${APP_PATH}/Contents/Resources/rushdino-supervisor"
+codesign --force --options runtime --timestamp \
+  --sign "${APPLE_SIGNING_IDENTITY}" \
   "${APP_PATH}/Contents/MacOS/${APP_NAME}"
 codesign --force --options runtime --timestamp \
   --sign "${APPLE_SIGNING_IDENTITY}" \

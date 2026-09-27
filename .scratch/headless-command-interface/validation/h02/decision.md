@@ -4,6 +4,8 @@ Issue #92. Candidate: per-task Seatbelt profile through `/usr/bin/sandbox-exec`,
 private inherited socketpair, process groups plus observed PID/start-time cleanup.
 
 **NO-GO for this candidate. Keep #92 open; M0 does not authorize #93 or later.**
+Superseded for the Seatbelt-label backend: see "Seatbelt-label backend: L06/L14 and gate
+decision" below.
 The gate failed on measured descendant lifetime requirements, not on API deprecation.
 This result does not prove that every possible macOS backend is unsuitable.
 
@@ -77,3 +79,30 @@ After whitespace-only source cleanup and integration of dev `60b7aef`, the
 [20260926T074041Z replay](evidence/20260926T074041Z/manifest.json) again produced
 NO-GO for R6/R8 with confirmed fixture cleanup. Its source hashes match the merge
 candidate. Earlier evidence remains immutable.
+
+## Seatbelt-label backend: L06/L14 and gate decision (2026-09-27)
+
+The NO-GO above rejects the process-group candidate only. The replacement backend (Seatbelt
+label + separate per-task Supervisor, #139) has S01–S04 evidence, and the two rows left
+partial there now pass through the packaged Supervisor in both signing modes (ad-hoc; Apple
+Development + hardened runtime):
+[decision](../../../seatbelt-supervisor/validation/h02/decision.md),
+[inventory](../../../seatbelt-supervisor/validation/h02/failure-inventory.md),
+[run-20260926T193306Z](../../../seatbelt-supervisor/validation/h02/run-20260926T193306Z/summary.json).
+An earlier run exposed that packaged grants let a workload read `project/.rushdino`
+credentials. The helper now excludes protected paths, and that case (C12) is gated.
+
+| Row | Result |
+| --- | --- |
+| L01–L05, L07, L09–L13 | PASS (S01–S04) |
+| L06 root exits while descendants remain | PASS: cancel ×3, deadline, Supervisor SIGKILL + adoption, natural drain; per mode |
+| L08 | PASS (forced stop only; graceful grace not exercised) |
+| L11 | ad-hoc/development PASS; Developer ID/notarization HARNESS_LIMITED |
+| L14 confinement + useful coding in packaged mode | PASS: 67 checks + 14 controls per mode. Covers H02 F02–F05, F07, F08 and F13, the F06 negative part, and the S01 protected paths. Workloads: cargo red → edit → green, and C edit/build/check |
+| Sleep/resume | #142 C30 OPEN (not run) |
+
+**H02: GO for bounded fixture scope, not production.** The operator accepted two deferred
+risks on 2026-09-27 (coordinator message `msg_2ce21cd09795`): Developer ID/notarization (HARNESS_LIMITED, #118) and #142 C30
+sleep/resume (#107/#105). Also still open: nested protected locations and the production policy compiler
+(#98), SIGTERM grace before the label stop (#99), SwiftPM and other self-sandboxing tools
+incompatible, macOS 26.5.2 arm64 only, production E2E (#107).

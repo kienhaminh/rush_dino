@@ -10,6 +10,8 @@ public enum ChatSocketEvent: Sendable, Equatable {
     case tool(ToolStep, runId: String?)
     case approval(PendingApproval)
     case approvalResolved(requestId: String)
+    /// A persisted command approval changed; reload the Decisions queue.
+    case commandApprovalChanged(approvalId: String)
     case inputRequest(InputRequest)
     /// Metadata-only notice that another conversation changed. It never
     /// carries transcript content.
@@ -61,12 +63,21 @@ public final class ChatSocket: @unchecked Sendable {
         }
     }
 
-    public func sendChat(_ message: String, thinkingMode: String = "medium") async throws {
-        try await send([
+    public func sendChat(_ message: String, thinkingMode: String = "medium", projectID: String? = nil) async throws {
+        try await send(Self.chatFrame(message, thinkingMode: thinkingMode, projectID: projectID))
+    }
+
+    /// The server rejects a `project_id` that differs from the conversation's binding.
+    static func chatFrame(_ message: String, thinkingMode: String, projectID: String?) -> [String: JSONValue] {
+        var frame: [String: JSONValue] = [
             "message": .string(message),
             "profile_id": .null,
             "thinking_mode": .string(thinkingMode),
-        ])
+        ]
+        if let projectID {
+            frame["project_id"] = .string(projectID)
+        }
+        return frame
     }
 
     public func sendApproval(requestId: String, approved: Bool) async throws {
@@ -159,6 +170,8 @@ public final class ChatSocket: @unchecked Sendable {
             ))
         case "approval_result":
             return .approvalResolved(requestId: requestId)
+        case "command_approval":
+            return payload["approval_id"]?.stringValue.map(ChatSocketEvent.commandApprovalChanged)
         case "input_request":
             return (try? JSONDecoder().decode(InputRequest.self, from: data)).map(ChatSocketEvent.inputRequest)
         case "error":

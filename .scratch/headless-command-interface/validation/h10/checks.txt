@@ -1,0 +1,5 @@
+A13 pending survives retry, disconnect, two restarts and a TTL change
+A14 task token, task CLI, operator-in-task, agent tool and legacy route cannot resolve
+A14 stale version, changed grant, removed folder and edited payload cannot release
+A14 approval releases exactly once under task authority
+A08 deny and expiry spend nothing; abort cancels; revocation stops the execution

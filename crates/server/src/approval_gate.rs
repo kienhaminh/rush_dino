@@ -3,7 +3,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::Value;
-use tokio::sync::{mpsc, oneshot, Mutex};
+use tokio::sync::{broadcast, mpsc, oneshot, Mutex};
 use uuid::Uuid;
 
 use rushdino_common::{AppError, Result};
@@ -27,10 +27,21 @@ struct PendingApproval {
     responder: oneshot::Sender<bool>,
 }
 
+/// A command approval changed state. Command approvals live in
+/// persistence; this only tells clients to reload.
+#[derive(Debug, Clone, Serialize)]
+pub struct CommandApprovalEvent {
+    pub approval_id: String,
+    pub task_id: String,
+    pub state: String,
+    pub version: i64,
+}
+
 pub struct ApprovalGate {
     sessions: Mutex<HashMap<String, mpsc::Sender<ApprovalRequest>>>,
     pending: Mutex<HashMap<String, PendingApproval>>,
     timeout: Duration,
+    command_approvals: broadcast::Sender<CommandApprovalEvent>,
 }
 
 impl ApprovalGate {
@@ -43,7 +54,16 @@ impl ApprovalGate {
             sessions: Mutex::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),
             timeout,
+            command_approvals: broadcast::channel(256).0,
         })
+    }
+
+    pub fn subscribe_command_approvals(&self) -> broadcast::Receiver<CommandApprovalEvent> {
+        self.command_approvals.subscribe()
+    }
+
+    pub fn notify_command_approval(&self, event: CommandApprovalEvent) {
+        let _ = self.command_approvals.send(event);
     }
 
     pub async fn register_session(&self, session_id: &str) -> mpsc::Receiver<ApprovalRequest> {

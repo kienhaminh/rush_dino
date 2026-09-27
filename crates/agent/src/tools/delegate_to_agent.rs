@@ -128,6 +128,7 @@ impl Tool for DelegateToAgentTool {
             run_id: None,
             delegation_depth: 0,
             workspace_override: None,
+            root_run_id: None,
             parent_context: None,
             ws_event_tx: None,
         });
@@ -270,6 +271,7 @@ impl Tool for DelegateToAgentTool {
             run_id: None,
             delegation_depth: current_depth + 1,
             workspace_override: Some(agent_workspace),
+            root_run_id: parent_ctx.run_id.clone().or(parent_ctx.root_run_id.clone()),
             parent_context: child_parent_context,
             ws_event_tx: parent_ws_tx.clone(),
         };
@@ -539,6 +541,7 @@ mod tests {
             delegation_depth: MAX_DELEGATION_DEPTH,
             run_id: None,
             workspace_override: None,
+            root_run_id: None,
             parent_context: None,
             ws_event_tx: None,
         };

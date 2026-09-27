@@ -2962,10 +2962,12 @@ version = "0.1.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "chrono",
  "clap",
  "colored",
  "dialoguer",
  "dirs",
+ "futures",
  "hex",
  "rand 0.9.2",
  "reqwest",
@@ -2979,8 +2981,10 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sqlx",
  "tempfile",
  "tokio",
+ "tokio-tungstenite 0.23.1",
  "tracing",
  "url",
  "uuid",
@@ -3066,6 +3070,7 @@ dependencies = [
  "ipnet",
  "rand 0.8.5",
  "regex",
+ "rustix 1.1.4",
  "seccompiler",
  "serde",
  "serde_json",
@@ -3090,6 +3095,7 @@ dependencies = [
  "arc-swap",
  "async-trait",
  "axum",
+ "base64 0.22.1",
  "bytes",
  "chrono",
  "dirs",
@@ -3105,12 +3111,15 @@ dependencies = [
  "rushdino-knowledge-graph",
  "rushdino-providers",
  "rushdino-security",
+ "rushdino-supervisor",
  "self_update",
  "semver",
  "serde",
  "serde_json",
  "serde_yaml",
+ "sha1",
  "sha2",
+ "similar",
  "sqlx",
  "tempfile",
  "tokio",
@@ -3123,6 +3132,18 @@ dependencies = [
  "url",
  "uuid",
  "walkdir",
+]
+
+[[package]]
+name = "rushdino-supervisor"
+version = "0.1.1"
+dependencies = [
+ "hex",
+ "hmac",
+ "libc",
+ "serde_json",
+ "sha2",
+ "tempfile",
 ]
 
 [[package]]

@@ -22,6 +22,7 @@ const OUTPUT_CHUNK: u64 = 16384;
 const ACTIVE: [&str; 4] = ["prepared", "launched", "running", "stopping"];
 const TERMINAL: [&str; 3] = ["stopped", "exited", "unknown"];
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+const PROTECTED: [&str; 2] = [".rushdino", ".supervisor"];
 
 struct Config {
     home: PathBuf,
@@ -127,7 +128,7 @@ struct Policy {
     reads: Vec<String>,
     writes: Vec<String>,
     protected: Vec<String>,
-    port: Option<u16>,
+    ports: Vec<u16>,
 }
 
 fn ancestors(path: &str) -> impl Iterator<Item = &Path> {
@@ -216,7 +217,7 @@ fn profile(binary: &Path, directory: &Path, label: &str, policy: &Policy) -> Str
             quote(path)
         ));
     }
-    if let Some(port) = policy.port {
+    for port in &policy.ports {
         text.push_str(&format!(
             "(allow network-outbound (remote ip \"localhost:{port}\"))\n"
         ));
@@ -251,6 +252,21 @@ fn grant_port(msg: &Value) -> Result<Option<u16>, ()> {
             }
         }
         _ => Err(()),
+    }
+}
+
+fn port_list(msg: &Value) -> Option<Vec<u16>> {
+    match msg.get("loopback_ports") {
+        None => Some(vec![]),
+        Some(Value::Array(items)) if items.len() <= 4 => items
+            .iter()
+            .map(|item| {
+                item.as_u64()
+                    .filter(|p| (1024..=65535).contains(p))
+                    .map(|p| p as u16)
+            })
+            .collect(),
+        _ => None,
     }
 }
 
@@ -733,11 +749,24 @@ impl Sup {
             .chain(&writes)
             .any(|p| overlaps(Path::new(p), &self.cfg.home))
         {
-            return json!({"error": "invalid-paths", "detail": "grant-overlaps-helper-home"});
+            return json!({"error": "invalid-paths", "detail": "protected-grant"});
         }
         let Ok(port) = grant_port(msg) else {
             return json!({"error": "invalid-grant"});
         };
+        let Some(mut ports) = port_list(msg) else {
+            return json!({"error": "invalid-ports"});
+        };
+        ports.extend(port);
+        let protected: Vec<String> = protected
+            .into_iter()
+            .chain(
+                reads
+                    .iter()
+                    .chain(&writes)
+                    .flat_map(|g| PROTECTED.map(|name| format!("{g}/{name}"))),
+            )
+            .collect();
         let Some(env) = env_map(msg) else {
             return json!({"error": "invalid-env"});
         };
@@ -749,7 +778,7 @@ impl Sup {
             reads,
             writes,
             protected,
-            port,
+            ports,
         };
         let mode = msg["mode"].as_str().unwrap_or_default().to_string();
         let home = &self.cfg.home;
@@ -787,7 +816,7 @@ impl Sup {
             "deadline_wall": wall_now + deadline_s, "boot": self.cfg.boot, "directory": directory.display().to_string(),
             "mode": mode, "profile": prof.display().to_string(),
             "profile_sha256": hex::encode(Sha256::digest(text.as_bytes())), "read_paths": policy.reads,
-            "write_paths": policy.writes, "protected_paths": policy.protected, "loopback_port": policy.port,
+            "write_paths": policy.writes, "protected_paths": policy.protected, "loopback_ports": policy.ports,
             "env_names": env.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>(),
             "task_channel": wants_task})) {
             return json!({"error": "journal_unavailable", "detail": e.0});
