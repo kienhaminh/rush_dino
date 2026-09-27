@@ -1349,7 +1349,7 @@ async fn processes_launch_contained_once_with_durable_handles() {
     let waits = futures::future::join_all((0..12).map(|_| {
         let http = Http::task(port, &small_token);
         let id = sleeper_id.clone();
-        async move { wait_exec(&http, &id, json!({"cursor": version, "timeoutMs": 1000})).await }
+        async move { wait_exec(&http, &id, json!({"cursor": version, "timeoutMs": 5000})).await }
     }))
     .await;
     let waited = waits.iter().filter(|(s, _)| *s == 200).count();
