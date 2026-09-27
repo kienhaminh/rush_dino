@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    # Populate base-branch caches that subsequent pull requests can restore.
-    branches: [main, dev]
+    branches: [main]
   pull_request:
+    branches: [main]
 
 env:
   # Reduce CI artifacts and linker work without changing local debug profiles.
