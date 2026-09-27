@@ -42,6 +42,9 @@ struct TaskActivityPanel: View {
             guard let cursor, cursor > timeline.cursor else { return }
             Task { await inspector.refresh() }
         }
+        .onChange(of: store.socketGeneration) {
+            Task { await inspector.refresh() }
+        }
     }
 
     private var toolbar: some View {
@@ -389,6 +392,9 @@ private struct CallRow: View {
             Text(call.errorCode ?? call.status.replacingOccurrences(of: "_", with: " "))
                 .font(.system(size: Theme.micro, weight: .semibold))
                 .foregroundStyle(call.status == "failed" ? Theme.brick : Theme.ash)
+            if let effect = call.invocationId.flatMap(timeline.effect(ofInvocation:)) {
+                Meta(text: effect.summary).lineLimit(1).truncationMode(.middle)
+            }
             if call.replayed { Meta(text: "replayed") }
             if let recovered = call.recovered { Meta(text: "recovered \(recovered)") }
             Spacer()

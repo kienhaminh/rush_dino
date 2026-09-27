@@ -1,13 +1,14 @@
 import Foundation
 
 public enum CommandEventKind: Hashable, Sendable, Decodable {
-    case commandStarted, commandResult, executionState, scriptCall, artifactAvailable, approvalState
-    case executionReconciled
+    case commandStarted, commandEffect, commandResult, executionState, scriptCall, artifactAvailable
+    case approvalState, executionReconciled
     case unknown(String)
 
     public init(rawValue: String) {
         switch rawValue {
         case "command.started": self = .commandStarted
+        case "command.effect": self = .commandEffect
         case "command.result": self = .commandResult
         case "execution.state": self = .executionState
         case "script.call": self = .scriptCall
@@ -25,6 +26,7 @@ public enum CommandEventKind: Hashable, Sendable, Decodable {
     public var label: String {
         switch self {
         case .commandStarted: "Command started"
+        case .commandEffect: "Effect recorded"
         case .commandResult: "Command result"
         case .executionState: "Execution"
         case .scriptCall: "Script call"
@@ -155,6 +157,31 @@ public enum ExecutionLifecycle: Hashable, Sendable {
     }
 }
 
+/// What an invocation recorded it was about to change, kept even when the
+/// invocation was interrupted before its result.
+public struct RecordedEffect: Hashable, Sendable {
+    public let kind: String
+    public let workspaceId: String?
+    public let path: String?
+    public let oldDigest: String?
+    public let newDigest: String?
+
+    init?(_ value: JSONValue?) {
+        guard let value, let kind = value["kind"]?.stringValue else { return nil }
+        self.kind = kind
+        workspaceId = value["workspaceId"]?.stringValue
+        path = value["path"]?.stringValue
+        oldDigest = value["oldDigest"]?.stringValue
+        newDigest = value["newDigest"]?.stringValue
+    }
+
+    public var summary: String {
+        let action = kind.replacingOccurrences(of: "_", with: " ")
+        let digest = newDigest.map { " → \($0.prefix(12))" } ?? ""
+        return [action, path].compactMap { $0 }.joined(separator: " ") + digest
+    }
+}
+
 public struct ScriptCall: Hashable, Sendable, Identifiable {
     public let sequence: Int
     public let commandId: String
@@ -212,6 +239,7 @@ public struct CommandTimeline: Sendable {
     public private(set) var task: CommandTaskSummary?
     private var nodes: [String: ExecutionNode] = [:]
     private var order: [String] = []
+    private var effects: [String: RecordedEffect] = [:]
 
     public init(taskID: String) {
         self.taskID = taskID
@@ -236,6 +264,10 @@ public struct CommandTimeline: Sendable {
 
     private mutating func ingest(_ event: CommandEvent) {
         switch event.kind {
+        case .commandEffect, .commandResult:
+            if let invocation = event.invocationId, let effect = RecordedEffect(event.detail?["effect"]) {
+                effects[invocation] = effect
+            }
         case .executionState:
             guard let id = event.executionId else { return }
             let detail = event.detail
@@ -287,6 +319,8 @@ public struct CommandTimeline: Sendable {
     }
 
     public func execution(_ id: String) -> ExecutionNode? { nodes[id] }
+
+    public func effect(ofInvocation id: String) -> RecordedEffect? { effects[id] }
 
     public var executions: [ExecutionNode] { order.compactMap { nodes[$0] } }
 

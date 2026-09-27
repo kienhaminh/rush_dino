@@ -33,6 +33,7 @@ final class TaskActivityInspector {
     private(set) var inspection: ExecutionInspection?
     private(set) var artifact: ArtifactInspection?
     private(set) var loading = false
+    private var pending = false
     private(set) var error: String?
     private(set) var detailError: String?
 
@@ -42,17 +43,25 @@ final class TaskActivityInspector {
         selectedExecutionID = target.focusExecutionID
     }
 
+    /// A refresh asked for while one runs is run once more after it, so a
+    /// notice that lands mid-read is not lost.
     func refresh() async {
-        guard !loading else { return }
+        guard !loading else {
+            pending = true
+            return
+        }
         loading = true
         defer { loading = false }
         do {
-            var more = true
-            while more {
-                let page = try await api.getTaskEvents(taskID: timeline.taskID, after: timeline.cursor)
-                timeline.apply(page)
-                more = page.hasMore && !page.events.isEmpty
-            }
+            repeat {
+                pending = false
+                var more = true
+                while more {
+                    let page = try await api.getTaskEvents(taskID: timeline.taskID, after: timeline.cursor)
+                    timeline.apply(page)
+                    more = page.hasMore && !page.events.isEmpty
+                }
+            } while pending
             error = nil
             if selectedExecutionID == nil {
                 selectedExecutionID = timeline.roots.last?.id
