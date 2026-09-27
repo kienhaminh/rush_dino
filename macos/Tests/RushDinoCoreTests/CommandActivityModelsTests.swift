@@ -209,6 +209,20 @@ final class CommandActivityModelsTests: XCTestCase {
         XCTAssertNil(rows[1].executions)
     }
 
+    func testCommandToolResultSummarizesWithoutRawJSON() throws {
+        let accepted = #"{"status":"accepted","commandId":"exec.script","executionId":"exe_s","error":null,"trace":{"taskId":"task_1","runId":"r"}}"#
+        let summary = try XCTUnwrap(CommandStepSummary(result: accepted))
+        XCTAssertEqual(summary.commandId, "exec.script")
+        XCTAssertEqual(summary.status, "accepted")
+        XCTAssertEqual(summary.executionId, "exe_s")
+        XCTAssertEqual(summary.taskId, "task_1")
+        XCTAssertNil(summary.errorCode)
+        let failed = #"{"status":"failed","commandId":"files.read","executionId":null,"error":{"code":"not_found","message":"m"},"trace":{"taskId":"task_1"}}"#
+        XCTAssertEqual(CommandStepSummary(result: failed)?.errorCode, "not_found")
+        XCTAssertNil(CommandStepSummary(result: "plain text"))
+        XCTAssertNil(CommandStepSummary(result: #"{"status":"failed"}"#)?.taskId)
+    }
+
     func testCommandSpanKindsDecode() {
         XCTAssertEqual(TraceSpanKind(rawValue: "command"), .command)
         XCTAssertEqual(TraceSpanKind(rawValue: "script"), .script)
