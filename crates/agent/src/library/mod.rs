@@ -1,0 +1,160 @@
+//! A Project's Library: its managed folder plus its linked folders, indexed
+//! with FTS5 and refreshed on every search.
+mod index;
+
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use serde::Serialize;
+use sqlx::{Row, SqlitePool};
+
+use rushdino_common::{jev::JevClient, Result};
+
+use crate::project_scope::ProjectScope;
+
+#[derive(Debug, Clone)]
+pub struct Root {
+    pub project_id: String,
+    /// `managed`, or the linked folder's id.
+    pub name: String,
+    pub path: PathBuf,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hit {
+    pub project_id: String,
+    pub path: String,
+    pub root: String,
+    pub snippet: String,
+}
+
+pub struct Library {
+    pool: SqlitePool,
+    home: PathBuf,
+    jev: Option<Arc<JevClient>>,
+}
+
+impl Library {
+    pub fn new(pool: SqlitePool, home: PathBuf, jev: Option<Arc<JevClient>>) -> Self {
+        Self { pool, home, jev }
+    }
+
+    pub fn managed_dir(&self, project_id: &str) -> PathBuf {
+        self.home.join("projects").join(project_id).join("library")
+    }
+
+    pub async fn roots(&self, project_id: &str) -> Result<Vec<Root>> {
+        let mut roots = vec![Root {
+            project_id: project_id.to_owned(),
+            name: "managed".to_owned(),
+            path: self.managed_dir(project_id),
+        }];
+        let rows = sqlx::query(
+            "SELECT id, path FROM project_folders WHERE project_id = ? ORDER BY created_at",
+        )
+        .bind(project_id)
+        .fetch_all(&self.pool)
+        .await?;
+        for row in rows {
+            roots.push(Root {
+                project_id: project_id.to_owned(),
+                name: row.try_get("id")?,
+                path: PathBuf::from(row.try_get::<String, _>("path")?),
+            });
+        }
+        Ok(roots)
+    }
+
+    /// Projects `scope` may search: its own, or every Project for Main.
+    async fn visible_projects(&self, scope: &ProjectScope) -> Result<Vec<String>> {
+        match scope {
+            ProjectScope::Project(id) => Ok(vec![id.clone()]),
+            ProjectScope::Main => Ok(sqlx::query_scalar("SELECT id FROM projects ORDER BY id")
+                .fetch_all(&self.pool)
+                .await?),
+        }
+    }
+
+    pub async fn search(
+        &self,
+        scope: &ProjectScope,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<Hit>> {
+        let projects = self.visible_projects(scope).await?;
+        for project in &projects {
+            for root in self.roots(project).await? {
+                index::refresh(&self.pool, &root).await?;
+            }
+        }
+        let mut hits = index::search(&self.pool, &projects, query, limit * 3).await?;
+        if let Some(jev) = &self.jev {
+            let texts: Vec<String> = hits
+                .iter()
+                .map(|hit| format!("{}\n{}", hit.path, hit.snippet))
+                .collect();
+            match jev.rank(query, &texts).await {
+                Ok(scores) if scores.len() == hits.len() => {
+                    let mut ranked: Vec<_> = scores.into_iter().zip(hits).collect();
+                    ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+                    hits = ranked.into_iter().map(|(_, hit)| hit).collect();
+                }
+                Ok(_) => tracing::warn!("Jev library ranking returned a wrong score count"),
+                Err(err) => tracing::warn!("Jev library ranking failed: {err}"),
+            }
+        }
+        hits.truncate(limit);
+        Ok(hits)
+    }
+
+    /// Another Project whose Library `path` reaches: `path` lies inside one of
+    /// its roots, or, when `recursive`, contains one. Roots also inside the
+    /// scope's own roots are shared, not foreign.
+    pub async fn foreign_owner(
+        &self,
+        scope: &ProjectScope,
+        path: &Path,
+        recursive: bool,
+    ) -> Result<Option<String>> {
+        let ProjectScope::Project(own) = scope else {
+            return Ok(None);
+        };
+        let path = canonical(path);
+        let own_roots: Vec<PathBuf> = self
+            .roots(own)
+            .await?
+            .iter()
+            .map(|root| canonical(&root.path))
+            .collect();
+        let owned = |candidate: &Path| own_roots.iter().any(|root| candidate.starts_with(root));
+        let projects: Vec<String> = sqlx::query_scalar("SELECT id FROM projects WHERE id != ?")
+            .bind(own)
+            .fetch_all(&self.pool)
+            .await?;
+        for project in projects {
+            for root in self.roots(&project).await? {
+                let root = canonical(&root.path);
+                let inside = path.starts_with(&root) && !owned(&path);
+                let covers = recursive && root.exists() && root.starts_with(&path) && !owned(&root);
+                if inside || covers {
+                    return Ok(Some(project));
+                }
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// `path` with its longest existing ancestor resolved.
+fn canonical(path: &Path) -> PathBuf {
+    for ancestor in path.ancestors() {
+        if let Ok(resolved) = std::fs::canonicalize(ancestor) {
+            let rest = path.strip_prefix(ancestor).unwrap_or(Path::new(""));
+            return resolved.join(rest);
+        }
+    }
+    path.to_path_buf()
+}

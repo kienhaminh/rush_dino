@@ -126,7 +126,7 @@ fn build_agents_section(agents: &[AgentEntry]) -> Vec<String> {
     lines
 }
 
-fn build_project_context_section(
+fn build_workspace_context_section(
     ctx_files: &[BootstrapContextFile],
     truncation_warnings: &[String],
 ) -> Vec<String> {
@@ -135,9 +135,9 @@ fn build_project_context_section(
         return vec![];
     }
 
-    let mut lines = vec!["# Project Context".to_owned(), String::new()];
+    let mut lines = vec!["# Workspace Context".to_owned(), String::new()];
 
-    lines.push("The following project context files have been loaded:".to_owned());
+    lines.push("The following workspace files have been loaded:".to_owned());
     lines.push(String::new());
 
     if !truncation_warnings.is_empty() {
@@ -209,7 +209,7 @@ pub fn build_prompt_layers(params: SystemPromptParams) -> PromptLayers {
     sorted_agents.sort_by(|a, b| a.name.cmp(&b.name));
     l2_lines.extend(build_agents_section(&sorted_agents));
     l2_lines.extend(build_workspace_section(params.workspace_dir.as_deref()));
-    l2_lines.extend(build_project_context_section(
+    l2_lines.extend(build_workspace_context_section(
         &params.ctx_files,
         &params.truncation_warnings,
     ));
@@ -302,7 +302,7 @@ mod tests {
             original_len: 11,
         }];
         let prompt = build_system_prompt(params);
-        assert!(prompt.contains("# Project Context"));
+        assert!(prompt.contains("# Workspace Context"));
         assert!(prompt.contains("## USER.md"));
         assert!(prompt.contains("Be helpful."));
     }
