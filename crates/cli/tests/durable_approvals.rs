@@ -506,6 +506,16 @@ async fn command_approvals_are_durable_operator_only_and_release_once() {
         "restart keeps the deadline"
     );
     assert_eq!(executions(&db, &t1.id).await, 0);
+    let (status, receipt) = th1.get(&format!("/api/commands/v1/receipts/{r1}")).await;
+    ev.record("A13.receipt-after-restart", "http", receipt.clone());
+    let recovered = pending(status, &receipt);
+    assert_eq!(receipt["replayed"], true, "{receipt}");
+    assert_eq!(
+        id(&recovered),
+        a1_id,
+        "lost-reply lookup finds the same approval"
+    );
+    assert_eq!(recovered["expiresAt"], expires.as_str());
     let mut socket = desktop_socket(port).await;
 
     // --- A14: only the signed operator outside a task resolves.

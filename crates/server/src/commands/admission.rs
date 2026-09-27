@@ -406,10 +406,27 @@ impl CommandService {
                 .bind_task(caller, task_id)
                 .await?
                 .ok_or_else(|| tasks::receipt_not_found(request_id))?;
-            return self
+            let receipt = self
                 .tasks
                 .invocation_receipt(&binding.task_id, request_id)
                 .await;
+            return match receipt {
+                Err(error) if error.code == ErrorCode::ReceiptNotFound => {
+                    match self
+                        .approvals
+                        .pending_receipt(&binding.task_id, request_id)
+                        .await?
+                    {
+                        Some(pending) => Ok(pending),
+                        None => {
+                            self.tasks
+                                .invocation_receipt(&binding.task_id, request_id)
+                                .await
+                        }
+                    }
+                }
+                other => other,
+            };
         }
         let principal = operator.ok_or_else(|| tasks::receipt_not_found(request_id))?;
         self.admission_receipt(principal, request_id, None)

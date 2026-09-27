@@ -256,6 +256,40 @@ impl Approvals {
         }
     }
 
+    /// The receipt of a request still waiting on the operator, for lost-reply
+    /// recovery; settled requests have an invocation receipt instead.
+    pub(super) async fn pending_receipt(
+        &self,
+        task_id: &str,
+        request_id: &str,
+    ) -> Result<Option<CommandResult>, CommandError> {
+        let Some(record) = self.find(task_id, request_id).await? else {
+            return Ok(None);
+        };
+        if record.kind != "operation" || record.state != "pending" {
+            return Ok(None);
+        }
+        if record.expired() {
+            self.settle(&record, "expired", None).await;
+            return Ok(None);
+        }
+        let mut result = CommandResult::succeeded(
+            &CommandRequest {
+                protocol_version: rushdino_common::commands::PROTOCOL_VERSION,
+                command_id: record.command_id.clone(),
+                contract_version: record.contract_version,
+                request_id: record.request_id.clone(),
+                task_id: Some(record.task_id.clone()),
+                arguments: Value::Null,
+            },
+            record.view(),
+        );
+        result.status = CommandStatus::AwaitingApproval;
+        result.invocation_id = Some(record.invocation_id.clone());
+        result.replayed = true;
+        Ok(Some(result))
+    }
+
     /// Pending approvals for the operator's Decisions panel, newest first.
     pub async fn pending(&self) -> Result<Vec<Value>, CommandError> {
         let rows = sqlx::query(&format!(
@@ -639,10 +673,9 @@ impl Approvals {
             .await?
             .ok_or_else(|| not_found(&args.approval_id))?;
         if record.resolve_request_id.as_deref() == Some(call.request_id) {
-            if let Some(mut resolution) = record.resolution {
-                resolution["replayed"] = json!(true);
-                return Ok(resolution);
-            }
+            let mut resolution = record.resolution.clone().unwrap_or_else(|| record.view());
+            resolution["replayed"] = json!(true);
+            return Ok(resolution);
         }
         if record.version != args.expected_version {
             return Err(
