@@ -79,6 +79,7 @@ pub(crate) async fn run_agent_turn(
         run_id: None,
         delegation_depth: 0,
         workspace_override: None,
+        root_run_id: None,
         parent_context: None,
         ws_event_tx: None,
     });

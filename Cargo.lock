@@ -3069,6 +3069,7 @@ dependencies = [
  "ipnet",
  "rand 0.8.5",
  "regex",
+ "rustix 1.1.4",
  "seccompiler",
  "serde",
  "serde_json",

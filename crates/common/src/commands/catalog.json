@@ -2022,6 +2022,834 @@
           "arguments": {}
         }
       ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "files.read",
+        "files.search"
+      ],
+      "id": "files.find",
+      "scope": "files",
+      "purpose": "List workspace entries whose relative path matches a glob, without following links.",
+      "fits": [
+        "You need to know which files exist in a workspace.",
+        "You want the paths matching a pattern such as src/**/*.rs."
+      ],
+      "doesNotFit": [
+        "You need text inside files; use files.search.",
+        "You need file contents; use files.read."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "files.read"
+      ],
+      "resources": [
+        {
+          "resource": "workspace",
+          "selector": "workspaceId: a folder of the task's project, resolved on every call"
+        },
+        {
+          "resource": "files",
+          "selector": "paths inside that folder, excluding symbolic links and protected paths"
+        }
+      ],
+      "preconditions": [
+        "the task grant holds files.read",
+        "workspaceId is a folder of the task's project"
+      ],
+      "approval": "none within the task grant; other paths are not grantable by this command",
+      "idempotency": "repeatable observation; a fresh requestId reads current state",
+      "recovery": "On cursor_expired the tree changed; start again without a cursor.",
+      "completionSignals": [
+        "status succeeded with data.entries",
+        "data.nextCursor is null on the last page"
+      ],
+      "artifactPolicy": "Pages hold at most 100 entries; walks stop at 20000 entries and set truncated.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "A project folder id from the task's project"
+          },
+          "pattern": {
+            "type": "string",
+            "description": "Glob over relative paths (*, **, ?, [abc], {a,b}); default **"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "nextCursor from the previous page"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Page size, default 50"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workspaceId"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "file",
+                    "directory",
+                    "symlink",
+                    "other"
+                  ]
+                },
+                "size": {
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "the workspace is not a folder of the task's project, or the path does not exist"
+        },
+        {
+          "code": "path_denied",
+          "when": "the path uses `..`, leaves the workspace, crosses a symbolic link or names a protected path (.git, .env, credentials, runtime state)"
+        },
+        {
+          "code": "cursor_expired",
+          "when": "the tree changed since the cursor was issued"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "limit or cursor is invalid"
+        }
+      ],
+      "examples": [
+        {
+          "description": "List Rust sources",
+          "arguments": {
+            "workspaceId": "fld_1",
+            "pattern": "src/**/*.rs"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "files.read",
+        "files.patch"
+      ],
+      "id": "files.search",
+      "scope": "files",
+      "purpose": "Find a literal text in workspace files and return bounded matches with line, column and file digest.",
+      "fits": [
+        "You need every occurrence of an identifier or TODO.",
+        "You need the digest of a matching file before editing it."
+      ],
+      "doesNotFit": [
+        "You need a regular expression; version 1 matches literal text only.",
+        "You need the list of files; use files.find."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "files.read"
+      ],
+      "resources": [
+        {
+          "resource": "workspace",
+          "selector": "workspaceId: a folder of the task's project, resolved on every call"
+        },
+        {
+          "resource": "files",
+          "selector": "paths inside that folder, excluding symbolic links and protected paths"
+        }
+      ],
+      "preconditions": [
+        "the task grant holds files.read",
+        "workspaceId is a folder of the task's project"
+      ],
+      "approval": "none within the task grant; other paths are not grantable by this command",
+      "idempotency": "repeatable observation; a fresh requestId reads current state",
+      "recovery": "On cursor_expired a matching file changed; search again without a cursor.",
+      "completionSignals": [
+        "status succeeded with data.matches",
+        "data.nextCursor is null on the last page"
+      ],
+      "artifactPolicy": "Excerpts are cut at 200 characters; files over 1 MiB or with NUL bytes are skipped and counted.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "A project folder id from the task's project"
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Literal text, matched within one line"
+          },
+          "glob": {
+            "type": "string",
+            "description": "Glob over relative paths; default all files"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "nextCursor from the previous page"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Page size, default 50"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workspaceId",
+          "query"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "matches": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer"
+                },
+                "column": {
+                  "type": "integer"
+                },
+                "excerpt": {
+                  "type": "string"
+                },
+                "digest": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "filesScanned": {
+            "type": "integer"
+          },
+          "filesSkipped": {
+            "type": "integer"
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "the workspace is not a folder of the task's project, or the path does not exist"
+        },
+        {
+          "code": "path_denied",
+          "when": "the path uses `..`, leaves the workspace, crosses a symbolic link or names a protected path (.git, .env, credentials, runtime state)"
+        },
+        {
+          "code": "cursor_expired",
+          "when": "a matching file changed since the cursor was issued"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "query is empty or limit is invalid"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Find TODO markers",
+          "arguments": {
+            "workspaceId": "fld_1",
+            "query": "TODO"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "files.patch",
+        "files.write"
+      ],
+      "id": "files.read",
+      "scope": "files",
+      "purpose": "Read a byte range of one workspace file with its SHA-256 digest and size.",
+      "fits": [
+        "You need file contents before editing.",
+        "You need the expectedDigest for files.write or files.patch."
+      ],
+      "doesNotFit": [
+        "You only need to know whether a file exists; use files.find.",
+        "You need to change the file; use files.patch."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "files.read"
+      ],
+      "resources": [
+        {
+          "resource": "workspace",
+          "selector": "workspaceId: a folder of the task's project, resolved on every call"
+        },
+        {
+          "resource": "files",
+          "selector": "paths inside that folder, excluding symbolic links and protected paths"
+        }
+      ],
+      "preconditions": [
+        "the task grant holds files.read",
+        "the file is a regular file of at most 16 MiB"
+      ],
+      "approval": "none within the task grant; other paths are not grantable by this command",
+      "idempotency": "repeatable observation; a fresh requestId reads current state",
+      "recovery": "On content_conflict the file changed; read it again without expectedDigest.",
+      "completionSignals": [
+        "status succeeded with data.digest",
+        "data.truncated false once the last byte is returned"
+      ],
+      "artifactPolicy": "At most 24576 bytes inline per call; continue from data.nextOffsetBytes, or pass asArtifact to store the whole file as a task artifact (redacted like any artifact) and read it with artifact.get.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "A project folder id from the task's project"
+          },
+          "path": {
+            "type": "string",
+            "description": "Path relative to the workspace, or absolute under it"
+          },
+          "offsetBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "First byte, default 0"
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 24576,
+            "description": "Bytes to return, default 24576"
+          },
+          "expectedDigest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "SHA-256 hex of the file bytes"
+          },
+          "asArtifact": {
+            "type": "boolean",
+            "description": "true: store the whole file as a task artifact and return its reference instead of content"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workspaceId",
+          "path"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "offsetBytes": {
+            "type": "integer"
+          },
+          "length": {
+            "type": "integer"
+          },
+          "encoding": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "utf8",
+              "base64",
+              null
+            ]
+          },
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "nextOffsetBytes": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "artifact": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Reference to the stored file when asArtifact is true"
+          },
+          "redacted": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "the workspace is not a folder of the task's project, or the path does not exist"
+        },
+        {
+          "code": "path_denied",
+          "when": "the path uses `..`, leaves the workspace, crosses a symbolic link or names a protected path (.git, .env, credentials, runtime state)"
+        },
+        {
+          "code": "content_conflict",
+          "when": "expectedDigest does not match the file"
+        },
+        {
+          "code": "output_limit",
+          "when": "the file exceeds 16 MiB"
+        },
+        {
+          "code": "limit_exceeded",
+          "when": "asArtifact would exceed the task's artifact storage"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "the range or digest is malformed, or asArtifact is combined with a range"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Read the start of a file",
+          "arguments": {
+            "workspaceId": "fld_1",
+            "path": "src/lib.rs",
+            "maxBytes": 4096
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "files.read"
+      ],
+      "id": "files.write",
+      "scope": "files",
+      "purpose": "Create a file or atomically replace one whose digest is known.",
+      "fits": [
+        "You create a new file inside an existing directory.",
+        "You replace a whole file whose current digest you read."
+      ],
+      "doesNotFit": [
+        "You change part of a file; use files.patch.",
+        "You need to delete, chmod or create directories; version 1 does not."
+      ],
+      "effects": [
+        "project_modification"
+      ],
+      "requiredCapabilities": [
+        "files.write"
+      ],
+      "resources": [
+        {
+          "resource": "workspace",
+          "selector": "workspaceId: a folder of the task's project, resolved on every call"
+        },
+        {
+          "resource": "files",
+          "selector": "paths inside that folder, excluding symbolic links and protected paths"
+        }
+      ],
+      "preconditions": [
+        "the task grant holds files.write",
+        "the parent directory exists inside the workspace",
+        "exactly one of content or contentArtifactId",
+        "exactly one of expectedDigest or createOnly"
+      ],
+      "approval": "none within the task grant; other paths are not grantable by this command",
+      "idempotency": "same requestId and payload replays the recorded outcome without writing again; a changed payload is a conflict",
+      "recovery": "On an unknown outcome, look up the receipt by requestId or resend the same request; never retry with a new requestId. On content_conflict, read the file again and rebuild the change.",
+      "completionSignals": [
+        "status succeeded with data.newDigest",
+        "data.created tells creation from replacement"
+      ],
+      "artifactPolicy": "Content is inline within the 64 KiB argument bound, or taken from an artifact of this task (as stored, including any redaction) via contentArtifactId.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "A project folder id from the task's project"
+          },
+          "path": {
+            "type": "string",
+            "description": "Path relative to the workspace, or absolute under it"
+          },
+          "content": {
+            "type": "string",
+            "description": "New file content"
+          },
+          "encoding": {
+            "type": "string",
+            "enum": [
+              "utf8",
+              "base64"
+            ],
+            "description": "Encoding of content, default utf8"
+          },
+          "contentArtifactId": {
+            "type": "string",
+            "description": "An artifact of this task whose bytes become the file, instead of content"
+          },
+          "expectedDigest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "SHA-256 hex of the file bytes"
+          },
+          "createOnly": {
+            "type": "boolean",
+            "description": "true: the file must not exist"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workspaceId",
+          "path"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "created": {
+            "type": "boolean"
+          },
+          "oldDigest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "newDigest": {
+            "type": "string"
+          },
+          "bytesWritten": {
+            "type": "integer"
+          },
+          "sourceArtifact": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "artifactId, sha256 and redacted of contentArtifactId"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "the workspace is not a folder of the task's project, or the path does not exist"
+        },
+        {
+          "code": "path_denied",
+          "when": "the path uses `..`, leaves the workspace, crosses a symbolic link or names a protected path (.git, .env, credentials, runtime state)"
+        },
+        {
+          "code": "content_conflict",
+          "when": "the digest no longer matches, or createOnly finds an existing file"
+        },
+        {
+          "code": "invalid_encoding",
+          "when": "base64 content does not decode"
+        },
+        {
+          "code": "expired",
+          "when": "contentArtifactId passed retention"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "both or neither of content and contentArtifactId, or of expectedDigest and createOnly, are given"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Create a module file",
+          "arguments": {
+            "workspaceId": "fld_1",
+            "path": "src/util.rs",
+            "content": "pub fn util() {}\n",
+            "createOnly": true
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "files.read"
+      ],
+      "id": "files.patch",
+      "scope": "files",
+      "purpose": "Apply ordered exact-text replacements to one file in a single atomic write.",
+      "fits": [
+        "You change specific text in a file whose digest you read.",
+        "You rename one identifier throughout a file with replaceAll."
+      ],
+      "doesNotFit": [
+        "You rewrite the whole file; use files.write.",
+        "You need pattern-based edits; version 1 matches exact text only."
+      ],
+      "effects": [
+        "project_modification"
+      ],
+      "requiredCapabilities": [
+        "files.write"
+      ],
+      "resources": [
+        {
+          "resource": "workspace",
+          "selector": "workspaceId: a folder of the task's project, resolved on every call"
+        },
+        {
+          "resource": "files",
+          "selector": "paths inside that folder, excluding symbolic links and protected paths"
+        }
+      ],
+      "preconditions": [
+        "the task grant holds files.write",
+        "expectedDigest matches the file",
+        "the file is UTF-8 text"
+      ],
+      "approval": "none within the task grant; other paths are not grantable by this command",
+      "idempotency": "same requestId and payload replays the recorded outcome without writing again; a changed payload is a conflict",
+      "recovery": "On an unknown outcome, look up the receipt by requestId or resend the same request; never retry with a new requestId. On content_conflict, read the file again and rebuild the change.",
+      "completionSignals": [
+        "status succeeded with data.newDigest",
+        "data.applied counts each replacement"
+      ],
+      "artifactPolicy": "The patched file is written in place of the old one; no artifacts.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "A project folder id from the task's project"
+          },
+          "path": {
+            "type": "string",
+            "description": "Path relative to the workspace, or absolute under it"
+          },
+          "expectedDigest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "SHA-256 hex of the file bytes"
+          },
+          "replacements": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "properties": {
+                "oldText": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "newText": {
+                  "type": "string"
+                },
+                "replaceAll": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "oldText",
+                "newText",
+                "replaceAll"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workspaceId",
+          "path",
+          "expectedDigest",
+          "replacements"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "oldDigest": {
+            "type": "string"
+          },
+          "newDigest": {
+            "type": "string"
+          },
+          "applied": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "index": {
+                  "type": "integer"
+                },
+                "count": {
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "bytesWritten": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "not_found",
+          "when": "the workspace is not a folder of the task's project, or the path does not exist"
+        },
+        {
+          "code": "path_denied",
+          "when": "the path uses `..`, leaves the workspace, crosses a symbolic link or names a protected path (.git, .env, credentials, runtime state)"
+        },
+        {
+          "code": "content_conflict",
+          "when": "the digest no longer matches, or an oldText does not occur"
+        },
+        {
+          "code": "ambiguous_match",
+          "when": "an oldText occurs more than once without replaceAll"
+        },
+        {
+          "code": "invalid_encoding",
+          "when": "the file is not UTF-8"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "a replacement is empty or malformed"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Change a constant",
+          "arguments": {
+            "workspaceId": "fld_1",
+            "path": "src/lib.rs",
+            "expectedDigest": "0000000000000000000000000000000000000000000000000000000000000000",
+            "replacements": [
+              {
+                "oldText": "41",
+                "newText": "42",
+                "replaceAll": false
+              }
+            ]
+          }
+        }
+      ]
     }
   ]
 }

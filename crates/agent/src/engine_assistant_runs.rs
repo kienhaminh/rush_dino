@@ -434,6 +434,7 @@ impl crate::engine::AgentEngine {
             run_id: Some(run_id.clone()),
             delegation_depth: 0,
             workspace_override: None,
+            root_run_id: None,
             parent_context: None,
             ws_event_tx: ws_event_tx.clone(),
         };

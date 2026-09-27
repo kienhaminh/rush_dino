@@ -84,6 +84,7 @@ fn execution_context(conversation_id: &str) -> ToolExecutionContext {
         run_id: Some("foreground-run".into()),
         delegation_depth: 0,
         workspace_override: None,
+        root_run_id: None,
         parent_context: None,
         ws_event_tx: None,
     }
