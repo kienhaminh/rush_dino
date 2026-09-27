@@ -8,6 +8,9 @@ pub struct PromptLayers {
     pub l1_static: String,
     pub l2_slow: String,
     pub l3_fast: String,
+    /// The Project's Pinned Documents, empty outside a Project.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pinned: String,
 }
 
 impl PromptLayers {
@@ -18,6 +21,9 @@ impl PromptLayers {
         }
         if !self.l2_slow.trim().is_empty() {
             layers.push(self.l2_slow.clone());
+        }
+        if !self.pinned.trim().is_empty() {
+            layers.push(self.pinned.clone());
         }
         if !self.l3_fast.trim().is_empty() {
             layers.push(self.l3_fast.clone());
@@ -239,6 +245,7 @@ pub fn build_prompt_layers(params: SystemPromptParams) -> PromptLayers {
         l1_static,
         l2_slow,
         l3_fast,
+        pinned: String::new(),
     }
 }
 

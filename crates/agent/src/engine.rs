@@ -96,6 +96,7 @@ pub struct AgentEngine {
     pub(crate) spend: Arc<crate::spend::SpendLedger>,
     pub(crate) safety: Arc<crate::safety::Safety>,
     pub(crate) epochs: Arc<crate::epoch::EpochStore>,
+    pub(crate) pins: Arc<crate::library::pins::Pins>,
     pub(crate) experiments: Arc<crate::experiments::ExperimentStore>,
     pub(crate) trials: Arc<crate::experiments::TrialStore>,
     pub(crate) suites: Arc<crate::experiments::SuiteStore>,
@@ -244,6 +245,10 @@ impl AgentEngine {
             spend,
             safety,
             epochs: deps.epochs,
+            pins: Arc::new(crate::library::pins::Pins::new(
+                (*deps.pool).clone(),
+                deps.home_dir.clone(),
+            )),
             experiments,
             trials,
             suites,

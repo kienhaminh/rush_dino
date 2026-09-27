@@ -439,6 +439,40 @@ impl SpecStore {
         self.revision(&id).await
     }
 
+    /// Refuses an approval that would take the Pinned Documents past the cap.
+    async fn check_pinned_cap(
+        &self,
+        project: &str,
+        slug: &str,
+        title: &str,
+        revision_id: &str,
+    ) -> Result<()> {
+        let content: Option<String> =
+            sqlx::query_scalar("SELECT content FROM spec_revisions WHERE id = ?")
+                .bind(revision_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        let Some(content) = content else {
+            return Ok(());
+        };
+        let pins = library::pins::Pins::new(self.pool.clone(), self.home.clone());
+        let mut inputs = pins.inputs(project).await?;
+        let previous = inputs
+            .specs
+            .iter()
+            .position(|spec| spec.slug == slug)
+            .map(|index| inputs.specs.remove(index));
+        inputs.specs.push(library::pins::PinnedSpec {
+            slug: slug.to_owned(),
+            title: title.to_owned(),
+            number: previous.as_ref().map_or(1, |spec| spec.number + 1),
+            previous: previous.map(|spec| spec.content),
+            content,
+        });
+        inputs.specs.sort_by(|a, b| a.slug.cmp(&b.slug));
+        library::pins::check_cap(&library::pins::render(&inputs))
+    }
+
     pub async fn decide(
         &self,
         project: &str,
@@ -448,7 +482,11 @@ impl SpecStore {
         note: Option<&str>,
         operator: &str,
     ) -> Result<Revision> {
-        let (spec_id, _) = self.require_spec(project, slug).await?;
+        let (spec_id, title) = self.require_spec(project, slug).await?;
+        if decision == Decision::Approve {
+            self.check_pinned_cap(project, slug, &title, revision_id)
+                .await?;
+        }
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let row = sqlx::query(
             "SELECT state, base_number, content FROM spec_revisions WHERE id = ? AND spec_id = ?",

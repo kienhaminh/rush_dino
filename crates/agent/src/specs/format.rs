@@ -5,7 +5,7 @@ use rushdino_common::{AppError, Result};
 const REQUIRED: [&str; 3] = ["goal", "scope", "acceptance criteria"];
 
 /// Level-2 sections as (lowercased heading, body lines).
-fn sections(content: &str) -> Vec<(String, Vec<&str>)> {
+pub fn sections(content: &str) -> Vec<(String, Vec<&str>)> {
     let mut out: Vec<(String, Vec<&str>)> = Vec::new();
     for line in content.lines() {
         if let Some(heading) = line.strip_prefix("## ") {

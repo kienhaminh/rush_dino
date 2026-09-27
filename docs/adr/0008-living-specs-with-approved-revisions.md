@@ -15,7 +15,7 @@ A **Spec** describes one feature or area of a Project (for non-code Projects, a 
 - **The DB owns approval.** Spec text is Markdown in the Library's managed folder, so agents read and search it like any Document. Status, revision number, approver, and content hash live in the DB. Writes to an approved revision's file are refused, and a hash mismatch from an outside edit is detected.
 - **Enforced structure.** A Spec has Goal, Scope / Non-goals, Acceptance criteria with stable ids (`AC-1`, ...), and optional Context and Open questions. A draft cannot be submitted for approval while it has open questions.
 - **Bound to the work.** Each Activity records the Spec revisions it worked against, and a Run keeps the revision it started on. A Plan is admitted only if every `AC-n` of its bound revisions is covered by a node or explicitly marked out of scope for that Run. The Verifier scores each `AC-n`, and output that departs from an approved revision without a new revision raises a **Spec drift** Issue.
-- **Pinned narrowly.** The acceptance criteria and changed sections of the current Activity's approved revisions are pinned, not the full text. Exceeding the pinned token cap is refused at the boundary and never truncated.
+- **Pinned narrowly.** The acceptance criteria and changed sections of every approved revision in the Project are pinned into the Project's Epoch, not the full text. Pinning or approving past the pinned token cap is refused and never truncated.
 
 ## Considered Options
 

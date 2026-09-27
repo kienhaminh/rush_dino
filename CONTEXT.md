@@ -72,7 +72,7 @@ A Project's collection of Documents: a RushDino-managed folder agents write to, 
 _Avoid_: Docs store, knowledge base
 
 **Pinned Document**:
-A Document every agent working in the Project loads into context at each Epoch boundary; approved Specs of the current Activity are pinned automatically.
+A Document the Project's conversations load into context at each Epoch boundary; the Glossary and the criteria and changed sections of every approved Spec are pinned automatically.
 
 **Knowledge**:
 Facts and relations extracted automatically from conversations, Runs, and Documents; derived, so it can be stale or wrong and never overrides a Document.
