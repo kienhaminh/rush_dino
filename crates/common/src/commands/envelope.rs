@@ -92,6 +92,7 @@ pub enum ErrorCode {
     UnsupportedSnapshot,
     SessionClosed,
     Halted,
+    ApprovalStale,
 }
 
 impl ErrorCode {
@@ -124,7 +125,7 @@ impl ErrorCode {
             Self::ContentConflict => 409,
             Self::AmbiguousMatch | Self::InvalidEncoding => 400,
             Self::OutputLimit => 413,
-            Self::UnsupportedSnapshot | Self::SessionClosed => 409,
+            Self::UnsupportedSnapshot | Self::SessionClosed | Self::ApprovalStale => 409,
         }
     }
 
@@ -152,7 +153,10 @@ impl ErrorCode {
             Self::ExecutionFailed => 5,
             Self::SandboxUnavailable | Self::TransportUnavailable => 7,
             Self::PathDenied => 3,
-            Self::ContentConflict | Self::UnsupportedSnapshot | Self::SessionClosed => 4,
+            Self::ContentConflict
+            | Self::UnsupportedSnapshot
+            | Self::SessionClosed
+            | Self::ApprovalStale => 4,
             Self::AmbiguousMatch | Self::InvalidEncoding | Self::OutputLimit => 2,
         }
     }
@@ -180,9 +184,10 @@ impl ErrorCode {
             Self::CommandUnavailable | Self::SandboxUnavailable => Recovery::ReturnToReasoning,
             Self::TransportUnavailable | Self::Halted => Recovery::Wait,
             Self::PathDenied => Recovery::RequestPermission,
-            Self::ContentConflict | Self::UnsupportedSnapshot | Self::SessionClosed => {
-                Recovery::InspectState
-            }
+            Self::ContentConflict
+            | Self::UnsupportedSnapshot
+            | Self::SessionClosed
+            | Self::ApprovalStale => Recovery::InspectState,
             Self::AmbiguousMatch | Self::InvalidEncoding | Self::OutputLimit => {
                 Recovery::CorrectInput
             }

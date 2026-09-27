@@ -354,6 +354,7 @@ async fn documented_commands_are_discoverable_through_cli_http_and_agent_tool() 
             "exec",
             "execution",
             "artifact",
+            "approval",
             "system"
         ]
     );

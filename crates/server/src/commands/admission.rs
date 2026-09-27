@@ -56,6 +56,47 @@ struct InitialTask {
     #[serde(default)]
     candidates: Vec<Value>,
     limits: Option<Limits>,
+    grant: Option<GrantArgs>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GrantArgs {
+    capabilities: Option<Vec<String>>,
+    #[serde(default)]
+    approval_required: Vec<String>,
+}
+
+/// The capabilities an operator grants and those needing approval; only
+/// task capabilities can be granted.
+fn validate_grant(grant: Option<GrantArgs>) -> Result<(Vec<String>, Vec<String>), CommandError> {
+    let grant = grant.unwrap_or_default();
+    let mut capabilities = grant
+        .capabilities
+        .unwrap_or_else(|| AGENT_CAPABILITIES.iter().map(|c| (*c).to_owned()).collect());
+    let denied = |capability: &str, why: &str| {
+        CommandError::new(ErrorCode::CapabilityDenied, why.to_owned())
+            .with_details(json!({"capability": capability}))
+    };
+    for capability in &capabilities {
+        if !AGENT_CAPABILITIES.contains(&capability.as_str()) {
+            return Err(denied(capability, "only task capabilities can be granted"));
+        }
+    }
+    for capability in &grant.approval_required {
+        if !capabilities.contains(capability) {
+            return Err(denied(
+                capability,
+                "approvalRequired names a capability the grant does not hold",
+            ));
+        }
+    }
+    capabilities.sort();
+    capabilities.dedup();
+    let mut required = grant.approval_required;
+    required.sort();
+    required.dedup();
+    Ok((capabilities, required))
 }
 
 fn validate_limits(limits: Option<Limits>) -> Result<(i64, i64), CommandError> {
@@ -154,6 +195,7 @@ impl CommandService {
         let args: InitialTask = super::parse_arguments(request.arguments.clone())?;
         args.mode.require_reasoning()?;
         let (max_admissions, deadline_ms) = validate_limits(args.limits)?;
+        let (capabilities, approval_required) = validate_grant(args.grant)?;
         if args.objective.trim().is_empty() {
             return Err(CommandError::invalid("objective must not be empty"));
         }
@@ -243,11 +285,12 @@ impl CommandService {
         .await
         .map_err(internal)?;
         sqlx::query(
-            "INSERT INTO command_task_grants (task_id, capabilities, token_digest, token_version, \
-             expires_at, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?)",
+            "INSERT INTO command_task_grants (task_id, capabilities, approval_required, token_digest, \
+             token_version, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?)",
         )
         .bind(&task_id)
-        .bind(serde_json::to_string(&AGENT_CAPABILITIES).unwrap_or_default())
+        .bind(json!(capabilities).to_string())
+        .bind(json!(approval_required).to_string())
         .bind(&credential.digest)
         .bind(&deadline)
         .bind(&now)
@@ -268,7 +311,11 @@ impl CommandService {
             "mode": "reasoning",
             "limits": {"maxAdmissions": max_admissions, "deadlineAt": deadline},
             "consumed": {"admissions": 0, "tokens": 0, "meteredAs": "task"},
-            "grant": {"capabilities": AGENT_CAPABILITIES, "version": 1},
+            "grant": {
+                "capabilities": capabilities,
+                "approvalRequired": approval_required,
+                "version": 1,
+            },
             "pinned": {
                 "epochId": epoch,
                 "catalogVersion": catalog.catalog_version,

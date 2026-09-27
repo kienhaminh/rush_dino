@@ -163,10 +163,13 @@ artifacts against ordinary retention cleanup.
 | --- | --- | --- |
 | `approval.request` | Pending invocation ID or explicit requested resource/capability delta with reason. | Durable approval ID and exact displayed effect/scope, expiry, and version. Runtime normalizes the request; the agent cannot declare it approved. Admission may create this request automatically. |
 | `approval.get` | `approvalId`. | Caller-visible pending/resolved/expired state, version, and outcome. No other task's arguments are exposed. |
-| `approval.resolve` | `approvalId`, `expectedVersion`, approve/deny decision. | Operator-only resolution receipt; revalidate payload/resource/grant versions before releasing work. |
+| `approval.resolve` | `approvalId`, `expectedVersion`, approve/deny/revoke decision. | Operator-only resolution receipt; revalidate payload/resource/grant versions before releasing work. Revoke withdraws a released operation or an applied delta and stops the executions it authorized. |
 | `system.health` | No arguments. | Bounded runtime liveness and command-backend availability, with no credentials or unrelated task content. |
 | `system.status` | No arguments. | Redacted active mode, catalog/backend versions, and caller-visible task status. Administration fields remain operator-only. |
 
+Operator admission may narrow the grant with `grant.capabilities` and list
+`grant.approvalRequired`; each non-observation use of such a capability then waits
+as one durable approval that holds no admission slot until released.
 Task capability `approval.request` grants requests, not resolutions. Reuse the desktop
 Decisions panel and existing gate API with persistence as the source of truth.
 `system.configure` and `system.stop` remain reserved administrative contracts until
