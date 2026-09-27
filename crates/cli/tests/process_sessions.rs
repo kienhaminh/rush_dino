@@ -48,7 +48,7 @@ use support::{
         get_exec, launch, lines, rid, scrub, sdk_path, settle, sh, sha, supervisor_binary,
         supervisor_pids, tool, wait_exec, wait_run, Task, OUTPUT_MAX,
     },
-    start_server, Evidence, Http, PROVIDER_KEY,
+    start_isolated_server, Evidence, Http, PROVIDER_KEY,
 };
 
 const SECRET: &str = "h09-operator-secret-5c1d";
@@ -57,12 +57,15 @@ const INPUT_CHUNK_MAX: usize = 32 * 1024;
 const SESSION_INPUT_MAX: usize = 256 * 1024;
 const ACTIVE_MAX: u64 = 2;
 
-/// `hold tree DIR TAG`: a root, a child and a setsid double-forked orphan,
-/// all ignoring SIGTERM and SIGHUP, each appending to `DIR/TAG-ROLE.txt`.
-/// `hold forks DIR TAG`: forks a short-lived appender every 5 ms.
+/// `hold tree DIR TAG`: a root, a child, a setsid double-forked orphan, a
+/// child in its own process group and a `posix_spawn`ed copy in a new
+/// session, all ignoring SIGTERM and SIGHUP, each appending to
+/// `DIR/TAG-ROLE.txt`. `hold forks DIR TAG`: forks a short-lived appender
+/// every 5 ms. `hold tick DIR TAG ROLE`: one appender.
 const HOLD_C: &str = r#"
 #include <fcntl.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/wait.h>
@@ -90,7 +93,18 @@ int main(int argc, char **argv) {
   const char *mode = argv[1], *dir = argv[2], *tag = argv[3];
   signal(SIGTERM, SIG_IGN);
   signal(SIGHUP, SIG_IGN);
+  if (!strcmp(mode, "tick") && argc > 4) tick(dir, tag, argv[4]);
   if (!strcmp(mode, "tree")) {
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);
+    char *spawned[] = {argv[0], "tick", (char *)dir, (char *)tag, "spawned", NULL};
+    pid_t ignored;
+    posix_spawn(&ignored, argv[0], NULL, &attr, spawned, NULL);
+    if (fork() == 0) {
+      setpgid(0, 0);
+      tick(dir, tag, "pgroup");
+    }
     if (fork() == 0) {
       if (fork() == 0) {
         setsid();
@@ -118,7 +132,7 @@ int main(int argc, char **argv) {
 }
 "#;
 
-const TREE_ROLES: [&str; 3] = ["root", "child", "orphan"];
+const TREE_ROLES: [&str; 5] = ["root", "child", "orphan", "pgroup", "spawned"];
 
 fn tick_file(project: &Path, tag: &str, role: &str) -> PathBuf {
     project.join("out").join(format!("{tag}-{role}.txt"))
@@ -141,13 +155,24 @@ async fn until_growing(files: &[PathBuf]) {
     }
 }
 
-/// Line counts that stay unchanged for a full second.
-async fn quiet(files: &[PathBuf]) -> Vec<usize> {
-    let before: Vec<usize> = files.iter().map(|f| lines(f)).collect();
+/// Asserts that the files stay unchanged for a full second and records
+/// their line counts and digests before and after the window.
+async fn quiet(cessation: &mut Vec<Value>, case: &str, files: &[PathBuf]) -> Vec<usize> {
+    let snapshot = || {
+        files
+            .iter()
+            .map(|f| {
+                let bytes = std::fs::read(f).unwrap_or_default();
+                json!({"file": f.file_name().unwrap().to_str(), "lines": lines(f), "sha256": sha(&bytes)})
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = snapshot();
     tokio::time::sleep(Duration::from_secs(1)).await;
-    let after: Vec<usize> = files.iter().map(|f| lines(f)).collect();
+    let after = snapshot();
+    cessation.push(json!({"case": case, "windowMs": 1000, "before": before, "after": after}));
     assert_eq!(before, after, "effects continued after stop: {files:?}");
-    after
+    files.iter().map(|f| lines(f)).collect()
 }
 
 fn tree_files(project: &Path, tag: &str) -> Vec<PathBuf> {
@@ -290,7 +315,7 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
         &helper,
         read_roots.clone(),
     );
-    let server = start_server(&home, config).await;
+    let server = start_isolated_server(&home, config).await;
     let http = Http::new(port, Some(SECRET));
     let db = SqlitePool::connect(&format!("sqlite://{}", home.join("data.db").display()))
         .await
@@ -300,6 +325,7 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     std::fs::create_dir_all(&beta_dir).unwrap();
     let (beta, _, beta_c) = create_project(&http, "beta", &beta_dir).await;
     let mut tokens: Vec<String> = Vec::new();
+    let mut cessation: Vec<Value> = Vec::new();
     let fresh = |title: &'static str, limits: Option<Value>| {
         let http = &http;
         let alpha = alpha.clone();
@@ -352,6 +378,7 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
         .output()
         .expect("build hold");
     assert!(built.status.success(), "{built:?}");
+    let hold_sha = sha(&std::fs::read(&hold).unwrap());
 
     // --- A07: one owned session across input and repeated bounded waits.
     let s = fresh("sessions", None).await;
@@ -867,7 +894,7 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     assert_eq!(victim_done["data"]["stop"]["detail"], "operator stop");
     assert_eq!(victim_done["data"]["stop"]["evidence"]["forced"], true);
     assert_eq!(victim_done["data"]["session"]["inputClosed"], true);
-    quiet(&victim_files).await;
+    quiet(&mut cessation, "A08.cancel", &victim_files).await;
     until_growing(&neighbour_files).await;
     assert!(
         sentinel.try_wait().unwrap().is_none(),
@@ -926,13 +953,13 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
         let raced = settle(&ch, &racer).await;
         ev.record(&format!("A08.fork-race.{round}"), "http", raced.clone());
         assert_stopped(&raced, "cancelled", "cancel");
-        quiet(&forks).await;
+        quiet(&mut cessation, "A08.fork-race", &forks).await;
     }
     until_growing(&neighbour_files).await;
     let (status, _) = cancel(&nh, &neighbour).await;
     assert_eq!(status, 202);
     assert_stopped(&settle(&nh, &neighbour).await, "cancelled", "cancel");
-    quiet(&neighbour_files).await;
+    quiet(&mut cessation, "A08.neighbour", &neighbour_files).await;
     assert!(sentinel.try_wait().unwrap().is_none());
 
     // --- A08: expiry, parent abort, revocation and the kill switch share
@@ -947,7 +974,12 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     let short_done = settle(&ch, &short).await;
     ev.record("A08.process-deadline", "http", short_done.clone());
     assert_stopped(&short_done, "expired", "deadline");
-    quiet(&tree_files(&project, "deadline")).await;
+    quiet(
+        &mut cessation,
+        "A08.process-deadline",
+        &tree_files(&project, "deadline"),
+    )
+    .await;
     let (_, late) = input(
         &ch,
         &rid(),
@@ -974,7 +1006,12 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     let expiry_done = settled_row(&db, &expiring).await;
     ev.record("A08.task-expiry", "db", expiry_done.clone());
     assert_row_stopped(&expiry_done, "expired", "deadline");
-    quiet(&tree_files(&project, "expiry")).await;
+    quiet(
+        &mut cessation,
+        "A08.task-expiry",
+        &tree_files(&project, "expiry"),
+    )
+    .await;
     let (status, late) = call(&xh, "system.health", &rid(), json!({})).await;
     assert_eq!(status, 409, "{late}");
     assert_error(&late, "task_inactive");
@@ -1002,7 +1039,12 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     let abort_done = settled_row(&db, &aborted).await;
     ev.record("A08.parent-abort.settled", "db", abort_done.clone());
     assert_row_stopped(&abort_done, "cancelled", "parent_abort");
-    quiet(&tree_files(&project, "abort")).await;
+    quiet(
+        &mut cessation,
+        "A08.parent-abort",
+        &tree_files(&project, "abort"),
+    )
+    .await;
     assert_eq!(task_state(&db, &p.id).await, "cancelled");
     let (status, revoked) = call(&ph, "system.health", &rid(), json!({})).await;
     assert!(status == 401 || status == 409, "{revoked}");
@@ -1031,7 +1073,7 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     let revoked_done = settled_row(&db, &revoked_id).await;
     ev.record("A08.revocation", "db", revoked_done.clone());
     assert_row_stopped(&revoked_done, "cancelled", "grant_revoked");
-    quiet(&revoked_files).await;
+    quiet(&mut cessation, "A08.revocation", &revoked_files).await;
 
     // The kill switch stops every task's domains, including launches that
     // race it, and leaves the tasks usable after release.
@@ -1123,7 +1165,7 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     for i in 0..4 {
         all_kill.extend(tree_files(&project, &format!("killrace{i}")));
     }
-    quiet(&all_kill).await;
+    quiet(&mut cessation, "A08.kill-switch", &all_kill).await;
     let (status, refused) = launch(&k1h, &rid(), third.clone()).await;
     assert_eq!(status, 409, "{refused}");
     assert_error(&refused, "halted");
@@ -1167,7 +1209,54 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     );
     until_growing(&r1_files).await;
     until_growing(&r2_files).await;
+    let r1h = r1.http(port);
+    let (status, body) = launch(
+        &r1h,
+        &rid(),
+        json!({"workspaceId": ws, "argv": sh(echo), "mode": "session", "timeoutMs": 120_000}),
+    )
+    .await;
+    let (echo2, echo2_data) = launched(status, &body);
+    let echo2_session = echo2_data["sessionId"].as_str().unwrap().to_owned();
+    for line in ["before\n", "acked\n"] {
+        let (status, sent) = input(
+            &r1h,
+            &rid(),
+            json!({"executionId": echo2, "sessionId": echo2_session, "data": line}),
+        )
+        .await;
+        assert_eq!(status, 200, "{sent}");
+    }
+    let (_, seen) = wait_exec(
+        &r1h,
+        &echo2,
+        json!({"cursor": 1000, "stdoutOffset": 11, "timeoutMs": 10_000}),
+    )
+    .await;
+    assert_eq!(seen["data"]["output"]["stdout"]["sizeBytes"], 21, "{seen}");
     server.stop().await;
+    // A lost acknowledgement of an applied input, and an input committed
+    // but never sent.
+    sqlx::query(
+        "UPDATE command_execution_inputs SET state = 'pending', settled_at = NULL \
+         WHERE execution_id = ? AND sequence = 2",
+    )
+    .bind(&echo2)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO command_execution_inputs (execution_id, sequence, request_id, state, data, \
+         sha256, close_input, created_at) VALUES (?, 3, ?, 'pending', ?, ?, 0, ?)",
+    )
+    .bind(&echo2)
+    .bind(rid())
+    .bind(b"planted\n".as_slice())
+    .bind(sha(b"planted\n"))
+    .bind(chrono::Utc::now().to_rfc3339())
+    .execute(&db)
+    .await
+    .unwrap();
     sqlx::query(
         "UPDATE command_executions SET state = 'cancel_requested', version = version + 1, \
          stop_reason = 'cancel', cleanup = 'stopping', stop_requested_at = ? WHERE id = ?",
@@ -1206,18 +1295,54 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
         .to_std()
         .unwrap_or_default();
     tokio::time::sleep(wait_for).await;
-    let r2_while_down = quiet(&r2_files).await;
+    let r2_while_down = quiet(&mut cessation, "restart.deadline-without-server", &r2_files).await;
     ev.record(
         "restart.deadline-without-server",
         "fs",
         json!({"lines": r2_while_down}),
     );
+    until_growing(&r1_files).await;
+    ev.record(
+        "restart.stop-pending-while-down",
+        "fs",
+        json!({"lines": r1_files.iter().map(|f| lines(f)).collect::<Vec<_>>()}),
+    );
     let config = AppConfig::load_from_path(&home.join("config.toml")).unwrap();
-    let server = start_server(&home, config).await;
-    let restart1_done = settle(&r1.http(port), &restart1).await;
+    let server = start_isolated_server(&home, config).await;
+    let (status, after) = input(
+        &r1h,
+        &rid(),
+        json!({"executionId": echo2, "sessionId": echo2_session, "data": "after\n", "closeInput": true}),
+    )
+    .await;
+    ev.record(
+        "restart.input-resent",
+        "http",
+        json!({"status": status, "body": after}),
+    );
+    assert_eq!(status, 200, "{after}");
+    assert_eq!(after["data"]["sequence"], 4, "{after}");
+    let echo2_done = settle(&r1h, &echo2).await;
+    assert_eq!(echo2_done["data"]["state"], "succeeded", "{echo2_done}");
+    assert_eq!(
+        echo2_done["data"]["output"]["stdout"]["content"],
+        "got:before\ngot:acked\ngot:planted\ngot:after\neof\n",
+        "a resent sequence is applied once, a pending one before the next input"
+    );
+    let echo2_journal = journal(&home, &r1.id, "input", &echo2);
+    ev.record("restart.input-journal", "journal", json!(echo2_journal));
+    assert_eq!(
+        echo2_journal
+            .iter()
+            .map(|r| r["inputSeq"].clone())
+            .collect::<Vec<_>>(),
+        vec![json!(1), json!(2), json!(3), json!(4)],
+        "each sequence applied once"
+    );
+    let restart1_done = settle(&r1h, &restart1).await;
     ev.record("restart.cancel-resumed", "http", restart1_done.clone());
     assert_stopped(&restart1_done, "cancelled", "cancel");
-    quiet(&r1_files).await;
+    quiet(&mut cessation, "restart.cancel-resumed", &r1_files).await;
     let restart2_done = settled_row(&db, &restart2).await;
     ev.record("restart.expired", "db", restart2_done.clone());
     assert_row_stopped(&restart2_done, "expired", "deadline");
@@ -1292,7 +1417,8 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
         "osVersion": String::from_utf8_lossy(&std::process::Command::new("/usr/bin/sw_vers").arg("-productVersion").output().unwrap().stdout).trim(),
         "backend": {"name": "process_supervisor", "policy": "seatbelt_label", "helperSha256": helper_sha},
         "toolchain": {"clang": clang, "sdk": sdk, "readRoots": read_roots},
-        "model": "none; every call is a direct command request",
+        "model": "recorded OpenAI-compatible stream answering every admitted run with text (no live inference); every command is a direct request",
+        "fixture": {"holdCSha256": sha(HOLD_C.as_bytes()), "holdBinarySha256": hold_sha},
         "catalogHash": catalog.hash(),
         "catalogVersion": catalog.catalog_version,
         "limits": {
@@ -1315,6 +1441,10 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
         "cargo build -p rushdino-supervisor && cargo test -p rushdino-cli --test process_sessions -- --nocapture\n",
         &[
             ("journal.jsonl", journals),
+            (
+                "cessation.jsonl",
+                cessation.iter().map(|c| format!("{c}\n")).collect(),
+            ),
             (
                 "stops.jsonl",
                 stops.iter().map(|s| format!("{s}\n")).collect(),
