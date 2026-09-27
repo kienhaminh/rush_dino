@@ -215,6 +215,13 @@ impl PlanStore {
                 &stamp(now()),
             )
             .await?;
+            let criteria = if node.id == "__verify" {
+                crate::orchestration::plan_specs::verifier_criteria(&mut tx, &id, &graph)
+                    .await
+                    .map_err(|_| StoreError::Corrupt("plan spec criteria"))?
+            } else {
+                graph.criteria.clone()
+            };
             let launch = GraphLaunch {
                 owner,
                 plan_id: id,
@@ -222,7 +229,7 @@ impl PlanStore {
                 attempt_id: attempt,
                 node,
                 objective: graph.objective,
-                criteria: graph.criteria,
+                criteria,
                 inputs,
                 provider_profile_id: policy["providerProfileId"]
                     .as_str()
@@ -274,6 +281,11 @@ impl PlanStore {
         {
             status = "failed";
             error = Some("plan criteria were not verified".into());
+            let raw = output.as_deref().unwrap_or_default();
+            let failed = unverified_criteria(raw, &launch.criteria, &launch.inputs);
+            crate::orchestration::plan_specs::record_drift(&mut tx, &launch.plan_id, &failed, raw)
+                .await
+                .map_err(|_| StoreError::Corrupt("spec drift"))?;
         }
         let tokens = usage.map(|(prompt, completion)| prompt.saturating_add(completion));
         if tokens.is_some_and(|used| used > NODE_TOKEN_LIMIT) {
@@ -384,6 +396,7 @@ impl PlanStore {
             let verified = output
                 .as_deref()
                 .is_some_and(|raw| verification_passed(raw, &launch.criteria, &launch.inputs));
+
             set_state(
                 &mut tx,
                 &launch.owner,
@@ -497,33 +510,52 @@ pub(super) fn verification_passed(raw: &str, criteria: &[String], inputs: &Value
             .is_some_and(|s| !s.trim().is_empty())
         && value["criteria"].as_array().is_some_and(|items| {
             items.len() == criteria.len()
-                && criteria.iter().all(|criterion| {
-                    items
-                        .iter()
-                        .filter(|item| {
-                            item["criterion"].as_str() == Some(criterion)
-                                && item["passed"] == true
-                                && item["evidence"].as_array().is_some_and(|evidence| {
-                                    !evidence.is_empty()
-                                        && evidence.len() <= 16
-                                        && evidence.iter().all(|source| {
-                                            let Some(node) = source["nodeId"].as_str() else {
-                                                return false;
-                                            };
-                                            let Some(quote) = source["quote"]
-                                                .as_str()
-                                                .filter(|s| !s.trim().is_empty())
-                                            else {
-                                                return false;
-                                            };
-                                            inputs["outputs"][node]
-                                                .as_str()
-                                                .is_some_and(|output| output.contains(quote))
-                                        })
-                                })
+                && criteria
+                    .iter()
+                    .all(|criterion| criterion_verified(items, criterion, inputs))
+        })
+}
+
+/// The criteria a verification output does not show as passed with evidence.
+pub(super) fn unverified_criteria<'a>(
+    raw: &str,
+    criteria: &'a [String],
+    inputs: &Value,
+) -> Vec<&'a String> {
+    let items = serde_json::from_str::<Value>(raw)
+        .ok()
+        .and_then(|value| value["criteria"].as_array().cloned())
+        .unwrap_or_default();
+    criteria
+        .iter()
+        .filter(|criterion| !criterion_verified(&items, criterion, inputs))
+        .collect()
+}
+
+fn criterion_verified(items: &[Value], criterion: &str, inputs: &Value) -> bool {
+    items
+        .iter()
+        .filter(|item| {
+            item["criterion"].as_str() == Some(criterion)
+                && item["passed"] == true
+                && item["evidence"].as_array().is_some_and(|evidence| {
+                    !evidence.is_empty()
+                        && evidence.len() <= 16
+                        && evidence.iter().all(|source| {
+                            let Some(node) = source["nodeId"].as_str() else {
+                                return false;
+                            };
+                            let Some(quote) =
+                                source["quote"].as_str().filter(|s| !s.trim().is_empty())
+                            else {
+                                return false;
+                            };
+                            inputs["outputs"][node]
+                                .as_str()
+                                .is_some_and(|output| output.contains(quote))
                         })
-                        .count()
-                        == 1
                 })
         })
+        .count()
+        == 1
 }

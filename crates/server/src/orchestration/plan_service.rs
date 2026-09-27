@@ -293,13 +293,37 @@ impl OrchestrationService {
         }
         let command: GraphCommand = serde_json::from_value(args)
             .map_err(|e| AppError::Validation(format!("invalid work command: {e}")))?;
-        self.execute_graph_command(
-            &work,
-            &command,
-            Some(&context.conversation_id),
-            Some(&context.run_id),
-        )
-        .await
+        let project = match &command.graph {
+            Some(graph) => {
+                super::plan_specs::admit(
+                    self.store.pool(),
+                    &self.specs(),
+                    &context.conversation_id,
+                    graph,
+                )
+                .await?
+            }
+            None => None,
+        };
+        let result = self
+            .execute_graph_command(
+                &work,
+                &command,
+                Some(&context.conversation_id),
+                Some(&context.run_id),
+            )
+            .await?;
+        if let (Some(project), "create") = (project, action.as_str()) {
+            sqlx::query(
+                "INSERT OR IGNORE INTO project_workflows (project_id, work_id, created_at) VALUES (?, ?, ?)",
+            )
+            .bind(project)
+            .bind(&work)
+            .bind(chrono::Utc::now().to_rfc3339())
+            .execute(self.store.pool())
+            .await?;
+        }
+        Ok(result)
     }
 
     /// Engaging pauses executing Plans; releasing resumes only those it paused.

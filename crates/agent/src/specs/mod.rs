@@ -39,6 +39,17 @@ pub struct SpecSummary {
     pub current: Option<i64>,
     pub open_state: Option<String>,
     pub path: String,
+    /// Spec drift occurrences across the Spec's criteria.
+    pub drift: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Drift {
+    pub criterion: String,
+    pub occurrences: i64,
+    pub last_seen_at: String,
+    pub last_evidence: serde_json::Value,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -48,6 +59,7 @@ pub struct SpecDetail {
     pub title: String,
     pub path: String,
     pub revisions: Vec<Revision>,
+    pub drift: Vec<Drift>,
     /// The approved file differed from its revision and was rewritten.
     pub restored: bool,
 }
@@ -173,7 +185,9 @@ impl SpecStore {
         let rows = sqlx::query(
             "SELECT s.slug, s.title, \
                     (SELECT number FROM spec_revisions WHERE spec_id = s.id AND state = 'approved') AS current, \
-                    (SELECT state FROM spec_revisions WHERE spec_id = s.id AND state IN ('draft', 'submitted')) AS open_state \
+                    (SELECT state FROM spec_revisions WHERE spec_id = s.id AND state IN ('draft', 'submitted')) AS open_state, \
+                    (SELECT COALESCE(SUM(occurrences), 0) FROM issues WHERE project_id = s.project_id \
+                       AND kind = 'spec_drift' AND key LIKE s.slug || '#%') AS drift \
              FROM specs s WHERE s.project_id = ? ORDER BY s.slug",
         )
         .bind(project)
@@ -189,9 +203,43 @@ impl SpecStore {
                     title: row.get("title"),
                     current: row.get("current"),
                     open_state: row.get("open_state"),
+                    drift: row.get("drift"),
                 }
             })
             .collect())
+    }
+
+    /// The approved revision of `slug`, if any.
+    pub async fn approved(&self, project: &str, slug: &str) -> Result<Option<Revision>> {
+        let row = sqlx::query(
+            "SELECT r.id, r.number, r.base_number, r.state, r.content, r.author, r.note, \
+             r.submitted_at, r.decided_by, r.decided_at, r.created_at \
+             FROM spec_revisions r JOIN specs s ON s.id = r.spec_id \
+             WHERE s.project_id = ? AND s.slug = ? AND r.state = 'approved'",
+        )
+        .bind(project)
+        .bind(slug)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.as_ref().map(revision))
+    }
+
+    /// The content of revision `number` of `slug`.
+    pub async fn revision_number(
+        &self,
+        project: &str,
+        slug: &str,
+        number: u32,
+    ) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT r.content FROM spec_revisions r JOIN specs s ON s.id = r.spec_id \
+             WHERE s.project_id = ? AND s.slug = ? AND r.number = ?",
+        )
+        .bind(project)
+        .bind(slug)
+        .bind(i64::from(number))
+        .fetch_optional(&self.pool)
+        .await?)
     }
 
     /// Every revision, newest first; the approved file is restored from the
@@ -227,11 +275,33 @@ impl SpecStore {
                 restored = true;
             }
         }
+        let drift = sqlx::query(
+            "SELECT key, occurrences, last_seen_at, last_evidence_json FROM issues \
+             WHERE project_id = ? AND kind = 'spec_drift' AND key LIKE ? ORDER BY key",
+        )
+        .bind(project)
+        .bind(format!("{slug}#%"))
+        .fetch_all(&self.pool)
+        .await?
+        .into_iter()
+        .map(|row| Drift {
+            criterion: row
+                .get::<String, _>("key")
+                .split_once('#')
+                .map(|(_, id)| id.to_owned())
+                .unwrap_or_default(),
+            occurrences: row.get("occurrences"),
+            last_seen_at: row.get("last_seen_at"),
+            last_evidence: serde_json::from_str(&row.get::<String, _>("last_evidence_json"))
+                .unwrap_or_default(),
+        })
+        .collect();
         Ok(SpecDetail {
             slug: slug.to_owned(),
             title,
             path: self.approved_path(project, slug).display().to_string(),
             revisions,
+            drift,
             restored,
         })
     }

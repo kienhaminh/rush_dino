@@ -29,6 +29,7 @@ fn graph() -> PlanGraph {
             "State a supported conclusion".into(),
         ],
         max_concurrency: 2,
+        specs: Vec::new(),
         nodes: vec![
             PlanNode {
                 id: "collect".into(),
@@ -40,6 +41,7 @@ fn graph() -> PlanGraph {
                 outputs: vec!["source-notes".into()],
                 timeout_seconds: 120,
                 max_attempts: 2,
+                covers: Vec::new(),
             },
             PlanNode {
                 id: "left".into(),
@@ -51,6 +53,7 @@ fn graph() -> PlanGraph {
                 outputs: vec!["left-summary".into()],
                 timeout_seconds: 120,
                 max_attempts: 2,
+                covers: Vec::new(),
             },
             PlanNode {
                 id: "right".into(),
@@ -62,6 +65,7 @@ fn graph() -> PlanGraph {
                 outputs: vec!["right-summary".into()],
                 timeout_seconds: 120,
                 max_attempts: 2,
+                covers: Vec::new(),
             },
             PlanNode {
                 id: "synthesize".into(),
@@ -73,6 +77,7 @@ fn graph() -> PlanGraph {
                 outputs: vec!["final-summary".into()],
                 timeout_seconds: 180,
                 max_attempts: 1,
+                covers: Vec::new(),
             },
         ],
     }

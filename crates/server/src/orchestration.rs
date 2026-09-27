@@ -3,6 +3,7 @@
 mod activation;
 mod plan_dispatch;
 mod plan_service;
+mod plan_specs;
 mod plan_store;
 pub(crate) mod plan_trace;
 pub(crate) mod plans_api;
@@ -32,9 +33,14 @@ pub struct OrchestrationService {
     graph_ownership: Option<Arc<activation::DispatchOwnership>>,
     graph_profile: std::sync::RwLock<Option<(String, String)>>,
     runtime: std::sync::OnceLock<std::sync::Weak<crate::runtime_state::RuntimeState>>,
+    home: std::path::PathBuf,
 }
 
 impl OrchestrationService {
+    pub(crate) fn specs(&self) -> rushdino_agent::specs::SpecStore {
+        rushdino_agent::specs::SpecStore::new(self.store.pool().clone(), self.home.clone())
+    }
+
     pub(crate) async fn new(config: &AppConfig, pool: &SqlitePool) -> Result<Self> {
         let operator_id = if config.security.hmac_auth_enabled {
             sqlx::query("INSERT OR IGNORE INTO operator (singleton, operator_id) VALUES (1, ?)")
@@ -77,6 +83,7 @@ impl OrchestrationService {
             graph_ownership,
             graph_profile: std::sync::RwLock::new(None),
             runtime: std::sync::OnceLock::new(),
+            home: config.data_dir.clone(),
         })
     }
 

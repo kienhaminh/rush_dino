@@ -47,11 +47,20 @@ fn ac_id(item: &str) -> Option<String> {
 
 /// The acceptance criteria ids of `content`, in order.
 pub fn criteria(content: &str) -> Vec<String> {
+    criteria_text(content)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// Each acceptance criterion as its id and full item text.
+pub fn criteria_text(content: &str) -> Vec<(String, String)> {
     let all = sections(content);
     section(&all, "acceptance criteria")
         .unwrap_or_default()
         .iter()
-        .filter_map(|line| list_item(line).and_then(ac_id))
+        .filter_map(|line| list_item(line))
+        .filter_map(|item| ac_id(item).map(|id| (id, item.trim().to_owned())))
         .collect()
 }
 
