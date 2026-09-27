@@ -1,6 +1,6 @@
 # AGENTS.md
 
-RushDino is a local AI assistant platform: a Rust workspace with an Axum API server (port `28847`, no browser UI), a native macOS client (SwiftUI, `macos/`), and a recovery CLI. The macOS app is the only user surface. Current focus is **Plans** (the `plan` tool, immutable DAG revisions, source-scoped conversations) and **token analytics and Experiments** (traced prompt breakdowns, cohort comparison, side-by-side Trials on workspace copies, Variant promotion); domain terms are in `CONTEXT.md`, decisions in `docs/adr/`.
+RushDino is a local AI workspace: a persistent agent team with one outward identity carries out the user's work across projects on the user's own machine. The goal is delegated work the user can trust, backed by approval gates, full tracing, quality control, and self-improvement from measured results. It ships as a native macOS app (the only user surface) that launches a local Rust server (port `28847`), plus a recovery CLI; domain terms are in `CONTEXT.md`, decisions in `docs/adr/`.
 
 ## Rules
 - NEVER write unit tests after you write code.
