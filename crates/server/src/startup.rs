@@ -185,6 +185,7 @@ impl ServerServices {
         crate::trace_retention::spawn_trace_retention(runtime_state.clone());
         commands.start_artifact_retention().await;
         commands.recover_executions().await;
+        commands.recover_integrations().await;
 
         // Always enable rate limiting
         let rate_limiters = Some(Arc::new(EndpointLimiters::new()));

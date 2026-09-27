@@ -16,7 +16,9 @@ mod task_commands;
 pub mod tasks;
 mod workspace_commands;
 mod workspace_git;
+mod workspace_integrate;
 mod workspace_isolate;
+mod workspace_journal;
 mod workspace_state;
 mod workspaces;
 
@@ -36,7 +38,7 @@ pub use tasks::{TaskBinding, TaskStore};
 
 const MAX_ARGUMENT_BYTES: usize = 64 * 1024;
 const MAX_REQUEST_ID_LEN: usize = 128;
-pub(crate) const AGENT_CAPABILITIES: [&str; 14] = [
+pub(crate) const AGENT_CAPABILITIES: [&str; 15] = [
     "catalog.read",
     "approval.request",
     "system.read",
@@ -51,6 +53,7 @@ pub(crate) const AGENT_CAPABILITIES: [&str; 14] = [
     "files.write",
     "workspace.read",
     "workspace.isolate",
+    "workspace.integrate",
 ];
 const DELEGATED_CAPABILITIES: [&str; 2] = ["catalog.read", "system.read"];
 
@@ -463,6 +466,7 @@ impl CommandService {
             Arc::new(workspace_commands::Status),
             Arc::new(workspace_commands::Diff),
             Arc::new(workspace_isolate::Isolate),
+            Arc::new(workspace_integrate::Integrate),
             Arc::new(process_commands::Launch),
             Arc::new(process_commands::Get),
             Arc::new(process_commands::Wait),
@@ -502,6 +506,22 @@ impl CommandService {
     pub async fn recover_executions(self: &Arc<Self>) {
         self.processes.recover().await;
         self.start_stop_sweeper();
+    }
+
+    /// Settles integrations a previous server left applying, from the
+    /// target's bytes, before any new request is admitted.
+    pub async fn recover_integrations(&self) {
+        match workspace_journal::recover(
+            self.tasks.shared_pool(),
+            &self.tasks,
+            &self.runtime.protected_dirs,
+        )
+        .await
+        {
+            Ok(0) => {}
+            Ok(count) => tracing::warn!(count, "recovered interrupted workspace integrations"),
+            Err(error) => tracing::error!(%error, "workspace integration recovery failed"),
+        }
     }
 
     /// A run bound to a command task reaches processes only through

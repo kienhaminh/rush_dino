@@ -347,6 +347,8 @@ struct Rendered {
     total: usize,
     truncated: bool,
     text: String,
+    /// What `workspace.integrate` may apply: every listed change.
+    manifest: Value,
 }
 
 fn diff_blocking(
@@ -376,6 +378,7 @@ fn diff_blocking(
     };
     let mut text = String::new();
     let mut files = Vec::new();
+    let mut entries = Vec::new();
     let mut truncated = truncated_list;
     for (change, head) in changes.iter().zip(head_bytes) {
         let base_bytes = match (base, &change.base) {
@@ -396,6 +399,18 @@ fn diff_blocking(
             }
             _ => None,
         };
+        entries.push(json!({
+            "path": change.path,
+            "change": change.kind,
+            "reason": change.reason,
+            "baseDigest": change.base.as_ref().and_then(|b| b.digest.clone()),
+            "baseMode": change.base.as_ref().map(|b| git_mode(b.mode)),
+            "newDigest": now_bytes.as_deref().map(digest),
+            "newMode": match &change.now {
+                Some(Now::File(file)) => Some(git_mode(file.mode)),
+                _ => None,
+            },
+        }));
         let mut entry = change_json(change);
         let binary = [&base_bytes, &now_bytes]
             .iter()
@@ -426,6 +441,7 @@ fn diff_blocking(
         total,
         truncated,
         text,
+        manifest: json!({"complete": !truncated_list, "entries": entries}),
     })
 }
 
@@ -480,7 +496,7 @@ impl CommandHandler for Diff {
         let protected = call.runtime.protected_dirs.clone();
         let root = target.root.clone();
         let paths = arguments.paths.clone();
-        let (rendered, base, head) = blocking(move || {
+        let (mut rendered, base, head) = blocking(move || {
             let open = root.open(&protected).map_err(fs_error)?;
             let selected = paths.map(|p| selections(&open, &p)).transpose()?;
             let repo = if isolated { None } else { Repo::at(&root.path) };
@@ -530,9 +546,10 @@ impl CommandHandler for Diff {
                 })
                 .await?;
             let artifact_id = stored.row["artifactId"].as_str().unwrap_or_default();
+            let files = isolated.then(|| rendered.manifest.take().to_string());
             sqlx::query(
                 "INSERT INTO command_workspace_diffs (artifact_id, task_id, workspace_id, base_kind, \
-                 base_snapshot_id, base_commit, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                 base_snapshot_id, base_commit, files, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(artifact_id)
             .bind(&task.task_id)
@@ -540,6 +557,7 @@ impl CommandHandler for Diff {
             .bind(base_kind)
             .bind(&base_snapshot)
             .bind(&base_commit)
+            .bind(files)
             .bind(now())
             .execute(call.tasks.pool())
             .await

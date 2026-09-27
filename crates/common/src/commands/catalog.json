@@ -59,7 +59,7 @@
     },
     {
       "id": "workspace",
-      "purpose": "Inspect and isolate code changes.",
+      "purpose": "Inspect, isolate and integrate code changes.",
       "resourceBoundary": "Assigned project checkout, isolated workspace, and integration target.",
       "delivery": "coding",
       "neighbors": [
@@ -3776,7 +3776,8 @@
       "audience": "task",
       "backend": null,
       "followUps": [
-        "artifact.get"
+        "artifact.get",
+        "workspace.integrate"
       ],
       "id": "workspace.diff",
       "scope": "workspace",
@@ -3787,7 +3788,7 @@
       ],
       "doesNotFit": [
         "You only need the list of changed paths; use workspace.status.",
-        "You need to apply a diff to another workspace."
+        "You need to apply a diff to another workspace; use workspace.integrate."
       ],
       "effects": [
         "observation",
@@ -3818,7 +3819,7 @@
         "status succeeded with data.artifact when data.files is not empty",
         "data.truncated false when every change has text or metadata"
       ],
-      "artifactPolicy": "The diff text is a text/x-diff task artifact read with artifact.get; its provenance records the workspace and base. Binary, linked, oversize or unsupported entries carry metadata and digests without hunks. At most 500 files are listed and 8 MiB of text rendered.",
+      "artifactPolicy": "The diff text is a text/x-diff task artifact read with artifact.get; its provenance records the workspace and base. Binary, linked, oversize or unsupported entries carry metadata and digests without hunks. At most 500 files are listed and 8 MiB of text rendered. For an isolated workspace the listed files' paths, modes and base and current digests are recorded with the artifact for workspace.integrate.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4076,6 +4077,190 @@
             "selectedPaths": [
               "src"
             ]
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "workspace.status",
+        "artifact.get",
+        "files.read"
+      ],
+      "id": "workspace.integrate",
+      "scope": "workspace",
+      "purpose": "Apply a diff recorded by workspace.diff from an isolated workspace to the project folder it was isolated from, file by file, without overwriting changes the user made since isolation.",
+      "fits": [
+        "You finished edits in an isolated workspace and want them in the user's checkout.",
+        "An earlier integration stopped part-way and you need to know exactly which files it wrote."
+      ],
+      "doesNotFit": [
+        "You want to commit, push, reset or clean the checkout; integration never does.",
+        "You want to edit one file of the checkout directly; use files.write or files.patch.",
+        "You want to resolve a conflict automatically; conflicting paths are reported, never merged."
+      ],
+      "effects": [
+        "project_modification",
+        "orchestration_mutation"
+      ],
+      "requiredCapabilities": [
+        "workspace.integrate",
+        "files.read",
+        "files.write"
+      ],
+      "resources": [
+        {
+          "resource": "isolated workspace",
+          "selector": "workspaceId: a workspace this task isolated; its base snapshot must be baseSnapshotId"
+        },
+        {
+          "resource": "target workspace",
+          "selector": "targetWorkspaceId: the project folder the snapshot was taken from; resolved on every call"
+        },
+        {
+          "resource": "diff",
+          "selector": "diffArtifactId: an artifact this task's workspace.diff recorded for workspaceId against baseSnapshotId"
+        }
+      ],
+      "preconditions": [
+        "the task grant holds workspace.integrate, files.read and files.write",
+        "the diff was recorded by workspace.diff for workspaceId against its base snapshot, listed every change, and its artifact bytes are intact",
+        "the isolated files still hold the bytes the diff recorded",
+        "every change is an added, modified or deleted regular file whose mode is unchanged; added files are not executable"
+      ],
+      "approval": "none within the task grant; an operator admission listing workspace.integrate in grant.approvalRequired makes each integration wait for the operator",
+      "idempotency": "requestId identifies one integration; a replay returns its recorded result and never writes again. A new requestId with the same diff reports already written files as alreadyApplied.",
+      "recovery": "On content_conflict the listed conflicts were left untouched and data or details list what was applied; reconcile the conflicting paths with the user or re-isolate. On an interruption the receipt or a same-requestId retry reports the applied prefix, notApplied and unknown paths; nothing is rolled back. Rejections before any write (invalid_arguments, unsupported_snapshot, content_conflict with reason isolated_changed) change nothing.",
+      "completionSignals": [
+        "status succeeded with data.state integrated: every change is applied or already present",
+        "error content_conflict with details.state conflicts or stopped: details.applied were written, details.conflicts were left unchanged, details.notApplied were not attempted",
+        "error execution_failed with details.state interrupted: the integration stopped without a result; details list the applied prefix"
+      ],
+      "artifactPolicy": "Each integration that reaches the target stores its journal (every path with its base, new and observed digests and final state) as a JSON task artifact, referenced by journalArtifact. Files are written byte for byte from the isolated workspace and verified against the recorded diff, never from the redactable diff text.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "The isolated workspace holding the changes"
+          },
+          "targetWorkspaceId": {
+            "type": "string",
+            "description": "The project folder the workspace was isolated from"
+          },
+          "baseSnapshotId": {
+            "type": "string",
+            "description": "The isolated workspace's base snapshot"
+          },
+          "diffArtifactId": {
+            "type": "string",
+            "description": "The artifact workspace.diff returned for workspaceId"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workspaceId",
+          "targetWorkspaceId",
+          "baseSnapshotId",
+          "diffArtifactId"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "integrationId": {
+            "type": "string"
+          },
+          "workspaceId": {
+            "type": "string"
+          },
+          "targetWorkspaceId": {
+            "type": "string"
+          },
+          "baseSnapshotId": {
+            "type": "string"
+          },
+          "diffArtifactId": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "integrated",
+              "conflicts",
+              "stopped",
+              "interrupted"
+            ]
+          },
+          "applied": {
+            "type": "array",
+            "description": "path, change, oldDigest, newDigest, createdDirs of each file written"
+          },
+          "alreadyApplied": {
+            "type": "array",
+            "description": "Paths that already held the new content"
+          },
+          "conflicts": {
+            "type": "array",
+            "description": "path, change, reason, phase (preflight or apply), baseDigest, newDigest, currentDigest; left unchanged"
+          },
+          "notApplied": {
+            "type": "array",
+            "description": "Paths not attempted after the integration stopped"
+          },
+          "unknown": {
+            "type": "array",
+            "description": "Paths whose outcome could not be observed"
+          },
+          "counts": {
+            "type": "object"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "journalArtifact": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "content_conflict",
+          "when": "the user changed a target path since isolation (details.conflicts; other paths still apply), a user edit landed while applying (the integration stops), or the isolated files changed after the diff (reason isolated_changed; nothing written)"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "details.reason not_isolated, wrong_snapshot, wrong_target, not_a_recorded_diff, diff_provenance or diff_truncated; nothing written"
+        },
+        {
+          "code": "unsupported_snapshot",
+          "when": "the diff has a mode change, an added executable, a link, special, oversize or protected entry; details.unsupported lists them and nothing is written"
+        },
+        {
+          "code": "not_found",
+          "when": "a workspace or the artifact is not visible to the task"
+        },
+        {
+          "code": "execution_failed",
+          "when": "the artifact bytes were altered (reason artifact_altered), the journal could not be written, or the integration was interrupted (details.state interrupted)"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Integrate an isolated diff into its source folder",
+          "arguments": {
+            "workspaceId": "iws_1",
+            "targetWorkspaceId": "fld_1",
+            "baseSnapshotId": "wss_1",
+            "diffArtifactId": "art_1"
           }
         }
       ]

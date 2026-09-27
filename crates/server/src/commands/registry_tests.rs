@@ -70,6 +70,7 @@ fn shipped_handlers() -> Vec<Arc<dyn CommandHandler>> {
         "workspace.status",
         "workspace.diff",
         "workspace.isolate",
+        "workspace.integrate",
         "approval.request",
         "approval.get",
         "approval.resolve",
