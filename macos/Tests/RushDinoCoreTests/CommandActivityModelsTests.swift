@@ -13,7 +13,8 @@ import XCTest
 /// - a child without its parent in the page disappears from the tree;
 /// - remaining wait shows for a settled execution or goes negative;
 /// - reconciliation rewrites the unknown step out of the history;
-/// - the socket's notification frame is dropped or carries content.
+/// - the socket's notification frame is dropped or carries content;
+/// - a recorded effect of an interrupted or succeeded child is not shown.
 final class CommandActivityModelsTests: XCTestCase {
     private func state(
         _ cursor: Int,
@@ -207,6 +208,29 @@ final class CommandActivityModelsTests: XCTestCase {
         XCTAssertEqual(rows[0].executions?.failed, 1)
         XCTAssertNil(rows[1].taskId)
         XCTAssertNil(rows[1].executions)
+    }
+
+    func testRecordedEffectsStayInspectablePerInvocation() throws {
+        let effect = #"""
+        {"cursor":3,"kind":"command.effect","executionId":null,"parentExecutionId":"exe_s",
+         "invocationId":"inv_w","requestId":"exe_s:1","commandId":"files.write","state":"admitted",
+         "detail":{"commandId":"files.write","effect":{"kind":"file_write","workspaceId":"ws_1",
+           "path":"out/a.txt","oldDigest":null,"newDigest":"abc123"}},
+         "traceId":"trace_1","spanId":"inv_w","createdAt":"2026-09-27T10:00:03Z"}
+        """#
+        var timeline = CommandTimeline(taskID: "task_1")
+        _ = timeline.apply(try page([
+            state(1, "exe_s", "running", version: 2, kind: "script"),
+            call(2, script: "exe_s", sequence: 1, command: "files.write", status: "pending"),
+            effect,
+        ], next: 3))
+        let recorded = try XCTUnwrap(timeline.effect(ofInvocation: "inv_w"))
+        XCTAssertEqual(recorded.kind, "file_write")
+        XCTAssertEqual(recorded.path, "out/a.txt")
+        XCTAssertEqual(recorded.newDigest, "abc123")
+        XCTAssertNil(recorded.oldDigest)
+        XCTAssertEqual(timeline.events.first { $0.cursor == 3 }?.kind, .commandEffect)
+        XCTAssertNil(timeline.effect(ofInvocation: "inv_other"))
     }
 
     func testCommandToolResultSummarizesWithoutRawJSON() throws {
