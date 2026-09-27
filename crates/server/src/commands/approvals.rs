@@ -16,7 +16,7 @@ use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use super::{
     execute, parse_arguments,
     process::reason,
-    tasks::{self, now, NewInvocation, Release, TaskBinding},
+    tasks::{self, now, Access, NewInvocation, Release, TaskBinding},
     workspaces, Caller, CommandHandler, Invocation, AGENT_CAPABILITIES,
 };
 use crate::approval_gate::{ApprovalGate, CommandApprovalEvent};
@@ -742,7 +742,13 @@ impl Approvals {
         record: &Record,
     ) -> Result<TaskBinding, CommandError> {
         let binding = call.tasks.for_operator(&record.task_id).await?;
-        if call.tasks.check_live(&binding).await.is_err() {
+        if let Err(error) = call.tasks.check_live(&binding, Access::Admit).await {
+            if error.details["state"] == "verifying" {
+                return Err(stale(
+                    &record.id,
+                    "its task is verifying; resolve it afterwards",
+                ));
+            }
             self.settle(record, "cancelled", None).await;
             return Err(stale(&record.id, "its task is no longer running"));
         }
@@ -1022,7 +1028,8 @@ impl Approvals {
     pub(super) async fn sweep(&self) -> Result<(), sqlx::Error> {
         let rows = sqlx::query(&format!(
             "{SELECT} JOIN command_task_grants g ON g.task_id = a.task_id \
-             WHERE a.state = 'pending' AND (a.expires_at <= ? OR t.state != 'running' \
+             WHERE a.state = 'pending' AND (a.expires_at <= ? \
+             OR t.state NOT IN ('running', 'awaiting_agent', 'verifying') \
              OR g.revoked_at IS NOT NULL OR t.deadline_at <= ?)"
         ))
         .bind(now())
@@ -1032,7 +1039,8 @@ impl Approvals {
         for row in rows {
             let record = Record::from_row(&row);
             let task_ended: bool = sqlx::query_scalar(
-                "SELECT t.state != 'running' OR g.revoked_at IS NOT NULL FROM command_tasks t \
+                "SELECT t.state NOT IN ('running', 'awaiting_agent', 'verifying') \
+                 OR g.revoked_at IS NOT NULL FROM command_tasks t \
                  JOIN command_task_grants g ON g.task_id = t.id WHERE t.id = ?",
             )
             .bind(&record.task_id)

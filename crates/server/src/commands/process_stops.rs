@@ -3,16 +3,11 @@
 //! the same Supervisor stop with its own reason.
 use std::{sync::Arc, time::Duration};
 
-use chrono::{DateTime, Utc};
 use sqlx::Row;
 
-use super::{process::reason, CommandService};
+use super::{process::reason, tasks::passed, CommandService};
 
 const SWEEP: Duration = Duration::from_millis(250);
-
-fn passed(deadline: &str) -> bool {
-    DateTime::parse_from_rfc3339(deadline).map_or(true, |deadline| deadline <= Utc::now())
-}
 
 impl CommandService {
     /// Parent-run abort stops the task's processes, then cancels the task

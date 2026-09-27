@@ -1518,7 +1518,8 @@
         "initial admission comes from the signed operator, never from a task credential",
         "the conversation's persisted project binding matches projectId",
         "mode is reasoning; observe and auto need a validated JEV policy",
-        "the project and global spend caps are not exhausted"
+        "the project and global spend caps are not exhausted",
+        "check definitions are closed, name folders of the project, and every pinned path exists"
       ],
       "approval": "operator initial admission is itself the decision; commands whose capability is in grant.approvalRequired wait for an operator approval each time; joining needs no approval",
       "idempotency": "same principal, requestId and payload return the single admission receipt with a rotated credential; a changed payload returns request_conflict",
@@ -1549,7 +1550,12 @@
             "type": "string"
           },
           "checks": {
-            "type": "array"
+            "type": "array",
+            "maxItems": 16,
+            "description": "Completion checks pinned at initial admission and never replaced. Each item: id (1-64 of [A-Za-z0-9._-], unique), criterion, evaluator deterministic|semantic; a deterministic check also names workspaceId (a folder of the project), argv, optional cwd, env, timeoutMs, outputs (relative directories the check may write) and pinnedPaths (relative files whose bytes are pinned now), and expect.exitCode (default 0). A semantic check names no command.",
+            "items": {
+              "type": "object"
+            }
           },
           "candidates": {
             "type": "array"
@@ -1642,6 +1648,14 @@
               "null"
             ],
             "description": "at and processMayAct when an execution of the task was interrupted; the task is then unknown or awaiting_agent"
+          },
+          "version": {
+            "type": "integer",
+            "description": "Task state version; execution.verify takes it as expectedVersion"
+          },
+          "checks": {
+            "type": "object",
+            "description": "criteriaVersion, sha256 of the pinned definitions and their ids"
           }
         },
         "additionalProperties": false
@@ -1674,6 +1688,14 @@
         {
           "code": "command_unavailable",
           "when": "mode observe or auto without a validated JEV policy"
+        },
+        {
+          "code": "not_found",
+          "when": "a check names a workspace outside the project or a pinned path that does not exist"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "a check has unknown fields, a duplicate id, a command on a semantic criterion, or an output or pinned path outside the workspace or overlapping"
         }
       ],
       "examples": [
@@ -1711,7 +1733,8 @@
       "purpose": "Read the current snapshot of an execution the calling task launched, with a bounded page of its output.",
       "fits": [
         "You have an executionId and need its state, exit status or output.",
-        "You need the next page of stdout or stderr."
+        "You need the next page of stdout or stderr.",
+        "You need your task's lifecycle state, version or verification result; pass your taskId as executionId."
       ],
       "doesNotFit": [
         "You want to block until it changes; use execution.wait.",
@@ -1727,6 +1750,10 @@
         {
           "resource": "execution",
           "selector": "executionId launched by the calling task"
+        },
+        {
+          "resource": "task",
+          "selector": "executionId equal to the calling task's own taskId"
         }
       ],
       "preconditions": [
@@ -1737,7 +1764,8 @@
       "recovery": "not_found means no execution of this task has the ID; it is not retried.",
       "completionSignals": [
         "data.state is terminal: succeeded, failed, expired, cancelled or unknown",
-        "output nextOffset equals the stream size"
+        "output nextOffset equals the stream size",
+        "for a task: data.state leaves verifying; data.verification holds the latest verification and data.verifications every attempt"
       ],
       "artifactPolicy": "Output pages are clamped to 16384 bytes; offsets are byte cursors that only move forward by the bytes returned.",
       "inputSchema": {
@@ -1782,7 +1810,7 @@
           },
           "state": {
             "type": "string",
-            "description": "queued, running, cancel_requested, succeeded, failed, expired, cancelled or unknown"
+            "description": "queued, running, cancel_requested, succeeded, failed, expired, cancelled or unknown; for a task: running, awaiting_agent, verifying, succeeded, cancelled, expired, or unknown while an interrupted task may still act"
           },
           "version": {
             "type": "integer"
@@ -1864,6 +1892,38 @@
               "null"
             ],
             "description": "confirmed_success, confirmed_failure or abandoned_unknown once an operator reconciled an unknown execution"
+          },
+          "verification": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "For kind task: the latest verification with its bound check results, snapshots, targetAfter and, when verified, the receipt"
+          },
+          "verifications": {
+            "type": "array",
+            "description": "For kind task: every verification of the task, oldest first"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "conversationId": {
+            "type": "string"
+          },
+          "consumed": {
+            "type": "object"
+          },
+          "grant": {
+            "type": "object"
+          },
+          "pinned": {
+            "type": "object"
+          },
+          "checks": {
+            "type": "object"
           }
         },
         "additionalProperties": false
@@ -1913,7 +1973,8 @@
       "purpose": "Block up to 30 seconds until an execution of the calling task changes state or, for a session, writes past the given output offsets, then return its snapshot.",
       "fits": [
         "You launched a process and want its terminal state without busy polling.",
-        "You want to know when a running execution changes."
+        "You want to know when a running execution changes.",
+        "You need your task's lifecycle state, version or verification result; pass your taskId as executionId."
       ],
       "doesNotFit": [
         "You only need the current snapshot; use execution.get.",
@@ -1929,6 +1990,10 @@
         {
           "resource": "execution",
           "selector": "executionId launched by the calling task"
+        },
+        {
+          "resource": "task",
+          "selector": "executionId equal to the calling task's own taskId"
         }
       ],
       "preconditions": [
@@ -1939,7 +2004,8 @@
       "recovery": "A timeout or a dropped connection neither stops the process nor moves its deadline; wait again with the returned cursor.",
       "completionSignals": [
         "data.timedOut is false and data.cursor moved past the one you sent, or a session wrote past your offsets",
-        "data.state is terminal"
+        "data.state is terminal",
+        "for a task: data.state leaves verifying; data.verification holds the latest verification and data.verifications every attempt"
       ],
       "artifactPolicy": "Output pages are clamped to 16384 bytes; offsets are byte cursors that only move forward by the bytes returned.",
       "inputSchema": {
@@ -1995,7 +2061,7 @@
           },
           "state": {
             "type": "string",
-            "description": "queued, running, cancel_requested, succeeded, failed, expired, cancelled or unknown"
+            "description": "queued, running, cancel_requested, succeeded, failed, expired, cancelled or unknown; for a task: running, awaiting_agent, verifying, succeeded, cancelled, expired, or unknown while an interrupted task may still act"
           },
           "version": {
             "type": "integer"
@@ -2077,6 +2143,38 @@
               "null"
             ],
             "description": "confirmed_success, confirmed_failure or abandoned_unknown once an operator reconciled an unknown execution"
+          },
+          "verification": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "For kind task: the latest verification with its bound check results, snapshots, targetAfter and, when verified, the receipt"
+          },
+          "verifications": {
+            "type": "array",
+            "description": "For kind task: every verification of the task, oldest first"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "conversationId": {
+            "type": "string"
+          },
+          "consumed": {
+            "type": "object"
+          },
+          "grant": {
+            "type": "object"
+          },
+          "pinned": {
+            "type": "object"
+          },
+          "checks": {
+            "type": "object"
           }
         },
         "additionalProperties": false
@@ -2584,6 +2682,142 @@
               }
             ]
           }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": "process_supervisor",
+      "followUps": [
+        "execution.wait",
+        "execution.get"
+      ],
+      "id": "execution.verify",
+      "scope": "execution",
+      "purpose": "Ask the runtime to verify the calling task: it stops admitting work, settles the task's processes, snapshots each checked workspace and runs the checks pinned at admission against a read-only copy.",
+      "fits": [
+        "You believe the objective is met and want the pinned checks to decide.",
+        "An earlier verification failed and you have fixed the cause."
+      ],
+      "doesNotFit": [
+        "You want to run a test now and read its output; use exec.process.",
+        "You want to declare the task done yourself; no verdict is accepted, only the pinned checks decide."
+      ],
+      "effects": [
+        "process_execution",
+        "orchestration_mutation"
+      ],
+      "requiredCapabilities": [
+        "execution.verify"
+      ],
+      "resources": [
+        {
+          "resource": "task",
+          "selector": "executionId equal to the calling task's own taskId"
+        },
+        {
+          "resource": "workspace",
+          "selector": "the project folders the pinned checks name"
+        }
+      ],
+      "preconditions": [
+        "the task is running or awaiting_agent at expectedVersion",
+        "the call does not come from a script or process domain"
+      ],
+      "approval": "none unless execution.verify is in grant.approvalRequired",
+      "idempotency": "the same requestId and payload return the first receipt; a new verification needs a fresh requestId and the current version",
+      "recovery": "version_conflict: read the task with execution.get and retry with its version. The receipt is not the outcome: wait on the task until it leaves verifying; awaiting_agent carries the failed, incomplete or stale evidence, expired means the deadline ended the task.",
+      "completionSignals": [
+        "status accepted with data.state verifying and a verificationId",
+        "execution.wait on the task reports succeeded with verification.receipt, awaiting_agent with verification.outcome, or expired"
+      ],
+      "artifactPolicy": "Each snapshot manifest, each check's execution evidence and the verification receipt are stored as task artifacts; settled verifications and check results are immutable.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string",
+            "description": "The calling task's taskId"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The task version last read"
+          }
+        },
+        "required": [
+          "executionId",
+          "expectedVersion"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "verificationId": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "checksSha256": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "version_conflict",
+          "when": "the task version is not expectedVersion"
+        },
+        {
+          "code": "task_inactive",
+          "when": "the task is verifying, succeeded, cancelled or expired, or was interrupted (details.interruptedAt)"
+        },
+        {
+          "code": "not_found",
+          "when": "executionId is not the calling task"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "arguments carry a verdict or any other field"
+        },
+        {
+          "code": "capability_denied",
+          "when": "a script or process domain asks to verify its task"
+        },
+        {
+          "code": "halted",
+          "when": "the kill switch is engaged"
+        },
+        {
+          "code": "sandbox_unavailable",
+          "when": "the process Supervisor backend is not qualified on this host"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Verify the task at version 7",
+          "arguments": {
+            "executionId": "task_0123456789abcdef0123456789abcdef",
+            "expectedVersion": 7
+          },
+          "cli": "rushdino execution verify --execution-id task_0123456789abcdef0123456789abcdef --expected-version 7"
         }
       ]
     },

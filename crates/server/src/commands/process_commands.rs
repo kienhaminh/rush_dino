@@ -63,17 +63,21 @@ fn valid_env_name(name: &str) -> bool {
         && !RESERVED_ENV_PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
-fn validate(args: &LaunchArgs) -> Result<u64, CommandError> {
-    if args.argv.is_empty() || args.argv.len() > MAX_ARGV || args.argv[0].is_empty() {
+/// Checks argv, environment overrides and timeout; returns the timeout.
+pub(super) fn validate(
+    argv: &[String],
+    env: &BTreeMap<String, String>,
+    timeout_ms: Option<u64>,
+) -> Result<u64, CommandError> {
+    if argv.is_empty() || argv.len() > MAX_ARGV || argv[0].is_empty() {
         return Err(CommandError::invalid(format!(
             "argv must hold 1-{MAX_ARGV} items and a program"
         )));
     }
-    if args.argv.iter().any(|a| a.contains('\0')) {
+    if argv.iter().any(|a| a.contains('\0')) {
         return Err(CommandError::invalid("argv items cannot contain NUL"));
     }
-    if let Some((name, _)) = args
-        .env
+    if let Some((name, _)) = env
         .iter()
         .find(|(name, value)| !valid_env_name(name) || value.contains('\0'))
     {
@@ -81,7 +85,7 @@ fn validate(args: &LaunchArgs) -> Result<u64, CommandError> {
             "env {name} is invalid or reserved; HOME, TMPDIR, PATH, DYLD_*, LD_* and RUSHDINO_* are set by the runtime"
         )));
     }
-    let timeout = args.timeout_ms.unwrap_or(TIMEOUT_DEFAULT_MS);
+    let timeout = timeout_ms.unwrap_or(TIMEOUT_DEFAULT_MS);
     if !(1..=TIMEOUT_MAX_MS).contains(&timeout) {
         return Err(CommandError::invalid(format!(
             "timeoutMs must be 1-{TIMEOUT_MAX_MS}"
@@ -113,7 +117,7 @@ impl CommandHandler for Launch {
             )
             .with_details(json!({"mode": "pty", "supported": ["oneshot", "session"]})));
         }
-        let timeout_ms = validate(&args)?;
+        let timeout_ms = validate(&args.argv, &args.env, args.timeout_ms)?;
         let task = owner(call)?;
         if call.runtime.kill_switch.engaged() {
             return Err(CommandError::new(
@@ -147,6 +151,7 @@ impl CommandHandler for Launch {
                     session: args.mode == Mode::Session,
                     task_deadline,
                     script: None,
+                    outputs: None,
                 },
             )
             .await?;
@@ -182,7 +187,11 @@ pub(super) async fn fenced(call: &Invocation<'_>, task: &TaskBinding) -> Option<
     if call.runtime.kill_switch.engaged() {
         return Some(reason::KILL_SWITCH);
     }
-    let error = call.tasks.check_live(task).await.err()?;
+    let error = call
+        .tasks
+        .check_live(task, super::tasks::Access::Admit)
+        .await
+        .err()?;
     Some(if error.details["state"] == "expired" {
         reason::DEADLINE
     } else {
@@ -228,6 +237,9 @@ impl CommandHandler for Get {
     async fn run(&self, call: &Invocation<'_>, arguments: Value) -> Result<Value, CommandError> {
         let args: GetArgs = parse_arguments(arguments)?;
         let task = owner(call)?;
+        if args.execution_id == task.task_id {
+            return task_view(call, &task.task_id).await;
+        }
         let row = call
             .processes
             .store
@@ -265,6 +277,9 @@ impl CommandHandler for Wait {
             )));
         }
         let task = owner(call)?;
+        if args.execution_id == task.task_id {
+            return wait_task(call, &task.task_id, args.cursor, timeout).await;
+        }
         let store = &call.processes.store;
         let mut changes = store.subscribe();
         let until = tokio::time::Instant::now() + Duration::from_millis(timeout);
@@ -300,6 +315,45 @@ impl CommandHandler for Wait {
         snapshot["cursor"] = snapshot["version"].clone();
         Ok(snapshot)
     }
+}
+
+async fn task_view(call: &Invocation<'_>, task_id: &str) -> Result<Value, CommandError> {
+    let service = call.processes.service().ok_or_else(|| {
+        CommandError::new(ErrorCode::ExecutionFailed, "the task view is unavailable")
+    })?;
+    service.task_view(task_id).await
+}
+
+/// The task's own lifecycle: returns once its version passes `cursor` or
+/// the bounded timeout elapses.
+async fn wait_task(
+    call: &Invocation<'_>,
+    task_id: &str,
+    cursor: i64,
+    timeout: u64,
+) -> Result<Value, CommandError> {
+    let until = tokio::time::Instant::now() + Duration::from_millis(timeout);
+    let timed_out = loop {
+        let version: i64 = sqlx::query_scalar("SELECT version FROM command_tasks WHERE id = ?")
+            .bind(task_id)
+            .fetch_one(call.tasks.pool())
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, "task lookup failed");
+                CommandError::new(ErrorCode::ExecutionFailed, "task lookup failed")
+            })?;
+        if version > cursor {
+            break false;
+        }
+        if tokio::time::Instant::now() >= until {
+            break true;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    let mut view = task_view(call, task_id).await?;
+    view["timedOut"] = json!(timed_out);
+    view["cursor"] = view["version"].clone();
+    Ok(view)
 }
 
 fn offset(bytes: u64) -> i64 {

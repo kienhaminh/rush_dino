@@ -1,5 +1,6 @@
 //! Seatbelt policy for one process domain: deny by default, read-only
-//! system and toolchain roots, one writable workspace and scratch, and
+//! system and toolchain roots, one workspace that is writable or read-only
+//! with granted output subtrees, writable scratch, and
 //! protected runtime state denied everywhere, including names nested inside
 //! granted roots. Later SBPL rules win, so protected denials come last.
 use std::path::{Path, PathBuf};
@@ -27,6 +28,8 @@ pub struct DomainGrant {
     pub read_roots: Vec<PathBuf>,
     /// Runtime homes, Supervisor state and other trees denied outright.
     pub protected: Vec<PathBuf>,
+    /// When set, the workspace is read-only except these subtrees of it.
+    pub outputs: Option<Vec<PathBuf>>,
 }
 
 #[derive(Debug, Clone)]
@@ -61,7 +64,16 @@ fn protected_name(path: &Path) -> bool {
 /// Compiles `grant`; roots must already be canonical. A writable root
 /// inside protected state is refused rather than silently emptied.
 pub fn compile(grant: &DomainGrant) -> Result<CompiledPolicy, String> {
-    for root in [&grant.workspace, &grant.scratch] {
+    let outputs = grant.outputs.as_deref().unwrap_or_default();
+    for output in outputs {
+        if !output.starts_with(&grant.workspace) || output == &grant.workspace {
+            return Err(format!("{} is not inside the workspace", output.display()));
+        }
+    }
+    for root in [&grant.workspace, &grant.scratch]
+        .into_iter()
+        .chain(outputs)
+    {
         if protected_name(root) || grant.protected.iter().any(|p| root.starts_with(p)) {
             return Err(format!(
                 "{} is inside protected runtime state",
@@ -85,7 +97,17 @@ pub fn compile(grant: &DomainGrant) -> Result<CompiledPolicy, String> {
             literal(root)?
         ));
     }
-    for root in [&grant.workspace, &grant.scratch] {
+    let writable: Vec<&PathBuf> = match &grant.outputs {
+        Some(outputs) => {
+            profile.push_str(&format!(
+                "(allow file-read* file-map-executable (subpath {}))\n",
+                literal(&grant.workspace)?
+            ));
+            std::iter::once(&grant.scratch).chain(outputs).collect()
+        }
+        None => vec![&grant.workspace, &grant.scratch],
+    };
+    for root in writable {
         profile.push_str(&format!(
             "(allow file-read* file-write* file-map-executable (subpath {}))\n",
             literal(root)?
@@ -103,13 +125,16 @@ pub fn compile(grant: &DomainGrant) -> Result<CompiledPolicy, String> {
             "(deny file-read* file-write* (regex #\"/{escaped}(/|$)\"))\n"
         ));
     }
-    let canonical = json!({
+    let mut canonical = json!({
         "workspace": grant.workspace,
         "scratch": grant.scratch,
         "readRoots": grant.read_roots,
         "protected": grant.protected,
         "protectedNames": PROTECTED_NAMES,
     });
+    if let Some(outputs) = &grant.outputs {
+        canonical["outputs"] = json!(outputs);
+    }
     Ok(CompiledPolicy {
         profile,
         grant_sha256: format!("{:x}", Sha256::digest(canonical.to_string().as_bytes())),

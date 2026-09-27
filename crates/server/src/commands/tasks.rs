@@ -11,6 +11,23 @@ use sqlx::{Row, SqlitePool};
 pub(crate) const DEFAULT_MAX_ADMISSIONS: i64 = 64;
 pub(crate) const DEFAULT_DEADLINE_MS: i64 = 30 * 60 * 1000;
 const IN_FLIGHT_WAIT: Duration = Duration::from_secs(10);
+/// States in which a task's grant is in force.
+pub(crate) const LIVE: [&str; 3] = ["running", "awaiting_agent", "verifying"];
+/// States in which a task admits commands beyond observing its lifecycle.
+pub(crate) const ADMITTING: [&str; 2] = ["running", "awaiting_agent"];
+
+/// What a call needs from its task's state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    Admit,
+    /// Reads of the task's lifecycle, receipts and artifacts; also after
+    /// success or expiry.
+    Observe,
+}
+
+pub(crate) fn passed(deadline: &str) -> bool {
+    DateTime::parse_from_rfc3339(deadline).map_or(true, |deadline| deadline <= Utc::now())
+}
 
 /// An execution `e` whose processes may still act: a live one, or one that
 /// spawned or ended unknown without a confirmed stop.
@@ -18,7 +35,7 @@ pub(crate) const MAY_ACT: &str = "(e.state IN ('queued', 'running', 'cancel_requ
      OR (COALESCE(e.cleanup, '') != 'confirmed_stopped' \
          AND (e.domain_id IS NOT NULL OR e.state = 'unknown')))";
 
-/// A task's state as callers see it: an interrupted running task is
+/// A task's state as callers see it: an interrupted admitting task is
 /// `unknown` while anything it launched may act, then `awaiting_agent`.
 pub(crate) struct Standing {
     pub state: String,
@@ -236,7 +253,13 @@ impl TaskStore {
     }
 
     /// Revocation, cancellation and deadline always win over pinned state.
-    pub async fn check_live(&self, binding: &TaskBinding) -> Result<(), CommandError> {
+    /// A verifying or verified task still answers observations of its
+    /// lifecycle and evidence.
+    pub async fn check_live(
+        &self,
+        binding: &TaskBinding,
+        access: Access,
+    ) -> Result<(), CommandError> {
         let row = sqlx::query(
             "SELECT t.state, t.deadline_at, g.revoked_at, \
              EXISTS(SELECT 1 FROM conversations c WHERE c.id = t.conversation_id \
@@ -248,12 +271,20 @@ impl TaskStore {
         .await
         .map_err(store_error)?;
         let state: String = row.get("state");
+        let live = LIVE.contains(&state.as_str());
         let revoked: Option<String> = row.get("revoked_at");
-        if revoked.is_some() && state == "running" {
+        if revoked.is_some() && live {
             return Err(inactive(&binding.task_id, "cancelled"));
         }
-        if state != "running" {
+        let allowed = match access {
+            Access::Admit => ADMITTING.contains(&state.as_str()),
+            Access::Observe => live || state == "succeeded" || state == "expired",
+        };
+        if !allowed {
             return Err(inactive(&binding.task_id, &state));
+        }
+        if !live {
+            return Ok(());
         }
         if !row.get::<bool, _>("bound") {
             self.revoke(&binding.task_id).await.map_err(store_error)?;
@@ -261,19 +292,8 @@ impl TaskStore {
                 .with_details(json!({"taskId": binding.task_id, "state": "cancelled", "reason": "project_binding_removed"})));
         }
         let deadline: String = row.get("deadline_at");
-        let expired = DateTime::parse_from_rfc3339(&deadline)
-            .map(|deadline| deadline <= Utc::now())
-            .unwrap_or(true);
-        if expired {
-            sqlx::query(
-                "UPDATE command_tasks SET state = 'expired', version = version + 1, updated_at = ? \
-                 WHERE id = ? AND state = 'running'",
-            )
-            .bind(now())
-            .bind(&binding.task_id)
-            .execute(self.pool.as_ref())
-            .await
-            .map_err(store_error)?;
+        if passed(&deadline) {
+            self.expire(&binding.task_id).await.map_err(store_error)?;
             return Err(inactive(&binding.task_id, "expired"));
         }
         Ok(())
@@ -293,8 +313,8 @@ impl TaskStore {
         let interrupted_at: Option<String> = row.get("interrupted_at");
         let process_may_act: bool = row.get("may_act");
         let state = match (&interrupted_at, stored.as_str(), process_may_act) {
-            (Some(_), "running", true) => "unknown".to_owned(),
-            (Some(_), "running", false) => "awaiting_agent".to_owned(),
+            (Some(_), "running" | "awaiting_agent", true) => "unknown".to_owned(),
+            (Some(_), "running" | "awaiting_agent", false) => "awaiting_agent".to_owned(),
             _ => stored,
         };
         Ok(Standing {
@@ -332,6 +352,31 @@ impl TaskStore {
         .rows_affected())
     }
 
+    /// Whether the task's grant is still in force.
+    pub(crate) async fn is_live(&self, task_id: &str) -> Result<bool, CommandError> {
+        let state: String = sqlx::query_scalar("SELECT state FROM command_tasks WHERE id = ?")
+            .bind(task_id)
+            .fetch_optional(self.pool.as_ref())
+            .await
+            .map_err(store_error)?
+            .ok_or_else(|| task_not_found(task_id))?;
+        Ok(LIVE.contains(&state.as_str()))
+    }
+
+    /// Ends a live task whose deadline passed.
+    pub(crate) async fn expire(&self, task_id: &str) -> Result<bool, sqlx::Error> {
+        Ok(sqlx::query(
+            "UPDATE command_tasks SET state = 'expired', version = version + 1, updated_at = ? \
+             WHERE id = ? AND state IN ('running', 'awaiting_agent', 'verifying')",
+        )
+        .bind(now())
+        .bind(task_id)
+        .execute(self.pool.as_ref())
+        .await?
+        .rows_affected()
+            == 1)
+    }
+
     pub async fn runs_command_task(&self, run_id: &str) -> rushdino_common::Result<bool> {
         Ok(
             sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM command_tasks WHERE run_id = ?)")
@@ -347,7 +392,7 @@ impl TaskStore {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let cancelled = sqlx::query(
             "UPDATE command_tasks SET state = 'cancelled', version = version + 1, updated_at = ? \
-             WHERE id = ? AND state = 'running'",
+             WHERE id = ? AND state IN ('running', 'awaiting_agent', 'verifying')",
         )
         .bind(&now)
         .bind(task_id)
@@ -411,6 +456,12 @@ impl TaskStore {
             .interrupted_at
             .as_ref()
             .map(|at| json!({"at": at, "processMayAct": standing.process_may_act}));
+        let check_ids: Vec<Value> =
+            serde_json::from_str::<Vec<Value>>(&row.get::<String, _>("checks"))
+                .unwrap_or_default()
+                .into_iter()
+                .map(|check| check["id"].clone())
+                .collect();
         Ok(json!({
             "taskId": row.get::<String, _>("id"),
             "runId": row.get::<String, _>("run_id"),
@@ -418,6 +469,7 @@ impl TaskStore {
             "conversationId": row.get::<String, _>("conversation_id"),
             "state": standing.state,
             "interruption": interruption,
+            "version": row.get::<i64, _>("version"),
             "mode": row.get::<String, _>("mode"),
             "limits": {
                 "maxAdmissions": row.get::<i64, _>("max_admissions"),
@@ -432,6 +484,11 @@ impl TaskStore {
                 "capabilities": capabilities,
                 "approvalRequired": approval_required,
                 "version": row.get::<i64, _>("grant_version"),
+            },
+            "checks": {
+                "criteriaVersion": row.get::<i64, _>("criteria_version"),
+                "sha256": row.get::<Option<String>, _>("checks_sha256"),
+                "ids": check_ids,
             },
             "pinned": {
                 "epochId": row.get::<Option<String>, _>("epoch_id"),
@@ -504,6 +561,17 @@ impl TaskStore {
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
                 continue;
+            }
+            if reserve || release.is_some() {
+                let state: String =
+                    sqlx::query_scalar("SELECT state FROM command_tasks WHERE id = ?")
+                        .bind(task_id)
+                        .fetch_one(&mut *tx)
+                        .await
+                        .map_err(store_error)?;
+                if !ADMITTING.contains(&state.as_str()) {
+                    return Err(inactive(task_id, &state));
+                }
             }
             let reserved = !reserve
                 || sqlx::query(

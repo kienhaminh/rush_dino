@@ -6,6 +6,7 @@ mod artifact_commands;
 mod artifact_store;
 mod catalog_commands;
 mod channel;
+mod checks;
 mod files;
 pub(crate) mod http;
 pub mod process;
@@ -18,6 +19,8 @@ mod scripts;
 mod system_commands;
 mod task_commands;
 pub mod tasks;
+mod verification;
+mod verify_commands;
 mod workspace_commands;
 mod workspace_git;
 mod workspace_integrate;
@@ -42,13 +45,14 @@ pub use tasks::{TaskBinding, TaskStore};
 
 const MAX_ARGUMENT_BYTES: usize = 64 * 1024;
 const MAX_REQUEST_ID_LEN: usize = 128;
-pub(crate) const AGENT_CAPABILITIES: [&str; 15] = [
+pub(crate) const AGENT_CAPABILITIES: [&str; 16] = [
     "catalog.read",
     "approval.request",
     "system.read",
     "exec.process",
     "execution.input",
     "execution.cancel",
+    "execution.verify",
     "exec.script",
     "exec.task",
     "artifact.read",
@@ -60,6 +64,13 @@ pub(crate) const AGENT_CAPABILITIES: [&str; 15] = [
     "workspace.integrate",
 ];
 const DELEGATED_CAPABILITIES: [&str; 2] = ["catalog.read", "system.read"];
+/// Commands a verifying or verified task still answers.
+const OBSERVE_AFTER_ADMISSION: [&str; 4] = [
+    "execution.get",
+    "execution.wait",
+    "artifact.get",
+    "artifact.list",
+];
 
 /// The authenticated principal behind an invocation, derived from the
 /// transport or broker context.
@@ -481,6 +492,7 @@ impl CommandService {
             Arc::new(process_commands::Input),
             Arc::new(process_commands::Cancel),
             Arc::new(reconciliation::Reconcile),
+            Arc::new(verify_commands::Verify),
             Arc::new(approval_commands::Request),
             Arc::new(approval_commands::Get),
             Arc::new(approval_commands::Resolve),
@@ -639,7 +651,15 @@ impl CommandService {
                 error,
             )
         };
-        let task = match self.bind_task(caller, parsed.task_id.as_deref()).await {
+        let access = if OBSERVE_AFTER_ADMISSION.contains(&parsed.command_id.as_str()) {
+            tasks::Access::Observe
+        } else {
+            tasks::Access::Admit
+        };
+        let task = match self
+            .bind_task(caller, parsed.task_id.as_deref(), access)
+            .await
+        {
             Ok(task) => task,
             Err(error) => return fail(error),
         };
@@ -677,6 +697,7 @@ impl CommandService {
         &self,
         caller: &Caller,
         requested: Option<&str>,
+        access: tasks::Access,
     ) -> Result<Option<TaskBinding>, CommandError> {
         let binding = match (caller.own_task(), requested) {
             (Some(own), Some(requested)) if own.task_id != requested => {
@@ -690,7 +711,7 @@ impl CommandService {
             (None, None) => None,
         };
         if let Some(binding) = &binding {
-            self.tasks.check_live(binding).await?;
+            self.tasks.check_live(binding, access).await?;
             if binding.catalog_hash != self.registry.catalog().hash() {
                 return Err(CommandError::new(
                     ErrorCode::UnsupportedContractVersion,

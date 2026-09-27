@@ -20,7 +20,7 @@ use super::{Caller, CommandService};
 
 /// Commands a domain can never start: executions nest only through the
 /// reasoning agent in version 1.
-const NESTED: [&str; 2] = ["exec.script", "exec.task"];
+const NESTED: [&str; 3] = ["exec.script", "exec.task", "execution.verify"];
 /// Connections one domain may hold open; further dials are closed at once.
 const CONNECTIONS_MAX: usize = 8;
 /// How long a new connection may take to send its request.
@@ -124,7 +124,7 @@ impl CommandService {
             return fail(
                 CommandError::new(
                     ErrorCode::CapabilityDenied,
-                    "a script or process cannot start another script or task",
+                    "a script or process cannot start another script or task, or verify its task",
                 )
                 .with_details(json!({"reason": "nested_execution"})),
             );
