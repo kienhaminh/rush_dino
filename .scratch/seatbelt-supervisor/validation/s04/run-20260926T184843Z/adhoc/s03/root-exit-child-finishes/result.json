@@ -1,0 +1,96 @@
+{
+  "case": "root-exit-child-finishes",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_workload": "94b18ae732d84e5bdc847b6f05bfbb7f9189e142e46b379e87b8ff2a9c7010c8"
+  },
+  "checks": {
+    "after_root_exit": {
+      "cursor": 0,
+      "directory": "/private/tmp/rushdino-s03-g0hgscty/root-exit-child-finishes/home/domains/d2c53128b5c0ea8b1aac0ed9",
+      "durable": true,
+      "effects": null,
+      "execution": "ex-d2c53128",
+      "nonce": "d2c53128b5c0ea8b1aac0ed9",
+      "phase": "launched",
+      "reason": null,
+      "result": null,
+      "root_exit": 0,
+      "root_pid": 63955,
+      "version": 2
+    },
+    "final": {
+      "cursor": 0,
+      "directory": "/private/tmp/rushdino-s03-g0hgscty/root-exit-child-finishes/home/domains/d2c53128b5c0ea8b1aac0ed9",
+      "durable": true,
+      "effects": null,
+      "execution": "ex-d2c53128",
+      "nonce": "d2c53128b5c0ea8b1aac0ed9",
+      "phase": "exited",
+      "reason": null,
+      "result": "exited",
+      "root_exit": 0,
+      "root_pid": 63955,
+      "version": 3
+    },
+    "seconds_to_exited": 3.03332658301224,
+    "members_left": 0
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 63948,
+          "pidversion": 6932439,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            63948,
+            100023,
+            6932439
+          ],
+          "role": "sleeper",
+          "ppid": 52332
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 63947,
+          "pidversion": 6932437,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            63947,
+            100023,
+            6932437
+          ],
+          "role": "sleeper",
+          "ppid": 52332
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": [
+    {
+      "original": "timeline.jsonl",
+      "archive": "timeline.jsonl.gz",
+      "uncompressed_bytes": 34941,
+      "uncompressed_sha256": "27aee7e1ea6b6a2f31cf3219fafa0827a7c1a8d017bfe6e263b0e0ea11fbb8de"
+    }
+  ]
+}

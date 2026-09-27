@@ -295,7 +295,9 @@ impl State {
                 let Some(ex) = self.executions.get_mut(&eid) else {
                     return 0;
                 };
-                if kind == "cursor" {
+                if kind == "root_exit" {
+                    ex.insert("root_exit".into(), body["code"].clone());
+                } else if kind == "cursor" {
                     ex.insert("cursor".into(), body["offset"].clone());
                 } else if [
                     "launch", "adopted", "stopping", "stopped", "exited", "unknown",
@@ -898,7 +900,11 @@ impl Sup {
                     let ex = st.executions[&eid].clone();
                     let deadline = ex["deadline_continuous"].as_f64().unwrap_or(f64::MAX);
                     let exited = match st.procs.get_mut(&eid) {
-                        Some(child) => child.try_wait().ok().flatten().map(|status| status.code()),
+                        Some(child) => child
+                            .try_wait()
+                            .ok()
+                            .flatten()
+                            .map(|status| Some(status.code().unwrap_or(-1))),
                         None => Some(None),
                     };
                     (ex, continuous() >= deadline, exited)
@@ -909,13 +915,26 @@ impl Sup {
                     continue;
                 }
                 let Some(code) = exited else { continue };
-                if self.members(&ex) == Some(0) && !self.launcher_alive(&ex) {
+                let members = self.members(&ex);
+                if members == Some(0) && !self.launcher_alive(&ex) {
                     let mut st = self.lock();
                     if ["launched", "running"].contains(&st.phase(&eid).as_str()) {
+                        let root_exit = code
+                            .map(Value::from)
+                            .unwrap_or_else(|| ex["root_exit"].clone());
                         self.safe_record(
                             &mut st,
                             "exited",
-                            json!({"execution": eid, "result": "exited", "root_exit": code}),
+                            json!({"execution": eid, "result": "exited", "root_exit": root_exit}),
+                        );
+                    }
+                } else if let (Some(n), Some(status)) = (members, code) {
+                    let mut st = self.lock();
+                    if n > 0 && st.executions[&eid]["root_exit"].is_null() {
+                        self.safe_record(
+                            &mut st,
+                            "root_exit",
+                            json!({"execution": eid, "code": status, "live_members": n}),
                         );
                     }
                 }
