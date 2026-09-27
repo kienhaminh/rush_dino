@@ -14,111 +14,13 @@
 //! - an agent the PM delegates to loses the Project scope;
 //! - work outside any Project (no scope) can search Libraries;
 //! - deleting a Project leaves its index rows behind.
-use crate::support::{self, signed::serve, signed::Signed};
+use crate::support::tool_llm::ToolHarness;
 
-use std::{
-    path::Path,
-    sync::{Arc, Mutex},
-    time::Instant,
-};
+use std::{path::Path, time::Instant};
 
-use axum::{extract::State, routing::post, Json, Router};
 use reqwest::Method;
-use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
-    AppConfig, CredentialsConfig,
-};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-
-const SECRET: &str = "project-library-operator-secret";
-
-type Requests = Arc<Mutex<Vec<Value>>>;
-
-/// A user message `{"tool": ..., "args": ...}` becomes one call of that tool.
-/// Requests without tools (Knowledge extraction) are answered with no facts.
-async fn recorded_llm(State(requests): State<Requests>, Json(body): Json<Value>) -> String {
-    if body["tools"].as_array().is_none_or(Vec::is_empty) {
-        let chunk =
-            json!({"choices": [{"index": 0, "delta": {"content": "[]"}, "finish_reason": "stop"}]});
-        return format!("data: {chunk}\n\ndata: [DONE]\n\n");
-    }
-    let messages = body["messages"].as_array().cloned().unwrap_or_default();
-    requests.lock().unwrap().push(body);
-    let last = messages.last().cloned().unwrap_or_default();
-    let content = last["content"].as_str().unwrap_or_default();
-    let call: Option<Value> = (last["role"] == "user")
-        .then(|| {
-            let start = content.find("{\"")?;
-            let end = content.rfind('}')?;
-            serde_json::from_str(&content[start..=end]).ok()
-        })
-        .flatten();
-    let chunk = match call {
-        Some(call) => json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
-            "index": 0,
-            "id": format!("call_{}", uuid::Uuid::new_v4().simple()),
-            "type": "function",
-            "function": {"name": call["tool"], "arguments": call["args"].to_string()},
-        }]}, "finish_reason": "tool_calls"}]}),
-        None => {
-            json!({"choices": [{"index": 0, "delta": {"content": "done"}, "finish_reason": "stop"}]})
-        }
-    };
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
-
-fn config(home: &Path, llm: &str) -> AppConfig {
-    rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
-    let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("config");
-    config.profiles = vec![ProviderProfile {
-        id: "recorded".to_owned(),
-        name: "recorded".to_owned(),
-        provider_kind: Provider::Ollama,
-        auth_method: AuthMethod::None,
-        default_model: "recorded".to_owned(),
-        base_url: Some(llm.to_owned()),
-    }];
-    config.default_profile_id = Some("recorded".to_owned());
-    config.security.hmac_auth_enabled = true;
-    config.knowledge_graph.enabled = true;
-    config.knowledge_graph.auto_context = false;
-    config
-}
-
-/// Runs one turn that calls `tool` and returns what the tool gave the model.
-async fn tool(
-    api: &Signed,
-    requests: &Requests,
-    conversation: &str,
-    tool: &str,
-    args: Value,
-) -> String {
-    let message = json!({"tool": tool, "args": args}).to_string();
-    let (status, run) = api
-        .call(
-            Method::POST,
-            "/api/runs",
-            Some(json!({"message": message, "conversationId": conversation})),
-        )
-        .await;
-    assert!(status.is_success(), "{run}");
-    let id = run["id"].as_str().expect("run id");
-    let waited = api
-        .get(&format!(
-            "/api/runs/{id}/wait?timeoutMs=30000&requireTerminal=true"
-        ))
-        .await;
-    assert_eq!(waited["state"], "completed", "{waited}");
-    let requests = requests.lock().unwrap();
-    requests
-        .last()
-        .and_then(|request| request["messages"].as_array())
-        .and_then(|all| all.iter().rev().find(|m| m["role"] == "tool"))
-        .and_then(|m| m["content"].as_str())
-        .expect("tool result")
-        .to_owned()
-}
 
 fn hit_paths(result: &str) -> Vec<String> {
     let result: Value = serde_json::from_str(result).unwrap_or_else(|_| panic!("{result}"));
@@ -190,26 +92,15 @@ impl Evidence {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn project_library_and_knowledge_are_isolated_per_project() {
     let mut evidence = Evidence(Vec::new());
-    let requests: Requests = Arc::default();
-    let llm = serve(
-        Router::new()
-            .route("/v1/chat/completions", post(recorded_llm))
-            .with_state(requests.clone()),
-    )
-    .await;
     let home = tempfile::tempdir().expect("home");
     let folder_a = tempfile::tempdir().expect("folder a");
     let folder_b = tempfile::tempdir().expect("folder b");
-    let app = support::build_test_app(
-        home.path(),
-        config(home.path(), &llm),
-        CredentialsConfig {
-            api_secret: Some(SECRET.to_owned()),
-            ..Default::default()
-        },
-    )
+    let h = ToolHarness::start(home.path(), |config| {
+        config.knowledge_graph.enabled = true;
+        config.knowledge_graph.auto_context = false;
+    })
     .await;
-    let api = Signed::new(serve(app).await, SECRET);
+    let api = &h.api;
 
     let a = api.post("/api/projects", json!({"name": "Alpha"})).await["id"]
         .as_str()
@@ -278,14 +169,9 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
     );
 
     let started = Instant::now();
-    let found = tool(
-        &api,
-        &requests,
-        &conv_a,
-        "library_search",
-        json!({"query": "zebracorn"}),
-    )
-    .await;
+    let found = h
+        .tool(&conv_a, "library_search", json!({"query": "zebracorn"}))
+        .await;
     let cold_run_ms = started.elapsed().as_millis();
     let paths = hit_paths(&found);
     evidence.record(
@@ -302,17 +188,15 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
         "---\nname: librarian\ndescription: searches the Library\ntools: library_search\n---\n\nYou search.\n",
     )
     .unwrap();
-    let before = requests.lock().unwrap().len();
+    let before = h.requests.lock().unwrap().len();
     let task = json!({"tool": "library_search", "args": {"query": "zebracorn"}}).to_string();
-    tool(
-        &api,
-        &requests,
+    h.tool(
         &conv_a,
         "delegate",
         json!({"agent_name": "librarian", "task": task}),
     )
     .await;
-    let delegated: Vec<String> = requests.lock().unwrap()[before..]
+    let delegated: Vec<String> = h.requests.lock().unwrap()[before..]
         .iter()
         .filter_map(|request| request["messages"].as_array().cloned())
         .flatten()
@@ -328,14 +212,9 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
     );
 
     let started = Instant::now();
-    let found = tool(
-        &api,
-        &requests,
-        &conv_a,
-        "library_search",
-        json!({"query": "quokkaline"}),
-    )
-    .await;
+    let found = h
+        .tool(&conv_a, "library_search", json!({"query": "quokkaline"}))
+        .await;
     let warm_run_ms = started.elapsed().as_millis();
     evidence.record(
         "alpha.foreign_search",
@@ -350,14 +229,13 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
         "warm search over 2 000 files took {warm_run_ms} ms"
     );
 
-    let found = tool(
-        &api,
-        &requests,
-        &conv_b,
-        "library_search",
-        json!({"query": "quokkaline zebracorn"}),
-    )
-    .await;
+    let found = h
+        .tool(
+            &conv_b,
+            "library_search",
+            json!({"query": "quokkaline zebracorn"}),
+        )
+        .await;
     evidence.record("beta.search", json!({"result": found}));
     let paths = hit_paths(&found);
     assert_eq!(paths.len(), 2, "{found}");
@@ -367,14 +245,13 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
     assert!(paths.iter().any(|p| p.ends_with("notes.md")));
     assert!(paths.iter().any(|p| p.ends_with("README.md")));
 
-    let found = tool(
-        &api,
-        &requests,
-        main,
-        "library_search",
-        json!({"query": "zebracorn quokkaline"}),
-    )
-    .await;
+    let found = h
+        .tool(
+            main,
+            "library_search",
+            json!({"query": "zebracorn quokkaline"}),
+        )
+        .await;
     evidence.record("main.search", json!({"result": found}));
     assert_eq!(
         hit_paths(&found).len(),
@@ -382,14 +259,13 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
         "Main sees every Project: {found}"
     );
 
-    let found = tool(
-        &api,
-        &requests,
-        &conv_a,
-        "library_search",
-        json!({"query": "\"AND (zebracorn* OR"}),
-    )
-    .await;
+    let found = h
+        .tool(
+            &conv_a,
+            "library_search",
+            json!({"query": "\"AND (zebracorn* OR"}),
+        )
+        .await;
     evidence.record("alpha.query_syntax", json!({"result": found}));
     assert_eq!(hit_paths(&found).len(), 2, "{found}");
 
@@ -403,22 +279,12 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
         &folder_a.path().join("docs/new.md"),
         "Fresh narwhalite decision.",
     );
-    let stale = tool(
-        &api,
-        &requests,
-        &conv_a,
-        "library_search",
-        json!({"query": "zebracorn"}),
-    )
-    .await;
-    let fresh = tool(
-        &api,
-        &requests,
-        &conv_a,
-        "library_search",
-        json!({"query": "narwhalite"}),
-    )
-    .await;
+    let stale = h
+        .tool(&conv_a, "library_search", json!({"query": "zebracorn"}))
+        .await;
+    let fresh = h
+        .tool(&conv_a, "library_search", json!({"query": "narwhalite"}))
+        .await;
     evidence.record(
         "alpha.freshness",
         json!({"zebracorn": stale, "narwhalite": fresh}),
@@ -428,38 +294,26 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
 
     // File tools cannot reach Beta's Library from Alpha.
     let beta_note = managed_b.join("notes.md");
-    let denied_read = tool(
-        &api,
-        &requests,
-        &conv_a,
-        "read",
-        json!({"path": beta_note.to_str().unwrap()}),
-    )
-    .await;
-    let denied_grep = tool(
-        &api,
-        &requests,
-        &conv_a,
-        "grep",
-        json!({"pattern": "quokkaline"}),
-    )
-    .await;
-    let own_read = tool(
-        &api,
-        &requests,
-        &conv_a,
-        "read",
-        json!({"path": managed_a.join("specs/login.md").to_str().unwrap()}),
-    )
-    .await;
-    let main_read = tool(
-        &api,
-        &requests,
-        main,
-        "read",
-        json!({"path": beta_note.to_str().unwrap()}),
-    )
-    .await;
+    let denied_read = h
+        .tool(
+            &conv_a,
+            "read",
+            json!({"path": beta_note.to_str().unwrap()}),
+        )
+        .await;
+    let denied_grep = h
+        .tool(&conv_a, "grep", json!({"pattern": "quokkaline"}))
+        .await;
+    let own_read = h
+        .tool(
+            &conv_a,
+            "read",
+            json!({"path": managed_a.join("specs/login.md").to_str().unwrap()}),
+        )
+        .await;
+    let main_read = h
+        .tool(main, "read", json!({"path": beta_note.to_str().unwrap()}))
+        .await;
     evidence.record(
         "file_tools",
         json!({"alphaReadsBeta": denied_read, "alphaGrepsHome": denied_grep, "alphaReadsOwn": own_read, "mainReadsBeta": main_read}),
@@ -487,22 +341,12 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
     seed_fact(&pool, "AlphaService", Some(&a)).await;
     seed_fact(&pool, "BetaService", Some(&b)).await;
     seed_fact(&pool, "GlobalService", None).await;
-    let facts_a = tool(
-        &api,
-        &requests,
-        &conv_a,
-        "knowledge_graph",
-        json!({"query": "uses"}),
-    )
-    .await;
-    let facts_main = tool(
-        &api,
-        &requests,
-        main,
-        "knowledge_graph",
-        json!({"query": "uses"}),
-    )
-    .await;
+    let facts_a = h
+        .tool(&conv_a, "knowledge_graph", json!({"query": "uses"}))
+        .await;
+    let facts_main = h
+        .tool(main, "knowledge_graph", json!({"query": "uses"}))
+        .await;
     evidence.record("knowledge", json!({"alpha": facts_a, "main": facts_main}));
     assert_eq!(fact_subjects(&facts_a), ["AlphaService", "GlobalService"]);
     assert_eq!(

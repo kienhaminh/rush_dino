@@ -46,6 +46,7 @@ use crate::{
         request_user_input::RequestUserInputTool,
         session_tools::{SessionManageTool, SessionSendTool},
         spawn_agent::SpawnAgentTool,
+        spec::SpecTool,
         web_fetch::WebFetchTool,
         web_search::WebSearchTool,
     },
@@ -158,6 +159,7 @@ pub fn build_engine_deps(
     let system_broker_c = system_broker.clone();
     let graph_c = knowledge_graph.clone();
     let jev_c = jev.clone();
+    let pool_c = pool.clone();
     let library = Arc::new(crate::library::Library::new(
         (*pool).clone(),
         home_dir.clone(),
@@ -228,6 +230,10 @@ pub fn build_engine_deps(
         r.register(PresentMessageTool::new());
         r.register(RequestUserInputTool::new(system_broker_c.clone()));
         r.register(LibrarySearchTool::new(library.clone()));
+        r.register(SpecTool::new(Arc::new(crate::specs::SpecStore::new(
+            (*pool_c).clone(),
+            home_c.clone(),
+        ))));
         r.register(MemorySearchTool::new(memory_c.clone(), jev_c));
         r.register(MemoryWriteTool::new(memory_c, graph_c.clone()));
         r.register(PlanTool::new(system_broker_c.clone()));

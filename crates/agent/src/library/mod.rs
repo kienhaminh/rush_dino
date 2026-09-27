@@ -14,6 +14,11 @@ use rushdino_common::{jev::JevClient, Result};
 
 use crate::project_scope::ProjectScope;
 
+/// The folder of a Project's Library that RushDino manages.
+pub fn managed_dir(home: &Path, project_id: &str) -> PathBuf {
+    home.join("projects").join(project_id).join("library")
+}
+
 #[derive(Debug, Clone)]
 pub struct Root {
     pub project_id: String,
@@ -43,7 +48,7 @@ impl Library {
     }
 
     pub fn managed_dir(&self, project_id: &str) -> PathBuf {
-        self.home.join("projects").join(project_id).join("library")
+        managed_dir(&self.home, project_id)
     }
 
     pub async fn roots(&self, project_id: &str) -> Result<Vec<Root>> {
@@ -149,11 +154,15 @@ impl Library {
 }
 
 /// `path` with its longest existing ancestor resolved.
-fn canonical(path: &Path) -> PathBuf {
+pub(crate) fn canonical(path: &Path) -> PathBuf {
     for ancestor in path.ancestors() {
         if let Ok(resolved) = std::fs::canonicalize(ancestor) {
             let rest = path.strip_prefix(ancestor).unwrap_or(Path::new(""));
-            return resolved.join(rest);
+            return if rest.as_os_str().is_empty() {
+                resolved
+            } else {
+                resolved.join(rest)
+            };
         }
     }
     path.to_path_buf()

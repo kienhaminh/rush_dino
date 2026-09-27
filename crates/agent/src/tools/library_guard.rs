@@ -65,6 +65,14 @@ impl Tool for LibraryGuard {
     }
 
     async fn execute(&self, args: Value) -> Result<String> {
+        let writes = matches!(self.inner.name(), "write" | "edit");
+        if writes && crate::specs::protected(&self.home, &self.target(&args)) {
+            return Err(AppError::Validation(
+                "approved Spec files are read-only; change a Spec with the spec tool's draft \
+                 and submit actions"
+                    .to_owned(),
+            ));
+        }
         if let Some(scope) = project_scope::current() {
             let target = self.target(&args);
             if let Some(owner) = self

@@ -30,6 +30,7 @@ mod plan_run_admission_epoch;
 mod project_caps;
 mod project_conversations;
 mod project_library;
+mod project_specs;
 mod projects;
 mod prompt_caching_e2e;
 mod prompt_epochs;

@@ -325,7 +325,9 @@ fn tool_section_id(tool_id: &str) -> &'static str {
         "read" | "write" | "edit" => "fs",
         "bash" => "runtime",
         "web_search" | "web_fetch" => "web",
-        "memory_search" | "memory_write" | "knowledge_graph" | "library_search" => "memory",
+        "memory_search" | "memory_write" | "knowledge_graph" | "library_search" | "spec" => {
+            "memory"
+        }
         "sessions_list" | "sessions_history" | "sessions_send" | "sessions_spawn"
         | "session_status" => "sessions",
         "list_agents" | "delegate" | "spawn_agents" => "agents",

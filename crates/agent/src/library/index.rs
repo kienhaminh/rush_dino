@@ -98,7 +98,7 @@ pub(super) async fn refresh(pool: &SqlitePool, root: &Root) -> Result<()> {
     })
     .collect();
 
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let mut seen = HashSet::with_capacity(files.len());
     for file in files {
         let Some(path) = file.path.to_str().map(str::to_owned) else {

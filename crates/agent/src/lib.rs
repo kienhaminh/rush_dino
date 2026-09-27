@@ -40,6 +40,7 @@ pub mod runtime;
 pub mod safety;
 pub mod seatbelt;
 pub mod skill_manager;
+pub mod specs;
 pub mod spend;
 pub mod system_broker;
 pub mod system_prompt;
