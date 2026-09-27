@@ -26,4 +26,12 @@ extension APIClient {
     public func cleanMachineTarget(_ targetID: String) async throws -> CleanupResult {
         try await invokeCommand("machine.cleanup", arguments: ["targetId": .string(targetID)], timeout: 600)
     }
+
+    public func getDiskUsage(path: String? = nil) async throws -> DiskUsageListing {
+        try await invokeCommand("machine.usage", arguments: path.map { ["path": .string($0)] } ?? [:])
+    }
+
+    public func startDiskScan() async throws -> DiskScanStatus {
+        try await invokeCommand("machine.scan")
+    }
 }

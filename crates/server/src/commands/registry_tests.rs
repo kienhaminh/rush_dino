@@ -56,6 +56,8 @@ fn shipped_handlers() -> Vec<Arc<dyn CommandHandler>> {
         "system.status",
         "machine.status",
         "machine.cleanup",
+        "machine.usage",
+        "machine.scan",
         "exec.task",
         "execution.get",
         "execution.wait",

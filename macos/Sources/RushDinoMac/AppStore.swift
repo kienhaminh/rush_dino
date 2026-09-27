@@ -133,6 +133,11 @@ final class AppStore {
     /// Cleanup target with a cleanup in flight.
     var cleaningTargetID: String?
     var lastCleanup: CleanupResult?
+    var diskUsage: DiskUsageListing?
+    var diskUsageError: String?
+    /// Paths trashed since the last scan; hidden until the next one.
+    var trashedPaths: Set<String> = []
+    @ObservationIgnored var diskScanPollingTask: Task<Void, Never>?
     let tokenAnalytics = TokenAnalytics()
     let experiments = Experiments()
 

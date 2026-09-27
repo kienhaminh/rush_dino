@@ -96,3 +96,37 @@ struct CommandEnvelope<T: Decodable>: Decodable {
     let status: String
     let data: T?
 }
+
+/// `machine.scan` progress, and the state of the last whole-disk walk.
+public struct DiskScanStatus: Decodable, Equatable, Sendable {
+    public let state: String
+    public let root: String
+    public let startedAt: String?
+    public let finishedAt: String?
+    public let entries: Int64
+    public let bytes: Int64
+    public let unreadable: Int64
+    public let error: String?
+
+    public var scanning: Bool { state == "scanning" }
+}
+
+/// `machine.usage`: one folder of the last scan, children largest first.
+public struct DiskUsageListing: Decodable, Equatable, Sendable {
+    public let scan: DiskScanStatus
+    public let path: String
+    public let sizeBytes: Int64
+    public let items: Int64
+    public let children: [DiskUsageEntry]
+    public let unaccountedBytes: Int64?
+}
+
+public struct DiskUsageEntry: Decodable, Equatable, Sendable, Identifiable {
+    public let name: String
+    public let kind: String
+    public let sizeBytes: Int64
+    public let items: Int64
+
+    public var id: String { kind == "group" ? "\u{0}group" : name }
+    public var isFolder: Bool { kind == "dir" }
+}

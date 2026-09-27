@@ -1,7 +1,12 @@
-//! `machine.status` and `machine.cleanup`: the host behind the desktop
-//! Machine page. Cleanup is operator-only and limited to allowlisted caches.
+//! `machine.*`: the host behind the desktop Machine page. Cleanup and
+//! starting a whole-disk scan are operator-only.
 mod cache_dirs;
+mod disk_usage;
 mod host;
+
+use std::sync::Arc;
+
+pub(super) use disk_usage::DiskScanner;
 
 use async_trait::async_trait;
 use rushdino_common::commands::{CommandError, ErrorCode};
@@ -83,6 +88,52 @@ impl CommandHandler for Cleanup {
         tokio::task::spawn_blocking(move || cache_dirs::empty(&home, target))
             .await
             .map_err(failed)?
+    }
+}
+
+pub(super) struct Usage(pub Arc<DiskScanner>);
+pub(super) struct Scan(pub Arc<DiskScanner>);
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UsageArgs {
+    path: Option<String>,
+}
+
+#[async_trait]
+impl CommandHandler for Usage {
+    fn command_id(&self) -> &'static str {
+        "machine.usage"
+    }
+
+    fn contract_version(&self) -> u32 {
+        1
+    }
+
+    async fn run(&self, _call: &Invocation<'_>, arguments: Value) -> Result<Value, CommandError> {
+        let args: UsageArgs = parse_arguments(arguments)?;
+        let scanner = self.0.clone();
+        tokio::task::spawn_blocking(move || scanner.usage(args.path.as_deref()))
+            .await
+            .map_err(failed)?
+    }
+}
+
+#[async_trait]
+impl CommandHandler for Scan {
+    fn command_id(&self) -> &'static str {
+        "machine.scan"
+    }
+
+    fn contract_version(&self) -> u32 {
+        1
+    }
+
+    async fn run(&self, _call: &Invocation<'_>, arguments: Value) -> Result<Value, CommandError> {
+        if arguments.as_object().is_none_or(|a| !a.is_empty()) {
+            return Err(CommandError::invalid("machine.scan takes no arguments"));
+        }
+        Ok(self.0.start())
     }
 }
 

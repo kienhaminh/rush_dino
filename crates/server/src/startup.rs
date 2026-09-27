@@ -79,6 +79,11 @@ impl ServerServices {
                     .clone()
                     .or_else(dirs::home_dir)
                     .unwrap_or_default(),
+                machine_scan_root: config
+                    .commands
+                    .machine_scan_root
+                    .clone()
+                    .unwrap_or_else(default_scan_root),
             },
             pool.clone(),
             crate::commands::ArtifactStore::new(
@@ -255,5 +260,14 @@ impl ServerServices {
         });
         crate::suite_schedules::spawn_suite_scheduler(state.clone());
         Ok(state)
+    }
+}
+
+fn default_scan_root() -> std::path::PathBuf {
+    let data = std::path::Path::new("/System/Volumes/Data");
+    if data.is_dir() {
+        data.to_path_buf()
+    } else {
+        "/".into()
     }
 }

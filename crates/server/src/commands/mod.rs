@@ -397,6 +397,8 @@ pub struct RuntimeFacts {
     pub workspaces_dir: std::path::PathBuf,
     /// The home folder `machine.*` measures and cleans.
     pub machine_home: std::path::PathBuf,
+    /// The folder `machine.scan` walks: the data volume on macOS.
+    pub machine_scan_root: std::path::PathBuf,
 }
 
 pub struct CommandService {
@@ -484,6 +486,7 @@ impl CommandService {
         processes: process::ProcessService,
         approvals: approvals::Approvals,
     ) -> rushdino_common::Result<Self> {
+        let scanner = machine::DiskScanner::new(runtime.machine_scan_root.clone());
         let handlers: Vec<Arc<dyn CommandHandler>> = vec![
             Arc::new(catalog_commands::List),
             Arc::new(catalog_commands::Describe),
@@ -491,6 +494,8 @@ impl CommandService {
             Arc::new(system_commands::Status),
             Arc::new(machine::Status),
             Arc::new(machine::Cleanup),
+            Arc::new(machine::Usage(scanner.clone())),
+            Arc::new(machine::Scan(scanner)),
             Arc::new(task_commands::Task),
             Arc::new(artifact_commands::Put),
             Arc::new(artifact_commands::Get),
