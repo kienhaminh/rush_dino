@@ -597,7 +597,12 @@ async fn dirty_workspaces_are_inspected_and_isolated_without_losing_edits() {
         .collect();
     assert_eq!(
         ids,
-        ["workspace.status", "workspace.diff", "workspace.isolate"],
+        [
+            "workspace.status",
+            "workspace.diff",
+            "workspace.isolate",
+            "workspace.integrate"
+        ],
         "{listed}"
     );
 

@@ -381,7 +381,7 @@ impl TaskStore {
                 .await
                 .map_err(store_error)?;
             let existing = sqlx::query(
-                "SELECT invocation_id, payload_digest, state, result FROM command_invocations \
+                "SELECT invocation_id, payload_digest, state, result, effect FROM command_invocations \
                  WHERE task_id = ? AND request_id = ?",
             )
             .bind(task_id)
@@ -407,11 +407,16 @@ impl TaskStore {
                 }
                 if started.elapsed() > IN_FLIGHT_WAIT {
                     let invocation: String = row.get("invocation_id");
+                    let effect = row
+                        .get::<Option<String>, _>("effect")
+                        .and_then(|effect| serde_json::from_str::<Value>(&effect).ok());
                     return Err(CommandError::new(
                         ErrorCode::ExecutionFailed,
                         "the earlier admission of this request has no recorded result",
                     )
-                    .with_details(json!({"invocationId": invocation, "state": "unknown"})));
+                    .with_details(
+                        json!({"invocationId": invocation, "state": "unknown", "effect": effect}),
+                    ));
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
                 continue;

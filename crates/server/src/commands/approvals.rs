@@ -1114,15 +1114,23 @@ fn conforms(schema: &Value, arguments: &Value) -> Result<(), CommandError> {
     Ok(())
 }
 
-/// The workspace an operation names, resolved as its task would see it.
+/// The workspaces an operation names, resolved as its task would see them.
 async fn resources(call: &Invocation<'_>, arguments: &Value) -> Result<Value, CommandError> {
     let Some(id) = arguments["workspaceId"].as_str() else {
         return Ok(json!([]));
     };
-    let target = workspaces::resolve(call, id).await?;
-    Ok(json!([{
-        "resource": "workspace",
-        "workspaceId": id,
-        "path": target.root.path.to_string_lossy(),
-    }]))
+    let mut named = vec![("workspace", id)];
+    if let Some(target) = arguments["targetWorkspaceId"].as_str() {
+        named.push(("target workspace", target));
+    }
+    let mut out = Vec::new();
+    for (resource, id) in named {
+        let target = workspaces::resolve(call, id).await?;
+        out.push(json!({
+            "resource": resource,
+            "workspaceId": id,
+            "path": target.root.path.to_string_lossy(),
+        }));
+    }
+    Ok(Value::Array(out))
 }

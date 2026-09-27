@@ -453,6 +453,63 @@ impl WorkspaceRoot {
         Ok(outcome)
     }
 
+    /// Removes one file when it holds `expected` at the moment of removal.
+    pub fn remove(
+        &self,
+        path: &RelPath,
+        expected: &str,
+        before_apply: impl FnOnce() -> FsResult<()>,
+    ) -> FsResult<()> {
+        let dir = self.open_parent(path)?;
+        let (_, name) = path.split();
+        let dir_identity = Identity::of(&rustix::fs::fstat(&dir)?);
+        let lock = file_lock((dir_identity, name.to_owned()));
+        let _held = lock.lock().unwrap_or_else(|poison| poison.into_inner());
+        let (mut file, checked) = Self::open_file(&dir, name)?
+            .ok_or_else(|| FsError::NotFound("the file does not exist".into()))?;
+        let read = Self::read_open(&mut file)?;
+        if read.digest != expected {
+            return Err(FsError::Conflict {
+                message: "the file no longer has the expected digest".into(),
+                current: Some(read.digest),
+            });
+        }
+        before_apply()?;
+        let now = rustix::fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW)
+            .map_err(|errno| Self::explain(&dir, name, errno, "the file"))?;
+        if !same_version(&checked, &now) {
+            return Err(FsError::Conflict {
+                message: "the file changed while it was being removed".into(),
+                current: None,
+            });
+        }
+        rustix::fs::unlinkat(&dir, name, AtFlags::empty())?;
+        let _ = rustix::fs::fsync(&dir);
+        Ok(())
+    }
+
+    /// Creates the missing parent directories of `path` without following
+    /// links; returns those created, outermost first.
+    pub fn create_parents(&self, path: &RelPath) -> FsResult<Vec<String>> {
+        let (parents, _) = path.split();
+        let mut dir = rustix::fs::openat(&self.fd, ".", dir_flags(), Mode::empty())?;
+        let mut created = Vec::new();
+        for (index, part) in parents.iter().enumerate() {
+            match rustix::fs::mkdirat(&dir, part.as_str(), Mode::from_raw_mode(0o755)) {
+                Ok(()) => {
+                    let _ = rustix::fs::fsync(&dir);
+                    created.push(parents[..=index].join("/"));
+                }
+                Err(Errno::EXIST) => {}
+                Err(errno) => return Err(errno.into()),
+            }
+            dir = rustix::fs::openat(&dir, part.as_str(), dir_flags(), Mode::empty())
+                .map_err(|errno| Self::explain(&dir, part, errno, "a parent directory"))?;
+            self.check_dir(&dir)?;
+        }
+        Ok(created)
+    }
+
     /// Every visible entry, sorted by path, without following links or
     /// entering protected directories; at most `limit` entries.
     pub fn walk(&self, limit: usize) -> FsResult<(Vec<Entry>, bool)> {
