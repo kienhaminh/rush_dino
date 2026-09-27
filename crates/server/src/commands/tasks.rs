@@ -20,7 +20,8 @@ pub(crate) const ADMITTING: [&str; 2] = ["running", "awaiting_agent"];
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
     Admit,
-    /// Reads of the task's lifecycle, receipts and artifacts.
+    /// Reads of the task's lifecycle, receipts and artifacts; also after
+    /// success or expiry.
     Observe,
 }
 
@@ -277,7 +278,7 @@ impl TaskStore {
         }
         let allowed = match access {
             Access::Admit => ADMITTING.contains(&state.as_str()),
-            Access::Observe => live || state == "succeeded",
+            Access::Observe => live || state == "succeeded" || state == "expired",
         };
         if !allowed {
             return Err(inactive(&binding.task_id, &state));

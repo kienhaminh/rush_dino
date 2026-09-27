@@ -171,7 +171,7 @@ async fn settled(http: &Http, task: &str) -> Value {
         .await;
         assert_eq!(status, 200, "{waited}");
         let data = waited["data"].clone();
-        if data["state"] != "verifying" {
+        if data["state"] != "verifying" && data["verification"]["state"] != "running" {
             return data;
         }
         cursor = data["cursor"].as_i64().unwrap();
@@ -836,23 +836,9 @@ async fn pinned_checks_verify_an_immutable_final_snapshot() {
     let version = task_view(&eh, &e.id).await["version"].as_i64().unwrap();
     let (status, _) = verify(&eh, &e.id, version).await;
     assert_eq!(status, 202);
-    let started_at = Instant::now();
-    let expired = loop {
-        let (state, outcome): (String, Option<String>) = sqlx::query_as(
-            "SELECT t.state, v.outcome FROM command_tasks t LEFT JOIN command_verifications v \
-             ON v.task_id = t.id WHERE t.id = ?",
-        )
-        .bind(&e.id)
-        .fetch_one(&db)
-        .await
-        .unwrap();
-        if state != "verifying" && outcome.is_some() {
-            break json!({"state": state, "outcome": outcome});
-        }
-        assert!(started_at.elapsed() < Duration::from_secs(60), "{state}");
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    };
-    ev.record("A03.expired", "db", expired.clone());
+    let view = settled(&eh, &e.id).await;
+    let expired = json!({"state": view["state"], "outcome": view["verification"]["outcome"]});
+    ev.record("A03.expired", "http", expired.clone());
     assert_eq!(expired["state"], "expired", "{expired}");
     assert_eq!(expired["outcome"], "expired", "{expired}");
     let (check_state,): (String,) = sqlx::query_as(
@@ -875,16 +861,40 @@ async fn pinned_checks_verify_an_immutable_final_snapshot() {
             .fetch_one(&db)
             .await
             .unwrap();
-    let scratch = std::env::temp_dir()
-        .canonicalize()
-        .unwrap()
-        .join("rushdino-verify");
-    let leftover = std::fs::read_dir(&scratch).map_or(0, |d| d.count());
-    ev.record(
-        "cleanup",
-        "process",
-        json!({"verifySnapshotsLeft": leftover}),
-    );
+    let tmp = std::env::temp_dir().canonicalize().unwrap();
+    let verifications: Vec<String> = sqlx::query_scalar("SELECT id FROM command_verifications")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    let domains: Vec<String> =
+        sqlx::query_scalar("SELECT domain_id FROM command_executions WHERE domain_id IS NOT NULL")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    let started = Instant::now();
+    let (copies_left, scratch_left) = loop {
+        let copies = verifications
+            .iter()
+            .filter(|v| tmp.join("rushdino-verify").join(v).exists())
+            .count();
+        let scratch = domains
+            .iter()
+            .filter(|d| tmp.join("rushdino-domains").join(d).exists())
+            .count();
+        if (copies == 0 && scratch == 0) || started.elapsed() > Duration::from_secs(10) {
+            break (copies, scratch);
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    let cleanup = json!({
+        "verifications": verifications.len(),
+        "snapshotCopiesLeft": copies_left,
+        "domains": domains.len(),
+        "domainScratchLeft": scratch_left,
+    });
+    ev.record("cleanup", "process", cleanup.clone());
+    assert_eq!(copies_left, 0, "{cleanup}");
+    assert_eq!(scratch_left, 0, "{cleanup}");
     server.stop().await;
     let mut canaries: Vec<&str> = tokens.iter().map(String::as_str).collect();
     canaries.push(SECRET);
@@ -909,7 +919,7 @@ async fn pinned_checks_verify_an_immutable_final_snapshot() {
         "verifiedSnapshot": final_manifest,
         "receiptSha256": v4["receiptSha256"],
         "history": history,
-        "cleanup": {"verifySnapshotsLeft": leftover},
+        "cleanup": cleanup,
     });
     let dir = support::write_evidence(
         "verified_checks",
@@ -930,6 +940,21 @@ async fn pinned_checks_verify_an_immutable_final_snapshot() {
                     .to_owned(),
             ),
             ("checks.txt", CHECKS.to_owned()),
+            (
+                "digests.json",
+                serde_json::to_string_pretty(&json!({
+                    "calc.c": {"good": sha(CALC_GOOD.as_bytes()), "broken": sha(CALC_BAD.as_bytes()),
+                        "fixed": sha(&std::fs::read(project.join("calc.c")).unwrap())},
+                    "check.sh": {"pinned": sha(CHECK_SH.as_bytes()), "gamed": sha(b"exit 0\n")},
+                    "test_calc.c": sha(TEST_C.as_bytes()),
+                    "checksSha256": checks_sha,
+                    "verifiedManifestSha256": final_manifest["manifestSha256"],
+                    "receiptSha256": v4["receiptSha256"],
+                    "helperSha256": helper_sha,
+                }))
+                .unwrap()
+                    + "\n",
+            ),
         ],
     );
     eprintln!("evidence: {}", dir.display());

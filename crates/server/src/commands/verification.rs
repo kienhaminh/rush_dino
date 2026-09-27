@@ -854,6 +854,12 @@ impl CommandService {
                 "failed"
             };
             (state, outcome.code, outcome.detail)
+        } else if current == "expired" {
+            (
+                "failed",
+                "expired",
+                json!({"reason": "the task deadline passed", "was": outcome.code}),
+            )
         } else {
             (
                 "failed",
