@@ -19,7 +19,7 @@ use super::{
     checks::relative,
     files::fs_error,
     process::{self, reason, TERMINAL},
-    tasks::{now, passed, TaskBinding, ADMITTING},
+    tasks::{now, passed, TaskBinding, ADMITTING, MAY_ACT},
     workspace_git::Repo,
     workspace_state::{scan_git, scan_tree, Now},
     CommandService,
@@ -29,6 +29,7 @@ use super::{
 pub(crate) const EVALUATOR: &str = "rushdino.execution.verify/1";
 const SETTLE_WAIT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(100);
+const RELEASE_POLL: Duration = Duration::from_secs(1);
 const EVIDENCE_OUTPUT: u64 = 16 * 1024;
 
 fn store_error(error: impl std::fmt::Display) -> CommandError {
@@ -904,11 +905,13 @@ impl CommandService {
     }
 
     /// Verifications a previous server left running end as interrupted and
-    /// hand their task back to the agent.
-    pub async fn recover_verifications(&self) {
+    /// hand their task back to the agent. Their executions stay with
+    /// execution recovery: the checks are stopped, never relaunched, and a
+    /// read-only copy is removed only once nothing of its task may act.
+    pub async fn recover_verifications(self: &Arc<Self>) {
         let pool = self.tasks.pool();
-        let running: Vec<(String, String, i64)> = match sqlx::query_as(
-            "SELECT id, task_id, task_version FROM command_verifications WHERE state = 'running'",
+        let running: Vec<(String, String)> = match sqlx::query_as(
+            "SELECT id, task_id FROM command_verifications WHERE state = 'running'",
         )
         .fetch_all(pool)
         .await
@@ -919,16 +922,15 @@ impl CommandService {
                 return;
             }
         };
-        for (id, task_id, version) in running {
+        for (id, task_id) in running {
             let settled: Result<(), sqlx::Error> = async {
                 let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
                 sqlx::query(
                     "UPDATE command_tasks SET state = 'awaiting_agent', version = version + 1, updated_at = ? \
-                     WHERE id = ? AND state = 'verifying' AND version = ?",
+                     WHERE id = ? AND state = 'verifying'",
                 )
                 .bind(now())
                 .bind(&task_id)
-                .bind(version)
                 .execute(&mut *tx)
                 .await?;
                 sqlx::query(
@@ -955,7 +957,47 @@ impl CommandService {
             if let Err(error) = settled {
                 tracing::error!(%error, id, "interrupted verification was not settled");
             }
-            let _ = std::fs::remove_dir_all(copies_root().join(&id));
+            self.processes.stop_task(&task_id, reason::HOST_LOST).await;
+        }
+        let service = self.clone();
+        tokio::spawn(async move { service.release_copies().await });
+    }
+
+    /// Removes the read-only copies of this runtime's settled verifications
+    /// once no process of their task may still act in them.
+    async fn release_copies(&self) {
+        let Ok(entries) = std::fs::read_dir(copies_root()) else {
+            return;
+        };
+        let mut pending: Vec<String> = entries
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .collect();
+        while !pending.is_empty() {
+            let mut left = Vec::new();
+            for id in pending {
+                let held: Result<Option<bool>, sqlx::Error> = sqlx::query_scalar(&format!(
+                    "SELECT v.state = 'running' OR EXISTS(SELECT 1 FROM command_executions e \
+                     WHERE e.task_id = v.task_id AND {MAY_ACT}) FROM command_verifications v WHERE v.id = ?"
+                ))
+                .bind(&id)
+                .fetch_optional(self.tasks.pool())
+                .await;
+                match held {
+                    Ok(None) => {}
+                    Ok(Some(false)) => {
+                        let _ = std::fs::remove_dir_all(copies_root().join(&id));
+                    }
+                    Ok(Some(true)) => left.push(id),
+                    Err(error) => {
+                        tracing::warn!(%error, id, "verification copy release failed");
+                        left.push(id);
+                    }
+                }
+            }
+            pending = left;
+            if !pending.is_empty() {
+                tokio::time::sleep(RELEASE_POLL).await;
+            }
         }
     }
 
@@ -1071,7 +1113,8 @@ impl CommandService {
             .await
             .map_err(store_error)?;
         let row = sqlx::query(
-            "SELECT state, version, criteria_version, checks_sha256 FROM command_tasks WHERE id = ?",
+            "SELECT state, version, criteria_version, checks_sha256, interrupted_at FROM command_tasks \
+             WHERE id = ?",
         )
         .bind(&task.task_id)
         .fetch_one(&mut *tx)
@@ -1081,6 +1124,11 @@ impl CommandService {
         let current: i64 = row.get("version");
         if !ADMITTING.contains(&state.as_str()) {
             return Err(super::tasks::inactive(&task.task_id, &state));
+        }
+        if row.get::<Option<String>, _>("interrupted_at").is_some() {
+            drop(tx);
+            self.tasks.check_continuable(&task.task_id).await?;
+            return Err(super::tasks::inactive(&task.task_id, "awaiting_agent"));
         }
         if current != expected {
             return Err(version_conflict(&task.task_id, &state, current));

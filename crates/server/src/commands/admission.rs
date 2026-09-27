@@ -398,9 +398,16 @@ impl CommandService {
         let task_id: String = row.get("task_id");
         receipt.replayed = true;
         let binding = self.tasks.for_operator(&task_id).await?;
-        receipt.data["credential"] = match self.tasks.check_live(&binding).await {
-            Ok(()) => self.tasks.rotate_credential(&task_id).await?,
-            Err(_) => Value::Null,
+        let live = self
+            .tasks
+            .check_live(&binding, tasks::Access::Observe)
+            .await
+            .is_ok()
+            && self.tasks.is_live(&task_id).await?;
+        receipt.data["credential"] = if live {
+            self.tasks.rotate_credential(&task_id).await?
+        } else {
+            Value::Null
         };
         receipt.data["state"] = json!(self.tasks.standing(&task_id).await?.state);
         Ok(Some(receipt))

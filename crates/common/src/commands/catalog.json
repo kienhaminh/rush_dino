@@ -1810,7 +1810,7 @@
           },
           "state": {
             "type": "string",
-            "description": "queued, running, cancel_requested, succeeded, failed, expired, cancelled or unknown; for a task: running, awaiting_agent, verifying, succeeded, cancelled or expired"
+            "description": "queued, running, cancel_requested, succeeded, failed, expired, cancelled or unknown; for a task: running, awaiting_agent, verifying, succeeded, cancelled, expired, or unknown while an interrupted task may still act"
           },
           "version": {
             "type": "integer"
@@ -2061,7 +2061,7 @@
           },
           "state": {
             "type": "string",
-            "description": "queued, running, cancel_requested, succeeded, failed, expired, cancelled or unknown; for a task: running, awaiting_agent, verifying, succeeded, cancelled or expired"
+            "description": "queued, running, cancel_requested, succeeded, failed, expired, cancelled or unknown; for a task: running, awaiting_agent, verifying, succeeded, cancelled, expired, or unknown while an interrupted task may still act"
           },
           "version": {
             "type": "integer"
@@ -2787,7 +2787,7 @@
         },
         {
           "code": "task_inactive",
-          "when": "the task is verifying, succeeded, cancelled or expired"
+          "when": "the task is verifying, succeeded, cancelled or expired, or was interrupted (details.interruptedAt)"
         },
         {
           "code": "not_found",

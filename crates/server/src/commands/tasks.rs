@@ -35,7 +35,7 @@ pub(crate) const MAY_ACT: &str = "(e.state IN ('queued', 'running', 'cancel_requ
      OR (COALESCE(e.cleanup, '') != 'confirmed_stopped' \
          AND (e.domain_id IS NOT NULL OR e.state = 'unknown')))";
 
-/// A task's state as callers see it: an interrupted running task is
+/// A task's state as callers see it: an interrupted admitting task is
 /// `unknown` while anything it launched may act, then `awaiting_agent`.
 pub(crate) struct Standing {
     pub state: String,
@@ -313,8 +313,8 @@ impl TaskStore {
         let interrupted_at: Option<String> = row.get("interrupted_at");
         let process_may_act: bool = row.get("may_act");
         let state = match (&interrupted_at, stored.as_str(), process_may_act) {
-            (Some(_), "running", true) => "unknown".to_owned(),
-            (Some(_), "running", false) => "awaiting_agent".to_owned(),
+            (Some(_), "running" | "awaiting_agent", true) => "unknown".to_owned(),
+            (Some(_), "running" | "awaiting_agent", false) => "awaiting_agent".to_owned(),
             _ => stored,
         };
         Ok(Standing {
@@ -350,6 +350,17 @@ impl TaskStore {
         .execute(self.pool.as_ref())
         .await?
         .rows_affected())
+    }
+
+    /// Whether the task's grant is still in force.
+    pub(crate) async fn is_live(&self, task_id: &str) -> Result<bool, CommandError> {
+        let state: String = sqlx::query_scalar("SELECT state FROM command_tasks WHERE id = ?")
+            .bind(task_id)
+            .fetch_optional(self.pool.as_ref())
+            .await
+            .map_err(store_error)?
+            .ok_or_else(|| task_not_found(task_id))?;
+        Ok(LIVE.contains(&state.as_str()))
     }
 
     /// Ends a live task whose deadline passed.

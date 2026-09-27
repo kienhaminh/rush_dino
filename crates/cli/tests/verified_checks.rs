@@ -26,8 +26,11 @@
 //!   own task from inside a domain;
 //! - the verification receipt is unreachable after success or cannot be
 //!   replayed; earlier failed attempts disappear from the history;
-//! - an existing database loses task grants when the lifecycle states are
-//!   added.
+//! - a verification outlives its server: it stays running, its check is
+//!   relaunched or left running, or its copy is removed under a live check;
+//! - an interrupted task starts a verification;
+//! - an existing database loses task grants or interruption marks when the
+//!   lifecycle states are added.
 mod support;
 
 use std::{
@@ -36,6 +39,7 @@ use std::{
 };
 
 use axum::{routing::post, Json, Router};
+use rushdino_common::AppConfig;
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use support::{
@@ -44,7 +48,7 @@ use support::{
         add_conversation, call, configure, create_project, developer_dir, launch, rid, scrub,
         sdk_path, settle, sh, sha, supervisor_binary, tool, wait_run, Task,
     },
-    start_isolated_server, Evidence, Http, PROVIDER_KEY,
+    renew, start_isolated_server, Evidence, Http, PROVIDER_KEY,
 };
 
 const SECRET: &str = "h14-operator-secret-3c92";
@@ -80,7 +84,9 @@ A03 after success mutations are task_inactive; the receipt, its artifact and rec
 A03 checks read a read-only source and write only granted outputs\n\
 A03 natural-language criteria return verification_unavailable; a task without checks returns no_checks\n\
 A03 a task deadline during checks stops the check and expires the task\n\
-A03 a script cannot verify its own task through the task channel\n";
+A03 a script cannot verify its own task through the task channel\n\
+A03 a verification whose server is lost ends interrupted with incomplete checks; its check is stopped, never relaunched, and its copy removed only after the stop\n\
+A03 an interrupted task cannot start a verification\n";
 
 async fn recorded_llm(Json(_body): Json<Value>) -> String {
     let usage = json!({"prompt_tokens": 40, "completion_tokens": 2, "total_tokens": 42});
@@ -851,6 +857,138 @@ async fn pinned_checks_verify_an_immutable_final_snapshot() {
     assert!(
         ["expired", "cancelled"].contains(&check_state.as_str()),
         "{check_state}"
+    );
+
+    // --- Task F: the server is lost while a check runs.
+    let conversation = add_conversation(&http, &alpha, "lost").await;
+    let (f, _) = admitted(
+        &http,
+        &alpha,
+        &conversation,
+        json!([{"id": "hang", "criterion": "outlives its server", "evaluator": "deterministic",
+            "workspaceId": ws, "argv": ["/bin/sleep", "120"], "timeoutMs": 180_000}]),
+        None,
+    )
+    .await;
+    tokens.push(f.token.clone());
+    let fh = f.http(port);
+    let version = task_view(&fh, &f.id).await["version"].as_i64().unwrap();
+    let (status, started) = verify(&fh, &f.id, version).await;
+    assert_eq!(status, 202, "{started}");
+    let lost_verification = started["data"]["verificationId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let started_at = Instant::now();
+    let check_execution: String = loop {
+        let running: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM command_executions WHERE task_id = ? AND state = 'running' AND domain_id IS NOT NULL",
+        )
+        .bind(&f.id)
+        .fetch_optional(&db)
+        .await
+        .unwrap();
+        if let Some(id) = running {
+            break id;
+        }
+        assert!(
+            started_at.elapsed() < Duration::from_secs(30),
+            "the check never started"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    let copy = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join("rushdino-verify")
+        .join(&lost_verification);
+    assert!(copy.exists(), "the check runs in its read-only copy");
+    let launched = db_scalar(
+        &db,
+        "SELECT COUNT(*) FROM command_executions WHERE task_id = ?",
+        &f.id,
+    )
+    .await;
+    server.stop().await;
+    let server = start_isolated_server(
+        &home,
+        AppConfig::load_from_path(&home.join("config.toml")).unwrap(),
+    )
+    .await;
+    let (status, refused) = call(&fh, "execution.get", &rid(), json!({"executionId": f.id})).await;
+    assert_eq!(status, 401, "{refused}");
+    let fh = Http::task(port, &renew(&http, &home, &f.id).await);
+    let started_at = Instant::now();
+    let stop = loop {
+        let copy_present = copy.exists();
+        let (state, cleanup, reason): (String, Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT state, cleanup, stop_reason FROM command_executions WHERE id = ?",
+        )
+        .bind(&check_execution)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        let stopped = cleanup.as_deref() == Some("confirmed_stopped");
+        assert!(
+            copy_present || stopped,
+            "the copy was removed while its check could still act"
+        );
+        if !copy_present {
+            break json!({"state": state, "cleanup": cleanup, "stopReason": reason});
+        }
+        assert!(
+            started_at.elapsed() < Duration::from_secs(60),
+            "the lost check was never stopped and released: {state} {cleanup:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    let lost = task_view(&fh, &f.id).await;
+    let relaunched = db_scalar(
+        &db,
+        "SELECT COUNT(*) FROM command_executions WHERE task_id = ?",
+        &f.id,
+    )
+    .await;
+    let recovered = json!({
+        "state": lost["state"],
+        "interruption": lost["interruption"],
+        "verification": {"state": lost["verification"]["state"], "outcome": lost["verification"]["outcome"],
+            "hang": check(&lost["verification"], "hang")["result"]},
+        "check": stop,
+        "executions": {"beforeLoss": launched, "afterRecovery": relaunched},
+    });
+    ev.record("A03.server-lost", "http", recovered.clone());
+    assert_eq!(lost["state"], "awaiting_agent", "{recovered}");
+    assert_eq!(lost["verification"]["state"], "failed", "{recovered}");
+    assert_eq!(
+        lost["verification"]["outcome"], "interrupted",
+        "{recovered}"
+    );
+    assert_eq!(check(&lost["verification"], "hang")["result"], "incomplete");
+    assert_eq!(stop["stopReason"], "host_lost", "{recovered}");
+    assert_eq!(relaunched, launched, "a lost check is never relaunched");
+    sqlx::query("UPDATE command_tasks SET interrupted_at = ? WHERE id = ?")
+        .bind(chrono::Utc::now().to_rfc3339())
+        .bind(&f.id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let version = task_view(&fh, &f.id).await["version"].as_i64().unwrap();
+    let (status, interrupted) = verify(&fh, &f.id, version).await;
+    ev.record(
+        "A03.server-lost.interrupted-verify",
+        "http",
+        json!({"status": status, "body": interrupted}),
+    );
+    assert_eq!(status, 409, "{interrupted}");
+    assert_error(&interrupted, "task_inactive");
+    assert_eq!(
+        interrupted["error"]["details"]["state"], "awaiting_agent",
+        "{interrupted}"
+    );
+    assert!(
+        interrupted["error"]["details"]["interruptedAt"].is_string(),
+        "{interrupted}"
     );
 
     // --- Evidence.
