@@ -8,4 +8,5 @@ A10 Axum serves during a runaway script; an unresolvable promise stalls, a pendi
 A11 an effect before a throw survives; resubmitting the request replays without a second worker; a child retry by requestId replays, a blind retry conflicts
 A03 a session started by a script stays owned and usable after return; the worker holds no process slot
 A03 script completion leaves the task state unchanged
+channel a domain holds at most 8 connections and an idle one closes after 10 s
 channel the in-domain CLI acts only as its task; env tokens, admission, nesting, approval resolution, other tasks and legacy routes are refused
