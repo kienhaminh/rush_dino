@@ -1301,7 +1301,7 @@
       ],
       "id": "exec.script",
       "scope": "exec",
-      "purpose": "Run a short agent-authored ECMAScript program in a fresh worker that composes documented commands.",
+      "purpose": "Run a short agent-authored ECMAScript program in a fresh bounded worker that composes documented commands through rd.call and selects its output with rd.emit.",
       "fits": [
         "You need several file or process commands with ordinary branching and filtered output.",
         "You want one reasoning turn to cover a bounded sequence of operations."
@@ -1320,37 +1320,77 @@
       "resources": [
         {
           "resource": "script",
-          "selector": "source or sourceArtifactId owned by the task"
+          "selector": "inline source, or sourceArtifactId owned by the calling task"
         },
         {
           "resource": "child commands",
-          "selector": "each call is checked against the same task grant"
+          "selector": "each rd.call is admitted under the same task grant, limits and approval rules"
         }
       ],
       "preconditions": [
-        "a qualified script worker and confinement backend are available",
-        "the task grant covers every child command"
+        "a qualified Supervisor helper (the script worker runs inside it) is available",
+        "the task grant covers every child command",
+        "the kill switch is released"
       ],
       "approval": "child commands follow their own approval rules",
-      "idempotency": "same requestId and payload replays the admission receipt; the script is never rerun automatically",
-      "recovery": "On partial failure, inspect completed child operations before resubmitting a new script.",
+      "idempotency": "same requestId and payload replays the admission receipt and never starts a second worker; a new script is a new execution, and a child call repeats an earlier effect only by passing that call's requestId, which replays its receipt",
+      "recovery": "On partial failure, read execution.get: every child call is listed with its requestId, receipt and state. Completed effects stay; retry one child by reusing its requestId rather than rerunning the whole script.",
       "completionSignals": [
         "status accepted with executionId",
-        "execution.get reports child outcomes and the final value"
+        "execution.get data.script.completion is returned, threw, limit, stalled, expired, cancelled or crashed",
+        "data.script.children lists every child call; data.script.failedChildren counts failures the script caught",
+        "script completion is not task success; verification is separate"
       ],
-      "artifactPolicy": "Source, input and detailed logs are stored as immutable task artifacts.",
+      "artifactPolicy": "Source and input are stored as immutable task artifacts before the worker starts; emitted values and the return value share a bounded output budget.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "source": {
-            "type": "string"
+            "type": "string",
+            "description": "UTF-8 body of an async function of (input, rd), at most 65536 bytes"
           },
           "sourceArtifactId": {
-            "type": "string"
+            "type": "string",
+            "description": "A task artifact holding the source"
           },
-          "input": {},
+          "input": {
+            "description": "JSON value passed frozen as input"
+          },
           "limits": {
-            "type": "object"
+            "type": "object",
+            "properties": {
+              "timeoutMs": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1800000,
+                "description": "Wall-clock deadline, default 300000, never past the task deadline"
+              },
+              "cpuMs": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000,
+                "description": "Continuous script CPU between host replies, default 10000"
+              },
+              "memoryBytes": {
+                "type": "integer",
+                "minimum": 1048576,
+                "maximum": 67108864,
+                "description": "Engine heap, default 67108864"
+              },
+              "maxCalls": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 64,
+                "description": "rd.call count, default 64"
+              },
+              "outputBytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 32768,
+                "description": "Emitted values plus return value, default 32768"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": false
@@ -1361,8 +1401,31 @@
           "executionId": {
             "type": "string"
           },
-          "limits": {
+          "kind": {
+            "type": "string",
+            "description": "script"
+          },
+          "state": {
+            "type": "string"
+          },
+          "source": {
+            "type": "object",
+            "description": "artifact reference: artifactId, sha256, sizeBytes, mimeType"
+          },
+          "input": {
+            "type": "object",
+            "description": "artifact reference of the stored input"
+          },
+          "launch": {
             "type": "object"
+          },
+          "limits": {
+            "type": "object",
+            "description": "timeoutMs, deadlineAt, clampedToTask, cpuMs, memoryBytes, maxCalls, outputBytes, sourceBytes"
+          },
+          "receipt": {
+            "type": "object",
+            "description": "backend, protocolVersion, domainId, bootId, policySha256, grantSha256, helperSha256"
           }
         },
         "additionalProperties": false
@@ -1370,11 +1433,27 @@
       "errors": [
         {
           "code": "sandbox_unavailable",
-          "when": "no qualified script worker"
+          "when": "the Supervisor helper is disabled, unsupported on this host, missing or fails verification"
         },
         {
           "code": "invalid_arguments",
-          "when": "both or neither of source and sourceArtifactId"
+          "when": "both or neither of source and sourceArtifactId, or a limit above its default maximum"
+        },
+        {
+          "code": "limit_exceeded",
+          "when": "the source is larger than 65536 bytes (details.limit source)"
+        },
+        {
+          "code": "not_found",
+          "when": "sourceArtifactId is not an artifact of the calling task"
+        },
+        {
+          "code": "invalid_encoding",
+          "when": "the source artifact is not UTF-8 text"
+        },
+        {
+          "code": "halted",
+          "when": "the kill switch is engaged"
         }
       ],
       "examples": [
@@ -1383,6 +1462,18 @@
           "arguments": {
             "source": "return 1;",
             "input": {}
+          }
+        },
+        {
+          "description": "Read a file and emit its size",
+          "arguments": {
+            "source": "const r = await rd.call(\"files.read\", {workspaceId: input.ws, path: \"README.md\"});\nrd.emit({size: r.data.size});\nreturn r.status;",
+            "input": {
+              "ws": "ws-1"
+            },
+            "limits": {
+              "maxCalls": 4
+            }
           }
         }
       ]
@@ -1755,6 +1846,10 @@
               "null"
             ],
             "description": "requestedAt, reason, detail and the Supervisor's termination evidence"
+          },
+          "script": {
+            "type": "object",
+            "description": "For kind script: completion, reason, error, value, emitted, outputBytes, source, inputArtifactId, limits, children (sequence, requestId, commandId, status, errorCode, invocationId, executionId, executionState, replayed), failedChildren, pendingChildren"
           }
         },
         "additionalProperties": false
@@ -1957,6 +2052,10 @@
               "null"
             ],
             "description": "requestedAt, reason, detail and the Supervisor's termination evidence"
+          },
+          "script": {
+            "type": "object",
+            "description": "For kind script: completion, reason, error, value, emitted, outputBytes, source, inputArtifactId, limits, children (sequence, requestId, commandId, status, errorCode, invocationId, executionId, executionState, replayed), failedChildren, pendingChildren"
           }
         },
         "additionalProperties": false
