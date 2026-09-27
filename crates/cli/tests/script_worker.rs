@@ -86,6 +86,18 @@ rd.emit({phase: "after", state: after.state, stdout: after.stdout, stderr: after
 return {files: found.data.entries.map(e => e.path), edit: edit.status, before: before.state, after: after.state};
 "#;
 
+const CHECKS: &str = "A03 one agent tool call runs find/read/patch/check twice in one worker; 2 model turns for every child call\n\
+A03 source and input are immutable task artifacts; another task cannot read them or start from them\n\
+A03 fresh JS state, no ambient globals or modules, frozen context and input, worker env HOME/PATH/TMPDIR only\n\
+A03 nested exec.script and exec.task are refused at the channel and stay visible as failed children\n\
+A09 a caught failed child stays in failedChildren with its receipt\n\
+A10 source, envelope and limit bounds refuse before launch; CPU, memory, output and call limits end the worker explicitly\n\
+A10 Axum serves during a runaway script; an unresolvable promise stalls, a pending host call expires at the deadline, a killed worker is crashed\n\
+A11 an effect before a throw survives; resubmitting the request replays without a second worker; a child retry by requestId replays, a blind retry conflicts\n\
+A03 a session started by a script stays owned and usable after return; the worker holds no process slot\n\
+A03 script completion leaves the task state unchanged\n\
+channel the in-domain CLI acts only as its task; env tokens, admission, nesting, approval resolution, other tasks and legacy routes are refused\n";
+
 #[derive(Clone, Default)]
 struct Llm {
     requests: Arc<Mutex<Vec<Value>>>,
@@ -865,6 +877,7 @@ return [a.status, b.status, c.error && c.error.code];
         "helperSha256": helper_sha,
         "prepares": prepares(&home).len(),
     });
+    let children_lines: String = children.iter().map(|c| format!("{c}\n")).collect();
     server.stop().await;
     let mut canaries: Vec<&str> = tokens.iter().map(String::as_str).collect();
     canaries.push(SECRET);
@@ -892,7 +905,24 @@ return [a.status, b.status, c.error && c.error.code];
         &manifest,
         &events,
         "cargo build -p rushdino-supervisor && cargo test -p rushdino-cli --test script_worker -- --nocapture\n",
-        &[("fixture.diff", "-    return a - b;\n+    return a + b;\n".to_owned())],
+        &[
+            (
+                "fixture.diff",
+                "--- a/calc.c\n+++ b/calc.c\n-    return a - b;\n+    return a + b;\n".to_owned(),
+            ),
+            (
+                "digests.json",
+                serde_json::to_string_pretty(&json!({
+                    "calc.c": {"before": initial_calc, "after": final_calc},
+                    "fixSourceSha256": sha(FIX_JS.as_bytes()),
+                    "helperSha256": helper_sha,
+                }))
+                .unwrap()
+                    + "\n",
+            ),
+            ("children.jsonl", children_lines),
+            ("checks.txt", CHECKS.to_owned()),
+        ],
     );
     eprintln!("evidence: {}", dir.display());
 }
