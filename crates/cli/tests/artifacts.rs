@@ -785,7 +785,7 @@ async fn artifacts_are_immutable_scoped_bounded_and_recoverable() {
     .await;
     assert_eq!(status, 413, "{over_args}");
     assert_error(&over_args, "payload_too_large");
-    let (status, _) = d
+    let (status, body_limit) = d
         .http(port)
         .send(
             "POST",
@@ -795,6 +795,18 @@ async fn artifacts_are_immutable_scoped_bounded_and_recoverable() {
         .await;
     ev.record("A10.body-limit", "http", json!({"status": status}));
     assert_eq!(status, 413, "an oversize body is refused before parsing");
+    assert_error(&body_limit, "payload_too_large");
+    let (status, drained) = d
+        .http(port)
+        .send(
+            "POST",
+            "/api/commands/v1/invoke",
+            Some(vec![b' '; 12 * 1024 * 1024]),
+        )
+        .await;
+    ev.record("A10.body-limit-drained", "http", json!({"status": status}));
+    assert_eq!(status, 413, "{drained}");
+    assert_error(&drained, "payload_too_large");
     let dh = d.http(port);
     let chunk_of = |c: char| c.to_string().repeat(CHUNK);
     for c in ['p', 'q', 'r', 's'] {

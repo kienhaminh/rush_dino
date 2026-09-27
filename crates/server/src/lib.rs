@@ -38,7 +38,10 @@ use tower_http::trace::TraceLayer;
 use rushdino_common::{asset_sync, db, init, AppConfig, AppError, CredentialsConfig, Result};
 
 use crate::{
-    middleware::{cors_layer, hmac_auth_middleware, rate_limit_middleware, HmacAuthState},
+    middleware::{
+        body_limit_middleware, cors_layer, hmac_auth_middleware, rate_limit_middleware,
+        HmacAuthState,
+    },
     provider_runtime::refresh_runtime_from_disk,
     runtime_log_store::RuntimeLogStore,
 };
@@ -474,6 +477,7 @@ pub async fn build_app_with_state(
             state.clone(),
             hmac_auth_middleware,
         ))
+        .layer(axum_middleware::from_fn(body_limit_middleware))
         .layer(cors_layer(&config))
         .layer(TraceLayer::new_for_http())
         .with_state(state.clone());
