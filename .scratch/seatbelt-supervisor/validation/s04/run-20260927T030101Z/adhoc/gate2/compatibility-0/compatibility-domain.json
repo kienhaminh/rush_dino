@@ -1,0 +1,20 @@
+{
+  "name": "compatibility",
+  "nonce": "96cf09e24b6e3e235e403800",
+  "label": "org.rushdino.validation.label.96cf09e24b6e3e235e403800",
+  "control": "org.rushdino.validation.control.96cf09e24b6e3e235e403800",
+  "t0": 1790479191,
+  "directory": "/private/tmp/rushdino-label-gate2-8wsmzqnj/compatibility-0/compatibility",
+  "mode": "sleeper",
+  "confined": true,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/l14-packaged-s01/.scratch/seatbelt-supervisor/validation/s04/run-20260927T030101Z/adhoc/gate2/compatibility-0/compatibility.sb",
+  "profile_sha256": "896811919627e82864b8e3368e52d14b8cd5285ca3da776405979404aad6a01f",
+  "argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Users/kien.ha/Code/RushDino/.worktrees/l14-packaged-s01/.scratch/seatbelt-supervisor/validation/s04/run-20260927T030101Z/adhoc/gate2/compatibility-0/compatibility.sb",
+    "/private/tmp/rushdino-s04-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-label-gate2-8wsmzqnj/compatibility-0/compatibility"
+  ]
+}

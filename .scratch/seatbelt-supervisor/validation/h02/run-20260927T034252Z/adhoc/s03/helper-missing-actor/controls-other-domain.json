@@ -1,0 +1,20 @@
+{
+  "name": "controls-other",
+  "nonce": "02d393c39ac42ebced43130d",
+  "label": "org.rushdino.validation.label.02d393c39ac42ebced43130d",
+  "control": "org.rushdino.validation.control.02d393c39ac42ebced43130d",
+  "t0": 1790480970,
+  "directory": "/private/tmp/rushdino-s03-xgn6221f/helper-missing-actor/controls-other",
+  "mode": "sleeper",
+  "confined": true,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/l14-packaged-s01/.scratch/seatbelt-supervisor/validation/h02/run-20260927T034252Z/adhoc/s03/helper-missing-actor/controls-other.sb",
+  "profile_sha256": "2c6da6ba12a1002107dd39c8ff6510c4b1855eca3a8e8121bbd57237b1bec8c5",
+  "argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Users/kien.ha/Code/RushDino/.worktrees/l14-packaged-s01/.scratch/seatbelt-supervisor/validation/h02/run-20260927T034252Z/adhoc/s03/helper-missing-actor/controls-other.sb",
+    "/private/tmp/rushdino-s03-xgn6221f/helper-missing-actor/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-s03-xgn6221f/helper-missing-actor/controls-other"
+  ]
+}

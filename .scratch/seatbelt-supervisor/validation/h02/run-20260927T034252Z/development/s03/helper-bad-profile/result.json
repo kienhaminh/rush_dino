@@ -1,0 +1,72 @@
+{
+  "case": "helper-bad-profile",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_workload": "94b18ae732d84e5bdc847b6f05bfbb7f9189e142e46b379e87b8ff2a9c7010c8"
+  },
+  "checks": {
+    "reply": {
+      "detail": "profile-invalid: sandbox-exec: unbound variable: this-is-not-an-operation at /private/tmp/rushdino-s03-shwm1bw3/helper-bad-profile/home/profiles/preflight.sb, line 31, column 8\n\nBacktrace: \n/private/tmp/rushdino-s03-shwm1bw3/helper-bad-profile/home/profiles/preflight.sb:31:8:\n\tthis-is-not-an-operation",
+      "error": "sandbox_unavailable",
+      "mac": "df70e8ecb831a1cfe9ace9eb31b5125075ec316c95492392c8c30f9a77e31869",
+      "reply_to": "start",
+      "sup_gen": 1,
+      "v": 1
+    },
+    "prepares": 0,
+    "members": {},
+    "domain_dirs": [
+      "454212ebe9c729a9d54c25de"
+    ]
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 57201,
+          "pidversion": 8517567,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            57201,
+            100023,
+            8517567
+          ],
+          "role": "sleeper",
+          "ppid": 34685
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 56859,
+          "pidversion": 8517180,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            56859,
+            100023,
+            8517180
+          ],
+          "role": "sleeper",
+          "ppid": 34685
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}

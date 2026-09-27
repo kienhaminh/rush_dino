@@ -1,0 +1,20 @@
+{
+  "name": "controls-other",
+  "nonce": "21653fd6873c0233734fecdf",
+  "label": "org.rushdino.validation.label.21653fd6873c0233734fecdf",
+  "control": "org.rushdino.validation.control.21653fd6873c0233734fecdf",
+  "t0": 1790479155,
+  "directory": "/private/tmp/rushdino-label-gate2-8wsmzqnj/adoption-controller/controls-other",
+  "mode": "sleeper",
+  "confined": true,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/l14-packaged-s01/.scratch/seatbelt-supervisor/validation/s04/run-20260927T030101Z/adhoc/gate2/adoption-controller/controls-other.sb",
+  "profile_sha256": "154cae19e05b5c54d9396fd7dec802d9c68e15e6a331d28eeae1a482e13b4e88",
+  "argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Users/kien.ha/Code/RushDino/.worktrees/l14-packaged-s01/.scratch/seatbelt-supervisor/validation/s04/run-20260927T030101Z/adhoc/gate2/adoption-controller/controls-other.sb",
+    "/private/tmp/rushdino-s04-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-label-gate2-8wsmzqnj/adoption-controller/controls-other"
+  ]
+}

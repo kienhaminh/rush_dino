@@ -1,0 +1,20 @@
+{
+  "name": "controls-other",
+  "nonce": "e11605ed2afea98cfe57d229",
+  "label": "org.rushdino.validation.label.e11605ed2afea98cfe57d229",
+  "control": "org.rushdino.validation.control.e11605ed2afea98cfe57d229",
+  "t0": 1790476157,
+  "directory": "/private/tmp/rushdino-s03-yxbnasd7/wall-clock-backward/controls-other",
+  "mode": "sleeper",
+  "confined": true,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/l14-packaged-s01/.scratch/seatbelt-supervisor/validation/s04/run-20260927T015909Z/development/s03/wall-clock-backward/controls-other.sb",
+  "profile_sha256": "336561b470d20b2b15fb19aea3517c35ed879dbe3f69f33230e586b1b67caec3",
+  "argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Users/kien.ha/Code/RushDino/.worktrees/l14-packaged-s01/.scratch/seatbelt-supervisor/validation/s04/run-20260927T015909Z/development/s03/wall-clock-backward/controls-other.sb",
+    "/private/tmp/rushdino-s03-yxbnasd7/wall-clock-backward/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-s03-yxbnasd7/wall-clock-backward/controls-other"
+  ]
+}

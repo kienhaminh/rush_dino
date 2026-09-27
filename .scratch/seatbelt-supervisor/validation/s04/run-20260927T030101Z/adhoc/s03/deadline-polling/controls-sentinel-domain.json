@@ -1,0 +1,17 @@
+{
+  "name": "controls-sentinel",
+  "nonce": "a5bc835a2c0ac570fed5b89a",
+  "label": "org.rushdino.validation.label.a5bc835a2c0ac570fed5b89a",
+  "control": "org.rushdino.validation.control.a5bc835a2c0ac570fed5b89a",
+  "t0": 1790478983,
+  "directory": "/private/tmp/rushdino-s03-0y459lb6/deadline-polling/controls-sentinel",
+  "mode": "sleeper",
+  "confined": false,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/l14-packaged-s01/.scratch/seatbelt-supervisor/validation/s04/run-20260927T030101Z/adhoc/s03/deadline-polling/controls-sentinel.sb",
+  "profile_sha256": "f9b63bff4d9fcc51cdc0696ca1680c6d2f252a90aa9d0c9e9a6cfb44ece919a7",
+  "argv": [
+    "/private/tmp/rushdino-s03-0y459lb6/deadline-polling/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-s03-0y459lb6/deadline-polling/controls-sentinel"
+  ]
+}

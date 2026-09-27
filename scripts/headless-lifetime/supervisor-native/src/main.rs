@@ -1,11 +1,12 @@
 mod protocol;
 
-use protocol::{recv, seal, send, sha256_file, verify, Journal, JournalError, PROTOCOL};
+use protocol::{seal, send, sha256_file, verify, Journal, JournalError, PROTOCOL};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
@@ -123,76 +124,135 @@ fn quote(value: &str) -> String {
     serde_json::to_string(value).unwrap()
 }
 
-fn profile(
-    binary: &Path,
-    directory: &Path,
-    label: &str,
-    reads: &[String],
-    writes: &[String],
-    ports: &[u16],
-) -> String {
-    let protected: Vec<String> = reads
+struct Policy {
+    reads: Vec<String>,
+    writes: Vec<String>,
+    protected: Vec<String>,
+    ports: Vec<u16>,
+}
+
+fn ancestors(path: &str) -> impl Iterator<Item = &Path> {
+    Path::new(path).ancestors().skip(1)
+}
+
+fn profile(binary: &Path, directory: &Path, label: &str, policy: &Policy) -> String {
+    let binary = binary.display().to_string();
+    let directory = directory.display().to_string();
+    let base = [
+        "/System",
+        "/usr",
+        "/bin",
+        "/sbin",
+        "/dev",
+        "/private/var/select",
+    ];
+    let exclusions: String = policy
+        .protected
         .iter()
-        .chain(writes)
-        .flat_map(|path| PROTECTED.map(|name| quote(&format!("{path}/{name}"))))
+        .map(|p| format!(" (require-not (subpath {}))", quote(p)))
         .collect();
-    let metadata = if protected.is_empty() {
-        "(allow file-read-metadata)".to_string()
-    } else {
-        let excluded: Vec<String> = protected
-            .iter()
-            .map(|p| format!("(require-not (subpath {p}))"))
-            .collect();
-        format!(
-            "(allow file-read-metadata (require-all {}))",
-            excluded.join(" ")
-        )
-    };
+    let scope = |path: &str| format!("(require-all (subpath {}){exclusions})", quote(path));
     let mut text = format!(
         "(version 1)\n(deny default)\n(allow process-fork)\n(allow process-exec*)\n(allow sysctl-read)\n\
-(allow signal (target self))\n{}\n(allow file-read-data (literal \"/\"))\n\
-(allow file-read* file-map-executable\n  (subpath \"/System\") (subpath \"/usr\") (subpath \"/bin\") (subpath \"/sbin\")\n  \
-(subpath \"/dev\") (subpath \"/private/var/select\")\n  (literal {}) (subpath {}))\n\
-(allow file-write* (subpath {}) (literal \"/dev/null\"))\n(allow mach-lookup (global-name {}))\n",
-        metadata,
-        quote(&binary.display().to_string()),
-        quote(&directory.display().to_string()),
-        quote(&directory.display().to_string()),
+(allow signal (target self))\n(allow file-read-data (literal \"/\"))\n\
+(allow file-read* file-map-executable (literal {}))\n(allow mach-lookup (global-name {}))\n\
+(allow file-write* (literal \"/dev/null\"))\n",
+        quote(&binary),
         quote(label)
     );
-    for path in reads {
+    let mut metadata = std::collections::BTreeSet::new();
+    let roots = base
+        .iter()
+        .map(|r| r.to_string())
+        .chain([binary.clone(), directory.clone()])
+        .chain(policy.reads.iter().cloned())
+        .chain(policy.writes.iter().cloned());
+    for root in roots {
+        metadata.extend(ancestors(&root).map(|a| a.display().to_string()));
+    }
+    for path in &metadata {
+        text.push_str(&format!(
+            "(allow file-read-metadata (literal {}))\n",
+            quote(path)
+        ));
+    }
+    for root in base {
         text.push_str(&format!(
             "(allow file-read* file-map-executable (subpath {}))\n",
-            quote(path)
+            quote(root)
         ));
     }
-    for path in writes {
+    let mutation: String = policy
+        .protected
+        .iter()
+        .flat_map(|p| ancestors(p))
+        .filter(|a| {
+            policy
+                .writes
+                .iter()
+                .chain([&directory])
+                .any(|w| a.starts_with(w))
+        })
+        .map(|a| {
+            format!(
+                " (require-not (literal {}))",
+                quote(&a.display().to_string())
+            )
+        })
+        .collect();
+    for path in policy
+        .reads
+        .iter()
+        .chain(policy.writes.iter())
+        .chain([&directory])
+    {
         text.push_str(&format!(
-            "(allow file-read* file-write* (subpath {}))\n",
+            "(allow file-read* file-map-executable {})\n",
+            scope(path)
+        ));
+    }
+    for path in policy.writes.iter().chain([&directory]) {
+        text.push_str(&format!(
+            "(allow file-write* (require-all (subpath {}){exclusions}{mutation}))\n",
             quote(path)
         ));
     }
-    for port in ports {
+    for port in &policy.ports {
         text.push_str(&format!(
             "(allow network-outbound (remote ip \"localhost:{port}\"))\n"
         ));
     }
-    for path in &protected {
-        text.push_str(&format!(
-            "(deny file-read* file-write* file-map-executable (subpath {path}))\n"
-        ));
-    }
-    for path in writes {
-        text.push_str(&format!("(deny file-write* (literal {}))\n", quote(path)));
-    }
     text
 }
 
-fn overlaps(grant: &str, home: &Path) -> bool {
-    let home = home.display().to_string();
-    let within =
-        |a: &str, b: &str| a == b || a.starts_with(&format!("{}/", b.trim_end_matches('/')));
-    within(grant, &home) || within(&home, grant)
+fn overlaps(a: &Path, b: &Path) -> bool {
+    let resolve = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    [a.to_path_buf(), resolve(a)].iter().any(|a| {
+        [b.to_path_buf(), resolve(b)]
+            .iter()
+            .any(|b| a.starts_with(b) || b.starts_with(a))
+    })
+}
+
+fn grant_port(msg: &Value) -> Result<Option<u16>, ()> {
+    match msg.get("grants") {
+        None => Ok(None),
+        Some(Value::Array(items)) if items.is_empty() => Ok(None),
+        Some(Value::Array(items)) if items.len() == 1 => {
+            let grant = items[0].as_object().ok_or(())?;
+            let port = grant
+                .get("port")
+                .filter(|p| p.is_u64())
+                .and_then(Value::as_u64);
+            match (grant.len(), grant.get("kind").and_then(Value::as_str), port) {
+                (2, Some("loopback-port"), Some(p)) if (1..=65535).contains(&p) => {
+                    Ok(Some(p as u16))
+                }
+                _ => Err(()),
+            }
+        }
+        _ => Err(()),
+    }
 }
 
 fn port_list(msg: &Value) -> Option<Vec<u16>> {
@@ -210,18 +270,108 @@ fn port_list(msg: &Value) -> Option<Vec<u16>> {
     }
 }
 
+fn env_map(msg: &Value) -> Option<Vec<(String, String)>> {
+    let valid_key = |k: &str| {
+        !k.is_empty()
+            && k.len() <= 64
+            && !k.starts_with(|c: char| c.is_ascii_digit())
+            && k.chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+    };
+    match msg.get("env") {
+        None => Some(vec![]),
+        Some(Value::Object(items)) if items.len() <= 24 => items
+            .iter()
+            .map(|(k, v)| {
+                let v = v.as_str()?;
+                (valid_key(k) && v.len() <= 1024 && !v.contains('\0'))
+                    .then(|| (k.clone(), v.to_string()))
+            })
+            .collect(),
+        _ => None,
+    }
+}
+
+fn mark_inherited_cloexec() {
+    let Ok(entries) = fs::read_dir("/dev/fd") else {
+        return;
+    };
+    let fds: Vec<i32> = entries
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse().ok())
+        .filter(|fd| *fd > 2)
+        .collect();
+    for fd in fds {
+        unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+    }
+}
+
+fn recv_with_fd(conn: &mut UnixStream) -> Result<(Value, Option<OwnedFd>), protocol::FrameError> {
+    let mut header = [0u8; 4];
+    let mut control = [0u8; 64];
+    let mut iov = libc::iovec {
+        iov_base: header.as_mut_ptr().cast(),
+        iov_len: header.len(),
+    };
+    let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+    msg.msg_iov = &mut iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = control.as_mut_ptr().cast();
+    msg.msg_controllen = control.len() as _;
+    let n = unsafe { libc::recvmsg(conn.as_raw_fd(), &mut msg, 0) };
+    let mut fds = vec![];
+    unsafe {
+        let mut cmsg = libc::CMSG_FIRSTHDR(&msg);
+        while !cmsg.is_null() {
+            if (*cmsg).cmsg_level == libc::SOL_SOCKET && (*cmsg).cmsg_type == libc::SCM_RIGHTS {
+                let data = libc::CMSG_DATA(cmsg) as *const i32;
+                let count = ((*cmsg).cmsg_len as usize - libc::CMSG_LEN(0) as usize) / 4;
+                for i in 0..count {
+                    let fd = std::ptr::read_unaligned(data.add(i));
+                    libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+                    fds.push(OwnedFd::from_raw_fd(fd));
+                }
+            }
+            cmsg = libc::CMSG_NXTHDR(&msg, cmsg);
+        }
+    }
+    if n < 0 {
+        return Err(protocol::FrameError::Io(std::io::Error::last_os_error()));
+    }
+    let mut got = n as usize;
+    while got < header.len() {
+        let more = conn
+            .read(&mut header[got..])
+            .map_err(protocol::FrameError::Io)?;
+        if more == 0 {
+            return Err(protocol::FrameError::Malformed);
+        }
+        got += more;
+    }
+    let value = protocol::recv_body(conn, u32::from_be_bytes(header) as usize)?;
+    if fds.len() > 1 {
+        return Err(protocol::FrameError::Malformed);
+    }
+    Ok((value, fds.pop()))
+}
+
+fn canonical(path: &Path) -> bool {
+    let existing = path.ancestors().find(|a| a.symlink_metadata().is_ok());
+    existing.is_some_and(|a| fs::canonicalize(a).is_ok_and(|c| c == a))
+}
+
 fn path_list(msg: &Value, key: &str) -> Option<Vec<String>> {
     match msg.get(key) {
         None => Some(vec![]),
-        Some(Value::Array(items)) if items.len() <= 8 => items
+        Some(Value::Array(items)) if items.len() <= 16 => items
             .iter()
             .map(|item| {
                 let path = item.as_str()?;
                 (path.starts_with('/')
                     && path.len() <= 512
-                    && !path.split('/').any(|c| c == "..")
-                    && path != "/")
-                    .then(|| path.to_string())
+                    && path[1..].split('/').all(|c| !["", ".", ".."].contains(&c))
+                    && canonical(Path::new(path)))
+                .then(|| path.to_string())
             })
             .collect(),
         _ => None,
@@ -556,7 +706,7 @@ impl Sup {
         }
     }
 
-    fn start(self: &Arc<Self>, msg: &Value) -> Value {
+    fn start(self: &Arc<Self>, msg: &Value, task_fd: Option<OwnedFd>) -> Value {
         let mut st = self.lock();
         if st.fence.is_some() || st.blocked {
             return json!({"error": "fenced", "fence": st.fence, "blocked": st.blocked});
@@ -572,7 +722,7 @@ impl Sup {
         let args: Vec<String> = match msg.get("args") {
             None => vec![],
             Some(Value::Array(items))
-                if items.len() <= 8
+                if items.len() <= 64
                     && items
                         .iter()
                         .all(|a| a.as_str().is_some_and(|x| x.len() <= 512)) =>
@@ -587,21 +737,49 @@ impl Sup {
         let Some(deadline_s) = msg["deadline_s"].as_f64() else {
             return json!({"error": "invalid-deadline"});
         };
-        let (Some(reads), Some(writes)) =
-            (path_list(msg, "read_paths"), path_list(msg, "write_paths"))
-        else {
+        let (Some(reads), Some(writes), Some(protected)) = (
+            path_list(msg, "read_paths"),
+            path_list(msg, "write_paths"),
+            path_list(msg, "protected_paths"),
+        ) else {
             return json!({"error": "invalid-paths"});
-        };
-        let Some(ports) = port_list(msg) else {
-            return json!({"error": "invalid-ports"});
         };
         if reads
             .iter()
             .chain(&writes)
-            .any(|grant| overlaps(grant, &self.cfg.home))
+            .any(|p| overlaps(Path::new(p), &self.cfg.home))
         {
             return json!({"error": "invalid-paths", "detail": "protected-grant"});
         }
+        let Ok(port) = grant_port(msg) else {
+            return json!({"error": "invalid-grant"});
+        };
+        let Some(mut ports) = port_list(msg) else {
+            return json!({"error": "invalid-ports"});
+        };
+        ports.extend(port);
+        let protected: Vec<String> = protected
+            .into_iter()
+            .chain(
+                reads
+                    .iter()
+                    .chain(&writes)
+                    .flat_map(|g| PROTECTED.map(|name| format!("{g}/{name}"))),
+            )
+            .collect();
+        let Some(env) = env_map(msg) else {
+            return json!({"error": "invalid-env"});
+        };
+        let wants_task = msg.get("task_channel").and_then(Value::as_bool) == Some(true);
+        if wants_task != task_fd.is_some() {
+            return json!({"error": "invalid-task-channel"});
+        }
+        let policy = Policy {
+            reads,
+            writes,
+            protected,
+            ports,
+        };
         let mode = msg["mode"].as_str().unwrap_or_default().to_string();
         let home = &self.cfg.home;
         let nonce = nonce();
@@ -614,7 +792,7 @@ impl Sup {
         let prof = home.join("profiles").join(format!("{nonce}.sb"));
         let label = format!("org.rushdino.validation.label.{nonce}");
         let control = format!("org.rushdino.validation.control.{nonce}");
-        let mut text = profile(&st.actor, &directory, &label, &reads, &writes, &ports);
+        let mut text = profile(&st.actor, &directory, &label, &policy);
         if home.join("faults/supervisor-bad-profile").exists() {
             text.push_str("(allow this-is-not-an-operation)\n");
         }
@@ -637,8 +815,10 @@ impl Sup {
             "control": control, "t0": wall_now as i64, "deadline_continuous": now + deadline_s,
             "deadline_wall": wall_now + deadline_s, "boot": self.cfg.boot, "directory": directory.display().to_string(),
             "mode": mode, "profile": prof.display().to_string(),
-            "profile_sha256": hex::encode(Sha256::digest(text.as_bytes())), "read_paths": reads,
-            "write_paths": writes, "loopback_ports": ports})) {
+            "profile_sha256": hex::encode(Sha256::digest(text.as_bytes())), "read_paths": policy.reads,
+            "write_paths": policy.writes, "protected_paths": policy.protected, "loopback_ports": policy.ports,
+            "env_names": env.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>(),
+            "task_channel": wants_task})) {
             return json!({"error": "journal_unavailable", "detail": e.0});
         }
         fault(home, "supervisor-after-prepare");
@@ -665,10 +845,22 @@ impl Sup {
                 .env_clear()
                 .env("PATH", "/usr/bin:/bin")
                 .env("HOME", &directory)
-                .env("TMPDIR", format!("{}/", directory.display()));
+                .env("TMPDIR", format!("{}/", directory.display()))
+                .envs(env.iter().map(|(k, v)| (k, v)));
+            let task = task_fd.as_ref().map(|fd| fd.as_raw_fd());
             unsafe {
-                cmd.pre_exec(|| {
+                cmd.pre_exec(move || {
                     libc::setsid();
+                    if let Some(fd) = task {
+                        let placed = if fd == 3 {
+                            libc::fcntl(3, libc::F_SETFD, 0)
+                        } else {
+                            libc::dup2(fd, 3)
+                        };
+                        if placed < 0 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                    }
                     Ok(())
                 });
             }
@@ -942,7 +1134,7 @@ impl Sup {
         }
     }
 
-    fn dispatch(self: &Arc<Self>, msg: &Value) -> Value {
+    fn dispatch(self: &Arc<Self>, msg: &Value, task_fd: Option<OwnedFd>) -> Value {
         if !verify(&self.cfg.key, msg) {
             return json!({"error": "unauthenticated"});
         }
@@ -1002,7 +1194,7 @@ impl Sup {
             }
             "start" => {
                 drop(st);
-                self.start(msg)
+                self.start(msg, task_fd)
             }
             "recovery_query" => {
                 let request = msg["request"].as_str().unwrap_or_default();
@@ -1068,14 +1260,14 @@ impl Sup {
     fn serve_client(self: &Arc<Self>, mut conn: UnixStream) {
         let _ = conn.set_read_timeout(Some(Duration::from_secs(2)));
         let _ = conn.set_write_timeout(Some(Duration::from_secs(2)));
-        let msg = match recv(&mut conn) {
-            Ok(msg) => msg,
+        let (msg, task_fd) = match recv_with_fd(&mut conn) {
+            Ok(received) => received,
             Err(e) => {
                 log("rejected-frame", json!({"error": format!("{e:?}")}));
                 return;
             }
         };
-        let reply = self.dispatch(&msg);
+        let reply = self.dispatch(&msg, task_fd);
         if let Some(error) = reply.get("error") {
             log("rejected", json!({"type": msg.get("type"), "error": error}));
         }
@@ -1108,6 +1300,7 @@ fn main() {
         std::process::exit(2);
     };
     unsafe { libc::signal(libc::SIGXFSZ, libc::SIG_IGN) };
+    mark_inherited_cloexec();
     let home = PathBuf::from(home);
     let Ok(key) = fs::read(home.join("supervisor.key")) else {
         std::process::exit(2)

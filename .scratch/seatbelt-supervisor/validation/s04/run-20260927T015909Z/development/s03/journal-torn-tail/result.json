@@ -1,0 +1,266 @@
+{
+  "case": "journal-torn-tail",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_workload": "94b18ae732d84e5bdc847b6f05bfbb7f9189e142e46b379e87b8ff2a9c7010c8"
+  },
+  "checks": {
+    "stop": {
+      "reply": {
+        "mac": "1801be6f97945caa9cb94c0891ab80680403fcf8b7d15a1a833a617f1c30858b",
+        "ok": true,
+        "receipt": {
+          "cursor": 0,
+          "directory": "/private/tmp/rushdino-s03-yxbnasd7/journal-torn-tail/home/domains/c7cc0db3ccbb5aef39d2248b",
+          "durable": true,
+          "effects": "unknown",
+          "execution": "ex-c7cc0db3",
+          "nonce": "c7cc0db3ccbb5aef39d2248b",
+          "phase": "stopping",
+          "reason": "cancel",
+          "result": null,
+          "root_exit": null,
+          "root_pid": 47355,
+          "version": 4
+        },
+        "reply_to": "stop",
+        "started": true,
+        "sup_gen": 2,
+        "v": 1
+      },
+      "receipt": {
+        "cursor": 0,
+        "directory": "/private/tmp/rushdino-s03-yxbnasd7/journal-torn-tail/home/domains/c7cc0db3ccbb5aef39d2248b",
+        "durable": true,
+        "effects": "unknown",
+        "execution": "ex-c7cc0db3",
+        "nonce": "c7cc0db3ccbb5aef39d2248b",
+        "phase": "stopped",
+        "reason": "cancel",
+        "result": "confirmed_stopped",
+        "root_exit": null,
+        "root_pid": 47355,
+        "version": 5
+      },
+      "stop_seconds": 0.16190758399898186,
+      "journal": [
+        {
+          "continuous": 174739.27546,
+          "elapsed": 0.123080166,
+          "execution": "ex-c7cc0db3",
+          "kind": "stopped",
+          "prev": "ad8e1046c8a5b7a1def30c1ce81604876705230d754b6bfc09e8e0bd7b1d19fb",
+          "reason": "cancel",
+          "requested_wall": 1790476120.642269,
+          "result": "confirmed_stopped",
+          "scanner": {
+            "elapsed_ms": 119,
+            "final_passes": 1,
+            "kill_signals": 1,
+            "members_left": 0,
+            "seen": 1,
+            "seen_alive": 0,
+            "stop": "confirmed_stopped",
+            "stop_rounds": 2,
+            "uncertain": 0
+          },
+          "seq": 9,
+          "wall": 1790476120.769362
+        }
+      ],
+      "observation": {
+        "stable": true,
+        "members_left": 0,
+        "others_continue": true,
+        "samples": 48
+      },
+      "ok": true
+    },
+    "status": {
+      "absent": false,
+      "blocked": false,
+      "mac": "4a49b87149593ecab464847f4f9b550a4377048468b3a0b7e4e7f7e764eaa07d",
+      "receipt": {
+        "cursor": 0,
+        "directory": "/private/tmp/rushdino-s03-yxbnasd7/journal-torn-tail/home/domains/c7cc0db3ccbb5aef39d2248b",
+        "durable": true,
+        "effects": null,
+        "execution": "ex-c7cc0db3",
+        "nonce": "c7cc0db3ccbb5aef39d2248b",
+        "phase": "running",
+        "reason": null,
+        "result": null,
+        "root_exit": null,
+        "root_pid": 47355,
+        "version": 3
+      },
+      "reply_to": "status",
+      "sup_gen": 2,
+      "v": 1
+    },
+    "admission": {
+      "mac": "981f08fb769eef43fb7c853071aaf300d94df00b324b8fd1790378f250cbce7b",
+      "receipt": {
+        "cursor": 0,
+        "directory": "/private/tmp/rushdino-s03-yxbnasd7/journal-torn-tail/home/domains/fac9c38574bc38553e216b6e",
+        "durable": true,
+        "effects": null,
+        "execution": "ex-fac9c385",
+        "nonce": "fac9c38574bc38553e216b6e",
+        "phase": "launched",
+        "reason": null,
+        "result": null,
+        "root_exit": null,
+        "root_pid": 47567,
+        "version": 2
+      },
+      "reply_to": "start",
+      "sup_gen": 2,
+      "v": 1
+    },
+    "blocked": [],
+    "generation": {
+      "boot": "35514757-E4B0-4DB6-B094-28137872087B",
+      "continuous": 174739.094601,
+      "helper": "native",
+      "journal_errors": [
+        {
+          "line": 5,
+          "reason": "torn-tail"
+        }
+      ],
+      "kind": "generation",
+      "pid": 47377,
+      "prev": "7f2eb243988d804bb31e302698c4c5227ba0711eb76c12fb9c00c94e72c60e3d",
+      "quarantined": "/private/tmp/rushdino-s03-yxbnasd7/journal-torn-tail/home/journal.jsonl.corrupt-1790476120582",
+      "seq": 5,
+      "sup_gen": 2,
+      "wall": 1790476120.58849
+    }
+  },
+  "cleanup_stops": {
+    "checks": {
+      "stop": {
+        "reply": {
+          "mac": "854deb546c5976d82f2480f2b687a4a64151758fa7d2e2d584e9c071ddec9126",
+          "ok": true,
+          "receipt": {
+            "cursor": 0,
+            "directory": "/private/tmp/rushdino-s03-yxbnasd7/journal-torn-tail/home/domains/fac9c38574bc38553e216b6e",
+            "durable": true,
+            "effects": "unknown",
+            "execution": "ex-fac9c385",
+            "nonce": "fac9c38574bc38553e216b6e",
+            "phase": "stopping",
+            "reason": "cancel",
+            "result": null,
+            "root_exit": null,
+            "root_pid": 47567,
+            "version": 3
+          },
+          "reply_to": "stop",
+          "started": true,
+          "sup_gen": 2,
+          "v": 1
+        },
+        "receipt": {
+          "cursor": 0,
+          "directory": "/private/tmp/rushdino-s03-yxbnasd7/journal-torn-tail/home/domains/fac9c38574bc38553e216b6e",
+          "durable": true,
+          "effects": "unknown",
+          "execution": "ex-fac9c385",
+          "nonce": "fac9c38574bc38553e216b6e",
+          "phase": "stopped",
+          "reason": "cancel",
+          "result": "confirmed_stopped",
+          "root_exit": null,
+          "root_pid": 47567,
+          "version": 4
+        },
+        "stop_seconds": 0.23108183301519603,
+        "journal": [
+          {
+            "continuous": 174744.852869,
+            "elapsed": 0.212998042,
+            "execution": "ex-fac9c385",
+            "kind": "stopped",
+            "prev": "e9583fe139b7b1e0c4e46eedfa48164c8b27164e197e083de748f64f11da38d5",
+            "reason": "cancel",
+            "requested_wall": 1790476126.128579,
+            "result": "confirmed_stopped",
+            "scanner": {
+              "elapsed_ms": 208,
+              "final_passes": 1,
+              "kill_signals": 1,
+              "members_left": 0,
+              "seen": 1,
+              "seen_alive": 0,
+              "stop": "confirmed_stopped",
+              "stop_rounds": 2,
+              "uncertain": 0
+            },
+            "seq": 13,
+            "wall": 1790476126.346741
+          }
+        ],
+        "observation": {
+          "stable": true,
+          "members_left": 0,
+          "others_continue": true,
+          "samples": 48
+        },
+        "ok": true
+      }
+    }
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 47349,
+          "pidversion": 8074264,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            47349,
+            100023,
+            8074264
+          ],
+          "role": "sleeper",
+          "ppid": 39648
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 47336,
+          "pidversion": 8074247,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            47336,
+            100023,
+            8074247
+          ],
+          "role": "sleeper",
+          "ppid": 39648
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}

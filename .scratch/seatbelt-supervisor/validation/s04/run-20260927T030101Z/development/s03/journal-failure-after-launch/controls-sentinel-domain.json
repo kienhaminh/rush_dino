@@ -1,0 +1,17 @@
+{
+  "name": "controls-sentinel",
+  "nonce": "5c8bf64ac47bdc3653bb28f6",
+  "label": "org.rushdino.validation.label.5c8bf64ac47bdc3653bb28f6",
+  "control": "org.rushdino.validation.control.5c8bf64ac47bdc3653bb28f6",
+  "t0": 1790480345,
+  "directory": "/private/tmp/rushdino-s03-sbgqcyss/journal-failure-after-launch/controls-sentinel",
+  "mode": "sleeper",
+  "confined": false,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/l14-packaged-s01/.scratch/seatbelt-supervisor/validation/s04/run-20260927T030101Z/development/s03/journal-failure-after-launch/controls-sentinel.sb",
+  "profile_sha256": "bd74fa7258516a695a11692deb95091051f6419352510ea74506bf6aa668eb3b",
+  "argv": [
+    "/private/tmp/rushdino-s03-sbgqcyss/journal-failure-after-launch/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-s03-sbgqcyss/journal-failure-after-launch/controls-sentinel"
+  ]
+}

@@ -131,7 +131,12 @@ bundled `label_scan`. `package.py --mode adhoc|development` builds a signed
 `RushDinoS04.app` (development mode uses the local Apple Development identity with the
 hardened runtime) and writes `package.json` with cdhashes and designated requirements.
 The controller verifies the helper (`codesign --verify --strict -R`, pinned cdhash,
-protocol version) before spawning it; the helper pins the scanner's SHA-256.
+protocol version) before spawning it; the helper pins the scanner's SHA-256. The helper
+compiles each profile from typed `start` fields (`read_paths`, `write_paths`,
+`protected_paths`, a `loopback-port` grant or `loopback_ports`, an `env` map). Every grant
+also excludes `<grant>/.rushdino` and `<grant>/.supervisor`. The helper rejects
+non-canonical paths and grants that overlap its own home, and places an optional task
+socket, passed with `SCM_RIGHTS` on the control socket, at fd 3.
 
 ```sh
 python3 scripts/headless-lifetime/supervisor-native/qualify.py [--mode adhoc development]
@@ -139,9 +144,10 @@ python3 scripts/headless-lifetime/supervisor-native/qualify.py [--mode adhoc dev
 
 runs, per signing mode: packaging, helper identity cases, launch/resource/throughput/build
 measurements (`s04.py`), the S03 suite against the native helper, and S02 Gate 2 with the
-bundled scanner; then the S01 probe once on the host. Evidence goes to
-`.scratch/seatbelt-supervisor/validation/s04/`. Developer ID/notarized mode needs a
-Developer ID Application certificate and a notary profile and is not run.
+bundled scanner, and the S01 probe launched only through the packaged helper
+(`s01_probe.py --package <package.json>`, L14); then the S01 probe once on the host.
+Evidence goes to `.scratch/seatbelt-supervisor/validation/s04/`. Distribution is ad-hoc
+signed without notarization.
 
 ## H02 L06/L14 in packaged mode
 
@@ -160,8 +166,7 @@ Supervisor SIGKILL + restart (adoption); `drain` lets descendants finish and che
 TCP, Unix socket, environment and alternate-CLI denials plus the S01 protected-path (`.rushdino`,
 `.supervisor`) read/stat/write/rename/symlink denials, with unconfined controls, and a
 Rust (`cargo test` red → edit → green, doctests) plus C edit/build/check runs with the
-toolchain read-only. Every helper grant excludes `<grant>/.rushdino` and `<grant>/.supervisor`, and a grant
-overlapping the helper home is rejected. The optional `loopback_ports` grant covers the explicit
-network fixture. SwiftPM is recorded as known incompatible. Without `--skip-replays` the S03
-suite and S04 identity cases are replayed against each package. Evidence goes to
+toolchain read-only. The optional `loopback_ports` grant covers the explicit network
+fixture. SwiftPM is recorded as known incompatible. Without `--skip-replays` the S03 suite
+and S04 identity cases are replayed against each package. Evidence goes to
 `.scratch/seatbelt-supervisor/validation/h02/`; see `failure-inventory.md` there.

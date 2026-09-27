@@ -1,0 +1,94 @@
+{
+  "case": "drain",
+  "checks": {
+    "root_exited": true,
+    "handle_returned": true,
+    "owned_after_root_exit": true,
+    "descendants_mutating": true,
+    "no_terminal_record_while_live": true,
+    "exited_after_last_write": true,
+    "root_exit_zero": true,
+    "zero_members_after": true,
+    "fixture_frozen": true,
+    "descendants_gone": true,
+    "sentinel_running": true,
+    "before_backstop": true
+  },
+  "times": {
+    "t0": 1790480633.12514,
+    "root_exit": 1790480633.247861,
+    "terminal": 1790480635.816163
+  },
+  "execution": "ex-2e706d21",
+  "root_pid": 4694,
+  "process_handle": "4724",
+  "after_root_exit": [
+    {
+      "t": 1790480633.256145,
+      "phase": "launched",
+      "members": [
+        4725,
+        4724
+      ],
+      "bytes": 8
+    },
+    {
+      "t": 1790480633.483187,
+      "phase": "launched",
+      "members": [
+        4786,
+        4724
+      ],
+      "bytes": 24
+    },
+    {
+      "t": 1790480633.7386298,
+      "phase": "launched",
+      "members": [
+        4804,
+        4724
+      ],
+      "bytes": 40
+    },
+    {
+      "t": 1790480634.005656,
+      "phase": "launched",
+      "members": [
+        4841,
+        4724
+      ],
+      "bytes": 64
+    }
+  ],
+  "members_before": [
+    4724,
+    4725,
+    4786,
+    4804,
+    4841
+  ],
+  "member_table_before_stop": [
+    " 4724     1  4694 S    /bin/sh /private/tmp/rushdino-h02-adhoc-jwkhsvdz/tools/l06_root.sh /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload /private/tmp/rushdino-h02-adhoc-jwkhsvdz/drain-fixture drain"
+  ],
+  "drain": {
+    "last_write": 1790480635.5490923,
+    "exited_wall": 1790480635.805807,
+    "marker_tail": "end"
+  },
+  "final_receipt": {
+    "cursor": 0,
+    "directory": "/private/tmp/rushdino-h02-adhoc-jwkhsvdz/drain-home/domains/2e706d21b5f6259645674fe7",
+    "durable": true,
+    "effects": null,
+    "execution": "ex-2e706d21",
+    "nonce": "2e706d21b5f6259645674fe7",
+    "phase": "exited",
+    "reason": null,
+    "result": "exited",
+    "root_exit": 0,
+    "root_pid": 4694,
+    "version": 3
+  },
+  "fixture_digest": "b1e5055d7220d3c4263d7b8a968d91ecd7e5006c0597dbc31638138175421a56",
+  "verdict": "PASS"
+}

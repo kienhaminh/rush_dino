@@ -1,0 +1,20 @@
+{
+  "name": "controls-other",
+  "nonce": "211901fdf4c319a717242bec",
+  "label": "org.rushdino.validation.label.211901fdf4c319a717242bec",
+  "control": "org.rushdino.validation.control.211901fdf4c319a717242bec",
+  "t0": 1790481519,
+  "directory": "/private/tmp/rushdino-s03-shwm1bw3/trigger-kill-switch/controls-other",
+  "mode": "sleeper",
+  "confined": true,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/l14-packaged-s01/.scratch/seatbelt-supervisor/validation/h02/run-20260927T034252Z/development/s03/trigger-kill-switch/controls-other.sb",
+  "profile_sha256": "75eac3bb195c9e8f05e774ec4b72b15097c4c9664800c6069fefb70dfa1d9d33",
+  "argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Users/kien.ha/Code/RushDino/.worktrees/l14-packaged-s01/.scratch/seatbelt-supervisor/validation/h02/run-20260927T034252Z/development/s03/trigger-kill-switch/controls-other.sb",
+    "/private/tmp/rushdino-s03-shwm1bw3/trigger-kill-switch/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-s03-shwm1bw3/trigger-kill-switch/controls-other"
+  ]
+}

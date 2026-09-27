@@ -55,10 +55,7 @@ pub enum FrameError {
     Malformed,
 }
 
-pub fn recv(stream: &mut impl Read) -> Result<Value, FrameError> {
-    let mut header = [0u8; 4];
-    stream.read_exact(&mut header).map_err(FrameError::Io)?;
-    let size = u32::from_be_bytes(header) as usize;
+pub fn recv_body(stream: &mut impl Read, size: usize) -> Result<Value, FrameError> {
     if size > MAX_FRAME {
         return Err(FrameError::Oversized);
     }

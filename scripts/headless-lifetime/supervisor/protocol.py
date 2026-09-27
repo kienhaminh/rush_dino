@@ -42,11 +42,16 @@ def verify(key, message):
     return body.get("v") == VERSION and hmac.compare_digest(message["mac"], mac(key, body))
 
 
-def send(sock, value):
+def send(sock, value, fds=()):
     data = canonical(value)
     if len(data) > MAX_FRAME:
         raise FrameError("oversized")
-    sock.sendall(struct.pack(">I", len(data)) + data)
+    header = struct.pack(">I", len(data))
+    if fds:
+        socket.send_fds(sock, [header], list(fds))
+        sock.sendall(data)
+    else:
+        sock.sendall(header + data)
 
 
 def recv_exact(sock, size):
@@ -73,11 +78,11 @@ def recv(sock):
     return value
 
 
-def request(path, key, message, timeout=10.0):
+def request(path, key, message, timeout=10.0, fds=()):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(timeout)
         sock.connect(str(path))
-        send(sock, seal(key, message))
+        send(sock, seal(key, message), fds)
         reply = recv(sock)
     if not verify(key, reply):
         raise FrameError("unauthenticated reply")

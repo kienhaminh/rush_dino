@@ -1,0 +1,49 @@
+{
+  "mode": "adhoc",
+  "identity": null,
+  "bundle": "/private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app",
+  "bundle_verify": {
+    "returncode": 0,
+    "stderr": ""
+  },
+  "helper": {
+    "path": "/private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/MacOS/rushdino-supervisor-probe",
+    "sha256": "6bfff4989e786ba29ffd9a2e12d75da3da498260c3a3e3baa97c087afe6e3ab6",
+    "cdhash": "5662c2244d42e3af77cc4eac9a1c1295aa1ecdfd",
+    "identifier": "org.rushdino.validation.s04",
+    "flags": "20400 size=1748 flags=0x2(adhoc) hashes=48+3 location=embedded",
+    "authority": [],
+    "team": "not set",
+    "requirement": "cdhash H\"5662c2244d42e3af77cc4eac9a1c1295aa1ecdfd\""
+  },
+  "scan": {
+    "path": "/private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_scan",
+    "sha256": "659a580453d0f7378568a6ac7a4ba74761d48355cbd732b2b6318dde9ae3a2e5",
+    "cdhash": "11b12c52c1319339f2c175d5ba364e1c5e8830c1",
+    "identifier": "org.rushdino.validation.s04.label-scan",
+    "flags": "20400 size=287 flags=0x2(adhoc) hashes=3+2 location=embedded",
+    "authority": [],
+    "team": "not set",
+    "requirement": "cdhash H\"11b12c52c1319339f2c175d5ba364e1c5e8830c1\""
+  },
+  "actor": {
+    "path": "/private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload",
+    "sha256": "b62e988680135b723b02117ab35f94c7eddc3c981ec95079beb7e59d4d59109a",
+    "cdhash": "d40cb2168e94074054a158e2fc82c822b1a05fa5",
+    "identifier": "org.rushdino.validation.s04.label-workload",
+    "flags": "20400 size=355 flags=0x2(adhoc) hashes=5+2 location=embedded",
+    "authority": [],
+    "team": "not set",
+    "requirement": "cdhash H\"d40cb2168e94074054a158e2fc82c822b1a05fa5\""
+  },
+  "sources": {
+    "Cargo.toml": "31875582e2990a11db411fd173c61e9e9fc760decc72737713c73ba991cae558",
+    "main.rs": "658a54cb4899d9010fca3cc957139f9c6e28051e04b3d570e5fc9762022285a1",
+    "protocol.rs": "fdd24fc1cc0b503718eb42400308370e06e163e401280860bb0ff63d21c9ebe1",
+    "label_scan.c": "c8b720dd7f70043be66026e02cb0ada59181f08212b9a8400ec1e78a62ad5418",
+    "label_workload.c": "474c2fa5ab57328e20ef32f6954d0c3c5e4b5606c6ffaa94b6887a0b415a29f5",
+    "package.py": "2c2b755f0c5ec3d8764aa95cc1260d1d1da9e4e0c46e96f1b18796105ba51ed8"
+  },
+  "rustc": "rustc 1.93.1 (01f6ddf75 2026-02-11)",
+  "cc": "Apple clang version 17.0.0 (clang-1700.6.3.2)"
+}

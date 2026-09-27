@@ -1,0 +1,6 @@
+{"event":"ready","pid":51318,"role":"steady-worker-0","touched_bytes":0,"resident_size":1048576}
+{"event":"ready","pid":51320,"role":"steady-worker-1","touched_bytes":0,"resident_size":1048576}
+{"event":"ready","pid":51321,"role":"steady-worker-2","touched_bytes":0,"resident_size":1032192}
+{"event":"ready","pid":51322,"role":"steady-worker-3","touched_bytes":0,"resident_size":1048576}
+{"event":"ready","pid":51316,"role":"steady","touched_bytes":0,"resident_size":1376256}
+{"event":"ready","pid":51323,"role":"steady-worker-4","touched_bytes":0,"resident_size":1048576}

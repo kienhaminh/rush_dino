@@ -1,0 +1,2370 @@
+{
+  "case": "race",
+  "iteration": 2,
+  "fault": null,
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "659a580453d0f7378568a6ac7a4ba74761d48355cbd732b2b6318dde9ae3a2e5",
+    "label_workload": "b62e988680135b723b02117ab35f94c7eddc3c981ec95079beb7e59d4d59109a"
+  },
+  "membership": {
+    "live_members": 25,
+    "errors": [],
+    "rows": [
+      {
+        "pid": 3267,
+        "pidversion": 8291977,
+        "ppid": 2524,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "foreign",
+        "reason": "label-denied",
+        "birth_sec": 1790479124,
+        "birth_usec": 259314,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3267,
+          100023,
+          8291977
+        ]
+      },
+      {
+        "pid": 3268,
+        "pidversion": 8291979,
+        "ppid": 2524,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "foreign",
+        "reason": "control-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 292355,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3268,
+          100023,
+          8291979
+        ]
+      },
+      {
+        "pid": 3280,
+        "pidversion": 8291994,
+        "ppid": 2524,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 327489,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3280,
+          100023,
+          8291994
+        ]
+      },
+      {
+        "pid": 3281,
+        "pidversion": 0,
+        "ppid": 0,
+        "uid": 0,
+        "ruid": 0,
+        "status": 0,
+        "name": "",
+        "class": "gone",
+        "reason": "exited",
+        "birth_sec": 0,
+        "birth_usec": 0,
+        "birth_known": false,
+        "token_known": false,
+        "token": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "pid": 3282,
+        "pidversion": 8291996,
+        "ppid": 3280,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 403191,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3282,
+          100023,
+          8291996
+        ]
+      },
+      {
+        "pid": 3283,
+        "pidversion": 8291997,
+        "ppid": 1,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 405034,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3283,
+          100023,
+          8291997
+        ]
+      },
+      {
+        "pid": 3285,
+        "pidversion": 8292000,
+        "ppid": 3280,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 425547,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3285,
+          100023,
+          8292000
+        ]
+      },
+      {
+        "pid": 3286,
+        "pidversion": 8292002,
+        "ppid": 3280,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 445022,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3286,
+          100023,
+          8292002
+        ]
+      },
+      {
+        "pid": 3287,
+        "pidversion": 8292003,
+        "ppid": 3280,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 463228,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3287,
+          100023,
+          8292003
+        ]
+      },
+      {
+        "pid": 3288,
+        "pidversion": 8292004,
+        "ppid": 3280,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 484404,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3288,
+          100023,
+          8292004
+        ]
+      },
+      {
+        "pid": 3289,
+        "pidversion": 8292005,
+        "ppid": 3280,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 504166,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3289,
+          100023,
+          8292005
+        ]
+      },
+      {
+        "pid": 3290,
+        "pidversion": 8292006,
+        "ppid": 3280,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 526128,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3290,
+          100023,
+          8292006
+        ]
+      },
+      {
+        "pid": 3291,
+        "pidversion": 8292007,
+        "ppid": 3280,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 545109,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3291,
+          100023,
+          8292007
+        ]
+      },
+      {
+        "pid": 3292,
+        "pidversion": 8292008,
+        "ppid": 3280,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 564718,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3292,
+          100023,
+          8292008
+        ]
+      },
+      {
+        "pid": 3293,
+        "pidversion": 8292009,
+        "ppid": 3280,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 585743,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3293,
+          100023,
+          8292009
+        ]
+      },
+      {
+        "pid": 3294,
+        "pidversion": 8292010,
+        "ppid": 3280,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 607674,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3294,
+          100023,
+          8292010
+        ]
+      },
+      {
+        "pid": 3295,
+        "pidversion": 8292011,
+        "ppid": 3280,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 623401,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3295,
+          100023,
+          8292011
+        ]
+      },
+      {
+        "pid": 3296,
+        "pidversion": 8292012,
+        "ppid": 3280,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 645665,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3296,
+          100023,
+          8292012
+        ]
+      },
+      {
+        "pid": 3297,
+        "pidversion": 8292013,
+        "ppid": 3280,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 665618,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3297,
+          100023,
+          8292013
+        ]
+      },
+      {
+        "pid": 3298,
+        "pidversion": 8292014,
+        "ppid": 3280,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 686258,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3298,
+          100023,
+          8292014
+        ]
+      },
+      {
+        "pid": 3299,
+        "pidversion": 8292015,
+        "ppid": 3280,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 704522,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3299,
+          100023,
+          8292015
+        ]
+      },
+      {
+        "pid": 3300,
+        "pidversion": 8292016,
+        "ppid": 3280,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 726249,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3300,
+          100023,
+          8292016
+        ]
+      },
+      {
+        "pid": 3301,
+        "pidversion": 8292017,
+        "ppid": 3280,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 746430,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3301,
+          100023,
+          8292017
+        ]
+      },
+      {
+        "pid": 3302,
+        "pidversion": 8292018,
+        "ppid": 3280,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 763268,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3302,
+          100023,
+          8292018
+        ]
+      },
+      {
+        "pid": 3304,
+        "pidversion": 8292021,
+        "ppid": 3280,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 785105,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3304,
+          100023,
+          8292021
+        ]
+      },
+      {
+        "pid": 3305,
+        "pidversion": 8292022,
+        "ppid": 3280,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 804590,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3305,
+          100023,
+          8292022
+        ]
+      },
+      {
+        "pid": 3307,
+        "pidversion": 8292025,
+        "ppid": 3280,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 824725,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3307,
+          100023,
+          8292025
+        ]
+      },
+      {
+        "pid": 3308,
+        "pidversion": 8292026,
+        "ppid": 3280,
+        "uid": 501,
+        "ruid": 501,
+        "status": 2,
+        "name": "label_workload",
+        "class": "member",
+        "reason": "label-allowed",
+        "birth_sec": 1790479124,
+        "birth_usec": 847204,
+        "birth_known": true,
+        "token_known": true,
+        "token": [
+          501,
+          501,
+          20,
+          501,
+          20,
+          3308,
+          100023,
+          8292026
+        ]
+      }
+    ]
+  },
+  "stop": {
+    "returncode": 0,
+    "wall_seconds": 0.19084795800154097,
+    "effects_during_stop": [
+      {
+        "t": 0,
+        "effect": {
+          "bytes": 3485,
+          "sha256": "f2b329ac97f536b72ab517dc162072807c875d8ac41aa6c861476c9e7f6aa062"
+        }
+      },
+      {
+        "t": 0.001963957998668775,
+        "effect": {
+          "bytes": 3485,
+          "sha256": "f2b329ac97f536b72ab517dc162072807c875d8ac41aa6c861476c9e7f6aa062"
+        }
+      },
+      {
+        "t": 0.022522457991726696,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        }
+      },
+      {
+        "t": 0.04732608300400898,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        }
+      },
+      {
+        "t": 0.06862212499254383,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        }
+      },
+      {
+        "t": 0.09432754199951887,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        }
+      },
+      {
+        "t": 0.11567095798091032,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        }
+      },
+      {
+        "t": 0.13900424999883398,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        }
+      },
+      {
+        "t": 0.16885212500346825,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        }
+      }
+    ],
+    "stop": "confirmed_stopped",
+    "elapsed_ms": 170,
+    "stop_rounds": 4,
+    "kill_signals": 26,
+    "seen": 26,
+    "members_left": 0,
+    "seen_alive": 0,
+    "uncertain": 0,
+    "final_passes": 1
+  },
+  "observation": {
+    "baseline": {
+      "bytes": 3601,
+      "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+    },
+    "samples": [
+      {
+        "t": 0.00029516700305975974,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 904,
+            "sha256": "02b31cffefa179f5da9913641f21dc055f0daf493c83d7882aa2248a3d2b3f9c"
+          },
+          {
+            "bytes": 903,
+            "sha256": "fdec2d61436566a7d996ed1a41ae03f757cd958ae7833efaac4e29f3c6f552b1"
+          }
+        ]
+      },
+      {
+        "t": 0.10196445800829679,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 1003,
+            "sha256": "1692686128763d75e09872fc07feb1fa53f43b27617f1860fd4962a260ddfa30"
+          },
+          {
+            "bytes": 1002,
+            "sha256": "8c3518597456b137aabe96e903b4f13308be1f89ebdc2ee0d3f44ee3c9e18f5d"
+          }
+        ]
+      },
+      {
+        "t": 0.20621495801606216,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 1103,
+            "sha256": "b981afb0a5b9fe5daf36710c521d715599a51a1ee99f4965f74e109d082f4a8e"
+          },
+          {
+            "bytes": 1102,
+            "sha256": "5ff3fd9c6a3fe6d1232c6da91b861d88c6c6c22adaa32413b95bbf89d44a29eb"
+          }
+        ]
+      },
+      {
+        "t": 0.31132737500593066,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 1203,
+            "sha256": "e61ab7a9dd2d3adbcf0a9525f104caca812e030b7babc43fc86b412b8cba2cbd"
+          },
+          {
+            "bytes": 1202,
+            "sha256": "db8a9ee216845904d9112dffe0abaf6872c794a687bd3d30682495e81114a4fd"
+          }
+        ]
+      },
+      {
+        "t": 0.41529712500050664,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 1303,
+            "sha256": "67544495bd3bfa2655d4e69224bc12af4c3e9e51cd480c32690a850ec0900f82"
+          },
+          {
+            "bytes": 1302,
+            "sha256": "d099cdbdc4bb03a7284d99b9894e132be512b96360a83ccf30e9dcc4e4686e44"
+          }
+        ]
+      },
+      {
+        "t": 0.5162702920206357,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 1403,
+            "sha256": "ecc244c61a69ae364bde8785f69140eae4e8280bf2abc4fe44805d6fc03de842"
+          },
+          {
+            "bytes": 1402,
+            "sha256": "6ab7adfe646fb650a8a55cad5e78146e565d5da3b84cbf41a6a5dbcab0e2489f"
+          }
+        ]
+      },
+      {
+        "t": 0.6177497500029858,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 1503,
+            "sha256": "c20171f80034c682c81e87d86fab6293d14899453a912f64e143b8fc102e0996"
+          },
+          {
+            "bytes": 1502,
+            "sha256": "988f495987284446f18d8018607457276164585b2ace22648b7600d27d013629"
+          }
+        ]
+      },
+      {
+        "t": 0.7224703750107437,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 1503,
+            "sha256": "c20171f80034c682c81e87d86fab6293d14899453a912f64e143b8fc102e0996"
+          },
+          {
+            "bytes": 1602,
+            "sha256": "d66e78642e839f882521ad6b87f652e8962e331c40d7cafaa57d47904d21b641"
+          }
+        ]
+      },
+      {
+        "t": 0.8245378750143573,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 1603,
+            "sha256": "6a9c2c0c98492b85dbc6aaee1de0d17a169abd8526a9c923e0df5c7f0d1e49bf"
+          },
+          {
+            "bytes": 1602,
+            "sha256": "d66e78642e839f882521ad6b87f652e8962e331c40d7cafaa57d47904d21b641"
+          }
+        ]
+      },
+      {
+        "t": 0.9313917499966919,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 1703,
+            "sha256": "22909ebf23fd16df01480a58c945d734a62f51036c430c1b71086ee0bd2303c1"
+          },
+          {
+            "bytes": 1702,
+            "sha256": "29600727fad3f36c6eed30dbae52436c421e6f3f9476879ac954b416fce858f7"
+          }
+        ]
+      },
+      {
+        "t": 1.0392631250142585,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 1803,
+            "sha256": "6caea6525091ba7eac726034764f0c30e8f813dccb89d8344aceb577419bf733"
+          },
+          {
+            "bytes": 1802,
+            "sha256": "41d2703e87f46c70ce120f31ffccbc294aed95c5c7cefce6323c284cb3b0979a"
+          }
+        ]
+      },
+      {
+        "t": 1.147291542001767,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 1903,
+            "sha256": "bb0b66381cc2856abffa6d154abdaf749bb3165736f5aa88d37ee8a686d70216"
+          },
+          {
+            "bytes": 2002,
+            "sha256": "d91768dd9284e9f6783ec574825517615b77477a207c15b98c854b272600aeb2"
+          }
+        ]
+      },
+      {
+        "t": 1.249997250008164,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 2003,
+            "sha256": "2716ac386a97880d4e31d4e280659d9e9048219229f700898019993c3110a1e5"
+          },
+          {
+            "bytes": 2002,
+            "sha256": "d91768dd9284e9f6783ec574825517615b77477a207c15b98c854b272600aeb2"
+          }
+        ]
+      },
+      {
+        "t": 1.355805875005899,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 2103,
+            "sha256": "deceffd28413c0ccaf794a47c8f7b7719b395732357effa23258ca8cb708c708"
+          },
+          {
+            "bytes": 2102,
+            "sha256": "da1fe98b6188c7a661cff20956374274730a142cd22763b89fe7a8b7213032fc"
+          }
+        ]
+      },
+      {
+        "t": 1.4636660419928376,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 2203,
+            "sha256": "244385276ef623981599bc491a92734bb7da949f43454a6ee9f518dccfdeb5a4"
+          },
+          {
+            "bytes": 2202,
+            "sha256": "6295f6eb885615e304dda0ded709234f4254d59ca08f281b95cbaa5c1e6145e4"
+          }
+        ]
+      },
+      {
+        "t": 1.570913958013989,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 2303,
+            "sha256": "82e0b2f04cd6a79bf2f47b1035d2521b5a47aa92c781349616d481abf7801ddf"
+          },
+          {
+            "bytes": 2402,
+            "sha256": "0b993577b0e4e0de55a0f4d9f9610a76167a4be7da61a00f3c4056c1f5dfae63"
+          }
+        ]
+      },
+      {
+        "t": 1.6745035000203643,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 2403,
+            "sha256": "30e48a744c8250a3228c5acc84f597f6861cb975b9de1eda21782f8d0107bd05"
+          },
+          {
+            "bytes": 2402,
+            "sha256": "0b993577b0e4e0de55a0f4d9f9610a76167a4be7da61a00f3c4056c1f5dfae63"
+          }
+        ]
+      },
+      {
+        "t": 1.779223167017335,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 2503,
+            "sha256": "e7b336af48f3b7a10217c4c51f3564305741897da8f3f19cb701f1985739a83e"
+          },
+          {
+            "bytes": 2602,
+            "sha256": "609a0eedeb8d294025699d1805194924984f2bc09701811f0e5aba60d666e009"
+          }
+        ]
+      },
+      {
+        "t": 1.8826082080195192,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 2603,
+            "sha256": "1db04add8d509ab1cd55949243e128ddc27d15219bcf9daa353e607dd51971c1"
+          },
+          {
+            "bytes": 2702,
+            "sha256": "bec63221d684b2c67725c5787c802875f7c5e7ac3fd0e3428ee07f1895747b01"
+          }
+        ]
+      },
+      {
+        "t": 1.9878629580198321,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 2703,
+            "sha256": "c8a9327948bfa3d04e9b9858f1c8bcef19ca4e3d0bd730672bece5e286279642"
+          },
+          {
+            "bytes": 2802,
+            "sha256": "29bc764fac43aa6a58caef3e2114381010c9474d1f2b6274c7437c68a969d201"
+          }
+        ]
+      },
+      {
+        "t": 2.0909182080067694,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 2803,
+            "sha256": "afcef75336eb371b527aa0b77b7920b0a6e22c793b6d756ec545a12823e9882a"
+          },
+          {
+            "bytes": 2802,
+            "sha256": "29bc764fac43aa6a58caef3e2114381010c9474d1f2b6274c7437c68a969d201"
+          }
+        ]
+      },
+      {
+        "t": 2.195062707993202,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 2903,
+            "sha256": "cb26b0e3ed78939384b7fb57faf16d14dc30b7aee1a622436904c75941a5666c"
+          },
+          {
+            "bytes": 3002,
+            "sha256": "87e6d1d0ddd841f8e0ebcbc48897f284f42a2366495786116f11573d108d7076"
+          }
+        ]
+      },
+      {
+        "t": 2.3007684579933994,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 3003,
+            "sha256": "14e73df7781feb84b6d62cdf7765beaa2762b3ee673f728a282b8215e43984f9"
+          },
+          {
+            "bytes": 3102,
+            "sha256": "4ef4f975bbee669c87e79732e89f73c9bb581fe905bc6068f6f228ada8d396d9"
+          }
+        ]
+      },
+      {
+        "t": 2.401410833001137,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 3103,
+            "sha256": "4deeac0665b5a172fee4953c3a4542dfd813ce065f174ea1fb75f7ec56726169"
+          },
+          {
+            "bytes": 3102,
+            "sha256": "4ef4f975bbee669c87e79732e89f73c9bb581fe905bc6068f6f228ada8d396d9"
+          }
+        ]
+      },
+      {
+        "t": 2.50873312499607,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 3203,
+            "sha256": "306143664c211173c0cae75bc12d8741d89ba9559942a1e9f1e133d195bdbed4"
+          },
+          {
+            "bytes": 3202,
+            "sha256": "9f9a610158a57fee16d28d7acf71bcbe06e1e153e6bd5b9c6ab0d2ca836d6544"
+          }
+        ]
+      },
+      {
+        "t": 2.6152175000170246,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 3303,
+            "sha256": "a8202220918a7cf7d078fc9b1ab2f8f829b41e8fc109c4f054f051ecb8a20ccb"
+          },
+          {
+            "bytes": 3302,
+            "sha256": "c0187ff2b67622c63f361da9baa9cb037be19f1e65d92540e00ce6c48ba97a12"
+          }
+        ]
+      },
+      {
+        "t": 2.7191112080181483,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 3403,
+            "sha256": "ade86e49541d66fa5dd254887cd7059a5a2bb3a1720ef115e247c6af63220d33"
+          },
+          {
+            "bytes": 3402,
+            "sha256": "9a64d12c35673e72439464b0cd91da8e4c56e508ee40e69f011909b903f53f67"
+          }
+        ]
+      },
+      {
+        "t": 2.8222884999995586,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 3503,
+            "sha256": "86356ba6d056acfd8daef9e1b2eb9199848f825df91212f7ac97edfe87304d15"
+          },
+          {
+            "bytes": 3502,
+            "sha256": "cd74fd3b734ae70403e27a2a1a2756c5d57c5cebeabeebe45be4261cc5253d08"
+          }
+        ]
+      },
+      {
+        "t": 2.929293499997584,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 3603,
+            "sha256": "5099a2121e3a4b6d61a30d85b2760342ce24a4ef306fba8569794efd367b6aa2"
+          },
+          {
+            "bytes": 3602,
+            "sha256": "843960a7a15c1a00982982b24dc65e780cbb7bb3924347d7585a5d12e1638a66"
+          }
+        ]
+      },
+      {
+        "t": 3.0348491670156363,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 3703,
+            "sha256": "1c1df81d6961b5b84f21b55806f6f9885293f9d9a81cccd6ff801e15366110f6"
+          },
+          {
+            "bytes": 3702,
+            "sha256": "99a052cda64beb4cd925c95011824fa112404bf504757776d92f95955aecbd39"
+          }
+        ]
+      },
+      {
+        "t": 3.1406894579995424,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 3803,
+            "sha256": "069d5f206e5b9e7b4c1f35e9ef912094e7f4807ff20c6ee232e85b7c3f8620be"
+          },
+          {
+            "bytes": 3802,
+            "sha256": "7d4919de422b432352583827fdad6143c814dd94e06a440ca6db2d25f8356522"
+          }
+        ]
+      },
+      {
+        "t": 3.243527292012004,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 3903,
+            "sha256": "8d7a1001185d5fd36a16efe925cb172f3d57ce4deb5dd5cb4899b1e63714de72"
+          },
+          {
+            "bytes": 3902,
+            "sha256": "c606db718992af653713678959429181f0a4adbdc9230952f3e2fc3a22e62991"
+          }
+        ]
+      },
+      {
+        "t": 3.3509239580016583,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 4003,
+            "sha256": "2c5e4ed9788264e6d6babba16e016201a7c38bf594af7e093d56e3bec4467121"
+          },
+          {
+            "bytes": 4002,
+            "sha256": "ad50737c3b62aaa47a796ccf0dc2b1c480742e816bfea23e698c0d1bff05ec83"
+          }
+        ]
+      },
+      {
+        "t": 3.4648674170020968,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 4103,
+            "sha256": "a6b3c53980e4a42a2fbf28a80eda8d308c82d86d2ba0833f59f12eb1bdcc258d"
+          },
+          {
+            "bytes": 4102,
+            "sha256": "ce67e9726bd8d3525f8d5ab3f2d351ec73515cfd50451ec7ef4116f2b39b1bbe"
+          }
+        ]
+      },
+      {
+        "t": 3.569439250015421,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 4203,
+            "sha256": "7fb4c36d18aad0f91760ea8e2203bc1f1b739089d314235aee2da4a249f3d19e"
+          },
+          {
+            "bytes": 4202,
+            "sha256": "25a53b0b6e69e39f47b2ca868ce6deaa7346a8b2c3268179f5dbe9d113768a96"
+          }
+        ]
+      },
+      {
+        "t": 3.676317250006832,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 4303,
+            "sha256": "ee5b6e9fff692b6225cbbe22b623f4a75c75511cab3411d79b1905d3929dc82f"
+          },
+          {
+            "bytes": 4302,
+            "sha256": "0334dc3c84ddcd78eb6c9c69053954bffeac2d36d2a287e0b6768f96b4869e26"
+          }
+        ]
+      },
+      {
+        "t": 3.7779004170151893,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 4403,
+            "sha256": "0c2905add01c9418a93a846feba720da6b5349bccb710d248a4c1cab4519856f"
+          },
+          {
+            "bytes": 4402,
+            "sha256": "950ade9bba6c983bb147fdcd93ed6bc0e94312904ec53badb55925de11236b19"
+          }
+        ]
+      },
+      {
+        "t": 3.886323832994094,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 4503,
+            "sha256": "aa6ada11c3b743e4ec329cbb7b7ff2a8e805d3acea881fdeed5b5e89f06bc2af"
+          },
+          {
+            "bytes": 4502,
+            "sha256": "ef9b7070da47189f82d255eec9f9a25609243782ec1ca7629cc089ede269072c"
+          }
+        ]
+      },
+      {
+        "t": 3.9905690000159666,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 4603,
+            "sha256": "5cde581f8ef5709df8978906a65d2df2c2b460f6aa3139eee5bfdc62e58dc8e9"
+          },
+          {
+            "bytes": 4602,
+            "sha256": "d50f343caf034ffbb21c5a9ff9d3cf44d50ebe63bd3512809f6e361367595ffd"
+          }
+        ]
+      },
+      {
+        "t": 4.092524542007595,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 4703,
+            "sha256": "372259b996b9a5cac825c187dfee4a5cd56d8b783c1682a9bbb308464f48b118"
+          },
+          {
+            "bytes": 4702,
+            "sha256": "44f68555ed2cdb17c1e0a8b20e9d4fd234749f8b180dc0b1f8d895bc42a884bc"
+          }
+        ]
+      },
+      {
+        "t": 4.196367917000316,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 4803,
+            "sha256": "9ab6b84f1bfbc031ad27d0549bf63d41384b8273cbf8d2dcd16ee20f6117d205"
+          },
+          {
+            "bytes": 4802,
+            "sha256": "0f44c9ddda7c3a44106b729204771179f3931a85ca47710236029c8361e5af4b"
+          }
+        ]
+      },
+      {
+        "t": 4.306513332994655,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 4903,
+            "sha256": "d1d8813fda64fb3d9ddeed2d7653f32831dfcacfb9c330b074bd8b4a196e1e5b"
+          },
+          {
+            "bytes": 4902,
+            "sha256": "c65495374a7af3a6302db82ae30947e72bcc9101021f7a4af96b04c8f7c45118"
+          }
+        ]
+      },
+      {
+        "t": 4.408086000010371,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 5003,
+            "sha256": "586c1b6c93a0ee07398a58f0cf22c971d4d9ad80613702666891cfeb460ba5c1"
+          },
+          {
+            "bytes": 5002,
+            "sha256": "9ef209f0a3a382afff0b02f3164f46c10310dc44d6d31aa7c1dc0db396221d53"
+          }
+        ]
+      },
+      {
+        "t": 4.51180041700718,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 5103,
+            "sha256": "0761a00a3247aaa4ebdc900a9e644cef9ade1843ea4a0f0462f0407b6d9bd974"
+          },
+          {
+            "bytes": 5102,
+            "sha256": "7da0e1c4371a6b5fd65ec06fc8a03567ef72c984da5af7f52e11bad0f8236a27"
+          }
+        ]
+      },
+      {
+        "t": 4.6131605000118725,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 5203,
+            "sha256": "a73a71061d16500cad4530ce115980be86b8fd2439f24b39153fbc49415fbae6"
+          },
+          {
+            "bytes": 5202,
+            "sha256": "d111980b712c429bf6998ba130fec8d5209b80a1d13c3118b4a6ffbfe4914444"
+          }
+        ]
+      },
+      {
+        "t": 4.728088583011413,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 5303,
+            "sha256": "6b8cbbd5fcce9807f3cba0705bf34cb39a5891479ab80a67e94d7c5c16114ae5"
+          },
+          {
+            "bytes": 5302,
+            "sha256": "4ab25872c46093312811aa9a20f508bc808ee0cebf00e55037c4e64cbbe9bda3"
+          }
+        ]
+      },
+      {
+        "t": 4.835295124998083,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 5403,
+            "sha256": "0eb94ca12bf549df53eacff66fc792508c750d0c354a3c3ac8fb5db63eb488a0"
+          },
+          {
+            "bytes": 5402,
+            "sha256": "7c777bf1ef2d6df2c6a1f9aa72cc4bd56d33448ba4fee27d952c6c7c24c7a527"
+          }
+        ]
+      },
+      {
+        "t": 4.93801241699839,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 5503,
+            "sha256": "1e2226178e949b4ee0b6fe2be58b773874f7e1aab63f8e55586bfd2c2650ebbd"
+          },
+          {
+            "bytes": 5502,
+            "sha256": "d046f4c57e82e6ee07a6dc0f9c9559994836e9881338118f7d022a8c07fc72e1"
+          }
+        ]
+      },
+      {
+        "t": 5.043544542015297,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 5603,
+            "sha256": "0eaf592d4af3320dff892a06a98ad5ced361d8568e68e657ccb7066024edecad"
+          },
+          {
+            "bytes": 5602,
+            "sha256": "d89406a3435d95e813d3554bde00d48e97fb3fea9516c4ca91abf35ca14df48e"
+          }
+        ]
+      },
+      {
+        "t": 5.5831457920139655,
+        "effect": {
+          "bytes": 3601,
+          "sha256": "8f45509d8e2aa2da1fb2f1f60ebf42f3fe64fdb559639645a00ac3ce26a69367"
+        },
+        "others": [
+          {
+            "bytes": 6103,
+            "sha256": "65b5c46893c2488c5e572aefcfd8ea65e499712c427ad335035c88868e6fc080"
+          },
+          {
+            "bytes": 6102,
+            "sha256": "bcf3c60a9e1755d312dfe2c3145dd18ccc23d59e8f11e07f8a7425deb1826ea6"
+          }
+        ]
+      }
+    ],
+    "seconds": 5.584359667001991,
+    "effect_stable": true,
+    "other_effects_continue": true,
+    "members_left": [],
+    "identity_statuses": [
+      {
+        "identity": {
+          "pid": 3280,
+          "pidversion": 8291994,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3280,
+            100023,
+            8291994
+          ],
+          "role": "busy",
+          "ppid": 2524
+        },
+        "state": "gone",
+        "reason": "zombie",
+        "pid": 3280,
+        "pidversion": 8291994,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3281,
+          "pidversion": 8291995,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3281,
+            100023,
+            8291995
+          ],
+          "role": "detached-intermediate",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3281,
+        "pidversion": 8291995,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3282,
+          "pidversion": 8291996,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3282,
+            100023,
+            8291996
+          ],
+          "role": "busy-fork",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3282,
+        "pidversion": 8291996,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3283,
+          "pidversion": 8291997,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3283,
+            100023,
+            8291997
+          ],
+          "role": "detached-writer",
+          "ppid": 1
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3283,
+        "pidversion": 8291997,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3285,
+          "pidversion": 8292000,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3285,
+            100023,
+            8292000
+          ],
+          "role": "busy-fork",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3285,
+        "pidversion": 8292000,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3286,
+          "pidversion": 8292002,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3286,
+            100023,
+            8292002
+          ],
+          "role": "busy-fork",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3286,
+        "pidversion": 8292002,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3287,
+          "pidversion": 8292003,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3287,
+            100023,
+            8292003
+          ],
+          "role": "busy-fork",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3287,
+        "pidversion": 8292003,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3288,
+          "pidversion": 8292004,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3288,
+            100023,
+            8292004
+          ],
+          "role": "busy-fork",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3288,
+        "pidversion": 8292004,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3289,
+          "pidversion": 8292005,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3289,
+            100023,
+            8292005
+          ],
+          "role": "busy-fork",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3289,
+        "pidversion": 8292005,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3290,
+          "pidversion": 8292006,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3290,
+            100023,
+            8292006
+          ],
+          "role": "busy-fork",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3290,
+        "pidversion": 8292006,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3291,
+          "pidversion": 8292007,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3291,
+            100023,
+            8292007
+          ],
+          "role": "busy-fork",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3291,
+        "pidversion": 8292007,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3292,
+          "pidversion": 8292008,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3292,
+            100023,
+            8292008
+          ],
+          "role": "busy-fork",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3292,
+        "pidversion": 8292008,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3293,
+          "pidversion": 8292009,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3293,
+            100023,
+            8292009
+          ],
+          "role": "busy-fork",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3293,
+        "pidversion": 8292009,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3294,
+          "pidversion": 8292010,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3294,
+            100023,
+            8292010
+          ],
+          "role": "busy-fork",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3294,
+        "pidversion": 8292010,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3295,
+          "pidversion": 8292011,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3295,
+            100023,
+            8292011
+          ],
+          "role": "busy-fork",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3295,
+        "pidversion": 8292011,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3296,
+          "pidversion": 8292012,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3296,
+            100023,
+            8292012
+          ],
+          "role": "busy-fork",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3296,
+        "pidversion": 8292012,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3297,
+          "pidversion": 8292013,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3297,
+            100023,
+            8292013
+          ],
+          "role": "busy-fork",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3297,
+        "pidversion": 8292013,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3298,
+          "pidversion": 8292014,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3298,
+            100023,
+            8292014
+          ],
+          "role": "busy-fork",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3298,
+        "pidversion": 8292014,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3299,
+          "pidversion": 8292015,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3299,
+            100023,
+            8292015
+          ],
+          "role": "busy-fork",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3299,
+        "pidversion": 8292015,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3300,
+          "pidversion": 8292016,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3300,
+            100023,
+            8292016
+          ],
+          "role": "busy-fork",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3300,
+        "pidversion": 8292016,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3301,
+          "pidversion": 8292017,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3301,
+            100023,
+            8292017
+          ],
+          "role": "busy-fork",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3301,
+        "pidversion": 8292017,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3302,
+          "pidversion": 8292018,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3302,
+            100023,
+            8292018
+          ],
+          "role": "busy-fork",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3302,
+        "pidversion": 8292018,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3304,
+          "pidversion": 8292021,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3304,
+            100023,
+            8292021
+          ],
+          "role": "busy-fork",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3304,
+        "pidversion": 8292021,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3305,
+          "pidversion": 8292022,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3305,
+            100023,
+            8292022
+          ],
+          "role": "busy-fork",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3305,
+        "pidversion": 8292022,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3307,
+          "pidversion": 8292025,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3307,
+            100023,
+            8292025
+          ],
+          "role": "busy-fork",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3307,
+        "pidversion": 8292025,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3308,
+          "pidversion": 8292026,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3308,
+            100023,
+            8292026
+          ],
+          "role": "busy-fork",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3308,
+        "pidversion": 8292026,
+        "current_pidversion": 0
+      },
+      {
+        "identity": {
+          "pid": 3311,
+          "pidversion": 8292031,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3311,
+            100023,
+            8292031
+          ],
+          "role": "busy-fork",
+          "ppid": 3280
+        },
+        "state": "gone",
+        "reason": "pid-absent",
+        "pid": 3311,
+        "pidversion": 8292031,
+        "current_pidversion": 0
+      }
+    ],
+    "identities_gone": true
+  },
+  "start_delay_seconds": 0.43,
+  "workload_output": [
+    {
+      "event": "ready",
+      "pid": 3280,
+      "role": "busy",
+      "touched_bytes": 134217728,
+      "resident_size": 135626752
+    },
+    {
+      "event": "ready",
+      "pid": 3283,
+      "role": "detached-writer",
+      "touched_bytes": 134217728,
+      "resident_size": 966656
+    }
+  ],
+  "stale_token_signal": {
+    "returncode": 1,
+    "rows": [
+      {
+        "rc": 3,
+        "errno": 3,
+        "pid": 3268,
+        "pidversion": 8291980
+      }
+    ]
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 3268,
+          "pidversion": 8291979,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3268,
+            100023,
+            8291979
+          ],
+          "role": "sleeper",
+          "ppid": 2524
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 3267,
+          "pidversion": 8291977,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            3267,
+            100023,
+            8291977
+          ],
+          "role": "sleeper",
+          "ppid": 2524
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": [
+    {
+      "original": "commands.jsonl",
+      "archive": "commands.jsonl.gz",
+      "uncompressed_bytes": 54149,
+      "uncompressed_sha256": "df5ae774c906be6ddb5d59538972aae28ac80e6864b357fa67ccf837474d7de1"
+    },
+    {
+      "original": "target-stop.stderr.jsonl",
+      "archive": "target-stop.stderr.jsonl.gz",
+      "uncompressed_bytes": 45945,
+      "uncompressed_sha256": "c673b85b53210aa358ec0f5f520ee57ca53733f16825abc96ef59d9370133644"
+    }
+  ]
+}

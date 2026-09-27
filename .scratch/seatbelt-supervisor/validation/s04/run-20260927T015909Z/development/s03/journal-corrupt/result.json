@@ -1,0 +1,216 @@
+{
+  "case": "journal-corrupt",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_workload": "94b18ae732d84e5bdc847b6f05bfbb7f9189e142e46b379e87b8ff2a9c7010c8"
+  },
+  "checks": {
+    "stop": {
+      "reply": {
+        "mac": "ec51d07ad604ab206393384ba9702d8f4e69709791d460dd5365a2144e92fbcc",
+        "ok": true,
+        "receipt": {
+          "cursor": 0,
+          "directory": "/private/tmp/rushdino-s03-yxbnasd7/journal-corrupt/home/domains/5b691b957221e32f9a49531f",
+          "durable": true,
+          "effects": "unknown",
+          "execution": "ex-5b691b95",
+          "nonce": "5b691b957221e32f9a49531f",
+          "phase": "stopping",
+          "reason": "cancel",
+          "result": null,
+          "root_exit": null,
+          "root_pid": 47002,
+          "version": 4
+        },
+        "reply_to": "stop",
+        "started": true,
+        "sup_gen": 2,
+        "v": 1
+      },
+      "receipt": {
+        "cursor": 0,
+        "directory": "/private/tmp/rushdino-s03-yxbnasd7/journal-corrupt/home/domains/5b691b957221e32f9a49531f",
+        "durable": true,
+        "effects": "unknown",
+        "execution": "ex-5b691b95",
+        "nonce": "5b691b957221e32f9a49531f",
+        "phase": "stopped",
+        "reason": "cancel",
+        "result": "confirmed_stopped",
+        "root_exit": null,
+        "root_pid": 47002,
+        "version": 5
+      },
+      "stop_seconds": 0.1622750420065131,
+      "journal": [
+        {
+          "continuous": 174732.281658,
+          "elapsed": 0.114540792,
+          "execution": "ex-5b691b95",
+          "kind": "stopped",
+          "prev": "71dc46dd289b4bf92979e6fe59e340288694bb09525ac0eec1254e39c53e6c08",
+          "reason": "cancel",
+          "requested_wall": 1790476113.656547,
+          "result": "confirmed_stopped",
+          "scanner": {
+            "elapsed_ms": 112,
+            "final_passes": 1,
+            "kill_signals": 1,
+            "members_left": 0,
+            "seen": 1,
+            "seen_alive": 0,
+            "stop": "confirmed_stopped",
+            "stop_rounds": 2,
+            "uncertain": 0
+          },
+          "seq": 10,
+          "wall": 1790476113.775563
+        }
+      ],
+      "observation": {
+        "stable": true,
+        "members_left": 0,
+        "others_continue": true,
+        "samples": 49
+      },
+      "ok": true
+    },
+    "flipped_line": 5,
+    "status_a": {
+      "absent": false,
+      "blocked": true,
+      "mac": "4f3d37863d0d7a31d5f0211ed1a36e4e56502bcbd1f39868ab7a892e46682aaa",
+      "receipt": {
+        "cursor": 0,
+        "directory": "/private/tmp/rushdino-s03-yxbnasd7/journal-corrupt/home/domains/5b691b957221e32f9a49531f",
+        "durable": true,
+        "effects": null,
+        "execution": "ex-5b691b95",
+        "nonce": "5b691b957221e32f9a49531f",
+        "phase": "running",
+        "reason": null,
+        "result": null,
+        "root_exit": null,
+        "root_pid": 47002,
+        "version": 3
+      },
+      "reply_to": "status",
+      "sup_gen": 2,
+      "v": 1
+    },
+    "status_b": {
+      "error": "unknown-execution",
+      "mac": "a556fa50dc0594007b1555b0055042dd501938582e5139dc32f2188e2a1ae6dc",
+      "reply_to": "status",
+      "sup_gen": 2,
+      "v": 1
+    },
+    "admission": {
+      "blocked": true,
+      "error": "fenced",
+      "fence": null,
+      "mac": "e3fb13bbebe48a9a97512aa3581e61c30cf28196eae32b0ab0654608766f2151",
+      "reply_to": "start",
+      "sup_gen": 2,
+      "v": 1
+    },
+    "b_members_unmanaged": 1,
+    "quarantined": [
+      "journal.jsonl.corrupt-1790476113312"
+    ],
+    "blocked": [
+      {
+        "continuous": 174731.828996,
+        "kind": "blocked",
+        "prev": "eb7ee7795ce1e2848c0eeeade247fdc869b0ac2402e3a853f6935f1d16704d8b",
+        "reason": "journal-corrupt",
+        "seq": 6,
+        "wall": 1790476113.32291
+      }
+    ],
+    "adopted": [
+      {
+        "continuous": 174731.84166,
+        "execution": "ex-5b691b95",
+        "kind": "adopted",
+        "members": 1,
+        "prev": "ffb60d6c715b30dd30df303caec14fb0af37484d754e1c99d09ad142e344dde2",
+        "seq": 7,
+        "sup_gen": 2,
+        "wall": 1790476113.335568
+      }
+    ]
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "b299681a5a165501d3ba7e87",
+        "identity": {
+          "pid": 47004,
+          "pidversion": 8073828,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            47004,
+            100023,
+            8073828
+          ],
+          "role": "chatty",
+          "ppid": 46989
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 46984,
+          "pidversion": 8073794,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            46984,
+            100023,
+            8073794
+          ],
+          "role": "sleeper",
+          "ppid": 39648
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 46972,
+          "pidversion": 8073780,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            46972,
+            100023,
+            8073780
+          ],
+          "role": "sleeper",
+          "ppid": 39648
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}

@@ -1,0 +1,198 @@
+{
+  "case": "supervisor-loss",
+  "checks": {
+    "root_exited": true,
+    "handle_returned": true,
+    "owned_after_root_exit": true,
+    "descendants_mutating": true,
+    "no_terminal_record_while_live": true,
+    "mutating_without_supervisor": true,
+    "adopted_with_members": true,
+    "confirmed_stopped": true,
+    "zero_members_after": true,
+    "fixture_frozen": true,
+    "descendants_gone": true,
+    "sentinel_running": true,
+    "before_backstop": true
+  },
+  "times": {
+    "t0": 1790480624.557478,
+    "root_exit": 1790480624.740557,
+    "supervisor_killed": 1790480626.4173682,
+    "supervisor_restarted": 1790480627.675624,
+    "stop_request": 1790480627.675874,
+    "terminal": 1790480627.891264
+  },
+  "execution": "ex-c95f3ff1",
+  "root_pid": 4170,
+  "process_handle": "4173",
+  "after_root_exit": [
+    {
+      "t": 1790480624.75223,
+      "phase": "launched",
+      "members": [
+        4183,
+        4182,
+        4181,
+        4180,
+        4179,
+        4177,
+        4178,
+        4172,
+        4173
+      ],
+      "bytes": 2503
+    },
+    {
+      "t": 1790480624.971863,
+      "phase": "launched",
+      "members": [
+        4192,
+        4183,
+        4182,
+        4181,
+        4180,
+        4179,
+        4178,
+        4172,
+        4173
+      ],
+      "bytes": 4009
+    },
+    {
+      "t": 1790480625.192769,
+      "phase": "launched",
+      "members": [
+        4214,
+        4183,
+        4182,
+        4181,
+        4180,
+        4179,
+        4178,
+        4172,
+        4173
+      ],
+      "bytes": 5515
+    },
+    {
+      "t": 1790480625.413965,
+      "phase": "launched",
+      "members": [
+        4230,
+        4183,
+        4182,
+        4181,
+        4180,
+        4179,
+        4178,
+        4172,
+        4173
+      ],
+      "bytes": 7021
+    },
+    {
+      "t": 1790480625.6446028,
+      "phase": "launched",
+      "members": [
+        4289,
+        4183,
+        4182,
+        4181,
+        4180,
+        4179,
+        4178,
+        4172,
+        4173
+      ],
+      "bytes": 8515
+    },
+    {
+      "t": 1790480625.8691242,
+      "phase": "launched",
+      "members": [
+        4183,
+        4182,
+        4181,
+        4180,
+        4179,
+        4178,
+        4172,
+        4173
+      ],
+      "bytes": 10024
+    },
+    {
+      "t": 1790480626.102263,
+      "phase": "launched",
+      "members": [
+        4183,
+        4182,
+        4181,
+        4180,
+        4179,
+        4178,
+        4172,
+        4173
+      ],
+      "bytes": 11534
+    }
+  ],
+  "members_before": [
+    4172,
+    4173,
+    4177,
+    4178,
+    4179,
+    4180,
+    4181,
+    4182,
+    4183,
+    4192,
+    4214,
+    4230,
+    4289
+  ],
+  "member_table_before_stop": [
+    " 4172     1  4170 S    /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-adhoc-jwkhsvdz/supervisor-loss-fixture/steady",
+    " 4173     1  4170 S    /bin/sh /private/tmp/rushdino-h02-adhoc-jwkhsvdz/tools/l06_root.sh /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload /private/tmp/rushdino-h02-adhoc-jwkhsvdz/supervisor-loss-fixture hold",
+    " 4178  4172  4178 S    /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-adhoc-jwkhsvdz/supervisor-loss-fixture/steady",
+    " 4179  4172  4179 S    /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-adhoc-jwkhsvdz/supervisor-loss-fixture/steady",
+    " 4180     1  4176 S    /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-adhoc-jwkhsvdz/supervisor-loss-fixture/steady",
+    " 4181  4172  4181 S    /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-adhoc-jwkhsvdz/supervisor-loss-fixture/steady",
+    " 4182  4172  4182 S    /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-adhoc-jwkhsvdz/supervisor-loss-fixture/steady",
+    " 4183  4172  4183 S    /private/tmp/rushdino-h02-package-adhoc/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-adhoc-jwkhsvdz/supervisor-loss-fixture/steady"
+  ],
+  "adopted": [
+    {
+      "continuous": 179245.880408,
+      "execution": "ex-c95f3ff1",
+      "kind": "adopted",
+      "members": 9,
+      "prev": "1d295abfd66dc6436b576ab3d0dbdde95bffd296c0b211301f29f202cae1deb2",
+      "seq": 7,
+      "sup_gen": 2,
+      "wall": 1790480627.505536
+    }
+  ],
+  "stop": {
+    "elapsed_s": 0.21518729199306108,
+    "result": "confirmed_stopped"
+  },
+  "final_receipt": {
+    "cursor": 0,
+    "directory": "/private/tmp/rushdino-h02-adhoc-jwkhsvdz/supervisor-loss-home/domains/c95f3ff1ae6af663796de3ae",
+    "durable": true,
+    "effects": "unknown",
+    "execution": "ex-c95f3ff1",
+    "nonce": "c95f3ff1ae6af663796de3ae",
+    "phase": "stopped",
+    "reason": "cancel",
+    "result": "confirmed_stopped",
+    "root_exit": 0,
+    "root_pid": 4170,
+    "version": 5
+  },
+  "fixture_digest": "eb748b36ff4bd7cde6e6bfe8a1a6c15fc500ad92834bb0d4d3b449d868099579",
+  "verdict": "PASS"
+}

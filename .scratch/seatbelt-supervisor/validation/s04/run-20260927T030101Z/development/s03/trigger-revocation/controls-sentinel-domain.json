@@ -1,0 +1,17 @@
+{
+  "name": "controls-sentinel",
+  "nonce": "45e23d2ac39d584421d82da8",
+  "label": "org.rushdino.validation.label.45e23d2ac39d584421d82da8",
+  "control": "org.rushdino.validation.control.45e23d2ac39d584421d82da8",
+  "t0": 1790480252,
+  "directory": "/private/tmp/rushdino-s03-sbgqcyss/trigger-revocation/controls-sentinel",
+  "mode": "sleeper",
+  "confined": false,
+  "profile": "/Users/kien.ha/Code/RushDino/.worktrees/l14-packaged-s01/.scratch/seatbelt-supervisor/validation/s04/run-20260927T030101Z/development/s03/trigger-revocation/controls-sentinel.sb",
+  "profile_sha256": "7fe2e71f61c33a9091eca276508a35a6eb936b7b8e48350b3a846ca42f6fb27f",
+  "argv": [
+    "/private/tmp/rushdino-s03-sbgqcyss/trigger-revocation/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-s03-sbgqcyss/trigger-revocation/controls-sentinel"
+  ]
+}

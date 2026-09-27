@@ -1,0 +1,217 @@
+{
+  "case": "trigger-deadline",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_workload": "94b18ae732d84e5bdc847b6f05bfbb7f9189e142e46b379e87b8ff2a9c7010c8"
+  },
+  "checks": {
+    "reply": {
+      "deadline_wall": 1790481795.574906
+    },
+    "records": {
+      "ex-0f338aff": {
+        "stopping": {
+          "continuous": 180414.013734,
+          "execution": "ex-0f338aff",
+          "kind": "stopping",
+          "prev": "a971c9a50c000c4d3f21a75ff552935c6d8ceb99d6f63f02115df6192080de6f",
+          "reason": "deadline",
+          "seq": 7,
+          "wall": 1790481795.638871
+        },
+        "stopped": {
+          "continuous": 180414.25863,
+          "elapsed": 0.23413375,
+          "execution": "ex-0f338aff",
+          "kind": "stopped",
+          "prev": "2ea10997225602a8d2d15d5efc872921044e404e3e150e0f76b0bef1e7c4f3de",
+          "reason": "deadline",
+          "requested_wall": 1790481795.638858,
+          "result": "confirmed_stopped",
+          "scanner": {
+            "elapsed_ms": 201,
+            "final_passes": 1,
+            "kill_signals": 1,
+            "members_left": 0,
+            "seen": 1,
+            "seen_alive": 0,
+            "stop": "confirmed_stopped",
+            "stop_rounds": 2,
+            "uncertain": 0
+          },
+          "seq": 8,
+          "wall": 1790481795.88375
+        },
+        "stop_seconds": 0.24487900733947754
+      }
+    },
+    "input_stopped": {
+      "error": "fenced",
+      "mac": "7de66c865d7551346427465f64600b4f1786b3d9804ea20d0d8dd03aed4c5f05",
+      "reply_to": "input",
+      "sup_gen": 1,
+      "v": 1
+    },
+    "input_other": {
+      "mac": "ea6e52c0788eb3e87f6247183fa59b1d653eea5bb7beef46ff756ea31445517c",
+      "ok": true,
+      "reply_to": "input",
+      "sup_gen": 1,
+      "v": 1
+    },
+    "admission": {
+      "mac": "94dff57f3da4835df7523b754ac1815262900ca017a8cce40b2e86c6e2bc217c",
+      "receipt": {
+        "cursor": 0,
+        "directory": "/private/tmp/rushdino-s03-w_lv5gys/trigger-deadline/home/domains/34f18fe9dd6f6d84ca2c8239",
+        "durable": true,
+        "effects": null,
+        "execution": "ex-34f18fe9",
+        "nonce": "34f18fe9dd6f6d84ca2c8239",
+        "phase": "launched",
+        "reason": null,
+        "result": null,
+        "root_exit": null,
+        "root_pid": 71820,
+        "version": 2
+      },
+      "reply_to": "start",
+      "sup_gen": 1,
+      "v": 1
+    },
+    "observation": {
+      "stable": true,
+      "members_left": 0,
+      "others_continue": true,
+      "samples": 48
+    },
+    "trigger_to_stopping": {
+      "ex-0f338aff": 0.06396484375
+    }
+  },
+  "cleanup_stops": {
+    "checks": {
+      "stop": {
+        "reply": {
+          "mac": "e409cff823502acff946cc386477c997ab46b4dafe461124bece0a4201ec3acb",
+          "ok": true,
+          "receipt": {
+            "cursor": 0,
+            "directory": "/private/tmp/rushdino-s03-w_lv5gys/trigger-deadline/home/domains/34f18fe9dd6f6d84ca2c8239",
+            "durable": true,
+            "effects": "unknown",
+            "execution": "ex-34f18fe9",
+            "nonce": "34f18fe9dd6f6d84ca2c8239",
+            "phase": "stopping",
+            "reason": "cancel",
+            "result": null,
+            "root_exit": null,
+            "root_pid": 71820,
+            "version": 3
+          },
+          "reply_to": "stop",
+          "started": true,
+          "sup_gen": 1,
+          "v": 1
+        },
+        "receipt": {
+          "cursor": 0,
+          "directory": "/private/tmp/rushdino-s03-w_lv5gys/trigger-deadline/home/domains/34f18fe9dd6f6d84ca2c8239",
+          "durable": true,
+          "effects": "unknown",
+          "execution": "ex-34f18fe9",
+          "nonce": "34f18fe9dd6f6d84ca2c8239",
+          "phase": "stopped",
+          "reason": "cancel",
+          "result": "confirmed_stopped",
+          "root_exit": null,
+          "root_pid": 71820,
+          "version": 4
+        },
+        "stop_seconds": 0.3971917910093907,
+        "journal": [
+          {
+            "continuous": 180425.434436,
+            "elapsed": 0.388485334,
+            "execution": "ex-34f18fe9",
+            "kind": "stopped",
+            "prev": "20d5aa9430bb5efc1bbcba169b36dbd2e5a23ac2c07135c629b839448861dc69",
+            "reason": "cancel",
+            "requested_wall": 1790481806.659293,
+            "result": "confirmed_stopped",
+            "scanner": {
+              "elapsed_ms": 377,
+              "final_passes": 1,
+              "kill_signals": 1,
+              "members_left": 0,
+              "seen": 1,
+              "seen_alive": 0,
+              "stop": "confirmed_stopped",
+              "stop_rounds": 2,
+              "uncertain": 0
+            },
+            "seq": 14,
+            "wall": 1790481807.059565
+          }
+        ],
+        "observation": {
+          "stable": true,
+          "members_left": 0,
+          "others_continue": true,
+          "samples": 48
+        },
+        "ok": true
+      }
+    }
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 71670,
+          "pidversion": 8537360,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            71670,
+            100023,
+            8537360
+          ],
+          "role": "sleeper",
+          "ppid": 71606
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 71665,
+          "pidversion": 8537347,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            71665,
+            100023,
+            8537347
+          ],
+          "role": "sleeper",
+          "ppid": 71606
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}
