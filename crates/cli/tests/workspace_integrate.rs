@@ -48,7 +48,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use support::{
-    assert_error, cli_env, free_port, head_commit, serve, start_server, write_home, Evidence, Http,
+    assert_error, cli, free_port, head_commit, serve, start_server, write_home, Evidence, Http,
 };
 
 const SECRET: &str = "workspace-integrate-operator-secret-51c9";
@@ -472,14 +472,6 @@ async fn recorded_diffs_integrate_without_overwriting_user_edits() {
     let other_id = add_folder(&http, &p1, &other).await;
     let (t1, token1) = admit(&http, &p1, &c1, Value::Null).await;
     let th = Http::task(port, &token1);
-    let state_dir = tempfile::tempdir().unwrap();
-    let task_env = [
-        ("RUSHDINO_TASK_TOKEN", token1.as_str()),
-        (
-            "RUSHDINO_TASK_STATE_DIR",
-            state_dir.path().to_str().unwrap(),
-        ),
-    ];
 
     let listed = ok(&th, "catalog.list", json!({"scope": "workspace"})).await;
     let ids: Vec<&str> = listed["items"]
@@ -724,8 +716,10 @@ async fn recorded_diffs_integrate_without_overwriting_user_edits() {
         args_file.to_str().unwrap(),
         "--request-id",
         &main_request,
+        "--task-id",
+        &t1,
     ];
-    let out = cli_env(&home, &task_env, &cli_args).await;
+    let out = cli(&home, &cli_args).await;
     ev.record(
         "A12.integrate",
         "cli",
@@ -800,7 +794,7 @@ async fn recorded_diffs_integrate_without_overwriting_user_edits() {
     let after_main = tree(&repo);
 
     // Same-ID retry replays; a fresh ID finds everything already applied.
-    let out = cli_env(&home, &task_env, &cli_args).await;
+    let out = cli(&home, &cli_args).await;
     let replay = out.envelope();
     ev.record("A06.same-id-cli", "cli", replay.clone());
     assert_eq!(replay["replayed"], true);
