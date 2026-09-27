@@ -2004,7 +2004,7 @@
       ],
       "approval": "none; the bytes go only to the task's own confined session",
       "idempotency": "same requestId and payload replays the receipt and its sequence; the Supervisor applies each sequence once, so a retry never writes twice; a changed payload is a conflict",
-      "recovery": "On unknown outcome, retry with the same requestId. session_closed and expired are final for the session; launch a new one if the task still needs it.",
+      "recovery": "A retry with the same requestId replays its receipt. If the receipt is execution_failed with details.state unknown, the input stays committed under its sequence and is resent before the next input, so do not send the same bytes again under a new requestId. session_closed and expired are final for the session; launch a new one if the task still needs it.",
       "completionSignals": [
         "data.sequence is the input's place in the session",
         "execution.wait returns the program's answer past your output offsets"
