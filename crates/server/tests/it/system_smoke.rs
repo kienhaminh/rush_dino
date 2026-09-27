@@ -306,7 +306,7 @@ async fn offline_app_smoke_covers_core_routes() {
         .collect();
     assert_eq!(
         skill_names,
-        std::collections::BTreeSet::from(["smoke-skill", "plan-orchestration"])
+        std::collections::BTreeSet::from(["smoke-skill", "plan-orchestration", "agent-generator"])
     );
 
     let (status, sessions) = send_empty(&app, Method::GET, "/api/sessions").await;

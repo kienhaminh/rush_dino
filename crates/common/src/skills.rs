@@ -1,8 +1,7 @@
-/// Relative paths of bundled skill files (relative to `~/.rushdino/skills/`).
+/// Relative paths of remotely synced bundled skill files (relative to `~/.rushdino/skills/`).
 ///
-/// These are downloaded from GitHub on first run via `asset_sync::seed_bundled_assets`
+/// These are downloaded from GitHub on first run via `asset_sync::sync_bundled_assets`
 /// and cached in `~/.rushdino/skills/<relative_path>`.
-/// The compile-time `include_str!` embedding has been removed to reduce binary size.
 pub const SKILL_PATHS: &[&str] = &[
     "skill-creator/SKILL.md",
     "skill-creator/agents/grader.md",
@@ -28,3 +27,7 @@ pub const SKILL_PATHS: &[&str] = &[
 /// available before any background asset download completes.
 pub const PLAN_ORCHESTRATION_SKILL_PATH: &str = "plan-orchestration/SKILL.md";
 pub const PLAN_ORCHESTRATION_SKILL: &str = include_str!("skills/plan-orchestration/SKILL.md");
+
+/// Core skill for creating tailored dinosaur members in the current herd.
+pub const AGENT_GENERATOR_SKILL_PATH: &str = "agent-generator/SKILL.md";
+pub const AGENT_GENERATOR_SKILL: &str = include_str!("skills/agent-generator/SKILL.md");

@@ -1,6 +1,6 @@
-/// Remote asset synchronization.
+/// Remote skill synchronization.
 ///
-/// Skills are downloaded from GitHub and cached in `~/.rushdino/skills/`.
+/// Non-core skills are downloaded from GitHub and cached in `~/.rushdino/skills/`.
 /// A manifest file (`~/.rushdino/skills/.bundled_manifest.json`) tracks the
 /// installed binary version and a SHA-256 hash of every bundled skill file.
 ///
@@ -14,9 +14,6 @@
 ///   - After all downloads complete the manifest is rewritten with the current
 ///     version and the fresh hashes.
 ///
-/// Agent templates (`~/.rushdino/agents/`) use the original existence-only
-/// check — they are user-editable identity files and should never be
-/// overwritten automatically.
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -24,8 +21,10 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 
-use crate::agents::AGENT_NAMES;
-use crate::skills::{PLAN_ORCHESTRATION_SKILL, PLAN_ORCHESTRATION_SKILL_PATH, SKILL_PATHS};
+use crate::skills::{
+    AGENT_GENERATOR_SKILL, AGENT_GENERATOR_SKILL_PATH, PLAN_ORCHESTRATION_SKILL,
+    PLAN_ORCHESTRATION_SKILL_PATH, SKILL_PATHS,
+};
 
 /// Base URL for raw file access on GitHub. Points to the `main` branch of the
 /// canonical repository. Override with the `RUSHDINO_ASSETS_BASE` environment
@@ -76,31 +75,17 @@ impl BundledManifest {
 /// Version-aware skill sync.  Called from both `rushdino init` and
 /// `rushdino upgrade`.
 ///
-/// Agent templates are synced with the legacy existence-only strategy because
-/// they are personal identity files the user is expected to customise.
 pub async fn sync_bundled_assets(home: &Path) -> crate::error::Result<()> {
     ensure_bundled_core_skills(home)?;
-
-    // Agent templates: download only when missing (never overwrite).
-    seed_agent_templates(home).await;
-
-    // Skills: version + hash-aware sync.
     sync_bundled_skills(home).await
 }
 
 /// Install core skills from the running binary before any network sync. Existing
-/// untracked files are treated as user-owned; a tracked pristine file is updated
-/// to the embedded version while a tracked modification is preserved.
+/// untracked files are treated as user-owned; tracked pristine files are updated
+/// to the embedded version while tracked modifications are preserved.
 pub fn ensure_bundled_core_skills(home: &Path) -> crate::error::Result<()> {
     let skills_dir = home.join("skills");
-    let destination = skills_dir.join(PLAN_ORCHESTRATION_SKILL_PATH);
-    std::fs::create_dir_all(
-        destination
-            .parent()
-            .expect("core skill path always has a parent directory"),
-    )?;
-
-    let bundled_hash = sha256_bytes(PLAN_ORCHESTRATION_SKILL.as_bytes());
+    std::fs::create_dir_all(&skills_dir)?;
     let mut manifest = BundledManifest::load(&skills_dir);
     let mut manifest_changed = false;
 
@@ -115,60 +100,35 @@ pub fn ensure_bundled_core_skills(home: &Path) -> crate::error::Result<()> {
         manifest_changed = true;
     }
 
-    let stored_hash = manifest
-        .files
-        .get(PLAN_ORCHESTRATION_SKILL_PATH)
-        .map(String::as_str)
-        .unwrap_or("");
+    for (path, content) in [
+        (PLAN_ORCHESTRATION_SKILL_PATH, PLAN_ORCHESTRATION_SKILL),
+        (AGENT_GENERATOR_SKILL_PATH, AGENT_GENERATOR_SKILL),
+    ] {
+        let destination = skills_dir.join(path);
+        std::fs::create_dir_all(
+            destination
+                .parent()
+                .expect("core skill path always has a parent directory"),
+        )?;
 
-    if !destination.exists()
-        || (!stored_hash.is_empty()
-            && sha256_file(&destination) == stored_hash
-            && stored_hash != bundled_hash)
-    {
-        std::fs::write(&destination, PLAN_ORCHESTRATION_SKILL)?;
-        manifest
-            .files
-            .insert(PLAN_ORCHESTRATION_SKILL_PATH.to_owned(), bundled_hash);
-        manifest_changed = true;
+        let bundled_hash = sha256_bytes(content.as_bytes());
+        let stored_hash = manifest.files.get(path).map(String::as_str).unwrap_or("");
+
+        if !destination.exists()
+            || (!stored_hash.is_empty()
+                && sha256_file(&destination) == stored_hash
+                && stored_hash != bundled_hash)
+        {
+            std::fs::write(&destination, content)?;
+            manifest.files.insert(path.to_owned(), bundled_hash);
+            manifest_changed = true;
+        }
     }
 
     if manifest_changed {
         manifest.save(&skills_dir)?;
     }
     Ok(())
-}
-
-// ── Agent templates (existence-only) ─────────────────────────────────────────
-
-async fn seed_agent_templates(home: &Path) {
-    let base = assets_base();
-    let mut pending = Vec::new();
-
-    for name in AGENT_NAMES {
-        let dest = home.join("agents").join(format!("{name}.md"));
-        if !dest.exists() {
-            pending.push((format!("{base}/agents/{name}.md"), dest));
-        }
-    }
-
-    if pending.is_empty() {
-        info!("asset_sync: all agent templates already present");
-        return;
-    }
-
-    info!(
-        "asset_sync: downloading {} missing agent template(s)",
-        pending.len()
-    );
-
-    if let Ok(client) = build_http_client() {
-        let results = download_all(&client, pending).await;
-        let failed = results.iter().filter(|r| r.is_err()).count();
-        if failed > 0 {
-            warn!("asset_sync: {failed} agent template(s) failed to download");
-        }
-    }
 }
 
 // ── Skill sync (version + hash aware) ────────────────────────────────────────

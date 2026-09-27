@@ -202,21 +202,59 @@ pub async fn get_agent_runtime(
         files.push(read_workspace_file_record(&agents_dir, &id, ws_file));
     }
 
-    let tool_sections = build_runtime_tool_sections(
-        engine
-            .tool_registry
-            .definitions()
-            .into_iter()
-            .map(|definition| AgentToolRecord {
-                id: definition.name.clone(),
-                label: definition.name,
+    let allowed_tool_ids = parse_runtime_tool_ids(agent.tools.as_deref());
+    let allowed_tool_refs = allowed_tool_ids
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let teammate_context = engine.session_ctx().for_teammate(&allowed_tool_refs);
+    let teammate_tool_ids = teammate_context
+        .pool_tools()
+        .iter()
+        .map(|tool| tool.name().to_owned())
+        .collect::<HashSet<_>>();
+    let built_in_tool_ids = engine
+        .tool_registry
+        .names()
+        .into_iter()
+        .collect::<HashSet<_>>();
+    let external_tool_ids = engine
+        .tool_registry
+        .external_tools()
+        .iter()
+        .map(|tool| tool.name().to_owned())
+        .collect::<HashSet<_>>();
+    let mut runtime_tools = engine
+        .tool_registry
+        .definitions()
+        .into_iter()
+        .map(|definition| {
+            let id = definition.name;
+            AgentToolRecord {
+                enabled: teammate_tool_ids.contains(&id) && !engine.tool_registry.is_disabled(&id),
+                source: if built_in_tool_ids.contains(&id) {
+                    "core".to_owned()
+                } else if external_tool_ids.contains(&id) {
+                    "external".to_owned()
+                } else {
+                    "core".to_owned()
+                },
+                label: id.clone(),
+                id,
                 description: definition.description,
-                enabled: true,
-                source: "core".to_owned(),
-            })
-            .collect(),
-        agent.tools.as_deref(),
-    );
+            }
+        })
+        .collect::<Vec<_>>();
+    runtime_tools.retain(|tool| tool.id != "tool_search");
+    runtime_tools.push(AgentToolRecord {
+        id: "tool_search".to_owned(),
+        label: "tool_search".to_owned(),
+        description: "Find tools by exact name or English keywords describing a capability."
+            .to_owned(),
+        enabled: !engine.tool_registry.is_disabled("tool_search"),
+        source: "runtime".to_owned(),
+    });
+    let tool_sections = build_runtime_tool_sections(runtime_tools, agent.tools.as_deref());
 
     let mut skills: Vec<AgentSkillRecord> = build_runtime_skills(
         engine
@@ -328,7 +366,7 @@ fn tool_section_id(tool_id: &str) -> &'static str {
         "memory_search" | "memory_write" | "knowledge_graph" => "memory",
         "sessions_list" | "sessions_history" | "sessions_send" | "sessions_spawn"
         | "session_status" => "sessions",
-        "list_agents" | "delegate" | "spawn_agents" => "agents",
+        "delegate" | "spawn_agents" | "agent_team" | "agent_delete" => "agents",
         "list_skills" | "read_skill" | "create_skill" => "skills",
         "message" | "agent_inbox" => "messaging",
         "cron" | "plan" => "automation",
@@ -376,39 +414,48 @@ fn build_runtime_tool_sections(
     registered_tools: Vec<AgentToolRecord>,
     configured_tools: Option<&str>,
 ) -> Vec<AgentToolSection> {
-    let configured_ids = parse_configured_tool_ids(configured_tools);
-    if configured_ids.is_empty() {
-        return Vec::new();
+    let configured_ids = parse_runtime_tool_ids(configured_tools);
+    let configured_id_set = configured_ids.iter().cloned().collect::<HashSet<_>>();
+    let unrestricted = configured_tools.is_none();
+    let mut registered_by_id = std::collections::HashMap::new();
+    for mut tool in registered_tools {
+        tool.enabled &=
+            unrestricted || configured_id_set.contains(&tool.id) || tool.id == "tool_search";
+        registered_by_id.entry(tool.id.clone()).or_insert(tool);
     }
 
-    let registered_by_id = registered_tools
-        .into_iter()
-        .map(|tool| (tool.id.clone(), tool))
-        .collect::<std::collections::HashMap<_, _>>();
+    for tool_id in configured_ids {
+        registered_by_id
+            .entry(tool_id.clone())
+            .or_insert_with(|| AgentToolRecord {
+                id: tool_id.clone(),
+                label: tool_id,
+                description: "Configured on this agent but not currently registered in runtime."
+                    .to_owned(),
+                enabled: false,
+                source: "configured".to_owned(),
+            });
+    }
 
-    let selected = configured_ids
-        .into_iter()
-        .map(|tool_id| {
-            registered_by_id
-                .get(&tool_id)
-                .cloned()
-                .unwrap_or(AgentToolRecord {
-                    id: tool_id.clone(),
-                    label: tool_id,
-                    description:
-                        "Configured on this agent but not currently registered in runtime."
-                            .to_owned(),
-                    enabled: true,
-                    source: "configured".to_owned(),
-                })
-        })
-        .collect();
-
-    build_tool_sections(selected)
+    let mut tools = registered_by_id.into_values().collect::<Vec<_>>();
+    tools.sort_by(|a, b| a.id.cmp(&b.id));
+    build_tool_sections(tools)
 }
 
 fn parse_configured_tool_ids(configured_tools: Option<&str>) -> Vec<String> {
     parse_configured_ids(configured_tools)
+}
+
+fn parse_runtime_tool_ids(configured_tools: Option<&str>) -> Vec<String> {
+    let mut ids = parse_configured_tool_ids(configured_tools);
+    if configured_tools.is_some() {
+        for base_tool in ["delegate", "message"] {
+            if !ids.iter().any(|id| id == base_tool) {
+                ids.push(base_tool.to_owned());
+            }
+        }
+    }
+    ids
 }
 
 fn build_runtime_skills(
@@ -618,8 +665,8 @@ fn format_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_runtime_skills, build_runtime_tool_sections, read_agent_file_record, AgentListItem,
-        AgentSkillRecord, AgentToolRecord,
+        build_runtime_skills, build_runtime_tool_sections, read_agent_file_record, tool_section_id,
+        AgentListItem, AgentSkillRecord, AgentToolRecord,
     };
     use rushdino_security::policy::types::{
         AccessMode, BlockBehavior, CredentialProvider, DefaultAction, FilesystemPolicy,
@@ -699,7 +746,7 @@ mod tests {
     }
 
     #[test]
-    fn runtime_tool_sections_only_include_configured_agent_tools() {
+    fn runtime_tool_sections_report_effective_tools_and_unavailable_configuration() {
         let sections = build_runtime_tool_sections(
             vec![
                 AgentToolRecord {
@@ -717,26 +764,149 @@ mod tests {
                     source: "core".to_owned(),
                 },
                 AgentToolRecord {
+                    id: "bash".to_owned(),
+                    label: "bash".to_owned(),
+                    description: "Run commands".to_owned(),
+                    enabled: false,
+                    source: "core".to_owned(),
+                },
+                AgentToolRecord {
+                    id: "delegate".to_owned(),
+                    label: "delegate".to_owned(),
+                    description: "Delegate work".to_owned(),
+                    enabled: true,
+                    source: "core".to_owned(),
+                },
+                AgentToolRecord {
+                    id: "message".to_owned(),
+                    label: "message".to_owned(),
+                    description: "Present a message".to_owned(),
+                    enabled: true,
+                    source: "core".to_owned(),
+                },
+                AgentToolRecord {
+                    id: "spawn_agents".to_owned(),
+                    label: "spawn_agents".to_owned(),
+                    description: "Create a teammate".to_owned(),
+                    enabled: false,
+                    source: "core".to_owned(),
+                },
+                AgentToolRecord {
+                    id: "agent_team".to_owned(),
+                    label: "agent_team".to_owned(),
+                    description: "Manage teammates".to_owned(),
+                    enabled: false,
+                    source: "core".to_owned(),
+                },
+                AgentToolRecord {
                     id: "agent_inbox".to_owned(),
                     label: "agent_inbox".to_owned(),
                     description: "Inbox messaging".to_owned(),
                     enabled: true,
                     source: "core".to_owned(),
                 },
+                AgentToolRecord {
+                    id: "tool_search".to_owned(),
+                    label: "tool_search".to_owned(),
+                    description: "Discover tools".to_owned(),
+                    enabled: true,
+                    source: "runtime".to_owned(),
+                },
             ],
-            Some("read, agent_inbox"),
+            Some("read, agent_inbox, bash, spawn_agents, agent_team, missing_tool"),
         );
 
-        let enabled_ids = sections
+        let tools = sections
             .into_iter()
             .flat_map(|section| section.tools.into_iter())
-            .map(|tool| tool.id)
-            .collect::<Vec<_>>();
+            .map(|tool| (tool.id, tool.enabled))
+            .collect::<std::collections::HashMap<_, _>>();
 
-        assert_eq!(
-            enabled_ids,
-            vec!["read".to_owned(), "agent_inbox".to_owned()]
+        assert_eq!(tools.get("read"), Some(&true));
+        assert_eq!(tools.get("write"), Some(&false));
+        assert_eq!(tools.get("bash"), Some(&false));
+        assert_eq!(tools.get("delegate"), Some(&true));
+        assert_eq!(tools.get("message"), Some(&true));
+        assert_eq!(tools.get("spawn_agents"), Some(&false));
+        assert_eq!(tools.get("agent_team"), Some(&false));
+        assert_eq!(tools.get("agent_inbox"), Some(&true));
+        assert_eq!(tools.get("tool_search"), Some(&true));
+        assert_eq!(tools.get("missing_tool"), Some(&false));
+    }
+
+    #[test]
+    fn unrestricted_runtime_tool_sections_include_all_available_tools() {
+        let sections = build_runtime_tool_sections(
+            vec![
+                AgentToolRecord {
+                    id: "read".to_owned(),
+                    label: "read".to_owned(),
+                    description: "Read files".to_owned(),
+                    enabled: true,
+                    source: "core".to_owned(),
+                },
+                AgentToolRecord {
+                    id: "disabled".to_owned(),
+                    label: "disabled".to_owned(),
+                    description: "Globally disabled".to_owned(),
+                    enabled: false,
+                    source: "core".to_owned(),
+                },
+                AgentToolRecord {
+                    id: "tool_search".to_owned(),
+                    label: "tool_search".to_owned(),
+                    description: "Discover tools".to_owned(),
+                    enabled: false,
+                    source: "runtime".to_owned(),
+                },
+            ],
+            None,
         );
+
+        let tools = sections
+            .into_iter()
+            .flat_map(|section| section.tools.into_iter())
+            .map(|tool| (tool.id, tool.enabled))
+            .collect::<std::collections::HashMap<_, _>>();
+
+        assert_eq!(tools.get("read"), Some(&true));
+        assert_eq!(tools.get("disabled"), Some(&false));
+        assert_eq!(tools.get("tool_search"), Some(&false));
+    }
+
+    #[test]
+    fn runtime_tool_sections_apply_base_tools_to_empty_configuration() {
+        let sections = build_runtime_tool_sections(
+            ["read", "delegate", "message", "tool_search"]
+                .into_iter()
+                .map(|id| AgentToolRecord {
+                    id: id.to_owned(),
+                    label: id.to_owned(),
+                    description: String::new(),
+                    enabled: true,
+                    source: "core".to_owned(),
+                })
+                .collect(),
+            Some(""),
+        );
+
+        let tools = sections
+            .into_iter()
+            .flat_map(|section| section.tools.into_iter())
+            .map(|tool| (tool.id, tool.enabled))
+            .collect::<std::collections::HashMap<_, _>>();
+
+        assert_eq!(tools.get("read"), Some(&false));
+        assert_eq!(tools.get("delegate"), Some(&true));
+        assert_eq!(tools.get("message"), Some(&true));
+        assert_eq!(tools.get("tool_search"), Some(&true));
+    }
+
+    #[test]
+    fn tool_sections_only_categorize_current_agent_tools() {
+        assert_eq!(tool_section_id("delegate"), "agents");
+        assert_eq!(tool_section_id("agent_team"), "agents");
+        assert_eq!(tool_section_id("list_agents"), "registered");
     }
 
     #[test]

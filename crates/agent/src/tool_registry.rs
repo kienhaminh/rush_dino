@@ -340,6 +340,17 @@ impl SessionToolContext {
         }
     }
 
+    pub fn for_teammate(&self, allowed: &[&str]) -> Self {
+        let mut pool = self.tools.clone();
+        if let Some(external) = &self.external {
+            pool.extend(external.enabled_external_tools());
+        }
+        pool.retain(|tool| !crate::tools::agent_team::MAIN_ONLY_TOOLS.contains(&tool.name()));
+        let mut scoped = Self::scoped(&pool, allowed).with_jev(self.jev.clone());
+        scoped.tool_metrics = self.tool_metrics.clone();
+        scoped
+    }
+
     pub fn for_turn(&self, registry: &ToolRegistry) -> (ToolRegistry, Self) {
         let mut scoped = ToolRegistry::new();
         scoped.disabled = registry.disabled.clone();

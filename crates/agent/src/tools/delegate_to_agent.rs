@@ -185,13 +185,8 @@ impl Tool for DelegateToAgentTool {
         // --- Per-agent tool scoping ---
         // Parse the template's `tools` field and create a filtered SessionToolContext.
         let allowed = parse_tool_list(&template.tools);
-        let scoped_ctx: Arc<SessionToolContext> = if allowed.is_empty() {
-            // Unrestricted agent — reuse parent's full pool.
-            session_ctx.clone()
-        } else {
-            let refs: Vec<&str> = allowed.iter().map(String::as_str).collect();
-            Arc::new(SessionToolContext::scoped(session_ctx.pool_tools(), &refs))
-        };
+        let refs: Vec<&str> = allowed.iter().map(String::as_str).collect();
+        let scoped_ctx = Arc::new(session_ctx.for_teammate(&refs));
 
         // --- Per-agent model override ---
         let child_config = if template.model.is_some() {

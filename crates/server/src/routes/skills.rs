@@ -91,10 +91,9 @@ pub async fn delete_skill(
     Ok(Json(serde_json::json!({ "deleted": true, "name": name })))
 }
 
-/// Built-in skills are those shipped under `rushdino_common::skills::SKILL_PATHS` (top-level folder
-/// per entry), plus explicit system skills like `image-generator`.
+/// Bundled remote and embedded core skills.
 pub fn is_built_in_skill_name(name: &str) -> bool {
-    if name == "image-generator" {
+    if matches!(name, "agent-generator" | "plan-orchestration") {
         return true;
     }
     rushdino_common::skills::SKILL_PATHS
@@ -108,7 +107,8 @@ fn map_skill(config: &rushdino_common::AppConfig, skill: Skill) -> SkillRecord {
         path: config
             .data_dir
             .join("skills")
-            .join(format!("{}.toml", skill.name))
+            .join(&skill.name)
+            .join("SKILL.md")
             .display()
             .to_string(),
         name: skill.name,

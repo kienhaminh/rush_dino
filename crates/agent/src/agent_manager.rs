@@ -136,7 +136,8 @@ impl AgentManager {
                 "invalid agent name: {name:?}"
             )));
         }
-        if name.to_lowercase().replace(' ', "-") == DESKTOP_CONVERSATION_ID {
+        let normalized = name.to_lowercase().replace(' ', "-");
+        if normalized == DESKTOP_CONVERSATION_ID || normalized == "main" {
             return Err(AppError::Validation(format!(
                 "agent name {name:?} is reserved for the desktop conversation"
             )));

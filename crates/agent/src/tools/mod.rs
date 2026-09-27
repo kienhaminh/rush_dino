@@ -1,4 +1,6 @@
+pub mod agent_delete;
 pub mod agent_inbox;
+pub mod agent_team;
 pub mod agent_turn;
 pub mod bash;
 pub mod coding_agent;

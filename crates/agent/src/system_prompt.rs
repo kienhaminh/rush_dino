@@ -195,6 +195,14 @@ pub fn build_prompt_layers(params: SystemPromptParams) -> PromptLayers {
         l1_lines.push(rushdino_common::skills::PLAN_ORCHESTRATION_SKILL.to_owned());
         l1_lines.push(String::new());
     }
+    if sorted_tools.iter().any(|tool| tool.name == "agent_team") {
+        l1_lines.push("## Team management".to_owned());
+        l1_lines.push("Main manages teammates with agent_team: list members and available capabilities, get instructions and health, update only the fields that need changing, or resume an auto-paused member. list accepts only action; get/resume need name; update needs name and at least one changed field. Delete a member and its entire local workspace with agent_delete using only name. Create members with spawn_agents. These management tools are reserved for Main. agent_inbox uses the executing agent's identity automatically; omit from.".to_owned());
+    }
+    if sorted_tools.iter().any(|tool| tool.name == "spawn_agents") {
+        l1_lines.push("## The Herd".to_owned());
+        l1_lines.push("Create dinosaur teammates on demand. Reuse a suitable member from the current agent index. Before creating a member, read skills/agent-generator/SKILL.md from the RushDino home directory; tailor its name, instructions, tools and installed skills to the user's work. Do not populate a fixed roster of roles.".to_owned());
+    }
     while l1_lines.last().is_some_and(|l| l.is_empty()) {
         l1_lines.pop();
     }

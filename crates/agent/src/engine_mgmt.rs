@@ -232,6 +232,30 @@ impl crate::engine::AgentEngine {
         &self,
         input: crate::team_ops::PersistTeammateInput,
     ) -> Result<AgentTemplate> {
+        let existing = self
+            .agent_manager
+            .get(&crate::team_ops::normalize_agent_name(&input.name));
+        let tools = input
+            .tools
+            .as_deref()
+            .filter(|tools| !tools.trim().is_empty())
+            .or_else(|| {
+                input
+                    .data_capable
+                    .then_some(crate::team_ops::DEFAULT_DATA_TOOLS)
+            })
+            .or_else(|| existing.as_ref().and_then(|agent| agent.tools.as_deref()))
+            .or(Some(crate::team_ops::DEFAULT_TEAM_TOOLS));
+        let skills = input
+            .skills
+            .as_deref()
+            .or_else(|| existing.as_ref().and_then(|agent| agent.skills.as_deref()));
+        crate::tools::agent_team::validate_capabilities(
+            &self.tool_registry,
+            &self.skill_manager,
+            tools,
+            skills,
+        )?;
         crate::team_ops::persist_teammate(&self.agent_manager, input)
     }
 

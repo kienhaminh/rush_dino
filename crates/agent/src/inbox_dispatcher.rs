@@ -12,7 +12,6 @@ use crate::{
     engine::AgentConfig,
     epoch::{history_compacted, history_ids, PromptVariant},
     react_loop::run_react_loop,
-    tool_registry::SessionToolContext,
     tools::{
         agent_turn::{agent_turn_snapshot, AgentTurnCtx},
         bash::{with_tool_execution_context, ToolExecutionContext},
@@ -151,12 +150,8 @@ impl InboxDispatcher {
             .ok_or_else(|| AppError::Agent("session context unavailable".to_owned()))?;
 
         let allowed = parse_tool_list(&template.tools);
-        let scoped_ctx: Arc<SessionToolContext> = if allowed.is_empty() {
-            session_ctx.clone()
-        } else {
-            let refs: Vec<&str> = allowed.iter().map(String::as_str).collect();
-            Arc::new(SessionToolContext::scoped(session_ctx.pool_tools(), &refs))
-        };
+        let refs: Vec<&str> = allowed.iter().map(String::as_str).collect();
+        let scoped_ctx = Arc::new(session_ctx.for_teammate(&refs));
 
         let child_config = if template.model.is_some() {
             AgentConfig {

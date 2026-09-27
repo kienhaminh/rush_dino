@@ -422,6 +422,27 @@ async fn jev_tool_selection_ranks_safely_and_runs_before_model_turns() {
     assert_eq!(stub.requests().len(), failed_batch_before + 2);
     stub.set_mode(JevMode::TiedScores);
 
+    let teammate = configured.for_teammate(&["message", "request_user_input", "tool_b"]);
+    let (_, teammate_turn) = teammate.for_turn(&registry);
+    teammate_turn
+        .select_tools_for_turn("Tìm công cụ nhiệm vụ của nhóm")
+        .await;
+    let teammate_names = names(&teammate_turn);
+    assert!(teammate_names.contains(&"tool_b".to_owned()));
+    assert!(!teammate_names.contains(&"tool_a".to_owned()));
+    let teammate_request = stub.requests().last().cloned().unwrap();
+    assert_eq!(
+        teammate_request["state"]["candidates"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(teammate_request["state"]["candidates"][0]
+        .as_str()
+        .unwrap()
+        .starts_with("tool_b:"));
+
     registry.set_disabled(vec!["tool_c".to_owned()]);
     let (disabled_registry, disabled_context) = configured.for_turn(&registry);
     disabled_context
@@ -584,6 +605,7 @@ async fn jev_tool_selection_ranks_safely_and_runs_before_model_turns() {
         "compactCandidates": candidates.len(),
         "globalBatchRanking": selected_batch,
         "failedSecondBatchPartialSelection": false,
+        "teammateSelection": teammate_names,
         "disabledToolExcluded": true,
         "noKeyMadeNoRequest": true,
         "failureFallbacks": ["http", "malformed", "timeout"],

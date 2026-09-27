@@ -22,7 +22,9 @@ use crate::{
     system_broker::SharedSystemBroker,
     tool_registry::{SessionToolContext, ToolRegistry},
     tools::{
+        agent_delete::AgentDeleteTool,
         agent_inbox::AgentInboxTool,
+        agent_team::AgentTeamTool,
         agent_turn::AgentTurnCtx,
         bash::ShellExecTool,
         coding_agent::CodingAgentTool,
@@ -170,7 +172,7 @@ pub fn build_engine_deps(
     // NOT registered here because it also needs Weak<SessionToolContext>, which
     // is only available in the second Arc::new_cyclic below. It is registered
     // there alongside SessionSendTool.
-    let registry = Arc::new_cyclic(|_weak_registry| {
+    let registry = Arc::new_cyclic(|weak_registry| {
         let shell_exec = ShellExecTool::new(tool_timeout, system_broker_c.clone());
 
         let r = ToolRegistry::new();
@@ -217,7 +219,21 @@ pub fn build_engine_deps(
         if let Some(graph) = graph_c {
             r.register(KnowledgeGraphTool::new(graph));
         }
-        r.register(SpawnAgentTool::new(agent_manager_c2));
+        r.register(SpawnAgentTool::new(
+            agent_manager_c2.clone(),
+            weak_registry.clone(),
+            skills.clone(),
+        ));
+        r.register(AgentDeleteTool::new(
+            agent_manager_c2.clone(),
+            safety.clone(),
+        ));
+        r.register(AgentTeamTool::new(
+            agent_manager_c2.clone(),
+            weak_registry.clone(),
+            skills.clone(),
+            safety.clone(),
+        ));
         r
     });
 

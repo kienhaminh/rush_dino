@@ -1,4 +1,3 @@
-pub mod agents;
 pub mod asset_sync;
 pub mod cleanup_manifests;
 pub mod commands;
