@@ -36,7 +36,10 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 
@@ -64,6 +67,7 @@ const MODEL_B: &str = "gpt-6-sol";
 struct Mock {
     project: Mutex<PathBuf>,
     probe: Mutex<String>,
+    slow_requests: AtomicUsize,
 }
 
 type Shared = Arc<Mock>;
@@ -73,13 +77,14 @@ async fn completions(State(mock): State<Shared>, Json(body): Json<Value>) -> Str
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
     let first_user = messages
         .iter()
-        .find(|m| m["role"] == "user")
+        .find(|m| m["role"] == "user" && !support::is_runtime_context(m))
         .map(text_of)
         .unwrap_or_default();
     let tool_messages = messages.iter().filter(|m| m["role"] == "tool").count();
     let probe = mock.probe.lock().unwrap().clone();
 
     if first_user.starts_with("slow") {
+        mock.slow_requests.fetch_add(1, Ordering::SeqCst);
         tokio::time::sleep(Duration::from_secs(600)).await;
     }
     let calls = match (
@@ -195,7 +200,14 @@ async fn create_experiment(app: &Router, name: &str, profile: &str) -> String {
 }
 
 /// Queues a Trial that blocks on the model; returns its id once its copy and home exist.
-async fn start_slow_trial(app: &Router, home: &Path, experiment: &str, project_id: &str) -> String {
+async fn start_slow_trial(
+    app: &Router,
+    home: &Path,
+    experiment: &str,
+    project_id: &str,
+    mock: &Shared,
+) -> String {
+    let prior_requests = mock.slow_requests.load(Ordering::SeqCst);
     let (status, queued) = send(
         app,
         Method::POST,
@@ -206,8 +218,11 @@ async fn start_slow_trial(app: &Router, home: &Path, experiment: &str, project_i
     assert_eq!(status, StatusCode::ACCEPTED, "{queued}");
     let trial = queued["trials"][0]["id"].as_str().unwrap().to_owned();
     let dir = home.join("trials").join(&trial);
-    wait_until("slow trial copy and home", || async {
-        (dir.join("workspace/app.txt").exists() && dir.join("home/data.db").exists()).then_some(())
+    wait_until("slow trial reaches the provider", || async {
+        (dir.join("workspace/app.txt").exists()
+            && dir.join("home/data.db").exists()
+            && mock.slow_requests.load(Ordering::SeqCst) > prior_requests)
+            .then_some(())
     })
     .await;
     trial
@@ -514,7 +529,7 @@ async fn trials_fork_capture_apply_and_clean_up() {
 
     // Discard mid-Trial: the run stops and its directory goes.
     let discarded_exp = create_experiment(&app, "Discard", "mock-a").await;
-    let discarded = start_slow_trial(&app, home.path(), &discarded_exp, &project_id).await;
+    let discarded = start_slow_trial(&app, home.path(), &discarded_exp, &project_id, &mock).await;
     let (status, archived) = send(
         &app,
         Method::POST,
@@ -531,7 +546,7 @@ async fn trials_fork_capture_apply_and_clean_up() {
 
     // Restart mid-Trial: the startup sweep ends the row and removes the directory.
     let restart_exp = create_experiment(&app, "Restart", "mock-a").await;
-    let interrupted = start_slow_trial(&app, home.path(), &restart_exp, &project_id).await;
+    let interrupted = start_slow_trial(&app, home.path(), &restart_exp, &project_id, &mock).await;
     let _restarted = support::build_test_app(home.path(), config, credentials).await;
     assert_eq!(
         trial_row(&pool, &interrupted).await,

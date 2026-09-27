@@ -6,6 +6,19 @@ pub mod server;
 pub mod signed;
 pub mod two_part_plan;
 
+#[allow(dead_code)]
+pub fn is_runtime_context(message: &serde_json::Value) -> bool {
+    let content = &message["content"];
+    let text = content.as_str().or_else(|| {
+        content
+            .as_array()
+            .filter(|blocks| blocks.len() == 1)
+            .and_then(|blocks| blocks[0]["text"].as_str())
+    });
+    message["role"] == "user"
+        && text.is_some_and(|text| text.starts_with("[runtime context — ephemeral]"))
+}
+
 // The CLI tests include this file and use only build_test_app.
 #[allow(dead_code)]
 pub async fn create_test_app(home: &Path, profiles: Vec<ProviderProfile>) -> axum::Router {

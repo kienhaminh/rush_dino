@@ -701,6 +701,7 @@ fn build_chat_request(
         system_layers: None,
     };
     crate::prompt_cache::prepare_chat_request(&mut req);
+    crate::runtime_context::add_current_time(&mut req);
     req
 }
 

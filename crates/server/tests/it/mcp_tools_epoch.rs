@@ -127,7 +127,12 @@ async fn completions(State(mock): State<ProviderMock>, Json(body): Json<Value>) 
     }
     let last = body["messages"]
         .as_array()
-        .and_then(|messages| messages.last())
+        .and_then(|messages| {
+            messages
+                .iter()
+                .rev()
+                .find(|message| !support::is_runtime_context(message))
+        })
         .cloned()
         .unwrap_or_default();
     let wants_lookup = body["messages"]

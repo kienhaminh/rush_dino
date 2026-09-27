@@ -267,8 +267,20 @@ async fn delegation(home: &Path) -> Value {
         .await
         .expect("second run");
     assert_eq!(prefix(&first), prefix(&second), "prefix changed");
-    assert_eq!(first["messages"].as_array().unwrap().len(), 2, "{first}");
-    let context = text_of(&second["messages"][1]);
+    let first_messages: Vec<_> = first["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| !support::is_runtime_context(message))
+        .collect();
+    let second_messages: Vec<_> = second["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| !support::is_runtime_context(message))
+        .collect();
+    assert_eq!(first_messages.len(), 2, "{first}");
+    let context = text_of(second_messages[1]);
     assert!(
         context.contains("Your Task History") && context.contains("task:1"),
         "task history is not per-call context: {context}"

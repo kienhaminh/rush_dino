@@ -89,7 +89,11 @@ fn system_of(body: &Value) -> String {
 /// and the new user message, without cache markers.
 fn history_of(body: &Value) -> Vec<Value> {
     let messages = body["messages"].as_array().expect("messages");
-    messages[1..messages.len() - 1]
+    let conversation_messages: Vec<_> = messages
+        .iter()
+        .filter(|message| !support::is_runtime_context(message))
+        .collect();
+    conversation_messages[1..conversation_messages.len() - 1]
         .iter()
         .map(|m| json!({"role": m["role"], "text": text_of(m), "toolCalls": m["tool_calls"]}))
         .collect()

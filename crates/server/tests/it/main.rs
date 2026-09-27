@@ -34,6 +34,7 @@ mod prompt_caching_e2e;
 mod prompt_epochs;
 mod provider_errors;
 mod provider_routes;
+mod runtime_clock;
 mod spend_cap;
 mod system_smoke;
 mod tool_discovery;

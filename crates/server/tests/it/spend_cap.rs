@@ -37,6 +37,7 @@ use support::{
 
 const MODEL: &str = "gpt-6-astra";
 const SECRET: &str = "spend-cap-operator-secret";
+const INITIAL_CAP_USD: f64 = 0.72;
 const INPUT_USD_PER_TOKEN: f64 = 10.0 / 1_000_000.0;
 const OUTPUT_USD_PER_TOKEN: f64 = 50.0 / 1_000_000.0;
 
@@ -181,7 +182,7 @@ async fn run(home: &Path) -> Value {
     config.security.hmac_auth_enabled = true;
     config.knowledge_graph.enabled = true;
     config.limits = LimitsConfig {
-        daily_usd_global: Some(0.5),
+        daily_usd_global: Some(INITIAL_CAP_USD),
         ..Default::default()
     };
     let mut credentials = CredentialsConfig {
@@ -304,7 +305,7 @@ async fn run(home: &Path) -> Value {
     );
 
     let at_cap = api.get("/api/limits/today").await;
-    assert_eq!(at_cap["caps"][0]["capUsd"], 0.5, "{at_cap}");
+    assert_eq!(at_cap["caps"][0]["capUsd"], INITIAL_CAP_USD, "{at_cap}");
     assert_eq!(at_cap["caps"][0]["exceeded"], true, "{at_cap}");
     assert_ledger_matches(&at_cap, &log);
 
