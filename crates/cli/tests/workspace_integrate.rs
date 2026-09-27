@@ -1002,6 +1002,9 @@ async fn recorded_diffs_integrate_without_overwriting_user_edits() {
         sqlx::query(sql).execute(&db).await.unwrap();
     }
     server = start_server(&home, config.clone()).await;
+    let (status, revoked) = call(&th, "system.health", &rid(), json!({})).await;
+    assert_eq!(status, 401, "a restart revokes task credentials: {revoked}");
+    let th = Http::task(port, &support::renew(&http, &home, &t1).await);
     let (status, recovered) = th
         .get(&format!("/api/commands/v1/receipts/{cut_request}"))
         .await;

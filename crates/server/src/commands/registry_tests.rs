@@ -59,6 +59,7 @@ fn shipped_handlers() -> Vec<Arc<dyn CommandHandler>> {
         "execution.wait",
         "execution.input",
         "execution.cancel",
+        "execution.reconcile",
         "artifact.put",
         "artifact.get",
         "artifact.list",

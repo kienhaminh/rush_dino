@@ -93,6 +93,8 @@ pub enum ErrorCode {
     SessionClosed,
     Halted,
     ApprovalStale,
+    ExecutionStale,
+    EvidenceInsufficient,
 }
 
 impl ErrorCode {
@@ -126,6 +128,7 @@ impl ErrorCode {
             Self::AmbiguousMatch | Self::InvalidEncoding => 400,
             Self::OutputLimit => 413,
             Self::UnsupportedSnapshot | Self::SessionClosed | Self::ApprovalStale => 409,
+            Self::ExecutionStale | Self::EvidenceInsufficient => 409,
         }
     }
 
@@ -156,7 +159,9 @@ impl ErrorCode {
             Self::ContentConflict
             | Self::UnsupportedSnapshot
             | Self::SessionClosed
-            | Self::ApprovalStale => 4,
+            | Self::ApprovalStale
+            | Self::ExecutionStale
+            | Self::EvidenceInsufficient => 4,
             Self::AmbiguousMatch | Self::InvalidEncoding | Self::OutputLimit => 2,
         }
     }
@@ -187,7 +192,9 @@ impl ErrorCode {
             Self::ContentConflict
             | Self::UnsupportedSnapshot
             | Self::SessionClosed
-            | Self::ApprovalStale => Recovery::InspectState,
+            | Self::ApprovalStale
+            | Self::ExecutionStale
+            | Self::EvidenceInsufficient => Recovery::InspectState,
             Self::AmbiguousMatch | Self::InvalidEncoding | Self::OutputLimit => {
                 Recovery::CorrectInput
             }

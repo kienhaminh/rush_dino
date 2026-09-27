@@ -1,0 +1,13 @@
+A15 a script losing its host with the server is stopped as host_lost, never relaunched; a completed rd.call keeps its receipt and an in-flight one is settled unknown, not replayed
+A15 server loss journaled within 6 s of the last valid contact; domains keep running
+A15 combined server and Supervisor loss: running domains adopted by label with their output, stopped on request
+A15 a stop pending or a deadline passed while nothing ran is enforced at adoption
+A15 a Supervisor killed mid-stop finishes the stop with its reason and never revives the domain
+A15 lost launch receipt recovered from the journal; same-ID retry returns it; no second prepare
+A15 intent without a prepare record fails as not launched only under an intact, older journal
+A15 prepare without members, a foreign boot and a corrupt journal stay unknown; only the last may still act
+A15 pre-start task credentials fail; the operator renews live tasks; a cancelled task gets none
+A15 a run rolled back before queue entry is failed at restart, never replayed, one task and run
+A29 only the operator reconciles; success needs an authenticated clean exit; no relaunch
+A29 replay, changed payload and stale versions; abandon keeps holds while a member may act
+A29 recovery evidence pinned until confirmed stop; held task spend unchanged; tasks await the agent

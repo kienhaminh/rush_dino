@@ -14,8 +14,8 @@
 //!   transport failure, or a transport failure as a process outcome;
 //! - concurrent same-ID launches, a lost reply, a disconnected CLI or a
 //!   crash after the committed intent launch a second process; a retry after
-//!   the crash is presented as anything but unknown; a changed payload under
-//!   a used ID is accepted;
+//!   the crash is presented as launched, or a pre-crash credential still
+//!   works; a changed payload under a used ID is accepted;
 //! - a child or setsid grandchild reads or writes outside its grant, reads
 //!   runtime state, credentials or protected names nested in the project,
 //!   reaches the Supervisor control socket or key, the operator port, or
@@ -945,6 +945,9 @@ async fn processes_launch_contained_once_with_durable_handles() {
     .unwrap();
     let config = AppConfig::load_from_path(&home.join("config.toml")).unwrap();
     let server = start_server(&home, config).await;
+    let (status, revoked) = call(&th, "system.health", &rid(), json!({})).await;
+    assert_eq!(status, 401, "a restart revokes task credentials: {revoked}");
+    let th = Http::task(port, &support::renew(&http, &home, &t.id).await);
     let prepares_before = prepares(&home).len();
     let (status, recovered) = launch(&th, &crash_rid, crash_args.clone()).await;
     ev.record(
@@ -952,14 +955,18 @@ async fn processes_launch_contained_once_with_durable_handles() {
         "http",
         json!({"status": status, "body": recovered}),
     );
-    assert_eq!(recovered["status"], "unknown", "{recovered}");
+    assert_eq!(recovered["status"], "failed", "{recovered}");
     assert_eq!(recovered["executionId"], crash_exec);
     let (_, looked_up) = th
         .get(&format!("/api/commands/v1/receipts/{crash_rid}"))
         .await;
-    assert_eq!(looked_up["status"], "unknown", "{looked_up}");
+    assert_eq!(looked_up["status"], "failed", "{looked_up}");
     let (_, crashed) = get_exec(&th, &crash_exec, json!({})).await;
-    assert_eq!(crashed["data"]["state"], "unknown", "{crashed}");
+    assert_eq!(
+        crashed["data"]["launch"]["outcome"], "not_launched",
+        "the intact journal proves it never launched: {crashed}"
+    );
+    assert_eq!(crashed["data"]["state"], "failed", "{crashed}");
     assert_eq!(prepares(&home).len(), prepares_before, "no relaunch");
     assert!(!project.join("out/crash.txt").exists(), "no process ran");
 

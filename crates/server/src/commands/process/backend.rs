@@ -26,6 +26,30 @@ pub(crate) struct Supervisor {
     pub(crate) home: PathBuf,
     key: Vec<u8>,
     task_id: String,
+    /// The last hello reply: generation, journal state and any block.
+    hello: std::sync::Mutex<Value>,
+}
+
+impl Supervisor {
+    /// Whether this Supervisor's journal is verified back to `since_ms`:
+    /// no fault, and its first record is no later than that time.
+    pub(crate) fn journal_covers(&self, since_ms: i64) -> bool {
+        let hello = self
+            .hello
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        hello["journal"]["fault"].is_null()
+            && hello["journal"]["sinceMs"]
+                .as_i64()
+                .is_some_and(|first| first <= since_ms)
+    }
+
+    pub(crate) fn hello_reply(&self) -> Value {
+        self.hello
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
 }
 
 pub struct Backend {
@@ -149,6 +173,7 @@ impl Backend {
             key: prepare_home(&home)?,
             home,
             task_id: task_id.to_owned(),
+            hello: std::sync::Mutex::new(Value::Null),
         });
         if self.hello(&supervisor, &helper).await.is_err() {
             self.spawn(&supervisor, &helper)?;
@@ -205,9 +230,10 @@ impl Backend {
         if reply["helper_sha256"] != helper.sha256.as_str() {
             return Err("the running Supervisor is not the verified helper".into());
         }
-        if let Some(reason) = reply["blocked"].as_str() {
-            return Err(format!("the Supervisor is blocked: {reason}"));
-        }
+        *supervisor
+            .hello
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = reply;
         Ok(())
     }
 

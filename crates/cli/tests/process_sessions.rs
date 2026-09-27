@@ -25,8 +25,9 @@
 //! - a saturated input queue, a hung or malformed control connection or an
 //!   output flood delays a stop, or input limits are not enforced;
 //! - PTY mode is accepted;
-//! - a restarted server revives a stop that was already requested, or a
-//!   process outlives its wall-clock deadline while no server runs;
+//! - a restarted server revives a stop that was already requested, keeps a
+//!   pre-restart task credential working, or a process outlives its
+//!   wall-clock deadline while no server runs;
 //! - credentials appear in evidence.
 mod support;
 
@@ -1318,6 +1319,13 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     );
     let config = AppConfig::load_from_path(&home.join("config.toml")).unwrap();
     let server = start_isolated_server(&home, config).await;
+    let (status, revoked) = call(&r1h, "system.health", &rid(), json!({})).await;
+    assert_eq!(status, 401, "a restart revokes task credentials: {revoked}");
+    let r1_token = support::renew(&http, &home, &r1.id).await;
+    let r3_token = support::renew(&http, &home, &r3.id).await;
+    tokens.extend([r1_token.clone(), r3_token.clone()]);
+    let r1h = Http::task(port, &r1_token);
+    let r3h = Http::task(port, &r3_token);
     let (status, after) = input(
         &r1h,
         &rid(),
@@ -1355,7 +1363,7 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     let restart2_done = settled_row(&db, &restart2).await;
     ev.record("restart.expired", "db", restart2_done.clone());
     assert_row_stopped(&restart2_done, "expired", "deadline");
-    let (status, blocked) = launch(&r3.http(port), &rid(), third.clone()).await;
+    let (status, blocked) = launch(&r3h, &rid(), third.clone()).await;
     ev.record(
         "restart.unconfirmed-cleanup",
         "http",
@@ -1364,7 +1372,7 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     assert_eq!(status, 409, "{blocked}");
     assert_error(&blocked, "limit_exceeded");
     assert_eq!(blocked["error"]["details"]["limit"], "cleanup_unconfirmed");
-    let (_, kept) = get_exec(&r3.http(port), &residue, json!({})).await;
+    let (_, kept) = get_exec(&r3h, &residue, json!({})).await;
     assert_eq!(kept["data"]["state"], "unknown", "{kept}");
     assert_eq!(kept["data"]["cleanup"], "unconfirmed");
 

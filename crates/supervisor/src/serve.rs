@@ -1,7 +1,9 @@
 //! One Supervisor per command task: authenticated control socket, durable
 //! prepare/launch records around every spawn, per-execution Seatbelt
-//! domains that are observed and stopped by label, and sequenced stdin for
-//! session executions.
+//! domains that are observed and stopped by label, output drained into
+//! domain-private files by a helper that outlives the Supervisor, sequenced
+//! stdin for session executions, adoption of domains a previous Supervisor
+//! left running, and server-loss detection.
 use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
@@ -17,7 +19,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicU64, Ordering},
         mpsc, Arc, Mutex, MutexGuard,
     },
     thread,
@@ -37,6 +39,8 @@ use crate::{
 };
 
 const MONITOR: Duration = Duration::from_millis(50);
+const SERVER_LOSS_MS: u64 = 6_000;
+const DRAIN_WAIT: Duration = Duration::from_secs(2);
 const GRACE: Duration = Duration::from_secs(2);
 const FORCE_BOUND: Duration = Duration::from_secs(3);
 const READ_CHUNK: usize = 64 * 1024;
@@ -58,6 +62,8 @@ enum Phase {
     Exited,
     Stopped,
     LaunchFailed,
+    /// Ended while no Supervisor observed it; its outcome is unknown.
+    Lost,
 }
 
 impl Phase {
@@ -68,6 +74,7 @@ impl Phase {
             Self::Exited => "exited",
             Self::Stopped => "stopped",
             Self::LaunchFailed => "launch_failed",
+            Self::Lost => "lost",
         }
     }
 
@@ -76,12 +83,23 @@ impl Phase {
     }
 }
 
+/// A domain's output files, written by its drainer.
 struct Output {
-    total: AtomicU64,
-    stdout: AtomicU64,
-    stderr: AtomicU64,
-    truncated: AtomicBool,
-    open_streams: AtomicUsize,
+    dir: PathBuf,
+}
+
+impl Output {
+    fn bytes(&self, name: &str) -> u64 {
+        fs::metadata(self.dir.join(name)).map_or(0, |m| m.len())
+    }
+
+    fn truncated(&self) -> bool {
+        self.dir.join("truncated").exists()
+    }
+
+    fn drained(&self) -> bool {
+        self.dir.join("drained").exists()
+    }
 }
 
 /// A session's stdin: inputs are applied in sequence order, once each,
@@ -120,10 +138,12 @@ struct Execution {
     cleanup: Option<String>,
     stop: Value,
     deadline_ms: Option<u64>,
-    output: Arc<Output>,
+    output: Output,
     child: Option<Child>,
     label: Arc<Label>,
     session: Option<Session>,
+    /// When members were first seen gone while output was still draining.
+    idle_since: Option<Instant>,
 }
 
 impl Execution {
@@ -138,21 +158,22 @@ impl Execution {
             "cleanup": self.cleanup,
             "stop": self.stop,
             "session": self.session.as_ref().map(Session::status),
-            "stdoutBytes": self.output.stdout.load(Ordering::SeqCst),
-            "stderrBytes": self.output.stderr.load(Ordering::SeqCst),
-            "truncated": self.output.truncated.load(Ordering::SeqCst),
+            "stdoutBytes": self.output.bytes("stdout"),
+            "stderrBytes": self.output.bytes("stderr"),
+            "truncated": self.output.truncated(),
         })
     }
-}
 
-fn empty_output(open_streams: usize) -> Arc<Output> {
-    Arc::new(Output {
-        total: AtomicU64::new(0),
-        stdout: AtomicU64::new(0),
-        stderr: AtomicU64::new(0),
-        truncated: AtomicBool::new(false),
-        open_streams: AtomicUsize::new(open_streams),
-    })
+    /// Settles a domain that ended while no Supervisor observed it.
+    fn lose(&mut self, ended: &str) -> Value {
+        self.phase = Phase::Lost;
+        self.cleanup = Some("confirmed_stopped".into());
+        self.stop = json!({"stop": "confirmed_stopped", "ended": ended, "membersLeft": 0});
+        if let Some(session) = self.session.as_mut() {
+            session.close();
+        }
+        self.stop.clone()
+    }
 }
 
 /// The one stop every trigger uses: SIGTERM for the grace, then a forced,
@@ -169,8 +190,13 @@ struct State {
     server_gen: i64,
     blocked: Option<String>,
     journal: Journal,
+    journal_since_ms: Option<u64>,
+    /// Why the journal cannot be trusted as a complete record, if it cannot.
+    journal_fault: Option<String>,
     executions: HashMap<String, Execution>,
     last_activity: Instant,
+    last_contact_ms: u64,
+    server_absent: bool,
 }
 
 struct Supervisor {
@@ -269,8 +295,12 @@ pub fn run(options: Options) -> i32 {
             server_gen: 0,
             blocked: loaded.fault.clone(),
             journal: loaded.journal,
+            journal_since_ms: loaded.records.first().and_then(|r| r["atMs"].as_u64()),
+            journal_fault: loaded.fault.clone(),
             executions: HashMap::new(),
             last_activity: Instant::now(),
+            last_contact_ms: now_ms(),
+            server_absent: false,
         }),
         options,
     });
@@ -302,6 +332,9 @@ impl Supervisor {
         match state.journal.append(kind, obj(fields)) {
             Ok(_) => true,
             Err(error) => {
+                state
+                    .journal_fault
+                    .get_or_insert_with(|| format!("journal: {error}"));
                 if state.blocked.is_none() {
                     state.blocked = Some(format!("journal: {error}"));
                     let ids: Vec<String> = state.executions.keys().cloned().collect();
@@ -314,81 +347,126 @@ impl Supervisor {
         }
     }
 
-    /// Executions from an earlier Supervisor: kept for duplicate detection
-    /// with their recorded outcome; any still-live domain is stopped, never
-    /// adopted silently.
+    /// Executions from an earlier Supervisor, by their last journaled
+    /// record: settled ones keep their outcome for duplicate detection, a
+    /// stop in progress is finished with its reason, and a domain that still
+    /// has members by its label is adopted. A domain from another host boot,
+    /// or one whose members are gone, ended unobserved.
     fn recover(self: &Arc<Self>, records: &[Value], fault: Option<&str>) {
         let mut state = self.lock();
-        let mut prepared: Vec<(String, Value, Option<Value>)> = Vec::new();
+        let generation = json!({"boot": self.boot, "pid": std::process::id(), "helperSha256": self.helper_sha256, "journalFault": fault});
+        self.record(&mut state, "generation", generation);
+        state.journal_since_ms.get_or_insert_with(now_ms);
+        let mut prepared: Vec<(String, Value, Value)> = Vec::new();
         for record in records {
             let execution = record["execution"].as_str().unwrap_or_default().to_owned();
             match record["kind"].as_str().unwrap_or_default() {
-                "prepare" => prepared.push((execution, record.clone(), None)),
-                "launch" | "launch_failed" | "exited" | "stopped" => {
+                "prepare" => prepared.push((execution, record.clone(), record.clone())),
+                "launch" | "launch_failed" | "exited" | "stopping" | "stopped" | "adopted"
+                | "lost" => {
                     if let Some(entry) = prepared.iter_mut().find(|(id, _, _)| *id == execution) {
-                        entry.2 = Some(record.clone());
+                        entry.2 = record.clone();
                     }
                 }
                 _ => {}
             }
         }
         for (id, prepare, last) in prepared {
+            let kind = last["kind"].as_str().unwrap_or("prepare").to_owned();
             let domain = prepare["domain"].as_str().unwrap_or_default().to_owned();
-            let label = Arc::new(Label::new(&domain));
-            let last = last.unwrap_or_default();
-            let kind = last["kind"].as_str().unwrap_or("prepare");
-            let terminal = matches!(kind, "launch_failed" | "exited" | "stopped");
+            let prepared_secs = prepare["atMs"].as_u64().unwrap_or(0) / 1000;
             let mut execution = Execution {
                 digest: prepare["digest"].as_str().unwrap_or_default().to_owned(),
-                phase: match kind {
-                    "launch_failed" => Phase::LaunchFailed,
-                    "exited" => Phase::Exited,
-                    _ => Phase::Stopped,
-                },
+                phase: Phase::Stopped,
                 receipt: self.receipt(&id, &domain, &prepare),
-                launch: json!({"outcome": if kind == "launch_failed" { "launch_failed" } else { "launched" }}),
-                root_exit: (kind == "exited").then(|| last["rootExit"].clone()),
-                stop_reason: match kind {
-                    "stopped" => last["reason"].as_str().map(str::to_owned),
-                    _ if terminal => None,
-                    _ => Some("supervisor_lost".to_owned()),
-                },
-                cleanup: match kind {
-                    "stopped" => last["cleanup"].as_str().map(str::to_owned),
-                    _ => terminal.then(|| "confirmed_stopped".to_owned()),
-                },
-                stop: if kind == "stopped" {
-                    last["stop"].clone()
-                } else {
-                    Value::Null
-                },
+                launch: json!({"outcome": "launched"}),
+                root_exit: None,
+                stop_reason: None,
+                cleanup: None,
+                stop: Value::Null,
                 deadline_ms: None,
-                output: empty_output(0),
+                output: Output {
+                    dir: self.options.home.join("d").join(&domain),
+                },
                 child: None,
-                label: label.clone(),
+                label: Arc::new(Label::since(&domain, prepared_secs)),
                 session: None,
+                idle_since: None,
             };
-            if !terminal {
-                let (confirmed, summary) = stop_domain(&label);
-                execution.cleanup = Some(
-                    if confirmed {
-                        "confirmed_stopped"
+            match kind.as_str() {
+                "launch_failed" => {
+                    execution.phase = Phase::LaunchFailed;
+                    execution.launch = last["launch"].clone();
+                    execution.cleanup = Some("confirmed_stopped".into());
+                }
+                "exited" => {
+                    execution.phase = Phase::Exited;
+                    execution.root_exit = Some(last["rootExit"].clone());
+                    execution.cleanup = Some("confirmed_stopped".into());
+                }
+                "stopped" => {
+                    execution.stop_reason = last["reason"].as_str().map(str::to_owned);
+                    execution.cleanup = last["cleanup"].as_str().map(str::to_owned);
+                    execution.stop = last["stop"].clone();
+                }
+                "lost" => {
+                    execution.lose(last["ended"].as_str().unwrap_or("unobserved"));
+                }
+                "stopping" => {
+                    let reason = last["reason"].as_str().unwrap_or("stopped").to_owned();
+                    execution.phase = Phase::Stopping;
+                    execution.stop_reason = Some(reason.clone());
+                    state.executions.insert(id.clone(), execution);
+                    self.begin_stop(&mut state, &id, &reason, true);
+                    continue;
+                }
+                _ => {
+                    let recorded = kind != "prepare";
+                    execution.launch = json!({"outcome": "launched", "launchRecorded": recorded});
+                    if prepare["boot"].as_str() != Some(self.boot.as_str()) {
+                        let stop = execution.lose("host_rebooted");
+                        self.record(
+                            &mut state,
+                            "lost",
+                            json!({"execution": id, "ended": "host_rebooted", "preparedBoot": prepare["boot"], "stop": stop}),
+                        );
+                    } else if execution.label.members() == Some(0) {
+                        let stop = execution.lose("unobserved");
+                        self.record(
+                            &mut state,
+                            "lost",
+                            json!({"execution": id, "ended": "unobserved", "launchRecorded": recorded, "stop": stop}),
+                        );
                     } else {
-                        "unconfirmed"
+                        execution.phase = Phase::Running;
+                        execution.launch["adopted"] = json!(true);
+                        execution.deadline_ms = prepare["deadlineMs"].as_u64();
+                        if prepare["session"] == true {
+                            execution.session = Some(Session {
+                                queue: None,
+                                pending: Arc::new(AtomicU64::new(0)),
+                                digests: Vec::new(),
+                                bytes: 0,
+                                closed: true,
+                            });
+                        }
+                        let members = execution.label.members();
+                        self.record(
+                            &mut state,
+                            "adopted",
+                            json!({"execution": id, "members": members, "launchRecorded": recorded, "deadlineMs": execution.deadline_ms}),
+                        );
+                        let expired = execution.deadline_ms.is_some_and(|d| now_ms() >= d);
+                        state.executions.insert(id.clone(), execution);
+                        if expired {
+                            self.begin_stop(&mut state, &id, "deadline", false);
+                        }
+                        continue;
                     }
-                    .to_owned(),
-                );
-                execution.stop = summary.clone();
-                self.record(
-                    &mut state,
-                    "stopped",
-                    json!({"execution": id, "reason": "supervisor_lost", "cleanup": execution.cleanup, "stop": summary}),
-                );
+                }
             }
             state.executions.insert(id, execution);
         }
-        let generation = json!({"boot": self.boot, "pid": std::process::id(), "helperSha256": self.helper_sha256, "journalFault": fault});
-        self.record(&mut state, "generation", generation);
     }
 
     fn receipt(&self, id: &str, domain: &str, prepare: &Value) -> Value {
@@ -440,17 +518,20 @@ impl Supervisor {
                 return json!({"error": "stale-generation"});
             }
             state.server_gen = generation;
+            self.contact(&mut state, generation);
             return json!({
                 "protocol": PROTOCOL,
                 "boot": self.boot,
                 "helper_sha256": self.helper_sha256,
                 "pid": std::process::id(),
                 "blocked": state.blocked,
+                "journal": {"sinceMs": state.journal_since_ms, "fault": state.journal_fault},
             });
         }
         if generation != state.server_gen {
             return json!({"error": "stale-generation"});
         }
+        self.contact(&mut state, generation);
         match message["type"].as_str() {
             Some("start") => self.start(&mut state, message, channel),
             Some("status") => {
@@ -471,6 +552,21 @@ impl Supervisor {
                 json!({"started": started})
             }
             _ => json!({"error": "unknown-type"}),
+        }
+    }
+
+    /// An authenticated message from the current server generation; the
+    /// first after an absence is journaled.
+    fn contact(self: &Arc<Self>, state: &mut State, generation: i64) {
+        let absent_ms = now_ms().saturating_sub(state.last_contact_ms);
+        state.last_contact_ms = now_ms();
+        if state.server_absent {
+            state.server_absent = false;
+            self.record(
+                state,
+                "server_present",
+                json!({"serverGen": generation, "absentMs": absent_ms}),
+            );
         }
     }
 
@@ -521,10 +617,9 @@ impl Supervisor {
                 .mode(0o600)
                 .open(dir.join(name))
         };
-        let (Ok(stdout_file), Ok(stderr_file)) = (open_output("stdout"), open_output("stderr"))
-        else {
+        if open_output("stdout").is_err() || open_output("stderr").is_err() {
             return json!({"error": "sandbox_unavailable", "detail": "output files"});
-        };
+        }
         let prepare = json!({
             "execution": id,
             "digest": digest,
@@ -546,8 +641,7 @@ impl Supervisor {
             return json!({"error": "journal_unavailable"});
         }
         let label = Arc::new(Label::new(&request.domain));
-        let output = empty_output(2);
-        let (launch, child) = self.spawn(&request, &policy, channel);
+        let (launch, child) = self.spawn(&request, &policy, &dir, channel);
         let mut execution = Execution {
             digest,
             phase: Phase::Running,
@@ -558,28 +652,15 @@ impl Supervisor {
             cleanup: None,
             stop: Value::Null,
             deadline_ms: prepare["deadlineMs"].as_u64(),
-            output: output.clone(),
+            output: Output { dir },
             child: None,
             label,
             session: None,
+            idle_since: None,
         };
         match child {
             Some(mut child) => {
                 let pid = child.id();
-                reader(
-                    child.stdout.take(),
-                    stdout_file,
-                    output.clone(),
-                    request.output_max,
-                    true,
-                );
-                reader(
-                    child.stderr.take(),
-                    stderr_file,
-                    output.clone(),
-                    request.output_max,
-                    false,
-                );
                 if let Some(stdin) = child.stdin.take() {
                     execution.session = Some(writer(stdin));
                 }
@@ -591,7 +672,6 @@ impl Supervisor {
             None => {
                 execution.phase = Phase::LaunchFailed;
                 execution.cleanup = Some("confirmed_stopped".into());
-                output.open_streams.store(0, Ordering::SeqCst);
                 self.record(
                     state,
                     "launch_failed",
@@ -627,27 +707,51 @@ impl Supervisor {
         }
     }
 
-    /// Spawns the trampoline, which enters the policy before it execs the
-    /// workload and reports a pre-exec failure on its status pipe.
+    /// Spawns the domain's drainer, then the trampoline or script worker,
+    /// which enters the policy before it runs the workload and reports a
+    /// pre-exec failure on its status pipe. The workload writes into pipes
+    /// only the drainer reads, so its output survives the Supervisor.
     fn spawn(
         &self,
         request: &Launch,
         policy: &Path,
+        dir: &Path,
         channel: Option<OwnedFd>,
     ) -> (Value, Option<Child>) {
-        let mut fds = [0; 2];
-        // SAFETY: pipe fills two descriptors.
-        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-            return (
-                json!({"outcome": "launch_failed", "stage": "status_pipe", "error": null}),
+        let failed = |stage: &str, error: Value| {
+            (
+                json!({"outcome": "launch_failed", "stage": stage, "error": error}),
                 None,
-            );
+            )
+        };
+        let (
+            Some((status_read, status_write)),
+            Some((out_read, out_write)),
+            Some((err_read, err_write)),
+        ) = (pipe(), pipe(), pipe())
+        else {
+            return failed("pipes", Value::Null);
+        };
+        let drained = Command::new(&self.exe)
+            .arg("drain")
+            .arg(dir)
+            .arg(request.output_max.to_string())
+            .env_clear()
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .inherit_as(&[(out_read.as_raw_fd(), 3), (err_read.as_raw_fd(), 4)])
+            .spawn();
+        drop((out_read, err_read));
+        match drained {
+            Ok(mut drainer) => {
+                thread::spawn(move || drainer.wait());
+            }
+            Err(error) => return failed("drainer", json!({"message": error.to_string()})),
         }
-        // SAFETY: both descriptors were just created and are owned here.
-        let (status_read, status_write) =
-            unsafe { (File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])) };
-        // SAFETY: fcntl on an owned descriptor.
-        unsafe { libc::fcntl(fds[0], libc::F_SETFD, libc::FD_CLOEXEC) };
+        let status_fd = status_write.as_raw_fd();
+        // SAFETY: fcntl on an owned descriptor; the trampoline must inherit it.
+        unsafe { libc::fcntl(status_fd, libc::F_SETFD, 0) };
         let mut command = Command::new(&self.exe);
         let channel_arg = channel
             .as_ref()
@@ -657,14 +761,14 @@ impl Supervisor {
                 .arg("script")
                 .arg(policy)
                 .arg(&request.cwd)
-                .arg(fds[1].to_string())
+                .arg(status_fd.to_string())
                 .arg(&channel_arg);
         } else {
             command
                 .arg("exec")
                 .arg(policy)
                 .arg(&request.cwd)
-                .arg(fds[1].to_string())
+                .arg(status_fd.to_string())
                 .arg(&channel_arg)
                 .arg("--")
                 .args(&request.argv);
@@ -686,19 +790,14 @@ impl Supervisor {
             } else {
                 Stdio::null()
             })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stdout(Stdio::from(out_write))
+            .stderr(Stdio::from(err_write))
             .spawn();
         drop(status_write);
         drop(channel);
         let mut child = match spawned {
             Ok(child) => child,
-            Err(error) => {
-                return (
-                    json!({"outcome": "launch_failed", "stage": "trampoline", "error": {"message": error.to_string()}}),
-                    None,
-                )
-            }
+            Err(error) => return failed("trampoline", json!({"message": error.to_string()})),
         };
         let mut report = Vec::new();
         let _ = (&status_read).take(8).read_to_end(&mut report);
@@ -712,10 +811,7 @@ impl Supervisor {
         };
         let errno = i32::from_le_bytes(report[4..8].try_into().expect("4 bytes"));
         let _ = child.wait();
-        (
-            json!({"outcome": "launch_failed", "stage": stage, "error": {"name": errno_name(errno), "errno": errno}}),
-            None,
-        )
+        failed(stage, json!({"name": errno_name(errno), "errno": errno}))
     }
 
     fn begin_stop(
@@ -780,7 +876,7 @@ impl Supervisor {
     fn monitor(self: Arc<Self>) {
         loop {
             thread::sleep(MONITOR);
-            let mut exited = Vec::new();
+            let mut ended = Vec::new();
             {
                 let mut state = self.lock();
                 let ids: Vec<String> = state
@@ -791,7 +887,7 @@ impl Supervisor {
                     .collect();
                 for id in ids {
                     let execution = state.executions.get_mut(&id).expect("listed");
-                    if execution.output.truncated.load(Ordering::SeqCst) {
+                    if execution.output.truncated() {
                         self.begin_stop(&mut state, &id, "output_limit", false);
                         continue;
                     }
@@ -807,10 +903,11 @@ impl Supervisor {
                                 Some(json!({"code": status.code(), "signal": status.signal()}));
                         }
                     }
-                    if execution.root_exit.is_some() {
-                        exited.push((id, execution.label.clone(), execution.output.clone()));
+                    if execution.root_exit.is_some() || execution.child.is_none() {
+                        ended.push((id, execution.label.clone()));
                     }
                 }
+                self.watch_server(&mut state);
                 let idle = state.executions.values().all(|e| !e.phase.active())
                     && state.last_activity.elapsed() >= self.options.idle;
                 if idle {
@@ -818,8 +915,8 @@ impl Supervisor {
                     std::process::exit(0);
                 }
             }
-            for (id, label, output) in exited {
-                if label.members() != Some(0) || output.open_streams.load(Ordering::SeqCst) > 0 {
+            for (id, label) in ended {
+                if label.members() != Some(0) {
                     continue;
                 }
                 let mut state = self.lock();
@@ -827,6 +924,27 @@ impl Supervisor {
                     continue;
                 };
                 if execution.phase != Phase::Running {
+                    continue;
+                }
+                let drained = execution.output.drained();
+                if !drained
+                    && execution
+                        .idle_since
+                        .get_or_insert_with(Instant::now)
+                        .elapsed()
+                        < DRAIN_WAIT
+                {
+                    continue;
+                }
+                if execution.child.is_none() {
+                    let mut stop = execution.lose("unobserved");
+                    stop["outputDrained"] = json!(drained);
+                    execution.stop = stop.clone();
+                    self.record(
+                        &mut state,
+                        "lost",
+                        json!({"execution": id, "ended": "unobserved", "stop": stop}),
+                    );
                     continue;
                 }
                 execution.phase = Phase::Exited;
@@ -838,9 +956,25 @@ impl Supervisor {
                 self.record(
                     &mut state,
                     "exited",
-                    json!({"execution": id, "rootExit": root_exit}),
+                    json!({"execution": id, "rootExit": root_exit, "outputDrained": drained}),
                 );
             }
+        }
+    }
+
+    /// Journals the server's absence once no valid message arrived within
+    /// the bound while a domain is active. Absence is not a stop trigger.
+    fn watch_server(self: &Arc<Self>, state: &mut State) {
+        let active = state.executions.values().any(|e| e.phase.active());
+        let silent = now_ms().saturating_sub(state.last_contact_ms);
+        if active && !state.server_absent && silent > SERVER_LOSS_MS {
+            state.server_absent = true;
+            let last = state.last_contact_ms;
+            self.record(
+                state,
+                "server_absent",
+                json!({"lastContactMs": last, "boundMs": SERVER_LOSS_MS}),
+            );
         }
     }
 }
@@ -992,48 +1126,117 @@ impl Launch {
     }
 }
 
-/// Copies one stream into its file until the shared output bound; past the
-/// bound the pipe is closed and the domain is marked truncated.
-fn reader(
-    pipe: Option<impl Read + Send + 'static>,
-    mut file: File,
-    output: Arc<Output>,
-    max: u64,
-    stdout: bool,
-) {
-    let Some(mut pipe) = pipe else {
-        output.open_streams.fetch_sub(1, Ordering::SeqCst);
-        return;
-    };
-    thread::spawn(move || {
-        let mut buffer = vec![0u8; READ_CHUNK];
-        loop {
-            let n = match pipe.read(&mut buffer) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => n as u64,
-            };
-            let before = output.total.fetch_add(n, Ordering::SeqCst);
-            let room = max.saturating_sub(before).min(n);
-            let counter = if stdout {
-                &output.stdout
-            } else {
-                &output.stderr
-            };
-            if room > 0
-                && file
-                    .write_all(&buffer[..usize::try_from(room).expect("chunk")])
-                    .is_ok()
-            {
-                counter.fetch_add(room, Ordering::SeqCst);
-            }
-            if room < n {
-                output.truncated.store(true, Ordering::SeqCst);
-                break;
-            }
+/// A pipe whose ends close on exec unless handed on explicitly.
+fn pipe() -> Option<(File, File)> {
+    let mut fds = [0; 2];
+    // SAFETY: pipe fills two descriptors, owned from here on.
+    unsafe {
+        if libc::pipe(fds.as_mut_ptr()) != 0 {
+            return None;
         }
-        let _ = file.sync_all();
-        output.open_streams.fetch_sub(1, Ordering::SeqCst);
-    });
+        for fd in fds {
+            libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+        }
+        Some((File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])))
+    }
+}
+
+trait InheritAs {
+    /// Starts the child in its own session holding each `(from, to)`
+    /// descriptor at `to` and nothing above them.
+    fn inherit_as(&mut self, fds: &[(i32, i32)]) -> &mut Self;
+}
+
+impl InheritAs for Command {
+    fn inherit_as(&mut self, fds: &[(i32, i32)]) -> &mut Self {
+        use std::os::unix::process::CommandExt;
+        let fds = fds.to_vec();
+        // SAFETY: only async-signal-safe calls between fork and exec.
+        unsafe {
+            self.pre_exec(move || {
+                let mut high = Vec::with_capacity(fds.len());
+                for (from, to) in &fds {
+                    let copy = libc::fcntl(*from, libc::F_DUPFD, 64);
+                    if copy < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    high.push((copy, *to));
+                }
+                let last = high.iter().map(|(_, to)| *to).max().unwrap_or(2);
+                for (copy, to) in high {
+                    if libc::dup2(copy, to) < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    libc::close(copy);
+                }
+                for fd in last + 1..4096 {
+                    libc::close(fd);
+                }
+                libc::setsid();
+                Ok(())
+            })
+        }
+    }
+}
+
+/// `drain DIR MAX`: copies a domain's stdout (fd 3) and stderr (fd 4) into
+/// `DIR/stdout` and `DIR/stderr` up to MAX bytes in total. The stream that
+/// crosses the bound is closed and `DIR/truncated` marks it; `DIR/drained`
+/// marks that both streams reached end of file. It holds no authority and
+/// outlives a Supervisor that dies.
+pub fn drain(args: &[String]) -> i32 {
+    let (Some(dir), Some(max)) = (
+        args.first(),
+        args.get(1).and_then(|m| m.parse::<u64>().ok()),
+    ) else {
+        return 2;
+    };
+    // SAFETY: ignoring SIGPIPE/SIGHUP keeps the copy running without a terminal.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+        libc::signal(libc::SIGHUP, libc::SIG_IGN);
+    }
+    let dir = PathBuf::from(dir);
+    let total = Arc::new(AtomicU64::new(0));
+    let copies: Vec<_> = [(3, "stdout"), (4, "stderr")]
+        .into_iter()
+        .map(|(fd, name)| {
+            let (dir, total) = (dir.clone(), total.clone());
+            thread::spawn(move || {
+                // SAFETY: the Supervisor handed this descriptor to the drainer alone.
+                let pipe = unsafe { File::from_raw_fd(fd) };
+                let file = OpenOptions::new().append(true).open(dir.join(name));
+                if let Ok(file) = file {
+                    copy_bounded(pipe, file, &total, max, &dir);
+                }
+            })
+        })
+        .collect();
+    for copy in copies {
+        let _ = copy.join();
+    }
+    let _ = File::create(dir.join("drained")).and_then(|f| f.sync_all());
+    0
+}
+
+fn copy_bounded(mut pipe: File, mut file: File, total: &AtomicU64, max: u64, dir: &Path) {
+    let mut buffer = vec![0u8; READ_CHUNK];
+    loop {
+        let n = match pipe.read(&mut buffer) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n as u64,
+        };
+        let before = total.fetch_add(n, Ordering::SeqCst);
+        let room = max.saturating_sub(before).min(n);
+        if room > 0 {
+            let _ = file.write_all(&buffer[..usize::try_from(room).expect("chunk")]);
+        }
+        if room < n {
+            let _ = File::create(dir.join("truncated"));
+            break;
+        }
+    }
+    let _ = file.sync_all();
 }
 
 /// `check-policy FILE`: exit 0 when the policy compiles and applies.

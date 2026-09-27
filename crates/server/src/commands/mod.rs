@@ -11,6 +11,7 @@ pub(crate) mod http;
 pub mod process;
 mod process_commands;
 mod process_stops;
+mod reconciliation;
 mod redaction;
 mod script_commands;
 mod scripts;
@@ -479,6 +480,7 @@ impl CommandService {
             Arc::new(process_commands::Wait),
             Arc::new(process_commands::Input),
             Arc::new(process_commands::Cancel),
+            Arc::new(reconciliation::Reconcile),
             Arc::new(approval_commands::Request),
             Arc::new(approval_commands::Get),
             Arc::new(approval_commands::Resolve),
@@ -508,12 +510,19 @@ impl CommandService {
         self.approvals.pending().await
     }
 
-    /// Settles executions a previous server left unacknowledged before any
-    /// new launch is admitted, then keeps every stop trigger enforced.
+    /// Revokes credentials issued before this start and settles executions
+    /// a previous server left unacknowledged before any new launch is
+    /// admitted, then keeps every stop trigger enforced and every open
+    /// recovery's evidence pinned.
     pub async fn recover_executions(self: &Arc<Self>) {
         self.processes.attach(Arc::downgrade(self));
+        match self.tasks.revoke_credentials().await {
+            Ok(revoked) => tracing::info!(revoked, "pre-start task credentials revoked"),
+            Err(error) => tracing::error!(%error, "task credentials were not revoked"),
+        }
         self.processes.recover().await;
         self.start_stop_sweeper();
+        self.start_recovery_pins();
     }
 
     /// Settles integrations a previous server left applying, from the
@@ -801,6 +810,9 @@ impl CommandService {
             return Ok(result);
         };
         let observation = contract.effects == [Effect::Observation];
+        if acts(contract) {
+            self.tasks.check_continuable(&task.task_id).await?;
+        }
         let digest = digest.unwrap_or_default();
         if let Some(pending) = self
             .approvals
@@ -834,6 +846,16 @@ impl CommandService {
         )
         .await
     }
+}
+
+/// Whether the command acts on the project or its processes; stopping is
+/// never counted, so an interrupted task can always be stopped.
+pub(crate) fn acts(contract: &CommandContract) -> bool {
+    contract.id != "execution.cancel"
+        && contract
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::ProcessExecution | Effect::ProjectModification))
 }
 
 /// Records one task invocation, runs it and settles its receipt.

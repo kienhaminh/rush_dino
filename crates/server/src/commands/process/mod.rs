@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 use sqlx::{sqlite::SqliteRow, Row};
 pub use store::ExecutionStore;
 pub(crate) use store::{page, Intent, Observation, TERMINAL};
+use store::{Recovered, Stale};
 
 /// Why a domain is being stopped; the Supervisor journals the same reason.
 pub(crate) mod reason {
@@ -28,10 +29,14 @@ pub(crate) mod reason {
     pub const GRANT_REVOKED: &str = "grant_revoked";
     pub const KILL_SWITCH: &str = "kill_switch";
     pub const APPROVAL_REVOKED: &str = "approval_revoked";
+    pub const HOST_LOST: &str = "host_lost";
 }
 
 use super::TaskBinding;
 
+/// A script's host bridge is a channel the server held; it cannot be
+/// reopened, so a worker that outlived its server is stopped.
+const HOST_LOST: &str = "the script's host bridge ended with the previous server";
 const OBSERVE: Duration = Duration::from_millis(100);
 const RESEND_STOP: Duration = Duration::from_secs(1);
 const UNREACHABLE_LIMIT: u32 = 50;
@@ -91,16 +96,120 @@ impl ProcessService {
         let _ = self.host.set(host);
     }
 
-    /// Settles what a previous server left behind and resumes watching
-    /// launched executions.
+    /// Settles what a previous server left behind: launched executions are
+    /// watched again, and each intent without a receipt is resolved from its
+    /// Supervisor's journal. A script is stopped and its pending host calls
+    /// are settled from their own receipts. Nothing is launched again.
     pub async fn recover(self: &Arc<Self>) {
-        match self.store.reconcile().await {
-            Ok(resumed) => {
-                for (id, task_id) in resumed {
-                    self.watch(id, task_id);
+        let stale = match self.store.stale().await {
+            Ok(stale) => stale,
+            Err(error) => {
+                tracing::warn!(%error, "execution recovery failed");
+                return;
+            }
+        };
+        let scripts: Vec<(String, String)> = stale
+            .iter()
+            .filter(|s| s.script)
+            .map(|s| (s.id.clone(), s.task_id.clone()))
+            .collect();
+        for stale in stale.iter().filter(|s| s.script && s.launched) {
+            if let Err(error) = self
+                .store
+                .fence(&stale.id, reason::HOST_LOST, Some(HOST_LOST))
+                .await
+            {
+                tracing::warn!(error = %error.message, id = stale.id, "script stop was not requested");
+            }
+        }
+        let intents = stale.into_iter().filter_map(|stale| {
+            if stale.launched {
+                self.watch(stale.id, stale.task_id);
+                None
+            } else {
+                Some(self.recover_intent(stale))
+            }
+        });
+        futures::future::join_all(intents.collect::<Vec<_>>()).await;
+        for (id, task_id) in scripts {
+            if let Err(error) = self
+                .stop(&task_id, &id, reason::HOST_LOST, Some(HOST_LOST))
+                .await
+            {
+                tracing::warn!(error = %error.message, id, "script stop was not requested");
+            }
+            self.store.interrupt(&task_id).await;
+            if let Err(error) =
+                super::scripts::reconcile_calls(self.store.pool(), &id, &task_id).await
+            {
+                tracing::warn!(%error, id, "script host calls were not reconciled");
+            }
+        }
+    }
+
+    /// An intent whose launch receipt was never persisted. The Supervisor's
+    /// record is authoritative; an intact journal older than the intent
+    /// without it proves the launch never started.
+    async fn recover_intent(self: &Arc<Self>, stale: Stale) {
+        let supervisor = self.backend.supervisor(&stale.task_id).await;
+        let status = match &supervisor {
+            Ok(supervisor) => {
+                self.backend
+                    .request(supervisor, json!({"type": "status", "execution": stale.id}))
+                    .await
+            }
+            Err(error) => Err(error.clone()),
+        };
+        match status {
+            Ok(status) if status.get("error").is_none() => {
+                let helper = self.backend.helper_sha256().unwrap_or_default().to_owned();
+                match self
+                    .store
+                    .record_launch(&stale.id, &status["receipt"], &helper)
+                    .await
+                {
+                    Ok(state) => {
+                        self.store
+                            .settle_recovered(&stale, Recovered::Launched(&state))
+                            .await;
+                        if status["receipt"]["launch"]["outcome"] == "launched" {
+                            if state == "cancel_requested" {
+                                self.deliver_stop(&stale.task_id, &stale.id).await;
+                            }
+                            self.watch(stale.id, stale.task_id);
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(error = %error.message, id = stale.id, "recovered launch not recorded")
+                    }
                 }
             }
-            Err(error) => tracing::warn!(%error, "execution reconciliation failed"),
+            Ok(missing)
+                if missing["error"] == "unknown-execution"
+                    && supervisor
+                        .as_ref()
+                        .is_ok_and(|s| s.journal_covers(stale.created_ms)) =>
+            {
+                let evidence = json!({
+                    "journal": supervisor.as_ref().map(|s| s.hello_reply()["journal"].clone()).unwrap_or_default(),
+                    "intentCreatedMs": stale.created_ms,
+                    "prepareRecord": null,
+                });
+                self.store.record_not_launched(&stale.id, &evidence).await;
+                self.store
+                    .settle_recovered(&stale, Recovered::NotLaunched)
+                    .await;
+            }
+            other => {
+                tracing::warn!(?other, id = stale.id, "recovered intent is unverifiable");
+                self.store
+                    .record_unverifiable(&stale.id, "intent_unverifiable")
+                    .await;
+                self.store
+                    .settle_recovered(&stale, Recovered::Unknown)
+                    .await;
+                self.store.interrupt(&stale.task_id).await;
+            }
         }
     }
 
@@ -331,18 +440,18 @@ impl ProcessService {
                 };
                 let status = match status {
                     Ok(status) if status.get("error").is_none() => status,
+                    Ok(missing) if missing["error"] == "unknown-execution" => {
+                        tracing::warn!(id, "the Supervisor holds no record of the execution");
+                        service.store.record_unverifiable(&id, "not_owned").await;
+                        service.store.interrupt(&task_id).await;
+                        return;
+                    }
                     other => {
                         misses += 1;
                         if misses >= UNREACHABLE_LIMIT {
                             tracing::warn!(?other, id, "execution unobservable");
-                            service
-                                .store
-                                .record_outcome(
-                                    &id,
-                                    "unknown",
-                                    &json!({"outcome": "launched", "observation": "lost"}),
-                                )
-                                .await;
+                            service.store.record_unverifiable(&id, "lost").await;
+                            service.store.interrupt(&task_id).await;
                             return;
                         }
                         continue;
@@ -365,6 +474,9 @@ impl ProcessService {
                     service.deliver_stop(&task_id, &id).await;
                 }
                 if TERMINAL.contains(&state.as_str()) {
+                    if seen.ended.is_some() {
+                        service.store.interrupt(&task_id).await;
+                    }
                     service.sessions.forget(&id);
                     if let Some(domain) = status["receipt"]["domain"].as_str() {
                         let _ = std::fs::remove_dir_all(scratch_root().join(domain));
@@ -509,6 +621,7 @@ impl ProcessService {
             "exit": exit,
             "stopReason": row.get::<Option<String>, _>("stop_reason"),
             "cleanup": row.get::<Option<String>, _>("cleanup"),
+            "outcome": row.get::<Option<String>, _>("outcome"),
             "limits": {
                 "timeoutMs": row.get::<i64, _>("timeout_ms"),
                 "deadlineAt": row.get::<String, _>("deadline_at"),

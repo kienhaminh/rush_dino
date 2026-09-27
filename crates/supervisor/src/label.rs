@@ -233,10 +233,16 @@ fn wall_secs() -> u64 {
 
 impl Label {
     pub fn new(domain: &str) -> Self {
+        Self::since(domain, wall_secs())
+    }
+
+    /// A domain prepared at `prepared_secs`; processes started since then
+    /// that cannot be classified keep its membership uncertain.
+    pub fn since(domain: &str, prepared_secs: u64) -> Self {
         Self {
             label: CString::new(Self::name(domain)).expect("hex domain"),
             control: CString::new(format!("org.rushdino.control.{domain}")).expect("hex domain"),
-            t0: wall_secs().saturating_sub(1),
+            t0: prepared_secs.saturating_sub(1),
         }
     }
 
