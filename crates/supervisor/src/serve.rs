@@ -7,11 +7,11 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     os::{
-        fd::{AsRawFd, FromRawFd},
+        fd::{AsRawFd, FromRawFd, OwnedFd},
         unix::{
             fs::{OpenOptionsExt, PermissionsExt},
             net::{UnixListener, UnixStream},
-            process::ExitStatusExt,
+            process::{CommandExt, ExitStatusExt},
         },
     },
     path::{Path, PathBuf},
@@ -24,7 +24,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rushdino_supervisor::protocol::{open, recv, seal, send, PROTOCOL};
+use rushdino_supervisor::{
+    channel::{recv_fd, CHANNEL_FD},
+    protocol::{open, recv, seal, send, PROTOCOL},
+};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -407,13 +410,23 @@ impl Supervisor {
             return;
         };
         let reply = match open(&self.key, &frame) {
-            Some(message) => self.dispatch(&message),
+            Some(message) => {
+                let channel = if message["type"] == "start" && message["channel"] == true {
+                    match recv_fd(&connection) {
+                        Ok(Some(fd)) => Some(fd),
+                        _ => return,
+                    }
+                } else {
+                    None
+                };
+                self.dispatch(&message, channel)
+            }
             None => json!({"error": "unauthenticated"}),
         };
         let _ = send(&mut connection, &seal(&self.key, reply));
     }
 
-    fn dispatch(self: &Arc<Self>, message: &Value) -> Value {
+    fn dispatch(self: &Arc<Self>, message: &Value, channel: Option<OwnedFd>) -> Value {
         if message["task"].as_str() != Some(self.options.task.as_str()) {
             return json!({"error": "cross-task"});
         }
@@ -439,7 +452,7 @@ impl Supervisor {
             return json!({"error": "stale-generation"});
         }
         match message["type"].as_str() {
-            Some("start") => self.start(&mut state, message),
+            Some("start") => self.start(&mut state, message, channel),
             Some("status") => {
                 let id = message["execution"].as_str().unwrap_or_default();
                 state
@@ -461,7 +474,12 @@ impl Supervisor {
         }
     }
 
-    fn start(self: &Arc<Self>, state: &mut State, message: &Value) -> Value {
+    fn start(
+        self: &Arc<Self>,
+        state: &mut State,
+        message: &Value,
+        channel: Option<OwnedFd>,
+    ) -> Value {
         let id = message["execution"].as_str().unwrap_or_default().to_owned();
         let digest = message["digest"].as_str().unwrap_or_default().to_owned();
         if let Some(existing) = state.executions.get(&id) {
@@ -518,6 +536,8 @@ impl Supervisor {
             "timeoutMs": request.timeout_ms,
             "deadlineMs": now_ms() + request.timeout_ms,
             "session": request.session,
+            "script": request.script,
+            "channel": channel.is_some(),
             "outputMax": request.output_max,
             "policySha256": hex::encode(Sha256::digest(profile.as_bytes())),
             "grantSha256": message["grant_sha256"],
@@ -527,7 +547,7 @@ impl Supervisor {
         }
         let label = Arc::new(Label::new(&request.domain));
         let output = empty_output(2);
-        let (launch, child) = self.spawn(&request, &policy);
+        let (launch, child) = self.spawn(&request, &policy, channel);
         let mut execution = Execution {
             digest,
             phase: Phase::Running,
@@ -609,7 +629,12 @@ impl Supervisor {
 
     /// Spawns the trampoline, which enters the policy before it execs the
     /// workload and reports a pre-exec failure on its status pipe.
-    fn spawn(&self, request: &Launch, policy: &Path) -> (Value, Option<Child>) {
+    fn spawn(
+        &self,
+        request: &Launch,
+        policy: &Path,
+        channel: Option<OwnedFd>,
+    ) -> (Value, Option<Child>) {
         let mut fds = [0; 2];
         // SAFETY: pipe fills two descriptors.
         if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
@@ -623,13 +648,37 @@ impl Supervisor {
             unsafe { (File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])) };
         // SAFETY: fcntl on an owned descriptor.
         unsafe { libc::fcntl(fds[0], libc::F_SETFD, libc::FD_CLOEXEC) };
-        let spawned = Command::new(&self.exe)
-            .arg("exec")
-            .arg(policy)
-            .arg(&request.cwd)
-            .arg(fds[1].to_string())
-            .arg("--")
-            .args(&request.argv)
+        let mut command = Command::new(&self.exe);
+        let channel_arg = channel
+            .as_ref()
+            .map_or("-".to_owned(), |c| c.as_raw_fd().to_string());
+        if request.script {
+            command
+                .arg("script")
+                .arg(policy)
+                .arg(&request.cwd)
+                .arg(fds[1].to_string())
+                .arg(&channel_arg);
+        } else {
+            command
+                .arg("exec")
+                .arg(policy)
+                .arg(&request.cwd)
+                .arg(fds[1].to_string())
+                .arg(&channel_arg)
+                .arg("--")
+                .args(&request.argv);
+        }
+        if let Some(raw) = channel.as_ref().map(AsRawFd::as_raw_fd) {
+            // SAFETY: the hook only clears close-on-exec in the forked child.
+            unsafe {
+                command.pre_exec(move || {
+                    libc::fcntl(raw, libc::F_SETFD, 0);
+                    Ok(())
+                });
+            }
+        }
+        let spawned = command
             .env_clear()
             .envs(&request.env)
             .stdin(if request.session {
@@ -641,6 +690,7 @@ impl Supervisor {
             .stderr(Stdio::piped())
             .spawn();
         drop(status_write);
+        drop(channel);
         let mut child = match spawned {
             Ok(child) => child,
             Err(error) => {
@@ -904,6 +954,7 @@ struct Launch {
     output_max: u64,
     profile: String,
     session: bool,
+    script: bool,
 }
 
 impl Launch {
@@ -929,8 +980,10 @@ impl Launch {
             output_max: message["output_max"].as_u64().filter(|m| *m > 0)?,
             profile: message["profile"].as_str()?.to_owned(),
             session: message["session"].as_bool().unwrap_or(false),
+            script: message["script"].as_bool().unwrap_or(false),
         };
-        let valid = !launch.argv.is_empty()
+        let valid = launch.argv.is_empty() == launch.script
+            && !(launch.script && launch.session)
             && launch.argv.len() <= MAX_ARGV
             && launch.argv.iter().all(|a| !a.contains('\0'))
             && launch.cwd.is_absolute()
@@ -997,51 +1050,83 @@ pub fn check_policy(path: &Path) -> i32 {
     }
 }
 
-/// `exec POLICY CWD STATUS_FD -- ARGV...`: the trampoline. It leaves the
-/// caller's session, keeps only stdio and its status descriptor, enters the
-/// policy, then execs; any failure before the exec is reported as
-/// `[stage, errno]`.
-pub fn trampoline(args: &[String]) -> i32 {
-    let (Some(policy), Some(cwd), Some(fd), Some(separator)) =
-        (args.first(), args.get(1), args.get(2), args.get(3))
-    else {
-        return 2;
-    };
-    let Ok(status_fd) = fd.parse::<i32>() else {
-        return 2;
-    };
-    let argv = &args[4..];
-    if separator != "--" || argv.is_empty() {
-        return 2;
-    }
+/// Leaves the caller's session, keeps only stdio, the status descriptor
+/// and the task channel, which moves to fd 3, then enters the policy and
+/// the working directory. Returns the status descriptor; a failure is
+/// reported on it as `[stage, errno]` and returned as the exit code.
+pub fn enter(policy: &str, cwd: &str, status_fd: i32, channel: Option<i32>) -> Result<i32, i32> {
+    let mut status_fd = status_fd;
     // SAFETY: single-threaded process before exec; plain descriptor calls.
     unsafe {
         libc::setsid();
+        if let Some(channel) = channel {
+            if status_fd == CHANNEL_FD {
+                status_fd = libc::fcntl(status_fd, libc::F_DUPFD, CHANNEL_FD + 1);
+            }
+            if channel != CHANNEL_FD {
+                libc::dup2(channel, CHANNEL_FD);
+            }
+            libc::fcntl(CHANNEL_FD, libc::F_SETFD, 0);
+        }
         libc::fcntl(status_fd, libc::F_SETFD, libc::FD_CLOEXEC);
         for fd in 3..4096 {
-            if fd != status_fd {
+            if fd != status_fd && !(channel.is_some() && fd == CHANNEL_FD) {
                 libc::close(fd);
             }
         }
     }
-    let report = |stage: u32, errno: i32| -> i32 {
-        let mut bytes = stage.to_le_bytes().to_vec();
-        bytes.extend_from_slice(&errno.to_le_bytes());
-        // SAFETY: writes a local buffer to the owned status descriptor.
-        unsafe { libc::write(status_fd, bytes.as_ptr().cast(), bytes.len()) };
-        127
-    };
     let profile = match fs::read_to_string(policy) {
         Ok(profile) => profile,
-        Err(error) => return report(1, error.raw_os_error().unwrap_or(0)),
+        Err(error) => return Err(report(status_fd, 1, error.raw_os_error().unwrap_or(0))),
     };
     if crate::label::apply(&profile).is_err() {
-        return report(1, libc::EPERM);
+        return Err(report(status_fd, 1, libc::EPERM));
     }
     if let Err(error) = std::env::set_current_dir(cwd) {
-        return report(2, error.raw_os_error().unwrap_or(0));
+        return Err(report(status_fd, 2, error.raw_os_error().unwrap_or(0)));
     }
+    Ok(status_fd)
+}
+
+fn report(status_fd: i32, stage: u32, errno: i32) -> i32 {
+    let mut bytes = stage.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&errno.to_le_bytes());
+    // SAFETY: writes a local buffer to the owned status descriptor.
+    unsafe { libc::write(status_fd, bytes.as_ptr().cast(), bytes.len()) };
+    127
+}
+
+/// `exec POLICY CWD STATUS_FD CHANNEL -- ARGV...`: the trampoline. CHANNEL
+/// is `-` or the inherited task channel. It enters the domain, then execs;
+/// a failed exec is reported like a failed entry.
+pub fn trampoline(args: &[String]) -> i32 {
+    let (Some(policy), Some(cwd), Some(fd), Some(channel), Some(separator)) = (
+        args.first(),
+        args.get(1),
+        args.get(2),
+        args.get(3),
+        args.get(4),
+    ) else {
+        return 2;
+    };
+    let (Ok(status_fd), Ok(channel)) = (
+        fd.parse::<i32>(),
+        match channel.as_str() {
+            "-" => Ok(None),
+            fd => fd.parse::<i32>().map(Some),
+        },
+    ) else {
+        return 2;
+    };
+    let argv = &args[5..];
+    if separator != "--" || argv.is_empty() {
+        return 2;
+    }
+    let status_fd = match enter(policy, cwd, status_fd, channel) {
+        Ok(fd) => fd,
+        Err(code) => return code,
+    };
     use std::os::unix::process::CommandExt;
     let error = Command::new(&argv[0]).args(&argv[1..]).exec();
-    report(3, error.raw_os_error().unwrap_or(0))
+    report(status_fd, 3, error.raw_os_error().unwrap_or(0))
 }

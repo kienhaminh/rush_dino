@@ -9,8 +9,10 @@ use rushdino_common::commands::{
 };
 use serde_json::{json, Map, Value};
 
+use rushdino_supervisor::channel::{CHANNEL_ENV, REPLY_MAX, REQUEST_MAX};
+
 use crate::{
-    api_client::{ApiClient, TASK_TOKEN_ENV},
+    api_client::ApiClient,
     journal::{self, Recorded},
 };
 
@@ -72,9 +74,10 @@ pub async fn run(args: Vec<String>) -> i32 {
         Ok(request) => request,
         Err(error) => return emit(local_failure(Some(contract), error)),
     };
-    let task_token =
-        std::env::var_os(TASK_TOKEN_ENV).map(|token| token.to_string_lossy().into_owned());
-    let journal_root = match &task_token {
+    let task_channel = std::env::var(CHANNEL_ENV)
+        .ok()
+        .and_then(|fd| fd.parse::<i32>().ok());
+    let journal_root = match &task_channel {
         Some(_) => match std::env::var(TASK_STATE_ENV) {
             Ok(dir) if !dir.is_empty() => PathBuf::from(dir),
             _ => {
@@ -111,7 +114,7 @@ pub async fn run(args: Vec<String>) -> i32 {
             ))
         }
     }
-    emit(send(contract, &request, route, task_token).await)
+    emit(send(contract, &request, route, task_channel).await)
 }
 
 fn invalid(message: impl Into<String>) -> CommandError {
@@ -202,11 +205,20 @@ fn local_failure(contract: Option<&CommandContract>, error: CommandError) -> Com
     )
 }
 
+/// Task mode: one request over the inherited task channel, which is bound
+/// to the domain's task; no credential or operator secret is read.
+fn send_in_domain(channel: i32, request: &Value) -> std::io::Result<Option<CommandResult>> {
+    let mut stream = rushdino_supervisor::channel::dial(channel)?;
+    rushdino_supervisor::channel::write_frame(&mut stream, request, REQUEST_MAX)?;
+    let reply = rushdino_supervisor::channel::read_frame(&mut stream, REPLY_MAX)?;
+    Ok(reply.and_then(|reply| serde_json::from_value(reply).ok()))
+}
+
 async fn send(
     contract: &CommandContract,
     request: &Value,
     route: &str,
-    task_token: Option<String>,
+    task_channel: Option<i32>,
 ) -> CommandResult {
     let request_id = request["requestId"].as_str().map(str::to_owned);
     let failure = |error: CommandError| {
@@ -217,7 +229,18 @@ async fn send(
             error,
         )
     };
-    let client = match task_token.map_or_else(ApiClient::try_new, ApiClient::for_task) {
+    if let Some(channel) = task_channel {
+        let request = request.clone();
+        let sent = tokio::task::spawn_blocking(move || send_in_domain(channel, &request)).await;
+        return match sent {
+            Ok(Ok(Some(result))) => result,
+            _ => failure(CommandError::new(
+                ErrorCode::TransportUnavailable,
+                "outcome unknown: the task channel gave no reply",
+            )),
+        };
+    }
+    let client = match ApiClient::try_new() {
         Ok(client) => client,
         Err(error) => {
             return failure(CommandError::new(

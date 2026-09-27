@@ -41,7 +41,7 @@ use support::{
     assert_error, free_port, head_commit,
     process::{
         add_conversation, admit, call, configure, create_project, developer_dir, get_exec, launch,
-        prepares, rid, scrub, sdk_path, settle, sh, sha, supervisor_binary, wait_run,
+        prepares, rid, scrub, sdk_path, settle, sh, sha, supervisor_binary, tool, wait_run,
     },
     start_isolated_server, Evidence, Http, PROVIDER_KEY,
 };
@@ -52,7 +52,8 @@ const CALC_C: &str = "#include <stdio.h>\n\
 int add(int a, int b) {\n    return a - b;\n}\n\
 int main(void) {\n    int got = add(2, 3);\n    printf(\"add(2,3)=%d\\n\", got);\n    return got == 5 ? 0 : 1;\n}\n";
 
-const CHECK_SH: &str = "set -e\nmkdir -p out\nclang -isysroot \"$SDKROOT\" -o out/calc calc.c\n./out/calc\n";
+const CHECK_SH: &str =
+    "set -e\nmkdir -p out\n\"$CC\" -isysroot \"$SDKROOT\" -o out/calc calc.c\n./out/calc\n";
 
 /// Finds the sources, runs the check, reads its failure, patches the
 /// defect and runs the check again; every step is a host call.
@@ -71,16 +72,17 @@ const check = async () => {
   const run = await rd.call("exec.process", {workspaceId: ws, argv: ["/bin/sh", "check.sh"], env: input.env, timeoutMs: 60000, mode: "oneshot"});
   if (run.status !== "accepted") return {state: "not_launched", error: run.error};
   const done = await settle(run.executionId);
-  return {executionId: run.executionId, state: done.data.state, exit: done.data.exit, stdout: done.data.output.stdout.content};
+  return {executionId: run.executionId, state: done.data.state, exit: done.data.exit,
+    stdout: done.data.output.stdout.content, stderr: done.data.output.stderr.content.slice(-300)};
 };
 const found = await rd.call("files.find", {workspaceId: ws, pattern: "*.c"});
 const before = await check();
-rd.emit({phase: "before", state: before.state, stdout: before.stdout});
+rd.emit({phase: "before", state: before.state, stdout: before.stdout, stderr: before.stderr});
 const src = await rd.call("files.read", {workspaceId: ws, path: "calc.c"});
 const edit = await rd.call("files.patch", {workspaceId: ws, path: "calc.c", expectedDigest: src.data.digest,
   replacements: [{oldText: "return a - b;", newText: "return a + b;", replaceAll: false}]});
 const after = await check();
-rd.emit({phase: "after", state: after.state, stdout: after.stdout});
+rd.emit({phase: "after", state: after.state, stdout: after.stdout, stderr: after.stderr});
 return {files: found.data.entries.map(e => e.path), edit: edit.status, before: before.state, after: after.state};
 "#;
 
@@ -300,7 +302,8 @@ async fn scripts_compose_commands_in_a_fresh_bounded_worker() {
         return;
     }
     let sdk = sdk_path();
-    let env = json!({"SDKROOT": sdk, "DEVELOPER_DIR": developer_dir()});
+    let clang = tool("clang").expect("clang");
+    let env = json!({"SDKROOT": sdk, "CC": clang, "LANG": "C"});
 
     // --- A03: one agent tool call composes the whole fix; no reasoning turn per child.
     let fix_conversation = add_conversation(&http, &alpha, "fix").await;
@@ -338,7 +341,8 @@ async fn scripts_compose_commands_in_a_fresh_bounded_worker() {
     let children = out["children"].as_array().unwrap();
     assert!(children.len() >= 7, "{done}");
     assert_eq!(
-        turns, 2,
+        turns,
+        2,
         "one model turn to call exec.script and one to finish, for {} child calls",
         children.len()
     );
@@ -431,7 +435,13 @@ return {ok: true};
     );
 
     // --- Fresh state, no ambient authority, no nested executions.
-    let leak = run_script(&th, "globalThis.leak = 42; return typeof leak;", json!({}), None).await;
+    let leak = run_script(
+        &th,
+        "globalThis.leak = 42; return typeof leak;",
+        json!({}),
+        None,
+    )
+    .await;
     assert_eq!(outcome(&leak)["value"], "number");
     let probe_js = r#"
 const probes = {};
@@ -458,7 +468,10 @@ return {probes, dynamicImport, contextFrozen, inputFrozen, context: rd.context,
     assert_eq!(value["contextFrozen"], true);
     assert_eq!(value["inputFrozen"], true);
     assert_eq!(value["context"]["taskId"], t.id);
-    assert_eq!(value["context"]["executionId"], probe["executionId"]);
+    assert_eq!(
+        value["context"]["executionId"],
+        probe["data"]["executionId"]
+    );
     assert_eq!(value["nestedScript"], "capability_denied");
     assert_eq!(value["nestedTask"], "capability_denied");
     assert_eq!(outcome(&probe)["failedChildren"], 2, "{probe}");
@@ -554,7 +567,11 @@ return {probes, dynamicImport, contextFrozen, inputFrozen, context: rd.context,
             "const a = []; for (;;) a.push(new Array(65536).fill(7));",
             json!({"memoryBytes": 16 << 20}),
         ),
-        ("output", "rd.emit(\"y\".repeat(40000)); return 1;", json!({})),
+        (
+            "output",
+            "rd.emit(\"y\".repeat(40000)); return 1;",
+            json!({}),
+        ),
         (
             "output",
             "return \"z\".repeat(40000);",
@@ -581,7 +598,13 @@ return {probes, dynamicImport, contextFrozen, inputFrozen, context: rd.context,
         }
     }
     let stalled_at = Instant::now();
-    let stalled = run_script(&th, "await new Promise(() => {}); return 1;", json!({}), None).await;
+    let stalled = run_script(
+        &th,
+        "await new Promise(() => {}); return 1;",
+        json!({}),
+        None,
+    )
+    .await;
     ev.record("A10.stalled", "http", stalled.clone());
     assert_eq!(stalled["data"]["state"], "failed", "{stalled}");
     assert_eq!(outcome(&stalled)["completion"], "stalled", "{stalled}");
@@ -771,6 +794,11 @@ return [a.status, b.status, c.error && c.error.code];
         json!(["accepted", "accepted", "limit_exceeded"]),
         "{slots}"
     );
+    for child in children_of(&slots, "exec.process") {
+        if let Some(id) = child["executionId"].as_str() {
+            assert_eq!(settle(&th, id).await["data"]["state"], "cancelled");
+        }
+    }
 
     // --- The in-domain CLI reaches only its own task, through the channel.
     std::fs::copy(env!("CARGO_BIN_EXE_rushdino"), project.join("bin/rushdino")).unwrap();
@@ -817,12 +845,18 @@ return [a.status, b.status, c.error && c.error.code];
     assert_eq!(via_channel["trace"]["principal"], "task");
     assert_eq!(via_channel["data"]["digest"], final_calc);
     let forged = read("forged.json");
-    assert_eq!(forged["trace"]["taskId"], t.id, "the channel, not the env token");
+    assert_eq!(
+        forged["trace"]["taskId"], t.id,
+        "the channel, not the env token"
+    );
     assert_error(&read("admit.json"), "capability_denied");
     assert_error(&read("nested.json"), "capability_denied");
     assert_error(&read("resolve.json"), "unknown_command");
     assert_error(&read("other.json"), "task_not_found");
-    assert!(codes.contains("legacy=") && !codes.contains("legacy=0"), "{codes}");
+    assert!(
+        codes.contains("legacy=") && !codes.contains("legacy=0"),
+        "{codes}"
+    );
 
     // --- Evidence.
     let summary = json!({

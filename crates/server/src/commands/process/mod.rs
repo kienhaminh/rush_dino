@@ -14,6 +14,7 @@ use std::{
 pub use backend::Backend;
 use rushdino_common::commands::{CommandError, ErrorCode};
 use rushdino_security::confinement::{compile, DomainGrant};
+use rushdino_supervisor::channel::{CHANNEL_ENV, CHANNEL_FD};
 use serde_json::{json, Value};
 use sqlx::{sqlite::SqliteRow, Row};
 pub use store::ExecutionStore;
@@ -40,6 +41,16 @@ pub struct ProcessService {
     pub(crate) backend: Backend,
     pub(crate) store: ExecutionStore,
     sessions: sessions::Locks,
+    host: std::sync::OnceLock<std::sync::Weak<super::CommandService>>,
+}
+
+/// What a script execution runs: immutable source and input artifacts and
+/// the limits the worker enforces.
+pub(crate) struct ScriptIntent {
+    pub source_artifact_id: String,
+    pub source_sha256: String,
+    pub input_artifact_id: String,
+    pub limits: Value,
 }
 
 /// A validated launch, ready for intent.
@@ -53,6 +64,8 @@ pub(crate) struct Launch {
     pub session: bool,
     /// The task's own deadline; the execution never outlives it.
     pub task_deadline: chrono::DateTime<chrono::Utc>,
+    /// A script worker runs in its private scratch, not the workspace.
+    pub script: Option<ScriptIntent>,
 }
 
 fn unavailable(detail: impl Into<String>) -> CommandError {
@@ -69,7 +82,13 @@ impl ProcessService {
             backend,
             store,
             sessions: sessions::Locks::default(),
+            host: std::sync::OnceLock::new(),
         }
+    }
+
+    /// The command service domains call back into through their channel.
+    pub(crate) fn attach(&self, host: std::sync::Weak<super::CommandService>) {
+        let _ = self.host.set(host);
     }
 
     /// Settles what a previous server left behind and resumes watching
@@ -109,8 +128,14 @@ impl ProcessService {
                 read_roots.push(root);
             }
         }
+        let script = launch.script.is_some();
+        let (workspace, cwd) = if script {
+            (scratch.clone(), scratch.clone())
+        } else {
+            (launch.workspace.clone(), launch.cwd.clone())
+        };
         let grant = DomainGrant {
-            workspace: launch.workspace.clone(),
+            workspace,
             scratch: scratch.clone(),
             read_roots,
             protected: vec![self.backend.root().to_path_buf()],
@@ -152,6 +177,7 @@ impl ProcessService {
                     deadline_at: &deadline_at,
                     output_max,
                     session_id: session_id.as_deref(),
+                    script: launch.script.as_ref(),
                 },
                 self.backend.config().max_active_per_task,
             )
@@ -167,17 +193,44 @@ impl ProcessService {
             "TMPDIR".into(),
             format!("{}/", scratch.join("tmp").display()),
         );
+        if !script {
+            env.insert(CHANNEL_ENV.into(), CHANNEL_FD.to_string());
+            env.insert(
+                "RUSHDINO_TASK_STATE_DIR".into(),
+                scratch.join("home").display().to_string(),
+            );
+        }
+        let origin = super::channel::Origin {
+            task_id: task.task_id.clone(),
+            execution_id: id.clone(),
+            script,
+        };
+        let channel = match super::channel::open(self.host.get().cloned(), origin) {
+            Ok(channel) => channel,
+            Err(error) => {
+                self.store
+                    .record_outcome(
+                        &id,
+                        "failed",
+                        &json!({"outcome": "refused", "reason": "task_channel"}),
+                    )
+                    .await;
+                let _ = std::fs::remove_dir_all(&scratch);
+                return Err(unavailable(format!("task channel: {error}")));
+            }
+        };
         let started = self
             .backend
-            .request(
+            .start_with_channel(
                 &supervisor,
                 json!({
                     "type": "start",
                     "execution": id,
                     "digest": digest,
                     "domain": domain,
-                    "argv": launch.argv,
-                    "cwd": launch.cwd,
+                    "argv": if script { Vec::new() } else { launch.argv.clone() },
+                    "script": script,
+                    "cwd": cwd,
                     "env": env,
                     "timeout_ms": timeout_ms,
                     "output_max": output_max,
@@ -185,6 +238,7 @@ impl ProcessService {
                     "profile": policy.profile,
                     "grant_sha256": policy.grant_sha256,
                 }),
+                channel,
             )
             .await;
         let helper_sha256 = self.backend.helper_sha256().unwrap_or_default().to_owned();
@@ -233,6 +287,7 @@ impl ProcessService {
         }
         Ok(json!({
             "executionId": id,
+            "kind": if script { "script" } else { "process" },
             "sessionId": session_id,
             "mode": if launch.session { "session" } else { "oneshot" },
             "state": state,
@@ -379,8 +434,22 @@ impl ProcessService {
         }
     }
 
+    /// The snapshot plus, for a script, its mandatory outcome.
+    pub(crate) async fn describe(
+        &self,
+        row: &SqliteRow,
+        offsets: (u64, u64),
+        max: Option<u64>,
+    ) -> Result<Value, CommandError> {
+        let mut snapshot = self.snapshot(row, offsets, max)?;
+        if row.get::<String, _>("kind") == "script" {
+            snapshot["script"] = super::scripts::outcome(self.store.pool(), row).await?;
+        }
+        Ok(snapshot)
+    }
+
     /// The snapshot `execution.get` and `execution.wait` return.
-    pub(crate) fn snapshot(
+    fn snapshot(
         &self,
         row: &SqliteRow,
         offsets: (u64, u64),

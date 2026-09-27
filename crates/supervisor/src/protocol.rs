@@ -96,17 +96,22 @@ pub fn send(stream: &mut impl Write, frame: &Value) -> std::io::Result<()> {
     stream.write_all(&out)
 }
 
-/// One sealed request and its verified reply.
+/// One sealed request and its verified reply. `fd`, if any, follows the
+/// frame on the same connection.
 pub fn request(
     socket: &Path,
     key: &[u8],
     body: Value,
     timeout: Duration,
+    fd: Option<std::os::fd::RawFd>,
 ) -> std::io::Result<Value> {
     let mut stream = UnixStream::connect(socket)?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
     send(&mut stream, &seal(key, body))?;
+    if let Some(fd) = fd {
+        crate::channel::send_fd(&stream, fd)?;
+    }
     let frame = recv(&mut stream).map_err(|error| match error {
         FrameError::Io(error) => error,
         other => std::io::Error::other(other.to_string()),

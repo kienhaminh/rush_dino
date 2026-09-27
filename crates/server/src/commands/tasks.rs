@@ -141,6 +141,17 @@ impl TaskStore {
         binding(&row).map_err(store_error)
     }
 
+    /// The task a domain was launched for, as it stands now.
+    pub(crate) async fn for_domain(&self, task_id: &str) -> Result<TaskBinding, CommandError> {
+        let row = sqlx::query(&format!("{BINDING} WHERE t.id = ?"))
+            .bind(task_id)
+            .fetch_optional(self.pool.as_ref())
+            .await
+            .map_err(store_error)?
+            .ok_or_else(|| task_not_found(task_id))?;
+        binding(&row).map_err(store_error)
+    }
+
     /// The task bound to an assistant run; the first command call of a run
     /// in a project conversation creates it under the agent grant.
     pub async fn for_run(
