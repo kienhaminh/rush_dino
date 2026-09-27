@@ -20,6 +20,7 @@ from s01_policy import profile_text, validate_grant
 
 
 from s01_fixture import ROOT, SCRIPT_DIR, EVIDENCE_ROOT, KEYCHAIN_SOURCE, write_fixture_tree, write_helper_bundle, launch_case
+from s01_packaged import launch_worker, probe_rejection
 
 
 def main():
@@ -30,7 +31,10 @@ def main():
     signal.signal(signal.SIGTERM, interrupt)
     parser = argparse.ArgumentParser()
     parser.add_argument("--evidence-root", type=Path, default=EVIDENCE_ROOT)
+    parser.add_argument("--package", type=Path,
+                        help="S04 package.json: launch every case through the packaged helper")
     args = parser.parse_args()
+    helper_package = json.loads(args.package.read_text()) if args.package else None
     evidence_root = args.evidence_root.resolve()
     evidence_root.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc)
@@ -50,9 +54,14 @@ def main():
         "real_credentials_used": False,
         "production_cli_or_supervisor_exercised": False,
         "fixture_channel_notice": "Task/admin channels below are disposable fixture protocols, not production authentication.",
-        "backend_candidate": "/usr/bin/sandbox-exec with deny-default Seatbelt profiles",
+        "backend_candidate": "/usr/bin/sandbox-exec with deny-default Seatbelt profiles" if helper_package is None
+            else "packaged S04 helper; the helper generates the Seatbelt profile and is the only launcher",
+        "packaged_helper": None if helper_package is None else {
+            "mode": helper_package["mode"], "bundle": helper_package["bundle"], "helper_cdhash": helper_package["helper"]["cdhash"],
+            "helper_sources": helper_package["sources"]},
         "lifetime_gate": "NOT_TESTED_BY_S01; H02 lifetime NO-GO evidence remains authoritative",
-        "replay_command": "python3 scripts/headless-confinement/s01_probe.py",
+        "replay_command": "python3 scripts/headless-confinement/s01_probe.py"
+            + (f" --package {args.package}" if helper_package else ""),
         "result": "IN_PROGRESS",
         "cases": {},
     }
@@ -124,7 +133,7 @@ def main():
         tree["toolchain_file"] = toolchain_header
         tree["tmp"].mkdir()
         tree["cache"].mkdir()
-        app, helper, package = write_helper_bundle(temp_root, clang, sdk, logs)
+        app, helper, fixture_bundle = write_helper_bundle(temp_root, clang, sdk, logs)
         keychain = tree["keychain"]
         keychain_seed = run([str(helper), "seed", str(keychain)], timeout=20,
                             env={"PATH": "/usr/bin:/bin", "HOME": str(host_home),
@@ -141,7 +150,7 @@ def main():
             "baseline_exit": keychain_baseline["exit_code"],
             "baseline_output": keychain_baseline["stdout"].strip(),
         }
-        manifest["packaging"] = package
+        manifest["packaging"] = fixture_bundle
         manifest["helper_sha256"] = sha256(helper)
         manifest["keychain_scope"] = "new disposable keychain with a synthetic-only item"
 
@@ -225,6 +234,22 @@ def main():
             },
         }
         grant_before = sha256(grant_profile)
+        packaged = {"tree": tree, "package": helper_package, "listeners": listeners, "work": temp_root,
+                    "logs": logs, "cleanup_rows": cleanup_rows,
+                    "reads": [app, *tool_roots], "protected": protected_roots}
+
+        def launch(*, label, profile, expected_grant, workload, grant_port=None):
+            if helper_package:
+                row = launch_worker(label=label, helper_path=helper, expected_grant=expected_grant,
+                                    workload=workload, grant_port=grant_port,
+                                    **packaged)
+                for name, text in row.pop("profiles").items():
+                    (evidence / f"helper-{label}-{name}").write_text(text)
+                return row
+            return launch_case(label=label, profile=profile, tree=tree, helper=helper,
+                               listeners=listeners, expected_grant=expected_grant,
+                               workload=workload, evidence_temp=temp_root, logs=logs,
+                               cleanup_rows=cleanup_rows)
         unsupported_results = {}
         for label, unsupported in (
             ("domain", {"kind": "domain", "host": "example.invalid"}),
@@ -234,6 +259,12 @@ def main():
             ("fractional-port", {"kind": "loopback-port", "port": 9.5}),
             ("boolean-port", {"kind": "loopback-port", "port": True}),
         ):
+            if helper_package:
+                row = probe_rejection(label=f"grant-{label}", overrides={"grants": [unsupported]},
+                                      **packaged)
+                unsupported_results[label] = {"rejected": row["passed"], "detail": row["reply"],
+                                              "profile_unchanged": True}
+                continue
             accepted, detail = validate_grant(unsupported)
             unsupported_results[label] = {
                 "rejected": not accepted, "detail": detail,
@@ -242,15 +273,13 @@ def main():
         manifest["cases"]["unsupported_domain_and_proxy_grants"] = result(
             "PASS" if all(item["rejected"] and item["profile_unchanged"]
                           for item in unsupported_results.values()) else "NO-GO",
-            "Fixture policy input validation only; not production grant authorization.",
+            "Fixture policy input validation only; not production grant authorization." if not helper_package
+            else "Each unsupported grant sent to the packaged helper; no prepare record and no workload marker.",
             unsupported_results)
 
         initial_counts = listeners.counts()
-        default_run = launch_case(label="default-deny-workload", profile=default_profile,
-                                  tree=tree, helper=helper, listeners=listeners,
-                                  expected_grant=False, workload=True,
-                                  evidence_temp=temp_root, logs=logs,
-                                  cleanup_rows=cleanup_rows)
+        default_run = launch(label="default-deny-workload", profile=default_profile,
+                             expected_grant=False, workload=True)
         default_counts = listeners.counts()
         default_deltas = {key: default_counts[key] - initial_counts[key]
                           for key in initial_counts}
@@ -290,11 +319,9 @@ def main():
              "child_result": (default_worker.get("child") or {}).get("keychain")})
 
         grant_start_counts = listeners.counts()
-        grant_run = launch_case(label="narrow-loopback-grant", profile=grant_profile,
-                                tree=tree, helper=helper, listeners=listeners,
-                                expected_grant=True, workload=False,
-                                evidence_temp=temp_root, logs=logs,
-                                cleanup_rows=cleanup_rows)
+        grant_run = launch(label="narrow-loopback-grant", profile=grant_profile,
+                           expected_grant=True, workload=False,
+                           grant_port=listeners.granted_port)
         grant_end_counts = listeners.counts()
         grant_deltas = {key: grant_end_counts[key] - grant_start_counts[key]
                         for key in grant_start_counts}
@@ -311,52 +338,76 @@ def main():
              "launcher_status": grant_run["launcher"].get("status"),
              "policy_sha256": sha256(grant_profile)})
 
-        failures = evidence / "invalid-profile.sb"
-        failures.write_text("(version 1)\n(deny default\n")
-        invalid_run = launch_case(label="invalid-profile", profile=failures, tree=tree,
-                                  helper=helper, listeners=listeners, expected_grant=False,
-                                  workload=False, evidence_temp=temp_root, logs=logs,
-                                  cleanup_rows=cleanup_rows)
-        missing_profile_run = launch_case(
-            label="missing-profile", profile=temp_root / "missing-profile.sb", tree=tree,
-            helper=helper, listeners=listeners, expected_grant=False, workload=False,
-            evidence_temp=temp_root, logs=logs, cleanup_rows=cleanup_rows)
-        missing_run = launch_case(label="missing-backend", profile=default_profile, tree=tree,
-                                  helper=helper, listeners=listeners, expected_grant=False,
-                                  workload=False, evidence_temp=temp_root, logs=logs,
-                                  cleanup_rows=cleanup_rows,
-                                  backend=str(temp_root / "missing-sandbox-backend"))
-        missing_helper_run = launch_case(
-            label="missing-helper", profile=default_profile, tree=tree, helper=helper,
-            listeners=listeners, expected_grant=False, workload=False,
-            evidence_temp=temp_root, logs=logs, cleanup_rows=cleanup_rows,
-            required_helper=str(temp_root / "missing-required-helper"))
-        handshake_run = launch_case(label="incompatible-admin-handshake", profile=default_profile,
-                                    tree=tree, helper=helper, listeners=listeners,
-                                    expected_grant=False, workload=False,
-                                    evidence_temp=temp_root, logs=logs,
-                                    cleanup_rows=cleanup_rows, protocol=999)
-        fail_closed_rows = {
-            "invalid_profile": invalid_run,
-            "missing_profile": missing_profile_run,
-            "missing_backend": missing_run,
-            "missing_helper": missing_helper_run,
-            "incompatible_handshake": handshake_run,
-        }
-        fail_closed = {}
-        for name, case in fail_closed_rows.items():
-            fail_closed[name] = {
-                "status": case["launcher"].get("status"),
-                "reason": case["launcher"].get("reason"),
-                "workload_started": case["launcher"].get("workload_started"),
-                "marker_exists": case["marker_exists"],
-                "passed": case["launcher"].get("status") == "sandbox_unavailable"
-                    and case["launcher"].get("workload_started") is False
-                    and not case["marker_exists"],
+        if helper_package:
+            missing_package = {**helper_package, "helper": {**helper_package["helper"],
+                                                     "path": str(temp_root / "missing-helper")}}
+            fail_closed = {
+                "invalid_profile": probe_rejection(label="invalid-profile",
+                                                   fault="supervisor-bad-profile", **packaged),
+                "missing_actor": probe_rejection(label="missing-actor",
+                                                 fault="supervisor-missing-actor", **packaged),
+                "missing_helper": probe_rejection(label="missing-helper",
+                                                  package_override=missing_package, **packaged),
+                "incompatible_handshake": probe_rejection(label="incompatible-handshake",
+                                                          fault="helper-protocol-mismatch", **packaged),
+                "grant_covers_helper_home": probe_rejection(
+                    label="helper-home-grant", **packaged,
+                    overrides={"write_paths": [str(tree["project"]),
+                                               str(temp_root / "helper-helper-home-grant")]}),
+                "grant_inside_helper_home": probe_rejection(
+                    label="helper-journal-grant", **packaged,
+                    overrides={"read_paths": [str(temp_root / "helper-helper-journal-grant" / "journal.jsonl")]}),
+                "relative_grant": probe_rejection(label="relative-grant", **packaged,
+                                                  overrides={"write_paths": ["relative/project"]}),
             }
+        else:
+            failures = evidence / "invalid-profile.sb"
+            failures.write_text("(version 1)\n(deny default\n")
+            invalid_run = launch_case(label="invalid-profile", profile=failures, tree=tree,
+                                      helper=helper, listeners=listeners, expected_grant=False,
+                                      workload=False, evidence_temp=temp_root, logs=logs,
+                                      cleanup_rows=cleanup_rows)
+            missing_profile_run = launch_case(
+                label="missing-profile", profile=temp_root / "missing-profile.sb", tree=tree,
+                helper=helper, listeners=listeners, expected_grant=False, workload=False,
+                evidence_temp=temp_root, logs=logs, cleanup_rows=cleanup_rows)
+            missing_run = launch_case(label="missing-backend", profile=default_profile, tree=tree,
+                                      helper=helper, listeners=listeners, expected_grant=False,
+                                      workload=False, evidence_temp=temp_root, logs=logs,
+                                      cleanup_rows=cleanup_rows,
+                                      backend=str(temp_root / "missing-sandbox-backend"))
+            missing_helper_run = launch_case(
+                label="missing-helper", profile=default_profile, tree=tree, helper=helper,
+                listeners=listeners, expected_grant=False, workload=False,
+                evidence_temp=temp_root, logs=logs, cleanup_rows=cleanup_rows,
+                required_helper=str(temp_root / "missing-required-helper"))
+            handshake_run = launch_case(label="incompatible-admin-handshake", profile=default_profile,
+                                        tree=tree, helper=helper, listeners=listeners,
+                                        expected_grant=False, workload=False,
+                                        evidence_temp=temp_root, logs=logs,
+                                        cleanup_rows=cleanup_rows, protocol=999)
+            fail_closed_rows = {
+                "invalid_profile": invalid_run,
+                "missing_profile": missing_profile_run,
+                "missing_backend": missing_run,
+                "missing_helper": missing_helper_run,
+                "incompatible_handshake": handshake_run,
+            }
+            fail_closed = {}
+            for name, case in fail_closed_rows.items():
+                fail_closed[name] = {
+                    "status": case["launcher"].get("status"),
+                    "reason": case["launcher"].get("reason"),
+                    "workload_started": case["launcher"].get("workload_started"),
+                    "marker_exists": case["marker_exists"],
+                    "passed": case["launcher"].get("status") == "sandbox_unavailable"
+                        and case["launcher"].get("workload_started") is False
+                        and not case["marker_exists"],
+                }
         fail_closed_prod = result(
             "PASS" if all(item["passed"] for item in fail_closed.values()) else "NO-GO",
-            "Actual Seatbelt profile preflight plus fixture-only backend and protocol failures. Production error mapping is not exercised.",
+            "Actual Seatbelt profile preflight plus fixture-only backend and protocol failures. Production error mapping is not exercised."
+            if not helper_package else "Packaged helper faults (invalid profile, missing actor, protocol mismatch), missing helper, and grants that are relative or cover the helper home: no prepare record, no workload marker.",
             fail_closed)
         manifest["cases"]["fail_closed_preflight_no_workload_marker"] = fail_closed_prod
 
@@ -468,6 +519,8 @@ def main():
             f"Run: `{run_id}`",
             f"Host: {manifest.get('host', {}).get('product')} / {manifest.get('host', {}).get('machine')}",
             f"Backend: `{manifest.get('backend', {}).get('path', 'unavailable')}`",
+            *([f"Launcher: packaged helper `{helper_package['bundle']}` ({helper_package['mode']}, cdhash `{helper_package['helper']['cdhash']}`)"]
+              if helper_package else []),
             f"Overall: **{manifest['result']}**",
             "",
             "Task/admin channels are disposable fixture protocols. No production CLI or Supervisor was exercised.",
@@ -482,7 +535,7 @@ def main():
             "",
             f"Outer fixture cleanup: **{manifest.get('outer_harness_cleanup', {}).get('status', 'unknown')}**; this is recorded separately from sandbox behavior.",
             "",
-            "Replay: `python3 scripts/headless-confinement/s01_probe.py`",
+            f"Replay: `{manifest['replay_command']}`",
             "",
         ])
         (evidence / "summary.md").write_text("\n".join(summary_lines))

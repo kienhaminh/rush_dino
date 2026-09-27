@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Run the S04 qualification: package per signing mode, identity + measurements, S02/S03 replays, S01 host rerun."""
+"""Run the S04 qualification: package per signing mode, identity + measurements, S02/S03 replays, S01 through the
+packaged helper, S01 host rerun."""
 
 import argparse
 import datetime
@@ -51,7 +52,7 @@ def main():
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     out = EVIDENCE / f"run-{stamp}"
     out.mkdir(parents=True)
-    summary = {"gate": "S04 packaged Supervisor qualification", "modes": {}, "developer_id": "HARNESS_LIMITED",
+    summary = {"gate": "S04 packaged Supervisor qualification", "modes": {}, "distribution": "adhoc",
                "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip(),
                "dirty": bool(subprocess.check_output(["git", "status", "--porcelain", "--", "scripts"], cwd=REPO,
                                                      text=True).strip())}
@@ -76,6 +77,9 @@ def main():
                "LABEL_PREBUILT_ACTOR": package["actor"]["path"]}
         steps["s02_gate2_replay"] = run([sys.executable, LIFETIME / "label" / "gate2.py", "--output",
                                          target / "gate2"], env=env, log=target / "gate2.log")
+        steps["s01_packaged"] = run([sys.executable, REPO / "scripts/headless-confinement/s01_probe.py",
+                                     "--package", manifest, "--evidence-root", target / "s01-packaged"],
+                                    log=target / "s01-packaged.log")
         summary["modes"][mode] = steps
         (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     if not args.skip_s01:
