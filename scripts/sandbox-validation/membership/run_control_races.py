@@ -14,7 +14,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from gate2_support import HERE, REPO, Run, compress_logs, digest, effect, json_lines, token_csv, write_json
+from support import HERE, REPO, Run, compress_logs, digest, effect, json_lines, token_csv, write_json
 
 CASES = ("api-faults", "race", "sigcont", "noise", "adoption", "delegation", "extension", "compatibility")
 
@@ -142,7 +142,7 @@ def adoption(run, args, fault):
     stdout = (run.work / "owners.stdout").open("w")
     stderr = (run.work / "owners.stderr").open("w")
     run.files.extend([stdout, stderr])
-    argv = [sys.executable, HERE / "gate2_owner.py", "controller", metadata]
+    argv = [sys.executable, HERE / "owner.py", "controller", metadata]
     controller = subprocess.Popen(list(map(str, argv)), stdout=stdout, stderr=stderr, env=run.env,
                                   stdin=subprocess.DEVNULL, start_new_session=True)
     run.owned.append(controller)
@@ -267,7 +267,7 @@ def compatibility(run, args):
 
 
 def profile_for_swift(run, domain, swift):
-    from gate2_support import profile
+    from support import profile
     toolchain = next((p for p in Path(swift).parents if p.suffix == ".app"), Path(swift).parents[2])
     return profile(swift, run.work, domain["label"]) + (
         f"(allow file-read* file-map-executable (subpath {json.dumps(str(toolchain))}) "
@@ -344,14 +344,14 @@ def main():
         if source.suffix in (".c", ".py"):
             shutil.copy2(source, source_dir / source.name)
     sources = {p.name: digest(p) for p in sorted(source_dir.iterdir())}
-    if not {"gate2.py", "gate2_support.py", "gate2_owner.py", "label_scan.c", "label_workload.c", "label_scan_faults.c"} <= sources.keys():
+    if not {"run_control_races.py", "support.py", "owner.py", "label_scan.c", "label_workload.c", "label_scan_faults.c"} <= sources.keys():
         raise RuntimeError("incomplete source snapshot")
     manifest = {"gate": "S02 Seatbelt-label gate 2", "decision": "HARNESS_LIMITED", "sources": sources,
                 "scope": "bounded fixture evidence; not production Supervisor or distribution qualification",
                 "host": {"macos": platform.mac_ver()[0], "machine": platform.machine()},
                 "bounds": {"stop_seconds": 5, "observe_seconds": 5, "memory_mb": args.memory_mb,
                            "repetitions": args.repetitions, "workload_seconds": 30},
-                "replay": ["python3", str(HERE / "gate2.py"), *sys.argv[1:]], "results": [], "work": str(work)}
+                "replay": ["python3", str(HERE / "run_control_races.py"), *sys.argv[1:]], "results": [], "work": str(work)}
     manifest["host"]["build"] = subprocess.check_output(["sw_vers", "-buildVersion"], text=True).strip()
     manifest["host"]["sdk"] = subprocess.check_output(["xcrun", "--show-sdk-version"], text=True).strip()
     interrupted = False

@@ -19,10 +19,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from s04 import REPO, Helper, digest, loadavg  # noqa: E402
+from run_identity_and_perf import REPO, Helper, digest, loadavg  # noqa: E402
 
 EVIDENCE = REPO / ".scratch/seatbelt-supervisor/validation/h02"
-CONFINEMENT = REPO / "scripts/headless-confinement"
+CONFINEMENT = REPO / "scripts/sandbox-validation/confinement"
 STOP_BOUND, OBSERVE, BACKSTOP = 5.0, 5.0, 30.0
 DENIED = {1}
 L06_CASES = ("cancel-1", "cancel-2", "cancel-3", "deadline", "supervisor-loss", "drain")
@@ -519,7 +519,7 @@ def run_mode(mode, out, cases, skip_replays):
     package_dir = Path(f"/private/tmp/rushdino-h02-package-{mode}")
     if package_dir.exists():
         shutil.rmtree(package_dir)
-    built = sh([sys.executable, HERE / "package.py", "--mode", mode, "--out", package_dir])
+    built = sh([sys.executable, HERE / "build_bundle.py", "--mode", mode, "--out", package_dir])
     if built.returncode:
         return {"verdict": "HARNESS_LIMITED", "package_error": built.stderr[-2000:]}
     manifest = package_dir / "package.json"
@@ -560,10 +560,10 @@ def run_mode(mode, out, cases, skip_replays):
             summary["retained_work"] = str(work)
     if not skip_replays:
         env = {**os.environ, "S03_PACKAGE_MANIFEST": str(manifest)}
-        summary["s03_replay"] = replay([sys.executable, HERE.parent / "supervisor" / "s03.py", "--output",
+        summary["s03_replay"] = replay([sys.executable, HERE.parent / "lifetime" / "run_fault_suite.py", "--output",
                                         target / "s03"], target / "s03.log", env)
         summary["s03_replay"]["result"] = s03_verdict(target / "s03")
-        summary["s04_identity_replay"] = replay([sys.executable, HERE / "s04.py", "--package", manifest,
+        summary["s04_identity_replay"] = replay([sys.executable, HERE / "run_identity_and_perf.py", "--package", manifest,
                                                  "--section", "identity", "--output", target / "s04-identity"],
                                                 target / "s04-identity.log")
         ident = target / "s04-identity" / "manifest.json"
@@ -584,7 +584,7 @@ def main():
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     out = (args.output or EVIDENCE / f"run-{stamp}").resolve()
     out.mkdir(parents=True)
-    sources = [Path(__file__), HERE / "h02_probe.c", HERE / "s04.py", HERE / "package.py", HERE / "src" / "main.rs",
+    sources = [Path(__file__), HERE / "h02_probe.c", HERE / "run_identity_and_perf.py", HERE / "build_bundle.py", HERE / "src" / "main.rs",
                HERE / "src" / "protocol.rs", CONFINEMENT / "keychain_probe.c"]
     summary = {"gate": "H02 L06/L14 through the packaged S04 Supervisor",
                "commit": sh(["git", "rev-parse", "HEAD"], cwd=REPO).stdout.strip(),

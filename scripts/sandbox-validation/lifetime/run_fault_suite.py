@@ -19,9 +19,9 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "label"))
+sys.path.insert(0, str(HERE.parent / "membership"))
 sys.path.insert(0, str(HERE))
-from gate2_support import REPO, Run, compress_logs, digest, effect, write_json  # noqa: E402
+from support import REPO, Run, compress_logs, digest, effect, write_json  # noqa: E402
 import socket  # noqa: E402
 import struct  # noqa: E402
 
@@ -967,8 +967,8 @@ def main():
     work = Path(tempfile.mkdtemp(prefix="rushdino-s03-", dir="/private/tmp"))
     sources = out / "sources"
     sources.mkdir()
-    for path in [*HERE.glob("*.py"), HERE.parent / "label" / "label_scan.c", HERE.parent / "label" / "label_workload.c",
-                 HERE.parent / "label" / "gate2_support.py"]:
+    for path in [*HERE.glob("*.py"), HERE.parent / "membership" / "label_scan.c", HERE.parent / "membership" / "label_workload.c",
+                 HERE.parent / "membership" / "support.py"]:
         shutil.copy2(path, sources / path.name)
     manifest = {"gate": "S03 separate Supervisor", "s02_base": S02_BASE,
                 "sources": {p.name: digest(p) for p in sorted(sources.iterdir())},
@@ -976,7 +976,7 @@ def main():
                          "build": subprocess.check_output(["sw_vers", "-buildVersion"], text=True).strip()},
                 "limits": {"stop_seconds": STOP_BOUND, "observe_seconds": OBSERVE_SECONDS, "heartbeat_seconds": 2,
                            "absent_seconds": 6, "grace_seconds": 0},
-                "replay": ["python3", str(HERE / "s03.py"), *sys.argv[1:]], "results": [],
+                "replay": ["python3", str(HERE / "run_fault_suite.py"), *sys.argv[1:]], "results": [],
                 "package": json.loads(Path(PACKAGE).read_text()) if PACKAGE else None}
     for case in CASES if "all" in args.case else args.case:
         result = execute(case, out / case, work / case)

@@ -19,10 +19,10 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "label"))
-sys.path.insert(0, str(HERE.parent / "supervisor"))
+sys.path.insert(0, str(HERE.parent / "membership"))
+sys.path.insert(0, str(HERE.parent / "lifetime"))
 from controller import Unavailable, verify_helper  # noqa: E402
-from gate2_support import REPO, profile  # noqa: E402
+from support import REPO, profile  # noqa: E402
 from protocol import request  # noqa: E402
 
 TASK = "task-a"
@@ -374,7 +374,7 @@ def controller_start(package, home, env=None):
 
 
 def run_controller(home, manifest, env=None):
-    proc = subprocess.run([sys.executable, str(HERE.parent / "supervisor" / "controller.py"), "--home", str(home),
+    proc = subprocess.run([sys.executable, str(HERE.parent / "lifetime" / "controller.py"), "--home", str(home),
                            "--task", TASK, "--scan", "/nonexistent", "--actor", "/nonexistent",
                            "--package-manifest", str(manifest)], input='{"op": "info"}\n', capture_output=True,
                           text=True, timeout=30, env=env)
@@ -514,7 +514,7 @@ def rescue(work):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--package", required=True, help="package.json from package.py")
+    parser.add_argument("--package", required=True, help="package.json from build_bundle.py")
     parser.add_argument("--section", choices=("all", "identity", "launch", "resources", "throughput", "build"),
                         nargs="+", default=["all"])
     parser.add_argument("--output", type=Path)
@@ -531,9 +531,9 @@ def main():
                          "sdk": subprocess.check_output(["xcrun", "--show-sdk-version"], text=True).strip(),
                          "cpu": subprocess.check_output(["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"],
                                                         text=True).strip()},
-                "sources": {p.name: digest(p) for p in [Path(__file__), HERE.parent / "supervisor" / "controller.py",
-                                                        HERE.parent / "supervisor" / "protocol.py",
-                                                        HERE.parent / "label" / "gate2_support.py"]},
+                "sources": {p.name: digest(p) for p in [Path(__file__), HERE.parent / "lifetime" / "controller.py",
+                                                        HERE.parent / "lifetime" / "protocol.py",
+                                                        HERE.parent / "membership" / "support.py"]},
                 "replay": ["python3", str(Path(__file__)), *sys.argv[1:]], "results": {}}
     try:
         for section in sections:

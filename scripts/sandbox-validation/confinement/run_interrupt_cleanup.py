@@ -12,8 +12,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from s01_evidence import digest_tree
-from s01_fixture import EVIDENCE_ROOT, ROOT, SCRIPT_DIR
+from evidence import digest_tree
+from fixture import EVIDENCE_ROOT, ROOT, SCRIPT_DIR
 
 
 def main():
@@ -25,7 +25,7 @@ def main():
     before_evidence = set(evidence_root.iterdir())
     before_roots = set(Path("/private/tmp").glob("rushdino-s01-*"))
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    argv = [sys.executable, str(SCRIPT_DIR / "s01_probe.py"),
+    argv = [sys.executable, str(SCRIPT_DIR / "run_confinement.py"),
             "--evidence-root", str(evidence_root)]
     marker = None
     control = tempfile.TemporaryDirectory(prefix="rushdino-s01-control-")

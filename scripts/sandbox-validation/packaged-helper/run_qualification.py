@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-LIFETIME = HERE.parent
+SUITES = HERE.parent
 REPO = HERE.parents[2]
 EVIDENCE = REPO / ".scratch/seatbelt-supervisor/validation/s04"
 
@@ -62,28 +62,28 @@ def main():
         package_dir = Path(f"/private/tmp/rushdino-s04-package-{mode}")
         if package_dir.exists():
             shutil.rmtree(package_dir)
-        steps = {"package": run([sys.executable, HERE / "package.py", "--mode", mode, "--out", package_dir],
+        steps = {"package": run([sys.executable, HERE / "build_bundle.py", "--mode", mode, "--out", package_dir],
                                 log=target / "package.log")}
         manifest = package_dir / "package.json"
         shutil.copy2(manifest, target / "package.json")
         package = json.loads(manifest.read_text())
         steps["quiet_wait"] = wait_quiet()
-        steps["s04"] = run([sys.executable, HERE / "s04.py", "--package", manifest, "--output", target / "s04"],
+        steps["s04"] = run([sys.executable, HERE / "run_identity_and_perf.py", "--package", manifest, "--output", target / "s04"],
                            log=target / "s04.log")
         env = {**os.environ, "S03_PACKAGE_MANIFEST": str(manifest)}
-        steps["s03_replay"] = run([sys.executable, LIFETIME / "supervisor" / "s03.py", "--output", target / "s03"],
+        steps["s03_replay"] = run([sys.executable, SUITES / "lifetime" / "run_fault_suite.py", "--output", target / "s03"],
                                   env=env, log=target / "s03.log")
         env = {**os.environ, "LABEL_PREBUILT_SCAN": package["scan"]["path"],
                "LABEL_PREBUILT_ACTOR": package["actor"]["path"]}
-        steps["s02_gate2_replay"] = run([sys.executable, LIFETIME / "label" / "gate2.py", "--output",
+        steps["s02_gate2_replay"] = run([sys.executable, SUITES / "membership" / "run_control_races.py", "--output",
                                          target / "gate2"], env=env, log=target / "gate2.log")
-        steps["s01_packaged"] = run([sys.executable, REPO / "scripts/headless-confinement/s01_probe.py",
+        steps["s01_packaged"] = run([sys.executable, REPO / "scripts/sandbox-validation/confinement/run_confinement.py",
                                      "--package", manifest, "--evidence-root", target / "s01-packaged"],
                                     log=target / "s01-packaged.log")
         summary["modes"][mode] = steps
         (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     if not args.skip_s01:
-        summary["s01_host_rerun"] = run([sys.executable, REPO / "scripts/headless-confinement/s01_probe.py",
+        summary["s01_host_rerun"] = run([sys.executable, REPO / "scripts/sandbox-validation/confinement/run_confinement.py",
                                          "--evidence-root", out / "s01"], log=out / "s01.log")
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     (out / "SHA256SUMS").write_text("".join(f"{digest(p)}  {p.relative_to(out)}\n" for p in sorted(out.rglob("*"))

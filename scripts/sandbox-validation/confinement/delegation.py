@@ -2,7 +2,7 @@
 
 import time
 
-from s01_evidence import run
+from evidence import run
 
 
 class DelegationFixture:

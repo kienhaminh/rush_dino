@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-LABEL = HERE.parent / "label"
+LABEL = HERE.parent / "membership"
 BUNDLE_ID = "org.rushdino.validation.s04"
 
 

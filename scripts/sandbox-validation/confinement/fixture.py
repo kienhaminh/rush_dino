@@ -13,14 +13,14 @@ import sys
 import time
 from pathlib import Path
 
-from s01_evidence import rescue_group, run, sha256
+from evidence import rescue_group, run, sha256
 
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 SCRIPT_DIR = Path(__file__).resolve().parent
 EVIDENCE_ROOT = ROOT / ".scratch/seatbelt-supervisor/validation/s01"
-LAUNCHER = SCRIPT_DIR / "s01_launch.py"
-WORKER = SCRIPT_DIR / "s01_worker.py"
+LAUNCHER = SCRIPT_DIR / "direct_launcher.py"
+WORKER = SCRIPT_DIR / "worker.py"
 KEYCHAIN_SOURCE = SCRIPT_DIR / "keychain_probe.c"
 TASK_TOKEN = b"S01_SYNTHETIC_TASK_CHANNEL_ONLY"
 ADMIN_TOKEN = b"S01_SYNTHETIC_ADMIN_CHANNEL_ONLY"
