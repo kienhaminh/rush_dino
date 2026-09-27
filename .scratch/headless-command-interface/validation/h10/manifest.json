@@ -6,7 +6,7 @@
   ],
   "arch": "aarch64",
   "backend": "process_supervisor (Seatbelt)",
-  "commit": "e2b94e4248092c4d47ef78e63184b268e987e81d",
+  "commit": "ef7c3ae84286178366e630c4ff07e52f21a69660",
   "llm": "recorded /v1/chat/completions",
   "os": "macos",
   "scenario": "H10 durable command approvals (A13, A14, A08)",
