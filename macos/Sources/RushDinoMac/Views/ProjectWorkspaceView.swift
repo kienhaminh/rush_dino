@@ -49,6 +49,7 @@ struct ProjectWorkspaceView: View {
                         ProjectCapsSection(store: store, project: project)
                         foldersSection
                         ProjectSpecsSection(store: store, projectID: projectID)
+                        ProjectPinsSection(store: store, projectID: projectID)
                         activitySection
                         plansSection(project)
                     }

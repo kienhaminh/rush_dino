@@ -96,3 +96,9 @@ public enum LineDiff {
         return out
     }
 }
+
+public struct PinnedDocuments: Decodable, Sendable {
+    public let items: [String]
+    public let estimatedTokens: Int
+    public let capTokens: Int
+}
