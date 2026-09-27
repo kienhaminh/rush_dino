@@ -339,6 +339,11 @@ fn recv_with_fd(conn: &mut UnixStream) -> Result<(Value, Option<OwnedFd>), proto
     Ok((value, fds.pop()))
 }
 
+fn canonical(path: &Path) -> bool {
+    let existing = path.ancestors().find(|a| a.symlink_metadata().is_ok());
+    existing.is_some_and(|a| fs::canonicalize(a).is_ok_and(|c| c == a))
+}
+
 fn path_list(msg: &Value, key: &str) -> Option<Vec<String>> {
     match msg.get(key) {
         None => Some(vec![]),
@@ -348,9 +353,9 @@ fn path_list(msg: &Value, key: &str) -> Option<Vec<String>> {
                 let path = item.as_str()?;
                 (path.starts_with('/')
                     && path.len() <= 512
-                    && !path.split('/').any(|c| c == "..")
-                    && path != "/")
-                    .then(|| path.to_string())
+                    && path[1..].split('/').all(|c| !["", ".", ".."].contains(&c))
+                    && canonical(Path::new(path)))
+                .then(|| path.to_string())
             })
             .collect(),
         _ => None,

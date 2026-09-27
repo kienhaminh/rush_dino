@@ -359,6 +359,12 @@ def main():
                     overrides={"read_paths": [str(temp_root / "helper-helper-journal-grant" / "journal.jsonl")]}),
                 "relative_grant": probe_rejection(label="relative-grant", **packaged,
                                                   overrides={"write_paths": ["relative/project"]}),
+                "non_canonical_protected_path": probe_rejection(
+                    label="non-canonical-protected", **packaged,
+                    overrides={"protected_paths": ["/tmp" + str(tree["runtime_home"]).removeprefix("/private/tmp")]}),
+                "non_canonical_write_grant": probe_rejection(
+                    label="non-canonical-write", **packaged,
+                    overrides={"write_paths": [str(tree["project"]) + "/./"]}),
             }
         else:
             failures = evidence / "invalid-profile.sb"
@@ -407,7 +413,7 @@ def main():
         fail_closed_prod = result(
             "PASS" if all(item["passed"] for item in fail_closed.values()) else "NO-GO",
             "Actual Seatbelt profile preflight plus fixture-only backend and protocol failures. Production error mapping is not exercised."
-            if not helper_package else "Packaged helper faults (invalid profile, missing actor, protocol mismatch), missing helper, and grants that are relative or cover the helper home: no prepare record, no workload marker.",
+            if not helper_package else "Packaged helper faults (invalid profile, missing actor, protocol mismatch), missing helper, and grants or protected paths that are relative, non-canonical or cover the helper home: no prepare record, no workload marker.",
             fail_closed)
         manifest["cases"]["fail_closed_preflight_no_workload_marker"] = fail_closed_prod
 
