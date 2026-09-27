@@ -164,7 +164,7 @@ pub(super) fn relative(root: &Path, path: &Path) -> Result<String> {
 }
 
 /// Tracked and untracked-but-not-ignored files, or `None` outside a Git work tree.
-fn git_listed(root: &Path) -> Result<Option<BTreeSet<String>>> {
+pub fn git_listed(root: &Path) -> Result<Option<BTreeSet<String>>> {
     let inside = git(root, &["rev-parse", "--is-inside-work-tree"])?;
     if !inside.status.success() || String::from_utf8_lossy(&inside.stdout).trim() != "true" {
         return Ok(None);

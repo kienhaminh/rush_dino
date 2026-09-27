@@ -499,6 +499,10 @@ pub async fn delete_project(
     if result.rows_affected() == 0 {
         return Err(AppError::NotFound(format!("project {id} not found")));
     }
+    sqlx::query("DELETE FROM library_fts WHERE project_id = ?")
+        .bind(&id)
+        .execute(pool.as_ref())
+        .await?;
     Ok(Json(json!({ "ok": true })))
 }
 

@@ -18,8 +18,33 @@ impl crate::engine::AgentEngine {
         .await
     }
 
+    /// The prompt a conversation's next Epoch would freeze, with its Project's
+    /// Pinned Documents.
+    async fn conversation_snapshot(
+        &self,
+        conversation_id: &str,
+        variant: PromptVariant,
+    ) -> EpochSnapshot {
+        let mut snapshot = self.current_epoch_snapshot(variant).await;
+        let project = self
+            .conversation
+            .get_conversation(conversation_id)
+            .await
+            .ok()
+            .and_then(|conversation| conversation.project_id);
+        if let Some(project) = project {
+            match self.pins.layer(&project).await {
+                Ok(pinned) => snapshot.layers.pinned = pinned,
+                Err(error) => tracing::warn!(project, "pinned documents: {error}"),
+            }
+        }
+        snapshot
+    }
+
     pub(crate) async fn conversation_epoch(&self, conversation_id: &str) -> Result<Epoch> {
-        let fresh = self.current_epoch_snapshot(PromptVariant::Operator).await;
+        let fresh = self
+            .conversation_snapshot(conversation_id, PromptVariant::Operator)
+            .await;
         self.epochs
             .conversation_epoch(conversation_id, PromptVariant::Operator, fresh)
             .await
@@ -32,7 +57,7 @@ impl crate::engine::AgentEngine {
         let variant = binding
             .as_ref()
             .map_or(PromptVariant::Operator, |binding| binding.variant);
-        let fresh = self.current_epoch_snapshot(variant).await;
+        let fresh = self.conversation_snapshot(conversation_id, variant).await;
         let epoch = self
             .epochs
             .rebind_conversation(conversation_id, variant, fresh)
@@ -57,7 +82,9 @@ impl crate::engine::AgentEngine {
                 pending_changes: false,
             });
         };
-        let fresh = self.current_epoch_snapshot(binding.variant).await;
+        let fresh = self
+            .conversation_snapshot(conversation_id, binding.variant)
+            .await;
         Ok(EpochStatus {
             pending_changes: fresh.digest() != binding.epoch.digest,
             epoch_id: Some(binding.epoch.id),

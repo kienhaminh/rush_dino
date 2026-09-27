@@ -1,0 +1,92 @@
+use std::{path::PathBuf, sync::Arc};
+
+use async_trait::async_trait;
+use serde_json::Value;
+
+use rushdino_common::{AppError, Result};
+
+use crate::{
+    library::Library, project_scope, tool_registry::Tool,
+    tools::bash::current_tool_execution_context,
+};
+
+/// A file tool that refuses paths reaching another Project's Library.
+pub struct LibraryGuard {
+    inner: Arc<dyn Tool>,
+    library: Arc<Library>,
+    home: PathBuf,
+}
+
+impl LibraryGuard {
+    pub fn wrap(inner: impl Tool + 'static, library: Arc<Library>, home: PathBuf) -> Self {
+        Self {
+            inner: Arc::new(inner),
+            library,
+            home,
+        }
+    }
+
+    fn walks(&self) -> bool {
+        matches!(self.inner.name(), "glob" | "grep")
+    }
+
+    fn target(&self, args: &Value) -> PathBuf {
+        let base = if self.walks() {
+            current_tool_execution_context()
+                .and_then(|ctx| ctx.workspace_override)
+                .unwrap_or_else(|| self.home.clone())
+        } else {
+            self.home.clone()
+        };
+        match args.get("path").and_then(Value::as_str) {
+            Some(path) if PathBuf::from(path).is_absolute() => PathBuf::from(path),
+            Some(path) => base.join(path),
+            None => base,
+        }
+    }
+}
+
+#[async_trait]
+impl Tool for LibraryGuard {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+
+    fn description(&self) -> &str {
+        self.inner.description()
+    }
+
+    fn parameters(&self) -> Value {
+        self.inner.parameters()
+    }
+
+    fn max_calls_per_turn(&self) -> Option<usize> {
+        self.inner.max_calls_per_turn()
+    }
+
+    async fn execute(&self, args: Value) -> Result<String> {
+        let writes = matches!(self.inner.name(), "write" | "edit");
+        if writes && crate::specs::protected(&self.home, &self.target(&args)) {
+            return Err(AppError::Validation(
+                "approved Spec files are read-only; change a Spec with the spec tool's draft \
+                 and submit actions"
+                    .to_owned(),
+            ));
+        }
+        if let Some(scope) = project_scope::current() {
+            let target = self.target(&args);
+            if let Some(owner) = self
+                .library
+                .foreign_owner(&scope, &target, self.walks())
+                .await?
+            {
+                return Err(AppError::Validation(format!(
+                    "{} reaches the Library of Project {owner}, which this Project cannot access; \
+                     pass a path inside this Project",
+                    target.display()
+                )));
+            }
+        }
+        self.inner.execute(args).await
+    }
+}

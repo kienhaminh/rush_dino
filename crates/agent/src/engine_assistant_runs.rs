@@ -242,18 +242,30 @@ impl crate::engine::AgentEngine {
                     Some(conversation_id.clone()),
                 ),
             };
+            let scope = match self.conversation.get_conversation(&conversation_id).await {
+                Ok(conversation) => Some(crate::project_scope::of_conversation(
+                    conversation.project_id,
+                )),
+                Err(err) => {
+                    tracing::warn!(run_id = %run_id, "run conversation lookup failed: {err}");
+                    None
+                }
+            };
             let result = crate::spend::scoped(
                 spend.clone(),
-                self.execute_assistant_with_runtime(
-                    &run_id,
-                    &session_id,
-                    &conversation_id,
-                    &user_input,
-                    provider_override,
-                    &job.provider_name,
-                    &model,
-                    thinking_level_override,
-                    ws_event_tx.clone(),
+                crate::project_scope::within(
+                    scope,
+                    self.execute_assistant_with_runtime(
+                        &run_id,
+                        &session_id,
+                        &conversation_id,
+                        &user_input,
+                        provider_override,
+                        &job.provider_name,
+                        &model,
+                        thinking_level_override,
+                        ws_event_tx.clone(),
+                    ),
                 ),
             )
             .await;
@@ -527,7 +539,7 @@ impl crate::engine::AgentEngine {
         messages.insert(0, epoch.system_message());
 
         let (graph_context, memory_context) = tokio::join!(
-            self.build_graph_context_message(user_input, Some(conversation_id)),
+            self.build_graph_context_message(user_input),
             self.build_memory_context_message(user_input)
         );
         let mut ephemeral_parts = Vec::new();

@@ -70,7 +70,7 @@ impl crate::engine::AgentEngine {
         let persisted_ids: HashSet<String> = messages[1..].iter().map(|m| m.id.clone()).collect();
 
         let (graph_context, memory_context) = tokio::join!(
-            self.build_graph_context_message(user_input, Some(conversation_id)),
+            self.build_graph_context_message(user_input),
             self.build_memory_context_message(user_input)
         );
 

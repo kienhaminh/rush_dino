@@ -37,6 +37,8 @@ use crate::{
         grep_search::GrepSearchTool,
         image::ImageTool,
         knowledge_graph::KnowledgeGraphTool,
+        library_guard::LibraryGuard,
+        library_search::LibrarySearchTool,
         memory_search::MemorySearchTool,
         memory_write::MemoryWriteTool,
         plan::PlanTool,
@@ -44,6 +46,7 @@ use crate::{
         request_user_input::RequestUserInputTool,
         session_tools::{SessionManageTool, SessionSendTool},
         spawn_agent::SpawnAgentTool,
+        spec::SpecTool,
         web_fetch::WebFetchTool,
         web_search::WebSearchTool,
     },
@@ -156,6 +159,12 @@ pub fn build_engine_deps(
     let system_broker_c = system_broker.clone();
     let graph_c = knowledge_graph.clone();
     let jev_c = jev.clone();
+    let pool_c = pool.clone();
+    let library = Arc::new(crate::library::Library::new(
+        (*pool).clone(),
+        home_dir.clone(),
+        jev.clone(),
+    ));
     let tool_timeout = config.tool_timeout_secs;
 
     // First Arc::new_cyclic builds the ToolRegistry. DelegateToAgentTool is
@@ -178,28 +187,53 @@ pub fn build_engine_deps(
         ));
         let broker = &system_broker_c;
         r.register(CommandTaskGate::wrap(
-            FileReadTool::new(home_c.clone()),
+            LibraryGuard::wrap(
+                FileReadTool::new(home_c.clone()),
+                library.clone(),
+                home_c.clone(),
+            ),
             broker.clone(),
         ));
         r.register(CommandTaskGate::wrap(
-            FileWriteTool::new(home_c.clone()).with_broker(broker.clone()),
+            LibraryGuard::wrap(
+                FileWriteTool::new(home_c.clone()).with_broker(broker.clone()),
+                library.clone(),
+                home_c.clone(),
+            ),
             broker.clone(),
         ));
         r.register(CommandTaskGate::wrap(
-            FileEditTool::new(home_c.clone()).with_broker(broker.clone()),
+            LibraryGuard::wrap(
+                FileEditTool::new(home_c.clone()).with_broker(broker.clone()),
+                library.clone(),
+                home_c.clone(),
+            ),
             broker.clone(),
         ));
         r.register(CommandTaskGate::wrap(
-            GlobSearchTool::new(home_c.clone()),
+            LibraryGuard::wrap(
+                GlobSearchTool::new(home_c.clone()),
+                library.clone(),
+                home_c.clone(),
+            ),
             broker.clone(),
         ));
         r.register(CommandTaskGate::wrap(
-            GrepSearchTool::new(home_c.clone()),
+            LibraryGuard::wrap(
+                GrepSearchTool::new(home_c.clone()),
+                library.clone(),
+                home_c.clone(),
+            ),
             broker.clone(),
         ));
         r.register(shell_exec);
         r.register(PresentMessageTool::new());
         r.register(RequestUserInputTool::new(system_broker_c.clone()));
+        r.register(LibrarySearchTool::new(library.clone()));
+        r.register(SpecTool::new(Arc::new(crate::specs::SpecStore::new(
+            (*pool_c).clone(),
+            home_c.clone(),
+        ))));
         r.register(MemorySearchTool::new(memory_c.clone(), jev_c));
         r.register(MemoryWriteTool::new(memory_c, graph_c.clone()));
         r.register(PlanTool::new(system_broker_c.clone()));

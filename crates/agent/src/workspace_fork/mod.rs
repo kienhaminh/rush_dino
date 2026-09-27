@@ -8,7 +8,7 @@ mod scan;
 pub use apply::{apply, preview, ApplyReport};
 pub use capture::{capture, Change, ChangeKind, Diff, LineCounts};
 pub use fork::{fork, remove, Fork};
-pub use scan::{measure, snapshot, Entry, EntryKind, Limits, Measured, Snapshot};
+pub use scan::{git_listed, measure, snapshot, Entry, EntryKind, Limits, Measured, Snapshot};
 
 use rushdino_common::{AppError, RefusalKind, Result};
 
