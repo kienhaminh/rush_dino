@@ -111,10 +111,8 @@ final class AppStore {
     var agentDetailLoading = false
     var agentCommandPending = false
     var agentError: String?
-    /// Right-side main-agent chat panel on the Agents screen.
+    /// Right-side main-agent chat panel on every screen but Chat.
     var agentChatVisible = true
-    /// The detail area shows the Agents screen.
-    var showsAgents: Bool { selection == .workspace(.agents) }
 
     /// Open trace panel; `nil` when closed.
     var traceTarget: TraceTarget?
@@ -135,6 +133,11 @@ final class AppStore {
     /// Cleanup target with a cleanup in flight.
     var cleaningTargetID: String?
     var lastCleanup: CleanupResult?
+    var diskUsage: DiskUsageListing?
+    var diskUsageError: String?
+    /// Paths trashed since the last scan; hidden until the next one.
+    var trashedPaths: Set<String> = []
+    @ObservationIgnored var diskScanPollingTask: Task<Void, Never>?
     let tokenAnalytics = TokenAnalytics()
     let experiments = Experiments()
 
@@ -256,10 +259,11 @@ final class AppStore {
         }
     }
 
-    /// Opens the desktop chat and sends `prompt` once its socket is up; if it
-    /// never connects, the prompt stays in the composer.
+    /// Sends `prompt` to the desktop chat: in the side panel on any screen but
+    /// Chat. If the socket never connects, the prompt stays in the composer.
     func askInDesktopChat(_ prompt: String) {
-        selectConversation(id: Self.defaultDesktopConversationID)
+        selectConversation(id: Self.defaultDesktopConversationID, navigate: showsChat)
+        if !showsChat { agentChatVisible = true }
         composerText = prompt
         Task {
             var attempts = 0
@@ -309,12 +313,14 @@ final class AppStore {
         }
     }
 
-    func selectConversation(id: String) {
+    /// Switches the chat to `id`; `navigate: false` keeps the current screen,
+    /// so the side panel carries the conversation.
+    func selectConversation(id: String, navigate: Bool = true) {
         guard !id.isEmpty else { return }
         conversationActivityCount[id] = nil
         let changed = id != selectedConversationID
         selectedConversationID = id
-        selection = .conversation(id)
+        if navigate { selection = .conversation(id) }
         guard changed else { return }
 
         let requestID = UUID()
