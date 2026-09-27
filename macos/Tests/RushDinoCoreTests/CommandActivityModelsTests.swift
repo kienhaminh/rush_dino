@@ -14,7 +14,12 @@ import XCTest
 /// - remaining wait shows for a settled execution or goes negative;
 /// - reconciliation rewrites the unknown step out of the history;
 /// - the socket's notification frame is dropped or carries content;
-/// - a recorded effect of an interrupted or succeeded child is not shown.
+/// - a recorded effect of an interrupted or succeeded child is not shown;
+/// - task lifecycle states (awaiting agent, verifying, verified) or an
+///   interrupted task show as raw stored codes, or an interrupted task looks
+///   running;
+/// - a failed verification looks verified, an earlier failed attempt
+///   disappears once a later one passes, or a check loses its execution.
 final class CommandActivityModelsTests: XCTestCase {
     private func state(
         _ cursor: Int,
@@ -252,5 +257,137 @@ final class CommandActivityModelsTests: XCTestCase {
         XCTAssertEqual(TraceSpanKind(rawValue: "script"), .script)
         XCTAssertEqual(TraceSpanKind(rawValue: "process"), .process)
         XCTAssertEqual(TraceSpanKind.process.rawValue, "process")
+    }
+
+    private func event(_ cursor: Int, _ kind: String, state: String, execution: String? = nil,
+                       detail: String) -> String {
+        """
+        {"cursor":\(cursor),"kind":"\(kind)","executionId":\(execution.map { "\"\($0)\"" } ?? "null"),
+         "parentExecutionId":null,"invocationId":"inv_v","requestId":"req_v","commandId":"execution.verify",
+         "state":"\(state)","detail":\(detail),"traceId":"trace_1","spanId":"ver_1",
+         "createdAt":"2026-09-27T10:00:0\(cursor % 10)Z"}
+        """
+    }
+
+    func testTaskLifecycleLabelsEveryTaskState() {
+        let cases: [(String, String?, TaskLifecycle, String)] = [
+            ("queued", nil, .queued, "Queued"),
+            ("running", nil, .running, "Running"),
+            ("awaiting_approval", nil, .awaitingApproval, "Awaiting approval"),
+            ("awaiting_agent", nil, .awaitingAgent, "Awaiting agent"),
+            ("verifying", nil, .verifying, "Verifying"),
+            ("cancel_requested", nil, .cancelling, "Cancelling"),
+            ("succeeded", nil, .verified, "Verified"),
+            ("failed", nil, .failed, "Failed"),
+            ("cancelled", nil, .cancelled, "Cancelled"),
+            ("expired", nil, .expired, "Expired"),
+            ("unknown", nil, .unknown, "Unknown outcome"),
+            ("running", "2026-09-27T10:00:00Z", .interrupted, "Interrupted"),
+            ("awaiting_agent", "2026-09-27T10:00:00Z", .interrupted, "Interrupted"),
+            ("succeeded", "2026-09-27T10:00:00Z", .verified, "Verified"),
+            ("paused_for_jev", nil, .other("paused_for_jev"), "Paused for jev"),
+        ]
+        for (state, interruptedAt, expected, label) in cases {
+            let lifecycle = TaskLifecycle(state: state, interruptedAt: interruptedAt)
+            XCTAssertEqual(lifecycle, expected, state)
+            XCTAssertEqual(lifecycle.label, label, state)
+        }
+        XCTAssertTrue(TaskLifecycle.verified.isSettled)
+        XCTAssertFalse(TaskLifecycle.awaitingAgent.isSettled)
+        XCTAssertFalse(TaskLifecycle.verifying.isSettled)
+        XCTAssertTrue(TaskLifecycle.expired.isFailure)
+        XCTAssertFalse(TaskLifecycle.verified.isFailure)
+    }
+
+    func testTaskSummaryCarriesItsLifecycle() throws {
+        let json = #"""
+        {"taskId":"task_1","task":{"taskId":"task_1","projectId":"p","conversationId":"c","runId":"r",
+          "state":"awaiting_agent","version":3,"deadlineAt":"2026-09-27T11:00:00Z",
+          "interruptedAt":null,"traceId":"trace_1"},"events":[],"nextCursor":0,"hasMore":false}
+        """#
+        let page = try JSONDecoder().decode(CommandEventPage.self, from: Data(json.utf8))
+        XCTAssertEqual(page.task?.lifecycle, .awaitingAgent)
+        XCTAssertEqual(page.task?.lifecycle.label, "Awaiting agent")
+    }
+
+    func testVerificationAndTaskEventsHaveLabels() {
+        XCTAssertEqual(CommandEventKind(rawValue: "task.state"), .taskState)
+        XCTAssertEqual(CommandEventKind(rawValue: "verification.started"), .verificationStarted)
+        XCTAssertEqual(CommandEventKind(rawValue: "verification.check"), .verificationCheck)
+        XCTAssertEqual(CommandEventKind(rawValue: "verification.finished"), .verificationFinished)
+        XCTAssertEqual(CommandEventKind.taskState.label, "Task")
+        XCTAssertEqual(CommandEventKind.verificationStarted.label, "Verification started")
+        XCTAssertEqual(CommandEventKind.verificationCheck.label, "Check")
+        XCTAssertEqual(CommandEventKind.verificationFinished.label, "Verification finished")
+        let outcomes: [(String, String)] = [
+            ("verified", "Verified"), ("checks_failed", "Checks failed"), ("incomplete", "Incomplete"),
+            ("target_changed", "Target changed while checking"),
+            ("check_definition_changed", "Check definition changed"), ("no_checks", "No checks pinned"),
+            ("verification_unavailable", "Verifier unavailable"), ("expired", "Task deadline passed"),
+            ("interrupted", "Interrupted by a restart"), ("task_changed", "Task changed while checking"),
+            ("new_outcome", "New outcome"),
+        ]
+        for (code, label) in outcomes {
+            XCTAssertEqual(VerificationRun.label(ofOutcome: code), label, code)
+        }
+    }
+
+    func testVerificationsKeepEveryAttemptAndBindChecksToExecutions() throws {
+        var timeline = CommandTimeline(taskID: "task_1")
+        let started = { (cursor: Int, id: String, version: Int) in
+            self.event(cursor, "verification.started", state: "running",
+                       detail: #"{"verificationId":"\#(id)","taskVersion":\#(version),"criteriaVersion":1,"checksSha256":"cs"}"#)
+        }
+        let check = { (cursor: Int, id: String, result: String, execution: String?, exit: String) in
+            self.event(cursor, "verification.check", state: result, execution: execution,
+                       detail: #"{"verificationId":"\#(id)","checkId":"ready","seq":0,"evaluator":"deterministic","result":"\#(result)","exitCode":\#(exit),"evidenceArtifactId":null}"#)
+        }
+        let finished = { (cursor: Int, id: String, state: String, outcome: String, task: String, receipt: String) in
+            self.event(cursor, "verification.finished", state: state,
+                       detail: #"{"verificationId":"\#(id)","outcome":"\#(outcome)","taskState":"\#(task)","receiptSha256":\#(receipt),"receiptArtifactId":null}"#)
+        }
+        _ = timeline.apply(try page([
+            event(1, "task.state", state: "verifying", detail: #"{"state":"verifying","priorState":"running","version":2}"#),
+            started(2, "ver_1", 2),
+            check(3, "ver_1", "running", nil, "null"),
+            check(4, "ver_1", "running", "exe_c1", "null"),
+            state(5, "exe_c1", "failed", version: 3, exitCode: 1),
+            check(6, "ver_1", "failed", "exe_c1", "1"),
+            finished(7, "ver_1", "failed", "checks_failed", "awaiting_agent", "null"),
+            event(8, "task.state", state: "awaiting_agent", detail: #"{"state":"awaiting_agent","priorState":"verifying","version":3}"#),
+        ], next: 8))
+        XCTAssertEqual(timeline.verifications.map(\.id), ["ver_1"])
+        let first = try XCTUnwrap(timeline.verifications.first)
+        XCTAssertEqual(first.state, "failed")
+        XCTAssertEqual(first.outcomeLabel, "Checks failed")
+        XCTAssertFalse(first.passed)
+        XCTAssertEqual(first.checks.map(\.checkId), ["ready"])
+        XCTAssertEqual(first.checks.first?.result, "failed")
+        XCTAssertEqual(first.checks.first?.executionId, "exe_c1")
+        XCTAssertEqual(first.checks.first?.exitCode, 1)
+        XCTAssertEqual(timeline.check(ofExecution: "exe_c1")?.checkId, "ready")
+        XCTAssertEqual(timeline.check(ofExecution: "exe_c1")?.verificationId, "ver_1")
+        XCTAssertEqual(timeline.taskHistory.map(\.state), ["verifying", "awaiting_agent"])
+
+        _ = timeline.apply(try page([
+            started(9, "ver_2", 4),
+            check(10, "ver_2", "running", "exe_c2", "null"),
+            check(11, "ver_2", "passed", "exe_c2", "0"),
+            finished(12, "ver_2", "passed", "verified", "succeeded", #""rs""#),
+        ], next: 12))
+        XCTAssertEqual(timeline.verifications.map(\.id), ["ver_1", "ver_2"])
+        let second = try XCTUnwrap(timeline.verifications.last)
+        XCTAssertTrue(second.passed)
+        XCTAssertEqual(second.outcomeLabel, "Verified")
+        XCTAssertEqual(second.receiptSha256, "rs")
+        XCTAssertEqual(second.taskVersion, 4)
+        XCTAssertEqual(timeline.verifications.first?.outcome, "checks_failed")
+        XCTAssertEqual(timeline.check(ofExecution: "exe_c2")?.result, "passed")
+    }
+
+    func testVerificationSpanKindDecodes() {
+        XCTAssertEqual(TraceSpanKind(rawValue: "verification"), .verification)
+        XCTAssertEqual(TraceSpanKind.verification.rawValue, "verification")
+        XCTAssertEqual(TraceSpanKind.verification.label, "Verification")
     }
 }
