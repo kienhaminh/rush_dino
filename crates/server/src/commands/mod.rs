@@ -7,6 +7,7 @@ mod artifact_store;
 mod catalog_commands;
 mod channel;
 mod checks;
+pub mod events;
 mod files;
 pub(crate) mod http;
 pub mod process;
@@ -83,6 +84,7 @@ pub enum Caller {
         delegated: bool,
         project_id: Option<String>,
         task: Option<TaskBinding>,
+        trace: Option<(String, String)>,
     },
     Task(TaskBinding),
 }
@@ -105,6 +107,17 @@ impl Caller {
             Self::Operator => "operator",
             Self::AgentRun { .. } => "agent",
             Self::Task(_) => "task",
+        }
+    }
+
+    /// The trace and span an agent tool call runs under.
+    fn trace_parent(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::AgentRun {
+                trace: Some((trace, span)),
+                ..
+            } => Some((trace, span)),
+            _ => None,
         }
     }
 
@@ -391,6 +404,7 @@ pub struct CommandService {
     processes: Arc<process::ProcessService>,
     approvals: approvals::Approvals,
     observations: Observations,
+    notices: tokio::sync::broadcast::Sender<events::EventNotice>,
 }
 
 /// Observations take no admission; this bounds how many distinct requests
@@ -511,6 +525,7 @@ impl CommandService {
             processes: Arc::new(processes),
             approvals,
             observations: Observations::default(),
+            notices: tokio::sync::broadcast::channel(256).0,
         })
     }
 
@@ -622,6 +637,7 @@ impl CommandService {
             delegated: context.delegated,
             project_id,
             task,
+            trace: context.trace,
         })
     }
 
@@ -863,6 +879,7 @@ impl CommandService {
                 principal: call.caller.label(),
                 reserve: !observation && handler.needs_admission(),
                 release: None,
+                trace: call.caller.trace_parent(),
             },
         )
         .await

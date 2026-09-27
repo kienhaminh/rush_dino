@@ -830,6 +830,7 @@ impl Approvals {
                     decided_by: OPERATOR,
                     resolve_request_id: call.request_id,
                 }),
+                trace: None,
             },
         )
         .await;

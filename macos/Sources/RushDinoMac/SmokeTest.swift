@@ -184,9 +184,13 @@ private func commandApprovalRoundTrip(_ api: APIClient) async throws {
             "grant": .object(["approvalRequired": .array([.string("files.write")])]),
         ]),
     ]))
-    guard let token = admitted["data"]?["credential"]?["token"]?.stringValue else {
+    guard let token = admitted["data"]?["credential"]?["token"]?.stringValue,
+          let taskID = admitted["data"]?["taskId"]?.stringValue else {
         throw APIError(message: "approvals: admission returned no credential")
     }
+    let socket = try ChatSocket(api: api, conversationID: conversation.id)
+    try await socket.connect(conversationID: conversation.id)
+    defer { socket.close() }
     var request = URLRequest(url: URL(string: api.baseURL + "/api/commands/v1/invoke")!)
     request.httpMethod = "POST"
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -219,8 +223,40 @@ private func commandApprovalRoundTrip(_ api: APIClient) async throws {
     guard resolved["data"]?["state"]?.stringValue == "released", written == "approved" else {
         throw APIError(message: "approvals: release failed: \(resolved)")
     }
+    try await taskActivityRoundTrip(api, socket: socket, taskID: taskID, projectID: project.id)
     try await api.deleteProject(project.id)
     print("smoke: command approval ok (\(approvalID) released once)")
+}
+
+/// Activity: the task's persisted events load into the inspector from
+/// cursor 0, a socket notice names the task, a second read after the
+/// cursor adds nothing, and the project's Activity row links the task.
+@MainActor
+private func taskActivityRoundTrip(_ api: APIClient, socket: ChatSocket, taskID: String, projectID: String) async throws {
+    let notice = try await firstEvent(socket.events, timeout: .seconds(10)) {
+        if case .commandEvent(let task, _) = $0 { return task == taskID }
+        return false
+    }
+    guard case .commandEvent(_, let cursor) = notice else {
+        throw APIError(message: "activity: no command_event notice for \(taskID)")
+    }
+    let inspector = TaskActivityInspector(api: api, target: TaskActivityTarget(taskID: taskID))
+    await inspector.refresh()
+    let timeline = inspector.timeline
+    let kinds = Set(timeline.events.map(\.kind))
+    guard inspector.error == nil, timeline.cursor >= cursor,
+          kinds.isSuperset(of: [.approvalState, .commandStarted, .commandResult]) else {
+        throw APIError(message: "activity: timeline \(timeline.events.map(\.kind)) error \(inspector.error ?? "-")")
+    }
+    let again = try await api.getTaskEvents(taskID: taskID, after: timeline.cursor)
+    guard again.events.isEmpty, again.nextCursor == timeline.cursor else {
+        throw APIError(message: "activity: a read after cursor \(timeline.cursor) returned \(again.events.count) events")
+    }
+    let row = try await api.getProject(projectID).activity.first { $0.taskId == taskID }
+    guard row?.executions != nil else {
+        throw APIError(message: "activity: the project's Activity does not link \(taskID)")
+    }
+    print("smoke: task activity ok (\(timeline.events.count) events to cursor \(timeline.cursor))")
 }
 
 /// Drives the Settings screen's mutations against the live server and checks

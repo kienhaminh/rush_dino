@@ -81,6 +81,8 @@ impl Tool for CommandTool {
                     conversation_id: context.conversation_id,
                     tool_call_id,
                     delegated: context.delegation_depth > 0,
+                    trace: crate::tracing::scope::current()
+                        .map(|trace| (trace.trace_id.clone(), trace.span_id.clone())),
                 };
                 self.broker.command(context, request).await?
             }

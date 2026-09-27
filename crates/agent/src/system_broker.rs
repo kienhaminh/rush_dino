@@ -44,6 +44,8 @@ pub struct CommandCallContext {
     pub conversation_id: Option<String>,
     pub tool_call_id: String,
     pub delegated: bool,
+    /// The trace and span the tool call runs under.
+    pub trace: Option<(String, String)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

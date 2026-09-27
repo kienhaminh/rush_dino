@@ -282,12 +282,24 @@ pub async fn get_project(
     })))
 }
 
-/// Recent runs in the project's bound conversations, Plan or not.
+/// Recent runs in the project's bound conversations, Plan or not, with
+/// the command task a run carries and its execution counts.
 async fn project_activity(pool: &sqlx::SqlitePool, project_id: &str) -> Result<Vec<Value>> {
     let rows = sqlx::query(
-        "SELECT r.id, r.conversation_id, r.kind, r.state, r.title, r.created_at, r.completed_at
+        "SELECT r.id, r.conversation_id, r.kind, r.state, r.title, r.created_at, r.completed_at,
+                r.trace_id, t.id AS task_id,
+                (SELECT COUNT(*) FROM command_executions x WHERE x.task_id = t.id) AS total,
+                (SELECT COUNT(*) FROM command_executions x WHERE x.task_id = t.id
+                 AND x.state IN ('queued', 'running', 'cancel_requested')) AS running,
+                (SELECT COUNT(*) FROM command_executions x WHERE x.task_id = t.id
+                 AND x.state IN ('failed', 'expired')) AS failed,
+                (SELECT COUNT(*) FROM command_executions x WHERE x.task_id = t.id
+                 AND x.state = 'unknown') AS unknown,
+                (SELECT COUNT(*) FROM command_executions x WHERE x.task_id = t.id
+                 AND x.cleanup = 'unconfirmed') AS unconfirmed
          FROM runtime_runs r
          JOIN conversations c ON c.id = r.conversation_id
+         LEFT JOIN command_tasks t ON t.run_id = r.id
          WHERE c.project_id = ?
          ORDER BY r.created_at DESC
          LIMIT 50",
@@ -298,6 +310,16 @@ async fn project_activity(pool: &sqlx::SqlitePool, project_id: &str) -> Result<V
     Ok(rows
         .into_iter()
         .map(|r| {
+            let task_id = r.get::<Option<String>, _>("task_id");
+            let executions = task_id.as_ref().map(|_| {
+                json!({
+                    "total": r.get::<i64, _>("total"),
+                    "running": r.get::<i64, _>("running"),
+                    "failed": r.get::<i64, _>("failed"),
+                    "unknown": r.get::<i64, _>("unknown"),
+                    "cleanupUnconfirmed": r.get::<i64, _>("unconfirmed"),
+                })
+            });
             json!({
                 "id": r.get::<String, _>("id"),
                 "conversationId": r.get::<String, _>("conversation_id"),
@@ -306,6 +328,9 @@ async fn project_activity(pool: &sqlx::SqlitePool, project_id: &str) -> Result<V
                 "title": r.get::<String, _>("title"),
                 "createdAt": r.get::<String, _>("created_at"),
                 "completedAt": r.get::<Option<String>, _>("completed_at"),
+                "traceId": r.get::<Option<String>, _>("trace_id"),
+                "taskId": task_id,
+                "executions": executions,
             })
         })
         .collect())

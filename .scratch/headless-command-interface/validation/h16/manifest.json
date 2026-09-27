@@ -1,0 +1,26 @@
+{
+  "arch": "aarch64",
+  "backend": {
+    "helperSha256": "067790f9eb1a98edc62fe677592501c783a890d85bf991e66e0575fb511b65ac",
+    "name": "process_supervisor",
+    "policy": "seatbelt_label"
+  },
+  "catalogHash": "sha256:5f1d82dbacb5499219af9ed073f4b6311166985354e8cc57ebd395890d929b79",
+  "commit": "92663b913265ada41c3ff7157e10203ac9ba9247",
+  "crashPoints": {
+    "corruptJournal": "one journal byte flipped while the server was down",
+    "serverRestart": "graceful stop with a domain running, restarted with a one-slot span buffer",
+    "spanPurge": "DELETE of the A09 trace's span rows, simulating retention and buffer loss"
+  },
+  "desktopEvents": 60,
+  "frames": 5,
+  "harnessRescue": [
+    "pkill -9 -f <tick>: exit Some(1)"
+  ],
+  "model": "recorded OpenAI-compatible stream: an objective holding a JSON call list makes those tool calls, others answer text",
+  "notExercised": "SwiftUI rendering is covered by swift test and the packaged smoke; H14 verifying/awaiting_agent task states are not on dev",
+  "os": "macos",
+  "osVersion": "26.5.2",
+  "runtimeHome": "disposable tempdir ending in .rushdino, removed after the test",
+  "scenario": "H16 inspect nested command executions and evidence in desktop traces (A09, A21)"
+}

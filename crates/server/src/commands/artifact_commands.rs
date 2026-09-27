@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{
-    artifact_store::{reference, Encoding, NewArtifact},
+    artifact_store::{reference, ArtifactStore, Encoding, NewArtifact, Stored},
     parse_arguments, CommandHandler, Invocation, TaskBinding,
 };
 
@@ -133,40 +133,48 @@ impl CommandHandler for Get {
             .artifacts
             .owned(&task.task_id, &args.artifact_id)
             .await?;
-        let offset = args.offset_bytes.unwrap_or(0);
-        if offset > artifact.size {
-            return Err(
-                CommandError::invalid("offsetBytes is beyond the artifact size")
-                    .with_details(json!({"sizeBytes": artifact.size})),
-            );
-        }
-        let remaining = artifact.size - offset;
-        let requested = args.max_bytes.unwrap_or(remaining).min(remaining);
-        let len = requested.min(call.artifacts.range_max() as u64);
-        let bytes = call
-            .artifacts
-            .read_range(&artifact, offset, len as usize)
-            .await?;
-        let (content, encoding) = match std::str::from_utf8(&bytes) {
-            Ok(text)
-                if artifact.encoding == "utf8"
-                    && serde_json::to_string(text).map_or(0, |s| s.len())
-                        <= call.artifacts.inline_max() =>
-            {
-                (text.to_owned(), "utf8")
-            }
-            _ => (STANDARD.encode(&bytes), "base64"),
-        };
-        let end = offset + len;
-        Ok(json!({
-            "artifact": artifact.row,
-            "range": {"offsetBytes": offset, "lengthBytes": len, "sizeBytes": artifact.size},
-            "content": content,
-            "contentEncoding": encoding,
-            "truncated": len < requested,
-            "nextOffsetBytes": (end < artifact.size).then_some(end),
-        }))
+        content_page(call.artifacts, artifact, args.offset_bytes, args.max_bytes).await
     }
+}
+
+/// One bounded range of an artifact's bytes with its metadata.
+pub(crate) async fn content_page(
+    artifacts: &ArtifactStore,
+    artifact: Stored,
+    offset: Option<u64>,
+    max_bytes: Option<u64>,
+) -> Result<Value, CommandError> {
+    let offset = offset.unwrap_or(0);
+    if offset > artifact.size {
+        return Err(
+            CommandError::invalid("offsetBytes is beyond the artifact size")
+                .with_details(json!({"sizeBytes": artifact.size})),
+        );
+    }
+    let remaining = artifact.size - offset;
+    let requested = max_bytes.unwrap_or(remaining).min(remaining);
+    let len = requested.min(artifacts.range_max() as u64);
+    let bytes = artifacts
+        .read_range(&artifact, offset, len as usize)
+        .await?;
+    let (content, encoding) = match std::str::from_utf8(&bytes) {
+        Ok(text)
+            if artifact.encoding == "utf8"
+                && serde_json::to_string(text).map_or(0, |s| s.len()) <= artifacts.inline_max() =>
+        {
+            (text.to_owned(), "utf8")
+        }
+        _ => (STANDARD.encode(&bytes), "base64"),
+    };
+    let end = offset + len;
+    Ok(json!({
+        "artifact": artifact.row,
+        "range": {"offsetBytes": offset, "lengthBytes": len, "sizeBytes": artifact.size},
+        "content": content,
+        "contentEncoding": encoding,
+        "truncated": len < requested,
+        "nextOffsetBytes": (end < artifact.size).then_some(end),
+    }))
 }
 
 #[derive(Deserialize)]

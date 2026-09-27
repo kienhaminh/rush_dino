@@ -11,6 +11,10 @@ pub enum SpanKind {
     LlmCall,
     ToolCall,
     Control,
+    Command,
+    Script,
+    Process,
+    Verification,
 }
 
 impl SpanKind {
@@ -24,6 +28,10 @@ impl SpanKind {
             Self::LlmCall => "llm_call",
             Self::ToolCall => "tool_call",
             Self::Control => "control",
+            Self::Command => "command",
+            Self::Script => "script",
+            Self::Process => "process",
+            Self::Verification => "verification",
         }
     }
 
@@ -36,6 +44,10 @@ impl SpanKind {
             "llm_call" => Self::LlmCall,
             "tool_call" => Self::ToolCall,
             "control" => Self::Control,
+            "command" => Self::Command,
+            "script" => Self::Script,
+            "process" => Self::Process,
+            "verification" => Self::Verification,
             _ => Self::Request,
         }
     }

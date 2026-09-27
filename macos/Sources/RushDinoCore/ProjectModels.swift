@@ -136,6 +136,17 @@ public struct ProjectActivity: Decodable, Identifiable, Hashable, Sendable {
     public let title: String
     public let createdAt: String
     public let completedAt: String?
+    public let taskId: String?
+    public let traceId: String?
+    public let executions: ProjectActivityExecutions?
+}
+
+public struct ProjectActivityExecutions: Decodable, Hashable, Sendable {
+    public let total: Int
+    public let running: Int
+    public let failed: Int
+    public let unknown: Int
+    public let cleanupUnconfirmed: Int
 }
 
 public enum ProjectConversationPicker {

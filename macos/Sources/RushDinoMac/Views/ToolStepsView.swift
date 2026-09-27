@@ -5,6 +5,7 @@ import SwiftUI
 struct ToolStepsView: View {
     let steps: [ToolStep]
     let live: Bool
+    var inspectTask: ((String, String?) -> Void)?
     @State private var expanded = false
 
     private var running: ToolStep? {
@@ -56,7 +57,7 @@ struct ToolStepsView: View {
             .buttonStyle(.plain)
             if expanded {
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach(steps) { StepRow(step: $0, live: live) }
+                    ForEach(steps) { StepRow(step: $0, live: live, inspectTask: inspectTask) }
                 }
                 .padding(.leading, 17)
                 .frame(maxWidth: Theme.turnWidth, alignment: .leading)
@@ -65,12 +66,19 @@ struct ToolStepsView: View {
     }
 }
 
-/// One tool call; click to see its arguments and result.
+/// One tool call; click to see its arguments and result. A `command`
+/// step names its command, status and execution, and opens the task's
+/// Activity inspector.
 private struct StepRow: View {
     let step: ToolStep
     let live: Bool
+    var inspectTask: ((String, String?) -> Void)?
     @State private var open = false
     @State private var hovering = false
+
+    private var command: CommandStepSummary? {
+        step.name == "command" ? CommandStepSummary(result: step.result) : nil
+    }
 
     private var hasDetail: Bool { step.arguments != nil || !(step.result ?? "").isEmpty }
 
@@ -84,12 +92,25 @@ private struct StepRow: View {
                     Text(step.name)
                         .font(.system(size: Theme.secondary, design: .monospaced))
                         .foregroundStyle(Theme.bone)
-                    if let summary = step.argumentSummary, !summary.isEmpty {
+                    if let command {
+                        Meta(text: [
+                            command.commandId,
+                            command.errorCode ?? command.status.replacingOccurrences(of: "_", with: " "),
+                            command.executionId.map { "execution …\($0.suffix(8))" },
+                        ].compactMap { $0 }.joined(separator: " · "))
+                        .lineLimit(1)
+                    } else if let summary = step.argumentSummary, !summary.isEmpty {
                         Meta(text: summary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
                     Spacer(minLength: 0)
+                    if let inspectTask, let task = command?.taskId {
+                        Button("Inspect") { inspectTask(task, command?.executionId) }
+                            .buttonStyle(.borderless)
+                            .font(.system(size: Theme.micro, weight: .medium))
+                            .hoverHint("Open this task's executions")
+                    }
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)

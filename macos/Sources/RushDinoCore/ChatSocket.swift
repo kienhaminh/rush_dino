@@ -12,6 +12,8 @@ public enum ChatSocketEvent: Sendable, Equatable {
     case approvalResolved(requestId: String)
     /// A persisted command approval changed; reload the Decisions queue.
     case commandApprovalChanged(approvalId: String)
+    /// A command task has persisted events after `cursor`; fetch them.
+    case commandEvent(taskId: String, cursor: Int)
     case inputRequest(InputRequest)
     /// Metadata-only notice that another conversation changed. It never
     /// carries transcript content.
@@ -120,7 +122,7 @@ public final class ChatSocket: @unchecked Sendable {
         if let expectedConversationID,
            let frameConversationID,
            frameConversationID != expectedConversationID,
-           kind != "conversation_activity" {
+           kind != "conversation_activity", kind != "command_event" {
             return nil
         }
         let runId = payload["run_id"]?.stringValue
@@ -172,6 +174,10 @@ public final class ChatSocket: @unchecked Sendable {
             return .approvalResolved(requestId: requestId)
         case "command_approval":
             return payload["approval_id"]?.stringValue.map(ChatSocketEvent.commandApprovalChanged)
+        case "command_event":
+            guard let taskId = payload["task_id"]?.stringValue,
+                  let cursor = payload["cursor"]?.intValue else { return nil }
+            return .commandEvent(taskId: taskId, cursor: cursor)
         case "input_request":
             return (try? JSONDecoder().decode(InputRequest.self, from: data)).map(ChatSocketEvent.inputRequest)
         case "error":

@@ -93,6 +93,18 @@ public final class APIClient: Sendable {
         try await get("/api/traces/\(Self.pathSegment(traceID))")
     }
 
+    public func getTaskEvents(taskID: String, after cursor: Int, limit: Int = 100) async throws -> CommandEventPage {
+        try await get("/api/commands/v1/tasks/\(Self.pathSegment(taskID))/events?cursor=\(cursor)&limit=\(limit)")
+    }
+
+    public func getTaskExecution(taskID: String, executionID: String, maxBytes: Int = 16384) async throws -> ExecutionInspection {
+        try await get("/api/commands/v1/tasks/\(Self.pathSegment(taskID))/executions/\(Self.pathSegment(executionID))?maxBytes=\(maxBytes)")
+    }
+
+    public func getTaskArtifact(taskID: String, artifactID: String, maxBytes: Int = 65536) async throws -> ArtifactInspection {
+        try await get("/api/commands/v1/tasks/\(Self.pathSegment(taskID))/artifacts/\(Self.pathSegment(artifactID))?maxBytes=\(maxBytes)")
+    }
+
     public func getAgents() async throws -> AgentListResponse {
         try await get("/api/agents")
     }

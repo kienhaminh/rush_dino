@@ -129,6 +129,38 @@ pub async fn admit_with(
     }
 }
 
+/// Operator admission with `checks` and optional `limits`; returns the
+/// status and envelope unchanged.
+pub async fn admit_checks(
+    http: &Http,
+    project: &str,
+    conversation: &str,
+    checks: Value,
+    limits: Option<Value>,
+) -> (u16, Value) {
+    let mut arguments = json!({
+        "projectId": project,
+        "conversationId": conversation,
+        "objective": "idle",
+        "mode": "reasoning",
+        "checks": checks,
+    });
+    if let Some(limits) = limits {
+        arguments["limits"] = limits;
+    }
+    http.post(
+        "/api/commands/v1/tasks",
+        &json!({
+            "protocolVersion": 1,
+            "commandId": "exec.task",
+            "contractVersion": 1,
+            "requestId": rid(),
+            "arguments": arguments,
+        }),
+    )
+    .await
+}
+
 pub async fn wait_run(http: &Http, run_id: &str) -> Value {
     let (status, run) = http
         .get(&format!(
@@ -175,6 +207,31 @@ pub async fn settle(http: &Http, id: &str) -> Value {
         assert!(
             started.elapsed() < Duration::from_secs(90),
             "execution {id} never settled: {waited}"
+        );
+    }
+}
+
+/// Long-polls the task until its verification settles.
+pub async fn verification_settled(http: &Http, task: &str) -> Value {
+    let started = Instant::now();
+    let mut cursor = 0i64;
+    loop {
+        let (status, waited) = call(
+            http,
+            "execution.wait",
+            &rid(),
+            json!({"executionId": task, "cursor": cursor, "timeoutMs": 5000}),
+        )
+        .await;
+        assert_eq!(status, 200, "{waited}");
+        let data = waited["data"].clone();
+        if data["state"] != "verifying" && data["verification"]["state"] != "running" {
+            return data;
+        }
+        cursor = data["cursor"].as_i64().unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(120),
+            "verification of {task} never settled: {data}"
         );
     }
 }

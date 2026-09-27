@@ -118,6 +118,12 @@ final class AppStore {
 
     /// Open trace panel; `nil` when closed.
     var traceTarget: TraceTarget?
+    var taskActivityTarget: TaskActivityTarget?
+    /// Latest event cursor a socket notice reported per command task.
+    var commandEventCursors: [String: Int] = [:]
+    /// Bumped on each chat socket connect so open views re-read what they
+    /// may have missed while disconnected.
+    var socketGeneration = 0
 
     var metricsReport: MetricsResponse?
     var metricsRange: MetricsRange = .week
@@ -496,6 +502,7 @@ final class AppStore {
                 return
             }
             self.socket = socket
+            socketGeneration += 1
             Task { [weak self] in
                 for await event in socket.events {
                     guard let self,
@@ -598,6 +605,8 @@ final class AppStore {
             approvalQueue.removeAll { $0.requestId == requestId }
         case .commandApprovalChanged:
             Task { await loadDecisions() }
+        case .commandEvent(let taskId, let cursor):
+            commandEventCursors[taskId] = max(cursor, commandEventCursors[taskId] ?? 0)
         case .inputRequest(let request):
             if !pendingInputRequests.contains(where: { $0.requestId == request.requestId }) {
                 pendingInputRequests.append(request)

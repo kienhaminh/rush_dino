@@ -56,6 +56,7 @@ struct AgentTurnView: View {
     /// Set on the latest finished turn: sends the prompt that produced it again.
     var askAgain: (() -> Void)?
     var openTrace: (() -> Void)?
+    var inspectTask: ((String, String?) -> Void)?
 
     @State private var hovering = false
 
@@ -73,7 +74,7 @@ struct AgentTurnView: View {
                     MarkdownText(source: message.content)
                         .frame(maxWidth: Theme.turnWidth, alignment: .leading)
                 case .steps(let steps):
-                    ToolStepsView(steps: steps, live: live)
+                    ToolStepsView(steps: steps, live: live, inspectTask: inspectTask)
                 }
             }
             if thinking { ThinkingIndicator() }

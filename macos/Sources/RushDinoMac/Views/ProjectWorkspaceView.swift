@@ -203,9 +203,12 @@ struct ProjectWorkspaceView: View {
                 VStack(spacing: 0) {
                     ForEach(Array(activity.enumerated()), id: \.element.id) { index, run in
                         if index > 0 { Rectangle().fill(Theme.ridge).frame(height: 1) }
-                        ActivityRow(run: run, conversation: conversationTitle(run.conversationId)) {
-                            store.selectConversation(id: run.conversationId)
-                        }
+                        ActivityRow(
+                            run: run,
+                            conversation: conversationTitle(run.conversationId),
+                            open: { store.selectConversation(id: run.conversationId) },
+                            inspect: run.taskId.map { taskID in { store.openTaskActivity(taskID: taskID) } }
+                        )
                     }
                 }
             }
@@ -394,25 +397,49 @@ private struct ActivityRow: View {
     let run: ProjectActivity
     let conversation: String
     let open: () -> Void
+    var inspect: (() -> Void)?
 
     var body: some View {
-        Button(action: open) {
-            HStack(spacing: 10) {
-                Text(run.title)
-                    .font(.system(size: Theme.body))
-                    .lineLimit(1)
-                Spacer()
-                Meta(text: conversation)
-                Text(run.state)
-                    .font(.system(size: Theme.secondary))
-                    .foregroundStyle(run.state == "failed" ? Theme.brick : Theme.ash)
+        HStack(spacing: 10) {
+            Button(action: open) {
+                HStack(spacing: 10) {
+                    Text(run.title)
+                        .font(.system(size: Theme.body))
+                        .lineLimit(1)
+                    Spacer()
+                    Meta(text: conversation)
+                    Text(run.state)
+                        .font(.system(size: Theme.secondary))
+                        .foregroundStyle(run.state == "failed" ? Theme.brick : Theme.ash)
+                }
+                .contentShape(Rectangle())
             }
-            .padding(.vertical, 8)
-            .padding(.horizontal, 12)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .help("Open the conversation for this run")
+            if let inspect, let executions = run.executions {
+                Button(action: inspect) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "list.bullet.indent")
+                        Text(executions.total == 1 ? "1 execution" : "\(executions.total) executions")
+                        if executions.failed > 0 {
+                            Text("\(executions.failed) failed").foregroundStyle(Theme.brick)
+                        }
+                        if executions.unknown + executions.cleanupUnconfirmed > 0 {
+                            Text("\(executions.unknown + executions.cleanupUnconfirmed) unresolved")
+                                .foregroundStyle(Theme.amber)
+                        }
+                        if executions.running > 0 {
+                            Text("\(executions.running) running").foregroundStyle(Theme.amber)
+                        }
+                    }
+                    .font(.system(size: Theme.micro, weight: .medium))
+                }
+                .buttonStyle(.borderless)
+                .hoverHint("Inspect this task's executions")
+            }
         }
-        .buttonStyle(.plain)
-        .help("Open the conversation for this run")
+        .padding(.vertical, 8)
+        .padding(.horizontal, 12)
     }
 }
 
