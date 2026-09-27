@@ -38,6 +38,7 @@ rushdino-supervisor = { path = "../supervisor" }
 
 [dev-dependencies]
 futures.workspace = true
+rushdino-supervisor = { path = "../supervisor" }
 sqlx.workspace = true
 tempfile = "3"
 tokio-tungstenite = "0.23"

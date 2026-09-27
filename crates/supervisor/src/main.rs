@@ -1,6 +1,6 @@
 //! `rushdino-supervisor serve --home DIR --task ID --idle-exit-secs N`
-//! serves one task. `exec`, `script` and `check-policy` are internal modes
-//! the Supervisor runs itself.
+//! serves one task. `exec`, `script`, `drain` and `check-policy` are
+//! internal modes the Supervisor runs itself.
 #[cfg(target_os = "macos")]
 mod journal;
 #[cfg(target_os = "macos")]
@@ -23,6 +23,7 @@ fn main() {
     let code = match args.get(1).map(String::as_str) {
         Some("exec") => serve::trampoline(&args[2..]),
         Some("script") => script::run(&args[2..]),
+        Some("drain") => serve::drain(&args[2..]),
         Some("check-policy") => args
             .get(2)
             .map_or(2, |path| serve::check_policy(std::path::Path::new(path))),
