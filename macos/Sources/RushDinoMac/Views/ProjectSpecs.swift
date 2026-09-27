@@ -81,6 +81,10 @@ private struct SpecRow: View {
                     .font(.system(size: Theme.micro, design: .monospaced))
                     .foregroundStyle(Theme.ash)
                 Spacer(minLength: 8)
+                if spec.drift > 0 {
+                    badge("Drift ×\(spec.drift)", tint: Theme.brick)
+                        .hoverHint("Runs failed this Spec's criteria without a new revision")
+                }
                 if spec.awaitsApproval {
                     badge("Awaiting approval", tint: Theme.amber)
                 } else if spec.openState == "draft" {
@@ -164,6 +168,11 @@ private struct SpecReviewSheet: View {
     private func content(_ detail: SpecDetail) -> some View {
         let shown = detail.submitted ?? detail.approved ?? detail.revisions.first
         VStack(alignment: .leading, spacing: 12) {
+            if !detail.drift.isEmpty {
+                Text("Spec drift: " + detail.drift.map { "\($0.criterion) ×\($0.occurrences)" }.joined(separator: ", "))
+                    .font(.system(size: Theme.secondary, weight: .medium))
+                    .foregroundStyle(Theme.brick)
+            }
             if let shown {
                 Meta(text: caption(shown, detail: detail))
                 if let previous = shown.note, shown.state != "approved" {

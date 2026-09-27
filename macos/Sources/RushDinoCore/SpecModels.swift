@@ -6,6 +6,7 @@ public struct SpecSummary: Codable, Identifiable, Hashable, Sendable {
     public let current: Int?
     public let openState: String?
     public let path: String
+    public let drift: Int
 
     public var id: String { slug }
     public var awaitsApproval: Bool { openState == "submitted" }
@@ -35,10 +36,18 @@ public struct SpecDetail: Codable, Sendable {
     public let title: String
     public let path: String
     public let revisions: [SpecRevision]
+    public let drift: [SpecDrift]
     public let restored: Bool
 
     public var submitted: SpecRevision? { revisions.first { $0.state == "submitted" } }
     public var approved: SpecRevision? { revisions.first { $0.state == "approved" } }
+}
+
+/// Repeated Verifier failures of one criterion without a new revision.
+public struct SpecDrift: Codable, Hashable, Sendable {
+    public let criterion: String
+    public let occurrences: Int
+    public let lastSeenAt: String
 }
 
 public enum SpecDecision: String, Sendable {
