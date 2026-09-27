@@ -3,6 +3,7 @@ import Foundation
 public enum CommandEventKind: Hashable, Sendable, Decodable {
     case commandStarted, commandEffect, commandResult, executionState, scriptCall, artifactAvailable
     case approvalState, executionReconciled
+    case taskState, verificationStarted, verificationCheck, verificationFinished
     case unknown(String)
 
     public init(rawValue: String) {
@@ -15,6 +16,10 @@ public enum CommandEventKind: Hashable, Sendable, Decodable {
         case "artifact.available": self = .artifactAvailable
         case "approval.state": self = .approvalState
         case "execution.reconciled": self = .executionReconciled
+        case "task.state": self = .taskState
+        case "verification.started": self = .verificationStarted
+        case "verification.check": self = .verificationCheck
+        case "verification.finished": self = .verificationFinished
         default: self = .unknown(rawValue)
         }
     }
@@ -33,6 +38,10 @@ public enum CommandEventKind: Hashable, Sendable, Decodable {
         case .artifactAvailable: "Artifact"
         case .approvalState: "Approval"
         case .executionReconciled: "Reconciled"
+        case .taskState: "Task"
+        case .verificationStarted: "Verification started"
+        case .verificationCheck: "Check"
+        case .verificationFinished: "Verification finished"
         case .unknown(let raw):
             Self.sentence(raw.replacingOccurrences(of: ".", with: " ").replacingOccurrences(of: "_", with: " "))
         }
@@ -73,6 +82,119 @@ public struct CommandTaskSummary: Decodable, Hashable, Sendable {
     public let deadlineAt: String
     public let interruptedAt: String?
     public let traceId: String?
+
+    public var lifecycle: TaskLifecycle { TaskLifecycle(state: state, interruptedAt: interruptedAt) }
+}
+
+/// What the operator is shown for a command task. A task succeeds only
+/// through a passing verification, so `succeeded` reads "Verified"; an
+/// interrupted task that has not settled is never shown as running.
+public enum TaskLifecycle: Hashable, Sendable {
+    case queued, running, awaitingApproval, awaitingAgent, verifying, cancelling
+    case verified, failed, cancelled, expired, unknown, interrupted
+    case other(String)
+
+    public init(state: String, interruptedAt: String?) {
+        if interruptedAt != nil, ["running", "awaiting_agent"].contains(state) {
+            self = .interrupted
+            return
+        }
+        switch state {
+        case "queued": self = .queued
+        case "running": self = .running
+        case "awaiting_approval": self = .awaitingApproval
+        case "awaiting_agent": self = .awaitingAgent
+        case "verifying": self = .verifying
+        case "cancel_requested": self = .cancelling
+        case "succeeded": self = .verified
+        case "failed": self = .failed
+        case "cancelled": self = .cancelled
+        case "expired": self = .expired
+        case "unknown": self = .unknown
+        default: self = .other(state)
+        }
+    }
+
+    public var label: String {
+        switch self {
+        case .queued: "Queued"
+        case .running: "Running"
+        case .awaitingApproval: "Awaiting approval"
+        case .awaitingAgent: "Awaiting agent"
+        case .verifying: "Verifying"
+        case .cancelling: "Cancelling"
+        case .verified: "Verified"
+        case .failed: "Failed"
+        case .cancelled: "Cancelled"
+        case .expired: "Expired"
+        case .unknown: "Unknown outcome"
+        case .interrupted: "Interrupted"
+        case .other(let raw): CommandEventKind.sentence(raw.replacingOccurrences(of: "_", with: " "))
+        }
+    }
+
+    public var isSettled: Bool {
+        switch self {
+        case .verified, .failed, .cancelled, .expired: true
+        default: false
+        }
+    }
+
+    public var isFailure: Bool {
+        switch self {
+        case .failed, .expired, .unknown, .interrupted: true
+        default: false
+        }
+    }
+}
+
+/// One pinned check as a verification recorded it.
+public struct VerificationCheck: Hashable, Sendable, Identifiable {
+    public let checkId: String
+    public let verificationId: String
+    public let seq: Int
+    public let evaluator: String?
+    public let result: String
+    public let executionId: String?
+    public let exitCode: Int?
+    public let evidenceArtifactId: String?
+
+    public var id: String { checkId }
+}
+
+/// One `execution.verify` of the task, kept after a later attempt.
+public struct VerificationRun: Hashable, Sendable, Identifiable {
+    public let id: String
+    public let taskVersion: Int?
+    public let checksSha256: String?
+    public let startedAt: String
+    public fileprivate(set) var state = "running"
+    public fileprivate(set) var outcome: String?
+    public fileprivate(set) var taskState: String?
+    public fileprivate(set) var receiptSha256: String?
+    public fileprivate(set) var receiptArtifactId: String?
+    public fileprivate(set) var finishedAt: String?
+    public fileprivate(set) var checks: [VerificationCheck] = []
+
+    public var passed: Bool { state == "passed" }
+
+    public var outcomeLabel: String { outcome.map(Self.label(ofOutcome:)) ?? "Checking" }
+
+    public static func label(ofOutcome code: String) -> String {
+        switch code {
+        case "verified": "Verified"
+        case "checks_failed": "Checks failed"
+        case "incomplete": "Incomplete"
+        case "target_changed": "Target changed while checking"
+        case "check_definition_changed": "Check definition changed"
+        case "no_checks": "No checks pinned"
+        case "verification_unavailable": "Verifier unavailable"
+        case "expired": "Task deadline passed"
+        case "interrupted": "Interrupted by a restart"
+        case "task_changed": "Task changed while checking"
+        default: CommandEventKind.sentence(code.replacingOccurrences(of: "_", with: " "))
+        }
+    }
 }
 
 public struct CommandEventPage: Decodable, Sendable {
@@ -240,6 +362,7 @@ public struct CommandTimeline: Sendable {
     private var nodes: [String: ExecutionNode] = [:]
     private var order: [String] = []
     private var effects: [String: RecordedEffect] = [:]
+    public private(set) var verifications: [VerificationRun] = []
 
     public init(taskID: String) {
         self.taskID = taskID
@@ -313,10 +436,53 @@ public struct CommandTimeline: Sendable {
             node.calls.append(call)
             node.calls.sort { $0.sequence < $1.sequence }
             nodes[script] = node
+        case .verificationStarted:
+            guard let id = event.detail?["verificationId"]?.stringValue,
+                  !verifications.contains(where: { $0.id == id }) else { return }
+            verifications.append(VerificationRun(
+                id: id,
+                taskVersion: event.detail?["taskVersion"]?.intValue,
+                checksSha256: event.detail?["checksSha256"]?.stringValue,
+                startedAt: event.createdAt
+            ))
+        case .verificationCheck:
+            guard let detail = event.detail, let id = detail["verificationId"]?.stringValue,
+                  let checkID = detail["checkId"]?.stringValue,
+                  let index = verifications.firstIndex(where: { $0.id == id }) else { return }
+            let check = VerificationCheck(
+                checkId: checkID,
+                verificationId: id,
+                seq: detail["seq"]?.intValue ?? 0,
+                evaluator: detail["evaluator"]?.stringValue,
+                result: event.state ?? detail["result"]?.stringValue ?? "running",
+                executionId: event.executionId,
+                exitCode: detail["exitCode"]?.intValue,
+                evidenceArtifactId: detail["evidenceArtifactId"]?.stringValue
+            )
+            verifications[index].checks.removeAll { $0.checkId == checkID }
+            verifications[index].checks.append(check)
+            verifications[index].checks.sort { $0.seq < $1.seq }
+        case .verificationFinished:
+            guard let detail = event.detail, let id = detail["verificationId"]?.stringValue,
+                  let index = verifications.firstIndex(where: { $0.id == id }) else { return }
+            verifications[index].state = event.state ?? "failed"
+            verifications[index].outcome = detail["outcome"]?.stringValue
+            verifications[index].taskState = detail["taskState"]?.stringValue
+            verifications[index].receiptSha256 = detail["receiptSha256"]?.stringValue
+            verifications[index].receiptArtifactId = detail["receiptArtifactId"]?.stringValue
+            verifications[index].finishedAt = event.createdAt
         default:
             break
         }
     }
+
+    /// The pinned check an execution ran for, when it was a check.
+    public func check(ofExecution id: String) -> VerificationCheck? {
+        verifications.flatMap(\.checks).last { $0.executionId == id }
+    }
+
+    /// Every task lifecycle change, oldest first.
+    public var taskHistory: [CommandEvent] { events.filter { $0.kind == .taskState } }
 
     public func execution(_ id: String) -> ExecutionNode? { nodes[id] }
 

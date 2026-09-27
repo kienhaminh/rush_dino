@@ -52,7 +52,7 @@ struct TaskActivityPanel: View {
             Eyebrow(text: "Activity")
             Meta(text: timeline.taskID).textSelection(.enabled).lineLimit(1)
             if let task = timeline.task {
-                Meta(text: "task \(task.state.replacingOccurrences(of: "_", with: " "))")
+                TaskLifecycleBadge(lifecycle: task.lifecycle)
             }
             if let error = inspector.error {
                 Text(error).font(.system(size: Theme.micro)).foregroundStyle(Theme.brick).lineLimit(1)
@@ -93,12 +93,15 @@ private struct ExecutionTree: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
+                    TaskLifecycleHistory(timeline: inspector.timeline)
+                    VerificationList(inspector: inspector)
                     Eyebrow(text: "Executions · \(inspector.timeline.executions.count)")
                         .padding(.bottom, 4)
                     ForEach(rows, id: \.node.id) { row in
                         Button { inspector.select(row.node.id) } label: {
                             ExecutionRow(
                                 node: row.node,
+                                check: inspector.timeline.check(ofExecution: row.node.id),
                                 failedChildren: inspector.timeline.failedChildren(of: row.node.id).count,
                                 now: context.date,
                                 selected: row.node.id == inspector.selectedExecutionID
@@ -116,6 +119,7 @@ private struct ExecutionTree: View {
 
 private struct ExecutionRow: View {
     let node: ExecutionNode
+    let check: VerificationCheck?
     let failedChildren: Int
     let now: Date
     let selected: Bool
@@ -126,7 +130,7 @@ private struct ExecutionRow: View {
                 Image(systemName: node.kind == "script" ? "curlybraces" : "gearshape.2")
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.ash)
-                Text(node.kind == "script" ? "Script" : "Process")
+                Text(executionTitle(node, check: check))
                     .font(.system(size: Theme.secondary, weight: .medium))
                 Meta(text: String(node.id.suffix(8)))
                 Spacer(minLength: 0)
@@ -178,6 +182,122 @@ struct LifecycleBadge: View {
     }
 }
 
+struct TaskLifecycleBadge: View {
+    let lifecycle: TaskLifecycle
+
+    private var tint: Color {
+        switch lifecycle {
+        case .verified: Theme.moss
+        case .failed, .expired: Theme.brick
+        case .cancelled, .other: Theme.ash
+        default: Theme.amber
+        }
+    }
+
+    var body: some View {
+        Text(lifecycle.label.uppercased())
+            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+            .tracking(0.5)
+            .foregroundStyle(tint)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 4))
+    }
+}
+
+private struct TaskLifecycleHistory: View {
+    let timeline: CommandTimeline
+
+    var body: some View {
+        let steps = timeline.taskHistory
+        if !steps.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Eyebrow(text: "Task lifecycle")
+                ForEach(steps) { step in
+                    HStack(spacing: 8) {
+                        Meta(text: "#\(step.cursor)")
+                        TaskLifecycleBadge(lifecycle: TaskLifecycle(state: step.state ?? "", interruptedAt: nil))
+                        if let version = step.detail?["version"]?.intValue { Meta(text: "v\(version)") }
+                        Spacer()
+                        Meta(text: shortTime(step.createdAt))
+                    }
+                }
+            }
+            .padding(.bottom, 8)
+        }
+    }
+}
+
+private struct VerificationList: View {
+    let inspector: TaskActivityInspector
+
+    var body: some View {
+        let runs = inspector.timeline.verifications
+        if !runs.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Eyebrow(text: "Verifications · \(runs.count)")
+                ForEach(runs.reversed()) { run in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.seal")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Theme.ash)
+                            Text(run.outcomeLabel).font(.system(size: Theme.secondary, weight: .medium))
+                            Meta(text: String(run.id.suffix(8)))
+                            Spacer(minLength: 0)
+                            VerificationBadge(run: run)
+                        }
+                        ForEach(run.checks) { check in
+                            Button {
+                                if let id = check.executionId { inspector.select(id) }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Meta(text: check.checkId)
+                                    Text(check.result.replacingOccurrences(of: "_", with: " "))
+                                        .font(.system(size: Theme.micro, weight: .semibold))
+                                        .foregroundStyle(check.result == "passed" ? Theme.moss
+                                            : check.result == "running" ? Theme.amber : Theme.brick)
+                                    if let code = check.exitCode { Meta(text: "exit \(code)") }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(check.executionId == nil)
+                        }
+                        if let receipt = run.receiptSha256 {
+                            Meta(text: "receipt \(receipt.prefix(12))")
+                        }
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .card(fill: Theme.panel)
+                }
+            }
+            .padding(.bottom, 8)
+        }
+    }
+}
+
+private struct VerificationBadge: View {
+    let run: VerificationRun
+
+    private var tint: Color { run.passed ? Theme.moss : run.state == "running" ? Theme.amber : Theme.brick }
+
+    var body: some View {
+        Text((run.state == "running" ? "Verifying" : run.passed ? "Passed" : "Failed").uppercased())
+            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+            .tracking(0.5)
+            .foregroundStyle(tint)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 4))
+    }
+}
+
+private func executionTitle(_ node: ExecutionNode, check: VerificationCheck?) -> String {
+    if let check { return "Check \(check.checkId)" }
+    return node.kind == "script" ? "Script" : "Process"
+}
+
 private struct ExecutionDetail: View {
     let store: AppStore
     let inspector: TaskActivityInspector
@@ -217,7 +337,7 @@ private struct ExecutionDetail: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Text(node.kind == "script" ? "Script" : "Process")
+            Text(executionTitle(node, check: timeline.check(ofExecution: node.id)))
                 .font(.system(size: Theme.title, weight: .semibold))
             LifecycleBadge(lifecycle: node.lifecycle)
             Meta(text: node.id).textSelection(.enabled)
