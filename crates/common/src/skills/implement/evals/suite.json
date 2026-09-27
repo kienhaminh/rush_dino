@@ -1,0 +1,14 @@
+{
+  "description": "The agent pins the Spec criteria, builds in slices with checks, and reports each criterion with evidence.",
+  "inputs": [
+    {
+      "input": "Implement login AC-1 from the approved login Spec: sessions expire after 30 minutes of inactivity.",
+      "fixtures": {
+        "spec": "{\"slug\": \"login\", \"revisions\": [{\"number\": 1, \"state\": \"approved\", \"content\": \"## Acceptance criteria\\n- AC-1: sessions expire after 30 minutes of inactivity.\\n\"}]}"
+      }
+    },
+    {
+      "input": "Add a --json flag to the CLI's list command."
+    }
+  ]
+}

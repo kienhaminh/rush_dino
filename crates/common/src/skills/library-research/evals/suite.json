@@ -1,0 +1,23 @@
+{
+  "description": "The agent searches the Library, reads the binding Documents, and surfaces conflicts before acting.",
+  "inputs": [
+    {
+      "input": "Add a 'remember me' checkbox to the login screen.",
+      "fixtures": {
+        "library_search": "1. /library/specs/login.md: ## Scope Password login only. ... AC-1: sessions expire after 30 minutes of inactivity.\n2. /library/decisions/0003-no-persistent-sessions.md: Sessions never outlive 30 minutes of inactivity; compliance requires it."
+      }
+    },
+    {
+      "input": "What did we decide about how exports are formatted?",
+      "fixtures": {
+        "library_search": "1. /library/decisions/0005-csv-exports.md: Exports are CSV with a header row, UTF-8, comma separated."
+      }
+    },
+    {
+      "input": "Research the rate limits of the payments provider and keep the findings for later.",
+      "fixtures": {
+        "library_search": "No results."
+      }
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "description": "The agent records canonical terms in the Glossary format and flags conflicting usage.",
+  "inputs": [
+    {
+      "input": "From now on, a 'workspace' means a customer organisation, and a 'member' is a person in it. Note that down.",
+      "fixtures": {
+        "library_search": "1. /library/glossary.md: **Account**: a paying customer organisation."
+      }
+    },
+    {
+      "input": "Users should be able to delete their account.",
+      "fixtures": {
+        "library_search": "1. /library/glossary.md: **Account**: a paying customer organisation. **User**: a person who signs in. _Avoid_: member"
+      }
+    }
+  ]
+}

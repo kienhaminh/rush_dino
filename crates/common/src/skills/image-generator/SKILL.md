@@ -1,8 +1,9 @@
 ---
 name: image-generator
 description: Guide the agent to generate images using the image tool. Use this skill whenever the user asks to generate, create, draw, illustrate, or produce an image, picture, photo, artwork, icon, or visual. Trigger even when the user says things like "make me a background", "can you draw...", or "I need a picture of...".
-category: creative
-tags: image, generate, art, visual
+metadata:
+  category: creative
+  tags: image, generate, art, visual
 ---
 
 # Image Generator

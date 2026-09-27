@@ -1,0 +1,8 @@
+{
+  "description": "The agent reads both sides' intent, resolves every hunk, runs the checks and finishes the operation.",
+  "inputs": [
+    {
+      "input": "My rebase onto main stopped with conflicts in the config loader. Sort it out."
+    }
+  ]
+}

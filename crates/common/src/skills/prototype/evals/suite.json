@@ -1,0 +1,11 @@
+{
+  "description": "The agent names the question, picks the logic or UI branch, and keeps the prototype throwaway.",
+  "inputs": [
+    {
+      "input": "I'm not sure the order state machine handles cancellation after shipping. Can we try it out?"
+    },
+    {
+      "input": "Show me a few different layouts for the settings page."
+    }
+  ]
+}

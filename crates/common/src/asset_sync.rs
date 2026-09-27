@@ -25,7 +25,7 @@ use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 
 use crate::agents::AGENT_NAMES;
-use crate::skills::{PLAN_ORCHESTRATION_SKILL, PLAN_ORCHESTRATION_SKILL_PATH, SKILL_PATHS};
+use crate::skills::{EMBEDDED_SKILL_FILES, SKILL_PATHS};
 
 /// Base URL for raw file access on GitHub. Points to the `main` branch of the
 /// canonical repository. Override with the `RUSHDINO_ASSETS_BASE` environment
@@ -85,22 +85,16 @@ pub async fn sync_bundled_assets(home: &Path) -> crate::error::Result<()> {
     seed_agent_templates(home).await;
 
     // Skills: version + hash-aware sync.
-    sync_bundled_skills(home).await
+    sync_bundled_skills(home).await?;
+    ensure_bundled_core_skills(home)
 }
 
-/// Install core skills from the running binary before any network sync. Existing
-/// untracked files are treated as user-owned; a tracked pristine file is updated
-/// to the embedded version while a tracked modification is preserved.
+/// Install the embedded skills before any network sync. Existing untracked
+/// files are treated as user-owned; tracked pristine files are updated to the
+/// embedded version while tracked modifications are preserved.
 pub fn ensure_bundled_core_skills(home: &Path) -> crate::error::Result<()> {
     let skills_dir = home.join("skills");
-    let destination = skills_dir.join(PLAN_ORCHESTRATION_SKILL_PATH);
-    std::fs::create_dir_all(
-        destination
-            .parent()
-            .expect("core skill path always has a parent directory"),
-    )?;
-
-    let bundled_hash = sha256_bytes(PLAN_ORCHESTRATION_SKILL.as_bytes());
+    std::fs::create_dir_all(&skills_dir)?;
     let mut manifest = BundledManifest::load(&skills_dir);
     let mut manifest_changed = false;
 
@@ -115,28 +109,64 @@ pub fn ensure_bundled_core_skills(home: &Path) -> crate::error::Result<()> {
         manifest_changed = true;
     }
 
-    let stored_hash = manifest
-        .files
-        .get(PLAN_ORCHESTRATION_SKILL_PATH)
-        .map(String::as_str)
-        .unwrap_or("");
-
-    if !destination.exists()
-        || (!stored_hash.is_empty()
-            && sha256_file(&destination) == stored_hash
-            && stored_hash != bundled_hash)
-    {
-        std::fs::write(&destination, PLAN_ORCHESTRATION_SKILL)?;
-        manifest
-            .files
-            .insert(PLAN_ORCHESTRATION_SKILL_PATH.to_owned(), bundled_hash);
-        manifest_changed = true;
+    for (path, content) in EMBEDDED_SKILL_FILES {
+        let destination = skills_dir.join(path);
+        let bundled_hash = sha256_bytes(content.as_bytes());
+        let stored_hash = manifest.files.get(*path).map(String::as_str).unwrap_or("");
+        if !destination.exists()
+            || (!stored_hash.is_empty()
+                && sha256_file(&destination) == stored_hash
+                && stored_hash != bundled_hash)
+        {
+            if let Some(parent) = destination.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&destination, content)?;
+            manifest.files.insert((*path).to_owned(), bundled_hash);
+            manifest_changed = true;
+        }
     }
 
+    manifest_changed |= migrate_legacy_skills(&skills_dir, &mut manifest)?;
     if manifest_changed {
         manifest.save(&skills_dir)?;
     }
     Ok(())
+}
+
+/// Rewrites installed skills still in the pre-standard frontmatter. A tracked
+/// pristine file stays pristine, so a later sync still updates it.
+fn migrate_legacy_skills(
+    skills_dir: &Path,
+    manifest: &mut BundledManifest,
+) -> crate::error::Result<bool> {
+    let mut changed = false;
+    for entry in std::fs::read_dir(skills_dir)? {
+        let path = entry?.path().join("SKILL.md");
+        let Ok(content) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Some(migrated) = crate::skill_format::migrate_legacy(&content) else {
+            continue;
+        };
+        let pristine = sha256_bytes(content.as_bytes());
+        std::fs::write(&path, &migrated)?;
+        info!(
+            "asset_sync: migrated {} to the Agent Skills format",
+            path.display()
+        );
+        let relative = path
+            .strip_prefix(skills_dir)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if let Some(stored) = manifest.files.get_mut(&relative) {
+            if *stored == pristine {
+                *stored = sha256_bytes(migrated.as_bytes());
+                changed = true;
+            }
+        }
+    }
+    Ok(changed)
 }
 
 // ── Agent templates (existence-only) ─────────────────────────────────────────
@@ -375,10 +405,10 @@ mod tests {
         let skill_path = home
             .path()
             .join("skills")
-            .join(PLAN_ORCHESTRATION_SKILL_PATH);
+            .join("plan-orchestration/SKILL.md");
         assert_eq!(
             std::fs::read_to_string(&skill_path).unwrap(),
-            PLAN_ORCHESTRATION_SKILL
+            crate::skills::PLAN_ORCHESTRATION_SKILL
         );
 
         let customized = "---\nname: plan-orchestration\ndescription: local\n---\ncustom";

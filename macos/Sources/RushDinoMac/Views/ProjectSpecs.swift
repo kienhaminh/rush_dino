@@ -17,14 +17,21 @@ struct ProjectSpecsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Eyebrow(text: specs.isEmpty ? "Specs" : "Specs · \(specs.count)")
+            HStack {
+                Eyebrow(text: specs.isEmpty ? "Specs" : "Specs · \(specs.count)")
+                Spacer()
+                Button("Generate Specs", action: generate)
+                    .controlSize(.small)
+                    .disabled(project == nil)
+                    .hoverHint("Ask the PM to draft Specs from this Project's folders and Library")
+            }
             if let error {
                 Text(error)
                     .font(.system(size: Theme.secondary))
                     .foregroundStyle(Theme.brick)
             }
             if specs.isEmpty {
-                Text("No Specs yet. The PM drafts one when a request changes a feature or area.")
+                Text("No Specs yet. The PM drafts one when a request changes a feature or area, or generates them on request.")
                     .font(.system(size: Theme.secondary))
                     .foregroundStyle(Theme.ash)
             } else {
@@ -49,6 +56,20 @@ struct ProjectSpecsSection: View {
                 Task { await load() }
             }
             .hintHost()
+        }
+    }
+
+    private var project: ProjectSummary? {
+        store.projects.first { $0.id == projectID }
+    }
+
+    private func generate() {
+        guard let project else { return }
+        Task {
+            await store.askInProjectChat(
+                project,
+                prompt: "Generate Specs for this Project with the spec-bootstrap skill."
+            )
         }
     }
 

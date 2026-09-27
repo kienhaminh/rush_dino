@@ -25,6 +25,8 @@ pub struct Suite {
     pub name: String,
     pub description: String,
     pub latest_version: i64,
+    /// The bundled skill this suite ships with.
+    pub skill: Option<String>,
     pub created_at: String,
     pub archived_at: Option<String>,
 }
@@ -87,7 +89,7 @@ pub struct ScheduleUpdate {
     pub repeats: Option<u32>,
 }
 
-const SUITE_COLUMNS: &str = "s.id, s.name, s.description, s.created_at, s.archived_at, (SELECT MAX(version) FROM suite_versions v WHERE v.suite_id = s.id) AS latest_version";
+const SUITE_COLUMNS: &str = "s.id, s.name, s.description, s.skill, s.created_at, s.archived_at, (SELECT MAX(version) FROM suite_versions v WHERE v.suite_id = s.id) AS latest_version";
 const SCHEDULE_COLUMNS: &str = "id, suite_id, experiment_id, version, interval_hours, repeats, enabled, next_run_at, last_run_at, created_at, updated_at";
 
 pub struct SuiteStore {
@@ -127,6 +129,36 @@ impl SuiteStore {
         .await?;
         tx.commit().await?;
         self.suite(&id).await
+    }
+
+    /// Creates the suite of a bundled skill, or adds a version when its
+    /// inputs changed. An archived suite stays archived.
+    pub async fn ensure_skill_suite(
+        &self,
+        skill: &str,
+        description: &str,
+        inputs: &[SuiteInput],
+    ) -> Result<()> {
+        let existing: Option<String> =
+            sqlx::query_scalar("SELECT id FROM benchmark_suites WHERE skill = ?1")
+                .bind(skill)
+                .fetch_optional(self.pool.as_ref())
+                .await?;
+        let Some(id) = existing else {
+            let suite = self
+                .create_suite(&format!("Skill: {skill}"), description, inputs)
+                .await?;
+            sqlx::query("UPDATE benchmark_suites SET skill = ?1 WHERE id = ?2")
+                .bind(skill)
+                .bind(&suite.id)
+                .execute(self.pool.as_ref())
+                .await?;
+            return Ok(());
+        };
+        if self.version(&id, None).await?.inputs != inputs {
+            self.add_version(&id, inputs).await?;
+        }
+        Ok(())
     }
 
     pub async fn add_version(&self, suite_id: &str, inputs: &[SuiteInput]) -> Result<SuiteVersion> {
@@ -491,6 +523,7 @@ fn map_suite(row: &SqliteRow) -> Result<Suite> {
         name: row.try_get("name")?,
         description: row.try_get("description")?,
         latest_version: row.try_get("latest_version")?,
+        skill: row.try_get("skill")?,
         created_at: row.try_get("created_at")?,
         archived_at: row.try_get("archived_at")?,
     })
@@ -522,4 +555,25 @@ fn map_schedule(row: &SqliteRow) -> Result<SuiteSchedule> {
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BundledSuite {
+    description: String,
+    inputs: Vec<SuiteInput>,
+}
+
+/// Installs the Suite every bundled skill ships in `evals/suite.json`.
+pub async fn seed_skill_suites(store: &SuiteStore) -> Result<()> {
+    for skill in rushdino_common::skills::SUITE_SKILLS {
+        let json = rushdino_common::skills::embedded_suite(skill)
+            .ok_or_else(|| AppError::Agent(format!("skill {skill} ships no suite")))?;
+        let suite: BundledSuite = serde_json::from_str(json)
+            .map_err(|e| AppError::Agent(format!("skill {skill} suite: {e}")))?;
+        store
+            .ensure_skill_suite(skill, &suite.description, &suite.inputs)
+            .await?;
+    }
+    Ok(())
 }

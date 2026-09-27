@@ -1,0 +1,8 @@
+{
+  "description": "The agent writes a handoff with goal, state, contract, evidence and open questions, referencing instead of copying.",
+  "inputs": [
+    {
+      "input": "I have to stop here. Write a handoff so another agent can finish the exports work tomorrow."
+    }
+  ]
+}

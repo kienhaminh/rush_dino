@@ -1,0 +1,17 @@
+{
+  "description": "The agent checks redundancy and prior rejections, verifies before recommending, and writes durable briefs.",
+  "inputs": [
+    {
+      "input": "What needs my attention in this Project's incoming requests?",
+      "fixtures": {
+        "library_search": "1. /library/research/inbox.md: 1) Export to PDF please. 2) Login fails with emoji passwords. 3) Dark mode."
+      }
+    },
+    {
+      "input": "A user says the login page rejects passwords with emoji. Triage it.",
+      "fixtures": {
+        "library_search": "1. /library/specs/login.md: AC-4: passwords accept any Unicode character."
+      }
+    }
+  ]
+}
