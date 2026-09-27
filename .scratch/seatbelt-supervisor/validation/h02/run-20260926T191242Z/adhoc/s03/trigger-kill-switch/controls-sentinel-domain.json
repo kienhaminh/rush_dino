@@ -1,0 +1,17 @@
+{
+  "name": "controls-sentinel",
+  "nonce": "aac7fc25bca720ea8ae3132e",
+  "label": "org.rushdino.validation.label.aac7fc25bca720ea8ae3132e",
+  "control": "org.rushdino.validation.control.aac7fc25bca720ea8ae3132e",
+  "t0": 1790450219,
+  "directory": "/private/tmp/rushdino-s03-06479ebw/trigger-kill-switch/controls-sentinel",
+  "mode": "sleeper",
+  "confined": false,
+  "profile": "/Users/kien.ha/orca/workspaces/RushDino/h02-l06-l14/.scratch/seatbelt-supervisor/validation/h02/run-20260926T191242Z/adhoc/s03/trigger-kill-switch/controls-sentinel.sb",
+  "profile_sha256": "fa33a4466a3eef5cf39de5a2ba028dc3f6321bd8f1f97679d0ea34acad4db633",
+  "argv": [
+    "/private/tmp/rushdino-s03-06479ebw/trigger-kill-switch/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-s03-06479ebw/trigger-kill-switch/controls-sentinel"
+  ]
+}

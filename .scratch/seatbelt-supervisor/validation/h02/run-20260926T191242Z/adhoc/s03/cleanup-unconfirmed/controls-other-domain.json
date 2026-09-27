@@ -1,0 +1,20 @@
+{
+  "name": "controls-other",
+  "nonce": "e6b9e3ea13413c8446325630",
+  "label": "org.rushdino.validation.label.e6b9e3ea13413c8446325630",
+  "control": "org.rushdino.validation.control.e6b9e3ea13413c8446325630",
+  "t0": 1790450300,
+  "directory": "/private/tmp/rushdino-s03-06479ebw/cleanup-unconfirmed/controls-other",
+  "mode": "sleeper",
+  "confined": true,
+  "profile": "/Users/kien.ha/orca/workspaces/RushDino/h02-l06-l14/.scratch/seatbelt-supervisor/validation/h02/run-20260926T191242Z/adhoc/s03/cleanup-unconfirmed/controls-other.sb",
+  "profile_sha256": "0aa068d237c8ad5497a93e43d092ef95ff39bab58af1f09ff33e1f8e350be739",
+  "argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Users/kien.ha/orca/workspaces/RushDino/h02-l06-l14/.scratch/seatbelt-supervisor/validation/h02/run-20260926T191242Z/adhoc/s03/cleanup-unconfirmed/controls-other.sb",
+    "/private/tmp/rushdino-s03-06479ebw/cleanup-unconfirmed/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-s03-06479ebw/cleanup-unconfirmed/controls-other"
+  ]
+}

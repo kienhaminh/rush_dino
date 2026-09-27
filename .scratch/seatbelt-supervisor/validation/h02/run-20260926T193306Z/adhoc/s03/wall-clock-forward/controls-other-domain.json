@@ -1,0 +1,20 @@
+{
+  "name": "controls-other",
+  "nonce": "87f673c7d98c9f026c0277d5",
+  "label": "org.rushdino.validation.label.87f673c7d98c9f026c0277d5",
+  "control": "org.rushdino.validation.control.87f673c7d98c9f026c0277d5",
+  "t0": 1790451518,
+  "directory": "/private/tmp/rushdino-s03-59hc0z6v/wall-clock-forward/controls-other",
+  "mode": "sleeper",
+  "confined": true,
+  "profile": "/Users/kien.ha/orca/workspaces/RushDino/h02-l06-l14/.scratch/seatbelt-supervisor/validation/h02/run-20260926T193306Z/adhoc/s03/wall-clock-forward/controls-other.sb",
+  "profile_sha256": "08b5fb1b5f1516d52f62485188c80fe25f0a2fd134e9b33a2c06f23d2ec3ef47",
+  "argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Users/kien.ha/orca/workspaces/RushDino/h02-l06-l14/.scratch/seatbelt-supervisor/validation/h02/run-20260926T193306Z/adhoc/s03/wall-clock-forward/controls-other.sb",
+    "/private/tmp/rushdino-s03-59hc0z6v/wall-clock-forward/label_workload",
+    "sleeper",
+    "/private/tmp/rushdino-s03-59hc0z6v/wall-clock-forward/controls-other"
+  ]
+}

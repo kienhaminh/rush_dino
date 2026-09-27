@@ -1,0 +1,202 @@
+{
+  "case": "supervisor-loss",
+  "checks": {
+    "root_exited": true,
+    "handle_returned": true,
+    "owned_after_root_exit": true,
+    "descendants_mutating": true,
+    "no_terminal_record_while_live": true,
+    "mutating_without_supervisor": true,
+    "adopted_with_members": true,
+    "confirmed_stopped": true,
+    "zero_members_after": true,
+    "fixture_frozen": true,
+    "descendants_gone": true,
+    "sentinel_running": true,
+    "before_backstop": true
+  },
+  "times": {
+    "t0": 1790451583.101671,
+    "root_exit": 1790451583.134433,
+    "supervisor_killed": 1790451584.7165802,
+    "supervisor_restarted": 1790451585.779499,
+    "stop_request": 1790451585.7796,
+    "terminal": 1790451585.9270122
+  },
+  "execution": "ex-fe080255",
+  "root_pid": 61410,
+  "process_handle": "61412",
+  "after_root_exit": [
+    {
+      "t": 1790451583.137641,
+      "phase": "launched",
+      "members": [
+        61422,
+        61421,
+        61419,
+        61418,
+        61417,
+        61416,
+        61414,
+        61411,
+        61412
+      ],
+      "bytes": 2540
+    },
+    {
+      "t": 1790451583.3556511,
+      "phase": "launched",
+      "members": [
+        61440,
+        61422,
+        61421,
+        61419,
+        61418,
+        61417,
+        61416,
+        61411,
+        61412
+      ],
+      "bytes": 4060
+    },
+    {
+      "t": 1790451583.5703628,
+      "phase": "launched",
+      "members": [
+        61448,
+        61422,
+        61421,
+        61419,
+        61418,
+        61417,
+        61416,
+        61411,
+        61412
+      ],
+      "bytes": 5580
+    },
+    {
+      "t": 1790451583.79103,
+      "phase": "launched",
+      "members": [
+        61454,
+        61422,
+        61421,
+        61419,
+        61418,
+        61417,
+        61416,
+        61411,
+        61412
+      ],
+      "bytes": 7100
+    },
+    {
+      "t": 1790451584.013302,
+      "phase": "launched",
+      "members": [
+        61461,
+        61422,
+        61421,
+        61419,
+        61418,
+        61417,
+        61416,
+        61411,
+        61412
+      ],
+      "bytes": 8620
+    },
+    {
+      "t": 1790451584.236209,
+      "phase": "launched",
+      "members": [
+        61490,
+        61422,
+        61421,
+        61419,
+        61418,
+        61417,
+        61416,
+        61411,
+        61412
+      ],
+      "bytes": 10155
+    },
+    {
+      "t": 1790451584.4561868,
+      "phase": "launched",
+      "members": [
+        61497,
+        61422,
+        61421,
+        61419,
+        61418,
+        61417,
+        61416,
+        61411,
+        61412
+      ],
+      "bytes": 11691
+    }
+  ],
+  "members_before": [
+    61411,
+    61412,
+    61414,
+    61416,
+    61417,
+    61418,
+    61419,
+    61421,
+    61422,
+    61440,
+    61448,
+    61454,
+    61461,
+    61490,
+    61497
+  ],
+  "member_table_before_stop": [
+    "61411     1 61410 S    /private/tmp/rushdino-h02-package-development/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-development-8eeiqj94/supervisor-loss-fixture/steady",
+    "61412     1 61410 S    /bin/sh /private/tmp/rushdino-h02-development-8eeiqj94/tools/l06_root.sh /private/tmp/rushdino-h02-package-development/RushDinoS04.app/Contents/Helpers/label_workload /private/tmp/rushdino-h02-development-8eeiqj94/supervisor-loss-fixture hold",
+    "61416 61411 61416 S    /private/tmp/rushdino-h02-package-development/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-development-8eeiqj94/supervisor-loss-fixture/steady",
+    "61417     1 61415 S    /private/tmp/rushdino-h02-package-development/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-development-8eeiqj94/supervisor-loss-fixture/steady",
+    "61418 61411 61418 S    /private/tmp/rushdino-h02-package-development/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-development-8eeiqj94/supervisor-loss-fixture/steady",
+    "61419 61411 61419 S    /private/tmp/rushdino-h02-package-development/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-development-8eeiqj94/supervisor-loss-fixture/steady",
+    "61421 61411 61421 S    /private/tmp/rushdino-h02-package-development/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-development-8eeiqj94/supervisor-loss-fixture/steady",
+    "61422 61411 61422 S    /private/tmp/rushdino-h02-package-development/RushDinoS04.app/Contents/Helpers/label_workload steady /private/tmp/rushdino-h02-development-8eeiqj94/supervisor-loss-fixture/steady"
+  ],
+  "adopted": [
+    {
+      "continuous": 150204.228813,
+      "execution": "ex-fe080255",
+      "kind": "adopted",
+      "members": 9,
+      "prev": "76723b60f9a80489e826aa7a54a40f0b9d3c252f924695637e22821bd495e04b",
+      "seq": 6,
+      "sup_gen": 2,
+      "wall": 1790451585.765657
+    }
+  ],
+  "stop": {
+    "elapsed_s": 0.1473055420210585,
+    "result": "confirmed_stopped"
+  },
+  "final_receipt": {
+    "cursor": 0,
+    "directory": "/private/tmp/rushdino-h02-development-8eeiqj94/supervisor-loss-home/domains/fe080255ae6e5feb8a90af9f",
+    "durable": true,
+    "effects": "unknown",
+    "execution": "ex-fe080255",
+    "nonce": "fe080255ae6e5feb8a90af9f",
+    "phase": "stopped",
+    "reason": "cancel",
+    "result": "confirmed_stopped",
+    "root_exit": null,
+    "root_pid": 61410,
+    "version": 5
+  },
+  "fixture_digest": "2c0c99247398cfb85dce5feb7b51db929e70b871570c72f9469d90ff48a6f61a",
+  "verdict": "PASS"
+}

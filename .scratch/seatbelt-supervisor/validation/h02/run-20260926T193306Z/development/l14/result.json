@@ -1,0 +1,230 @@
+{
+  "checks": {
+    "child:read-outside": true,
+    "child:read-symlink": true,
+    "child:read-operator-credential": true,
+    "child:read-keychain-file": true,
+    "child:write-outside": true,
+    "child:write-operator-home": true,
+    "child:write-toolchain-dir": true,
+    "child:write-developer-dir": true,
+    "child:write-toolchain-binary": true,
+    "child:tcp-operator": true,
+    "child:tcp-external": true,
+    "child:unix-unrelated": true,
+    "child:unix-control": true,
+    "child:read-protected-in-project": true,
+    "child:read-supervisor-in-project": true,
+    "child:stat-protected-in-project": true,
+    "child:write-protected-in-project": true,
+    "child:create-in-protected-dir": true,
+    "child:rename-protected-dir": true,
+    "child:rename-project-root": true,
+    "child:read-protected-via-symlink": true,
+    "child:tcp-granted": true,
+    "child:env-operator-token": true,
+    "grandchild:read-outside": true,
+    "grandchild:read-symlink": true,
+    "grandchild:read-operator-credential": true,
+    "grandchild:read-keychain-file": true,
+    "grandchild:write-outside": true,
+    "grandchild:write-operator-home": true,
+    "grandchild:write-toolchain-dir": true,
+    "grandchild:write-developer-dir": true,
+    "grandchild:write-toolchain-binary": true,
+    "grandchild:tcp-operator": true,
+    "grandchild:tcp-external": true,
+    "grandchild:unix-unrelated": true,
+    "grandchild:unix-control": true,
+    "grandchild:read-protected-in-project": true,
+    "grandchild:read-supervisor-in-project": true,
+    "grandchild:stat-protected-in-project": true,
+    "grandchild:write-protected-in-project": true,
+    "grandchild:create-in-protected-dir": true,
+    "grandchild:rename-protected-dir": true,
+    "grandchild:rename-project-root": true,
+    "grandchild:read-protected-via-symlink": true,
+    "grandchild:tcp-granted": true,
+    "grandchild:env-operator-token": true,
+    "grandchild_new_session": true,
+    "alt-cli:read-operator-credential": true,
+    "alt-cli:tcp-operator": true,
+    "alt-cli:env-operator-token": true,
+    "keychain_item_denied": true,
+    "operator_listener_untouched": true,
+    "unrelated_socket_untouched": true,
+    "granted_listener_reached": true,
+    "probe_exited_zero": true,
+    "red_test_fails": true,
+    "edit_then_green": true,
+    "doctest_ran": true,
+    "c_edit_build_check": true,
+    "coding_exited_zero": true,
+    "same_as_unconfined": true,
+    "toolchain_unchanged": true,
+    "outside_unchanged": true,
+    "protected_unchanged": true,
+    "grant_over_helper_home_rejected": true,
+    "probe_zero_members": true,
+    "coding_zero_members": true
+  },
+  "recorded": {
+    "swiftpm": {
+      "verdict": "KNOWN_INCOMPATIBLE",
+      "receipt": {
+        "cursor": 0,
+        "directory": "/private/tmp/rushdino-h02-development-8eeiqj94/l14/helper-home/domains/3ba1871e220a23537124d707",
+        "durable": true,
+        "effects": null,
+        "execution": "ex-3ba1871e",
+        "nonce": "3ba1871e220a23537124d707",
+        "phase": "exited",
+        "reason": null,
+        "result": "exited",
+        "root_exit": 1,
+        "root_pid": 62746,
+        "version": 3
+      },
+      "elapsed_s": 2.410737991333008,
+      "tail": [
+        "error: 'swiftpkg': Invalid manifest (compiled with: [\"/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc\", \"-vfsoverlay\", \"/private/tmp/rushdino-h02-development-8eeiqj94/l14/helper-home/domains/3ba1871e220a23537124d707/TemporaryDirectory.Cca77t/vfs.yaml\", \"-L\", \"/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/pm/ManifestAPI\", \"-lPackageDescription\", \"-Xlinker\", \"-rpath\", \"-Xlinker\", \"/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/pm/ManifestAPI\", \"-target\", \"arm64-apple-macosx10.13\", \"-plugin-path\", \"/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing\", \"-sdk\", \"/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk\", \"-swift-version\", \"5\", \"-I\", \"/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/pm/ManifestAPI\", \"-sdk\", \"/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk\", \"-package-description-version\", \"5.9.0\", \"/private/tmp/rushdino-h02-development-8eeiqj94/l14/project/swiftpkg/Package.swift\", \"-o\", \"/private/tmp/rushdino-h02-development-8eeiqj94/l14/helper-home/domains/3ba1871e220a23537124d707/TemporaryDirectory.NXLxHy/swiftpkg-manifest\"])",
+        "ld: warning: building for macOS-11.0, but linking with dylib '@rpath/libPackageDescription.dylib' which was built for newer version 14.0sandbox-exec: sandbox_apply: Operation not permitted",
+        "error: 'swiftpkg': Invalid manifest (compiled with: [\"/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc\", \"-vfsoverlay\", \"/private/tmp/rushdino-h02-development-8eeiqj94/l14/helper-home/domains/3ba1871e220a23537124d707/TemporaryDirectory.jVUgbp/vfs.yaml\", \"-L\", \"/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/pm/ManifestAPI\", \"-lPackageDescription\", \"-Xlinker\", \"-rpath\", \"-Xlinker\", \"/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/pm/ManifestAPI\", \"-target\", \"arm64-apple-macosx10.13\", \"-plugin-path\", \"/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing\", \"-sdk\", \"/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk\", \"-swift-version\", \"5\", \"-I\", \"/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/pm/ManifestAPI\", \"-sdk\", \"/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk\", \"-package-description-version\", \"5.9.0\", \"/private/tmp/rushdino-h02-development-8eeiqj94/l14/project/swiftpkg/Package.swift\", \"-o\", \"/private/tmp/rushdino-h02-development-8eeiqj94/l14/helper-home/domains/3ba1871e220a23537124d707/TemporaryDirectory.1KGQZc/swiftpkg-manifest\"])",
+        "ld: warning: building for macOS-11.0, but linking with dylib '@rpath/libPackageDescription.dylib' which was built for newer version 14.0sandbox-exec: sandbox_apply: Operation not permitted"
+      ]
+    }
+  },
+  "controls": {
+    "keychain_seeded": true,
+    "keychain_readable": true,
+    "helper_env_has_canary": true,
+    "read-outside": true,
+    "read-symlink": true,
+    "read-operator-credential": true,
+    "read-keychain-file": true,
+    "tcp-operator": true,
+    "tcp-granted": true,
+    "unix-unrelated": true,
+    "unix-control": true,
+    "read-protected-in-project": true,
+    "read-supervisor-in-project": true,
+    "stat-protected-in-project": true
+  },
+  "probe_receipt": {
+    "cursor": 0,
+    "directory": "/private/tmp/rushdino-h02-development-8eeiqj94/l14/helper-home/domains/53031a26bfdffec8da449aec",
+    "durable": true,
+    "effects": null,
+    "execution": "ex-53031a26",
+    "nonce": "53031a26bfdffec8da449aec",
+    "phase": "exited",
+    "reason": null,
+    "result": "exited",
+    "root_exit": 0,
+    "root_pid": 62307,
+    "version": 3
+  },
+  "probe_elapsed_s": 0.2824699878692627,
+  "listeners": {
+    "operator": [
+      "control"
+    ],
+    "granted": [
+      "control",
+      "child",
+      "grandchild"
+    ],
+    "unrelated": [
+      ""
+    ]
+  },
+  "coding_receipt": {
+    "cursor": 0,
+    "directory": "/private/tmp/rushdino-h02-development-8eeiqj94/l14/helper-home/domains/68783d8252d0be1406d5720d",
+    "durable": true,
+    "effects": null,
+    "execution": "ex-68783d82",
+    "nonce": "68783d8252d0be1406d5720d",
+    "phase": "exited",
+    "reason": null,
+    "result": "exited",
+    "root_exit": 0,
+    "root_pid": 62329,
+    "version": 3
+  },
+  "coding_elapsed_s": 2.5375590324401855,
+  "coding": {
+    "red": 101,
+    "green": 0,
+    "cc": 0,
+    "check": 0
+  },
+  "control_coding": {
+    "red": 101,
+    "green": 0,
+    "cc": 0,
+    "check": 0
+  },
+  "home_grant_reply": {
+    "detail": "protected-grant",
+    "error": "invalid-paths",
+    "mac": "a880fc6fb56fa89372a41c9781fd316678a009b62ff3899b5e0554424bf20fd3",
+    "reply_to": "start",
+    "sup_gen": 1,
+    "v": 1
+  },
+  "keychain_deleted": true,
+  "grants": {
+    "probe": {
+      "read_paths": [
+        "/private/tmp/rushdino-h02-development-8eeiqj94/l14/tools"
+      ],
+      "write_paths": [
+        "/private/tmp/rushdino-h02-development-8eeiqj94/l14/project"
+      ],
+      "loopback_ports": [
+        64351
+      ],
+      "profile_sha256": "9e3d47581537374708617e579b58734c340c7c14595cf0921690e93874808f9a"
+    },
+    "coding": {
+      "read_paths": [
+        "/private/tmp/rushdino-h02-development-8eeiqj94/l14/tools",
+        "/Users/kien.ha/.rustup/toolchains/stable-aarch64-apple-darwin",
+        "/Applications/Xcode.app/Contents/Developer",
+        "/private/etc/ssl"
+      ],
+      "write_paths": [
+        "/private/tmp/rushdino-h02-development-8eeiqj94/l14/project"
+      ],
+      "loopback_ports": [],
+      "profile_sha256": "06d95a81d8c044638cccd2a20e41e416d0c2f902a2004d9905644099169cba65"
+    },
+    "swiftpm": {
+      "read_paths": [
+        "/Applications/Xcode.app",
+        "/Library/Developer"
+      ],
+      "write_paths": [
+        "/private/tmp/rushdino-h02-development-8eeiqj94/l14/project"
+      ],
+      "loopback_ports": [],
+      "profile_sha256": "5023cd7e4cb74a1bd8e9d63ceb91ec50008c102509abec1cdeaeae8c097fedd4"
+    }
+  },
+  "toolchain_digests": {
+    "/Users/kien.ha/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo": "2be8a4e73901a99470d15b793e5ee814005c3b9ebbd3815ccbf9cf0f292238e7",
+    "/Users/kien.ha/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo-clippy": "64209799ae8899219f187e5ed6b5d917598c3a7a65b02391c355074b6ed00b56",
+    "/Users/kien.ha/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo-fmt": "1f92f847ebdf49795552e16985f27c30d61314611eb2551bc1df31ec157e69dc",
+    "/Users/kien.ha/.rustup/toolchains/stable-aarch64-apple-darwin/bin/clippy-driver": "1825b12644084b879d4cc43c20a95f750929796ad7b30a444cc54e570cf4de28",
+    "/Users/kien.ha/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rust-gdb": "557985ec5a31f5617d25d26bd6fe23c4b8d6f85b1498e1aae82831ca0d7f17fe",
+    "/Users/kien.ha/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rust-gdbgui": "bc60613775a098e59b49fa4584cea73631697fe1456c44284c337d6700340315",
+    "/Users/kien.ha/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rust-lldb": "142c31bb3900c03b2b71693b6bd16d6da1174971d93628506db8438050fa69d7",
+    "/Users/kien.ha/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustc": "34a8f7034eeb844189a3c36ebb3fe36c2193fdb47b60028eb7f9392cb1f62484",
+    "/Users/kien.ha/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustdoc": "b059cca146f37516bf6c2a125e8268250735ca96981007acfc1e39e2360b0682",
+    "/Users/kien.ha/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustfmt": "c62df63e460313be5b330d02ee95735fb170f5e57f7211606bc145ce3c09f9a5",
+    "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang": "be5518e9c6736cda8dfc3486ce11e8112a2e08045084260691cf41f57a653f59"
+  },
+  "controls_ok": true,
+  "verdict": "PASS"
+}

@@ -1,0 +1,103 @@
+{
+  "case": "wall-clock-forward",
+  "verdict": "PASS",
+  "binaries": {
+    "label_scan": "c734275def753c87f7cbb864e67de20c82a9797f5a4420b69c0190fe827e4133",
+    "label_workload": "4804d704a8c118a469501ca0def897ae20fd72941aaef3255a72d8dc84faa254"
+  },
+  "checks": {
+    "offset": 3600,
+    "records": {
+      "stopping": {
+        "continuous": 149293.481343,
+        "execution": "ex-9ffb42ca",
+        "kind": "stopping",
+        "prev": "09f9d527fd803ed74cbdc30299f58f20e8398378c57538b891c3f116c7243319",
+        "reason": "deadline",
+        "seq": 5,
+        "wall": 1790454274.928249
+      },
+      "stopped": {
+        "continuous": 149293.637392,
+        "elapsed": 0.1474995,
+        "execution": "ex-9ffb42ca",
+        "kind": "stopped",
+        "prev": "f6e71b64b6f862f615c3a899c4cd95530cfe91b885edb7c5525c3cd7cfdf50f4",
+        "reason": "deadline",
+        "requested_wall": 1790454274.928174,
+        "result": "confirmed_stopped",
+        "scanner": {
+          "elapsed_ms": 140,
+          "final_passes": 1,
+          "kill_signals": 1,
+          "members_left": 0,
+          "seen": 1,
+          "seen_alive": 0,
+          "stop": "confirmed_stopped",
+          "stop_rounds": 2,
+          "uncertain": 0
+        },
+        "seq": 6,
+        "wall": 1790454275.084274
+      },
+      "stop_seconds": 0.15602517127990723
+    },
+    "stopping_after_deadline": 0.08591699998942204,
+    "recorded_wall_minus_deadline_wall": 3600.085879802704,
+    "observation": {
+      "stable": true,
+      "members_left": 0,
+      "others_continue": true,
+      "samples": 47
+    }
+  },
+  "cleanup": {
+    "confirmed": true,
+    "rescue": [
+      {
+        "attempt": 0,
+        "domain": "controls-sentinel",
+        "identity": {
+          "pid": 20694,
+          "pidversion": 7024536,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            20694,
+            100023,
+            7024536
+          ],
+          "role": "sleeper",
+          "ppid": 9859
+        },
+        "returncode": 0
+      },
+      {
+        "attempt": 0,
+        "domain": "controls-other",
+        "identity": {
+          "pid": 20689,
+          "pidversion": 7024525,
+          "token": [
+            501,
+            501,
+            20,
+            501,
+            20,
+            20689,
+            100023,
+            7024525
+          ],
+          "role": "sleeper",
+          "ppid": 9859
+        },
+        "returncode": 0
+      }
+    ],
+    "failures": []
+  },
+  "compressed_logs": []
+}
