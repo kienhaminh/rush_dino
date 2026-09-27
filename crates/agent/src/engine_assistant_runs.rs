@@ -66,6 +66,7 @@ impl crate::engine::AgentEngine {
                 thinking_level_override: None,
                 ws_event_tx: None,
                 completion_tx: Some(result_tx),
+                task_id: None,
             },
         );
 
@@ -131,6 +132,7 @@ impl crate::engine::AgentEngine {
                 thinking_level_override: overrides.thinking_level,
                 ws_event_tx: Some(event_tx),
                 completion_tx: None,
+                task_id: None,
             },
         );
 
@@ -218,7 +220,7 @@ impl crate::engine::AgentEngine {
         self.runtime.record_event(run_id, event_type, message).await
     }
 
-    async fn execute_assistant_run(self: Arc<Self>, mut job: AssistantRunJob) {
+    pub(crate) async fn execute_assistant_run(self: Arc<Self>, mut job: AssistantRunJob) {
         loop {
             let run_id = job.run_id.clone();
             let session_id = job.session_id.clone();
@@ -228,11 +230,18 @@ impl crate::engine::AgentEngine {
             let model = job.model.clone();
             let thinking_level_override = job.thinking_level_override.clone();
             let ws_event_tx = job.ws_event_tx.clone();
-            let spend = crate::spend::SpendScope::new(
-                self.spend.clone(),
-                crate::spend::Origin::Interactive,
-                Some(conversation_id.clone()),
-            );
+            let spend = match &job.task_id {
+                Some(task_id) => crate::spend::SpendScope::new(
+                    self.spend.clone(),
+                    crate::spend::Origin::Task,
+                    Some(task_id.clone()),
+                ),
+                None => crate::spend::SpendScope::new(
+                    self.spend.clone(),
+                    crate::spend::Origin::Interactive,
+                    Some(conversation_id.clone()),
+                ),
+            };
             let result = crate::spend::scoped(
                 spend.clone(),
                 self.execute_assistant_with_runtime(

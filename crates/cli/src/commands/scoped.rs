@@ -1,12 +1,20 @@
 //! `rushdino <scope> <action>`: documented commands generated from the
 //! compiled contract catalog. Stdout carries exactly one result envelope.
 use clap::{Arg, ArgAction, Command};
+use std::path::PathBuf;
+
 use rushdino_common::commands::{
-    kebab, Catalog, CommandContract, CommandError, CommandResult, ErrorCode, PROTOCOL_VERSION,
+    kebab, Catalog, CommandContract, CommandError, CommandRequest, CommandResult, ErrorCode,
+    PROTOCOL_VERSION,
 };
 use serde_json::{json, Map, Value};
 
-use crate::api_client::ApiClient;
+use crate::{
+    api_client::{ApiClient, TASK_TOKEN_ENV},
+    journal::{self, Recorded},
+};
+
+const TASK_STATE_ENV: &str = "RUSHDINO_TASK_STATE_DIR";
 
 const RESERVED_FLAGS: [&str; 4] = ["args-file", "request-id", "task-id", "json"];
 
@@ -64,9 +72,46 @@ pub async fn run(args: Vec<String>) -> i32 {
         Ok(request) => request,
         Err(error) => return emit(local_failure(Some(contract), error)),
     };
-    let request_id = request["requestId"].as_str().unwrap_or_default().to_owned();
-    eprintln!("rushdino: {} request {request_id}", contract.id);
-    emit(send(contract, &request).await)
+    let task_token =
+        std::env::var_os(TASK_TOKEN_ENV).map(|token| token.to_string_lossy().into_owned());
+    let journal_root = match &task_token {
+        Some(_) => match std::env::var(TASK_STATE_ENV) {
+            Ok(dir) if !dir.is_empty() => PathBuf::from(dir),
+            _ => {
+                return emit(local_failure(
+                    Some(contract),
+                    invalid(format!(
+                        "task mode needs {TASK_STATE_ENV} for its private request journal"
+                    )),
+                ))
+            }
+        },
+        None => rushdino_common::init::default_home_dir(),
+    };
+    let parsed: CommandRequest =
+        serde_json::from_value(request.clone()).expect("built request parses");
+    let route = if contract.id == "exec.task" && parsed.task_id.is_none() {
+        "/api/commands/v1/tasks"
+    } else {
+        "/api/commands/v1/invoke"
+    };
+    let request_id = parsed.request_id.clone();
+    match journal::record(&journal_root, &parsed, route) {
+        Ok(Recorded::New) => eprintln!("rushdino: {} request {request_id}", contract.id),
+        Ok(Recorded::Retry) => eprintln!(
+            "rushdino: {} request {request_id} (retrying the journaled request)",
+            contract.id
+        ),
+        Err(error) => {
+            return emit(CommandResult::failed(
+                Some(contract.id.clone()),
+                Some(contract.contract_version),
+                Some(request_id),
+                error,
+            ))
+        }
+    }
+    emit(send(contract, &request, route, task_token).await)
 }
 
 fn invalid(message: impl Into<String>) -> CommandError {
@@ -157,7 +202,12 @@ fn local_failure(contract: Option<&CommandContract>, error: CommandError) -> Com
     )
 }
 
-async fn send(contract: &CommandContract, request: &Value) -> CommandResult {
+async fn send(
+    contract: &CommandContract,
+    request: &Value,
+    route: &str,
+    task_token: Option<String>,
+) -> CommandResult {
     let request_id = request["requestId"].as_str().map(str::to_owned);
     let failure = |error: CommandError| {
         CommandResult::failed(
@@ -167,7 +217,7 @@ async fn send(contract: &CommandContract, request: &Value) -> CommandResult {
             error,
         )
     };
-    let client = match ApiClient::try_new() {
+    let client = match task_token.map_or_else(ApiClient::try_new, ApiClient::for_task) {
         Ok(client) => client,
         Err(error) => {
             return failure(CommandError::new(
@@ -177,7 +227,7 @@ async fn send(contract: &CommandContract, request: &Value) -> CommandResult {
         }
     };
     let body = serde_json::to_vec(request).expect("request serializes");
-    match client.post_raw("/api/commands/v1/invoke", body).await {
+    match client.post_raw(route, body).await {
         Err(error) => failure(CommandError::new(
             ErrorCode::TransportUnavailable,
             format!("outcome unknown: {error}"),

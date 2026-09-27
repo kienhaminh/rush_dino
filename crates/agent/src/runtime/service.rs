@@ -130,34 +130,34 @@ impl AgentRuntime {
         p: AssistantRunParams<'_>,
     ) -> Result<(RunSnapshot, bool)> {
         let run_id = Uuid::new_v4().to_string();
-        let _snapshot = self
-            .store
-            .insert_run(NewRunRecord {
-                id: run_id.clone(),
-                kind: RunKind::Assistant,
-                state: RunState::Queued,
-                origin: p.origin,
-                session_id: Some(p.session_id.to_owned()),
-                conversation_id: Some(p.conversation_id.to_owned()),
-                title: p.title.to_owned(),
-                input_text: Some(p.input_text.to_owned()),
-                provider: p.provider.to_owned(),
-                model: p.model.to_owned(),
-                fallback_profile_id: p.fallback_profile_id.map(ToOwned::to_owned),
-                queue_position: None,
-                policy: RunPolicySnapshot::default(),
-                trace_id: Some(Uuid::new_v4().to_string()),
-            })
-            .await?;
+        let conversation_id = p.conversation_id.to_owned();
+        self.store.insert_run(assistant_record(&run_id, p)).await?;
+        self.start_admitted_run(&run_id, &conversation_id).await
+    }
 
-        let (start_now, queue_position) = self.enqueue_run(p.conversation_id, &run_id).await;
+    /// Writes a queued assistant run on the caller's connection; it enters
+    /// the conversation lane only through `start_admitted_run`.
+    pub async fn insert_assistant_run_in(
+        conn: &mut sqlx::SqliteConnection,
+        run_id: &str,
+        p: AssistantRunParams<'_>,
+    ) -> Result<()> {
+        RunStore::insert_run_in(conn, &assistant_record(run_id, p)).await
+    }
+
+    pub async fn start_admitted_run(
+        &self,
+        run_id: &str,
+        conversation_id: &str,
+    ) -> Result<(RunSnapshot, bool)> {
+        let (start_now, queue_position) = self.enqueue_run(conversation_id, run_id).await;
         let next = if start_now {
-            self.mark_running(&run_id, "Run entered active execution.")
+            self.mark_running(run_id, "Run entered active execution.")
                 .await?
         } else {
             self.store
                 .patch_run(
-                    &run_id,
+                    run_id,
                     RunPatch {
                         queue_position: FieldUpdate::Set(queue_position as i64),
                         event_type: Some("queued".to_owned()),
@@ -170,7 +170,7 @@ impl AgentRuntime {
                 )
                 .await?
         };
-        self.notify_run(&run_id).await;
+        self.notify_run(run_id).await;
         Ok((next, start_now))
     }
 
@@ -839,3 +839,22 @@ pub use crate::runtime::store::NewRunRecord;
 #[cfg(test)]
 #[path = "service_tests.rs"]
 mod tests;
+
+fn assistant_record(run_id: &str, p: AssistantRunParams<'_>) -> NewRunRecord {
+    NewRunRecord {
+        id: run_id.to_owned(),
+        kind: RunKind::Assistant,
+        state: RunState::Queued,
+        origin: p.origin,
+        session_id: Some(p.session_id.to_owned()),
+        conversation_id: Some(p.conversation_id.to_owned()),
+        title: p.title.to_owned(),
+        input_text: Some(p.input_text.to_owned()),
+        provider: p.provider.to_owned(),
+        model: p.model.to_owned(),
+        fallback_profile_id: p.fallback_profile_id.map(ToOwned::to_owned),
+        queue_position: None,
+        policy: RunPolicySnapshot::default(),
+        trace_id: Some(Uuid::new_v4().to_string()),
+    }
+}

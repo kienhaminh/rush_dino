@@ -19,10 +19,10 @@
 //!   of its parsed content, needs the server to reject local input errors, or
 //!   maps outcomes onto the wrong exit code (0, 2–7);
 //! - credentials leak into any output.
+mod support;
+
 use std::{
     collections::BTreeSet,
-    path::{Path, PathBuf},
-    process::Command,
     sync::{Arc, Mutex},
 };
 
@@ -32,16 +32,13 @@ use axum::{
     routing::{any, post},
     Json, Router,
 };
-use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
-    db, init, AppConfig, CredentialsConfig,
-};
-use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
+use support::{
+    assert_error, cli, free_port, head_commit, ids, serve, start_server, write_home, Evidence,
+    Http, PROVIDER_KEY,
+};
 
 const SECRET: &str = "canary-operator-secret-5f1c9b";
-const PROVIDER_KEY: &str = "sk-canary-provider-key-8d2e";
 const VOLATILE: [&str; 3] = ["requestId", "invocationId", "trace"];
 const ADR_SCOPES: [&str; 19] = [
     "catalog",
@@ -64,209 +61,6 @@ const ADR_SCOPES: [&str; 19] = [
     "approval",
     "system",
 ];
-
-struct Cli {
-    code: i32,
-    stdout: String,
-    stderr: String,
-}
-
-impl Cli {
-    fn envelope(&self) -> Value {
-        let lines: Vec<&str> = self.stdout.lines().filter(|l| !l.is_empty()).collect();
-        assert_eq!(lines.len(), 1, "one JSON line on stdout: {}", self.stdout);
-        serde_json::from_str(lines[0]).expect("stdout is one JSON envelope")
-    }
-}
-
-fn run_cli(home: &Path, args: &[&str]) -> Cli {
-    let output = Command::new(env!("CARGO_BIN_EXE_rushdino"))
-        .env("RUSHDINO_HOME", home)
-        .args(args)
-        .output()
-        .expect("run rushdino");
-    Cli {
-        code: output.status.code().expect("exit code"),
-        stdout: String::from_utf8(output.stdout).expect("utf8 stdout"),
-        stderr: String::from_utf8(output.stderr).expect("utf8 stderr"),
-    }
-}
-
-async fn cli(home: &Path, args: &[&str]) -> Cli {
-    let home = home.to_path_buf();
-    let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
-    tokio::task::spawn_blocking(move || {
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        run_cli(&home, &args)
-    })
-    .await
-    .expect("cli task")
-}
-
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .expect("free port")
-        .local_addr()
-        .expect("addr")
-        .port()
-}
-
-fn write_home(home: &Path, port: u16, hmac: bool, secret: &str, llm: Option<&str>) -> AppConfig {
-    init::ensure_rushdino_dir_at(home).expect("create home");
-    let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
-    config.host = "127.0.0.1".to_owned();
-    config.port = port;
-    config.data_dir = home.to_path_buf();
-    config.db_path = home.join("data.db");
-    config.security.hmac_auth_enabled = hmac;
-    if let Some(base) = llm {
-        config.profiles = vec![ProviderProfile {
-            id: "recorded".to_owned(),
-            name: "recorded".to_owned(),
-            provider_kind: Provider::Ollama,
-            auth_method: AuthMethod::None,
-            default_model: "recorded".to_owned(),
-            base_url: Some(base.to_owned()),
-        }];
-        config.default_profile_id = Some("recorded".to_owned());
-    }
-    config
-        .save_to_path(&home.join("config.toml"))
-        .expect("save config");
-    CredentialsConfig {
-        api_secret: Some(secret.to_owned()),
-        openai_api_key: Some(PROVIDER_KEY.to_owned()),
-        ..Default::default()
-    }
-    .save_to_path(&home.join("credentials.toml"))
-    .expect("save credentials");
-    config
-}
-
-async fn start_server(home: &Path, config: AppConfig) {
-    std::fs::write(
-        home.join("agents").join("software-engineer.md"),
-        "---\nname: software-engineer\ndescription: Offline agent\n---\n\nOffline agent.\n",
-    )
-    .expect("seed agent");
-    let credentials = CredentialsConfig::load_from_path(&home.join("credentials.toml"))
-        .expect("load credentials");
-    let pool = Arc::new(
-        db::open_and_migrate(&config.db_path)
-            .await
-            .expect("open db"),
-    );
-    let port = config.port;
-    let (app, _state) = rushdino_server::build_app_with_state(
-        Arc::new(config),
-        Arc::new(credentials),
-        home.join("config.toml"),
-        home.join("credentials.toml"),
-        pool,
-    )
-    .await
-    .expect("build server");
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
-        .await
-        .expect("bind server port");
-    tokio::spawn(async move {
-        axum::serve(
-            listener,
-            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-        )
-        .await
-        .expect("serve")
-    });
-}
-
-async fn serve(app: Router) -> String {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
-    format!("http://{addr}")
-}
-
-struct Http {
-    base: String,
-    secret: Option<String>,
-    client: reqwest::Client,
-}
-
-impl Http {
-    fn new(port: u16, secret: Option<&str>) -> Self {
-        Self {
-            base: format!("http://127.0.0.1:{port}"),
-            secret: secret.map(str::to_owned),
-            client: reqwest::Client::new(),
-        }
-    }
-
-    async fn send(
-        &self,
-        method: &str,
-        path_and_query: &str,
-        body: Option<Vec<u8>>,
-    ) -> (u16, Value) {
-        let path = path_and_query.split('?').next().unwrap();
-        let bytes = body.clone().unwrap_or_default();
-        let mut request = self.client.request(
-            method.parse().expect("method"),
-            format!("{}{path_and_query}", self.base),
-        );
-        if let Some(secret) = &self.secret {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_secs();
-            let nonce = uuid::Uuid::new_v4().simple().to_string();
-            let signature = compute_hmac(
-                secret.as_bytes(),
-                &canonical_message(now, &nonce, method, path, &bytes),
-            );
-            request = request.header(
-                "authorization",
-                format!("HMAC-SHA256 {now}.{nonce}.{signature}"),
-            );
-        }
-        if let Some(body) = body {
-            request = request
-                .header("content-type", "application/json")
-                .body(body);
-        }
-        let response = request.send().await.expect("http send");
-        let status = response.status().as_u16();
-        let text = response.text().await.expect("body");
-        (
-            status,
-            serde_json::from_str(&text).unwrap_or(Value::String(text)),
-        )
-    }
-
-    async fn get(&self, path: &str) -> (u16, Value) {
-        self.send("GET", path, None).await
-    }
-
-    async fn post(&self, path: &str, body: &Value) -> (u16, Value) {
-        self.send("POST", path, Some(body.to_string().into_bytes()))
-            .await
-    }
-
-    async fn invoke(&self, command: &str, version: u32, arguments: Value) -> (u16, Value) {
-        self.post(
-            "/api/commands/v1/invoke",
-            &json!({
-                "protocolVersion": 1,
-                "commandId": command,
-                "contractVersion": version,
-                "requestId": uuid::Uuid::new_v4().to_string(),
-                "arguments": arguments,
-            }),
-        )
-        .await
-    }
-}
 
 type Requests = Arc<Mutex<Vec<Value>>>;
 
@@ -328,49 +122,6 @@ impl Agent {
     }
 }
 
-fn stable(envelope: &Value) -> Value {
-    let mut envelope = envelope.clone();
-    for key in VOLATILE {
-        envelope.as_object_mut().expect("envelope").remove(key);
-    }
-    envelope
-}
-
-fn ids(items: &Value) -> Vec<String> {
-    items
-        .as_array()
-        .expect("items")
-        .iter()
-        .map(|item| item["id"].as_str().expect("id").to_owned())
-        .collect()
-}
-
-fn assert_error(envelope: &Value, code: &str) {
-    assert_eq!(envelope["status"], "failed", "{envelope}");
-    assert_eq!(envelope["error"]["code"], code, "{envelope}");
-    assert!(envelope["error"]["recovery"].is_string(), "{envelope}");
-    assert_eq!(envelope["protocolVersion"], 1, "{envelope}");
-}
-
-struct Evidence {
-    events: Vec<Value>,
-}
-
-impl Evidence {
-    fn record(&mut self, case: &str, adapter: &str, detail: Value) {
-        self.events
-            .push(json!({"seq": self.events.len() + 1, "case": case, "adapter": adapter, "detail": detail}));
-    }
-
-    fn cli(&mut self, case: &str, args: &[&str], out: &Cli) {
-        self.record(
-            case,
-            "cli",
-            json!({"args": args, "exit": out.code, "stdout": out.stdout, "stderr": out.stderr}),
-        );
-    }
-}
-
 /// Canned responses that exercise the CLI's wire and exit mapping.
 async fn capture(State(bodies): State<Requests>, body: String) -> (StatusCode, String) {
     let parsed: Value = serde_json::from_str(&body).unwrap_or(Value::String(body.clone()));
@@ -404,7 +155,7 @@ async fn capture(State(bodies): State<Requests>, body: String) -> (StatusCode, S
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn documented_commands_are_discoverable_through_cli_http_and_agent_tool() {
-    let mut evidence = Evidence { events: Vec::new() };
+    let mut evidence = Evidence::default();
     let requests: Requests = Arc::default();
     let llm = serve(
         Router::new()
@@ -457,8 +208,8 @@ async fn documented_commands_are_discoverable_through_cli_http_and_agent_tool() 
     evidence.record("A01.describe", "tool", tool_describe.clone());
     assert_eq!(cli_describe["status"], "succeeded");
     assert_eq!(cli_describe["commandId"], "catalog.describe");
-    assert_eq!(stable(&cli_describe), stable(&http_describe));
-    assert_eq!(stable(&cli_describe), stable(&tool_describe));
+    assert_eq!(stable_(&cli_describe), stable_(&http_describe));
+    assert_eq!(stable_(&cli_describe), stable_(&tool_describe));
 
     let args = ["system", "health", "--json"];
     let cli_health = cli(home, &args).await;
@@ -484,8 +235,8 @@ async fn documented_commands_are_discoverable_through_cli_http_and_agent_tool() 
         .call(json!({"commandId": "system.health", "contractVersion": 1, "arguments": {}}))
         .await;
     evidence.record("A01.health", "tool", tool_health.clone());
-    assert_eq!(stable(&cli_health.envelope()), stable(&http_health));
-    assert_eq!(stable(&http_health), stable(&tool_health));
+    assert_eq!(stable_(&cli_health.envelope()), stable_(&http_health));
+    assert_eq!(stable_(&http_health), stable_(&tool_health));
     let backends = http_health["data"]["backends"]
         .as_array()
         .expect("backends");
@@ -506,7 +257,7 @@ async fn documented_commands_are_discoverable_through_cli_http_and_agent_tool() 
         .await;
     evidence.record("A01.status", "http", http_status.clone());
     evidence.record("A01.status", "tool", tool_status.clone());
-    assert_eq!(stable(&cli_status.envelope()), stable(&http_status));
+    assert_eq!(stable_(&cli_status.envelope()), stable_(&http_status));
     assert!(
         http_status["data"]["administration"].is_object(),
         "{http_status}"
@@ -594,14 +345,26 @@ async fn documented_commands_are_discoverable_through_cli_http_and_agent_tool() 
         );
     }
     let (_, default_scopes) = http.get("/api/commands/v1/catalog").await;
-    assert_eq!(ids(&default_scopes["data"]["items"]), ["catalog", "system"]);
+    assert_eq!(
+        ids(&default_scopes["data"]["items"]),
+        ["catalog", "exec", "system"]
+    );
     let (_, exec_default) = http.get("/api/commands/v1/catalog?scope=exec").await;
-    assert_eq!(exec_default["data"]["items"], json!([]), "{exec_default}");
+    assert_eq!(
+        ids(&exec_default["data"]["items"]),
+        ["exec.task"],
+        "{exec_default}"
+    );
     let (_, exec_all) = http
         .get("/api/commands/v1/catalog?scope=exec&availableOnly=false")
         .await;
     evidence.record("A02.exec", "http", exec_all.clone());
-    for command in exec_all["data"]["items"].as_array().unwrap() {
+    for command in exec_all["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|command| command["id"] != "exec.task")
+    {
         assert_eq!(command["availability"], "backend_unavailable", "{command}");
         assert_eq!(
             command["unavailableReason"], "sandbox_unavailable",
@@ -810,7 +573,7 @@ async fn documented_commands_are_discoverable_through_cli_http_and_agent_tool() 
     )
     .await;
     assert_eq!(from_file.code, 0, "{}", from_file.stderr);
-    assert_eq!(stable(&from_file.envelope()), stable(&typed.envelope()));
+    assert_eq!(stable_(&from_file.envelope()), stable_(&typed.envelope()));
     let args = [
         "catalog",
         "list",
@@ -987,18 +750,14 @@ async fn documented_commands_are_discoverable_through_cli_http_and_agent_tool() 
     write_evidence(&evidence, &all_scopes["data"]);
 }
 
+fn stable_(envelope: &Value) -> Value {
+    support::stable(envelope, &VOLATILE)
+}
+
 fn write_evidence(evidence: &Evidence, catalog: &Value) {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("command_discovery");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("evidence dir");
-    let commit = Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-        .unwrap_or_default();
     let manifest = json!({
         "scenario": "H03 command discovery (A01, A02)",
-        "commit": commit,
+        "commit": head_commit(),
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
         "backends": {"process_supervisor": "sandbox_unavailable", "script_worker": "sandbox_unavailable"},
@@ -1009,27 +768,11 @@ fn write_evidence(evidence: &Evidence, catalog: &Value) {
         "runtimeHome": "disposable tempdir, removed after the test",
         "events": evidence.events.len(),
     });
-    let replay = "cargo test -p rushdino-cli --test command_discovery -- --nocapture\n";
-    let events: String = evidence
-        .events
-        .iter()
-        .map(|event| format!("{event}\n"))
-        .collect();
-    let files = [
-        (
-            "manifest.json",
-            serde_json::to_string_pretty(&manifest).unwrap() + "\n",
-        ),
-        ("events.jsonl", events),
-        ("REPLAY.txt", replay.to_owned()),
-    ];
-    let mut sums = String::new();
-    for (name, content) in &files {
-        std::fs::write(dir.join(name), content).expect("write evidence");
-        sums.push_str(&format!(
-            "{:x}  {name}\n",
-            Sha256::digest(content.as_bytes())
-        ));
-    }
-    std::fs::write(dir.join("SHA256SUMS"), sums).expect("write sums");
+    support::write_evidence(
+        "command_discovery",
+        &manifest,
+        &evidence.events,
+        "cargo test -p rushdino-cli --test command_discovery -- --nocapture\n",
+        &[],
+    );
 }

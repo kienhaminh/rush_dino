@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 axum.workspace = true
 base64.workspace = true
+chrono.workspace = true
 clap = { workspace = true, features = ["string"] }
 colored.workspace = true
 dirs.workspace = true
@@ -35,4 +36,6 @@ rushdino-security = { path = "../security" }
 
 
 [dev-dependencies]
+futures.workspace = true
+sqlx.workspace = true
 tempfile = "3"

@@ -399,7 +399,12 @@ async fn coding_activity_is_bound_to_its_project_conversation() {
         json!({"before": before["data"], "after": after["data"]}),
     );
     assert_eq!(before["data"], after["data"]);
-    for command in after["data"]["items"].as_array().unwrap() {
+    for command in after["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|command| command["id"] != "exec.task")
+    {
         assert_eq!(command["availability"], "backend_unavailable", "{command}");
     }
     assert_eq!(bindings(&api).await, conversations_before);

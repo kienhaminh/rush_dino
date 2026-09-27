@@ -50,12 +50,14 @@ impl CommandHandler for Status {
             "catalogVersion": catalog.catalog_version,
             "catalogHash": catalog.hash(),
             "backends": call.registry.backend_report(),
-            "tasks": [],
+            "tasks": call.task.map_or_else(Vec::new, |task| vec![json!({"taskId": task.task_id})]),
         });
-        if let Caller::AgentRun { project_id, .. } = call.caller {
+        if let Some(task) = call.task {
+            status["project"] = json!({"id": task.project_id});
+        } else if let Caller::AgentRun { project_id, .. } = call.caller {
             status["project"] = json!(project_id.as_ref().map(|id| json!({"id": id})));
         }
-        if call.caller.is_operator() {
+        if call.is_administrator() {
             status["administration"] = json!({
                 "listen": call.runtime.listen,
                 "hmacAuth": call.runtime.hmac_auth,

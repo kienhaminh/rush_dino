@@ -65,7 +65,7 @@ impl CommandHandler for List {
         }
         let available_only = arguments.available_only.unwrap_or(true);
         let catalog = call.registry.catalog();
-        let visible: Vec<&CommandContract> = call.registry.visible(call.caller).collect();
+        let visible: Vec<&CommandContract> = call.registry.visible(call).collect();
         let (kind, mut items) = match &arguments.scope {
             None => {
                 let items = catalog
@@ -160,7 +160,7 @@ impl CommandHandler for Describe {
             (Some(id), None) => {
                 let contract = call
                     .registry
-                    .visible(call.caller)
+                    .visible(call)
                     .find(|contract| contract.id == id)
                     .ok_or_else(|| {
                         CommandError::new(
@@ -202,7 +202,7 @@ impl CommandHandler for Describe {
                     .ok_or_else(|| unknown_scope(&scope_id))?;
                 let commands: Vec<&CommandContract> = call
                     .registry
-                    .visible(call.caller)
+                    .visible(call)
                     .filter(|contract| contract.scope == scope_id)
                     .collect();
                 Ok(json!({

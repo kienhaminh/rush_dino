@@ -162,6 +162,7 @@ pub(crate) struct AssistantRunJob {
     pub(crate) ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
     pub(crate) completion_tx:
         Option<oneshot::Sender<std::result::Result<AssistantRunOutput, String>>>,
+    pub(crate) task_id: Option<String>,
 }
 
 #[derive(Default)]

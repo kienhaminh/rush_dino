@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use chrono::Utc;
-use sqlx::{Row, SqlitePool};
+use sqlx::{sqlite::SqliteArguments, Row, Sqlite, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use rushdino_common::Result;
@@ -114,6 +114,14 @@ impl RunStore {
     }
 
     pub async fn insert_run(&self, new_run: NewRunRecord) -> Result<RunSnapshot> {
+        let mut tx = self.pool.begin().await?;
+        Self::insert_run_in(&mut tx, &new_run).await?;
+        tx.commit().await?;
+        self.get_run(&new_run.id).await
+    }
+
+    /// Writes the run and its `queued` event on the caller's connection.
+    pub async fn insert_run_in(conn: &mut SqliteConnection, new_run: &NewRunRecord) -> Result<()> {
         let now = Utc::now().to_rfc3339();
         sqlx::query(
             r#"
@@ -149,10 +157,9 @@ impl RunStore {
         .bind(&new_run.policy.reason)
         .bind(&new_run.trace_id)
         .bind(&now)
-        .execute(self.pool.as_ref())
+        .execute(&mut *conn)
         .await?;
-
-        self.insert_event(
+        event_insert(
             &new_run.id,
             "queued",
             Some(new_run.state),
@@ -160,9 +167,9 @@ impl RunStore {
             Some("Run registered in the runtime queue.".to_owned()),
             &new_run.policy,
         )
+        .execute(&mut *conn)
         .await?;
-
-        self.get_run(&new_run.id).await
+        Ok(())
     }
 
     pub async fn get_run(&self, run_id: &str) -> Result<RunSnapshot> {
@@ -347,29 +354,9 @@ impl RunStore {
         message: Option<String>,
         policy: &RunPolicySnapshot,
     ) -> Result<()> {
-        sqlx::query(
-            r#"
-            INSERT INTO runtime_run_events (
-              id, run_id, event_type, state, tool_name, message,
-              policy_decision, approval_state, sandbox_state, effective_scope, reason, created_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
-            "#,
-        )
-        .bind(Uuid::new_v4().to_string())
-        .bind(run_id)
-        .bind(event_type)
-        .bind(state.map(|value| value.as_str().to_owned()))
-        .bind(tool_name)
-        .bind(message)
-        .bind(&policy.decision)
-        .bind(&policy.approval_state)
-        .bind(&policy.sandbox_state)
-        .bind(&policy.effective_scope)
-        .bind(&policy.reason)
-        .bind(Utc::now().to_rfc3339())
-        .execute(self.pool.as_ref())
-        .await?;
-
+        event_insert(run_id, event_type, state, tool_name, message, policy)
+            .execute(self.pool.as_ref())
+            .await?;
         Ok(())
     }
 
@@ -436,6 +423,36 @@ fn map_event_row(row: sqlx::sqlite::SqliteRow) -> Result<RunEventRecord> {
         },
         created_at: row.get("created_at"),
     })
+}
+
+fn event_insert<'q>(
+    run_id: &'q str,
+    event_type: &'q str,
+    state: Option<RunState>,
+    tool_name: Option<String>,
+    message: Option<String>,
+    policy: &'q RunPolicySnapshot,
+) -> sqlx::query::Query<'q, Sqlite, SqliteArguments<'q>> {
+    sqlx::query(
+        r#"
+        INSERT INTO runtime_run_events (
+          id, run_id, event_type, state, tool_name, message,
+          policy_decision, approval_state, sandbox_state, effective_scope, reason, created_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+        "#,
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(run_id)
+    .bind(event_type)
+    .bind(state.map(|value| value.as_str().to_owned()))
+    .bind(tool_name)
+    .bind(message)
+    .bind(&policy.decision)
+    .bind(&policy.approval_state)
+    .bind(&policy.sandbox_state)
+    .bind(&policy.effective_scope)
+    .bind(&policy.reason)
+    .bind(Utc::now().to_rfc3339())
 }
 
 #[cfg(test)]

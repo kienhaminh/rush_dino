@@ -129,7 +129,7 @@ async fn record_cap_hit(ledger: &SpendLedger, spend: &SpendRequest, decision: De
             plan_id: source,
             ..Default::default()
         },
-        Origin::Inbox => Default::default(),
+        Origin::Inbox | Origin::Task => Default::default(),
         _ => crate::tracing::Attribution {
             conversation_id: source,
             ..Default::default()

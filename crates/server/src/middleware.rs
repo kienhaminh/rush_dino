@@ -92,6 +92,24 @@ pub async fn hmac_auth_middleware(
         return next.run(request).await;
     }
 
+    // Task credentials are validated by the command routes and nowhere else.
+    if request
+        .headers()
+        .contains_key(crate::commands::http::TASK_TOKEN_HEADER)
+    {
+        if !path.starts_with("/api/commands/v1/") {
+            return (
+                StatusCode::FORBIDDEN,
+                axum::Json(serde_json::json!({"error": "task_credential_not_accepted"})),
+            )
+                .into_response();
+        }
+        if request.headers().contains_key(header::AUTHORIZATION) {
+            return (StatusCode::UNAUTHORIZED, "ambiguous credentials").into_response();
+        }
+        return next.run(request).await;
+    }
+
     let hmac_state = match &state.hmac_auth {
         Some(s) => s,
         None => return next.run(request).await, // auth not enabled

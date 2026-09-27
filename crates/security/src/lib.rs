@@ -1,6 +1,7 @@
 pub mod audit;
 pub mod audit_log;
 pub mod auth_hmac;
+pub mod grants;
 pub mod guardrail;
 pub mod policy;
 pub mod rate_limit;

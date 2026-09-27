@@ -1,0 +1,7 @@
+# Gate output at 5bd547f8 (cargo check / clippy / test tails)
+$ cargo check --workspace
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.48s
+$ cargo clippy --workspace -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.36s
+$ cargo test --workspace
+aggregate: 479 passed; 0 failed; 0 ignored
