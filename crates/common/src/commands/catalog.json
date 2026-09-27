@@ -873,7 +873,7 @@
       ],
       "id": "system.status",
       "scope": "system",
-      "purpose": "Report the runtime mode, catalog and backend versions, and caller-visible task status; administration fields are operator-only.",
+      "purpose": "Report the runtime mode, catalog and backend versions, caller-visible task status and the calling run's project; administration fields are operator-only.",
       "fits": [
         "You need the catalog hash or protocol version the runtime serves.",
         "You need the status of tasks visible to you."
@@ -947,6 +947,13 @@
           },
           "tasks": {
             "type": "array"
+          },
+          "project": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Project of the calling agent run's conversation; absent for operators."
           },
           "administration": {
             "type": "object"

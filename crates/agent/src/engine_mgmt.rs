@@ -37,6 +37,25 @@ impl crate::engine::AgentEngine {
             .create_owned_conversation(owner_id, source, title)
             .await
     }
+    pub async fn create_project_conversation(
+        &self,
+        owner_id: &str,
+        project_id: &str,
+        title: &str,
+    ) -> Result<rushdino_common::models::Conversation> {
+        self.conversation
+            .create_project_conversation(owner_id, project_id, title)
+            .await
+    }
+    pub async fn list_project_conversations(
+        &self,
+        owner_id: &str,
+        project_id: &str,
+    ) -> Result<Vec<rushdino_common::models::Conversation>> {
+        self.conversation
+            .list_project_conversations(owner_id, project_id)
+            .await
+    }
     pub async fn list_conversations(&self) -> Result<Vec<rushdino_common::models::Conversation>> {
         self.conversation.list_conversations().await
     }

@@ -37,6 +37,7 @@ pub struct ConversationMetrics {
 #[serde(rename_all = "camelCase")]
 pub struct ConversationDetail {
     pub id: String,
+    pub project_id: Option<String>,
     pub messages: Vec<rushdino_common::models::Message>,
     pub pending_input_requests: Vec<InputRequest>,
     pub latest_metrics: Option<ConversationMetrics>,
@@ -46,7 +47,7 @@ pub struct ConversationDetail {
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateConversationRequest {
     pub title: Option<String>,
     pub source: Option<String>,
@@ -88,7 +89,7 @@ pub async fn get_conversation(
     State(state): State<AppState>,
 ) -> Result<Json<ConversationDetail>> {
     let engine = state.engine()?;
-    let _conversation = engine
+    let conversation = engine
         .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &id)
         .await?;
     let messages = engine.get_conversation_messages(&id).await?;
@@ -107,6 +108,7 @@ pub async fn get_conversation(
     let epoch = engine.conversation_epoch_status(&id).await?;
     Ok(Json(ConversationDetail {
         id,
+        project_id: conversation.project_id,
         messages,
         pending_input_requests,
         latest_metrics,

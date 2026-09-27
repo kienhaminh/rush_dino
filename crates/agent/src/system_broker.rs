@@ -41,6 +41,7 @@ pub struct PlanToolContext {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandCallContext {
     pub run_id: String,
+    pub conversation_id: Option<String>,
     pub tool_call_id: String,
     pub delegated: bool,
 }

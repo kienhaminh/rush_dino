@@ -69,6 +69,7 @@ impl ServerServices {
                 hmac_auth: config.security.hmac_auth_enabled,
                 kill_switch: orchestration.safety.kill_switch.clone(),
             },
+            pool.clone(),
         )?);
         let system_broker = Arc::new(
             LocalSystemBroker::new(

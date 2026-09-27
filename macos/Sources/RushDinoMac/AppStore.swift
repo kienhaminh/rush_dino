@@ -222,6 +222,7 @@ final class AppStore {
         let text = (override ?? composerText).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isSending, !chatBusy, booted, let socket else { return }
         let conversationID = selectedConversationID
+        let projectID = selectedConversation?.projectID
         if override == nil { composerText = "" }
         error = nil
         messages.append(ChatMessage(role: .user, content: text, createdAt: Date().ISO8601Format()))
@@ -234,7 +235,7 @@ final class AppStore {
 
         Task {
             do {
-                try await socket.sendChat(text)
+                try await socket.sendChat(text, projectID: projectID)
             } catch {
                 guard selectedConversationID == conversationID else { return }
                 handle(.failure(error.localizedDescription))
@@ -460,7 +461,7 @@ final class AppStore {
 
     // MARK: Socket events
 
-    private func reloadConversations() async {
+    func reloadConversations() async {
         guard let api else { return }
         do {
             let response = try await api.getConversations()

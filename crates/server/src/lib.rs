@@ -245,6 +245,11 @@ pub async fn build_app_with_state(
             "/api/projects/:id/folders/:folder_id",
             axum::routing::delete(routes::projects::delete_project_folder),
         )
+        .route(
+            "/api/projects/:id/conversations",
+            get(routes::projects::list_project_conversations)
+                .post(routes::projects::create_project_conversation),
+        )
         .route("/api/plans", get(orchestration::plans_api::list))
         .route("/api/plans/:id", get(orchestration::plans_api::get))
         .route(

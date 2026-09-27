@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use rushdino_common::commands::{CommandError, PROTOCOL_VERSION};
 use serde_json::{json, Value};
 
-use super::{CommandHandler, Invocation};
+use super::{Caller, CommandHandler, Invocation};
 
 pub(super) struct Health;
 pub(super) struct Status;
@@ -52,6 +52,9 @@ impl CommandHandler for Status {
             "backends": call.registry.backend_report(),
             "tasks": [],
         });
+        if let Caller::AgentRun { project_id, .. } = call.caller {
+            status["project"] = json!(project_id.as_ref().map(|id| json!({"id": id})));
+        }
         if call.caller.is_operator() {
             status["administration"] = json!({
                 "listen": call.runtime.listen,

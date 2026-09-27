@@ -262,11 +262,7 @@ impl SystemBroker for LocalSystemBroker {
             .commands
             .as_ref()
             .ok_or_else(|| AppError::Agent("command service unavailable".into()))?;
-        let caller = crate::commands::Caller::AgentRun {
-            run_id: context.run_id,
-            tool_call_id: context.tool_call_id,
-            delegated: context.delegated,
-        };
+        let caller = commands.agent_caller(context).await?;
         serde_json::to_value(commands.invoke(&caller, request).await)
             .map_err(|error| AppError::Agent(error.to_string()))
     }
