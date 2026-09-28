@@ -62,13 +62,16 @@ impl RunStore {
         Self { pool }
     }
 
-    pub async fn reconcile_incomplete_runs(&self) -> Result<()> {
+    /// Fails the runs created before `booted_at` that never reached a terminal state.
+    pub async fn reconcile_incomplete_runs(&self, booted_at: &str) -> Result<()> {
         let now = Utc::now().to_rfc3339();
 
         // Collect IDs of non-terminal runs before the batch update (for event insertion).
         let stale_ids: Vec<String> = sqlx::query(
-            "SELECT id FROM runtime_runs WHERE state NOT IN ('completed', 'failed', 'aborted') LIMIT 500",
+            "SELECT id FROM runtime_runs WHERE state NOT IN ('completed', 'failed', 'aborted') \
+             AND created_at < ?1 LIMIT 500",
         )
+        .bind(booted_at)
         .fetch_all(self.pool.as_ref())
         .await?
         .into_iter()
@@ -89,10 +92,11 @@ impl RunStore {
                 started_at   = COALESCE(started_at, ?1),
                 completed_at = ?1,
                 updated_at   = ?1
-            WHERE state NOT IN ('completed', 'failed', 'aborted')
+            WHERE state NOT IN ('completed', 'failed', 'aborted') AND created_at < ?2
             "#,
         )
         .bind(&now)
+        .bind(booted_at)
         .execute(self.pool.as_ref())
         .await?;
 

@@ -146,6 +146,14 @@ async fn startup_reconciles_stale_runs_and_provider_reload_preserves_history() {
     .execute(&pool)
     .await
     .expect("seed stale run");
+    sqlx::query(
+        "INSERT INTO runtime_runs (id, kind, state, title, provider, model, created_at, updated_at)
+         VALUES ('post-boot-run', 'assistant', 'running', 'Started after boot', 'ollama', 'llama3.2', ?1, ?1)",
+    )
+    .bind((chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339())
+    .execute(&pool)
+    .await
+    .expect("seed a run created after boot");
 
     let app = create_test_app(home.path()).await;
     let recovered = tokio::time::timeout(std::time::Duration::from_secs(3), async {
@@ -170,6 +178,11 @@ async fn startup_reconciles_stale_runs_and_provider_reload_preserves_history() {
     .await
     .expect("startup recovery should complete");
     assert_eq!(recovered["snapshot"]["state"], "failed");
+    let (_, post_boot) = send_empty(&app, Method::GET, "/api/runs/post-boot-run").await;
+    assert_eq!(
+        post_boot["snapshot"]["state"], "running",
+        "the restart sweep leaves runs created after boot alone: {post_boot}"
+    );
 
     sqlx::query(
         "INSERT INTO runtime_runs (id, kind, state, title, provider, model, created_at, updated_at)
