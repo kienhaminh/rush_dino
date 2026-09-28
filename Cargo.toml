@@ -23,7 +23,6 @@ authors = ["RushDino Contributors"]
 anyhow = "1"
 arc-swap = "1.7"
 base64 = "0.22"
-async-openai = "0.24"
 async-trait = "0.1"
 axum = { version = "0.7", features = ["ws", "macros"] }
 chrono = { version = "0.4", features = ["serde"] }
