@@ -165,7 +165,7 @@ pub async fn run_react_loop(
             "llm_call_context_size"
         );
         // ----------------------------------------
-        let request = build_chat_request(messages.clone(), &session_ctx, config);
+        let request = build_chat_request(messages.clone(), &session_ctx, config, &guard);
         let call = crate::tracing::LlmCall::start(
             &request,
             crate::tracing::purpose::of_iteration(iteration),
@@ -242,7 +242,7 @@ pub async fn run_react_loop(
     last.ok_or_else(|| AppError::Agent("empty ReAct execution".to_owned()))?;
     note_wrap_up_reason(trace, &guard);
 
-    let mut wrap_up_request = build_chat_request(messages.clone(), &session_ctx, config);
+    let mut wrap_up_request = build_chat_request(messages.clone(), &session_ctx, config, &guard);
     wrap_up_request.tools = None; // force text response, no more tool calls
 
     // --- Context size log (observability) ---
@@ -332,7 +332,7 @@ pub async fn run_react_loop_streaming(
             "llm_call_context_size"
         );
         // ----------------------------------------
-        let request = build_chat_request(messages.clone(), &session_ctx, config);
+        let request = build_chat_request(messages.clone(), &session_ctx, config, &guard);
         let call = crate::tracing::LlmCall::start(
             &request,
             crate::tracing::purpose::of_iteration(iteration),
@@ -536,7 +536,7 @@ pub async fn run_react_loop_streaming(
     last.ok_or_else(|| AppError::Agent("empty ReAct execution".to_owned()))?;
     note_wrap_up_reason(trace, &guard);
 
-    let mut wrap_up_request = build_chat_request(messages.clone(), &session_ctx, config);
+    let mut wrap_up_request = build_chat_request(messages.clone(), &session_ctx, config, &guard);
     wrap_up_request.tools = None; // force text response, no more tool calls
 
     // --- Context size log (observability) ---
@@ -689,9 +689,11 @@ fn build_chat_request(
     messages: Vec<Message>,
     session_ctx: &SessionToolContext,
     config: &AgentConfig,
+    guard: &TurnGuard,
 ) -> ChatRequest {
     let tools = {
-        let defs = session_ctx.active_definitions();
+        let mut defs = session_ctx.active_definitions();
+        defs.retain(|def| guard.offers(&def.name));
         if defs.is_empty() {
             None
         } else {

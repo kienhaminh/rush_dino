@@ -4,8 +4,10 @@
 //! - A failed search reaches the model as `[tool_error:web_search] <kind>: ...`
 //!   with a `Next:` line: 429 is `rate_limited`, 401 `auth_failed`, 502
 //!   `unavailable`, and a missing key `not_configured`.
-//! - After `rate_limited` or `auth_failed`, later calls in the same turn are
-//!   refused without reaching Brave; the next turn may call it again.
+//! - After `rate_limited` or `auth_failed`, or once its one call per turn is
+//!   used, `web_search` is no longer offered to the model for the rest of the
+//!   turn, and a call made anyway is refused without reaching Brave; the next
+//!   turn may call it again.
 //! - A batch that is rate-limited stops sending queries, and keeps the results
 //!   it already has.
 //! - The turn still completes, and each tool span carries its `errorKind`.
@@ -14,6 +16,7 @@
 //! - the endpoint stays hard-coded to Brave, so the configured one is never called;
 //! - every failure reads the same, so the model cannot tell a rate limit from an outage;
 //! - the model keeps calling a rate-limited or unauthorised service within the turn;
+//! - a tool that is refused for the rest of the turn is still offered to the model;
 //! - a shut-out leaks into the next turn;
 //! - a rate-limited batch keeps sending queries, or drops the results it had;
 //! - a failed search ends the turn instead of returning to the model.
@@ -109,6 +112,30 @@ fn content(message: &Value) -> &str {
     message["content"].as_str().unwrap_or_default()
 }
 
+/// Tool names offered by each recorded LLM request from `from` on.
+fn offered_from(h: &ToolHarness, from: usize) -> Vec<Vec<String>> {
+    h.requests.lock().unwrap()[from..]
+        .iter()
+        .map(|request| {
+            request["tools"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|tool| tool["function"]["name"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .collect()
+}
+
+fn offers_search(tools: &[String]) -> bool {
+    tools.iter().any(|name| name == "web_search")
+}
+
+/// Loads `web_search` into the offered tools, which start without it each turn.
+fn discover() -> (&'static str, Value) {
+    ("tool_search", json!({"query": "web_search"}))
+}
+
 fn search(query: &str) -> (&'static str, Value) {
     ("web_search", json!({"query": query}))
 }
@@ -136,9 +163,19 @@ async fn web_search_calls_the_configured_endpoint() {
     let home = tempfile::tempdir().expect("temp home");
     let (h, brave) = start(home.path(), Some(KEY)).await;
 
-    let result = h
-        .tool("desktop", "web_search", json!({"query": "vn-index today"}))
+    let results = h
+        .steps(
+            "desktop",
+            vec![vec![discover()], vec![search("vn-index today")]],
+        )
         .await;
+    let result = content(&results[1]).to_owned();
+    let offered = offered_from(&h, 0);
+    assert!(offers_search(&offered[1]), "{offered:?}");
+    assert!(
+        !offers_search(&offered[2]),
+        "one call per turn, so it is withdrawn after the call: {offered:?}"
+    );
     let parsed: Value = serde_json::from_str(&result).unwrap_or_default();
     assert_eq!(
         parsed["results"][0]["title"], "VN-Index closes at 1769",
@@ -159,10 +196,23 @@ async fn a_rate_limited_search_shuts_web_search_out_for_the_turn() {
     let (h, brave) = start(home.path(), Some(KEY)).await;
 
     let results = h
-        .steps("desktop", vec![vec![search("busy")], vec![search("again")]])
+        .steps(
+            "desktop",
+            vec![
+                vec![discover()],
+                vec![search("busy")],
+                vec![search("again")],
+            ],
+        )
         .await;
-    assert_eq!(results.len(), 2, "{results:?}");
-    let limited = content(&results[0]);
+    let offered = offered_from(&h, 0);
+    assert!(offers_search(&offered[1]), "{offered:?}");
+    assert!(
+        offered[2..].iter().all(|tools| !offers_search(tools)),
+        "withdrawn once rate-limited: {offered:?}"
+    );
+    assert_eq!(results.len(), 3, "{results:?}");
+    let limited = content(&results[1]);
     assert!(
         limited.starts_with("[tool_error:web_search] rate_limited: HTTP 429"),
         "{limited}"
@@ -171,7 +221,7 @@ async fn a_rate_limited_search_shuts_web_search_out_for_the_turn() {
         limited.contains("\nNext: The service is rate-limiting this tool"),
         "{limited}"
     );
-    let refused = content(&results[1]);
+    let refused = content(&results[2]);
     assert!(
         refused.contains("is unavailable for the rest of this turn: it failed with rate_limited"),
         "{refused}"
@@ -207,23 +257,33 @@ async fn each_failure_reaches_the_model_with_its_kind() {
     let locked = h
         .steps(
             "desktop",
-            vec![vec![search("locked")], vec![search("next")]],
+            vec![
+                vec![discover()],
+                vec![search("locked")],
+                vec![search("next")],
+            ],
         )
         .await;
-    let auth = content(&locked[0]);
+    let auth = content(&locked[1]);
     assert!(
         auth.starts_with("[tool_error:web_search] auth_failed: HTTP 401"),
         "{auth}"
     );
     assert!(auth.contains("\nNext: The service rejected"), "{auth}");
     assert!(
-        content(&locked[1]).contains("it failed with auth_failed"),
+        content(&locked[2]).contains("it failed with auth_failed"),
         "{locked:?}"
     );
 
+    let before_down = h.requests.lock().unwrap().len();
     let down = h
-        .tool("desktop", "web_search", json!({"query": "down"}))
+        .steps("desktop", vec![vec![discover()], vec![search("down")]])
         .await;
+    let down = content(&down[1]).to_owned();
+    assert!(
+        offers_search(&offered_from(&h, before_down)[1]),
+        "a new turn offers web_search again"
+    );
     assert!(
         down.starts_with("[tool_error:web_search] unavailable: HTTP 502"),
         "a new turn calls the service again: {down}"

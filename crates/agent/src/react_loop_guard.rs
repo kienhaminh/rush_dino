@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rushdino_common::models::ToolCall;
 
@@ -59,6 +59,7 @@ pub(crate) struct TurnGuard {
     repeats: RepeatGuard,
     call_counts: HashMap<String, usize>,
     shut_out: HashMap<String, &'static str>,
+    capped: HashSet<String>,
 }
 
 impl TurnGuard {
@@ -67,6 +68,7 @@ impl TurnGuard {
             repeats: RepeatGuard::new(repeat_limit),
             call_counts: HashMap::new(),
             shut_out: HashMap::new(),
+            capped: HashSet::new(),
         }
     }
 
@@ -108,7 +110,15 @@ impl TurnGuard {
             });
         }
         *count += 1;
+        if max_per_turn.is_some_and(|max| *count >= max) {
+            self.capped.insert(call.name.clone());
+        }
         None
+    }
+
+    /// Whether the turn still offers `tool` to the model.
+    pub(crate) fn offers(&self, tool: &str) -> bool {
+        !self.capped.contains(tool) && !self.shut_out.contains_key(tool)
     }
 
     /// Shuts `tool` out for the rest of the turn when `kind` will not clear within it.
