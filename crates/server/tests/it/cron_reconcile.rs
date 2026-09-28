@@ -12,6 +12,8 @@
 //!   or the uncovered criterion;
 //! - the failed receipt does not count toward the job's auto-pause, or leaves
 //!   the job marked running;
+//! - a Plan store outage fails the receipt for good instead of leaving it
+//!   for the next tick;
 //! - an unreadable job or receipt row panics or fails the whole tick.
 use crate::support::{
     server::{open_db, wait_until},
@@ -224,6 +226,49 @@ async fn a_refused_scheduled_copy_does_not_stall_the_scheduler() {
     evidence.write(
         "cron_reconcile_refused_copy",
         "cron_reconcile::a_refused_scheduled_copy_does_not_stall_the_scheduler",
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_plan_store_outage_leaves_the_receipt_for_the_next_tick() {
+    let mut evidence = Evidence(Vec::new());
+    let s = Scheduler::start().await;
+    let job = s.template_job("nightly login check").await;
+    let run = s.crash_before_dispatch(&job).await;
+
+    let rename = |from: &str, to: &str| format!("ALTER TABLE {from} RENAME TO {to}");
+    sqlx::query(&rename(
+        "work_command_receipts",
+        "work_command_receipts_away",
+    ))
+    .execute(&s.db)
+    .await
+    .expect("take the Plan store down");
+    s.tick().await;
+    sqlx::query(&rename(
+        "work_command_receipts_away",
+        "work_command_receipts",
+    ))
+    .execute(&s.db)
+    .await
+    .expect("bring the Plan store back");
+
+    let held = s.receipt(&job, &run).await;
+    evidence.record("locked.receipt", held.clone());
+    assert_eq!(held["status"], "running", "{held}");
+    assert!(held["planId"].is_null(), "{held}");
+    assert!(held["completedAt"].is_null(), "{held}");
+    let detail = s.h.api.get(&format!("/api/cron/{job}")).await;
+    evidence.record("locked.job", detail["job"].clone());
+    assert_eq!(detail["job"]["consecutiveFailures"], 0, "{detail}");
+
+    s.tick().await;
+    let resumed = s.receipt(&job, &run).await;
+    evidence.record("released.receipt", resumed.clone());
+    assert!(resumed["planId"].is_string(), "{resumed}");
+    evidence.write(
+        "cron_reconcile_plan_store_outage",
+        "cron_reconcile::a_plan_store_outage_leaves_the_receipt_for_the_next_tick",
     );
 }
 
