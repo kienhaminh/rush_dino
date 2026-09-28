@@ -29,6 +29,7 @@ mod jev_memory;
 mod kill_switch;
 mod loop_stall;
 mod mcp_rediscovery;
+mod mcp_tool_failures;
 mod mcp_tools_epoch;
 mod metrics;
 mod metrics_bottlenecks;
