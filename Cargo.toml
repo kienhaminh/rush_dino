@@ -9,6 +9,7 @@ members = [
   "crates/supervisor",
   "crates/auth",
   "crates/knowledge-graph",
+  "crates/workspace-hack",
 ]
 resolver = "2"
 

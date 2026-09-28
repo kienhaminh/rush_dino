@@ -1,0 +1,9 @@
+# Settings for `cargo hakari`: https://docs.rs/cargo-hakari/latest/cargo_hakari/config
+
+hakari-package = "rushdino-workspace-hack"
+dep-format-version = "4"
+resolver = "2"
+platforms = [
+    "aarch64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+]

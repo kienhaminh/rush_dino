@@ -45,11 +45,12 @@ rushdino-auth = { path = "../auth" }
 rushdino-providers = { path = "../providers" }
 rushdino-agent = { path = "../agent" }
 rushdino-knowledge-graph = { path = "../knowledge-graph" }
-rushdino-security = { path = "../security", features = ["audit-log"] }
+rushdino-security = { path = "../security" }
 rushdino-supervisor = { path = "../supervisor" }
 serde_yaml = "0.9"
 self_update = { workspace = true }
 semver.workspace = true
+rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
 tempfile = "3"

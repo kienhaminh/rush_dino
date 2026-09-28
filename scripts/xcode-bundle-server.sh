@@ -16,7 +16,7 @@ if [[ "${CONFIGURATION:-Debug}" == "Release" ]]; then
   cargo build --release -p rushdino-server -p rushdino-supervisor
   PROFILE_DIR="release"
 else
-  CARGO_INCREMENTAL=1 cargo build -p rushdino-server -p rushdino-supervisor
+  cargo build -p rushdino-server -p rushdino-supervisor
   PROFILE_DIR="debug"
 fi
 

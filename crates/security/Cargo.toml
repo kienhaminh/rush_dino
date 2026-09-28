@@ -23,27 +23,16 @@ tokio = { version = "1", features = ["sync", "time", "net"] }
 chrono = { workspace = true }
 serde.workspace = true
 serde_json.workspace = true
-sqlx = { workspace = true, optional = true }
+sqlx.workspace = true
 serde_yaml = "0.9"
 dirs = "5"
 tracing.workspace = true
 thiserror.workspace = true
 hex.workspace = true
 rustix = { version = "1", features = ["fs"] }
+rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["sync", "time", "rt", "rt-multi-thread", "macros"] }
 tempfile = "3"
 
-[features]
-wasm-sandbox = ["wasmtime"]
-seccomp = ["seccompiler"]
-audit-log = ["sqlx"]
-
-[dependencies.wasmtime]
-version = "22"
-optional = true
-
-[dependencies.seccompiler]
-version = "0.4"
-optional = true

@@ -97,7 +97,6 @@ impl AuditLog {
     /// Spawns a background tokio task that writes each entry to the
     /// `sandbox_audit_log` table.  The task exits automatically when the last
     /// `AuditLog` (and its cloned `Arc`s) are dropped.
-    #[cfg(feature = "audit-log")]
     pub fn new(pool: Arc<sqlx::SqlitePool>) -> Arc<Self> {
         let (tx, mut rx) = mpsc::unbounded_channel::<AuditEntry>();
 
@@ -155,7 +154,6 @@ impl AuditLog {
     /// Queries the most recent `limit` audit entries for a given session.
     ///
     /// Returns rows in ascending timestamp order (oldest first).
-    #[cfg(feature = "audit-log")]
     pub async fn query(
         pool: &sqlx::SqlitePool,
         session_id: &str,
