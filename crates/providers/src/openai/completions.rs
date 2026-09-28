@@ -757,11 +757,14 @@ impl CompletionsProvider {
                         .unwrap_or_default();
 
                     if finish_reason == "tool_calls" {
+                        // Provider ids can be missing or repeat across responses, and
+                        // RushDino keys stored tool messages by id.
                         for (id, name, args_str) in pending_calls.drain(..) {
                             let arguments =
                                 serde_json::from_str(&args_str).unwrap_or_else(|_| json!({}));
+                            let suffix = uuid::Uuid::new_v4().simple().to_string();
                             finished_tool_calls.push(ToolCall {
-                                id,
+                                id: format!("{id}_{}", &suffix[..12]),
                                 name,
                                 arguments,
                             });

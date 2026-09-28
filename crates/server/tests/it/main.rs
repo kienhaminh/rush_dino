@@ -59,6 +59,7 @@ mod team_management;
 mod telegram_gateway;
 mod telegram_groups;
 mod telegram_pairing;
+mod tool_call_ids;
 mod tool_call_order;
 mod tool_discovery;
 mod tool_quality;

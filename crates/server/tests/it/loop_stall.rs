@@ -124,11 +124,7 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
     }
     let id = format!("call_{tool_results}");
     if system.contains("You loop on glob.") {
-        return tool_call(
-            format!("looper_{tool_results}"),
-            "glob",
-            json!({"pattern": "*.md"}),
-        );
+        return tool_call(id, "glob", json!({"pattern": "*.md"}));
     }
     if last_user.contains("loop please") {
         return tool_call(id, "glob", json!({"pattern": "*.md"}));

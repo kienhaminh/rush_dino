@@ -28,6 +28,8 @@ pub struct Llm {
     pub plan_requests: Requests,
     /// The Verifier fails every criterion containing this text.
     pub fail_criteria_with: Arc<Mutex<Option<String>>>,
+    /// When set, every tool call carries this id (empty: none) instead of a fresh one.
+    pub call_id: Arc<Mutex<Option<String>>>,
 }
 
 fn text(content: &str) -> String {
@@ -90,6 +92,7 @@ async fn recorded_llm(State(llm): State<Llm>, Json(body): Json<Value>) -> String
             .flatten()
             .filter(|request| request.get("steps").is_none())
     });
+    let fixed_id = llm.call_id.lock().unwrap().clone();
     let chunk = match call {
         Some(call) => {
             let calls = call["calls"]
@@ -102,7 +105,7 @@ async fn recorded_llm(State(llm): State<Llm>, Json(body): Json<Value>) -> String
                 .map(|(index, call)| {
                     json!({
                         "index": index,
-                        "id": format!("call_{}", uuid::Uuid::new_v4().simple()),
+                        "id": fixed_id.clone().unwrap_or_else(|| format!("call_{}", uuid::Uuid::new_v4().simple())),
                         "type": "function",
                         "function": {"name": call["tool"], "arguments": call["args"].to_string()},
                     })
