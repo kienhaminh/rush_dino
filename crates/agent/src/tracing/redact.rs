@@ -34,10 +34,6 @@ impl ExcerptRedactor {
         out = self.registry.redact(&out);
         truncate_bytes(&out, self.max_bytes)
     }
-
-    pub fn redact_optional(&self, text: Option<&str>) -> Option<String> {
-        text.map(|t| self.redact(t))
-    }
 }
 
 fn truncate_bytes(text: &str, max_bytes: usize) -> String {

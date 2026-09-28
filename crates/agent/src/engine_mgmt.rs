@@ -7,7 +7,7 @@ use rushdino_common::{models::Message, Result};
 use rushdino_providers::types::ThinkingLevel;
 
 use crate::{
-    agent_manager::{AgentManager, AgentTemplate},
+    agent_manager::AgentTemplate,
     memory::MemoryManager,
     skill_manager::Skill,
     tool_registry::{SessionToolContext, ToolRegistry},
@@ -64,20 +64,6 @@ impl crate::engine::AgentEngine {
         &self,
     ) -> Result<Vec<rushdino_common::models::Conversation>> {
         self.conversation.list_agent_conversations().await
-    }
-
-    pub async fn list_usage_metrics(
-        &self,
-        start: Option<&str>,
-        end: Option<&str>,
-        provider: Option<&str>,
-        model: Option<&str>,
-        conversation_id: Option<&str>,
-        limit: i64,
-    ) -> Result<Vec<crate::usage_metrics_store::UsageMetricRow>> {
-        self.usage_metrics
-            .list_usage(start, end, provider, model, conversation_id, limit)
-            .await
     }
 
     pub async fn latest_usage_metric(
@@ -185,11 +171,6 @@ impl crate::engine::AgentEngine {
             .unwrap_or_else(|| self.config.thinking_level.clone())
     }
 
-    /// Expose the override Arc so it can be shared with RuntimeState.
-    pub fn thinking_level_override_arc(&self) -> Arc<RwLock<Option<ThinkingLevel>>> {
-        self.thinking_level_override.clone()
-    }
-
     /// Replace the override Arc with an externally-managed shared one.
     /// Call immediately after construction to link the engine to RuntimeState.
     pub fn set_thinking_level_override_arc(&mut self, arc: Arc<RwLock<Option<ThinkingLevel>>>) {
@@ -198,14 +179,6 @@ impl crate::engine::AgentEngine {
 
     pub fn memory(&self) -> &MemoryManager {
         &self.memory
-    }
-
-    pub fn agent_manager(&self) -> &AgentManager {
-        &self.agent_manager
-    }
-
-    pub fn message_store(&self) -> &crate::agent_message_store::AgentMessageStore {
-        &self.message_store
     }
 
     pub fn skill_manager(&self) -> &crate::skill_manager::SkillManager {

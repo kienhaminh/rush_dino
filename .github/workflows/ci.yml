@@ -20,6 +20,7 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@cargo-hakari
+      - uses: taiki-e/install-action@cargo-machete
       - name: Workspace hack is current
         run: |
           cargo hakari generate --diff
@@ -30,6 +31,8 @@ jobs:
         run: cargo clippy --workspace -- -D warnings
       - name: Test
         run: cargo test --workspace
+      - name: Dead code
+        run: python3 scripts/deadcode.py
 
   desktop-macos:
     runs-on: macos-26

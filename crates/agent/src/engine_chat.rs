@@ -14,13 +14,6 @@ use crate::{
 };
 
 impl crate::engine::AgentEngine {
-    /// Run a turn outside the assistant run queue. Reserved for internal agent
-    /// conversations; the desktop conversation only runs through the queued
-    /// `submit_*_run` paths so turns never interleave.
-    pub async fn chat(&self, conversation_id: &str, user_input: &str) -> Result<ChatResponse> {
-        self.chat_traced(conversation_id, user_input, None).await
-    }
-
     /// Runs the turn under `trace` when given (the caller owns its close);
     /// otherwise the turn opens and closes its own request root.
     pub async fn chat_traced(

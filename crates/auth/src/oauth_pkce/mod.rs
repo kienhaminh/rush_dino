@@ -1,4 +1,3 @@
-mod callback;
 mod pkce;
 mod token;
 
@@ -10,7 +9,6 @@ use reqwest::Client;
 
 use rushdino_common::{AppError, Result};
 
-use callback::run_local_callback_server;
 use pkce::{generate_pkce, random_state};
 use token::exchange_code;
 pub use token::{refresh_access_token, OAuthTokens};
@@ -117,36 +115,6 @@ pub fn extract_authorization_code(input: &str, expected_state: &str) -> Result<S
 
 pub async fn complete_login(client: &Client, code: &str, verifier: &str) -> Result<OAuthTokens> {
     exchange_code(client, code, verifier).await
-}
-
-pub async fn run() -> Result<OAuthTokens> {
-    let pending = start_login();
-    let client = Client::new();
-
-    let code = if is_remote() {
-        println!(
-            "\nOpen this URL in your LOCAL browser:\n\n{}\n",
-            pending.auth_url
-        );
-        print!("Paste the redirect URL (or just the code): ");
-        std::io::Write::flush(&mut std::io::stdout()).ok();
-        let mut input = String::new();
-        std::io::stdin()
-            .read_line(&mut input)
-            .map_err(|e| AppError::Provider(format!("stdin error: {e}")))?;
-        extract_authorization_code(&input, &pending.state)?
-    } else {
-        println!("Opening browser for OpenAI OAuth...");
-        println!("If the browser doesn't open, visit:\n{}", pending.auth_url);
-        if let Err(e) = open::that(&pending.auth_url) {
-            tracing::warn!("failed to open browser: {e}");
-        }
-        println!("Waiting for OAuth callback on http://localhost:1455/auth/callback ...");
-        run_local_callback_server(&pending.state).await?
-    };
-
-    println!("Exchanging code for tokens...");
-    complete_login(&client, &code, &pending.verifier).await
 }
 
 #[cfg(test)]

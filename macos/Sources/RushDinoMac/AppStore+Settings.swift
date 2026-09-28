@@ -85,10 +85,6 @@ extension AppStore {
         settingsError = nil
     }
 
-    private func mutateSettings(_ body: @escaping @MainActor (APIClient) async throws -> Void) {
-        Task { await runSettingsMutation(body) }
-    }
-
     private func runSettingsMutation(_ body: @MainActor (APIClient) async throws -> Void) async -> Bool {
         guard let api, !settingsBusy else { return false }
         settingsBusy = true
