@@ -1,6 +1,0 @@
-{"section": "identity", "loadavg": "{ 24.75 19.65 17.35 }"}
-{"section": "launch", "loadavg": "{ 25.33 19.86 17.44 }"}
-{"section": "resources", "loadavg": "{ 27.76 21.02 17.95 }"}
-{"section": "throughput", "loadavg": "{ 29.20 21.65 18.23 }"}
-{"section": "build", "loadavg": "{ 29.90 21.92 18.34 }"}
-{"evidence": "/Users/kien.ha/Code/RushDino/.worktrees/l14-packaged-s01/.scratch/seatbelt-supervisor/validation/s04/run-20260927T030101Z/development/s04", "sections": ["identity", "launch", "resources", "throughput", "build"]}

@@ -1,5 +1,0 @@
-{"t": 1790431978.725423, "event": "ready", "sup_gen": 1, "pid": 70654}
-{"t": 1790431978.761013, "event": "rejected", "type": "probe", "error": "stale-generation"}
-{"t": 1790431979.732306, "event": "rejected", "type": "input", "error": "fenced"}
-{"t": 1790431979.7330098, "event": "rejected", "type": "input", "error": "fenced"}
-{"t": 1790431979.7341828, "event": "rejected", "type": "start", "error": "fenced"}

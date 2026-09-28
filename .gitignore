@@ -1,9 +1,5 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
-
-# dependencies
+# Dependencies
 node_modules/
-openclaw/
-pi-mono/
 .pnp
 .pnp.*
 .yarn/*
@@ -12,82 +8,55 @@ pi-mono/
 !.yarn/releases
 !.yarn/versions
 
-# testing
+# Rust
+/target
+# Machine-specific cargo config (sccache wrapper, dev profile)
+/.cargo/
+
+# Build and test output
+/dist/
 coverage/
+.nyc_output
+__pycache__
 
-# next.js
-.next/
-out/
-dist/
-bin/
+# Landing (Next.js)
+/landing/.next/
+/landing/out/
+.vercel
+*.tsbuildinfo
+next-env.d.ts
 
-# production
-build/
-
-# misc
-.DS_Store
-*.pem
-
-# debug
+# Logs
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# package manager
-package-lock.json
-yarn.lock
-
-# semantic-release
-.nyc_output
-
-# env files (can opt-in for committing if needed)
+# Secrets and local data
 .env*
 !.env.example
-
-# vercel
-.vercel
-
-# typescript
-*.tsbuildinfo
-next-env.d.ts
-
-# flutter
-.dart_tool
-build
-GoogleService-Info.plist
-
-repomix-output.xml
-.serena/cache
-plans/**/*
-!plans/templates/*
-screenshots/*
-logs.txt
-test-ck
-__pycache__
-__tests__
-
-# CK meta commands
-.claude
-.opencode
-.gemini
-.agent
-.superpowers
-
-# Rust / RushDino
-/target
-dist/
+*.pem
 *.db
 *.db-shm
 *.db-wal
 
+# macOS
+.DS_Store
+
 # Brand working folders
-docs/brand/concepts/
-docs/brand/animations/
+/docs/brand/concepts/
+/docs/brand/animations/
 
 # Git worktrees
-.worktrees/
-tasks/
-.superpowers
-# Local cargo config (machine-specific target-dir path)
-.cargo/
+/.worktrees/
+
+# Agent and tool state
+/plans/
+/tasks/
+.claude
+.opencode
+.gemini
+.agent
+/.serena/
+/repomix-output.xml
+/.scratch/
