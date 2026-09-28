@@ -130,6 +130,7 @@ struct ProjectWorkspaceView: View {
             ProjectCapsSection(store: store, project: project)
             foldersSection
             ProjectPinsSection(store: store, projectID: projectID)
+            ProjectUploadsSection(store: store, projectID: projectID)
         }
     }
 

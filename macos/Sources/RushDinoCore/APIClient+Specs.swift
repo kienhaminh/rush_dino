@@ -50,3 +50,21 @@ extension APIClient {
         try await send("DELETE", "/api/projects/\(Self.pathSegment(projectID))/pins", body: .object(["path": .string(path)]))
     }
 }
+
+extension APIClient {
+    private static func uploadsPath(_ projectID: String) -> String {
+        "/api/projects/\(pathSegment(projectID))/library/uploads"
+    }
+
+    public func getUploads(projectID: String) async throws -> [LibraryUpload] {
+        try await get(Self.uploadsPath(projectID), as: LibraryUploadList.self).items
+    }
+
+    public func upload(projectID: String, path: String, text: String) async throws {
+        try await send(
+            "POST", Self.uploadsPath(projectID),
+            body: .object(["path": .string(path), "text": .string(text)]),
+            timeout: 120
+        )
+    }
+}

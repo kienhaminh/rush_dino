@@ -105,3 +105,19 @@ public struct PinnedDocuments: Decodable, Sendable {
     public let estimatedTokens: Int
     public let capTokens: Int
 }
+
+/// A file the operator added to a Project's Library, with its extracted text beside it.
+public struct LibraryUpload: Decodable, Identifiable, Hashable, Sendable {
+    public let name: String
+    public let path: String
+    public let textPath: String
+    public let bytes: Int
+    public let textBytes: Int
+    public let uploadedAt: String
+
+    public var id: String { path }
+}
+
+public struct LibraryUploadList: Decodable, Sendable {
+    public let items: [LibraryUpload]
+}
