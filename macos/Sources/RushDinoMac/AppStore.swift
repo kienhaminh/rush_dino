@@ -59,6 +59,7 @@ final class AppStore {
     var conversationActivityCount: [String: Int] = [:]
     /// Only the selected conversation's transcript is projected into the chat.
     var messages: [ChatMessage] = []
+    var historyLoading = false
 
     var composerText = "" {
         didSet {
@@ -382,6 +383,7 @@ final class AppStore {
         pendingInputRequests = []
         stoppedMessageIDs = []
         messages = []
+        historyLoading = true
         latestMetrics = nil
         conversationEpochID = nil
         conversationPendingChanges = false
@@ -592,9 +594,13 @@ final class AppStore {
     }
 
     func reloadHistory(conversationID: String? = nil, requestID: UUID? = nil) async {
-        guard let api else { return }
         let conversationID = conversationID ?? selectedConversationID
         let requestID = requestID ?? conversationSocketRequestID
+        historyLoading = true
+        defer {
+            if selectedConversationID == conversationID, conversationSocketRequestID == requestID { historyLoading = false }
+        }
+        guard let api else { return }
         do {
             let detail = try await api.getConversation(conversationID)
             guard !Task.isCancelled,

@@ -98,6 +98,15 @@ private func renderSeededScenes(_ output: URL) throws {
                          scale: CGFloat(scale), to: output.appendingPathComponent("scene-\(name)-\(scheme.name)@\(scale)x.png"))
         }
     }
+
+    // An empty transcript still loading holds the chat blank instead of greeting.
+    let loading = try seededStore()
+    loading.selection = .workspace(.chat)
+    loading.historyLoading = true
+    for scheme in PageScheme.all {
+        try snapshot(RootView(store: loading).environment(\.colorScheme, scheme.colorScheme), appearance: scheme.appearance,
+                     size: pageSize, to: output.appendingPathComponent("scene-chat-history-loading-\(scheme.name).png"))
+    }
 }
 
 /// The launch splash at each fill stage and after a failed start, and the dino meter across its range.

@@ -39,7 +39,9 @@ struct ChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if isEmpty {
+            if isEmpty && store.historyLoading {
+                DinoLoader(label: "Loading conversation…")
+            } else if isEmpty {
                 // Outside the scroll view: nothing to scroll, so no scrollbar.
                 EmptyChatState(compact: compact) {
                     store.composerText = $0
