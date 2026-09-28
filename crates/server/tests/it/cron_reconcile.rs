@@ -14,7 +14,9 @@
 //!   the job marked running;
 //! - a Plan store outage fails the receipt for good instead of leaving it
 //!   for the next tick;
-//! - an unreadable job or receipt row panics or fails the whole tick.
+//! - an unreadable job or receipt row panics or fails the whole tick;
+//! - a tick settles the receipt of a run still in flight, so it completes
+//!   twice and its failure counts twice.
 use crate::support::{
     server::{open_db, wait_until},
     spec_flow::{approve, create_plan, Evidence, LOGIN},
@@ -23,6 +25,7 @@ use crate::support::{
 
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 struct Scheduler {
     h: ToolHarness,
@@ -320,5 +323,66 @@ async fn unreadable_cron_rows_do_not_stall_the_scheduler() {
     evidence.write(
         "cron_reconcile_unreadable_rows",
         "cron_reconcile::unreadable_cron_rows_do_not_stall_the_scheduler",
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_tick_during_a_manual_run_leaves_its_receipt_to_the_run() {
+    let mut evidence = Evidence(Vec::new());
+    let s = Scheduler::start().await;
+    approve(
+        &s.h,
+        &s.project,
+        &s.conversation,
+        &format!("{LOGIN}- AC-4: unlocks are audited.\n"),
+    )
+    .await;
+
+    for attempt in 0..20 {
+        let job = s.template_job(&format!("login check {attempt}")).await;
+        let done = AtomicBool::new(false);
+        let run = async {
+            let ran =
+                s.h.api
+                    .call(reqwest::Method::POST, &format!("/api/cron/{job}/run"), None)
+                    .await;
+            done.store(true, Ordering::SeqCst);
+            ran
+        };
+        let ticks = async {
+            let mut ticks = 0;
+            while !done.load(Ordering::SeqCst) {
+                s.tick().await;
+                ticks += 1;
+            }
+            ticks
+        };
+        let ((status, body), ticks) = tokio::join!(run, ticks);
+        assert!(!status.is_success(), "{status} {body}");
+
+        let runs = s.runs(&job).await;
+        let detail = s.h.api.get(&format!("/api/cron/{job}")).await;
+        evidence.record(
+            &format!("attempt{attempt}"),
+            json!({"ticks": ticks, "runs": runs, "job": detail["job"]}),
+        );
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        assert_eq!(runs[0]["status"], "error", "{runs:?}");
+        assert!(
+            runs[0]["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("AC-4")),
+            "{runs:?}"
+        );
+        assert_eq!(detail["job"]["consecutiveFailures"], 1, "{detail}");
+        assert_eq!(
+            detail["job"]["failingRunIds"],
+            json!([runs[0]["id"]]),
+            "{detail}"
+        );
+    }
+    evidence.write(
+        "cron_reconcile_manual_run_race",
+        "cron_reconcile::a_tick_during_a_manual_run_leaves_its_receipt_to_the_run",
     );
 }
