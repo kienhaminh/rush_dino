@@ -1,0 +1,9 @@
+# Findings from scripts/deadcode.py that were reviewed and kept.
+ignore = [
+  # Compiled on Linux only.
+  "orphan-files:crates/cli/src/service/linux.rs",
+  # Manual validation harnesses for Seatbelt, the supervisor and the QuickJS worker.
+  "unused-scripts:scripts/headless-js-worker",
+  "unused-scripts:scripts/sandbox-validation",
+  "unused-scripts:scripts/test-plan-chat.py",
+]
