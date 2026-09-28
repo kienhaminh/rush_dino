@@ -19,6 +19,7 @@ base64.workspace = true
 figment.workspace = true
 hex.workspace = true
 ipnet = { workspace = true }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 sha1 = "0.10"
 sha2.workspace = true
 similar = "2"
@@ -47,10 +48,10 @@ rushdino-knowledge-graph = { path = "../knowledge-graph" }
 rushdino-security = { path = "../security" }
 rushdino-supervisor = { path = "../supervisor" }
 self_update = { workspace = true }
+tempfile = "3"
 rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
-tempfile = "3"
 tower.workspace = true
 walkdir.workspace = true
 uuid.workspace = true

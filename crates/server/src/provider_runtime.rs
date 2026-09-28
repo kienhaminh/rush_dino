@@ -26,6 +26,9 @@ use crate::{
     runtime_state::{RuntimeState, RuntimeStatus},
 };
 
+pub(crate) static OPENAI_OAUTH_REFRESH_LOCK: tokio::sync::Mutex<()> =
+    tokio::sync::Mutex::const_new(());
+
 #[derive(Debug)]
 pub struct ResolvedRuntimeProvider {
     pub profile_id: String,
@@ -667,6 +670,15 @@ async fn resolve_openai_oauth_api_key(
     credentials_path: &Path,
     profile: &ProviderProfile,
 ) -> Result<String> {
+    let _lock = OPENAI_OAUTH_REFRESH_LOCK.lock().await;
+    if credentials_path.exists() {
+        let latest = CredentialsConfig::load_from_path(credentials_path)?;
+        if let Some(secret) = latest.profiles.get(&profile.id) {
+            credentials
+                .profiles
+                .insert(profile.id.clone(), secret.clone());
+        }
+    }
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -694,14 +706,23 @@ async fn resolve_openai_oauth_api_key(
             .map(str::to_owned);
 
         if let Some(ref_token) = refresh_token {
-            let client = reqwest::Client::new();
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(15))
+                .build()
+                .map_err(|_| AppError::Provider("OAuth refresh is unavailable".to_owned()))?;
             match refresh_access_token(&client, &ref_token).await {
                 Ok(new_tokens) => {
-                    let entry = credentials.profiles.entry(profile.id.clone()).or_default();
+                    let mut latest = if credentials_path.exists() {
+                        CredentialsConfig::load_from_path(credentials_path)?
+                    } else {
+                        credentials.clone()
+                    };
+                    let entry = latest.profiles.entry(profile.id.clone()).or_default();
                     entry.access_token = Some(new_tokens.access_token.clone());
                     entry.refresh_token = Some(new_tokens.refresh_token);
                     entry.token_expires_at = Some(new_tokens.expires_at);
-                    credentials.save_to_path(credentials_path)?;
+                    latest.save_to_path(credentials_path)?;
+                    *credentials = latest;
                     return Ok(new_tokens.access_token);
                 }
                 Err(err) => {

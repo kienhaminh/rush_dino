@@ -26,6 +26,8 @@ pub struct LocalSystemBroker {
     commands: Option<Arc<crate::commands::CommandService>>,
     safety: Arc<rushdino_agent::safety::Safety>,
     coding_agents: CodingAgentProbe,
+    antigravity_active: tokio::sync::Mutex<()>,
+    codex_images: Option<Arc<crate::codex_image_service::CodexImageService>>,
 }
 
 impl LocalSystemBroker {
@@ -45,11 +47,24 @@ impl LocalSystemBroker {
             commands: None,
             safety,
             coding_agents: CodingAgentProbe::from_config(&Default::default()),
+            codex_images: None,
+            antigravity_active: tokio::sync::Mutex::new(()),
         }
     }
 
     pub(crate) fn with_coding_agents(mut self, probe: CodingAgentProbe) -> Self {
         self.coding_agents = probe;
+        self
+    }
+
+    pub(crate) fn with_codex_images(
+        mut self,
+        config_path: PathBuf,
+        credentials_path: PathBuf,
+    ) -> Self {
+        self.codex_images = Some(Arc::new(
+            crate::codex_image_service::CodexImageService::new(config_path, credentials_path),
+        ));
         self
     }
 
@@ -331,6 +346,54 @@ impl SystemBroker for LocalSystemBroker {
         });
         let run = coding_agents::run(&self.coding_agents, &task, permissions);
         self.safety.kill_switch.guard(run).await
+    }
+
+    async fn codex_image_available(&self) -> Result<bool> {
+        match &self.codex_images {
+            Some(service) => service.available().await,
+            None => Ok(false),
+        }
+    }
+
+    async fn generate_codex_image(
+        &self,
+        request: rushdino_agent::system_broker::ImageGenerationRequest,
+    ) -> Result<Vec<u8>> {
+        self.refuse_command_task(request.run_id.as_deref(), "image")
+            .await?;
+        let service = self.codex_images.as_ref().ok_or_else(|| {
+            AppError::ProviderFailed(rushdino_common::provider_failure::ProviderFailure {
+                kind: rushdino_common::provider_failure::ProviderErrorKind::Unavailable,
+                http_status: None,
+                message: "Codex image service is unavailable".into(),
+            })
+        })?;
+        self.safety
+            .kill_switch
+            .guard(service.generate(&self.coding_agents, request))
+            .await
+    }
+
+    async fn generate_antigravity_image(
+        &self,
+        request: rushdino_agent::system_broker::ImageGenerationRequest,
+    ) -> Result<Vec<u8>> {
+        self.refuse_command_task(request.run_id.as_deref(), "image")
+            .await?;
+        self.safety
+            .kill_switch
+            .guard(async {
+                let _active = self.antigravity_active.lock().await;
+                let binary = self.coding_agents.locate_antigravity().ok_or_else(|| {
+                    crate::antigravity_images::unavailable("requires installed Antigravity CLI (agy); install it and sign in with Google")
+                })?;
+                let auth = self
+                    .coding_agents
+                    .home
+                    .join(".gemini/antigravity-cli/antigravity-oauth-token");
+                crate::antigravity_images::generate(&binary, &auth, &request).await
+            })
+            .await
     }
 
     async fn resolve_secrets(&self, input: String) -> String {

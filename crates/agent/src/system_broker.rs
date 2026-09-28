@@ -190,6 +190,14 @@ pub struct CodingAgentOutcome {
     pub activity: Vec<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct ImageGenerationRequest {
+    pub prompt: String,
+    pub resolution: String,
+    pub aspect_ratio: Option<String>,
+    pub run_id: Option<String>,
+}
+
 #[async_trait]
 pub trait SystemBroker: Send + Sync {
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult>;
@@ -237,6 +245,31 @@ pub trait SystemBroker: Send + Sync {
     async fn run_coding_agent(&self, _task: CodingAgentTask) -> Result<CodingAgentOutcome> {
         Err(rushdino_common::AppError::Agent(
             "coding agents are unavailable through this broker".to_owned(),
+        ))
+    }
+    async fn codex_image_available(&self) -> Result<bool> {
+        Ok(false)
+    }
+    async fn generate_codex_image(&self, _request: ImageGenerationRequest) -> Result<Vec<u8>> {
+        Err(rushdino_common::AppError::ProviderFailed(
+            rushdino_common::provider_failure::ProviderFailure {
+                kind: rushdino_common::provider_failure::ProviderErrorKind::Unavailable,
+                http_status: None,
+                message: "Codex image generation is unavailable through this broker".to_owned(),
+            },
+        ))
+    }
+    async fn generate_antigravity_image(
+        &self,
+        _request: ImageGenerationRequest,
+    ) -> Result<Vec<u8>> {
+        Err(rushdino_common::AppError::ProviderFailed(
+            rushdino_common::provider_failure::ProviderFailure {
+                kind: rushdino_common::provider_failure::ProviderErrorKind::Unavailable,
+                http_status: None,
+                message: "Antigravity image generation is unavailable through this broker"
+                    .to_owned(),
+            },
         ))
     }
     /// Substitute any `secret://uuid` tokens in `input` with their stored values.

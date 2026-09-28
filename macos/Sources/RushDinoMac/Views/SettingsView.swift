@@ -143,6 +143,11 @@ struct SettingsView: View {
                 ))
                 .labelsHidden()
             }
+            SettingsRow(label: "Image generation", detail: "Auto tries OpenAI, then Antigravity Google sign-in, then a Gemini API key when a connection or quota is unavailable. The agent can select a provider explicitly. Sign-in uses account quota; API calls use the key’s billing.") {
+                Text("OpenAI / Antigravity / Gemini")
+                    .font(.system(size: Theme.body))
+                    .foregroundStyle(Theme.textMuted)
+            }
             ForEach(CredentialKey.serviceKeys) { key in
                 let isSet = Self.isSet(settings?.credentials, key)
                 SettingsRow(label: key.title) {

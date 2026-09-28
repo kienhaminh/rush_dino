@@ -8,13 +8,21 @@ use serde_json::{json, Value};
 
 use rushdino_common::{service_usage::ServiceUsageStore, AppError, Result};
 
-use crate::tool_registry::Tool;
+use crate::{
+    system_broker::{ImageGenerationRequest, SharedSystemBroker},
+    tool_registry::Tool,
+    tools::bash::current_tool_execution_context,
+};
+
+#[path = "image_routing.rs"]
+mod routing;
 
 pub struct ImageTool {
     api_key: Option<String>,
     images_dir: PathBuf,
     endpoint: String,
     usage_store: Option<Arc<ServiceUsageStore>>,
+    image_broker: Option<SharedSystemBroker>,
 }
 
 const DEFAULT_ENDPOINT: &str = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image-preview:generateContent";
@@ -26,6 +34,7 @@ impl ImageTool {
             images_dir,
             endpoint: DEFAULT_ENDPOINT.to_owned(),
             usage_store: None,
+            image_broker: None,
         }
     }
 
@@ -38,6 +47,11 @@ impl ImageTool {
         self.usage_store = Some(usage_store);
         self
     }
+
+    pub fn with_image_broker(mut self, broker: SharedSystemBroker) -> Self {
+        self.image_broker = Some(broker);
+        self
+    }
 }
 
 #[async_trait]
@@ -47,15 +61,21 @@ impl Tool for ImageTool {
     }
 
     fn description(&self) -> &str {
-        "Generate an image from a text prompt using Gemini. \
-        Saves the result as a PNG under ~/.rushdino/documents/images/ \
-        and returns the file path."
+        "Generate one image from a text prompt. Auto tries OpenAI OAuth through Codex, \
+        then Antigravity Google sign-in, then a Gemini API key when a backend is unavailable \
+        or denies auth/quota. Explicit codex, antigravity, or gemini stays on that provider. \
+        Returns the provider and saved image path. Use the image-generator skill for parameters."
     }
 
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
+                "provider": {
+                    "type": "string",
+                    "enum": ["auto", "codex", "gemini", "antigravity"],
+                    "description": "auto tries codex, antigravity, then gemini on unavailable, authentication or quota failures. Explicit providers never switch. Timeouts, invalid outputs and permission failures stop the call."
+                },
                 "prompt": {
                     "type": "string",
                     "description": "Image description"
@@ -67,7 +87,7 @@ impl Tool for ImageTool {
                 "resolution": {
                     "type": "string",
                     "enum": ["1K", "2K", "4K"],
-                    "description": "Output resolution (default: 1K)"
+                    "description": "Target resolution (default: 1K). CLI backends choose final output dimensions."
                 },
                 "aspect_ratio": {
                     "type": "string",
@@ -80,31 +100,26 @@ impl Tool for ImageTool {
     }
 
     async fn execute(&self, args: Value) -> Result<String> {
-        // 1. Validate API key
-        let api_key = self
-            .api_key
-            .as_deref()
-            .map(str::trim)
-            .filter(|k| !k.is_empty())
-            .ok_or_else(|| AppError::Validation("GEMINI_API_KEY missing".to_owned()))?;
-
-        // 2. Extract required params
         let prompt = args
             .get("prompt")
             .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
             .ok_or_else(|| AppError::Validation("prompt is required".to_owned()))?;
 
         let filename = args
             .get("filename")
             .and_then(Value::as_str)
+            .filter(|value| !value.is_empty() && value.len() <= 120)
             .ok_or_else(|| AppError::Validation("filename is required".to_owned()))?;
 
-        // 3. Validate filename (no path traversal)
-        if filename.contains('/') || filename.contains('\\') || filename.contains("..") {
+        if !filename
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
             return Err(AppError::Validation("invalid filename".to_owned()));
         }
 
-        // 4. Validate resolution
         let resolution = args
             .get("resolution")
             .and_then(Value::as_str)
@@ -115,7 +130,6 @@ impl Tool for ImageTool {
             )));
         }
 
-        // 5. Validate aspect_ratio
         const VALID_RATIOS: &[&str] = &[
             "1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9",
         ];
@@ -128,15 +142,44 @@ impl Tool for ImageTool {
             }
         }
 
-        // 6. Prepare output path
+        let provider = args
+            .get("provider")
+            .and_then(Value::as_str)
+            .unwrap_or("auto");
+        if !matches!(provider, "auto" | "codex" | "antigravity" | "gemini") {
+            return Err(AppError::Validation("invalid image provider".into()));
+        }
+        let request = ImageGenerationRequest {
+            prompt: prompt.to_owned(),
+            resolution: resolution.to_owned(),
+            aspect_ratio: aspect_ratio.map(str::to_owned),
+            run_id: current_tool_execution_context().and_then(|context| context.run_id),
+        };
+        if provider == "auto" {
+            self.generate_auto(&request, filename).await
+        } else {
+            self.generate_provider(provider, &request, filename).await
+        }
+    }
+}
+
+impl ImageTool {
+    fn output_path(&self, filename: &str) -> Result<PathBuf> {
         std::fs::create_dir_all(&self.images_dir)
             .map_err(|e| AppError::Agent(format!("failed to save image: {e}")))?;
-
-        let timestamp = Utc::now().format("%Y-%m-%d-%H-%M-%S").to_string();
+        let timestamp = Utc::now().format("%Y-%m-%d-%H-%M-%S-%f").to_string();
         let output_filename = format!("{timestamp}-{filename}.png");
-        let output_path = self.images_dir.join(&output_filename);
+        Ok(self.images_dir.join(output_filename))
+    }
 
-        // 7. Build request body
+    async fn generate_gemini(
+        &self,
+        api_key: &str,
+        prompt: &str,
+        resolution: &str,
+        aspect_ratio: Option<&str>,
+        output_path: PathBuf,
+    ) -> Result<String> {
         let mut image_config = json!({ "imageSize": resolution });
         if let Some(ratio) = aspect_ratio {
             image_config["aspectRatio"] = json!(ratio);
@@ -150,7 +193,6 @@ impl Tool for ImageTool {
             }
         });
 
-        // 8. Make HTTP request.
         let client = reqwest::Client::new();
         let response = client
             .post(&self.endpoint)
@@ -192,7 +234,6 @@ impl Tool for ImageTool {
                 .await;
         }
 
-        // 9. Parse response parts
         let parts = response
             .pointer("/candidates/0/content/parts")
             .and_then(Value::as_array)
@@ -240,14 +281,10 @@ impl Tool for ImageTool {
             return Err(AppError::Agent("no image returned by model".to_owned()));
         }
 
-        // 10. Build return string
-        let mut result = text_lines.join("\n");
-        if !result.is_empty() {
-            result.push('\n');
-        }
-        result.push_str(&format!("Image saved: {}", output_path.display()));
-
-        Ok(result)
+        let mut lines = vec!["Provider: Gemini (API key)".to_owned()];
+        lines.extend(text_lines);
+        lines.push(format!("Image saved: {}", output_path.display()));
+        Ok(lines.join("\n"))
     }
 }
 

@@ -6,9 +6,13 @@ mod support;
 
 mod agent_conversation_epochs;
 mod agent_team;
+#[cfg(target_os = "macos")]
+mod antigravity_images;
 mod benchmark_suites;
 mod brain;
 mod bundled_skills;
+#[cfg(target_os = "macos")]
+mod codex_images;
 mod coding_agent_runs;
 mod coding_agents;
 mod compaction_e2e;
