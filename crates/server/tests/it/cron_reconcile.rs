@@ -1,0 +1,191 @@
+//! A scheduled Plan receipt that a crash left without a Plan id is settled by
+//! the next scheduler tick without holding up the other due jobs. Production
+//! `build_app_with_state`, real migrations, HMAC, a recorded LLM at the HTTP
+//! seam, and the scheduler's own `cron_runtime::tick`, called directly instead
+//! of waiting for its 30 s interval. Evidence goes to
+//! `$CARGO_TARGET_TMPDIR/cron_reconcile_*/`.
+//!
+//! Failure modes this guards:
+//! - a receipt whose template is gone fails the claim, so no due job runs in
+//!   that tick or any later one;
+//! - such a receipt stays pending, or completes without naming the template;
+//! - the failed receipt does not count toward the job's auto-pause, or leaves
+//!   the job marked running.
+use crate::support::{
+    server::{open_db, wait_until},
+    spec_flow::{approve, create_plan, Evidence, LOGIN},
+    tool_llm::ToolHarness,
+};
+
+use serde_json::{json, Value};
+use sqlx::SqlitePool;
+
+struct Scheduler {
+    h: ToolHarness,
+    db: SqlitePool,
+    template: String,
+    _home: tempfile::TempDir,
+}
+
+impl Scheduler {
+    async fn start() -> Self {
+        let home = tempfile::tempdir().expect("home");
+        let h = ToolHarness::start(home.path(), |_| {}).await;
+        let db = open_db(home.path()).await;
+        let (project, conversation) = h.create_project("Alpha").await;
+        approve(&h, &project, &conversation, LOGIN).await;
+        let template = create_plan(
+            &h,
+            &conversation,
+            json!([{"slug": "login", "revision": 1, "outOfScope": ["AC-3"]}]),
+        )
+        .await;
+        Self {
+            h,
+            db,
+            template,
+            _home: home,
+        }
+    }
+
+    async fn job(&self, name: &str, target: Value, schedule: Value) -> String {
+        let job = self
+            .h
+            .api
+            .post(
+                "/api/cron",
+                json!({"name": name, "schedule": schedule, "target": target, "enabled": true}),
+            )
+            .await;
+        job["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("cron job id: {job}"))
+            .to_owned()
+    }
+
+    async fn template_job(&self, name: &str) -> String {
+        self.job(
+            name,
+            json!({"kind": "plan_run", "plan_id": self.template}),
+            json!({"kind": "at", "run_at": "2099-01-01T00:00:00Z"}),
+        )
+        .await
+    }
+
+    /// Leaves the receipt `begin_run` writes before the Plan is copied.
+    async fn crash_before_dispatch(&self, job: &str) -> String {
+        let run = uuid::Uuid::new_v4().to_string();
+        let now = chrono::Utc::now().to_rfc3339();
+        sqlx::query(
+            "INSERT INTO cron_job_runs (id, job_id, status, trigger_kind, started_at, created_at) \
+             VALUES (?1, ?2, 'running', 'schedule', ?3, ?3)",
+        )
+        .bind(&run)
+        .bind(job)
+        .bind(&now)
+        .execute(&self.db)
+        .await
+        .expect("pending receipt");
+        sqlx::query("UPDATE cron_jobs SET state='running', last_run_at=?1 WHERE id=?2")
+            .bind(&now)
+            .bind(job)
+            .execute(&self.db)
+            .await
+            .expect("job running");
+        run
+    }
+
+    async fn due_ping(&self) -> String {
+        let job = self
+            .job(
+                "hourly ping",
+                json!({"kind": "agent_turn", "message": "ping", "title": "Hourly ping"}),
+                json!({"kind": "every", "interval_seconds": 3600}),
+            )
+            .await;
+        sqlx::query("UPDATE cron_jobs SET next_run_at=? WHERE id=?")
+            .bind((chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339())
+            .bind(&job)
+            .execute(&self.db)
+            .await
+            .expect("make ping due");
+        job
+    }
+
+    async fn tick(&self) {
+        let engine = self.h.state.engine().expect("engine");
+        rushdino_server::cron_runtime::tick(&engine).await;
+    }
+
+    async fn runs(&self, job: &str) -> Vec<Value> {
+        let runs = self.h.api.get(&format!("/api/cron/{job}/runs")).await;
+        runs["items"].as_array().cloned().unwrap_or_default()
+    }
+
+    async fn ping_ran(&self, job: &str) -> Value {
+        wait_until("the due ping to run in the same tick", || async {
+            self.runs(job)
+                .await
+                .into_iter()
+                .find(|run| run["triggerKind"] == "schedule" && run["status"] == "ok")
+        })
+        .await
+    }
+
+    /// Asserts the stalled receipt failed naming `expected`, counted once, and
+    /// freed the job.
+    async fn assert_failed(
+        &self,
+        evidence: &mut Evidence,
+        job: &str,
+        run: &str,
+        expected: &[&str],
+    ) {
+        let runs = self.runs(job).await;
+        evidence.record("stalled.runs", json!(runs));
+        let receipt = runs
+            .iter()
+            .find(|r| r["id"] == run)
+            .unwrap_or_else(|| panic!("receipt {run}: {runs:?}"));
+        assert_eq!(receipt["status"], "error", "{receipt}");
+        assert!(receipt["completedAt"].is_string(), "{receipt}");
+        assert!(receipt["planId"].is_null(), "{receipt}");
+        let error = receipt["error"].as_str().unwrap_or_default();
+        for part in expected {
+            assert!(error.contains(part), "{part} missing from {receipt}");
+        }
+        let detail = self.h.api.get(&format!("/api/cron/{job}")).await;
+        evidence.record("stalled.job", detail["job"].clone());
+        assert_eq!(detail["job"]["consecutiveFailures"], 1, "{detail}");
+        assert_eq!(detail["job"]["state"], "error", "{detail}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_missing_template_does_not_stall_the_scheduler() {
+    let mut evidence = Evidence(Vec::new());
+    let s = Scheduler::start().await;
+    let stalled = s.template_job("nightly login check").await;
+    sqlx::query(
+        "UPDATE cron_jobs SET work_id=?1, target_payload=json_set(target_payload, '$.plan_id', ?1) \
+         WHERE id=?2",
+    )
+    .bind("work_gone")
+    .bind(&stalled)
+    .execute(&s.db)
+    .await
+    .expect("drop template");
+    let run = s.crash_before_dispatch(&stalled).await;
+    let ping = s.due_ping().await;
+
+    s.tick().await;
+
+    s.assert_failed(&mut evidence, &stalled, &run, &["work_gone"])
+        .await;
+    let ran = s.ping_ran(&ping).await;
+    evidence.record("healthy.run", ran);
+    evidence.write(
+        "cron_reconcile_missing_template",
+        "cron_reconcile::a_missing_template_does_not_stall_the_scheduler",
+    );
+}

@@ -6,7 +6,7 @@ use rushdino_common::{
 
 use crate::cron_manager::{
     CompletePlanRunParams, CompleteRunParams, CreateCronJobInput, CronJobRecord, CronRunRecord,
-    CronRunStatus, CronTargetInput, UpdateCronJobInput,
+    CronRunStatus, CronTargetInput, PendingPlanRun, UpdateCronJobInput,
 };
 
 impl crate::engine::AgentEngine {
@@ -108,100 +108,112 @@ impl crate::engine::AgentEngine {
 
     async fn reconcile_scheduled_plan_runs(&self) -> Result<()> {
         for pending in self.cron_manager.pending_plan_runs().await? {
-            let plan_id = if let Some(plan_id) = pending.plan_id {
-                plan_id
-            } else {
-                let started = self
-                    .plan_broker
-                    .start_scheduled_plan(
-                        &pending.template_plan_id,
-                        &pending.run_id,
-                        pending.input.as_deref(),
-                    )
-                    .await;
-                let result = match started {
-                    Err(AppError::Validation(refused)) => {
-                        self.cron_manager
-                            .complete_run(CompleteRunParams {
-                                job_id: &pending.job_id,
-                                run_id: &pending.run_id,
-                                status: CronRunStatus::Error,
-                                summary: None,
-                                error: Some(&refused),
-                                session_id: None,
-                                plan_id: None,
-                                now: Utc::now(),
-                            })
-                            .await?;
-                        self.record_cron_outcome(&pending.job_id, &pending.run_id, true)
-                            .await?;
-                        continue;
-                    }
-                    other => other?,
-                };
-                let plan_id = result
-                    .get("planId")
-                    .and_then(serde_json::Value::as_str)
-                    .ok_or_else(|| {
-                        AppError::Agent("scheduled Plan response omitted planId".to_owned())
-                    })?
-                    .to_owned();
-                self.cron_manager
-                    .record_plan_dispatch(&pending.job_id, &pending.run_id, &plan_id, Utc::now())
-                    .await?;
-                plan_id
-            };
-            let detail = self.plan_broker.inspect_plan(&plan_id).await?;
-            let Some(state) = detail.get("state").and_then(serde_json::Value::as_str) else {
-                return Err(AppError::Agent(
-                    "scheduled Plan inspection response omitted state".to_owned(),
-                ));
-            };
-            let terminal = matches!(state, "completed" | "failed" | "cancelled");
-            if !terminal {
-                continue;
+            if let Err(error) = self.reconcile_plan_run(&pending).await {
+                tracing::warn!(
+                    job_id = %pending.job_id,
+                    run_id = %pending.run_id,
+                    %error,
+                    "scheduled Plan run left pending"
+                );
             }
-            let attempts = detail["attempts"].as_array().ok_or_else(|| {
-                AppError::Agent("scheduled Plan inspection response omitted attempts".to_owned())
-            })?;
-            if attempts.iter().any(|attempt| {
-                matches!(
-                    attempt.get("status").and_then(serde_json::Value::as_str),
-                    Some("running" | "unknown")
-                )
-            }) {
-                // A terminal graph can still be waiting for an unresolved provider
-                // attempt. Keep the cron receipt open until an operator resolves it.
-                continue;
-            }
-            let reason = detail
-                .get("reason")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or(state);
-            let successful = state == "completed";
-            let error = (!successful).then(|| format!("scheduled Plan ended in {state}: {reason}"));
-            self.record_cron_outcome(&pending.job_id, &pending.run_id, !successful)
-                .await?;
-            self.cron_manager
-                .complete_plan_run(CompletePlanRunParams {
-                    job_id: &pending.job_id,
-                    run_id: &pending.run_id,
-                    status: if successful {
-                        CronRunStatus::Ok
-                    } else {
-                        CronRunStatus::Error
-                    },
-                    summary: Some(if successful {
-                        "scheduled Plan completed"
-                    } else {
-                        "scheduled Plan ended without successful verification"
-                    }),
-                    error: error.as_deref(),
-                    plan_id: &plan_id,
-                    now: Utc::now(),
-                })
-                .await?;
         }
+        Ok(())
+    }
+
+    async fn reconcile_plan_run(&self, pending: &PendingPlanRun) -> Result<()> {
+        let plan_id = if let Some(plan_id) = &pending.plan_id {
+            plan_id.clone()
+        } else {
+            let started = self
+                .plan_broker
+                .start_scheduled_plan(
+                    &pending.template_plan_id,
+                    &pending.run_id,
+                    pending.input.as_deref(),
+                )
+                .await;
+            let result = match started {
+                Err(AppError::Validation(refused) | AppError::NotFound(refused)) => {
+                    self.cron_manager
+                        .complete_run(CompleteRunParams {
+                            job_id: &pending.job_id,
+                            run_id: &pending.run_id,
+                            status: CronRunStatus::Error,
+                            summary: None,
+                            error: Some(&refused),
+                            session_id: None,
+                            plan_id: None,
+                            now: Utc::now(),
+                        })
+                        .await?;
+                    return self
+                        .record_cron_outcome(&pending.job_id, &pending.run_id, true)
+                        .await;
+                }
+                other => other?,
+            };
+            let plan_id = result
+                .get("planId")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| {
+                    AppError::Agent("scheduled Plan response omitted planId".to_owned())
+                })?
+                .to_owned();
+            self.cron_manager
+                .record_plan_dispatch(&pending.job_id, &pending.run_id, &plan_id, Utc::now())
+                .await?;
+            plan_id
+        };
+        let detail = self.plan_broker.inspect_plan(&plan_id).await?;
+        let Some(state) = detail.get("state").and_then(serde_json::Value::as_str) else {
+            return Err(AppError::Agent(
+                "scheduled Plan inspection response omitted state".to_owned(),
+            ));
+        };
+        let terminal = matches!(state, "completed" | "failed" | "cancelled");
+        if !terminal {
+            return Ok(());
+        }
+        let attempts = detail["attempts"].as_array().ok_or_else(|| {
+            AppError::Agent("scheduled Plan inspection response omitted attempts".to_owned())
+        })?;
+        if attempts.iter().any(|attempt| {
+            matches!(
+                attempt.get("status").and_then(serde_json::Value::as_str),
+                Some("running" | "unknown")
+            )
+        }) {
+            // A terminal graph can still be waiting for an unresolved provider
+            // attempt. Keep the cron receipt open until an operator resolves it.
+            return Ok(());
+        }
+        let reason = detail
+            .get("reason")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(state);
+        let successful = state == "completed";
+        let error = (!successful).then(|| format!("scheduled Plan ended in {state}: {reason}"));
+        self.record_cron_outcome(&pending.job_id, &pending.run_id, !successful)
+            .await?;
+        self.cron_manager
+            .complete_plan_run(CompletePlanRunParams {
+                job_id: &pending.job_id,
+                run_id: &pending.run_id,
+                status: if successful {
+                    CronRunStatus::Ok
+                } else {
+                    CronRunStatus::Error
+                },
+                summary: Some(if successful {
+                    "scheduled Plan completed"
+                } else {
+                    "scheduled Plan ended without successful verification"
+                }),
+                error: error.as_deref(),
+                plan_id: &plan_id,
+                now: Utc::now(),
+            })
+            .await?;
         Ok(())
     }
 

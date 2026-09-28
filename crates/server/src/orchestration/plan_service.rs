@@ -68,7 +68,15 @@ impl OrchestrationService {
             Err(super::plan_store::StoreError::NotFound) => {}
             Err(error) => return Err(store_error(error)),
         }
-        let detail = self.inspect_scheduled_plan(template).await?;
+        let detail = self
+            .inspect_scheduled_plan(template)
+            .await
+            .map_err(|error| match error {
+                AppError::NotFound(_) => AppError::NotFound(format!(
+                    "scheduled Plan template {template} no longer exists"
+                )),
+                other => other,
+            })?;
         let mut graph: rushdino_common::orchestration::PlanGraph =
             serde_json::from_value(detail["graph"].clone())
                 .map_err(|_| AppError::Validation("invalid stored graph".into()))?;
@@ -405,7 +413,8 @@ impl OrchestrationService {
 pub(super) fn store_error(error: super::plan_store::StoreError) -> AppError {
     match error {
         super::plan_store::StoreError::NotFound => AppError::NotFound("plan not found".into()),
-        _ => AppError::Validation(error.to_string()),
+        super::plan_store::StoreError::Unavailable(error) => AppError::Db(Box::new(error)),
+        other => AppError::Validation(other.to_string()),
     }
 }
 
