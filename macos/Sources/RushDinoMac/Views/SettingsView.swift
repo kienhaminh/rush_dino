@@ -1,10 +1,6 @@
 import RushDinoCore
 import SwiftUI
 
-/// Settings screen: runtime status, credentials, and read-only security
-/// config. The AI model is picked in the chat window; this screen only shows
-/// which provider is active. Data is fetched from the server each
-/// time the screen opens and after every change.
 struct SettingsView: View {
     @Bindable var store: AppStore
     @State private var secret: SecretTarget?
@@ -54,7 +50,6 @@ struct SettingsView: View {
             SettingsRow(label: "Server") {
                 StatusText(text: live ? "Connected" : "Starting", color: live ? Theme.success : Theme.textMuted)
             }
-            SettingsRow(label: "Active provider", value: store.provider?.capitalized ?? "Unavailable")
             SettingsRow(label: "Appearance") {
                 SegmentedControl("Appearance", selection: $appearance, title: \.title)
                     .fixedSize()
@@ -63,14 +58,10 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private func aiProviders(_ settings: SettingsData?) -> some View {
-        let active = store.provider?.lowercased()
         SettingsGroup(title: "AI providers", loading: settings == nil) {
             let openAISet = Self.isSet(settings?.credentials, .openaiAPIKey)
-            SettingsRow(label: "OpenAI", detail: "Priority 1 · Default model gpt-5.6-terra") {
+            SettingsRow(label: "OpenAI") {
                 HStack(spacing: 8) {
-                    if active == "openai" {
-                        Badge(text: "Active")
-                    }
                     StatusText(text: openAISet ? "Configured" : "Not set", color: openAISet ? Theme.success : Theme.textMuted)
                     Button(openAISet ? "Replace…" : "Set Key…") {
                         secret = SecretTarget(key: .openaiAPIKey, context: "Enter your OpenAI API key (sk-...). Saved in credentials.toml.")
@@ -84,11 +75,8 @@ struct SettingsView: View {
             }
 
             let anthropicSet = Self.isSet(settings?.credentials, .anthropicAPIKey)
-            SettingsRow(label: "Anthropic", detail: "Priority 2 · Default model claude-sonnet-5") {
+            SettingsRow(label: "Anthropic") {
                 HStack(spacing: 8) {
-                    if active == "anthropic" {
-                        Badge(text: "Active")
-                    }
                     StatusText(text: anthropicSet ? "Configured" : "Not set", color: anthropicSet ? Theme.success : Theme.textMuted)
                     Button(anthropicSet ? "Replace…" : "Set Key…") {
                         secret = SecretTarget(key: .anthropicAPIKey, context: "Enter your Anthropic API key (sk-ant-...). Saved in credentials.toml.")
@@ -101,13 +89,8 @@ struct SettingsView: View {
                 }
             }
 
-            SettingsRow(label: "Ollama (Local)", detail: "Priority 3 · Runs at http://localhost:11434") {
-                HStack(spacing: 8) {
-                    if active == "ollama" {
-                        Badge(text: "Active")
-                    }
-                    StatusText(text: "No key required", color: Theme.textMuted)
-                }
+            SettingsRow(label: "Ollama (Local)", detail: "Runs at http://localhost:11434") {
+                StatusText(text: "No key required", color: Theme.textMuted)
             }
         }
     }
