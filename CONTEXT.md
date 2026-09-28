@@ -46,11 +46,11 @@ Any piece of work visible on a Project: a direct delegation or a Run.
 ### Specs and documents
 
 **Spec**:
-A living Document stating the goal, scope, and acceptance criteria of one feature or area of a Project; its approved revision constrains Plans and supplies the Verifier's criteria.
+A living Document stating the goal, scope, and acceptance criteria of one feature or area of a Project; its approved revision constrains Plans and supplies the Verifier's criteria until the operator retires it.
 _Avoid_: Requirements doc, PRD, ticket
 
 **Spec revision**:
-One immutable version of a Spec; a change request that alters an approved Spec is proposed as a new revision, and each Activity records the revisions it worked against.
+One immutable version of a Spec; a change request that alters an approved Spec is proposed as a new revision, and each Plan records the revisions it worked against.
 _Avoid_: Change proposal, delta
 
 **Spec drift**:
