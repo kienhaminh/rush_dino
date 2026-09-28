@@ -45,9 +45,9 @@ RushDino is a local AI workspace: a persistent agent team with one outward ident
 - `target/` keeps every artifact set it has built. `crates/workspace-hack` gives every command (`--workspace`, any `-p` subset, tests, the Xcode build) one feature set, so they all share one set of about 3.5 GB:
   - After adding or changing a dependency, or adding a workspace member, run `cargo hakari generate && cargo hakari manage-deps` (install: `cargo install --locked cargo-hakari`) and commit the result.
   - Build with the configured profile and features; a per-command `--features`, `RUSTFLAGS` or `CARGO_INCREMENTAL` adds another full set.
-  - A `Cargo.lock` bump leaves the old set behind: reclaim it with `cargo clean -p <member>` for each workspace crate, and run `cargo clean` after a Rust upgrade.
+  - A `Cargo.lock` change leaves the old set behind. `scripts/prune-target.sh` removes it, and after `scripts/prune-target.sh install` (once per clone; the hooks serve every worktree) it runs on each merge, checkout or rebase that changes `Cargo.lock`. Run `cargo clean` after a Rust upgrade.
 - Run `cargo fmt` on the files you touched (`cargo fmt -p <crate>` or `rustfmt <file>`), keeping unrelated uncommitted edits intact.
-- macOS app: `./scripts/build-and-run.sh [smoke|release]`, unit tests `cd macos && swift test`. All shell scripts live in `scripts/` (`release.sh`, `install.sh`, `sign-and-notarize.sh`, `xcode-bundle-server.sh`).
+- macOS app: `./scripts/build-and-run.sh [smoke|release]`, unit tests `cd macos && swift test`. All shell scripts live in `scripts/` (`release.sh`, `install.sh`, `sign-and-notarize.sh`, `xcode-bundle-server.sh`, `prune-target.sh`).
 
 ## Local runtime
 
