@@ -15,140 +15,19 @@
 //!   is not attributed to the Project, or hangs before its Verifier;
 //! - a scheduled run whose Spec gained an uncovered criterion starts anyway,
 //!   or fails without naming the criterion.
-use std::time::Duration;
-
-use crate::support::tool_llm::ToolHarness;
+use crate::support::{
+    spec_flow::{
+        approve, create_plan, graph, last_verifier_criteria, start, wait_terminal, Evidence, LOGIN,
+    },
+    tool_llm::ToolHarness,
+};
 
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
-
-const LOGIN: &str = "# Login\n\n## Goal\nOperators sign in.\n\n## Scope\nPassword login only.\n\n\
-## Acceptance criteria\n- AC-1: sessions expire after 30 minutes of inactivity.\n\
-- AC-2: five failed attempts lock the account.\n- AC-3: lockouts are audited.\n";
-
-struct Evidence(Vec<Value>);
-
-impl Evidence {
-    fn record(&mut self, case: &str, detail: Value) {
-        let seq = self.0.len() + 1;
-        self.0
-            .push(json!({"seq": seq, "case": case, "detail": detail}));
-    }
-}
-
-fn node(id: &str, covers: &[&str], depends_on: &[&str]) -> Value {
-    json!({"id": id, "capability": "agent", "instructions": format!("Implement {id}."),
-           "dependsOn": depends_on, "inputs": [], "outputs": [], "timeoutSeconds": 60,
-           "maxAttempts": 1, "covers": covers})
-}
-
-fn graph(specs: Value) -> Value {
-    json!({
-        "schemaVersion": 2,
-        "objective": "Ship the login change",
-        "criteria": ["The login change ships"],
-        "maxConcurrency": 1,
-        "specs": specs,
-        "nodes": [node("expiry", &["login#AC-1"], &[]), node("lockout", &["login#AC-2"], &["expiry"])]
-    })
-}
-
-async fn approve(h: &ToolHarness, project: &str, conversation: &str, content: &str) {
-    h.tool(
-        conversation,
-        "spec",
-        json!({"action": "draft", "slug": "login", "title": "Login", "content": content}),
-    )
-    .await;
-    let submitted: Value = serde_json::from_str(
-        &h.tool(
-            conversation,
-            "spec",
-            json!({"action": "submit", "slug": "login"}),
-        )
-        .await,
-    )
-    .unwrap();
-    let revision = submitted["revision"]["id"].as_str().unwrap();
-    let (status, body) = h
-        .api
-        .call(
-            Method::POST,
-            &format!("/api/projects/{project}/specs/login/revisions/{revision}/decision"),
-            Some(json!({"decision": "approve"})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-}
-
-async fn create_plan(h: &ToolHarness, conversation: &str, specs: Value) -> String {
-    let created = h
-        .tool(
-            conversation,
-            "plan",
-            json!({"action": "create", "graph": graph(specs)}),
-        )
-        .await;
-    let created: Value = serde_json::from_str(&created).unwrap_or_else(|_| panic!("{created}"));
-    created["planId"].as_str().expect("plan id").to_owned()
-}
-
-async fn wait_terminal(h: &ToolHarness, id: &str) -> Value {
-    for _ in 0..400 {
-        let plan = h.api.get(&format!("/api/plans/{id}")).await;
-        if matches!(plan["state"].as_str(), Some("completed" | "failed")) {
-            return plan;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!("plan {id} did not finish");
-}
-
-fn write_evidence(folder: &str, test: &str, evidence: &Evidence) {
-    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(folder);
-    std::fs::create_dir_all(&dir).expect("evidence dir");
-    let manifest = json!({
-        "test": test,
-        "os": std::env::consts::OS,
-        "arch": std::env::consts::ARCH,
-        "model": "recorded OpenAI-compatible stream (no live inference)",
-        "runtimeHome": "disposable tempdirs, removed after the test",
-        "events": evidence.0.len(),
-    });
-    let events: String = evidence.0.iter().map(|e| format!("{e}\n")).collect();
-    let files = [
-        (
-            "manifest.json",
-            serde_json::to_string_pretty(&manifest).unwrap() + "\n",
-        ),
-        ("events.jsonl", events),
-        (
-            "REPLAY.txt",
-            format!("cargo test -p rushdino-server --test it project_plan_specs::{test} -- --nocapture\n"),
-        ),
-    ];
-    let mut sums = String::new();
-    for (name, content) in &files {
-        std::fs::write(dir.join(name), content).expect("write evidence");
-        sums.push_str(&format!(
-            "{:x}  {name}\n",
-            Sha256::digest(content.as_bytes())
-        ));
-    }
-    std::fs::write(dir.join("SHA256SUMS"), sums).expect("write sums");
-}
 
 async fn run_plan(h: &ToolHarness, conversation: &str, specs: Value) -> Value {
     let id = create_plan(h, conversation, specs).await;
-    let plan = h.api.get(&format!("/api/plans/{id}")).await;
-    h.api
-        .call(
-            Method::POST,
-            &format!("/api/plans/{id}/commands"),
-            Some(json!({"action": "start", "commandId": format!("start-{id}"), "expectedVersion": plan["planVersion"]})),
-        )
-        .await;
+    start(h, &id).await;
     wait_terminal(h, &id).await
 }
 
@@ -208,24 +87,10 @@ async fn plans_cover_their_specs_and_verify_them() {
         assert_eq!(detail["drift"][0]["criterion"], "AC-2", "{detail}");
         assert_eq!(detail["drift"][0]["occurrences"], run);
     }
-    let verifier = h
-        .llm
-        .plan_requests
-        .lock()
-        .unwrap()
-        .iter()
-        .rev()
-        .find(|r| {
-            r["instructions"]
-                .as_str()
-                .unwrap_or_default()
-                .starts_with("Evaluate")
-        })
-        .cloned()
-        .expect("verifier request");
-    evidence.record("verifier.criteria", verifier["criteria"].clone());
+    let verifier = last_verifier_criteria(&h);
+    evidence.record("verifier.criteria", verifier.clone());
     assert_eq!(
-        verifier["criteria"],
+        verifier,
         json!([
             "The login change ships",
             "Spec login r1: AC-1: sessions expire after 30 minutes of inactivity.",
@@ -242,10 +107,9 @@ async fn plans_cover_their_specs_and_verify_them() {
     let specs = h.api.get(&format!("/api/projects/{a}/specs")).await;
     assert_eq!(specs["items"][0]["drift"], 2);
 
-    write_evidence(
+    evidence.write(
         "project_plan_specs",
-        "plans_cover_their_specs_and_verify_them",
-        &evidence,
+        "project_plan_specs::plans_cover_their_specs_and_verify_them",
     );
 }
 
@@ -302,24 +166,10 @@ async fn scheduled_runs_bind_the_current_revision() {
     let finished = wait_terminal(&h, &scheduled).await;
     evidence.record("rebound.finished", finished["state"].clone());
     assert_eq!(finished["state"], "completed", "{finished}");
-    let verifier = h
-        .llm
-        .plan_requests
-        .lock()
-        .unwrap()
-        .iter()
-        .rev()
-        .find(|r| {
-            r["instructions"]
-                .as_str()
-                .unwrap_or_default()
-                .starts_with("Evaluate")
-        })
-        .cloned()
-        .expect("verifier request");
-    evidence.record("rebound.verifier", verifier["criteria"].clone());
+    let verifier = last_verifier_criteria(&h);
+    evidence.record("rebound.verifier", verifier.clone());
     assert!(
-        verifier["criteria"].as_array().is_some_and(|c| c
+        verifier.as_array().is_some_and(|c| c
             .iter()
             .any(|c| c == "Spec login r2: AC-1: sessions expire after 15 minutes of inactivity.")),
         "{verifier}"
@@ -351,9 +201,8 @@ async fn scheduled_runs_bind_the_current_revision() {
         "{runs}"
     );
 
-    write_evidence(
+    evidence.write(
         "project_plan_specs_scheduled",
-        "scheduled_runs_bind_the_current_revision",
-        &evidence,
+        "project_plan_specs::scheduled_runs_bind_the_current_revision",
     );
 }

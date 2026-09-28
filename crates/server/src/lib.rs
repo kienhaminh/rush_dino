@@ -283,6 +283,14 @@ pub async fn build_app_with_state(
             post(routes::specs::decide),
         )
         .route(
+            "/api/projects/:id/specs/:slug/retire",
+            post(routes::specs::retire),
+        )
+        .route(
+            "/api/projects/:id/specs/:slug/reinstate",
+            post(routes::specs::reinstate),
+        )
+        .route(
             "/api/projects/:id/conversations",
             get(routes::projects::list_project_conversations)
                 .post(routes::projects::create_project_conversation),

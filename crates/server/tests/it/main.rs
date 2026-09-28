@@ -33,6 +33,7 @@ mod project_conversations;
 mod project_library;
 mod project_pins;
 mod project_plan_specs;
+mod project_spec_retirement;
 mod project_specs;
 mod projects;
 mod prompt_caching_e2e;

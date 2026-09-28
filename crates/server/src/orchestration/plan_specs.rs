@@ -60,7 +60,10 @@ pub(super) async fn admit(
     let mut problems = Vec::new();
     for spec in &graph.specs {
         let Some(approved) = specs.approved(&project, &spec.slug).await? else {
-            problems.push(format!("spec {} has no approved revision", spec.slug));
+            problems.push(format!(
+                "spec {} has no approved revision or is retired",
+                spec.slug
+            ));
             continue;
         };
         let current = approved.number.unwrap_or(0);

@@ -70,3 +70,24 @@ pub async fn decide(
         .await?;
     Ok(Json(json!({ "revision": revision })))
 }
+
+pub async fn retire(
+    Path((id, slug)): Path<(String, String)>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>> {
+    Ok(Json(json!(
+        store(&state, &id)
+            .await?
+            .retire(&id, &slug, OPERATOR)
+            .await?
+    )))
+}
+
+pub async fn reinstate(
+    Path((id, slug)): Path<(String, String)>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>> {
+    Ok(Json(json!(
+        store(&state, &id).await?.reinstate(&id, &slug).await?
+    )))
+}
