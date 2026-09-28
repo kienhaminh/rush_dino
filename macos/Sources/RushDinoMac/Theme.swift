@@ -71,9 +71,6 @@ enum Theme {
 }
 
 extension Color {
-    init(hex: UInt32) {
-        self.init(nsColor: NSColor(hex: hex))
-    }
 
     init(dark: UInt32, light: UInt32) {
         let dark = NSColor(hex: dark)
