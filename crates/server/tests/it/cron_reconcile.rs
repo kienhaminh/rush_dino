@@ -11,7 +11,8 @@
 //! - such a receipt stays pending, or completes without naming the template
 //!   or the uncovered criterion;
 //! - the failed receipt does not count toward the job's auto-pause, or leaves
-//!   the job marked running.
+//!   the job marked running;
+//! - an unreadable job or receipt row panics or fails the whole tick.
 use crate::support::{
     server::{open_db, wait_until},
     spec_flow::{approve, create_plan, Evidence, LOGIN},
@@ -100,10 +101,10 @@ impl Scheduler {
         run
     }
 
-    async fn due_ping(&self) -> String {
+    async fn due_ping(&self, name: &str) -> String {
         let job = self
             .job(
-                "hourly ping",
+                name,
                 json!({"kind": "agent_turn", "message": "ping", "title": "Hourly ping"}),
                 json!({"kind": "every", "interval_seconds": 3600}),
             )
@@ -127,6 +128,14 @@ impl Scheduler {
         runs["items"].as_array().cloned().unwrap_or_default()
     }
 
+    async fn receipt(&self, job: &str, run: &str) -> Value {
+        let runs = self.runs(job).await;
+        runs.iter()
+            .find(|r| r["id"] == run)
+            .cloned()
+            .unwrap_or_else(|| panic!("receipt {run}: {runs:?}"))
+    }
+
     async fn ping_ran(&self, job: &str) -> Value {
         wait_until("the due ping to run in the same tick", || async {
             self.runs(job)
@@ -146,12 +155,8 @@ impl Scheduler {
         run: &str,
         expected: &[&str],
     ) {
-        let runs = self.runs(job).await;
-        evidence.record("stalled.runs", json!(runs));
-        let receipt = runs
-            .iter()
-            .find(|r| r["id"] == run)
-            .unwrap_or_else(|| panic!("receipt {run}: {runs:?}"));
+        let receipt = self.receipt(job, run).await;
+        evidence.record("stalled.receipt", receipt.clone());
         assert_eq!(receipt["status"], "error", "{receipt}");
         assert!(receipt["completedAt"].is_string(), "{receipt}");
         assert!(receipt["planId"].is_null(), "{receipt}");
@@ -181,7 +186,7 @@ async fn a_missing_template_does_not_stall_the_scheduler() {
     .await
     .expect("drop template");
     let run = s.crash_before_dispatch(&stalled).await;
-    let ping = s.due_ping().await;
+    let ping = s.due_ping("hourly ping").await;
 
     s.tick().await;
 
@@ -208,7 +213,7 @@ async fn a_refused_scheduled_copy_does_not_stall_the_scheduler() {
     )
     .await;
     let run = s.crash_before_dispatch(&stalled).await;
-    let ping = s.due_ping().await;
+    let ping = s.due_ping("hourly ping").await;
 
     s.tick().await;
 
@@ -219,5 +224,56 @@ async fn a_refused_scheduled_copy_does_not_stall_the_scheduler() {
     evidence.write(
         "cron_reconcile_refused_copy",
         "cron_reconcile::a_refused_scheduled_copy_does_not_stall_the_scheduler",
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unreadable_cron_rows_do_not_stall_the_scheduler() {
+    let mut evidence = Evidence(Vec::new());
+    let s = Scheduler::start().await;
+    let mismatched = s.template_job("nightly login check").await;
+    let mismatched_run = s.crash_before_dispatch(&mismatched).await;
+    sqlx::query(
+        "UPDATE cron_jobs SET target_payload='{\"kind\":\"agent_turn\",\"message\":\"x\"}' WHERE id=?",
+    )
+    .bind(&mismatched)
+    .execute(&s.db)
+    .await
+    .expect("garble the plan-run job");
+    let garbled = s.due_ping("garbled ping").await;
+    sqlx::query(
+        "UPDATE cron_jobs SET target_payload='{\"kind\":\"unknown\"}', next_run_at=? WHERE id=?",
+    )
+    .bind((chrono::Utc::now() - chrono::Duration::minutes(2)).to_rfc3339())
+    .bind(&garbled)
+    .execute(&s.db)
+    .await
+    .expect("garble the job");
+    let ping = s.due_ping("hourly ping").await;
+    let rows: Vec<(String, String, Option<String>, String)> =
+        sqlx::query_as("SELECT id, state, work_id, target_payload FROM cron_jobs ORDER BY id")
+            .fetch_all(&s.db)
+            .await
+            .expect("cron rows");
+    evidence.record("unreadable.rows", json!(rows));
+
+    s.tick().await;
+
+    let ran = s.ping_ran(&ping).await;
+    evidence.record("healthy.run", ran);
+    let (status, completed): (String, Option<String>) =
+        sqlx::query_as("SELECT status, completed_at FROM cron_job_runs WHERE id=?")
+            .bind(&mismatched_run)
+            .fetch_one(&s.db)
+            .await
+            .expect("mismatched receipt");
+    evidence.record(
+        "unreadable.receipt",
+        json!({"status": status, "completedAt": completed}),
+    );
+    assert_eq!((status.as_str(), completed), ("running", None));
+    evidence.write(
+        "cron_reconcile_unreadable_rows",
+        "cron_reconcile::unreadable_cron_rows_do_not_stall_the_scheduler",
     );
 }

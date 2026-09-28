@@ -379,7 +379,14 @@ impl CronManager {
 
         let mut claimed = Vec::new();
         for row in rows {
-            let job = map_cron_job(row)?;
+            let id: Option<String> = row.try_get("id").ok();
+            let job = match map_cron_job(row) {
+                Ok(job) => job,
+                Err(error) => {
+                    tracing::warn!(job_id = ?id, %error, "skipping unreadable cron job");
+                    continue;
+                }
+            };
             let result = sqlx::query(
                 "UPDATE cron_jobs SET state = 'running', updated_at = ?1 WHERE id = ?2 AND state != 'running'",
             )
@@ -458,28 +465,17 @@ impl CronManager {
         )
         .fetch_all(self.pool.as_ref())
         .await?;
-        rows.into_iter()
-            .map(|row| {
-                let target: CronTargetInput =
-                    serde_json::from_str(&row.get::<String, _>("target_payload"))
-                        .map_err(json_err)?;
-                let input = match target {
-                    CronTargetInput::PlanRun { input, .. } => input,
-                    _ => {
-                        return Err(AppError::Validation(
-                            "cron target kind does not match its payload".to_owned(),
-                        ));
-                    }
-                };
-                Ok(PendingPlanRun {
-                    job_id: row.get("job_id"),
-                    run_id: row.get("run_id"),
-                    template_plan_id: row.get("template_work_id"),
-                    plan_id: row.get("work_id"),
-                    input,
-                })
+        Ok(rows
+            .iter()
+            .filter_map(|row| match map_pending_plan_run(row) {
+                Ok(pending) => Some(pending),
+                Err(error) => {
+                    let run_id: Option<String> = row.try_get("run_id").ok();
+                    tracing::warn!(run_id = ?run_id, %error, "skipping unreadable plan-run receipt");
+                    None
+                }
             })
-            .collect()
+            .collect())
     }
 
     pub(crate) async fn record_plan_dispatch(
@@ -813,6 +809,25 @@ fn map_cron_job(row: sqlx::sqlite::SqliteRow) -> Result<CronJobRecord> {
         created_at: row.get("created_at"),
         updated_at: row.get("updated_at"),
         health: crate::safety::health_of(&row),
+    })
+}
+
+fn map_pending_plan_run(row: &sqlx::sqlite::SqliteRow) -> Result<PendingPlanRun> {
+    let target: CronTargetInput =
+        serde_json::from_str(&row.try_get::<String, _>("target_payload")?).map_err(json_err)?;
+    let CronTargetInput::PlanRun { input, .. } = target else {
+        return Err(AppError::Validation(
+            "cron target kind does not match its payload".to_owned(),
+        ));
+    };
+    Ok(PendingPlanRun {
+        job_id: row.try_get("job_id")?,
+        run_id: row.try_get("run_id")?,
+        template_plan_id: row
+            .try_get::<Option<String>, _>("template_work_id")?
+            .ok_or_else(|| AppError::Validation("plan-run cron job names no Plan".to_owned()))?,
+        plan_id: row.try_get("work_id")?,
+        input,
     })
 }
 
