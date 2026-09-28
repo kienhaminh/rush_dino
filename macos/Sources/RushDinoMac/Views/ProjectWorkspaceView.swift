@@ -62,8 +62,7 @@ struct ProjectWorkspaceView: View {
                     .onGeometryChange(for: Bool.self) { $0.size.width >= 900 } action: { wide = $0 }
                 }
             } else if store.projectDetailLoading {
-                ProgressView().controlSize(.small)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                DinoLoader()
             } else {
                 notFound
             }

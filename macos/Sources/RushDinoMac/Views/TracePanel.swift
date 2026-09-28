@@ -190,7 +190,7 @@ private struct TraceTreeView: View {
                 }
             }
         } else if browser.detailLoading {
-            ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+            DinoLoader()
         } else {
             Meta(text: browser.selectedTraceID == nil ? "Pick a trace on the left." : "This trace has no spans.")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

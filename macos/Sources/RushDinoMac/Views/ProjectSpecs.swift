@@ -176,7 +176,7 @@ private struct SpecReviewSheet: View {
             if let detail {
                 content(detail)
             } else {
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+                DinoLoader()
             }
         }
         .frame(width: 720, height: 620)

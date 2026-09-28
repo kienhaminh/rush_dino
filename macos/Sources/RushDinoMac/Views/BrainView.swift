@@ -128,7 +128,7 @@ struct BrainView: View {
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
 
             if loadingMemory && memory == nil {
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+                DinoLoader()
             } else {
                 ScrollView {
                     LazyVStack(spacing: 2) {
@@ -268,7 +268,7 @@ struct BrainView: View {
             .frame(height: 46)
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
             if loadingFacts && facts.isEmpty {
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+                DinoLoader()
             } else if !graphEnabled {
                 VStack(spacing: 12) {
                     Image(systemName: "point.3.connected.trianglepath.dotted")

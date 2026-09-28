@@ -1,7 +1,32 @@
 import AppKit
 
 enum MenuBarIconContours {
-    static let paths: [[CGPoint]] = [
+    static let canvas: CGFloat = 1024
+
+    /// The head outline in the 1024-point canvas, y down; fill it even-odd.
+    static let path: CGPath = {
+        let head = CGMutablePath()
+        for points in paths {
+            guard let first = points.first else { continue }
+            head.move(to: first)
+            let count = points.count
+            for i in points.indices {
+                let previous = points[(i + count - 1) % count]
+                let current = points[i]
+                let next = points[(i + 1) % count]
+                let after = points[(i + 2) % count]
+                head.addCurve(
+                    to: next,
+                    control1: CGPoint(x: current.x + (next.x - previous.x) / 6, y: current.y + (next.y - previous.y) / 6),
+                    control2: CGPoint(x: next.x - (after.x - current.x) / 6, y: next.y - (after.y - current.y) / 6)
+                )
+            }
+            head.closeSubpath()
+        }
+        return head
+    }()
+
+    private static let paths: [[CGPoint]] = [
         [
             .init(x: 533, y: 58),
             .init(x: 564, y: 58),

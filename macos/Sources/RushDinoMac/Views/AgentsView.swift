@@ -54,7 +54,7 @@ struct AgentsView: View {
             searchControls
 
             if store.agents.isEmpty && store.agentListLoading {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                DinoLoader()
             } else if store.agents.isEmpty {
                 emptyHerd
             } else if filteredAgents.isEmpty {

@@ -42,7 +42,7 @@ struct MetricsView: View {
                         SubscriptionMetricsCard(subscriptions: report.subscriptions)
                         ServiceMetricsCard(services: report.services)
                     } else if store.metricsLoading {
-                        ProgressView().controlSize(.small)
+                        DinoLoader()
                     }
                 }
                 .pagePadding()
