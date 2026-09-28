@@ -21,6 +21,7 @@ import math
 import multiprocessing
 import os
 import platform
+import re
 import shutil
 import signal
 import socket
@@ -265,6 +266,13 @@ class Server:
     def rss_kb(self):
         return int(self.ps("rss"))
 
+    def footprint_kb(self):
+        if sys.platform != "darwin":
+            return None
+        out = run(["footprint", str(self.proc.pid)])
+        match = re.search(r"Footprint: ([\d.]+) (B|KB|MB|GB)", out)
+        return round(float(match.group(1)) * {"B": 1 / 1024, "KB": 1, "MB": 1024, "GB": 1024**2}[match.group(2)])
+
     def cpu_seconds(self):
         value = self.ps("time")
         days, _, clock = value.rpartition("-")
@@ -391,6 +399,7 @@ def steady_state(binary, parent, llm, log, params):
         "cpu_percent": round((server.cpu_seconds() - cpu0) / params.idle * 100, 3),
         "rss_kb_start": rss0,
         "rss_kb_end": server.rss_kb(),
+        "footprint_kb": server.footprint_kb(),
     }
 
     result["latency"] = {}
@@ -444,9 +453,17 @@ def steady_state(binary, parent, llm, log, params):
         "status": histogram(statuses),
         "samples_ms": samples,
     }
-    result["memory"] = {"peak_rss_kb_under_load": sampler.finish(), "rss_kb_after_chat": server.rss_kb()}
+    result["memory"] = {
+        "peak_rss_kb_under_load": sampler.finish(),
+        "rss_kb_after_chat": server.rss_kb(),
+        "footprint_kb_after_chat": server.footprint_kb(),
+    }
     result["stop_ms"] = round(server.stop(), 3)
     return result
+
+
+def kb_to_mb(kb):
+    return None if kb is None else round(kb / 1024, 1)
 
 
 def summarize(results):
@@ -456,6 +473,8 @@ def summarize(results):
         "cold_boot_p50_ms": results["boot"]["cold"]["ready_ms"]["p50"],
         "warm_boot_p50_ms": results["boot"]["warm"]["ready_ms"]["p50"],
         "idle_rss_mb": round(results["steady"]["idle"]["rss_kb_end"] / 1024, 1),
+        "idle_footprint_mb": kb_to_mb(results["steady"]["idle"]["footprint_kb"]),
+        "footprint_after_chat_mb": kb_to_mb(results["steady"]["memory"]["footprint_kb_after_chat"]),
         "idle_cpu_percent": results["steady"]["idle"]["cpu_percent"],
         "healthz_p50_ms": results["steady"]["latency"]["healthz"]["ms"]["p50"],
         "sessions_p50_ms": results["steady"]["latency"]["sessions"]["ms"]["p50"],
@@ -507,7 +526,7 @@ def report(results, compare):
         row = "| %s | %s |" % (key, value)
         if compare:
             old = compare.get(key)
-            delta = "%+.1f%%" % ((value - old) / old * 100) if isinstance(old, (int, float)) and old else "—"
+            delta = "%+.1f%%" % ((value - old) / old * 100) if isinstance(old, (int, float)) and old and isinstance(value, (int, float)) else "—"
             row += " %s | %s |" % ("—" if old is None else old, delta)
         lines.append(row)
     lines += ["", "## Load (`GET /healthz`)", "", "| Clients | req/s | p50 ms | p99 ms | Status |", "| ---: | ---: | ---: | ---: | --- |"]
@@ -528,7 +547,8 @@ def report(results, compare):
         "- **Binary size**: stripped release `rushdino-server` and `rushdino-supervisor` (LTO, `codegen-units = 1`).",
         "- **Cold boot**: spawn to first `GET /healthz` 200 on an empty home, so it includes creating the home and running every migration. Bundled-asset sync continues in the background after this point.",
         "- **Warm boot**: the same, on a home whose database is already migrated.",
-        "- **Idle**: RSS and CPU over %s s with no requests, after three chat turns, the bundled-asset sync finishing and a %s s settle." % (st["idle"]["seconds"], results["run"]["params"]["settle"]),
+        "- **Footprint**: macOS physical footprint (dirty memory, the Memory column in Activity Monitor). RSS also counts clean, shared code pages and moves with system memory pressure, so compare footprints.",
+        "- **Idle**: RSS, footprint and CPU over %s s with no requests, after three chat turns, the bundled-asset sync finishing and a %s s settle." % (st["idle"]["seconds"], results["run"]["params"]["settle"]),
         "- **Latency**: client-observed round trip on one keep-alive connection; `/api/sessions` is HMAC-signed like the desktop app.",
         "- **Load**: one Python process per client, each looping `GET /healthz` on its own keep-alive connection for %s rounds of %s s; req/s is the median round. At high client counts the Python clients may limit throughput before the server does." % (results["run"]["params"]["load_rounds"], results["run"]["params"]["load_seconds"]),
         "- **Chat turn**: signed `POST /api/chat` into the main conversation until a completed reply, against a mock LLM that answers at once. It measures the server's own work per turn: prompt assembly, persistence, tracing and the provider round trip over loopback. Turns start %.2f s apart to stay under the endpoint's 2 requests/s limit." % CHAT_INTERVAL,
