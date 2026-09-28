@@ -317,6 +317,8 @@ pub async fn refresh_runtime_from_disk(
                     pool,
                     home_dir: config.data_dir.clone(),
                     brave_api_key: credentials.brave_api_key.clone(),
+                    brave_search_endpoint: config.brave_search_endpoint.clone(),
+                    allowed_external_hosts: config.security.allowed_external_hosts.clone(),
                     gemini_api_key: credentials.gemini_api_key.clone(),
                     config: agent_config,
                     runtime: runtime.agent_runtime(),

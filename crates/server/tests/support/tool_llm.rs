@@ -129,6 +129,15 @@ pub struct ToolHarness {
 impl ToolHarness {
     /// `configure` adjusts the config after the recorded provider is set.
     pub async fn start(home: &Path, configure: impl FnOnce(&mut AppConfig)) -> Self {
+        Self::start_with_credentials(home, configure, |_| {}).await
+    }
+
+    /// Like `start`, with `credentials` adjusting the secrets the server starts with.
+    pub async fn start_with_credentials(
+        home: &Path,
+        configure: impl FnOnce(&mut AppConfig),
+        credentials: impl FnOnce(&mut CredentialsConfig),
+    ) -> Self {
         let recorded = Llm::default();
         let requests = recorded.requests.clone();
         let llm = serve(
@@ -150,15 +159,12 @@ impl ToolHarness {
         config.default_profile_id = Some("recorded".to_owned());
         config.security.hmac_auth_enabled = true;
         configure(&mut config);
-        let (app, state) = super::build_test_app_with_state(
-            home,
-            config,
-            CredentialsConfig {
-                api_secret: Some(SECRET.to_owned()),
-                ..Default::default()
-            },
-        )
-        .await;
+        let mut secrets = CredentialsConfig {
+            api_secret: Some(SECRET.to_owned()),
+            ..Default::default()
+        };
+        credentials(&mut secrets);
+        let (app, state) = super::build_test_app_with_state(home, config, secrets).await;
         Self {
             api: Signed::new(serve(app).await, SECRET),
             requests,

@@ -72,4 +72,5 @@ mod trial_results;
 mod trial_workspace;
 mod usage_cache_metrics;
 mod variant_promotion;
+mod web_search_failures;
 mod ws_chat_overrides;

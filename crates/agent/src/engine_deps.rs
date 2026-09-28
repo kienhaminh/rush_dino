@@ -61,6 +61,9 @@ pub struct EngineBuildInput {
     pub pool: Arc<SqlitePool>,
     pub home_dir: PathBuf,
     pub brave_api_key: Option<String>,
+    pub brave_search_endpoint: String,
+    /// Hosts `web_search` may reach even when they resolve to private addresses.
+    pub allowed_external_hosts: Vec<String>,
     pub gemini_api_key: Option<String>,
     pub config: AgentConfig,
     pub runtime: Arc<AgentRuntime>,
@@ -108,6 +111,8 @@ pub fn build_engine_deps(
         pool,
         home_dir,
         brave_api_key,
+        brave_search_endpoint,
+        allowed_external_hosts,
         gemini_api_key,
         config,
         runtime: _,
@@ -186,11 +191,9 @@ pub fn build_engine_deps(
 
         let r = ToolRegistry::new();
         // Build WebSearchTool.
-        let web_search = WebSearchTool::new(
-            "https://api.search.brave.com/res/v1/web/search".to_owned(),
-            brave_c,
-        )
-        .with_usage_store(usage_c.clone());
+        let web_search = WebSearchTool::new(brave_search_endpoint.clone(), brave_c)
+            .with_allowed_hosts(allowed_external_hosts.clone())
+            .with_usage_store(usage_c.clone());
         r.register(web_search);
         r.register(
             ImageTool::new(gemini_api_key, home_c.join("documents/images"))
