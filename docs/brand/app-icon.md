@@ -2,7 +2,7 @@
 
 The icon is a close-up **Pocket Rex** head filling an indigo rounded square. Large eyes, a broad muzzle and the one-tooth smile occupy the tile; the head reaches its sides and bottom. The tile is 824 px inside a 1024 px transparent canvas.
 
-The full-body mascot source is `concepts/pocket-rex-sol/02-ready-to-rush.png`. The icon source is `concepts/pocket-rex-icons/full-head-source.png`, rendered with the built-in imagegen tool from that mascot. Its exact prompt is in `concepts/pocket-rex-icons/README.md`.
+The full-body mascot source is `assets/source/ready-to-rush.png`. The icon source is `assets/source/full-head.png`, rendered with the built-in imagegen tool from that mascot. Both exact prompts are in `assets/source/README.md`.
 
 Production assets:
 
