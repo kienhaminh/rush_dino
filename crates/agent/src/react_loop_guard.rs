@@ -1,14 +1,12 @@
-use std::sync::Arc;
+use rushdino_common::models::ToolCall;
 
-use rushdino_common::{models::ToolCall, AppError, Result};
-
-use crate::{react_loop::ToolTimingRecord, tracing::TraceContext};
-
-/// Stops a turn that repeats the same tool call with the same arguments.
+/// Refuses a tool call that repeats the same tool with the same arguments
+/// `limit` times in a row; once it refuses one, the turn wraps up.
 pub(crate) struct RepeatGuard {
     limit: usize,
     last: Option<(String, serde_json::Value)>,
     streak: usize,
+    tripped: bool,
 }
 
 impl RepeatGuard {
@@ -17,42 +15,34 @@ impl RepeatGuard {
             limit,
             last: None,
             streak: 0,
+            tripped: false,
         }
     }
 
-    pub(crate) fn check(
-        &mut self,
-        calls: &[ToolCall],
-        timing: &[ToolTimingRecord],
-        trace: Option<&Arc<TraceContext>>,
-    ) -> Result<()> {
+    /// The refusal for `call`, if it completes a run of identical calls.
+    pub(crate) fn refusal(&mut self, call: &ToolCall) -> Option<String> {
         if self.limit == 0 {
-            return Ok(());
+            return None;
         }
-        for call in calls {
-            let signature = (call.name.clone(), call.arguments.clone());
-            if self.last.as_ref() == Some(&signature) {
-                self.streak += 1;
-            } else {
-                self.last = Some(signature);
-                self.streak = 1;
-            }
-            if self.streak < self.limit {
-                continue;
-            }
-            let span_id = timing
-                .iter()
-                .rev()
-                .find(|record| record.tool_call_id == call.id)
-                .and_then(|record| record.span_id.as_deref());
-            if let (Some(trace), Some(span_id)) = (trace, span_id) {
-                trace.note_loop_stall(span_id);
-            }
-            return Err(AppError::LoopStall(format!(
-                "`{}` was called {} times in a row with the same arguments",
-                call.name, self.streak
-            )));
+        let signature = (call.name.clone(), call.arguments.clone());
+        if self.last.as_ref() == Some(&signature) {
+            self.streak += 1;
+        } else {
+            self.last = Some(signature);
+            self.streak = 1;
         }
-        Ok(())
+        if self.streak < self.limit {
+            return None;
+        }
+        self.tripped = true;
+        Some(format!(
+            "loop detected: `{}` was called {} times in a row with the same arguments, \
+             so this call was not run",
+            call.name, self.streak
+        ))
+    }
+
+    pub(crate) fn tripped(&self) -> bool {
+        self.tripped
     }
 }

@@ -331,18 +331,6 @@ impl TraceContext {
         }
     }
 
-    /// Marks the repeated `tool_call` span as the cause of this span's loop stall.
-    pub fn note_loop_stall(&self, tool_span_id: &str) {
-        self.note_child_failure(tool_span_id, Some(FailureClass::LoopStall));
-    }
-
-    fn stalled_child(&self) -> Option<String> {
-        match self.failed_child.lock().ok()?.clone()? {
-            (span_id, Some(FailureClass::LoopStall)) => Some(span_id),
-            _ => None,
-        }
-    }
-
     /// Merged into the span's attributes when it closes.
     pub fn set_attribute(&self, key: &str, value: serde_json::Value) {
         if let Ok(mut attributes) = self.attributes.lock() {
@@ -484,9 +472,6 @@ impl TraceContext {
         let mut span = self.leaf(SpanKind::ToolCall, tool_name, status);
         if loop_stall {
             span.failure_class = Some(FailureClass::LoopStall.as_str().to_owned());
-            if let Some(cause) = self.stalled_child() {
-                attributes.insert("causedBySpanId".into(), cause.into());
-            }
         } else if is_error {
             span.failure_class = Some(FailureClass::ToolError.as_str().to_owned());
         }

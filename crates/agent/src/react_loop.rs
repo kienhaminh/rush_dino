@@ -218,17 +218,20 @@ pub async fn run_react_loop(
             base_taint,
             event_tx.as_ref(),
             &mut call_counts,
+            &mut repeats,
             trace,
             tool_observer.as_ref(),
         )
         .await;
-        repeats.check(&response.tool_calls, &timing, trace)?;
         all_timing.extend(timing);
         if let Some(rc) = rich_content {
             last_presented_content = Some(rc);
         }
 
         last = Some(response);
+        if repeats.tripped() {
+            break;
+        }
 
         // Throttle between iterations to prevent rapid-fire tool cycling.
         if config.turn_delay_ms > 0 {
@@ -236,13 +239,11 @@ pub async fn run_react_loop(
         }
     }
 
-    // Max iterations reached — make one final no-tools call so the model can
+    // Max iterations or a loop stall — make one final no-tools call so the model can
     // summarise what it has done and give the user a coherent response.
     // The persisted conversation history means the user can continue with a follow-up.
     last.ok_or_else(|| AppError::Agent("empty ReAct execution".to_owned()))?;
-    if let Some(trace) = trace {
-        trace.set_attribute("maxIterationsReached", serde_json::Value::Bool(true));
-    }
+    note_wrap_up_reason(trace, &repeats);
 
     let mut wrap_up_request = build_chat_request(messages.clone(), &session_ctx, config);
     wrap_up_request.tools = None; // force text response, no more tool calls
@@ -515,29 +516,30 @@ pub async fn run_react_loop_streaming(
             base_taint,
             Some(&event_tx),
             &mut call_counts,
+            &mut repeats,
             trace,
             tool_observer.as_ref(),
         )
         .await;
-        repeats.check(&response.tool_calls, &timing, trace)?;
         all_timing.extend(timing);
         if let Some(rc) = rich_content {
             last_presented_content = Some(rc);
         }
         last = Some(response);
+        if repeats.tripped() {
+            break;
+        }
 
         if config.turn_delay_ms > 0 {
             tokio::time::sleep(std::time::Duration::from_millis(config.turn_delay_ms)).await;
         }
     }
 
-    // Max iterations reached — make one final no-tools call so the model can
+    // Max iterations or a loop stall — make one final no-tools call so the model can
     // summarise what it has done and stream a coherent response to the user.
     // The persisted conversation history means the user can continue with a follow-up.
     last.ok_or_else(|| AppError::Agent("empty ReAct execution".to_owned()))?;
-    if let Some(trace) = trace {
-        trace.set_attribute("maxIterationsReached", serde_json::Value::Bool(true));
-    }
+    note_wrap_up_reason(trace, &repeats);
 
     let mut wrap_up_request = build_chat_request(messages.clone(), &session_ctx, config);
     wrap_up_request.tools = None; // force text response, no more tool calls
@@ -670,6 +672,17 @@ pub async fn run_react_loop_streaming(
     Ok((final_response, messages, all_timing))
 }
 
+fn note_wrap_up_reason(trace: Option<&Arc<crate::tracing::TraceContext>>, repeats: &RepeatGuard) {
+    if let Some(trace) = trace {
+        let reason = if repeats.tripped() {
+            "loopStall"
+        } else {
+            "maxIterationsReached"
+        };
+        trace.set_attribute(reason, serde_json::Value::Bool(true));
+    }
+}
+
 fn finalize_response_content(response: &mut ChatResponse, presented_content: Option<RichContent>) {
     let rich_content =
         presented_content.unwrap_or_else(|| RichContent::from_markdown(response.content.clone()));
@@ -769,14 +782,19 @@ async fn append_tool_outputs(
     base_taint: TaintLevel,
     event_tx: Option<&mpsc::Sender<StreamingEvent>>,
     call_counts: &mut HashMap<String, usize>,
+    repeats: &mut RepeatGuard,
     trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
     observer: Option<&crate::tool_call_metrics::ToolCallObserver>,
 ) -> (Option<RichContent>, Vec<ToolTimingRecord>) {
-    // Pre-check rate limits and split calls into allowed vs rate-limited.
-    let mut rate_limited: Vec<(ToolCall, String)> = Vec::new();
+    // Pre-check loops and rate limits; refused calls carry whether they were a loop.
+    let mut refused: Vec<(ToolCall, String, bool)> = Vec::new();
     let mut allowed: Vec<ToolCall> = Vec::new();
 
     for call in calls {
+        if let Some(msg) = repeats.refusal(&call) {
+            refused.push((call, msg, true));
+            continue;
+        }
         let count = call_counts.entry(call.name.clone()).or_insert(0);
         let limit = registry
             .get(&call.name)
@@ -789,7 +807,7 @@ async fn append_tool_outputs(
                      specific URLs from previous results instead of searching again.",
                     name = call.name,
                 );
-                rate_limited.push((call, msg));
+                refused.push((call, msg, false));
                 continue;
             }
         }
@@ -820,7 +838,6 @@ async fn append_tool_outputs(
                         "tool call skipped: empty tool name".to_owned(),
                         true,
                         0i64,
-                        false,
                         Some(crate::tool_call_metrics::ToolFailure::new(
                             "invalid_arguments",
                             false,
@@ -861,7 +878,6 @@ async fn append_tool_outputs(
                         .to_owned(),
                     true,
                     0i64,
-                    false,
                     Some(crate::tool_call_metrics::ToolFailure::new("security_block", true)),
                 );
                     if let Some(event_tx) = event_tx.as_ref() {
@@ -887,7 +903,6 @@ async fn append_tool_outputs(
 
                 if let Some(tool) = registry.get(&call.name) {
                     let start = Instant::now();
-                    let mut stalled = false;
                     let result = match with_tool_call_id(
                         call.id.clone(),
                         tool.execute(call.arguments.clone()),
@@ -896,7 +911,6 @@ async fn append_tool_outputs(
                     {
                         Ok(value) => (call, value, false, None),
                         Err(err) => {
-                            stalled = matches!(err, AppError::LoopStall(_));
                             let failure = crate::tool_call_metrics::ToolFailure::from_error(&err);
                             (call, err.to_string(), true, Some(failure))
                         }
@@ -919,7 +933,7 @@ async fn append_tool_outputs(
                             })
                             .await;
                     }
-                    (result.0, result.1, result.2, duration_ms, stalled, result.3)
+                    (result.0, result.1, result.2, duration_ms, result.3)
                 } else {
                     tracing::warn!(tool = %call.name, "tool call failed: tool not found");
                     let kind = if registry.is_disabled(&call.name) {
@@ -932,7 +946,6 @@ async fn append_tool_outputs(
                         "tool not found".to_owned(),
                         true,
                         0i64,
-                        false,
                         Some(crate::tool_call_metrics::ToolFailure::new(
                             kind,
                             kind == "disabled_tool",
@@ -954,44 +967,32 @@ async fn append_tool_outputs(
             .await;
             let invocation_id = if let Some(observer) = &observer {
                 observer
-                    .finish(invocation, &outcome.1, outcome.3, outcome.5.as_ref())
+                    .finish(invocation, &outcome.1, outcome.3, outcome.4.as_ref())
                     .await
             } else {
                 None
             };
-            (
-                outcome.0,
-                outcome.1,
-                outcome.2,
-                outcome.3,
-                outcome.4,
-                invocation_id,
-            )
+            (outcome.0, outcome.1, outcome.2, outcome.3, invocation_id)
         }
     });
 
     let mut presented_content = None;
     let mut timing_records: Vec<ToolTimingRecord> = Vec::new();
 
-    // Append rate-limited tool results first.
-    for (call, msg) in &rate_limited {
+    // Append refused tool results first.
+    for (call, msg, loop_stall) in &refused {
+        let failure = if *loop_stall {
+            crate::tool_call_metrics::ToolFailure::new("loop_stall", false)
+        } else {
+            crate::tool_call_metrics::ToolFailure::new("rate_limit", true)
+        };
         let invocation_id = if let Some(observer) = observer {
             let invocation = observer.start(call).await;
-            observer
-                .finish(
-                    invocation,
-                    msg,
-                    0,
-                    Some(&crate::tool_call_metrics::ToolFailure::new(
-                        "rate_limit",
-                        true,
-                    )),
-                )
-                .await
+            observer.finish(invocation, msg, 0, Some(&failure)).await
         } else {
             None
         };
-        tracing::info!(tool = %call.name, "tool call rate-limited");
+        tracing::info!(tool = %call.name, kind = failure.kind, "tool call refused");
         if let Some(tx) = event_tx {
             let _ = tx
                 .send(StreamingEvent::ToolStart {
@@ -1017,7 +1018,7 @@ async fn append_tool_outputs(
             &error_payload,
             0,
             true,
-            false,
+            *loop_stall,
         );
         if let (Some(observer), Some(id)) = (observer, invocation_id) {
             observer.store.link_span(&id, span_id.as_deref()).await;
@@ -1035,7 +1036,7 @@ async fn append_tool_outputs(
     }
 
     // Append normally executed tool results.
-    for (call, output, is_error, duration_ms, stalled, invocation_id) in
+    for (call, output, is_error, duration_ms, invocation_id) in
         crate::tracing::scope::within(trace, join_all(futures)).await
     {
         if !is_error && call.name == "message" {
@@ -1050,7 +1051,7 @@ async fn append_tool_outputs(
             &output,
             duration_ms,
             is_error,
-            stalled,
+            false,
         );
         if let (Some(observer), Some(id)) = (observer, invocation_id) {
             observer.store.link_span(&id, span_id.as_deref()).await;
@@ -1089,7 +1090,10 @@ mod tests {
     use super::{
         accumulate_usage, append_tool_outputs, estimate_turn_usage, Message, ToolCall, Usage,
     };
-    use crate::{tool_registry::ToolRegistry, tools::present_message::PresentMessageTool};
+    use crate::{
+        react_loop_guard::RepeatGuard, tool_registry::ToolRegistry,
+        tools::present_message::PresentMessageTool,
+    };
 
     #[test]
     fn context_token_estimate_is_sum_of_message_char_counts_divided_by_4() {
@@ -1243,6 +1247,7 @@ mod tests {
             TaintLevel::Clean,
             None,
             &mut HashMap::new(),
+            &mut RepeatGuard::new(0),
             None,
             None,
         )

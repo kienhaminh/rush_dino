@@ -1,24 +1,27 @@
 //! Loop stalls and max-iteration turns.
 //!
 //! - A turn that calls the same tool with the same arguments three times in a
-//!   row stops with an error; its root span is `error` / `loop_stall` and
-//!   points at the last repeated `tool_call`.
-//! - The same repetition inside a delegation fails the delegation span as
-//!   `loop_stall`; the delegating turn's `delegate` call points at it and the
-//!   turn still answers.
+//!   row does not run the third call: its `tool_call` span is `error` /
+//!   `loop_stall`, the model sees the refusal, and the turn wraps up with a
+//!   no-tools answer. The root stays `ok` and carries `loopStall: true`.
+//! - Three identical calls in one response are refused the same way.
+//! - The same repetition inside a delegation wraps up the delegation; the
+//!   delegating turn gets its answer through the `delegate` call.
 //! - A turn that reaches `max_iterations` still answers, stays `ok`, and
 //!   carries `maxIterationsReached: true`.
 //! - `[limits] repeated_tool_calls` raises the threshold; a partial `[limits]`
 //!   section keeps the other defaults.
 //!
 //! Failure modes this guards:
-//! - the stall is detected but the root closes `ok` or with another class;
-//! - the cause points at the first repeat, the llm_call, or nothing;
-//! - a stalled delegate reads as a plain tool error, or kills the delegating turn;
+//! - the stall ends the turn with an error instead of an answer;
+//! - the repeated call still runs, or a call before the limit is refused;
+//! - the refusal never reaches the model, or tools stay offered after it;
+//! - the root closes `error`, or without `loopStall`, or as `maxIterationsReached`;
+//! - a stalled delegate fails the delegation or the delegating turn;
 //! - varied arguments are mistaken for a loop, or max iterations becomes an error;
 //! - a `[limits]` section without the new key fails to load or loses it.
 //!
-//! Writes `loop_stall_turn.json`, `loop_stall_delegation.json`,
+//! Writes `loop_stall_turn.json`, `loop_stall_burst.json`, `loop_stall_delegation.json`,
 //! `loop_max_iterations.json`, and `loop_stall_config.json` to `$CARGO_TARGET_TMPDIR`.
 use crate::support;
 use crate::support::{server::write_artifact, signed, signed::serve};
@@ -72,12 +75,23 @@ fn text(content: &str) -> Response {
 }
 
 fn tool_call(id: String, name: &str, arguments: Value) -> Response {
+    tool_calls(vec![(id, name, arguments)])
+}
+
+fn tool_calls(calls: Vec<(String, &str, Value)>) -> Response {
+    let calls: Vec<Value> = calls
+        .into_iter()
+        .enumerate()
+        .map(|(index, (id, name, arguments))| {
+            json!({
+                "index": index, "id": id, "type": "function",
+                "function": {"name": name, "arguments": arguments.to_string()},
+            })
+        })
+        .collect();
     sse(json!({
         "id": "x", "object": "chat.completion.chunk",
-        "choices": [{"index": 0, "delta": {"tool_calls": [{
-            "index": 0, "id": id, "type": "function",
-            "function": {"name": name, "arguments": arguments.to_string()},
-        }]}, "finish_reason": "tool_calls"}],
+        "choices": [{"index": 0, "delta": {"tool_calls": calls}, "finish_reason": "tool_calls"}],
     }))
 }
 
@@ -96,16 +110,41 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
         .take_while(|m| m["role"] != "user")
         .filter(|m| m["role"] == "tool")
         .count();
+    let refused = messages
+        .iter()
+        .rev()
+        .take_while(|m| m["role"] != "user")
+        .any(|m| m["role"] == "tool" && text_of(m).contains("loop detected:"));
     let has_tools = body["tools"].as_array().is_some_and(|t| !t.is_empty());
     if !has_tools {
+        if refused {
+            return text("Stopped repeating glob.");
+        }
         return text("Wrapped up after exploring.");
     }
     let id = format!("call_{tool_results}");
     if system.contains("You loop on glob.") {
-        return tool_call(id, "glob", json!({"pattern": "*.md"}));
+        return tool_call(
+            format!("looper_{tool_results}"),
+            "glob",
+            json!({"pattern": "*.md"}),
+        );
     }
     if last_user.contains("loop please") {
         return tool_call(id, "glob", json!({"pattern": "*.md"}));
+    }
+    if last_user.contains("burst please") {
+        return tool_calls(
+            (0..3)
+                .map(|n| {
+                    (
+                        format!("call_{tool_results}_{n}"),
+                        "glob",
+                        json!({"pattern": "*.md"}),
+                    )
+                })
+                .collect(),
+        );
     }
     if last_user.contains("delegate loop") {
         if tool_results > 0 {
@@ -279,52 +318,98 @@ async fn settled_turn_trace(client: &reqwest::Client, base: &str) -> Value {
     .expect("turn trace closes")
 }
 
+/// Splits three identical `glob` calls into the one refused as a loop and the two run.
+fn refused_third_glob(node: &Value) -> (Value, Vec<Value>) {
+    let globs = tool_calls_named(node, "glob");
+    assert_eq!(globs.len(), 3, "{node}");
+    let (refused, ran): (Vec<_>, Vec<_>) = globs
+        .into_iter()
+        .map(|glob| glob["span"].clone())
+        .partition(|span| span["failureClass"] == "loop_stall");
+    assert_eq!(refused.len(), 1, "{node}");
+    let refused = refused.into_iter().next().unwrap_or_default();
+    assert_eq!(refused["status"], "error", "{refused}");
+    let output = refused["outputExcerpt"].as_str().unwrap_or_default();
+    assert!(output.contains("loop detected:"), "{refused}");
+    assert!(output.contains("3 times in a row"), "{refused}");
+    assert!(output.contains("not run"), "{refused}");
+    (refused, ran)
+}
+
+fn assert_ran_ok(ran: &[Value]) {
+    for span in ran {
+        assert_eq!(span["status"], "ok", "{span}");
+        assert!(span["failureClass"].is_null(), "{span}");
+    }
+}
+
+fn assert_wrapped_up_after_stall(span: &Value) {
+    assert_eq!(span["status"], "ok", "{span}");
+    assert!(span["failureClass"].is_null(), "{span}");
+    assert_eq!(span["attributes"]["loopStall"], true, "{span}");
+    assert!(
+        span["attributes"].get("maxIterationsReached").is_none(),
+        "{span}"
+    );
+}
+
 #[tokio::test]
-async fn repeated_identical_tool_calls_stop_the_turn_as_loop_stall() {
+async fn repeated_identical_tool_calls_wrap_up_the_turn() {
     let home = tempfile::tempdir().expect("temp home");
     let (base, _) = start_app(home.path(), "").await;
     let client = reqwest::Client::new();
 
     let outcome = turn(&base, "loop please").await;
-    assert_eq!(outcome["type"], "error", "{outcome}");
-    let message = outcome["message"].as_str().unwrap_or_default();
-    assert!(message.starts_with("loop detected:"), "{outcome}");
-    assert!(message.contains("`glob`"), "{outcome}");
-    assert!(message.contains("3 times in a row"), "{outcome}");
+    assert_eq!(outcome["type"], "assistant_message", "{outcome}");
+    assert_eq!(outcome["content"], "Stopped repeating glob.", "{outcome}");
 
     let tree = settled_turn_trace(&client, &base).await;
     let root = &tree["root"];
     assert_eq!(root["span"]["kind"], "request", "{root}");
-    assert_eq!(root["span"]["status"], "error", "{root}");
-    assert_eq!(root["span"]["failureClass"], "loop_stall", "{root}");
-    let globs = tool_calls_named(root, "glob");
-    assert_eq!(globs.len(), 3, "{root}");
-    assert_eq!(
-        root["span"]["attributes"]["causedBySpanId"], globs[2]["span"]["spanId"],
-        "{root}"
-    );
-    assert!(
-        root["span"]["attributes"]
-            .get("maxIterationsReached")
-            .is_none(),
-        "{root}"
-    );
+    assert_wrapped_up_after_stall(&root["span"]);
+    let (refused, ran) = refused_third_glob(root);
+    assert_ran_ok(&ran);
 
     let failed = get(
         &client,
         format!("{base}/api/traces?conversationId=desktop&status=error&limit=5"),
     )
     .await;
-    assert_eq!(failed["total"], 1, "stall counts as a failure: {failed}");
+    assert_eq!(
+        failed["total"], 0,
+        "a wrapped-up stall is not a failed turn: {failed}"
+    );
 
     write_artifact(
         "loop_stall_turn.json",
-        &json!({"outcome": outcome, "trace": tree, "failedRoots": failed}),
+        &json!({"outcome": outcome, "refused": refused, "trace": tree, "failedRoots": failed}),
     );
 }
 
 #[tokio::test]
-async fn repeated_calls_inside_a_delegation_fail_the_delegation_not_its_turn() {
+async fn identical_calls_in_one_response_wrap_up_the_turn() {
+    let home = tempfile::tempdir().expect("temp home");
+    let (base, _) = start_app(home.path(), "").await;
+    let client = reqwest::Client::new();
+
+    let outcome = turn(&base, "burst please").await;
+    assert_eq!(outcome["type"], "assistant_message", "{outcome}");
+    assert_eq!(outcome["content"], "Stopped repeating glob.", "{outcome}");
+
+    let tree = settled_turn_trace(&client, &base).await;
+    let root = &tree["root"];
+    assert_wrapped_up_after_stall(&root["span"]);
+    let (refused, ran) = refused_third_glob(root);
+    assert_ran_ok(&ran);
+
+    write_artifact(
+        "loop_stall_burst.json",
+        &json!({"outcome": outcome, "refused": refused, "trace": tree}),
+    );
+}
+
+#[tokio::test]
+async fn repeated_calls_inside_a_delegation_wrap_up_the_delegation() {
     let home = tempfile::tempdir().expect("temp home");
     let (base, _) = start_app(home.path(), "").await;
     let client = reqwest::Client::new();
@@ -350,39 +435,26 @@ async fn repeated_calls_inside_a_delegation_fail_the_delegation_not_its_turn() {
         .find(|child| child["span"]["kind"] == "delegation")
         .unwrap_or_else(|| panic!("delegation span under the turn: {root}"));
     assert_eq!(delegation["span"]["name"], "looper", "{delegation}");
-    assert_eq!(delegation["span"]["status"], "error", "{delegation}");
-    assert_eq!(
-        delegation["span"]["failureClass"], "loop_stall",
-        "{delegation}"
-    );
-    let globs = tool_calls_named(delegation, "glob");
-    assert_eq!(globs.len(), 3, "{delegation}");
-    assert_eq!(
-        delegation["span"]["attributes"]["causedBySpanId"], globs[2]["span"]["spanId"],
-        "{delegation}"
-    );
+    assert_wrapped_up_after_stall(&delegation["span"]);
+    refused_third_glob(delegation);
 
     let delegate_calls = tool_calls_named(root, "delegate");
     assert_eq!(delegate_calls.len(), 1, "{root}");
     let delegate_call = &delegate_calls[0]["span"];
-    assert_eq!(delegate_call["status"], "error", "{delegate_call}");
-    assert_eq!(
-        delegate_call["failureClass"], "loop_stall",
-        "{delegate_call}"
-    );
-    assert_eq!(
-        delegate_call["attributes"]["causedBySpanId"], delegation["span"]["spanId"],
-        "{delegate_call}"
-    );
+    assert_eq!(delegate_call["status"], "ok", "{delegate_call}");
     assert!(
         delegate_call["outputExcerpt"]
             .as_str()
-            .is_some_and(|out| out.contains("loop detected:")),
+            .is_some_and(|out| out.contains("Stopped repeating glob.")),
         "{delegate_call}"
     );
 
     assert_eq!(root["span"]["status"], "ok", "{root}");
     assert!(root["span"]["failureClass"].is_null(), "{root}");
+    assert!(
+        root["span"]["attributes"].get("loopStall").is_none(),
+        "{root}"
+    );
 
     write_artifact(
         "loop_stall_delegation.json",
@@ -409,6 +481,10 @@ async fn max_iterations_turn_answers_and_is_marked_not_failed() {
     assert!(root["span"]["failureClass"].is_null(), "{root}");
     assert_eq!(
         root["span"]["attributes"]["maxIterationsReached"], true,
+        "{root}"
+    );
+    assert!(
+        root["span"]["attributes"].get("loopStall").is_none(),
         "{root}"
     );
     assert_eq!(tool_calls_named(root, "glob").len(), 3, "{root}");

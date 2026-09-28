@@ -56,7 +56,6 @@ impl ToolFailure {
     pub fn from_error(error: &AppError) -> Self {
         match error {
             AppError::Validation(_) => Self::new("invalid_arguments", false),
-            AppError::LoopStall(_) => Self::new("loop_stall", false),
             AppError::Refused { code, .. } => Self {
                 kind: "policy_refusal",
                 code: Some((*code).to_owned()),
