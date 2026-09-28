@@ -815,6 +815,14 @@ async fn append_tool_outputs(
         allowed.push(call);
     }
 
+    let concurrency_safe: Vec<bool> = allowed
+        .iter()
+        .map(|call| {
+            registry
+                .get(&call.name)
+                .is_some_and(|tool| tool.concurrency_safe())
+        })
+        .collect();
     let futures = allowed.into_iter().map(|call| {
         let registry = registry.clone();
         let base_taint = base_taint.clone();
@@ -1037,7 +1045,7 @@ async fn append_tool_outputs(
 
     // Append normally executed tool results.
     for (call, output, is_error, duration_ms, invocation_id) in
-        crate::tracing::scope::within(trace, join_all(futures)).await
+        crate::tracing::scope::within(trace, run_in_call_order(futures, concurrency_safe)).await
     {
         if !is_error && call.name == "message" {
             if let Ok(rich_content) = RichContent::from_tool_value(&call.arguments) {
@@ -1074,6 +1082,25 @@ async fn append_tool_outputs(
     }
 
     (presented_content, timing_records)
+}
+
+/// Runs adjacent concurrency-safe calls together and every other call alone, in order.
+async fn run_in_call_order<F: std::future::Future>(
+    futures: impl IntoIterator<Item = F>,
+    concurrency_safe: Vec<bool>,
+) -> Vec<F::Output> {
+    let mut outputs = Vec::new();
+    let mut batch = Vec::new();
+    for (future, safe) in futures.into_iter().zip(concurrency_safe) {
+        if safe {
+            batch.push(future);
+            continue;
+        }
+        outputs.extend(join_all(std::mem::take(&mut batch)).await);
+        outputs.push(future.await);
+    }
+    outputs.extend(join_all(batch).await);
+    outputs
 }
 
 #[cfg(test)]

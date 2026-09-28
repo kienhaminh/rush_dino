@@ -136,6 +136,10 @@ impl Tool for CommandTaskGate {
         self.inner.max_calls_per_turn()
     }
 
+    fn concurrency_safe(&self) -> bool {
+        self.inner.concurrency_safe()
+    }
+
     async fn execute(&self, args: Value) -> Result<String> {
         let run = current_tool_execution_context().and_then(|ctx| ctx.run_id.or(ctx.root_run_id));
         if let Some(run) = run {

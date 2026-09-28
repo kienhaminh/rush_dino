@@ -207,6 +207,10 @@ impl Tool for TrialTool {
         self.inner.max_calls_per_turn()
     }
 
+    fn concurrency_safe(&self) -> bool {
+        self.inner.concurrency_safe()
+    }
+
     async fn execute(&self, mut args: Value) -> Result<String> {
         match &self.behaviour {
             Behaviour::Run => self.inner.execute(args).await,

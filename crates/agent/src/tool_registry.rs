@@ -20,6 +20,11 @@ pub trait Tool: Send + Sync {
     fn max_calls_per_turn(&self) -> Option<usize> {
         None
     }
+    /// Only reads, so it may run alongside other such calls from the same
+    /// response; any other call runs alone, in the order the model made it.
+    fn concurrency_safe(&self) -> bool {
+        false
+    }
     async fn execute(&self, args: Value) -> Result<String>;
 }
 

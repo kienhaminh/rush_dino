@@ -23,6 +23,10 @@ impl Tool for LibrarySearchTool {
         "library_search"
     }
 
+    fn concurrency_safe(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
         "Full-text search of the current Project's Library: its managed folder and the text \
          files of its linked folders, always up to date with disk. Returns absolute paths and \

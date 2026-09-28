@@ -90,6 +90,10 @@ impl Tool for GrepSearchTool {
         "grep"
     }
 
+    fn concurrency_safe(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
         "Search file contents using regex patterns. Returns matches with file paths and line numbers. \
          Supports three output modes: `files` (file paths only), `content` (matching lines with context), \

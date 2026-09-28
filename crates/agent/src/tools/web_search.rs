@@ -192,6 +192,10 @@ impl Tool for WebSearchTool {
         "web_search"
     }
 
+    fn concurrency_safe(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
         "Search the web via Brave Search API. Returns structured results with titles, URLs, \
          and descriptions. Allowed once per turn: put every topic you need in `queries` \

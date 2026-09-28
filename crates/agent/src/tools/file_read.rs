@@ -79,6 +79,10 @@ impl Tool for FileReadTool {
         "read"
     }
 
+    fn concurrency_safe(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
         "Read a file with line numbers. Supports `offset` and `limit` for chunked reading \
          of large files (default: first 2000 lines). Provide an absolute path to read any \

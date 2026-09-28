@@ -66,6 +66,10 @@ impl Tool for WebFetchTool {
         "web_fetch"
     }
 
+    fn concurrency_safe(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
         "Fetch and extract readable content from a URL (HTML, JSON, or plain text). Use for lightweight page access without browser automation."
     }
