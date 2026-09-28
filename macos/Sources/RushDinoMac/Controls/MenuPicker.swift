@@ -21,6 +21,7 @@ struct MenuPicker<Value: Hashable>: View {
             }
             .pickerStyle(.inline)
             .labelsHidden()
+            .toggleStyle(.automatic)
         } label: {
             MenuKeyLabel(text: title(selection))
         }
