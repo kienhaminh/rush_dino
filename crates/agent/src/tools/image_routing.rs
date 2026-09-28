@@ -1,6 +1,8 @@
 use super::ImageTool;
 use crate::system_broker::ImageGenerationRequest;
+use crate::tool_call_metrics::NOT_CONFIGURED;
 use rushdino_common::{
+    error::RefusalKind,
     provider_failure::{ProviderErrorKind, ProviderFailure},
     AppError, Result,
 };
@@ -12,6 +14,7 @@ impl ImageTool {
         filename: &str,
     ) -> Result<String> {
         let mut failures = Vec::new();
+        let mut kinds = Vec::new();
         for (provider, name) in [
             ("codex", "Codex"),
             ("antigravity", "Antigravity"),
@@ -31,6 +34,7 @@ impl ImageTool {
                     Err(error) => match fallback_reason(&error) {
                         Some(reason) => {
                             failures.push(format!("Codex: {reason}"));
+                            kinds.extend(failure_of(&error));
                             continue;
                         }
                         None => return Err(error),
@@ -56,15 +60,17 @@ impl ImageTool {
                             "Image backend unavailable; trying next provider"
                         );
                         failures.push(format!("{name}: {reason}"));
+                        kinds.extend(failure_of(&error));
                     }
                     None => return Err(error),
                 },
             }
         }
-        Err(AppError::Agent(format!(
+        let message = format!(
             "No image backend succeeded: {}. Connect OpenAI, sign in to Antigravity CLI, or set a Gemini API key in Settings.",
             failures.join("; ")
-        )))
+        );
+        Err(exhausted(&kinds, message))
     }
 
     fn api_key(&self) -> Option<&str> {
@@ -81,10 +87,10 @@ impl ImageTool {
         filename: &str,
     ) -> Result<String> {
         if provider == "gemini" {
-            let api_key = self.api_key().ok_or_else(|| {
-                AppError::Validation(
-                    "GEMINI_API_KEY missing; set the Gemini API key in Settings".into(),
-                )
+            let api_key = self.api_key().ok_or_else(|| AppError::Refused {
+                kind: RefusalKind::Invalid,
+                code: NOT_CONFIGURED,
+                message: "GEMINI_API_KEY missing; set the Gemini API key in Settings".into(),
             })?;
             return self
                 .generate_gemini(
@@ -122,6 +128,45 @@ impl ImageTool {
             },
             output.display()
         ))
+    }
+}
+
+fn failure_of(error: &AppError) -> Option<(ProviderErrorKind, Option<u16>)> {
+    match error {
+        AppError::ProviderFailed(failure) => Some((failure.kind, failure.http_status)),
+        _ => None,
+    }
+}
+
+/// Every backend failed: rate-limited if any was, unavailable if one was
+/// reached and failed, otherwise nothing usable is connected.
+fn exhausted(kinds: &[(ProviderErrorKind, Option<u16>)], message: String) -> AppError {
+    let reached = |(kind, status): &&(ProviderErrorKind, Option<u16>)| match kind {
+        ProviderErrorKind::Unavailable => status.is_some(),
+        ProviderErrorKind::ConnectFailed
+        | ProviderErrorKind::Timeout
+        | ProviderErrorKind::StreamError => true,
+        _ => false,
+    };
+    let kind = if kinds
+        .iter()
+        .any(|(kind, _)| *kind == ProviderErrorKind::RateLimited)
+    {
+        Some(ProviderErrorKind::RateLimited)
+    } else {
+        kinds.iter().find(reached).map(|(kind, _)| *kind)
+    };
+    match kind {
+        Some(kind) => AppError::ProviderFailed(ProviderFailure {
+            kind,
+            http_status: None,
+            message,
+        }),
+        None => AppError::Refused {
+            kind: RefusalKind::Invalid,
+            code: NOT_CONFIGURED,
+            message,
+        },
     }
 }
 

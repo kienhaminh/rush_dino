@@ -6,7 +6,9 @@ use base64::Engine as _;
 use chrono::Utc;
 use serde_json::{json, Value};
 
-use rushdino_common::{service_usage::ServiceUsageStore, AppError, Result};
+use rushdino_common::{
+    provider_failure::ProviderFailure, service_usage::ServiceUsageStore, AppError, Result,
+};
 
 use crate::{
     system_broker::{ImageGenerationRequest, SharedSystemBroker},
@@ -25,6 +27,7 @@ pub struct ImageTool {
     image_broker: Option<SharedSystemBroker>,
 }
 
+const CALL_TIMEOUT: Duration = Duration::from_secs(180);
 const DEFAULT_ENDPOINT: &str = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image-preview:generateContent";
 
 impl ImageTool {
@@ -61,7 +64,7 @@ impl Tool for ImageTool {
     }
 
     fn timeout(&self) -> Option<Duration> {
-        Some(Duration::from_secs(180))
+        Some(CALL_TIMEOUT)
     }
 
     fn description(&self) -> &str {
@@ -210,13 +213,23 @@ impl ImageTool {
                 if let Some(usage_store) = &self.usage_store {
                     usage_store.record("gemini", "generate_content", None).await;
                 }
-                return Err(AppError::Agent(format!("image request error: {error}")));
+                return Err(AppError::ProviderFailed(ProviderFailure::request(
+                    &error,
+                    CALL_TIMEOUT,
+                )));
             }
         };
         if !response.status().is_success() {
-            return Err(AppError::Agent(format!(
-                "image generation failed: HTTP {}",
-                response.status().as_u16()
+            let status = response.status();
+            let body: String = response
+                .text()
+                .await
+                .unwrap_or_default()
+                .chars()
+                .take(300)
+                .collect();
+            return Err(AppError::ProviderFailed(ProviderFailure::http(
+                status, &body,
             )));
         }
         let usage_id = if let Some(usage_store) = &self.usage_store {
