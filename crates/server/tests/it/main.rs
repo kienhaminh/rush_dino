@@ -11,6 +11,7 @@ mod antigravity_images;
 mod benchmark_suites;
 mod brain;
 mod bundled_skills;
+mod channel_metrics;
 #[cfg(target_os = "macos")]
 mod codex_images;
 mod coding_agent_runs;

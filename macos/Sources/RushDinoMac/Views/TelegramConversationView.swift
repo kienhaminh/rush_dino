@@ -26,6 +26,12 @@ struct TelegramConversationView: View {
                     Meta(text: "Telegram · read-only history")
                 }
                 Spacer()
+                Button {
+                    store.openTelegramChannel()
+                } label: {
+                    Label("Manage connection", systemImage: "gearshape")
+                }
+                .controlSize(.small)
                 if store.decisionCount > 0 {
                     Label("\(store.decisionCount) pending", systemImage: "hand.raised.fill")
                         .font(.system(size: Theme.micro, weight: .medium))

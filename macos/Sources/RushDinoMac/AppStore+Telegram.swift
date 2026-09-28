@@ -1,6 +1,11 @@
 import RushDinoCore
 
 extension AppStore {
+    func openTelegramChannel() {
+        selection = .telegramChannel
+        settingsError = nil
+    }
+
     func createTelegramPairing() async -> TelegramPairingLink? {
         guard let api, !settingsBusy else { return nil }
         settingsBusy = true

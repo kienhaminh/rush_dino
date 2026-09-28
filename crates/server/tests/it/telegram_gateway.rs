@@ -1073,7 +1073,93 @@ async fn telegram_gateway_filters_deduplicates_replies_recalls_and_recovers() {
     assert_eq!(telegram.sent_messages().len(), sent_before_restart);
     assert_eq!(provider.requests().len(), provider_requests_before_restart);
 
-    let artifact = json!({
+    let telemetry_db = support::server::open_db(home.path()).await;
+    let result_receipt = support::server::wait_until(
+        "Telegram result response reason and final delivery timestamp",
+        || async {
+            let receipt = sqlx::query_as::<
+                _,
+                (
+                    Option<String>,
+                    Option<String>,
+                    Option<String>,
+                    Option<String>,
+                ),
+            >(
+                "SELECT u.response_reason,u.dispatched_at,u.completed_at,o.sent_at \
+                 FROM telegram_updates u JOIN telegram_outbox o \
+                   ON o.bot_id=u.bot_id AND o.update_id=u.update_id \
+                 WHERE u.bot_id=?1 AND u.update_id=4 AND o.kind='result' \
+                 ORDER BY o.chunk_index DESC LIMIT 1",
+            )
+            .bind(123_456_789_i64)
+            .fetch_optional(&telemetry_db)
+            .await
+            .expect("read Telegram telemetry receipt");
+            match receipt {
+                Some(receipt) if receipt.3.is_some() => Some(receipt),
+                _ => None,
+            }
+        },
+    )
+    .await;
+    assert_eq!(result_receipt.0.as_deref(), Some("direct"));
+    assert!(
+        result_receipt.1.is_some(),
+        "successful run records dispatch time"
+    );
+    assert!(
+        result_receipt.2.is_some(),
+        "successful run records result enqueue time"
+    );
+    assert!(
+        result_receipt.3.is_some(),
+        "successful final chunk records send time"
+    );
+    let connection_events: Vec<(String, Option<String>, String)> = sqlx::query_as(
+        "SELECT state,error_category,created_at FROM telegram_connection_events \
+         WHERE bot_id=?1 ORDER BY id",
+    )
+    .bind(123_456_789_i64)
+    .fetch_all(&telemetry_db)
+    .await
+    .expect("read connection transition events");
+    assert!(connection_events.iter().any(|event| event.0 == "connected"));
+    assert!(
+        connection_events.windows(2).all(|events| events[0].0 != events[1].0),
+        "repeated status polling must not create duplicate transition events: {connection_events:?}"
+    );
+    assert!(
+        connection_events
+            .windows(2)
+            .any(|events| events[0].0 == "connected" && events[1].0 == "error"),
+        "the initial Telegram polling failure follows an established connection: {connection_events:?}"
+    );
+    let channel_metrics = restarted
+        .api
+        .get("/api/channels/telegram/metrics?range=24h&tzOffsetMinutes=0")
+        .await;
+    assert!(
+        channel_metrics["connection"]["disconnects"]
+            .as_i64()
+            .is_some_and(|disconnects| disconnects >= 1),
+        "API disconnect count includes the observed connected-to-error transition: {channel_metrics}"
+    );
+    let connection_event_evidence = json!(connection_events);
+    assert!(!connection_event_evidence.to_string().contains(BOT_TOKEN));
+    assert!(!connection_event_evidence
+        .to_string()
+        .contains("fingerprint"));
+
+    let telemetry_evidence = json!({
+        "acceptedUpdateResponseReason": result_receipt.0,
+        "dispatchedAt": result_receipt.1,
+        "completedAt": result_receipt.2,
+        "finalSentAt": result_receipt.3,
+        "connectionEvents": connection_event_evidence,
+        "disconnectsReportedByApi": channel_metrics["connection"]["disconnects"]
+    });
+    let mut artifact = json!({
         "status": {"enabled": connected["enabled"], "state": connected["state"], "botUsername": connected["bot_username"]},
         "acceptedTelegramConversationId": telegram_conversation_id,
         "acceptedTelegramMessages": telegram_messages.len(),
@@ -1096,8 +1182,10 @@ async fn telegram_gateway_filters_deduplicates_replies_recalls_and_recovers() {
         "restartDidNotRepeatProviderOrReply": provider.requests().len() == provider_requests_before_restart && telegram.sent_messages().len() == sent_before_restart,
         "tokenMasked": credential_response["telegram_bot_token"] == "***"
     });
+    artifact["telemetry"] = telemetry_evidence;
     support::server::write_artifact("telegram_gateway.json", &artifact);
 
+    telemetry_db.close().await;
     restarted.kill().await;
     fixture_server.abort();
 }

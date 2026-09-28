@@ -6,6 +6,7 @@ import RushDinoCore
 enum Selection: Hashable {
     case workspace(Destination)
     case conversation(String)
+    case telegramChannel
     case telegramConversation(String)
     case project(String)
     case settings

@@ -8,17 +8,36 @@ import SwiftUI
 func renderPages() throws {
     guard let directory = ProcessInfo.processInfo.environment["RUSHDINO_PAGES_ARTIFACT_DIR"] else { return }
     let output = URL(fileURLWithPath: directory, isDirectory: true)
+    let telegramMetricsFixture = try channelMetricsScreenshotReport()
     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
     let pages: [(String, Selection, Bool)] = Destination.sections.map { ($0.rawValue, .workspace($0), false) }
-        + [("settings", .settings, false), ("master-switch-off", .workspace(.plans), true)]
+        + [("settings", .settings, false), ("telegram", .telegramChannel, false),
+           ("master-switch-off", .workspace(.plans), true)]
     for scheme in PageScheme.all {
         for (name, selection, masterOff) in pages {
             let store = AppStore()
             store.launching = false
             store.selection = selection
+            if selection == .settings || selection == .telegramChannel {
+                store.agentChatVisible = false
+                store.settings = SettingsData(
+                    config: try JSONDecoder().decode(JSONValue.self, from: Data(#"{"telegram":{"enabled":false,"allowed_user_ids":[],"allowed_group_ids":[],"group_response_mode":"selective","group_cooldown_secs":60}}"#.utf8)),
+                    credentials: .object([:])
+                )
+            }
             store.killSwitch = KillSwitchState(engaged: masterOff, changedBy: masterOff ? "operator:desktop" : nil, changedAt: nil)
-            try snapshot(RootView(store: store).environment(\.colorScheme, scheme.colorScheme), appearance: scheme.appearance,
-                         size: pageSize, to: output.appendingPathComponent("page-\(name)-\(scheme.name).png"))
+            let root = RootView(store: store).environment(\.colorScheme, scheme.colorScheme)
+            if selection == .telegramChannel {
+                try snapshot(
+                    root.environment(\.telegramMetricsFixture, telegramMetricsFixture),
+                    appearance: scheme.appearance,
+                    size: pageSize,
+                    to: output.appendingPathComponent("page-\(name)-\(scheme.name).png")
+                )
+            } else {
+                try snapshot(root, appearance: scheme.appearance, size: pageSize,
+                             to: output.appendingPathComponent("page-\(name)-\(scheme.name).png"))
+            }
         }
         try snapshot(ControlsGallery().environment(\.colorScheme, scheme.colorScheme), appearance: scheme.appearance, size: nil,
                      to: output.appendingPathComponent("controls-\(scheme.name).png"))
@@ -43,6 +62,7 @@ private struct PageScheme {
 /// Pages filled with pinned records, each at 1x and 2x.
 @MainActor
 private func renderSeededScenes(_ output: URL) throws {
+    let telegramMetricsFixture = try channelMetricsScreenshotReport()
     let suite = "pages-smoke-\(UUID().uuidString)"
     guard let defaults = UserDefaults(suiteName: suite) else {
         throw APIError(message: "pages: could not isolate view preferences")
@@ -84,6 +104,23 @@ private func renderSeededScenes(_ output: URL) throws {
         .tint(Theme.accent)
         .controlKit()
 
+    let telegram = try seededStore()
+    telegram.selection = .telegramChannel
+    telegram.settings = SettingsData(
+        config: try JSONDecoder().decode(JSONValue.self, from: Data(#"{"telegram":{"enabled":false,"allowed_user_ids":[],"allowed_group_ids":[],"group_response_mode":"selective","group_cooldown_secs":60}}"#.utf8)),
+        credentials: .object([:])
+    )
+    let telegramSaved = try seededStore()
+    telegramSaved.selection = .telegramChannel
+    telegramSaved.settings = SettingsData(
+        config: telegram.settings?.config,
+        credentials: .object([CredentialKey.telegramBotToken.rawValue: .string("***")])
+    )
+    let telegramFull = try seededStore()
+    telegramFull.selection = .telegramChannel
+    telegramFull.agentChatVisible = false
+    telegramFull.settings = telegram.settings
+
     let scenes: [(String, PageScheme, AnyView, NSSize)] = [
         ("chat-approval", .light, AnyView(RootView(store: chat)), pageSize),
         ("plans-running", .light, AnyView(RootView(store: plans)), pageSize),
@@ -91,6 +128,26 @@ private func renderSeededScenes(_ output: URL) throws {
         ("agent-editor", .light, AnyView(editorView), NSSize(width: 940, height: 1080)),
         ("chat-master-switch-off", .dark, AnyView(RootView(store: masterOff)), pageSize),
         ("chat-idle", .dark, AnyView(RootView(store: idle)), pageSize),
+        ("telegram-docked-chat", .light, AnyView(
+            RootView(store: telegram).environment(\.telegramMetricsFixture, telegramMetricsFixture)
+        ), pageSize),
+        ("telegram-metrics-docked-dark", .dark, AnyView(
+            RootView(store: telegram).environment(\.telegramMetricsFixture, telegramMetricsFixture)
+        ), pageSize),
+        ("telegram-metrics-full", .light, AnyView(
+            RootView(store: telegramFull).environment(\.telegramMetricsFixture, telegramMetricsFixture)
+        ), NSSize(width: 1180, height: 2600)),
+        ("telegram-metrics-wide", .light, AnyView(
+            RootView(store: telegramFull).environment(\.telegramMetricsFixture, telegramMetricsFixture)
+        ), NSSize(width: 1440, height: 720)),
+        ("telegram-metrics-narrow", .light, AnyView(
+            RootView(store: telegramFull).environment(\.telegramMetricsFixture, telegramMetricsFixture)
+        ), NSSize(width: 720, height: 1300)),
+        ("telegram-saved-token", .light, AnyView(
+            RootView(store: telegramSaved)
+                .environment(\.telegramMetricsFixture, telegramMetricsFixture)
+                .environment(\.telegramChannelPreviewSection, .connection)
+        ), pageSize),
     ]
     for (name, scheme, view, size) in scenes {
         for scale in [1, 2] {
@@ -131,6 +188,119 @@ private func renderLaunch(_ output: URL) throws {
         try snapshot(meter.environment(\.colorScheme, scheme.colorScheme), appearance: scheme.appearance, size: nil, scale: 2,
                      to: output.appendingPathComponent("dino-progress-\(scheme.name)@2x.png"))
     }
+}
+
+private func channelMetricsScreenshotReport() throws -> ChannelMetricsResponse {
+    func totals(
+        received: Int,
+        replies: Int,
+        conversations: Int,
+        participants: Int,
+        direct: Int,
+        proactive: Int,
+        silent: Int,
+        failed: Int,
+        pending: Int,
+        awaitingApproval: Int,
+        awaitingInput: Int,
+        tokens: Int,
+        calls: Int,
+        cost: Any
+    ) -> [String: Any] {
+        [
+            "receivedMessages": received,
+            "replies": replies,
+            "activeConversations": conversations,
+            "activeParticipants": participants,
+            "directReplies": direct,
+            "proactiveReplies": proactive,
+            "silentTurns": silent,
+            "cooldownSkips": 7,
+            "mentionsOnlySkips": 4,
+            "failedRuns": failed,
+            "pendingReplies": pending,
+            "retryingReplies": 1,
+            "cancelledReplies": 2,
+            "runningRuns": 2,
+            "awaitingApproval": awaitingApproval,
+            "awaitingInput": awaitingInput,
+            "promptTokens": tokens,
+            "completionTokens": max(0, tokens / 4),
+            "cacheReadTokens": max(0, tokens / 3),
+            "llmCalls": calls,
+            "unpricedCalls": 3,
+            "subscriptionCalls": 5,
+            "estimatedCostUsd": cost,
+            "avgResponseMs": 2120.5,
+            "p95ResponseMs": 4820.0,
+            "avgQueueMs": 362.0,
+            "avgProcessingMs": 1684.0,
+            "avgDeliveryMs": 74.5,
+        ]
+    }
+
+    let channelTotals = totals(
+        received: 126, replies: 93, conversations: 12, participants: 47,
+        direct: 61, proactive: 32, silent: 13, failed: 2, pending: 3,
+        awaitingApproval: 1, awaitingInput: 1, tokens: 34_512, calls: 161, cost: 0.08472
+    )
+    let connection: [String: Any] = [
+            "state": "connected",
+            "botUsername": "rushdino_assistant",
+            "lastReceivedAt": "2026-09-28T10:22:45.184Z",
+            "lastSentAt": "2026-09-28T10:23:14.482Z",
+            "disconnects": 2,
+            "lastError": NSNull(),
+    ]
+    let timeline: [[String: Any]] = [
+        ["bucket": "2026-09-28T01:00", "receivedMessages": 4, "replies": 2, "totalTokens": 1480, "estimatedCostUsd": 0.0034, "unpricedCalls": 0, "subscriptionCalls": 0],
+        ["bucket": "2026-09-28T05:00", "receivedMessages": 12, "replies": 8, "totalTokens": 3310, "estimatedCostUsd": 0.0087, "unpricedCalls": 1, "subscriptionCalls": 0],
+        ["bucket": "2026-09-28T09:00", "receivedMessages": 26, "replies": 19, "totalTokens": 8140, "estimatedCostUsd": NSNull(), "unpricedCalls": 1, "subscriptionCalls": 2],
+        ["bucket": "2026-09-28T13:00", "receivedMessages": 18, "replies": 14, "totalTokens": 6500, "estimatedCostUsd": 0.0198, "unpricedCalls": 0, "subscriptionCalls": 1],
+        ["bucket": "2026-09-28T17:00", "receivedMessages": 0, "replies": 0, "totalTokens": 0, "estimatedCostUsd": 0.0, "unpricedCalls": 0, "subscriptionCalls": 0],
+        ["bucket": "2026-09-28T21:00", "receivedMessages": 0, "replies": 0, "totalTokens": 0, "estimatedCostUsd": 0.0, "unpricedCalls": 0, "subscriptionCalls": 0],
+    ]
+    let conversations: [[String: Any]] = [
+            [
+                "id": "telegram-private-linh", "title": "Linh", "kind": "private",
+                "lastReceivedAt": "2026-09-28T10:22:45.184Z",
+                "lastSentAt": "2026-09-28T10:23:14.482Z",
+                "lastError": NSNull(),
+                "totals": totals(received: 43, replies: 34, conversations: 1, participants: 1, direct: 27, proactive: 7, silent: 4, failed: 0, pending: 0, awaitingApproval: 0, awaitingInput: 0, tokens: 11_240, calls: 52, cost: 0.031),
+            ],
+            [
+                "id": "telegram-group-launch", "title": "Launch room", "kind": "group",
+                "lastReceivedAt": "2026-09-28T09:48:03.000Z",
+                "lastSentAt": "2026-09-28T09:49:11.000Z",
+                "lastError": NSNull(),
+                "totals": totals(received: 58, replies: 38, conversations: 1, participants: 35, direct: 20, proactive: 18, silent: 7, failed: 2, pending: 2, awaitingApproval: 1, awaitingInput: 0, tokens: 16_880, calls: 79, cost: 0.0402),
+            ],
+            [
+                "id": "telegram-topic-support", "title": "Support · day shift", "kind": "topic",
+                "lastReceivedAt": "2026-09-28T08:20:00.000Z",
+                "lastSentAt": "2026-09-28T08:22:04.000Z",
+                "lastError": "Telegram delivery retried once",
+                "totals": totals(received: 25, replies: 21, conversations: 1, participants: 11, direct: 14, proactive: 7, silent: 2, failed: 0, pending: 1, awaitingApproval: 0, awaitingInput: 1, tokens: 6_392, calls: 30, cost: 0.0135),
+            ],
+    ]
+    let models: [[String: Any]] = [
+        ["provider": "anthropic", "model": "claude-sonnet", "calls": 116, "promptTokens": 25_400, "completionTokens": 6_200, "cacheReadTokens": 9_800, "estimatedCostUsd": 0.06512, "unpricedCalls": 0, "subscriptionCalls": 2],
+        ["provider": "openai", "model": "gpt-5-mini", "calls": 43, "promptTokens": 9_112, "completionTokens": 1_924, "cacheReadTokens": 2_200, "estimatedCostUsd": 0.0196, "unpricedCalls": 1, "subscriptionCalls": 3],
+        ["provider": "local", "model": "experimental-router", "calls": 2, "promptTokens": 0, "completionTokens": 0, "cacheReadTokens": 0, "estimatedCostUsd": NSNull(), "unpricedCalls": 2, "subscriptionCalls": 0],
+    ]
+    let payload: [String: Any] = [
+        "range": "24h",
+        "bucketUnit": "hour",
+        "since": "2026-09-27T01:00:00Z",
+        "generatedAt": "2026-09-28T10:23:14.482Z",
+        "connection": connection,
+        "totals": channelTotals,
+        "timeline": timeline,
+        "conversations": conversations,
+        "models": models,
+    ]
+    let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+    return try JSONDecoder().decode(ChannelMetricsResponse.self, from: data)
 }
 
 @MainActor

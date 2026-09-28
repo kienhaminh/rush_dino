@@ -1738,7 +1738,51 @@ async fn telegram_groups_isolate_topics_privacy_and_group_delivery() {
     let group_tools_are_limited_to_shared_memory_and_history = group_requests(&provider)
         .iter()
         .all(|request| tool_names(request) == expected_group_tool_names());
-    let result = json!({
+    let telemetry_reasons: Vec<(i64, Option<String>, String)> = sqlx::query_as(
+        "SELECT update_id,response_reason,state FROM telegram_updates \
+         WHERE bot_id=?1 AND update_id IN (2,6,7,9) ORDER BY update_id",
+    )
+    .bind(BOT_ID)
+    .fetch_all(&db)
+    .await
+    .expect("read group response reasons");
+    assert_eq!(
+        telemetry_reasons,
+        vec![
+            (2, Some("silent".to_owned()), "completed".to_owned()),
+            (6, Some("proactive".to_owned()), "completed".to_owned()),
+            (7, Some("cooldown".to_owned()), "completed".to_owned()),
+            (9, Some("mentions_only".to_owned()), "completed".to_owned()),
+        ],
+        "accepted silence, proactive reply, cooldown and mentions-only outcomes retain distinct reasons"
+    );
+    let proactive_sent_at: Option<String> = sqlx::query_scalar(
+        "SELECT sent_at FROM telegram_outbox WHERE bot_id=?1 AND update_id=6 \
+         AND kind='result' AND state='sent' ORDER BY chunk_index DESC LIMIT 1",
+    )
+    .bind(BOT_ID)
+    .fetch_optional(&db)
+    .await
+    .expect("read final proactive send time");
+    assert!(
+        proactive_sent_at.is_some(),
+        "a delivered group result records the successful Telegram send time"
+    );
+    let repeated_connection_states: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM (SELECT state,LAG(state) OVER (ORDER BY id) AS previous_state \
+         FROM telegram_connection_events WHERE bot_id=?1) WHERE state=previous_state",
+    )
+    .bind(BOT_ID)
+    .fetch_one(&db)
+    .await
+    .expect("count duplicate connection transition events");
+    assert_eq!(repeated_connection_states, 0);
+    let telemetry_evidence = json!({
+        "responseReasons": telemetry_reasons,
+        "successfulProactiveSentAt": proactive_sent_at,
+        "connectionEventsAreTransitions": repeated_connection_states == 0
+    });
+    let mut result = json!({
         "defaultGroupResponseMode": defaults["telegram"]["group_response_mode"],
         "defaultGroupCooldownSecs": defaults["telegram"]["group_cooldown_secs"],
         "unauthorizedGroupIgnored": true,
@@ -1779,6 +1823,7 @@ async fn telegram_groups_isolate_topics_privacy_and_group_delivery() {
         "restartDidNotRepeatGroupModelCallOrReply": provider.requests().len() == provider_before_restart && telegram.sent_messages().len() == sent_before_restart,
         "telegramReplies": telegram.sent_messages()
     });
+    result["telemetry"] = telemetry_evidence;
     support::server::write_artifact("telegram_groups.json", &result);
 
     restarted.kill().await;

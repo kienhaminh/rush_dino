@@ -63,7 +63,8 @@ impl TelegramGateway {
                 }
                 "received" => self.dispatch(update).await?,
                 "observing" if update.is_group() => {
-                    self.observe_group_and_finish(update, "completed").await?;
+                    self.observe_group_and_finish(update, "completed", None)
+                        .await?;
                 }
                 _ => {}
             }
@@ -75,11 +76,12 @@ impl TelegramGateway {
         match self.dispatch_admission(&update).await {
             Admission::Paused => return Ok(()),
             Admission::Revoked => {
-                storage::finish_update(
+                storage::finish_update_with_reason(
                     self.pool.as_ref(),
                     update.bot_id,
                     update.update_id,
                     "ignored",
+                    Some("filtered"),
                 )
                 .await?;
                 return Ok(());
@@ -99,11 +101,12 @@ impl TelegramGateway {
                 None,
             )
             .await?;
-            storage::finish_update(
+            storage::finish_update_with_reason(
                 self.pool.as_ref(),
                 update.bot_id,
                 update.update_id,
                 "failed",
+                Some("filtered"),
             )
             .await?;
             return Ok(());
@@ -115,11 +118,12 @@ impl TelegramGateway {
         match self.dispatch_admission(&update).await {
             Admission::Paused => return Ok(()),
             Admission::Revoked => {
-                storage::finish_update(
+                storage::finish_update_with_reason(
                     self.pool.as_ref(),
                     update.bot_id,
                     update.update_id,
                     "ignored",
+                    Some("filtered"),
                 )
                 .await?;
                 return Ok(());
@@ -131,6 +135,7 @@ impl TelegramGateway {
             update.bot_id,
             update.update_id,
             &conversation_id,
+            "direct",
         )
         .await?;
 
@@ -197,17 +202,20 @@ impl TelegramGateway {
 
     async fn dispatch_group(self: &Arc<Self>, update: InboxRecord) -> Result<()> {
         if check_body_size(update.text.len()).is_err() {
-            storage::finish_update(
+            storage::finish_update_with_reason(
                 self.pool.as_ref(),
                 update.bot_id,
                 update.update_id,
                 "ignored",
+                Some("filtered"),
             )
             .await?;
             return Ok(());
         }
         if scan_prompt_injection(&update.text).taint >= TaintLevel::Malicious {
-            return self.observe_group_and_finish(update, "ignored").await;
+            return self
+                .observe_group_and_finish(update, "ignored", Some("filtered"))
+                .await;
         }
 
         let Ok((config, _)) = self.load_settings() else {
@@ -225,19 +233,34 @@ impl TelegramGateway {
             )
             .await?;
         if !update.direct_addressed && !proactive {
-            return self.observe_group_and_finish(update, "completed").await;
+            let response_reason =
+                if config.telegram.group_response_mode == TelegramGroupResponseMode::MentionsOnly {
+                    "mentions_only"
+                } else {
+                    "cooldown"
+                };
+            return self
+                .observe_group_and_finish(update, "completed", Some(response_reason))
+                .await;
         }
+
+        let response_reason = if update.direct_addressed {
+            "direct"
+        } else {
+            "proactive"
+        };
 
         let engine = self.runtime.engine()?;
         let conversation_id = self.bind_group_conversation(&engine, &update).await?;
         match self.dispatch_admission(&update).await {
             Admission::Paused => return Ok(()),
             Admission::Revoked => {
-                storage::finish_update(
+                storage::finish_update_with_reason(
                     self.pool.as_ref(),
                     update.bot_id,
                     update.update_id,
                     "ignored",
+                    Some("filtered"),
                 )
                 .await?;
                 return Ok(());
@@ -249,6 +272,7 @@ impl TelegramGateway {
             update.bot_id,
             update.update_id,
             &conversation_id,
+            response_reason,
         )
         .await?;
 
@@ -307,15 +331,21 @@ impl TelegramGateway {
         Ok(())
     }
 
-    async fn observe_group_and_finish(&self, update: InboxRecord, final_state: &str) -> Result<()> {
+    async fn observe_group_and_finish(
+        &self,
+        update: InboxRecord,
+        final_state: &str,
+        response_reason: Option<&str>,
+    ) -> Result<()> {
         match self.dispatch_admission(&update).await {
             Admission::Paused => return Ok(()),
             Admission::Revoked => {
-                storage::finish_update(
+                storage::finish_update_with_reason(
                     self.pool.as_ref(),
                     update.bot_id,
                     update.update_id,
                     "ignored",
+                    Some("filtered"),
                 )
                 .await?;
                 return Ok(());
@@ -327,11 +357,12 @@ impl TelegramGateway {
         match self.dispatch_admission(&update).await {
             Admission::Paused => return Ok(()),
             Admission::Revoked => {
-                storage::finish_update(
+                storage::finish_update_with_reason(
                     self.pool.as_ref(),
                     update.bot_id,
                     update.update_id,
                     "ignored",
+                    Some("filtered"),
                 )
                 .await?;
                 return Ok(());
@@ -343,6 +374,7 @@ impl TelegramGateway {
             update.bot_id,
             update.update_id,
             &conversation_id,
+            response_reason,
         )
         .await?;
         let user_input = group_user_input(&update);
@@ -551,9 +583,14 @@ impl TelegramGateway {
         if update.is_group()
             && (response.trim().is_empty() || response.trim() == "[TELEGRAM_SILENT]")
         {
-            if let Err(error) =
-                storage::finish_update(self.pool.as_ref(), update.bot_id, update.update_id, state)
-                    .await
+            if let Err(error) = storage::finish_update_with_reason(
+                self.pool.as_ref(),
+                update.bot_id,
+                update.update_id,
+                state,
+                Some("silent"),
+            )
+            .await
             {
                 tracing::warn!(error = %error, update_id = update.update_id, "failed to finish silent Telegram group run");
             }

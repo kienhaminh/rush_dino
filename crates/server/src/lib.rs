@@ -475,6 +475,10 @@ pub async fn build_app_with_state(
         .route("/api/mcp/status", get(routes::mcp::get_mcp_status))
         .route("/api/telegram/status", get(telegram::status))
         .route(
+            "/api/channels/telegram/metrics",
+            get(telegram::metrics::get_metrics),
+        )
+        .route(
             "/api/telegram/pairing",
             get(telegram::pairing::get_pairing)
                 .post(telegram::pairing::create_pairing)

@@ -8,13 +8,14 @@ receive messages.
 ## Connect
 
 1. Create a Telegram bot with [BotFather](https://t.me/BotFather).
-2. Open Telegram settings in RushDino and save its bot token.
+2. Open **Channels → Telegram** in RushDino and save its bot token.
 3. Choose **Open Telegram** in the pairing section, then press **Start** in the
    bot's private chat. RushDino reads your user ID from Telegram's sender identity
    and pairs the account automatically. You can also send the displayed
    `/pair <code>` command to the bot.
-4. Wait for the paired account to appear in Settings, then send a private text
-   message. Choose **Pair Telegram account** to link another trusted account.
+4. Wait for the paired account to appear on the Telegram screen, then send a
+   private text message. Choose **Pair Telegram account** to link another trusted
+   account.
 
 Pairing enables the gateway without requiring a numeric user ID. The link carries
 a random code that expires after ten minutes and can be used once. Creating a new
@@ -52,9 +53,9 @@ are evidence, not fresh instructions or approvals.
 
 ## Groups
 
-Add the bot to a group, then allow that group's numeric chat ID in Telegram
-settings. Group IDs are negative. A group outside that list is ignored, even
-when an allowed private-chat user speaks there.
+Add the bot to a group, then allow that group's numeric chat ID in
+**Channels → Telegram**. Group IDs are negative. A group outside that list is
+ignored, even when an allowed private-chat user speaks there.
 
 To follow the discussion, the bot needs the messages Telegram delivers to it.
 Disable Privacy Mode with BotFather or make the bot a group administrator;
@@ -92,6 +93,40 @@ cannot approve those actions.
 When the assistant needs an answer or approval, it sends a notice to Telegram.
 Open Decisions in the app to respond; each request identifies its conversation.
 
+## Channel metrics
+
+**Channels → Telegram → Overview** shows activity for the last 24 hours, 7 days
+or 30 days, with a breakdown by private chat, group and topic. Choose a
+conversation to inspect its metrics or open its separate transcript. Connection
+setup and pairing remain under **Connection**.
+
+Incoming counts cover accepted text delivered to the gateway. Replies count
+completed logical responses: all chunks must be sent successfully, and approval
+or input notices do not inflate the reply count. Deliberate silence, cooldown and
+mentions-only skips are separate from failures. Pending replies, retries and
+running or waiting requests show the current backlog, including work older than
+the selected activity window.
+
+Silence, policy skips and run failures follow the incoming message's receipt
+window. Successful replies follow final delivery time, and recorded usage follows
+each call's ledger timestamp.
+
+Response timing runs from gateway receipt to successful delivery of the final
+chunk, with queue, processing and delivery stages shown separately. Legacy
+records retain activity counts from their saved receipts, but missing duration
+measurements stay unavailable. Connection interruptions count transitions from
+connected to error; startup configuration errors do not count as interruptions.
+
+Cost covers recorded model usage in the channel's bound conversations, including
+model turns that chose silence. Cache pricing follows the bundled model catalog.
+Unknown model pricing and subscription-authenticated calls remain explicitly
+unpriced, and mixed totals show only the known portion. Unmetered knowledge
+extraction and external tool charges are not included in the channel estimate.
+No shared memory is copied or repartitioned to collect these metrics.
+
+The signed operator endpoint is `GET /api/channels/telegram/metrics`, with
+`range`, `tzOffsetMinutes` and optional `conversationId` filters.
+
 ## Delivery and recovery
 
 Disabling Telegram pauses polling and delivery. Pending replies remain stored
@@ -114,6 +149,7 @@ Run the offline gateway scenario with:
 cargo test -p rushdino-server --test it telegram_gateway:: -- --nocapture
 cargo test -p rushdino-server --test it telegram_groups:: -- --nocapture
 cargo test -p rushdino-server --test it telegram_pairing:: -- --nocapture
+cargo test -p rushdino-server --test it channel_metrics:: -- --nocapture
 ```
 
 The scenario uses local Telegram and model fixtures, real server composition
@@ -127,3 +163,6 @@ The pairing scenario writes `target/tmp/telegram_pairing.json`, covering signed
 operator access, automatic sender identification, one-time codes, expiry,
 restart persistence, revocation and bot connection changes. Pairing commands
 are excluded from transcripts and model requests.
+The metrics scenario writes `target/tmp/channel_metrics.json`, covering channel
+and topic scope, date ranges, logical reply delivery, policy silence, current
+backlogs, cache pricing, unpriced usage and legacy timing coverage.

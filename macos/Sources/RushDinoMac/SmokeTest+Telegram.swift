@@ -85,6 +85,21 @@ private func telegramSelectionIsolation(_ api: APIClient) async throws {
     store.conversationActivityCount["telegram-smoke"] = 1
     store.booted = true
     store.messages = desktopMessages
+    store.openTelegramChannel()
+    guard store.selection == .telegramChannel,
+          !store.showsChat,
+          store.selectedConversationID == desktopID,
+          store.messages == desktopMessages,
+          store.conversationActivityCount["telegram-smoke"] == 1,
+          store.pendingInputRequests == [desktopInput],
+          store.inputRequestQueue.map(\.requestId) == ["telegram-input", "desktop-input"] else {
+        throw APIError(message: "telegram: opening channel management changed chat history or pending decisions")
+    }
+    store.openSettings()
+    guard store.selection == .settings, store.messages == desktopMessages else {
+        throw APIError(message: "telegram: returning to Settings changed the desktop conversation")
+    }
+    store.openTelegramChannel()
     store.selectConversation(id: "telegram-smoke")
     guard store.selection == .telegramConversation("telegram-smoke"),
           store.selectedConversationID == desktopID,
@@ -111,6 +126,27 @@ private func telegramSelectionIsolation(_ api: APIClient) async throws {
           store.decisionInputRequests.isEmpty,
           store.decisionCount == 0 else {
         throw APIError(message: "telegram: refreshing an empty server input queue did not clear stale decisions")
+    }
+
+    store.openTelegramChannel()
+    await store.reloadSettings()
+    guard store.selection == .telegramChannel,
+          store.settings?.config?["telegram"]?["group_response_mode"]?.stringValue == "mentions_only",
+          store.settings?.credentials?[CredentialKey.telegramBotToken.rawValue] == .null,
+          store.messages == desktopMessages else {
+        throw APIError(message: "telegram: channel screen could not load saved connection configuration")
+    }
+    if let artifact = ProcessInfo.processInfo.environment["RUSHDINO_SMOKE_ARTIFACT"] {
+        let evidence = URL(fileURLWithPath: artifact).deletingLastPathComponent()
+            .appendingPathComponent("smoke-telegram-channel.json")
+        let data = try JSONEncoder().encode([
+            "dedicated_channel_selection": true,
+            "settings_navigation_preserved_chat": true,
+            "channel_history_preserved_chat": true,
+            "pending_decisions_preserved": true,
+            "connection_configuration_loaded": true,
+        ])
+        try data.write(to: evidence)
     }
 }
 

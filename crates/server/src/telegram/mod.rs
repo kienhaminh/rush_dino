@@ -1,5 +1,6 @@
 mod client;
 mod delivery;
+pub(crate) mod metrics;
 pub(crate) mod pairing;
 mod pairing_storage;
 mod runs;

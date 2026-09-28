@@ -56,6 +56,7 @@ enum SmokeTest {
             try await chatControlsRoundTrip(api)
             try await settingsRoundTrip(api)
             try await telegramRoundTrip(api)
+            try await channelMetricsRoundTrip(api)
             try await autonomyRoundTrip(api)
             try await herdRoundTrip(api)
             try await tokenAnalyticsRoundTrip(api)

@@ -180,6 +180,8 @@ struct RootView: View {
         switch store.selection {
         case .settings:
             SettingsView(store: store)
+        case .telegramChannel:
+            TelegramChannelView(store: store)
         case .telegramConversation(let id):
             TelegramConversationView(store: store, conversationID: id)
                 .id(id)

@@ -7,7 +7,7 @@ extension AppStore {
     var showsChat: Bool {
         switch selection {
         case .conversation, .telegramConversation, .workspace(.chat), nil: true
-        case .workspace, .project, .settings: false
+        case .workspace, .project, .settings, .telegramChannel: false
         }
     }
 

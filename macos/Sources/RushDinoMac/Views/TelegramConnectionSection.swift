@@ -3,7 +3,7 @@ import AppKit
 import RushDinoCore
 import SwiftUI
 
-struct TelegramSettingsSection: View {
+struct TelegramConnectionSection: View {
     @Bindable var store: AppStore
     let settings: SettingsData?
     @State private var enabled = false
@@ -12,6 +12,7 @@ struct TelegramSettingsSection: View {
     @State private var groupResponseMode = "selective"
     @State private var groupCooldownSecs = 60
     @State private var token = ""
+    @State private var editingToken = false
     @State private var status: TelegramStatus?
     @State private var statusLoading = true
     @State private var statusError: String?
@@ -39,7 +40,7 @@ struct TelegramSettingsSection: View {
     }
 
     var body: some View {
-        SettingsGroup(title: "Telegram", loading: settings == nil) {
+        SettingsGroup(title: "Connection", loading: settings == nil) {
             SettingsRow(label: "Connection", detail: "The bot runs only while the local RushDino server is running.") {
                 HStack(spacing: 8) {
                     StatusText(text: statusText, color: statusColor)
@@ -62,6 +63,24 @@ struct TelegramSettingsSection: View {
             }
             if let username = status?.botUsername, !username.isEmpty {
                 SettingsRow(label: "Bot", value: "@\(username)")
+            }
+
+            SettingsRow(label: "Bot token", detail: "Saved on this Mac. The saved value is never shown.") {
+                if !tokenIsSet || editingToken {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            tokenField
+                            tokenActions
+                        }
+                        .fixedSize()
+                        VStack(alignment: .trailing, spacing: 8) {
+                            tokenField
+                            tokenActions
+                        }
+                    }
+                } else {
+                    tokenActions
+                }
             }
 
             pairingControls
@@ -112,29 +131,6 @@ struct TelegramSettingsSection: View {
                     .font(.system(size: Theme.secondary, weight: .medium))
             }
 
-            SettingsRow(label: "Bot token", detail: "Stored in credentials.toml. The saved value is never shown.") {
-                HStack(spacing: 8) {
-                    StatusText(
-                        text: tokenIsSet ? "Saved" : "Not set",
-                        color: tokenIsSet ? Theme.success : Theme.textMuted
-                    )
-                    SecureField(tokenIsSet ? "Paste replacement token" : "Paste bot token", text: $token)
-                        .textFieldStyle(.well)
-                        .frame(width: 220)
-                        .accessibilityLabel(tokenIsSet ? "Replacement Telegram bot token" : "Telegram bot token")
-                    Button(tokenIsSet ? "Replace" : "Save token") {
-                        Task { await saveToken() }
-                    }
-                    .controlSize(.small)
-                    .disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.settingsBusy)
-                    if tokenIsSet {
-                        Button("Clear") { confirmingTokenClear = true }
-                            .controlSize(.small)
-                            .disabled(store.settingsBusy)
-                    }
-                }
-            }
-
             if let inputError {
                 Text(inputError)
                     .font(.system(size: Theme.micro))
@@ -145,7 +141,7 @@ struct TelegramSettingsSection: View {
             }
 
             SettingsRow(label: "Configuration") {
-                Button("Save Telegram settings") {
+                Button("Save configuration") {
                     Task { await saveConfiguration() }
                 }
                 .buttonStyle(.secondary)
@@ -170,6 +166,7 @@ struct TelegramSettingsSection: View {
                 Task {
                     if await store.setCredential(.telegramBotToken, value: nil) {
                         token = ""
+                        editingToken = false
                         pairingLink = nil
                         pairedUserIDsWhenLinkCreated = []
                         await refreshStatus()
@@ -189,6 +186,47 @@ struct TelegramSettingsSection: View {
         } message: { _ in
             Text("Remove this account's pairing. If its ID is manually allowed, remove that ID too to revoke access.")
         }
+    }
+
+    private var tokenField: some View {
+        SecureField(tokenIsSet ? "Paste replacement token" : "Paste bot token", text: $token)
+            .textFieldStyle(.well)
+            .frame(width: 220)
+            .accessibilityLabel(tokenIsSet ? "Replacement Telegram bot token" : "Telegram bot token")
+    }
+
+    private var tokenActions: some View {
+        HStack(spacing: 8) {
+            StatusText(
+                text: tokenIsSet ? "Saved" : "Not set",
+                color: tokenIsSet ? Theme.success : Theme.textMuted
+            )
+            if tokenIsSet && !editingToken {
+                Button("Replace") { editingToken = true }
+                    .controlSize(.small)
+                    .disabled(store.settingsBusy)
+            } else {
+                Button("Save token") {
+                    Task { await saveToken() }
+                }
+                .controlSize(.small)
+                .disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.settingsBusy)
+                if tokenIsSet {
+                    Button("Cancel") {
+                        token = ""
+                        editingToken = false
+                    }
+                    .controlSize(.small)
+                    .disabled(store.settingsBusy)
+                }
+            }
+            if tokenIsSet {
+                Button("Clear") { confirmingTokenClear = true }
+                    .controlSize(.small)
+                    .disabled(store.settingsBusy)
+            }
+        }
+        .fixedSize()
     }
 
     @ViewBuilder
@@ -476,6 +514,7 @@ struct TelegramSettingsSection: View {
         guard !value.isEmpty else { return }
         if await store.setCredential(.telegramBotToken, value: value) {
             token = ""
+            editingToken = false
             await startPairing()
             await refreshStatus()
         }

@@ -18,7 +18,6 @@ struct SettingsView: View {
                     }
                     general
                     aiProviders(settings)
-                    TelegramSettingsSection(store: store, settings: settings)
                     codingAgents
                     apiKeys(settings)
                     security(settings)
@@ -333,18 +332,5 @@ struct StatusText: View {
             Circle().fill(color).frame(width: 6, height: 6)
             Text(text).font(.system(size: Theme.secondary)).foregroundStyle(Theme.textMuted)
         }
-    }
-}
-
-private struct Badge: View {
-    let text: String
-
-    var body: some View {
-        Text(text)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(Theme.onAccent)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Theme.accent, in: Capsule())
     }
 }
