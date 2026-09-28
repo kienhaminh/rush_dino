@@ -27,14 +27,14 @@ struct ToolStepsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() }
             } label: {
                 HStack(spacing: 7) {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                         .frame(width: 10)
                     if running != nil {
@@ -42,26 +42,31 @@ struct ToolStepsView: View {
                     }
                     Text(title)
                         .font(.system(size: Theme.secondary, weight: .medium))
-                        .foregroundStyle(Theme.bone)
+                        .foregroundStyle(Theme.text)
                     Meta(text: names)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     if failures > 0 {
                         Text("\(failures) failed")
                             .font(.system(size: Theme.micro, design: .monospaced))
-                            .foregroundStyle(Theme.brick)
+                            .foregroundStyle(Theme.danger)
                     }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            if expanded {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(steps) { StepRow(step: $0, live: live, inspectTask: inspectTask) }
-                }
-                .padding(.leading, 17)
-                .frame(maxWidth: Theme.turnWidth, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(steps) { StepRow(step: $0, live: live, inspectTask: inspectTask) }
             }
+            .padding(.top, 6)
+            .padding(.leading, 17)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(height: expanded ? nil : 0, alignment: .top)
+            .opacity(expanded ? 1 : 0)
+            .clipped()
+            .allowsHitTesting(expanded)
+            .accessibilityHidden(!expanded)
         }
     }
 }
@@ -91,7 +96,7 @@ private struct StepRow: View {
                     glyph.frame(width: 12)
                     Text(step.name)
                         .font(.system(size: Theme.secondary, design: .monospaced))
-                        .foregroundStyle(Theme.bone)
+                        .foregroundStyle(Theme.text)
                     if let command {
                         Meta(text: [
                             command.commandId,
@@ -107,14 +112,14 @@ private struct StepRow: View {
                     Spacer(minLength: 0)
                     if let inspectTask, let task = command?.taskId {
                         Button("Inspect") { inspectTask(task, command?.executionId) }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(.ghost)
                             .font(.system(size: Theme.micro, weight: .medium))
                             .hoverHint("Open this task's executions")
                     }
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
-                .background(hovering && hasDetail ? Theme.muted : .clear, in: RoundedRectangle(cornerRadius: 5))
+                .background(hovering && hasDetail ? Theme.fill : .clear, in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -128,11 +133,11 @@ private struct StepRow: View {
         case .running where live:
             ProgressView().controlSize(.mini)
         case .running:
-            Mark(text: "–", color: Theme.ash)
+            Mark(text: "–", color: Theme.textMuted)
         case .done:
-            Mark(text: "✓", color: Theme.moss)
+            Mark(text: "✓", color: Theme.success)
         case .failed:
-            Mark(text: "✕", color: Theme.brick)
+            Mark(text: "✕", color: Theme.danger)
         }
     }
 
@@ -146,7 +151,7 @@ private struct StepRow: View {
             }
         }
         .padding(10)
-        .card(fill: Theme.muted)
+        .card(fill: Theme.fill)
         .padding(.leading, 26)
     }
 }
@@ -170,11 +175,11 @@ private struct DetailBlock: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Eyebrow(text: title)
+            SectionTitle(text: title, size: .panel)
             ScrollView {
                 Text(text.count > Self.limit ? String(text.prefix(Self.limit)) + "\n…" : text)
                     .font(.system(size: Theme.micro, design: .monospaced))
-                    .foregroundStyle(Theme.bone.opacity(0.9))
+                    .foregroundStyle(Theme.text)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

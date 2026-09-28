@@ -3,17 +3,13 @@ import RushDinoCore
 import SwiftUI
 
 enum MetricsPalette {
-    static let sky = Color(hex: 0x7FA7C9)
-    static let lilac = Color(hex: 0xB08FD0)
-    static let series: [Color] = [Theme.moss, Theme.amber, sky, lilac, Theme.brick, Theme.ash]
-
     static func status(_ label: String) -> Color {
         switch label.lowercased() {
-        case "completed", "succeeded", "success", "ok", "info": Theme.moss
-        case "failed", "error", "aborted", "cancelled": Theme.brick
-        case "running", "executing", "planning", "verifying", "queued", "warn", "warning": Theme.amber
-        case "awaiting_approval", "awaiting_input", "waiting_for_input", "debug": sky
-        default: Theme.ash
+        case "completed", "succeeded", "success", "ok", "info": Theme.success
+        case "failed", "error", "aborted", "cancelled": Theme.danger
+        case "running", "executing", "planning", "verifying": Theme.accent
+        case "awaiting_approval", "awaiting_input", "waiting_for_input", "warn", "warning": Theme.attentionFill
+        default: Theme.textMuted
         }
     }
 }
@@ -40,8 +36,8 @@ struct MetricsCharts: View {
                 }
             }
             .chartForegroundStyleScale([
-                "Cached input": MetricsPalette.sky,
-                "Input": Theme.moss,
+                "Cached input": Theme.sky,
+                "Input": Theme.accent,
                 "Output": Theme.amber,
             ])
             .timeAxis(hourly: hourly)
@@ -67,10 +63,10 @@ struct MetricsCharts: View {
                 }
             }
             .chartForegroundStyleScale([
-                "LLM calls": MetricsPalette.sky,
-                "Runs": Theme.moss,
+                "LLM calls": Theme.sky,
+                "Runs": Theme.accent,
                 "Tool calls": Theme.amber,
-                "Failures": Theme.brick,
+                "Failures": Theme.danger,
             ])
             .timeAxis(hourly: hourly)
         }
@@ -95,12 +91,12 @@ struct MetricsCharts: View {
                 }
             }
             .chartForegroundStyleScale([
-                "First token": MetricsPalette.lilac,
-                "Full response": MetricsPalette.sky,
+                "First token": Theme.teal,
+                "Full response": Theme.sky,
             ])
             .chartYAxis {
                 AxisMarks { value in
-                    AxisGridLine().foregroundStyle(Theme.ridge)
+                    AxisGridLine().foregroundStyle(Theme.border)
                     AxisValueLabel {
                         if let ms = value.as(Double.self) { Text(MetricsFormat.duration(ms)) }
                     }
@@ -165,7 +161,7 @@ struct MetricsCharts: View {
                     }
                 }
             }
-            .chartForegroundStyleScale(["OK": Theme.moss, "Error": Theme.brick])
+            .chartForegroundStyleScale(["OK": Theme.success, "Error": Theme.danger])
             .darkAxes()
         }
 
@@ -231,7 +227,7 @@ private struct ChartCard<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Eyebrow(text: title)
+            SectionTitle(text: title)
             if empty {
                 Meta(text: "No activity in this range.")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -241,7 +237,7 @@ private struct ChartCard<Content: View>: View {
         }
         .frame(height: 240, alignment: .top)
         .padding(16)
-        .card(fill: Theme.panel)
+        .card(fill: Theme.surface)
     }
 }
 
@@ -253,7 +249,7 @@ private struct DonutCard: View {
     private var total: Int { items.reduce(0) { $0 + $1.1 } }
 
     private func color(_ index: Int, _ label: String) -> Color {
-        colors?(label) ?? MetricsPalette.series[index % MetricsPalette.series.count]
+        colors?(label) ?? Theme.series[index % Theme.series.count]
     }
 
     var body: some View {
@@ -321,13 +317,13 @@ private extension View {
         self
             .chartXAxis {
                 AxisMarks { _ in
-                    AxisGridLine().foregroundStyle(Theme.ridge)
-                    AxisValueLabel().foregroundStyle(Theme.ash)
+                    AxisGridLine().foregroundStyle(Theme.border)
+                    AxisValueLabel().foregroundStyle(Theme.textMuted)
                 }
             }
             .chartYAxis {
                 AxisMarks { _ in
-                    AxisValueLabel().foregroundStyle(Theme.bone)
+                    AxisValueLabel().foregroundStyle(Theme.text)
                 }
             }
             .chartLegend(position: .top, alignment: .leading)
@@ -337,13 +333,13 @@ private extension View {
         self
             .chartXAxis {
                 AxisMarks(values: .automatic(desiredCount: hourly ? 6 : 7)) { _ in
-                    AxisGridLine().foregroundStyle(Theme.ridge)
+                    AxisGridLine().foregroundStyle(Theme.border)
                     AxisValueLabel(
                         format: hourly
                             ? .dateTime.hour()
                             : .dateTime.day().month(.abbreviated)
                     )
-                    .foregroundStyle(Theme.ash)
+                    .foregroundStyle(Theme.textMuted)
                 }
             }
             .chartLegend(position: .top, alignment: .leading)

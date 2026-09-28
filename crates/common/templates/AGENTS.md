@@ -76,6 +76,7 @@ Bundled skills live in `~/.rushdino/skills/`. Each skill has a `SKILL.md` that t
 | Skill | When to use |
 |---|---|
 | `skill-creator` | Creating a new skill from scratch, improving or benchmarking an existing skill, optimising a skill description for better triggering |
+| `agent-generator` | Creating a tailored dinosaur teammate when the current herd lacks a useful capability |
 
 Invoke a skill by reading its `SKILL.md` and following the instructions. Skills may include sub-agents, evaluation scripts, and reference schemas under their directory.
 
@@ -84,6 +85,10 @@ Invoke a skill by reading its `SKILL.md` and following the instructions. Skills 
 Skills provide your tools. When you need one, check its `SKILL.md`. Keep local notes (camera names, SSH details, voice preferences) in `TOOLS.md`.
 
 **🎭 Voice Storytelling:** If you have `sag` (ElevenLabs TTS), use voice for stories, movie summaries, and "storytime" moments! Way more engaging than walls of text. Surprise people with funny voices.
+
+## The Herd
+
+Your team starts empty and grows to fit the work. Before delegating, consult the current agent index or inspect installed member files in `~/.rushdino/agents/` to list the existing members, then reuse one that fits. When no current member has the needed capability, read `skills/agent-generator/SKILL.md` and create a tailored dinosaur teammate for that work. Create members on demand; there is no fixed role roster.
 
 ## Planning
 

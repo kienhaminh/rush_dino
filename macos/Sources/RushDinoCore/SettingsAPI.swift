@@ -20,6 +20,18 @@ public enum ProviderKind: String, CaseIterable, Identifiable, Sendable {
     public var requiresAPIKey: Bool { self != .ollama }
 }
 
+public enum ToolSelection: String, CaseIterable, Identifiable, Sendable {
+    case jev, agent
+
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .jev: "Jev"
+        case .agent: "Agent"
+        }
+    }
+}
+
 /// Top-level secret fields in `credentials.toml`.
 public enum CredentialKey: String, CaseIterable, Identifiable, Sendable {
     case openaiAPIKey = "openai_api_key"
@@ -27,6 +39,7 @@ public enum CredentialKey: String, CaseIterable, Identifiable, Sendable {
     case braveAPIKey = "brave_api_key"
     case geminiAPIKey = "gemini_api_key"
     case typesafeAPIKey = "typesafe_api_key"
+    case telegramBotToken = "telegram_bot_token"
 
     public var id: String { rawValue }
 
@@ -43,13 +56,16 @@ public enum CredentialKey: String, CaseIterable, Identifiable, Sendable {
         case .braveAPIKey: "Brave Search API key"
         case .geminiAPIKey: "Gemini API key (images)"
         case .typesafeAPIKey: "TypeSafe API key"
+        case .telegramBotToken: "Telegram bot token"
         }
     }
 
     public var settingsContext: String {
         switch self {
         case .typesafeAPIKey:
-            "Jev sends conversation text and Memory and Knowledge Graph candidates to TypeSafe to select what to keep and use. The key is stored in credentials.toml."
+            "Jev sends conversation text, tool descriptions and redacted tool-call excerpts, and Memory and Knowledge Graph candidates to TypeSafe to select what to keep and use. The key is stored in credentials.toml."
+        case .telegramBotToken:
+            "Messages and agent replies pass through your Telegram bot while the local RushDino server is running. The token is stored in credentials.toml and never shown again."
         default:
             "Stored in credentials.toml, never shown again."
         }
@@ -210,6 +226,18 @@ extension APIClient {
     /// Model catalog entries (id + display name) for a saved profile.
     public func profileModelInfos(id: String) async throws -> [AvailableModel] {
         try await get("/api/providers/\(Self.pathSegment(id))/models")
+    }
+
+    public func setToolEvaluation(_ enabled: Bool) async throws {
+        try await send("PATCH", "/api/config", body: .object([
+            "agent": .object(["tool_evaluation": .bool(enabled)])
+        ]))
+    }
+
+    public func setToolSelection(_ selection: ToolSelection) async throws {
+        try await send("PATCH", "/api/config", body: .object([
+            "agent": .object(["tool_selection": .string(selection.rawValue)])
+        ]))
     }
 
     /// Store a secret, or clear it with `nil`.

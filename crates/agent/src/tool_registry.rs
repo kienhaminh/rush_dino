@@ -28,7 +28,7 @@ pub struct ToolRegistry {
     /// Tools discovered at runtime (MCP servers), keyed by source.
     external: RwLock<BTreeMap<String, Vec<Arc<dyn Tool>>>>,
     /// Installed tools the live configuration leaves out.
-    disabled: RwLock<Vec<String>>,
+    disabled: Arc<RwLock<Vec<String>>>,
 }
 
 impl ToolRegistry {
@@ -36,7 +36,7 @@ impl ToolRegistry {
         Self {
             tools: RwLock::new(HashMap::new()),
             external: RwLock::new(BTreeMap::new()),
-            disabled: RwLock::new(Vec::new()),
+            disabled: Arc::new(RwLock::new(Vec::new())),
         }
     }
 
@@ -174,6 +174,10 @@ impl Default for ToolRegistry {
 pub struct SessionToolContext {
     tools: Vec<Arc<dyn Tool>>,
     external: Option<Arc<ToolRegistry>>,
+    discovery: Option<Arc<crate::tools::tool_search::ToolSearchTool>>,
+    jev: Option<Arc<rushdino_common::jev::JevClient>>,
+    tool_metrics: Option<Arc<crate::tool_call_metrics::ToolCallMetricsStore>>,
+    tool_discovery: bool,
 }
 
 impl SessionToolContext {
@@ -181,6 +185,10 @@ impl SessionToolContext {
         Self {
             tools,
             external: None,
+            discovery: None,
+            jev: None,
+            tool_metrics: None,
+            tool_discovery: true,
         }
     }
 
@@ -189,6 +197,10 @@ impl SessionToolContext {
         Self {
             tools,
             external: Some(registry),
+            discovery: None,
+            jev: None,
+            tool_metrics: None,
+            tool_discovery: true,
         }
     }
 
@@ -206,7 +218,185 @@ impl SessionToolContext {
         Self {
             tools,
             external: None,
+            discovery: None,
+            jev: None,
+            tool_metrics: None,
+            tool_discovery: true,
         }
+    }
+
+    /// Creates a context with only the named built-in tools and no discovery,
+    /// external tools, tool selection, or tool evaluation.
+    pub fn restricted_to(&self, allowed: &[&str]) -> Self {
+        Self {
+            tools: self
+                .tools
+                .iter()
+                .filter(|tool| allowed.contains(&tool.name()))
+                .cloned()
+                .collect(),
+            external: None,
+            discovery: None,
+            jev: None,
+            tool_metrics: None,
+            tool_discovery: false,
+        }
+    }
+
+    pub fn with_tool_metrics(
+        mut self,
+        store: Arc<crate::tool_call_metrics::ToolCallMetricsStore>,
+    ) -> Self {
+        self.tool_metrics = Some(store);
+        self
+    }
+
+    pub(crate) fn inherit_tool_metrics(mut self, source: &Self) -> Self {
+        self.tool_metrics = source.tool_metrics.clone();
+        self
+    }
+
+    pub(crate) fn tool_observer(
+        &self,
+        task: &str,
+        provider: &rushdino_providers::Provider,
+        config: &crate::engine::AgentConfig,
+        trace: Option<&Arc<crate::tracing::TraceContext>>,
+    ) -> Option<crate::tool_call_metrics::ToolCallObserver> {
+        let execution = crate::tools::bash::current_tool_execution_context();
+        let agent_id = trace
+            .and_then(|trace| trace.attribution.agent_id.clone())
+            .or_else(|| {
+                execution
+                    .as_ref()
+                    .map(|context| context.actor_id.clone())
+                    .filter(|id| !id.is_empty())
+            })
+            .unwrap_or_else(|| "unknown".to_owned());
+        let tools = self.tool_sources();
+        Some(crate::tool_call_metrics::ToolCallObserver {
+            store: self.tool_metrics.clone()?,
+            task: task.to_owned(),
+            trace_id: trace.map(|trace| trace.trace_id.clone()),
+            conversation_id: trace
+                .and_then(|trace| trace.attribution.conversation_id.clone())
+                .or_else(|| execution.and_then(|context| context.conversation_id)),
+            agent_id,
+            provider: match provider {
+                rushdino_providers::ProviderService::Ollama(_) => "ollama",
+                rushdino_providers::ProviderService::OpenAI(_) => "openai",
+                rushdino_providers::ProviderService::Anthropic(_) => "anthropic",
+            }
+            .to_owned(),
+            model: config
+                .model_override
+                .clone()
+                .unwrap_or_else(|| provider.model().to_owned()),
+            tools,
+            repeats: Arc::new(std::sync::Mutex::new(HashMap::new())),
+        })
+    }
+
+    pub(crate) fn refresh_tool_observer(
+        &self,
+        observer: &mut crate::tool_call_metrics::ToolCallObserver,
+    ) {
+        observer.tools = self.tool_sources();
+    }
+
+    fn tool_sources(&self) -> HashMap<String, (String, String)> {
+        let mut tools: HashMap<_, _> = self
+            .tools
+            .iter()
+            .map(|tool| {
+                let source = self
+                    .discovery
+                    .as_ref()
+                    .map(|search| search.selection_source(tool.name()))
+                    .unwrap_or("unadvertised");
+                (
+                    tool.name().to_owned(),
+                    (tool.description().to_owned(), source.to_owned()),
+                )
+            })
+            .collect();
+        if let Some(search) = &self.discovery {
+            tools.insert(
+                "tool_search".to_owned(),
+                (search.description().to_owned(), "agent_search".to_owned()),
+            );
+        }
+        tools
+    }
+
+    pub fn with_jev(mut self, jev: Option<Arc<rushdino_common::jev::JevClient>>) -> Self {
+        self.jev = jev;
+        self
+    }
+
+    pub async fn select_tools_for_turn(&self, query: &str) {
+        if let (Some(jev), Some(discovery)) = (&self.jev, &self.discovery) {
+            discovery.select_with_jev(jev, query).await;
+        }
+    }
+
+    pub fn for_teammate(&self, allowed: &[&str]) -> Self {
+        let mut pool = self.tools.clone();
+        if let Some(external) = &self.external {
+            pool.extend(external.enabled_external_tools());
+        }
+        pool.retain(|tool| !crate::tools::agent_team::MAIN_ONLY_TOOLS.contains(&tool.name()));
+        let mut scoped = Self::scoped(&pool, allowed).with_jev(self.jev.clone());
+        scoped.tool_metrics = self.tool_metrics.clone();
+        scoped
+    }
+
+    pub fn for_turn(&self, registry: &ToolRegistry) -> (ToolRegistry, Self) {
+        let mut scoped = ToolRegistry::new();
+        scoped.disabled = registry.disabled.clone();
+        let external = self
+            .external
+            .as_ref()
+            .map(|registry| registry.enabled_external_tools())
+            .unwrap_or_default();
+        for tool in self.tools.iter().chain(&external) {
+            if !registry.is_disabled(tool.name())
+                && tool.name() != "tool_search"
+                && scoped.get(tool.name()).is_none()
+            {
+                scoped.insert(tool.clone());
+            }
+        }
+        let tools = scoped.all_tools();
+        if !self.tool_discovery {
+            return (
+                scoped,
+                Self {
+                    tools,
+                    external: None,
+                    discovery: None,
+                    jev: None,
+                    tool_metrics: None,
+                    tool_discovery: false,
+                },
+            );
+        }
+        let search = Arc::new(crate::tools::tool_search::ToolSearchTool::new(
+            scoped.definitions(),
+            registry.disabled.clone(),
+        ));
+        scoped.insert(search.clone());
+        (
+            scoped,
+            Self {
+                tools,
+                external: None,
+                discovery: Some(search),
+                jev: self.jev.clone(),
+                tool_metrics: self.tool_metrics.clone(),
+                tool_discovery: true,
+            },
+        )
     }
 
     /// Returns the tools available in this context.
@@ -214,8 +404,11 @@ impl SessionToolContext {
         &self.tools
     }
 
-    /// Definitions for all tools, sorted by name.
+    /// Definitions exposed to the model, sorted by name.
     pub fn active_definitions(&self) -> Vec<ToolDefinition> {
+        if let Some(search) = &self.discovery {
+            return search.active_definitions();
+        }
         let external = self
             .external
             .as_ref()

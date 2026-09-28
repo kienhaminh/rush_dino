@@ -34,6 +34,7 @@ macro_rules! embedded {
 pub const EMBEDDED_SKILL_FILES: &[(&str, &str)] = embedded![
     "NOTICE.md",
     "plan-orchestration/SKILL.md",
+    "agent-generator/SKILL.md",
     "code-review/SKILL.md",
     "code-review/evals/suite.json",
     "codebase-design/SKILL.md",

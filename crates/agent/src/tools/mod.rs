@@ -1,4 +1,6 @@
+pub mod agent_delete;
 pub mod agent_inbox;
+pub mod agent_team;
 pub mod agent_turn;
 pub mod bash;
 pub mod coding_agent;
@@ -23,5 +25,6 @@ pub mod request_user_input;
 pub mod session_tools;
 pub mod spawn_agent;
 pub mod spec;
+pub mod tool_search;
 pub mod web_fetch;
 pub mod web_search;

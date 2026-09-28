@@ -9,9 +9,7 @@ import SwiftUI
 /// resizable between 200 and 320pt. The right-hand panels resize too.
 struct RootView: View {
     @Bindable var store: AppStore
-    @State private var sidebarWidth: CGFloat = 240
-    @State private var decisionsWidth: CGFloat = 300
-    @State private var agentChatWidth: CGFloat = 360
+    @State private var widths = PanelWidths()
     @State private var brainSection: BrainSection = .memory
 
     private static let widthRange: ClosedRange<CGFloat> = 200...320
@@ -25,13 +23,11 @@ struct RootView: View {
     var body: some View {
         HStack(spacing: 0) {
             if store.sidebarVisible {
-                SidebarView(store: store)
-                    .frame(width: sidebarWidth)
-                    .background(Theme.panel)
-                    .overlay(alignment: .trailing) {
-                        ResizeHandle(width: $sidebarWidth, range: Self.widthRange, edge: .trailing)
-                    }
-                    .transition(.move(edge: .leading))
+                ResizablePanel(widths: widths, width: \.sidebar, range: Self.widthRange, edge: .trailing) {
+                    SidebarView(store: store)
+                }
+                .background(Theme.surface)
+                .transition(.move(edge: .leading))
             }
             VStack(spacing: 0) {
                 header
@@ -42,24 +38,21 @@ struct RootView: View {
                     ErrorBanner(message: error) { store.dismissError() }
                 }
                 detail
+                    .environment(\.accentYielded, store.showsChat && store.decisionsVisible && store.decisionCount > 0)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
             }
-            .background(Theme.ink)
+            .background(Theme.canvas)
             if store.showsChat && store.decisionsVisible {
-                DecisionsPanel(store: store)
-                    .frame(width: decisionsWidth)
-                    .overlay(alignment: .leading) {
-                        ResizeHandle(width: $decisionsWidth, range: Self.panelWidthRange, edge: .leading)
-                    }
-                    .transition(.move(edge: .trailing))
+                ResizablePanel(widths: widths, width: \.decisions, range: Self.panelWidthRange, edge: .leading) {
+                    DecisionsPanel(store: store)
+                }
+                .transition(.move(edge: .trailing))
             } else if !store.showsChat && store.agentChatVisible {
-                MainAgentChatPanel(store: store)
-                    .frame(width: agentChatWidth)
-                    .overlay(alignment: .leading) {
-                        ResizeHandle(width: $agentChatWidth, range: Self.panelWidthRange, edge: .leading)
-                    }
-                    .transition(.move(edge: .trailing))
+                ResizablePanel(widths: widths, width: \.agentChat, range: Self.panelWidthRange, edge: .leading) {
+                    MainAgentChatPanel(store: store)
+                }
+                .transition(.move(edge: .trailing))
             }
         }
         .ignoresSafeArea()
@@ -104,12 +97,10 @@ struct RootView: View {
         } message: {
             Text("This clears the current conversation and its run history. It cannot be undone.")
         }
-        // The header draws its own title; the window title would render
-        // underneath it once the sidebar is hidden.
         .toolbar(removing: .title)
         .toolbarBackground(.hidden, for: .windowToolbar)
-        .tint(Theme.moss)
-        .foregroundStyle(Theme.bone)
+        .tint(Theme.accent)
+        .foregroundStyle(Theme.text)
         .environment(\.openURL, OpenURLAction { url in
             if let link = PlanLink(url: url) {
                 store.openPlan(link.planId)
@@ -140,6 +131,7 @@ struct RootView: View {
             }
         }
         .hintHost()
+        .controlKit()
         .enableHotReload()
     }
 
@@ -158,12 +150,9 @@ struct RootView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Text(store.detailTitle)
-                .font(.system(size: 13, weight: .semibold))
-                .lineLimit(1)
             if store.selection == .workspace(.brain) {
-                BrainSectionToggle(section: $brainSection)
-                    .frame(width: 260, height: 28)
+                TitleBarHosted(content: SegmentedControl("Brain section", selection: $brainSection, title: \.rawValue).fixedSize())
+                    .fixedSize()
             }
             Spacer()
             TitleBarHosted(content: AutonomyHeaderControls(store: store))
@@ -172,14 +161,17 @@ struct RootView: View {
         }
         .padding(.leading, store.sidebarVisible ? 20 : Self.collapsedTitleInset)
         .frame(height: Self.titleBarHeight)
-        .background(Theme.ink)
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.ridge).frame(height: 1) }
+        .background(Theme.surface)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
     }
 
     @ViewBuilder private var detail: some View {
         switch store.selection {
         case .settings:
             SettingsView(store: store)
+        case .telegramConversation(let id):
+            TelegramConversationView(store: store, conversationID: id)
+                .id(id)
         case .conversation:
             ChatView(store: store)
         case .project(let id):
@@ -206,53 +198,31 @@ struct RootView: View {
     }
 }
 
-private struct BrainSectionToggle: NSViewRepresentable {
-    @Binding var section: BrainSection
+@Observable
+private final class PanelWidths {
+    var sidebar: CGFloat = 240
+    var decisions: CGFloat = 300
+    var agentChat: CGFloat = 360
+}
 
-    func makeNSView(context: Context) -> HostingView {
-        let view = HostingView(rootView: Content(section: $section))
-        view.safeAreaRegions = []
-        return view
-    }
+/// Fixed-width side panel with a resize handle on `edge`.
+private struct ResizablePanel<Content: View>: View {
+    let widths: PanelWidths
+    let width: ReferenceWritableKeyPath<PanelWidths, CGFloat>
+    let range: ClosedRange<CGFloat>
+    let edge: HorizontalEdge
+    @ViewBuilder let content: Content
 
-    func updateNSView(_ view: HostingView, context: Context) {
-        view.rootView = Content(section: $section)
-    }
-
-    final class HostingView: NSHostingView<Content> {
-        override var mouseDownCanMoveWindow: Bool { false }
-    }
-
-    struct Content: View {
-        @Binding var section: BrainSection
-
-        var body: some View {
-            HStack(spacing: 0) {
-                ForEach(BrainSection.allCases, id: \.self) { item in
-                    Button {
-                        section = item
-                    } label: {
-                        Text(item.rawValue)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(section == item ? Theme.ink : Theme.bone)
-                            .frame(width: 130, height: 28)
-                            .background {
-                                if section == item {
-                                    RoundedRectangle(cornerRadius: 5)
-                                        .fill(Theme.moss)
-                                        .padding(2)
-                                }
-                            }
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(section == item ? .isSelected : [])
-                }
+    var body: some View {
+        content
+            .frame(width: widths[keyPath: width])
+            .overlay(alignment: edge == .trailing ? .trailing : .leading) {
+                ResizeHandle(
+                    width: Binding(get: { widths[keyPath: width] }, set: { widths[keyPath: width] = $0 }),
+                    range: range,
+                    edge: edge
+                )
             }
-            .background(Theme.ridge, in: RoundedRectangle(cornerRadius: 7))
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Brain section")
-        }
     }
 }
 
@@ -265,7 +235,7 @@ private struct ResizeHandle: View {
 
     var body: some View {
         Rectangle()
-            .fill(Theme.ridge)
+            .fill(Theme.border)
             .frame(width: 1)
             .frame(maxHeight: .infinity)
             .overlay {
@@ -324,9 +294,9 @@ struct SidebarToggle: View {
         } label: {
             Image(systemName: "sidebar.left")
                 .font(.system(size: 14))
-                .foregroundStyle(Theme.ash)
+                .foregroundStyle(Theme.textMuted)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.icon)
         .help("Toggle Sidebar (⌃⌘S)")
     }
 }
@@ -340,9 +310,9 @@ struct SearchToggle: View {
         } label: {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 14))
-                .foregroundStyle(Theme.ash)
+                .foregroundStyle(Theme.textMuted)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.icon)
         .help("Search (⌘K)")
     }
 }
@@ -373,20 +343,20 @@ struct ErrorBanner: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Rectangle().fill(Theme.brick).frame(width: 3)
-            Eyebrow(text: "error", color: Theme.brick)
+            Rectangle().fill(Theme.danger).frame(width: 3)
+            Eyebrow(text: "error", color: Theme.danger)
             Text(message)
                 .font(.system(size: Theme.secondary))
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(action: dismiss) { Image(systemName: "xmark") }
-                .buttonStyle(.borderless)
+                .buttonStyle(.icon)
                 .hoverHint("Dismiss")
                 .padding(.trailing, 16)
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(.vertical, 8)
         // Stay out of the title-bar band; the default would paint over the header.
-        .background(Theme.errorSurface, ignoresSafeAreaEdges: [])
+        .background(Theme.dangerSurface, ignoresSafeAreaEdges: [])
     }
 }

@@ -13,11 +13,12 @@ struct PlansView: View {
             if let error = store.planError {
                 ErrorBanner(message: error) { store.dismissPlanError() }
             }
+            pageHeader
             HStack(spacing: 0) {
                 planList
                     .frame(width: 300)
-                    .background(Theme.panel)
-                Rectangle().fill(Theme.ridge).frame(width: 1)
+                    .background(Theme.surface)
+                Rectangle().fill(Theme.border).frame(width: 1)
                 detail
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -73,37 +74,35 @@ struct PlansView: View {
         }
     }
 
+    private var pageHeader: some View {
+        HStack(spacing: 12) {
+            PageTitle(text: Destination.plans.title, count: store.plans.isEmpty ? nil : store.plans.count)
+            Spacer()
+            MenuPicker("Source", selection: $selectedSource, options: ["all"] + availableSources) {
+                $0 == "all" ? "All sources" : $0.capitalized
+            }
+            .controlSize(.small)
+            .fixedSize()
+            Button {
+                Task { await store.loadPlans() }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+            .buttonStyle(.icon)
+            .hoverHint("Refresh plans")
+        }
+        .pagePadding()
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
+    }
+
     private var planList: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Eyebrow(text: "Plan items")
-                Spacer()
-                Picker("Source", selection: $selectedSource) {
-                    Text("All sources").tag("all")
-                    ForEach(availableSources, id: \.self) { source in
-                        Text(source.capitalized).tag(source)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .controlSize(.small)
-                Button {
-                    Task { await store.loadPlans() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .buttonStyle(.borderless)
-                .hoverHint("Refresh plans")
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
-
             if store.plans.isEmpty && store.planListLoading {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if store.plans.isEmpty {
                 Text("No plans yet.")
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.ash)
+                    .foregroundStyle(Theme.textMuted)
                     .padding(16)
                 Spacer(minLength: 0)
             } else {
@@ -122,10 +121,11 @@ struct PlansView: View {
                         }
                     }
                     .padding(.horizontal, 8)
-                    .padding(.bottom, 12)
+                    .padding(.vertical, 12)
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder private var detail: some View {
@@ -148,12 +148,12 @@ struct PlansView: View {
             VStack(spacing: 10) {
                 Image(systemName: "arrow.triangle.branch")
                     .font(.system(size: 25))
-                    .foregroundStyle(Theme.ash)
+                    .foregroundStyle(Theme.textMuted)
                 Text("Select a plan")
                     .font(.system(size: Theme.body, weight: .medium))
                 Text("Review its graph, progress, and results here.")
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.ash)
+                    .foregroundStyle(Theme.textMuted)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -258,7 +258,7 @@ private struct PlanListRow: View {
             HStack(spacing: 6) {
                 PlanStatus(state: plan.state)
                 if let label = PauseReason.label(plan.reason) {
-                    PauseBadge(text: label, tint: plan.reason == PauseReason.paused ? Theme.ash : Theme.brick)
+                    StatusBadge(text: label, tone: plan.reason == PauseReason.paused ? .neutral : .danger)
                 }
                 Meta(text: "· \(source.capitalized)").lineLimit(1)
             }
@@ -266,7 +266,7 @@ private struct PlanListRow: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(fill: selected ? Theme.muted : .clear)
+        .card(fill: selected ? Theme.fill : .clear)
         .contentShape(Rectangle())
     }
 }
@@ -293,7 +293,7 @@ private struct PlanDetailView: View {
             if let reason = plan.reason, !reason.isEmpty {
                 Label(PauseReason.explanation(reason) ?? reason, systemImage: "info.circle")
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.amber)
+                    .foregroundStyle(Theme.attention)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 10)
@@ -301,7 +301,7 @@ private struct PlanDetailView: View {
             if let verificationMethod = plan.verificationMethod {
                 Label(verificationLabel(verificationMethod), systemImage: "quote.bubble")
                     .font(.system(size: Theme.micro))
-                    .foregroundStyle(Theme.ash)
+                    .foregroundStyle(Theme.textMuted)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20)
                     .padding(.bottom, 10)
@@ -309,7 +309,7 @@ private struct PlanDetailView: View {
             HStack(spacing: 0) {
                 graph
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                Rectangle().fill(Theme.ridge).frame(width: 1)
+                Rectangle().fill(Theme.border).frame(width: 1)
                 if let selectedNode {
                     PlanNodeInspector(
                         node: selectedNode,
@@ -327,7 +327,7 @@ private struct PlanDetailView: View {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 7) {
                     Text(plan.objective)
-                        .font(.system(size: Theme.title, weight: .semibold))
+                        .font(.system(size: Theme.headline, weight: .semibold))
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 8) {
                         PlanStatus(state: plan.state)
@@ -343,14 +343,14 @@ private struct PlanDetailView: View {
                     Label(sourceLabel, systemImage: "bubble.left")
                         .font(.system(size: Theme.micro, design: .monospaced))
                 }
-                .buttonStyle(.borderless)
-                .foregroundStyle(Theme.ash)
+                .buttonStyle(.ghost)
+                .foregroundStyle(Theme.textMuted)
             }
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.ridge).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
     }
 
     private func verificationLabel(_ method: String) -> String {
@@ -370,7 +370,6 @@ private struct PlanDetailView: View {
                         Label(Self.title(for: actionName), systemImage: Self.symbol(for: actionName))
                     }
                 }
-                .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(commandPending)
             }
@@ -380,19 +379,19 @@ private struct PlanDetailView: View {
     private var graph: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Eyebrow(text: "Graph")
+                SectionTitle(text: "Graph", size: .panel)
                     .padding(.bottom, 10)
                 Text(plan.graph.objective)
                     .font(.system(size: Theme.secondary, weight: .medium))
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .card(fill: Theme.panel)
+                    .card(fill: Theme.surface)
                 if !plan.graph.criteria.isEmpty {
                     VStack(alignment: .leading, spacing: 5) {
                         ForEach(Array(plan.graph.criteria.enumerated()), id: \.offset) { _, criterion in
                             Label(criterion, systemImage: "checkmark.circle")
                                 .font(.system(size: Theme.micro))
-                                .foregroundStyle(Theme.ash)
+                                .foregroundStyle(Theme.textMuted)
                         }
                     }
                     .padding(.vertical, 10)
@@ -405,7 +404,7 @@ private struct PlanDetailView: View {
                         if index > 0 {
                             Image(systemName: "arrow.down")
                                 .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(Theme.ash)
+                                .foregroundStyle(Theme.textMuted)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 5)
                         }
@@ -473,7 +472,7 @@ private struct PlanNodeRow: View {
             }
             Text(node.instructions)
                 .font(.system(size: Theme.micro))
-                .foregroundStyle(Theme.ash)
+                .foregroundStyle(Theme.textMuted)
                 .lineLimit(3)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if !node.dependsOn.isEmpty {
@@ -482,12 +481,12 @@ private struct PlanNodeRow: View {
                     Text("Depends on \(node.dependsOn.joined(separator: ", "))")
                 }
                 .font(.system(size: Theme.micro, design: .monospaced))
-                .foregroundStyle(Theme.ash)
+                .foregroundStyle(Theme.textMuted)
             }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(fill: selected ? Theme.muted : Theme.panel)
+        .card(fill: selected ? Theme.fill : Theme.surface)
     }
 }
 
@@ -501,7 +500,7 @@ private struct PlanNodeInspector: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Eyebrow(text: "Node inspector")
+                SectionTitle(text: "Node inspector", size: .panel)
                 Text(node.id).font(.system(size: Theme.title, weight: .semibold))
                 Text(node.instructions)
                     .font(.system(size: Theme.secondary))
@@ -513,8 +512,8 @@ private struct PlanNodeInspector: View {
                 labeled("Outputs", node.outputs.isEmpty ? "None" : node.outputs.joined(separator: ", "))
                 labeled("Time limit", "\(node.timeoutSeconds)s · \(node.maxAttempts) attempts")
 
-                Rectangle().fill(Theme.ridge).frame(height: 1).padding(.vertical, 2)
-                Eyebrow(text: "Attempts · \(nodeAttempts.count)")
+                Rectangle().fill(Theme.border).frame(height: 1).padding(.vertical, 2)
+                SectionTitle(text: "Attempts", size: .panel, count: nodeAttempts.count)
                 if nodeAttempts.isEmpty {
                     Meta(text: "No attempts yet.")
                 } else {
@@ -527,13 +526,13 @@ private struct PlanNodeInspector: View {
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(Theme.panel.opacity(0.45))
+        .background(Theme.surface)
     }
 
     private func labeled(_ title: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Meta(text: title.uppercased())
-            Text(value).font(.system(size: Theme.micro)).textSelection(.enabled)
+            Text(title).font(.system(size: Theme.micro, weight: .medium)).foregroundStyle(Theme.textMuted)
+            Text(value).font(.system(size: Theme.secondary)).textSelection(.enabled)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -548,7 +547,7 @@ private struct PlanNodeInspector: View {
                     Button { openTrace(attempt) } label: {
                         Image(systemName: "point.3.connected.trianglepath.dotted")
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Theme.ash)
+                            .foregroundStyle(Theme.textMuted)
                     }
                     .buttonStyle(.plain)
                     .hoverHint("Open trace")
@@ -557,7 +556,7 @@ private struct PlanNodeInspector: View {
             if let error = attempt.error, !error.isEmpty {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.system(size: Theme.micro))
-                    .foregroundStyle(Theme.brick)
+                    .foregroundStyle(Theme.danger)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let output = attempt.output, !output.isEmpty {
@@ -569,7 +568,7 @@ private struct PlanNodeInspector: View {
         }
         .padding(9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(fill: Theme.ink)
+        .card(fill: Theme.sunken)
     }
 
 }
@@ -577,23 +576,18 @@ private struct PlanNodeInspector: View {
 struct PlanStatus: View {
     let state: String
 
-    private var tint: Color {
+    private var tone: Tone {
         switch state.lowercased() {
-        case "completed", "succeeded", "verified", "done": Theme.moss
-        case "failed", "blocked", "cancelled": Theme.brick
-        case "running", "executing", "waiting_for_input", "pending", "sending", "unknown": Theme.amber
-        default: Theme.ash
+        case "completed", "succeeded", "verified", "done": .success
+        case "failed", "blocked", "cancelled": .danger
+        case "running", "executing", "sending": .live
+        case "waiting_for_input", "awaiting_approval": .attention
+        default: .neutral
         }
     }
 
     var body: some View {
-        Text(state.replacingOccurrences(of: "_", with: " ").uppercased())
-            .font(.system(size: 9, weight: .semibold, design: .monospaced))
-            .tracking(0.5)
-            .foregroundStyle(tint)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 4))
+        StatusBadge(text: state.replacingOccurrences(of: "_", with: " "), tone: tone)
     }
 }
 
@@ -632,6 +626,7 @@ private struct PlanRevisionEditor: View {
                         .filter { !$0.isEmpty }
                     save(graph)
                 }
+                .buttonStyle(.primary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(saving || graph.objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
@@ -656,7 +651,7 @@ private struct PlanRevisionEditor: View {
                                 } label: {
                                     Image(systemName: "trash")
                                 }
-                                .buttonStyle(.borderless)
+                                .buttonStyle(.icon)
                                 .hoverHint("Remove node")
                             }
                             TextField("Instructions", text: $node.instructions, axis: .vertical)
@@ -698,6 +693,6 @@ private struct PlanRevisionEditor: View {
             }
         }
         .padding(20)
-        .background(Theme.ink)
+        .background(Theme.canvas)
     }
 }

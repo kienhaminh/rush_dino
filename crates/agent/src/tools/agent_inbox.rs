@@ -11,6 +11,7 @@ use crate::{
     agent_manager::AgentManager,
     agent_message_store::{AgentMessageState, AgentMessageStore},
     tool_registry::Tool,
+    tools::bash::current_tool_execution_context,
 };
 
 pub struct AgentInboxTool {
@@ -58,10 +59,11 @@ impl Tool for AgentInboxTool {
                 },
                 "from": {
                     "type": "string",
-                    "description": "Your agent name (required for both actions)"
+                    "description": "Optional identity assertion; must match the executing agent"
                 }
             },
-            "required": ["action", "from"]
+            "required": ["action"],
+            "additionalProperties": false
         })
     }
 
@@ -70,10 +72,22 @@ impl Tool for AgentInboxTool {
             .get("action")
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::Validation("action is required".to_owned()))?;
-        let from = args
-            .get("from")
-            .and_then(Value::as_str)
-            .ok_or_else(|| AppError::Validation("from is required".to_owned()))?;
+        let context = current_tool_execution_context().ok_or_else(|| {
+            AppError::Validation("agent_inbox requires a trusted agent context".into())
+        })?;
+        let from = context.actor_id.as_str();
+        if from.is_empty() || (from != "main" && self.agent_manager.get(from).is_none()) {
+            return Err(AppError::Validation(
+                "agent_inbox requires a known runtime identity".into(),
+            ));
+        }
+        if let Some(asserted) = args.get("from") {
+            if asserted.as_str() != Some(from) {
+                return Err(AppError::Validation(
+                    "from must match the executing agent".into(),
+                ));
+            }
+        }
 
         match action {
             "send" => {
@@ -84,6 +98,9 @@ impl Tool for AgentInboxTool {
                     AppError::Validation("content is required for send action".to_owned())
                 })?;
 
+                if content.trim().is_empty() {
+                    return Err(AppError::Validation("content must not be empty".into()));
+                }
                 let target = self
                     .agent_manager
                     .get(to)
@@ -112,7 +129,7 @@ impl Tool for AgentInboxTool {
                 }
 
                 for msg in &messages {
-                    let _ = self.store.mark_read(&msg.id).await;
+                    self.store.mark_read(&msg.id).await?;
                 }
 
                 let mut output = format!("{} unread message(s):\n\n", messages.len());

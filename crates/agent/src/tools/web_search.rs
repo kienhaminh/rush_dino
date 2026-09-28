@@ -1,10 +1,13 @@
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
-use rushdino_common::{AppError, Result};
+use rushdino_common::{service_usage::ServiceUsageStore, AppError, Result};
 use rushdino_security::validation::validate_url;
 
 use crate::tool_registry::Tool;
@@ -16,6 +19,7 @@ const BRAVE_MIN_INTERVAL: Duration = Duration::from_millis(1100);
 pub struct WebSearchTool {
     endpoint: String,
     api_key: Option<String>,
+    usage_store: Option<Arc<ServiceUsageStore>>,
     /// Hosts explicitly allowed even if they resolve to private IPs (empty = public IPs only).
     allowed_external_hosts: Vec<String>,
     min_interval: Duration,
@@ -27,6 +31,7 @@ impl WebSearchTool {
         Self {
             endpoint: endpoint.trim().to_owned(),
             api_key: api_key.map(|k| k.trim().to_owned()),
+            usage_store: None,
             allowed_external_hosts: Vec::new(),
             min_interval: BRAVE_MIN_INTERVAL,
             last_request: Mutex::new(None),
@@ -35,6 +40,11 @@ impl WebSearchTool {
 
     pub fn with_allowed_hosts(mut self, hosts: Vec<String>) -> Self {
         self.allowed_external_hosts = hosts;
+        self
+    }
+
+    pub fn with_usage_store(mut self, usage_store: Arc<ServiceUsageStore>) -> Self {
+        self.usage_store = Some(usage_store);
         self
     }
 
@@ -96,10 +106,29 @@ impl WebSearchTool {
         *last = Some(Instant::now());
         drop(last);
 
+        let response = match response {
+            Ok(response) if response.status().is_success() => {
+                if let Some(usage_store) = &self.usage_store {
+                    let cost = is_canonical_brave_endpoint(endpoint).then_some(0.005);
+                    usage_store.record("brave", "web_search", cost).await;
+                }
+                response
+            }
+            Ok(response) => {
+                return Err(AppError::Agent(format!(
+                    "web search status error: HTTP {}",
+                    response.status().as_u16()
+                )))
+            }
+            Err(error) => {
+                if let Some(usage_store) = &self.usage_store {
+                    usage_store.record("brave", "web_search", None).await;
+                }
+                return Err(AppError::Agent(format!("web search failed: {error}")));
+            }
+        };
+
         let payload: Value = response
-            .map_err(|e| AppError::Agent(format!("web search failed: {e}")))?
-            .error_for_status()
-            .map_err(|e| AppError::Agent(format!("web search status error: {e}")))?
             .json()
             .await
             .map_err(|e| AppError::Agent(format!("web search parse error: {e}")))?;
@@ -144,6 +173,17 @@ impl WebSearchTool {
             "results": results,
         }))
     }
+}
+
+fn is_canonical_brave_endpoint(endpoint: &reqwest::Url) -> bool {
+    endpoint.scheme() == "https"
+        && endpoint.host_str() == Some("api.search.brave.com")
+        && endpoint.port_or_known_default() == Some(443)
+        && endpoint.path() == "/res/v1/web/search"
+        && endpoint.username().is_empty()
+        && endpoint.password().is_none()
+        && endpoint.query().is_none()
+        && endpoint.fragment().is_none()
 }
 
 #[async_trait]

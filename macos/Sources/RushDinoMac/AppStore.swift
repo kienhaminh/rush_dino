@@ -6,6 +6,7 @@ import RushDinoCore
 enum Selection: Hashable {
     case workspace(Destination)
     case conversation(String)
+    case telegramConversation(String)
     case project(String)
     case settings
 }
@@ -72,6 +73,8 @@ final class AppStore {
 
     var pendingApprovals: [PendingApproval] = []
     var pendingInputRequests: [InputRequest] = []
+    /// Input requests advertised by the server-wide decisions queue.
+    var inputRequestQueue: [InputRequest] = []
     var latestMetrics: ConversationMetrics?
     /// Loaded JSON payloads keyed by destination.
     var resources: [Destination: JSONValue] = [:]
@@ -173,7 +176,7 @@ final class AppStore {
     @ObservationIgnored var projectDetailRequestID = UUID()
 
     @ObservationIgnored private var backend: BackendProcess?
-    @ObservationIgnored private(set) var api: APIClient?
+    @ObservationIgnored var api: APIClient?
     @ObservationIgnored private var socket: ChatSocket?
     @ObservationIgnored private var conversationSocketRequestID = UUID()
     @ObservationIgnored private var conversationListPollingTask: Task<Void, Never>?
@@ -317,6 +320,10 @@ final class AppStore {
     /// so the side panel carries the conversation.
     func selectConversation(id: String, navigate: Bool = true) {
         guard !id.isEmpty else { return }
+        if conversations.contains(where: { $0.id == id && $0.source == "telegram" }) {
+            selectTelegramConversation(id: id)
+            return
+        }
         conversationActivityCount[id] = nil
         let changed = id != selectedConversationID
         selectedConversationID = id
@@ -346,6 +353,12 @@ final class AppStore {
             guard selectedConversationID == id, conversationSocketRequestID == requestID else { return }
             await connectChatSocket(conversationID: id, requestID: requestID)
         }
+    }
+
+    func selectTelegramConversation(id: String) {
+        guard conversations.contains(where: { $0.id == id && $0.source == "telegram" }) else { return }
+        conversationActivityCount[id] = nil
+        selection = .telegramConversation(id)
     }
 
     func openPlan(_ planID: String) {
@@ -472,6 +485,7 @@ final class AppStore {
             do {
                 try await api.postJSON("/api/input-requests/\(requestId)", body: .object(body))
                 pendingInputRequests.removeAll { $0.requestId == requestId }
+                inputRequestQueue.removeAll { $0.requestId == requestId }
             } catch {
                 self.error = error.localizedDescription
             }
@@ -480,22 +494,6 @@ final class AppStore {
 
     func dismissError() {
         error = nil
-    }
-
-    /// Title of the current selection, for the window toolbar.
-    var detailTitle: String {
-        switch selection {
-        case .workspace(let destination):
-            destination.title
-        case .conversation:
-            selectedConversation?.displayTitle ?? "Chat"
-        case .project(let id):
-            projects.first(where: { $0.id == id })?.name ?? "Project Workspace"
-        case .settings:
-            "Settings"
-        case nil:
-            "RushDino"
-        }
     }
 
     // MARK: Socket events

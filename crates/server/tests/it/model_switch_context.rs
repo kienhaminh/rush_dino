@@ -66,7 +66,7 @@ fn user_texts(request: &Value) -> Vec<String> {
         .as_array()
         .expect("messages")
         .iter()
-        .filter(|m| m["role"] == "user")
+        .filter(|m| m["role"] == "user" && !support::is_runtime_context(m))
         .filter_map(|m| m["content"].as_str().map(str::to_owned))
         .collect()
 }

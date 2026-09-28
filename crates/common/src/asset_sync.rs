@@ -1,6 +1,6 @@
-/// Remote asset synchronization.
+/// Remote skill synchronization.
 ///
-/// Skills are downloaded from GitHub and cached in `~/.rushdino/skills/`.
+/// Non-core skills are downloaded from GitHub and cached in `~/.rushdino/skills/`.
 /// A manifest file (`~/.rushdino/skills/.bundled_manifest.json`) tracks the
 /// installed binary version and a SHA-256 hash of every bundled skill file.
 ///
@@ -14,9 +14,6 @@
 ///   - After all downloads complete the manifest is rewritten with the current
 ///     version and the fresh hashes.
 ///
-/// Agent templates (`~/.rushdino/agents/`) use the original existence-only
-/// check — they are user-editable identity files and should never be
-/// overwritten automatically.
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -24,7 +21,6 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 
-use crate::agents::AGENT_NAMES;
 use crate::skills::{EMBEDDED_SKILL_FILES, SKILL_PATHS};
 
 /// Base URL for raw file access on GitHub. Points to the `main` branch of the
@@ -76,13 +72,8 @@ impl BundledManifest {
 /// Version-aware skill sync.  Called from both `rushdino init` and
 /// `rushdino upgrade`.
 ///
-/// Agent templates are synced with the legacy existence-only strategy because
-/// they are personal identity files the user is expected to customise.
 pub async fn sync_bundled_assets(home: &Path) -> crate::error::Result<()> {
     ensure_bundled_core_skills(home)?;
-
-    // Agent templates: download only when missing (never overwrite).
-    seed_agent_templates(home).await;
 
     // Skills: version + hash-aware sync.
     sync_bundled_skills(home).await?;
@@ -167,38 +158,6 @@ fn migrate_legacy_skills(
         }
     }
     Ok(changed)
-}
-
-// ── Agent templates (existence-only) ─────────────────────────────────────────
-
-async fn seed_agent_templates(home: &Path) {
-    let base = assets_base();
-    let mut pending = Vec::new();
-
-    for name in AGENT_NAMES {
-        let dest = home.join("agents").join(format!("{name}.md"));
-        if !dest.exists() {
-            pending.push((format!("{base}/agents/{name}.md"), dest));
-        }
-    }
-
-    if pending.is_empty() {
-        info!("asset_sync: all agent templates already present");
-        return;
-    }
-
-    info!(
-        "asset_sync: downloading {} missing agent template(s)",
-        pending.len()
-    );
-
-    if let Ok(client) = build_http_client() {
-        let results = download_all(&client, pending).await;
-        let failed = results.iter().filter(|r| r.is_err()).count();
-        if failed > 0 {
-            warn!("asset_sync: {failed} agent template(s) failed to download");
-        }
-    }
 }
 
 // ── Skill sync (version + hash aware) ────────────────────────────────────────

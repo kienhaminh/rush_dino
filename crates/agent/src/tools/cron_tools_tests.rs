@@ -79,6 +79,7 @@ impl SystemBroker for MockBroker {
 
 fn execution_context(conversation_id: &str) -> ToolExecutionContext {
     ToolExecutionContext {
+        actor_id: "main".to_owned(),
         session_id: Some("session-1".into()),
         conversation_id: Some(conversation_id.into()),
         run_id: Some("foreground-run".into()),

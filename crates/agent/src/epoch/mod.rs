@@ -165,7 +165,7 @@ pub fn tool_digest(defs: &[ToolDefinition]) -> String {
         .map(|d| (&d.name, &d.description, &d.parameters))
         .collect();
     sorted.sort_by(|a, b| a.0.cmp(b.0));
-    let bytes = serde_json::to_vec(&sorted).expect("tool definitions serialize");
+    let bytes = serde_json::to_vec(&("tool_search", sorted)).expect("tool definitions serialize");
     format!("{:x}", Sha256::digest(bytes))
 }
 

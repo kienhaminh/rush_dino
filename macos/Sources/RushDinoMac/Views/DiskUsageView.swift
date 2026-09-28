@@ -14,7 +14,7 @@ struct DiskUsageView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let error = store.diskUsageError {
-                Meta(text: error).foregroundStyle(Theme.brick)
+                Meta(text: error).foregroundStyle(Theme.danger)
             }
             scanBar
             if let listing = store.diskUsage, listing.scan.finishedAt != nil {
@@ -34,7 +34,7 @@ struct DiskUsageView: View {
                         )
                     }
                 }
-                .card(fill: Theme.panel)
+                .card(fill: Theme.surface)
             }
         }
         .task { await store.loadDiskUsage(path: store.diskUsage?.path) }
@@ -61,7 +61,7 @@ struct DiskUsageView: View {
             } else {
                 Text("Scan the whole disk to see which folders use the most space. macOS may ask for access to some folders; grant RushDino Full Disk Access for a complete picture.")
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.ash)
+                    .foregroundStyle(Theme.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
@@ -79,7 +79,7 @@ struct DiskUsageView: View {
         return HStack(spacing: 4) {
             crumb("Disk", path: root, current: names.isEmpty)
             ForEach(Array(names.enumerated()), id: \.offset) { index, name in
-                Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(Theme.ash)
+                Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(Theme.textMuted)
                 crumb(name, path: join(root, names[...index].joined(separator: "/")), current: index == names.count - 1)
             }
         }
@@ -89,7 +89,7 @@ struct DiskUsageView: View {
         Button(title) { store.openDiskFolder(path) }
             .buttonStyle(.plain)
             .font(.system(size: Theme.secondary, weight: current ? .semibold : .regular))
-            .foregroundStyle(current ? Theme.bone : Theme.ash)
+            .foregroundStyle(current ? Theme.text : Theme.textMuted)
             .disabled(current)
     }
 
@@ -133,34 +133,28 @@ private struct DiskUsageRow: View {
         HStack(spacing: 10) {
             Image(systemName: entry.isFolder ? "folder.fill" : entry.kind == "group" ? "ellipsis.circle" : "doc")
                 .font(.system(size: Theme.secondary))
-                .foregroundStyle(entry.isFolder ? Theme.moss : Theme.ash)
+                .foregroundStyle(entry.isFolder ? Theme.accentText : Theme.textMuted)
                 .frame(width: 16)
             Text(entry.kind == "group" ? "\(entry.items.formatted()) smaller items" : entry.name)
                 .font(.system(size: Theme.secondary))
-                .foregroundStyle(entry.kind == "group" ? Theme.ash : Theme.bone)
+                .foregroundStyle(entry.kind == "group" ? Theme.textMuted : Theme.text)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Theme.ridge)
-                    Capsule().fill(fraction > 0.25 ? Theme.amber : Theme.moss)
-                        .frame(width: max(2, geometry.size.width * fraction))
-                }
-            }
-            .frame(width: 120, height: 5)
+            Meter(value: fraction, tone: fraction > 0.25 ? .attention : .success)
+                .frame(width: 120)
             Text(Bytes.format(entry.sizeBytes))
                 .font(.system(size: Theme.secondary, design: .monospaced))
-                .foregroundStyle(Theme.ash)
+                .foregroundStyle(Theme.textMuted)
                 .frame(width: 80, alignment: .trailing)
             Image(systemName: "chevron.right")
                 .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(Theme.ash)
+                .foregroundStyle(Theme.textMuted)
                 .opacity(entry.isFolder ? 1 : 0)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
-        .background(hovering && entry.isFolder ? Theme.muted : .clear)
+        .background(hovering && entry.isFolder ? Theme.fill : .clear)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture { if entry.isFolder { open() } }

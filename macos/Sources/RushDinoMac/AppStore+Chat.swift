@@ -6,7 +6,7 @@ extension AppStore {
     /// The detail area shows the chat transcript.
     var showsChat: Bool {
         switch selection {
-        case .conversation, .workspace(.chat), nil: true
+        case .conversation, .telegramConversation, .workspace(.chat), nil: true
         case .workspace, .project, .settings: false
         }
     }
@@ -15,8 +15,11 @@ extension AppStore {
     var canStopRun: Bool { isSending && localRunId != nil && !chatBusy }
 
     var canStartNewChat: Bool {
-        booted && !isSending && !chatBusy
+        guard case .telegramConversation = selection else {
+            return booted && !isSending && !chatBusy
             && !(messages.isEmpty && pendingApprovals.isEmpty && pendingInputRequests.isEmpty)
+        }
+        return false
     }
 
     /// Aborts the local run and ends the turn here. A running run only stops

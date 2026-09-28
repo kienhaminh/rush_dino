@@ -26,7 +26,7 @@ pub async fn run() -> Result<()> {
 
     install_agent_cli_skill(&home)?;
 
-    // Sync bundled agent templates and skill files from GitHub.
+    // Sync remote bundled skills.
     // Uses version + hash manifest to detect updates and preserve user modifications.
     println!("{}", "Syncing bundled assets...".blue().bold());
     match asset_sync::sync_bundled_assets(&home).await {

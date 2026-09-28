@@ -81,9 +81,6 @@ pub fn normalize_agent_name(raw: &str) -> String {
 
 /// True when this teammate can work local files or structured data.
 pub fn teammate_is_data_capable(template: &AgentTemplate) -> bool {
-    if template.name == "data-analyst" {
-        return true;
-    }
     template
         .tools
         .as_deref()
@@ -98,6 +95,21 @@ pub fn persist_teammate(
     manager: &AgentManager,
     input: PersistTeammateInput,
 ) -> Result<AgentTemplate> {
+    for (field, value) in [
+        ("tools", &input.tools),
+        ("skills", &input.skills),
+        ("icon", &input.icon),
+        ("claim_tags", &input.claim_tags),
+    ] {
+        if value
+            .as_ref()
+            .is_some_and(|value| value.contains(['\n', '\r']))
+        {
+            return Err(AppError::Validation(format!(
+                "{field} must be a single-line string"
+            )));
+        }
+    }
     let name = normalize_agent_name(&input.name);
     if name.is_empty() {
         return Err(AppError::Validation("agent name is required".to_owned()));

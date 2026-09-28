@@ -106,6 +106,7 @@ async fn create_live_app(home: &Path, provider: &LiveProvider) -> (axum::Router,
     config.agent = AgentSection {
         max_context_tokens: Some(TEST_MAX_CONTEXT_TOKENS),
         max_iterations: None,
+        ..AgentSection::default()
     };
 
     let mut credentials = CredentialsConfig::default();

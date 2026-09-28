@@ -72,15 +72,16 @@ async fn judge(
     for (index, _) in candidates.iter().enumerate() {
         let key = format!("candidate_{index}");
         assert_eq!(questions[&key]["type"], "noul");
-        let probability = if candidates[index]
+        let candidate = candidates[index].as_str().expect("candidate text");
+        let selecting_tools = questions[&key]["instructions"]
             .as_str()
-            .expect("candidate text")
-            .contains("Neovim")
-        {
-            0.94
+            .is_some_and(|text| text.starts_with("Is the tool"));
+        let relevant = if selecting_tools {
+            candidate.starts_with("memory_search:")
         } else {
-            0.06
+            candidate.contains("Neovim")
         };
+        let probability = if relevant { 0.94 } else { 0.06 };
         answers.insert(key, json!({"type": "noul", "noul": probability}));
     }
     Json(
@@ -359,7 +360,23 @@ async fn selected_memory_reaches_openai_compatible_provider_system_prompt() {
         all_content.iter().any(|content| content.contains("Neovim")),
         "selected memory must reach the provider request"
     );
+    let selected_tools: Vec<_> = provider_request["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .map(|tool| tool["function"]["name"].as_str().expect("tool name"))
+        .collect();
+    assert!(
+        selected_tools.contains(&"memory_search"),
+        "Jev preloads a tool before the first provider request"
+    );
+    assert!(
+        selected_tools.contains(&"tool_search"),
+        "agent can still find additional tools"
+    );
+    assert!(!selected_tools.contains(&"web_search"));
     let artifact = json!({
+        "preselected_tools": selected_tools,
         "provider_first_role": provider_request["messages"][0]["role"],
         "selected_memory_in_provider_request": all_content.iter().any(|content| content.contains("Neovim")),
         "system_message_count": provider_request["messages"]

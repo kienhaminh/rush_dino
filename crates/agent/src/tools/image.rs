@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -6,21 +6,37 @@ use base64::Engine as _;
 use chrono::Utc;
 use serde_json::{json, Value};
 
-use rushdino_common::{AppError, Result};
+use rushdino_common::{service_usage::ServiceUsageStore, AppError, Result};
 
 use crate::tool_registry::Tool;
 
 pub struct ImageTool {
     api_key: Option<String>,
     images_dir: PathBuf,
+    endpoint: String,
+    usage_store: Option<Arc<ServiceUsageStore>>,
 }
+
+const DEFAULT_ENDPOINT: &str = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image-preview:generateContent";
 
 impl ImageTool {
     pub fn new(api_key: Option<String>, images_dir: PathBuf) -> Self {
         Self {
             api_key,
             images_dir,
+            endpoint: DEFAULT_ENDPOINT.to_owned(),
+            usage_store: None,
         }
+    }
+
+    pub fn with_endpoint(mut self, endpoint: impl Into<String>) -> Self {
+        self.endpoint = endpoint.into();
+        self
+    }
+
+    pub fn with_usage_store(mut self, usage_store: Arc<ServiceUsageStore>) -> Self {
+        self.usage_store = Some(usage_store);
+        self
     }
 }
 
@@ -134,31 +150,47 @@ impl Tool for ImageTool {
             }
         });
 
-        // 8. Make HTTP request (client created per call, matching web_search pattern)
-        let url = format!(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image-preview:generateContent?key={}",
-            api_key
-        );
-
+        // 8. Make HTTP request.
         let client = reqwest::Client::new();
-        let response: Value = client
-            .post(&url)
+        let response = client
+            .post(&self.endpoint)
+            .header("x-goog-api-key", api_key)
             .json(&body)
             .send()
-            .await
-            .map_err(|e| AppError::Agent(format!("image request error: {e}")))?
-            .error_for_status()
-            .map_err(|e| {
-                AppError::Agent(format!(
-                    "image generation failed: {}",
-                    e.status()
-                        .map(|s| s.as_str().to_owned())
-                        .unwrap_or_else(|| e.to_string())
-                ))
-            })?
+            .await;
+        let response = match response {
+            Ok(response) => response,
+            Err(error) => {
+                if let Some(usage_store) = &self.usage_store {
+                    usage_store.record("gemini", "generate_content", None).await;
+                }
+                return Err(AppError::Agent(format!("image request error: {error}")));
+            }
+        };
+        if !response.status().is_success() {
+            return Err(AppError::Agent(format!(
+                "image generation failed: HTTP {}",
+                response.status().as_u16()
+            )));
+        }
+        let usage_id = if let Some(usage_store) = &self.usage_store {
+            Some(
+                usage_store
+                    .record_pending("gemini", "generate_content")
+                    .await,
+            )
+        } else {
+            None
+        };
+        let response: Value = response
             .json()
             .await
-            .map_err(|e| AppError::Agent(format!("image response parse error: {e}")))?;
+            .map_err(|error| AppError::Agent(format!("image response parse error: {error}")))?;
+        if let (Some(usage_store), Some(usage_id)) = (&self.usage_store, usage_id) {
+            usage_store
+                .set_estimated_cost(usage_id, gemini_image_cost(&response))
+                .await;
+        }
 
         // 9. Parse response parts
         let parts = response
@@ -217,6 +249,37 @@ impl Tool for ImageTool {
 
         Ok(result)
     }
+}
+
+fn gemini_image_cost(response: &Value) -> Option<f64> {
+    let usage = response.get("usageMetadata")?;
+    let input_tokens = usage.get("promptTokenCount")?.as_u64()?;
+    let candidate_tokens = usage.get("candidatesTokenCount")?.as_u64()?;
+    let thinking_tokens = usage.get("thoughtsTokenCount")?.as_u64()?;
+    let details = usage.get("candidatesTokensDetails")?.as_array()?;
+
+    let mut output_text_tokens = 0_u64;
+    let mut output_image_tokens = 0_u64;
+    let mut detail_total = 0_u64;
+    for detail in details {
+        let tokens = detail.get("tokenCount")?.as_u64()?;
+        detail_total = detail_total.checked_add(tokens)?;
+        match detail.get("modality")?.as_str()? {
+            "TEXT" => output_text_tokens = output_text_tokens.checked_add(tokens)?,
+            "IMAGE" => output_image_tokens = output_image_tokens.checked_add(tokens)?,
+            _ => return None,
+        }
+    }
+    if detail_total != candidate_tokens {
+        return None;
+    }
+
+    Some(
+        (input_tokens as f64 * 0.5
+            + (output_text_tokens.checked_add(thinking_tokens)? as f64 * 3.0)
+            + output_image_tokens as f64 * 60.0)
+            / 1_000_000.0,
+    )
 }
 
 #[cfg(test)]

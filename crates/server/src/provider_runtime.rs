@@ -11,6 +11,7 @@ use rushdino_auth::{refresh_access_token, refresh_anthropic_token};
 use rushdino_common::jev::JevClient;
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    service_usage::ServiceUsageStore,
     AppConfig, AppError, CredentialsConfig, Result,
 };
 use rushdino_knowledge_graph::KnowledgeGraphService;
@@ -84,6 +85,7 @@ pub fn collect_trace_secrets(credentials: &CredentialsConfig) -> Vec<String> {
         credentials.typesafe_api_key.as_ref(),
         credentials.gemini_api_key.as_ref(),
         credentials.api_secret.as_ref(),
+        credentials.telegram_bot_token.as_ref(),
     ] {
         if let Some(value) = key.map(|s| s.trim()).filter(|v| !v.is_empty()) {
             secrets.push(value.to_owned());
@@ -194,7 +196,8 @@ pub async fn refresh_runtime_from_disk(
     mcp_manager: Option<&McpManager>,
 ) -> Result<()> {
     let config = Arc::new(AppConfig::load_from_path(runtime.config_path())?);
-    let mut credentials = CredentialsConfig::load_from_path(runtime.credentials_path())?;
+    let mut credentials =
+        CredentialsConfig::load_from_path(runtime.credentials_path())?.with_env_fallbacks();
     let mut status = runtime_status_from_config(config.as_ref(), &credentials);
     let resolve_res = resolve_default_profile_provider(
         config.as_ref(),
@@ -206,6 +209,7 @@ pub async fn refresh_runtime_from_disk(
     match resolve_res {
         Ok(resolved) => {
             let pool = runtime.pool();
+            let service_usage = Arc::new(ServiceUsageStore::new(pool.clone()));
             let provider = Arc::new(ProviderService::from_config(&resolved.provider_config)?);
 
             let jev = credentials
@@ -217,7 +221,10 @@ pub async fn refresh_runtime_from_disk(
                         .ok()
                         .filter(|key| !key.trim().is_empty())
                 })
-                .map(|key| JevClient::new(key).map(Arc::new))
+                .map(|key| {
+                    JevClient::new(key)
+                        .map(|client| Arc::new(client.with_usage_store(service_usage.clone())))
+                })
                 .transpose()?;
             let background_spans: Arc<std::sync::OnceLock<rushdino_agent::tracing::SpanOpener>> =
                 Arc::default();
@@ -281,6 +288,8 @@ pub async fn refresh_runtime_from_disk(
                     DEFAULT_BOOTSTRAP_MAX_CHARS, DEFAULT_BOOTSTRAP_TOTAL_MAX_CHARS,
                 };
                 AgentConfig {
+                    tool_selection: config.agent.tool_selection,
+                    tool_evaluation: config.agent.tool_evaluation,
                     bootstrap_max_chars: config
                         .bootstrap
                         .max_chars_per_file
@@ -577,7 +586,7 @@ fn resolve_ollama(config: &AppConfig) -> ResolvedRuntimeProvider {
     }
 }
 
-async fn provider_config_from_profile(
+pub(crate) async fn provider_config_from_profile(
     _config: &AppConfig,
     credentials: &mut CredentialsConfig,
     credentials_path: &Path,

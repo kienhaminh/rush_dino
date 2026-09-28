@@ -42,6 +42,7 @@ impl SystemBroker for MockBroker {
 
 fn context(delegation_depth: u8) -> ToolExecutionContext {
     ToolExecutionContext {
+        actor_id: "main".to_owned(),
         session_id: Some("session-1".to_owned()),
         conversation_id: Some("conversation-1".to_owned()),
         run_id: Some("run-1".to_owned()),

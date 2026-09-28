@@ -15,15 +15,15 @@ struct TracePanel: View {
     var body: some View {
         VStack(spacing: 0) {
             toolbar
-            Rectangle().fill(Theme.ridge).frame(height: 1)
+            Rectangle().fill(Theme.border).frame(height: 1)
             HStack(spacing: 0) {
                 TraceRecentList(browser: browser)
                     .frame(width: 280)
-                    .background(Theme.panel)
-                Rectangle().fill(Theme.ridge).frame(width: 1)
+                    .background(Theme.surface)
+                Rectangle().fill(Theme.border).frame(width: 1)
                 TraceTreeView(browser: browser)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                Rectangle().fill(Theme.ridge).frame(width: 1)
+                Rectangle().fill(Theme.border).frame(width: 1)
                 Group {
                     if let node = browser.selectedNode {
                         TraceSpanDetail(span: node.span, isRootCause: node.id == browser.detail?.rootCauseSpanID)
@@ -33,28 +33,24 @@ struct TracePanel: View {
                     }
                 }
                 .frame(width: 360)
-                .background(Theme.panel.opacity(0.45))
+                .background(Theme.surface)
             }
         }
-        .background(Theme.ink)
-        .foregroundStyle(Theme.bone)
+        .background(Theme.canvas)
+        .foregroundStyle(Theme.text)
         .task(id: browser.listFilter) { await browser.loadList() }
         .task { await browser.loadDetail() }
     }
 
     private var toolbar: some View {
         HStack(spacing: 12) {
-            Eyebrow(text: "Trace")
+            SectionTitle(text: "Trace")
             if let traceID = browser.selectedTraceID {
                 Meta(text: traceID).textSelection(.enabled).lineLimit(1)
             }
             Spacer()
-            Picker("Spans", selection: $browser.spanFilter) {
-                ForEach(TraceBrowser.SpanFilter.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 340)
+            SegmentedControl("Spans", selection: $browser.spanFilter, title: \.rawValue)
+                .fixedSize()
             Button {
                 Task {
                     await browser.loadList()
@@ -63,7 +59,7 @@ struct TracePanel: View {
             } label: {
                 Image(systemName: "arrow.clockwise")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.icon)
             .hoverHint("Refresh")
             Button("Done", action: close)
                 .keyboardShortcut(.cancelAction)
@@ -79,35 +75,33 @@ private struct TraceRecentList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                Eyebrow(text: "Recent traces · \(browser.total)")
+                SectionTitle(text: "Recent traces", size: .panel, count: browser.total)
                 if browser.hasScope {
-                    Picker("Scope", selection: $browser.scoped) {
-                        Text(browser.scopeLabel).tag(true)
-                        Text("All traces").tag(false)
+                    MenuPicker("Scope", selection: $browser.scoped, options: [true, false]) {
+                        $0 ? browser.scopeLabel : "All traces"
                     }
-                    .labelsHidden()
+                    .fixedSize()
                 }
                 HStack(spacing: 8) {
-                    Picker("Status", selection: $browser.status) {
-                        Text("Any status").tag(TraceStatus?.none)
-                        Text("Errors").tag(TraceStatus?.some(.error))
-                        Text("Running").tag(TraceStatus?.some(.running))
-                        Text("OK").tag(TraceStatus?.some(.ok))
+                    MenuPicker("Status", selection: $browser.status, options: [nil, .error, .running, .ok]) {
+                        switch $0 {
+                        case nil: "Any status"
+                        case .error: "Errors"
+                        case .running: "Running"
+                        case .ok: "OK"
+                        case .unknown(let raw): raw.capitalized
+                        }
                     }
-                    .labelsHidden()
-                    Picker("Time", selection: $browser.window) {
-                        ForEach(TraceBrowser.Window.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .labelsHidden()
+                    MenuPicker("Time", selection: $browser.window, options: TraceBrowser.Window.allCases, title: \.rawValue)
                 }
             }
             .controlSize(.small)
             .padding(12)
-            Rectangle().fill(Theme.ridge).frame(height: 1)
+            Rectangle().fill(Theme.border).frame(height: 1)
             if let error = browser.listError {
                 Text(error)
                     .font(.system(size: Theme.micro))
-                    .foregroundStyle(Theme.brick)
+                    .foregroundStyle(Theme.danger)
                     .padding(12)
             }
             ScrollView {
@@ -142,7 +136,7 @@ private struct TraceRootRow: View {
                 Spacer(minLength: 0)
             }
             if let failure = root.failureClass {
-                Text(failure.label).font(.system(size: Theme.micro)).foregroundStyle(Theme.brick)
+                Text(failure.label).font(.system(size: Theme.micro)).foregroundStyle(Theme.danger)
             }
             Meta(text: [
                 shortTime(root.startedAt),
@@ -154,7 +148,7 @@ private struct TraceRootRow: View {
         }
         .padding(9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(fill: selected ? Theme.muted : Theme.panel)
+        .card(fill: selected ? Theme.fill : Theme.surface)
         .contentShape(Rectangle())
     }
 }
@@ -165,7 +159,7 @@ private struct TraceTreeView: View {
     var body: some View {
         if let error = browser.detailError {
             VStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.amber)
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.attention)
                 Text(error).font(.system(size: Theme.secondary)).multilineTextAlignment(.center)
             }
             .padding(24)
@@ -175,7 +169,7 @@ private struct TraceTreeView: View {
                 TraceSummary(root: root, detail: detail) { spanID in
                     browser.selectedSpanID = spanID
                 }
-                Rectangle().fill(Theme.ridge).frame(height: 1)
+                Rectangle().fill(Theme.border).frame(height: 1)
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 1) {
                         ForEach(browser.rows, id: \.node.id) { row in
@@ -235,7 +229,7 @@ private struct TraceSummary: View {
                         Image(systemName: "exclamationmark.triangle.fill")
                     }
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.brick)
+                    .foregroundStyle(Theme.danger)
                 }
                 .buttonStyle(.plain)
                 .help("Select the failing span")
@@ -268,7 +262,7 @@ private struct TraceSpanRow: View {
                     Button(action: toggle) {
                         Image(systemName: expanded ? "chevron.down" : "chevron.right")
                             .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(Theme.ash)
+                            .foregroundStyle(Theme.textMuted)
                             .frame(width: 14, height: 14)
                             .contentShape(Rectangle())
                     }
@@ -279,22 +273,17 @@ private struct TraceSpanRow: View {
             .frame(width: 14)
             Image(systemName: kindSymbol(span.kind))
                 .font(.system(size: 11))
-                .foregroundStyle(onFailurePath ? Theme.brick : Theme.ash)
+                .foregroundStyle(onFailurePath ? Theme.danger : Theme.textMuted)
                 .frame(width: 16)
             Text(span.name)
                 .font(.system(size: Theme.secondary, weight: isRootCause ? .semibold : .regular))
-                .foregroundStyle(onFailurePath ? Theme.brick : Theme.bone)
+                .foregroundStyle(onFailurePath ? Theme.danger : Theme.text)
                 .lineLimit(1)
             if isRootCause {
-                Eyebrow(text: "root cause", color: Theme.brick)
+                Eyebrow(text: "root cause", color: Theme.danger)
             }
             if let failure = span.failureClass {
-                Text(failure.label)
-                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(Theme.brick)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(Theme.brick.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+                StatusBadge(text: failure.label, tone: .danger)
             } else if span.status == .running {
                 TraceStatusBadge(status: span.status)
             }
@@ -302,14 +291,14 @@ private struct TraceSpanRow: View {
             if let tokens = formatTokens(span.promptTokens, span.completionTokens) {
                 Meta(text: tokens)
             }
-            DurationBar(duration: span.durationMs, total: total, tint: onFailurePath ? Theme.brick : Theme.moss)
+            DurationBar(duration: span.durationMs, total: total, tint: onFailurePath ? Theme.danger : Theme.accent)
         }
         .padding(.leading, CGFloat(depth) * 16 + 6)
         .padding(.trailing, 8)
         .frame(height: 26)
         .background(
-            selected ? Theme.muted : (isRootCause ? Theme.errorSurface : Color.clear),
-            in: RoundedRectangle(cornerRadius: 4)
+            selected ? Theme.fill : (isRootCause ? Theme.dangerSurface : Color.clear),
+            in: RoundedRectangle(cornerRadius: Theme.Radius.xs)
         )
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
@@ -324,7 +313,7 @@ private struct DurationBar: View {
     var body: some View {
         HStack(spacing: 6) {
             ZStack(alignment: .leading) {
-                Capsule().fill(Theme.ridge)
+                Capsule().fill(Theme.border)
                 if let duration, let total, total > 0 {
                     Capsule().fill(tint.opacity(0.7))
                         .frame(width: max(2, 60 * min(1, CGFloat(duration) / CGFloat(total))))
@@ -345,14 +334,14 @@ private struct TraceSpanDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Eyebrow(text: span.kind.label + (isRootCause ? " · root cause" : ""),
-                        color: isRootCause ? Theme.brick : Theme.ash)
+                        color: isRootCause ? Theme.danger : Theme.textMuted)
                 Text(span.name)
                     .font(.system(size: Theme.title, weight: .semibold))
                     .textSelection(.enabled)
                 HStack(spacing: 8) {
                     TraceStatusBadge(status: span.status)
                     if let failure = span.failureClass {
-                        Text(failure.label).font(.system(size: Theme.secondary)).foregroundStyle(Theme.brick)
+                        Text(failure.label).font(.system(size: Theme.secondary)).foregroundStyle(Theme.danger)
                     }
                 }
                 section("Timing", [
@@ -396,7 +385,7 @@ private struct TraceSpanDetail: View {
 
     private func section(_ title: String, _ rows: [(String, String)]) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Eyebrow(text: title)
+            SectionTitle(text: title, size: .panel)
             ForEach(rows, id: \.0) { label, value in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Meta(text: label).frame(width: 118, alignment: .leading)
@@ -411,14 +400,14 @@ private struct TraceSpanDetail: View {
 
     private func excerptBlock(_ title: String, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Eyebrow(text: title)
+            SectionTitle(text: title, size: .panel)
             Text(text)
                 .font(.system(size: Theme.micro, design: .monospaced))
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(9)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .card(fill: Theme.ink)
+                .card(fill: Theme.sunken)
         }
     }
 }
@@ -426,23 +415,17 @@ private struct TraceSpanDetail: View {
 struct TraceStatusBadge: View {
     let status: TraceStatus
 
-    private var tint: Color {
+    private var tone: Tone {
         switch status {
-        case .ok: Theme.moss
-        case .error: Theme.brick
-        case .running: Theme.amber
-        case .unknown: Theme.ash
+        case .ok: .success
+        case .error: .danger
+        case .running: .live
+        case .unknown: .neutral
         }
     }
 
     var body: some View {
-        Text(status.rawValue.uppercased())
-            .font(.system(size: 9, weight: .semibold, design: .monospaced))
-            .tracking(0.5)
-            .foregroundStyle(tint)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 4))
+        StatusBadge(text: status.rawValue, tone: tone)
     }
 }
 

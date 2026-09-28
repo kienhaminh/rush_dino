@@ -546,6 +546,7 @@ mod tests {
 
     fn context() -> ToolExecutionContext {
         ToolExecutionContext {
+            actor_id: "main".to_owned(),
             session_id: Some("session-1".to_owned()),
             conversation_id: Some("conv-1".to_owned()),
             run_id: Some("run-1".to_owned()),

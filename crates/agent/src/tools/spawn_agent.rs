@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -6,17 +6,30 @@ use serde_json::{json, Value};
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    agent_manager::{AgentManager, AgentTemplate},
-    tool_registry::Tool,
+    agent_manager::AgentManager,
+    skill_manager::SkillManager,
+    team_ops::{persist_teammate, PersistTeammateInput},
+    tool_registry::{Tool, ToolRegistry},
+    tools::agent_team::{require_main_agent, validate_capabilities},
 };
 
 pub struct SpawnAgentTool {
     agent_manager: Arc<AgentManager>,
+    registry: Weak<ToolRegistry>,
+    skills: Arc<SkillManager>,
 }
 
 impl SpawnAgentTool {
-    pub fn new(agent_manager: Arc<AgentManager>) -> Self {
-        Self { agent_manager }
+    pub fn new(
+        agent_manager: Arc<AgentManager>,
+        registry: Weak<ToolRegistry>,
+        skills: Arc<SkillManager>,
+    ) -> Self {
+        Self {
+            agent_manager,
+            registry,
+            skills,
+        }
     }
 }
 
@@ -27,7 +40,7 @@ impl Tool for SpawnAgentTool {
     }
 
     fn description(&self) -> &str {
-        "Create a new custom agent template. The agent will be saved as a Markdown file \
+        "Main agent only: create a new custom agent template. The agent will be saved as a Markdown file \
          and immediately available for delegation. Use this when no existing agent \
          fits the user's specialized need."
     }
@@ -38,7 +51,7 @@ impl Tool for SpawnAgentTool {
             "properties": {
                 "name": {
                     "type": "string",
-                    "description": "Unique kebab-case agent name (e.g. 'sql-optimizer')"
+                    "description": "Unique dinosaur member name (e.g. 'pocket-rex'); normalized to kebab-case"
                 },
                 "description": {
                     "type": "string",
@@ -47,6 +60,18 @@ impl Tool for SpawnAgentTool {
                 "system_prompt": {
                     "type": "string",
                     "description": "Full system prompt for this agent"
+                },
+                "tools": {
+                    "type": "string",
+                    "description": "Comma-separated registered tool names; defaults to agent_inbox"
+                },
+                "skills": {
+                    "type": "string",
+                    "description": "Comma-separated installed skill names"
+                },
+                "inbox_enabled": {
+                    "type": "boolean",
+                    "description": "Receive delegated inbox work (default true)"
                 },
                 "icon": {
                     "type": "string",
@@ -58,6 +83,7 @@ impl Tool for SpawnAgentTool {
     }
 
     async fn execute(&self, args: Value) -> Result<String> {
+        require_main_agent()?;
         let name = args
             .get("name")
             .and_then(Value::as_str)
@@ -70,71 +96,60 @@ impl Tool for SpawnAgentTool {
             .get("system_prompt")
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::Validation("system_prompt is required".to_owned()))?;
-        let icon = args.get("icon").and_then(Value::as_str).map(str::to_owned);
-        let template = AgentTemplate {
-            name: name.to_owned(),
-            description: description.to_owned(),
-            system_prompt: system_prompt.to_owned(),
-            icon,
-            tools: None,
-            skills: None,
-            color: None,
-            model: None,
-            inbox_enabled: false,
-            claim_tags: None,
-            sandbox_policy: None,
+        if system_prompt.trim().is_empty() {
+            return Err(AppError::Validation(
+                "system_prompt must not be empty".to_owned(),
+            ));
+        }
+        let metadata = |key: &str| -> Result<Option<String>> {
+            match args.get(key) {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::String(value)) if !value.contains(['\n', '\r']) => {
+                    Ok(Some(value.clone()))
+                }
+                _ => Err(AppError::Validation(format!(
+                    "{key} must be a single-line string"
+                ))),
+            }
         };
-
-        let path = self.agent_manager.save(&template)?;
-        Ok(format!("agent '{}' created at {}", name, path.display()))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-
-    #[tokio::test]
-    async fn creates_agent_md_file() {
-        let dir = std::env::temp_dir().join(format!("test-spawn-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&dir).unwrap();
-        let mgr = Arc::new(AgentManager::new(dir.clone()));
-        let tool = SpawnAgentTool::new(mgr.clone());
-
-        let result = tool
-            .execute(serde_json::json!({
-                "name": "sql-optimizer",
-                "description": "Optimizes SQL queries",
-                "system_prompt": "You are a SQL expert.",
-                "icon": "🗄️"
-            }))
-            .await
-            .unwrap();
-
-        assert!(result.contains("sql-optimizer"));
-        let loaded = mgr.get("sql-optimizer").unwrap();
-        assert_eq!(loaded.name, "sql-optimizer");
-        assert_eq!(loaded.system_prompt, "You are a SQL expert.");
-        assert_eq!(loaded.icon.as_deref(), Some("🗄️"));
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test]
-    async fn returns_error_when_name_missing() {
-        let dir = std::env::temp_dir().join(format!("test-spawn-err-{}", uuid::Uuid::new_v4()));
-        let mgr = Arc::new(AgentManager::new(dir.clone()));
-        let tool = SpawnAgentTool::new(mgr);
-
-        let result = tool
-            .execute(serde_json::json!({
-                "description": "x",
-                "system_prompt": "y"
-            }))
-            .await;
-
-        assert!(result.is_err());
-        let _ = std::fs::remove_dir_all(&dir);
+        let inbox_enabled = match args.get("inbox_enabled") {
+            None => None,
+            Some(Value::Bool(value)) => Some(*value),
+            _ => {
+                return Err(AppError::Validation(
+                    "inbox_enabled must be a boolean".to_owned(),
+                ))
+            }
+        };
+        let tools = metadata("tools")?;
+        let skills = metadata("skills")?;
+        let registry = self
+            .registry
+            .upgrade()
+            .ok_or_else(|| AppError::Agent("tool registry unavailable".into()))?;
+        validate_capabilities(
+            &registry,
+            &self.skills,
+            tools
+                .as_deref()
+                .filter(|tools| !tools.trim().is_empty())
+                .or(Some(crate::team_ops::DEFAULT_TEAM_TOOLS)),
+            skills.as_deref(),
+        )?;
+        let template = persist_teammate(
+            &self.agent_manager,
+            PersistTeammateInput {
+                name: name.to_owned(),
+                description: description.to_owned(),
+                system_prompt: system_prompt.to_owned(),
+                icon: metadata("icon")?.or_else(|| Some("🦖".to_owned())),
+                tools,
+                skills,
+                inbox_enabled,
+                create: true,
+                ..Default::default()
+            },
+        )?;
+        Ok(json!({"status": "created", "agent": template}).to_string())
     }
 }

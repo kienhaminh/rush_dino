@@ -103,7 +103,8 @@ fn map_skill(config: &rushdino_common::AppConfig, skill: Skill) -> SkillRecord {
         path: config
             .data_dir
             .join("skills")
-            .join(format!("{}.toml", skill.name))
+            .join(&skill.name)
+            .join("SKILL.md")
             .display()
             .to_string(),
         name: skill.name,

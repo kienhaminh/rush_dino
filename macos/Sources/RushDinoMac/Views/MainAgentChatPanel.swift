@@ -13,13 +13,14 @@ struct MainAgentChatPanel: View {
             }
             .padding(.horizontal, 16)
             .frame(height: RootView.titleBarHeight)
-            .background(Theme.panel)
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.ridge).frame(height: 1) }
+            .background(Theme.surface)
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
             ChatView(store: store, compact: true)
+                .environment(\.accentYielded, true)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
         }
-        .background(Theme.panel)
+        .background(Theme.surface)
     }
 }
 
@@ -33,9 +34,9 @@ struct MainAgentChatToggle: View {
         } label: {
             Image(systemName: "sidebar.right")
                 .font(.system(size: 14))
-                .foregroundStyle(Theme.ash)
+                .foregroundStyle(Theme.textMuted)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.icon)
         .help("Toggle Main Agent Chat (⌥⌘0)")
     }
 }

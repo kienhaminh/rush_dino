@@ -18,7 +18,7 @@ struct ProjectSpecsSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Eyebrow(text: specs.isEmpty ? "Specs" : "Specs · \(specs.count)")
+                SectionTitle(text: "Specs", count: specs.isEmpty ? nil : specs.count)
                 Spacer()
                 Button("Generate Specs", action: generate)
                     .controlSize(.small)
@@ -28,20 +28,20 @@ struct ProjectSpecsSection: View {
             if let error {
                 Text(error)
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.brick)
+                    .foregroundStyle(Theme.danger)
             }
             if specs.isEmpty {
                 Text("No Specs yet. The PM drafts one when a request changes a feature or area, or generates them on request.")
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.ash)
+                    .foregroundStyle(Theme.textMuted)
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(ordered.enumerated()), id: \.element.id) { index, spec in
-                        if index > 0 { Rectangle().fill(Theme.ridge).frame(height: 1) }
+                        if index > 0 { Rectangle().fill(Theme.border).frame(height: 1) }
                         SpecRow(spec: spec) { reviewing = spec }
                     }
                 }
-                .card(fill: Theme.panel)
+                .card(fill: Theme.surface)
             }
         }
         .task(id: projectID) {
@@ -93,28 +93,28 @@ private struct SpecRow: View {
             HStack(spacing: 10) {
                 Image(systemName: "doc.text")
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.moss)
+                    .foregroundStyle(Theme.textMuted)
                 Text(spec.title)
                     .font(.system(size: Theme.secondary, weight: .medium))
-                    .foregroundStyle(Theme.bone)
+                    .foregroundStyle(Theme.text)
                     .lineLimit(1)
                 Text(spec.slug)
                     .font(.system(size: Theme.micro, design: .monospaced))
-                    .foregroundStyle(Theme.ash)
+                    .foregroundStyle(Theme.textMuted)
                 Spacer(minLength: 8)
                 if spec.drift > 0 {
-                    badge("Drift ×\(spec.drift)", tint: Theme.brick)
+                    StatusBadge(text: "Drift ×\(spec.drift)", tone: .danger)
                         .hoverHint("Runs failed this Spec's criteria without a new revision")
                 }
                 if spec.awaitsApproval {
-                    badge("Awaiting approval", tint: Theme.amber)
+                    StatusBadge(text: "Awaiting approval", tone: .attention)
                 } else if spec.openState == "draft" {
-                    badge("Draft", tint: Theme.ash)
+                    StatusBadge(text: "Draft", tone: .neutral)
                 }
                 if let current = spec.current {
                     Text("r\(current)")
                         .font(.system(size: Theme.micro, design: .monospaced))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                 }
             }
             .padding(.horizontal, 14)
@@ -124,14 +124,6 @@ private struct SpecRow: View {
         .buttonStyle(.plain)
     }
 
-    private func badge(_ text: String, tint: Color) -> some View {
-        Text(text)
-            .font(.system(size: Theme.micro, weight: .semibold))
-            .foregroundStyle(tint)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(tint.opacity(0.5)))
-    }
 }
 
 /// The submitted revision against the approved one, with the operator's decision.
@@ -156,20 +148,19 @@ private struct SpecReviewSheet: View {
                 Button(action: close) {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Theme.ash)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.icon)
                 .hoverHint("Close")
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
 
-            Rectangle().fill(Theme.ridge).frame(height: 1)
+            Rectangle().fill(Theme.border).frame(height: 1)
 
             if let error {
                 Text(error)
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.brick)
+                    .foregroundStyle(Theme.danger)
                     .padding(.horizontal, 20)
                     .padding(.top, 12)
             }
@@ -181,7 +172,7 @@ private struct SpecReviewSheet: View {
             }
         }
         .frame(width: 720, height: 620)
-        .background(Theme.ink)
+        .background(Theme.canvas)
         .task { await load() }
     }
 
@@ -192,14 +183,14 @@ private struct SpecReviewSheet: View {
             if !detail.drift.isEmpty {
                 Text("Spec drift: " + detail.drift.map { "\($0.criterion) ×\($0.occurrences)" }.joined(separator: ", "))
                     .font(.system(size: Theme.secondary, weight: .medium))
-                    .foregroundStyle(Theme.brick)
+                    .foregroundStyle(Theme.danger)
             }
             if let shown {
                 Meta(text: caption(shown, detail: detail))
                 if let previous = shown.note, shown.state != "approved" {
                     Text("Last note: \(previous)")
                         .font(.system(size: Theme.secondary))
-                        .foregroundStyle(Theme.amber)
+                        .foregroundStyle(Theme.attention)
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -210,11 +201,11 @@ private struct SpecReviewSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
                 }
-                .card(fill: Theme.panel)
+                .card(fill: Theme.surface)
             }
             if let submitted = detail.submitted {
                 TextField("Note (required to request changes or reject)", text: $note, axis: .vertical)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.well)
                     .lineLimit(2...4)
                 HStack {
                     Button("Reject", role: .destructive) { decide(submitted, .reject) }
@@ -223,8 +214,7 @@ private struct SpecReviewSheet: View {
                     Button("Request Changes") { decide(submitted, .requestChanges) }
                         .disabled(deciding || trimmedNote.isEmpty)
                     Button("Approve") { decide(submitted, .approve) }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Theme.moss)
+                        .buttonStyle(.primary)
                         .disabled(deciding)
                 }
             }
@@ -255,9 +245,9 @@ private struct SpecReviewSheet: View {
 
     private func diffLine(_ line: DiffLine) -> some View {
         let (marker, tint): (String, Color) = switch line.kind {
-        case .same: (" ", Theme.bone)
-        case .added: ("+", Theme.moss)
-        case .removed: ("−", Theme.brick)
+        case .same: (" ", Theme.text)
+        case .added: ("+", Theme.success)
+        case .removed: ("−", Theme.danger)
         }
         return Text("\(marker) \(line.text)")
             .font(.system(size: Theme.secondary, design: .monospaced))

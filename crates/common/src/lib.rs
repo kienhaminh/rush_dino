@@ -1,4 +1,3 @@
-pub mod agents;
 pub mod asset_sync;
 pub mod cleanup_manifests;
 pub mod commands;
@@ -13,6 +12,7 @@ pub mod pricing;
 pub mod provider_failure;
 pub mod release_check;
 pub mod rich_content;
+pub mod service_usage;
 pub mod skill_format;
 pub mod skills;
 pub mod templates;

@@ -26,12 +26,12 @@ struct InputRequestCard: View {
                 Spacer()
                 Button(request.spec.cancelLabel ?? "Cancel") { resolve(nil) }
                 Button(request.spec.submitLabel ?? "Submit") { resolve(values) }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.primary)
                     .disabled(!isComplete)
             }
         }
         .padding(16)
-        .card(fill: Theme.muted)
+        .card(fill: Theme.fill)
         .onAppear(perform: seedDefaults)
     }
 
@@ -52,14 +52,14 @@ struct InputRequestCard: View {
                 TextField(field.placeholder ?? "", text: textBinding(field.name), axis: .vertical)
                     .lineLimit(3...8)
             case .select:
-                Picker("", selection: textBinding(field.name)) {
-                    Text("Choose…").tag("")
-                    ForEach(field.options, id: \.value) { Text($0.label).tag($0.value) }
+                MenuPicker(field.label, selection: textBinding(field.name), options: [""] + field.options.map(\.value)) { value in
+                    value.isEmpty ? "Choose…" : field.options.first { $0.value == value }?.label ?? value
                 }
-                .labelsHidden()
+                .fixedSize()
             case .multiselect:
                 ForEach(field.options, id: \.value) { option in
                     Toggle(option.label, isOn: choiceBinding(field.name, option.value))
+                        .toggleStyle(.tickBox)
                 }
             case .boolean:
                 Toggle(field.label, isOn: Binding(
@@ -71,7 +71,7 @@ struct InputRequestCard: View {
                 Meta(text: description)
             }
         }
-        .textFieldStyle(.roundedBorder)
+        .textFieldStyle(.well)
     }
 
     private func textBinding(_ name: String) -> Binding<String> {

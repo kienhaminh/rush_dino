@@ -279,7 +279,7 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         case .chat: "Chat"
         case .search: "Search"
         case .automations: "Automations"
-        case .agents: "Agents"
+        case .agents: "The Herd"
         case .sessions: "Agent Sessions"
         case .plans: "Plans"
         case .brain: "Brain"

@@ -123,6 +123,7 @@ impl Tool for DelegateToAgentTool {
         // Read the task-local context once; used both for the depth guard and
         // to propagate session IDs into the child context.
         let parent_ctx = current_tool_execution_context().unwrap_or(ToolExecutionContext {
+            actor_id: String::new(),
             session_id: None,
             conversation_id: None,
             run_id: None,
@@ -184,13 +185,8 @@ impl Tool for DelegateToAgentTool {
         // --- Per-agent tool scoping ---
         // Parse the template's `tools` field and create a filtered SessionToolContext.
         let allowed = parse_tool_list(&template.tools);
-        let scoped_ctx: Arc<SessionToolContext> = if allowed.is_empty() {
-            // Unrestricted agent — reuse parent's full pool.
-            session_ctx.clone()
-        } else {
-            let refs: Vec<&str> = allowed.iter().map(String::as_str).collect();
-            Arc::new(SessionToolContext::scoped(session_ctx.pool_tools(), &refs))
-        };
+        let refs: Vec<&str> = allowed.iter().map(String::as_str).collect();
+        let scoped_ctx = Arc::new(session_ctx.for_teammate(&refs));
 
         // --- Per-agent model override ---
         let child_config = if template.model.is_some() {
@@ -266,6 +262,7 @@ impl Tool for DelegateToAgentTool {
         // Propagate ws_event_tx so nested delegations also stream events.
         let parent_ws_tx = parent_ctx.ws_event_tx.clone();
         let child_ctx = ToolExecutionContext {
+            actor_id: agent_name.to_owned(),
             session_id: Some(conv_id_str.clone()),
             conversation_id: Some(conv_id_str.clone()),
             run_id: None,
@@ -536,6 +533,7 @@ mod tests {
 
         // Set the context to the maximum depth already reached.
         let ctx = ToolExecutionContext {
+            actor_id: "main".to_owned(),
             session_id: None,
             conversation_id: None,
             delegation_depth: MAX_DELEGATION_DEPTH,

@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Weak},
 };
 
-use rushdino_common::{jev::JevClient, Result};
+use rushdino_common::{jev::JevClient, service_usage::ServiceUsageStore, Result};
 use rushdino_providers::Provider;
 use rushdino_security::guardrail::pipeline::GuardrailPipeline;
 use sqlx::SqlitePool;
@@ -22,7 +22,9 @@ use crate::{
     system_broker::SharedSystemBroker,
     tool_registry::{SessionToolContext, ToolRegistry},
     tools::{
+        agent_delete::AgentDeleteTool,
         agent_inbox::AgentInboxTool,
+        agent_team::AgentTeamTool,
         agent_turn::AgentTurnCtx,
         bash::ShellExecTool,
         coding_agent::CodingAgentTool,
@@ -121,9 +123,16 @@ pub fn build_engine_deps(
         prompt_config,
         capabilities,
     } = input;
+    let usage_store = Arc::new(ServiceUsageStore::new(pool.clone()));
+    let jev = jev.map(|client| Arc::new((*client).clone().with_usage_store(usage_store.clone())));
     let epochs = Arc::new(crate::epoch::EpochStore::new(
         pool.clone(),
         crate::epoch::parse_window(&prompt_config.epoch_window),
+    ));
+    let tool_metrics = Arc::new(crate::tool_call_metrics::ToolCallMetricsStore::new(
+        pool.clone(),
+        jev.clone().filter(|_| config.tool_evaluation),
+        trace_secrets.clone(),
     ));
     let tracer = TraceStore::new(
         pool.clone(),
@@ -159,6 +168,7 @@ pub fn build_engine_deps(
     let system_broker_c = system_broker.clone();
     let graph_c = knowledge_graph.clone();
     let jev_c = jev.clone();
+    let usage_c = usage_store.clone();
     let pool_c = pool.clone();
     let library = Arc::new(crate::library::Library::new(
         (*pool).clone(),
@@ -171,7 +181,7 @@ pub fn build_engine_deps(
     // NOT registered here because it also needs Weak<SessionToolContext>, which
     // is only available in the second Arc::new_cyclic below. It is registered
     // there alongside SessionSendTool.
-    let registry = Arc::new_cyclic(|_weak_registry| {
+    let registry = Arc::new_cyclic(|weak_registry| {
         let shell_exec = ShellExecTool::new(tool_timeout, system_broker_c.clone());
 
         let r = ToolRegistry::new();
@@ -179,12 +189,13 @@ pub fn build_engine_deps(
         let web_search = WebSearchTool::new(
             "https://api.search.brave.com/res/v1/web/search".to_owned(),
             brave_c,
-        );
+        )
+        .with_usage_store(usage_c.clone());
         r.register(web_search);
-        r.register(ImageTool::new(
-            gemini_api_key,
-            home_c.join("documents/images"),
-        ));
+        r.register(
+            ImageTool::new(gemini_api_key, home_c.join("documents/images"))
+                .with_usage_store(usage_c.clone()),
+        );
         let broker = &system_broker_c;
         r.register(CommandTaskGate::wrap(
             LibraryGuard::wrap(
@@ -242,7 +253,21 @@ pub fn build_engine_deps(
         if let Some(graph) = graph_c {
             r.register(KnowledgeGraphTool::new(graph));
         }
-        r.register(SpawnAgentTool::new(agent_manager_c2));
+        r.register(SpawnAgentTool::new(
+            agent_manager_c2.clone(),
+            weak_registry.clone(),
+            skills.clone(),
+        ));
+        r.register(AgentDeleteTool::new(
+            agent_manager_c2.clone(),
+            safety.clone(),
+        ));
+        r.register(AgentTeamTool::new(
+            agent_manager_c2.clone(),
+            weak_registry.clone(),
+            skills.clone(),
+            safety.clone(),
+        ));
         r
     });
 
@@ -303,6 +328,8 @@ pub fn build_engine_deps(
         ));
         registry.set_disabled(capabilities.disabled_tools);
         SessionToolContext::with_external(registry.enabled_tools(), registry.clone())
+            .with_jev(jev.clone())
+            .with_tool_metrics(tool_metrics.clone())
     });
 
     Ok(EngineDeps {

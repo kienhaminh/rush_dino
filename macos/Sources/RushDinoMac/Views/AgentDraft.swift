@@ -5,7 +5,7 @@ import RushDinoCore
 struct AgentDraft {
     var name = ""
     var description = ""
-    var icon = ""
+    var icon = "🦖"
     var instructions = ""
     var tools: Set<String> = ["agent_inbox"]
     var skills: Set<String> = []

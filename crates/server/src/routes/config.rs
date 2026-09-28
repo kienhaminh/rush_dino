@@ -37,6 +37,8 @@ pub async fn patch_config(
     // Validate by deserializing into AppConfig before saving.
     let updated: AppConfig = serde_json::from_value(current_value)
         .map_err(|e| AppError::Validation(format!("invalid config: {e}")))?;
+    let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
+    validate_telegram_configuration(&updated, &credentials)?;
     updated.save_to_path(&state.config_path)?;
     state.orchestration.spend.set_limits(updated.limits.clone());
     state
@@ -95,6 +97,7 @@ pub(super) fn mask_credentials_for_response(creds: &CredentialsConfig) -> serde_
         "typesafe_api_key",
         "gemini_api_key",
         "api_secret",
+        "telegram_bot_token",
     ];
     // Per-profile secret fields inside ProfileSecrets.
     let profile_secret_fields = ["api_key", "access_token", "refresh_token"];
@@ -150,6 +153,8 @@ pub async fn patch_credentials(
 
     let updated: CredentialsConfig = serde_json::from_value(current_value)
         .map_err(|e| AppError::Validation(format!("invalid credentials: {e}")))?;
+    let config = AppConfig::load_from_path(&state.config_path)?;
+    validate_telegram_configuration(&config, &updated)?;
     tracing::info!(
         path = %state.credentials_path.display(),
         "saving credentials to disk"
@@ -234,7 +239,9 @@ fn json_merge(base: &mut Value, patch: Value) {
 mod tests;
 
 fn execution_runtime_reload_required_from_config(current: &AppConfig, updated: &AppConfig) -> bool {
-    current.default_profile_id != updated.default_profile_id
+    current.agent.tool_evaluation != updated.agent.tool_evaluation
+        || current.agent.tool_selection != updated.agent.tool_selection
+        || current.default_profile_id != updated.default_profile_id
         || current.knowledge_graph.enabled != updated.knowledge_graph.enabled
 }
 
@@ -252,4 +259,27 @@ fn execution_runtime_reload_required_from_credentials(
         || current.profiles != updated.profiles
         || current.brave_api_key != updated.brave_api_key
         || current.gemini_api_key != updated.gemini_api_key
+        || current.telegram_bot_token != updated.telegram_bot_token
+}
+
+fn validate_telegram_configuration(
+    config: &AppConfig,
+    credentials: &CredentialsConfig,
+) -> Result<()> {
+    config.telegram.validate()?;
+    if config.telegram.enabled {
+        let effective_credentials = credentials.clone().with_env_fallbacks();
+        let token = effective_credentials
+            .telegram_bot_token
+            .as_deref()
+            .filter(|token| !token.trim().is_empty())
+            .ok_or_else(|| {
+                AppError::Validation(
+                    "credentials.telegram_bot_token is required when Telegram is enabled"
+                        .to_owned(),
+                )
+            })?;
+        rushdino_common::config::validate_telegram_bot_token(token)?;
+    }
+    Ok(())
 }

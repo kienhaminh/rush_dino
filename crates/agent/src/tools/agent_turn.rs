@@ -74,6 +74,7 @@ pub(crate) async fn run_agent_turn(
         .await?;
     messages.push(user_message);
     let parent_ctx = current_tool_execution_context().unwrap_or(ToolExecutionContext {
+        actor_id: "main".to_owned(),
         session_id: None,
         conversation_id: None,
         run_id: None,

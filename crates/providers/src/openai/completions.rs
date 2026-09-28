@@ -349,7 +349,8 @@ impl CompletionsProvider {
                 // It requires additionalProperties=false, which we inject here so individual
                 // tools don't need to remember to include it.
                 let mut params = tool.parameters.clone();
-                if compat.supports_strict_mode {
+                let strict = compat.supports_strict_mode && params.get("oneOf").is_none();
+                if strict {
                     if let Some(obj) = params.as_object_mut() {
                         obj.insert("additionalProperties".to_owned(), json!(false));
                     }
@@ -360,7 +361,7 @@ impl CompletionsProvider {
                         "name": tool.name,
                         "description": tool.description,
                         "parameters": params,
-                        "strict": true,
+                        "strict": strict,
                     })
                 } else {
                     json!({
@@ -890,6 +891,25 @@ mod tests {
             response.usage.is_none(),
             "usage should be None when provider omits the usage chunk"
         );
+    }
+
+    #[test]
+    fn action_variant_tool_schemas_use_non_strict_conversion() {
+        let tool = ToolDefinition {
+            name: "agent_team".into(),
+            description: "Manage teammates".into(),
+            parameters: json!({"type":"object","properties":{"action":{"type":"string"}},"oneOf":[{"required":["action"]}]}),
+        };
+        let compat = CompletionsProvider::new(
+            "https://api.openai.com/v1".into(),
+            "gpt-4o".into(),
+            None,
+            None,
+        )
+        .detect_compat();
+        let converted = CompletionsProvider::convert_tools(&[tool.clone()], &compat);
+        assert_eq!(converted[0]["function"]["strict"], false);
+        assert_eq!(converted[0]["function"]["parameters"], tool.parameters);
     }
 
     #[tokio::test]

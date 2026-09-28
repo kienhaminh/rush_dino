@@ -2966,6 +2966,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "futures",
+ "iana-time-zone",
  "libc",
  "rand 0.9.2",
  "regex",

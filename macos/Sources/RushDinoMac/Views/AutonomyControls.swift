@@ -62,20 +62,16 @@ struct MasterSwitchButton: View {
     @Bindable var store: AppStore
 
     var body: some View {
-        Button {
-            Task { await store.setKillSwitch(engaged: !store.killSwitchEngaged) }
-        } label: {
-            Label {
-                Text(store.killSwitchEngaged ? "Master Switch: Off" : "Master Switch: On")
-                    .foregroundStyle(store.killSwitchEngaged ? Theme.brick : Theme.ash)
-            } icon: {
-                Image(systemName: "power")
-                    .foregroundStyle(store.killSwitchEngaged ? Theme.brick : Theme.moss)
-            }
-            .labelStyle(.titleAndIcon)
-            .font(.system(size: Theme.secondary, weight: .medium))
+        Toggle(isOn: Binding(
+            get: { !store.killSwitchEngaged },
+            set: { on in Task { await store.setKillSwitch(engaged: !on) } }
+        )) {
+            Text("Master Switch")
+                .font(.system(size: Theme.secondary, weight: .semibold))
+                .foregroundStyle(store.killSwitchEngaged ? Theme.danger : Theme.text)
         }
-        .buttonStyle(.borderless)
+        .toggleStyle(.masterSwitch)
+        .controlSize(.large)
         .disabled(store.killSwitch == nil || store.killSwitchPending)
         .help(store.killSwitchEngaged
             ? "Turn autonomous work back on. Plans the switch paused resume."
@@ -88,8 +84,8 @@ struct MasterSwitchBanner: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Rectangle().fill(Theme.brick).frame(width: 3)
-            Eyebrow(text: "master switch off", color: Theme.brick)
+            Rectangle().fill(Theme.danger).frame(width: 3)
+            Eyebrow(text: "master switch off", color: Theme.danger)
             Text("Autonomous work is off. Chat still works.")
                 .font(.system(size: Theme.secondary))
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -103,7 +99,7 @@ struct MasterSwitchBanner: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(.vertical, 8)
-        .background(Theme.errorSurface, ignoresSafeAreaEdges: [])
+        .background(Theme.dangerSurface, ignoresSafeAreaEdges: [])
     }
 }
 
@@ -122,7 +118,7 @@ struct SpendIndicator: View {
             .font(.system(size: Theme.secondary, weight: .medium))
             .foregroundStyle(tint)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.ghost)
         .help(store.limitsToday?.global?.capUsd == nil
             ? "Today's spend. No global daily cap is set in [limits] daily_usd_global."
             : "Today's spend against the daily caps")
@@ -133,9 +129,9 @@ struct SpendIndicator: View {
     }
 
     private var tint: Color {
-        guard let limits = store.limitsToday else { return Theme.ash }
-        if limits.global?.exceeded == true { return Theme.brick }
-        return limits.projects.contains(where: \.exceeded) ? Theme.amber : Theme.ash
+        guard let limits = store.limitsToday else { return Theme.textMuted }
+        if limits.global?.exceeded == true { return Theme.danger }
+        return limits.projects.contains(where: \.exceeded) ? Theme.attention : Theme.textMuted
     }
 }
 
@@ -145,7 +141,7 @@ struct SpendPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Eyebrow(text: "Spend today")
+                SectionTitle(text: "Spend today", size: .panel)
                 Spacer()
                 if let limits { Meta(text: limits.day) }
             }
@@ -175,32 +171,15 @@ struct CapRow: View {
                     .lineLimit(1)
                 Spacer()
                 if entry.exceeded {
-                    PauseBadge(text: "Cap reached", tint: Theme.brick)
+                    StatusBadge(text: "Cap reached", tone: .danger)
                 }
             }
             if let fraction = entry.capUsd.map({ $0 > 0 ? min(entry.usedUsd / $0, 1) : 1 }) {
-                ProgressView(value: fraction)
-                    .tint(entry.usdExceeded ? Theme.brick : Theme.moss)
+                Meter(value: fraction, tone: entry.usdExceeded ? .danger : .attention)
             }
             Meta(text: SpendFormat.usdLine(entry))
             Meta(text: SpendFormat.tokenLine(entry))
         }
-    }
-}
-
-/// Small status capsule, e.g. a pause reason.
-struct PauseBadge: View {
-    let text: String
-    var tint: Color = Theme.amber
-
-    var body: some View {
-        Text(text.uppercased())
-            .font(.system(size: 9, weight: .semibold, design: .monospaced))
-            .tracking(0.5)
-            .foregroundStyle(tint)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 4))
     }
 }
 

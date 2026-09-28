@@ -29,8 +29,7 @@ struct AutomationsView: View {
                 .padding(.vertical, 8)
             }
         }
-        .padding(.horizontal, 32)
-        .padding(.vertical, 16)
+        .pagePadding()
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task { await store.refreshAutonomy() }
     }
@@ -47,16 +46,16 @@ private struct AutomationRow: View {
                 HStack(spacing: 8) {
                     Text(job.name).font(.system(size: Theme.body))
                     if job.health.autoPaused {
-                        PauseBadge(text: "Auto-paused: \(job.health.consecutiveFailures) failures", tint: Theme.brick)
+                        StatusBadge(text: "Auto-paused: \(job.health.consecutiveFailures) failures", tone: .danger)
                     } else if !job.enabled {
-                        PauseBadge(text: "Paused", tint: Theme.ash)
+                        StatusBadge(text: "Paused", tone: .neutral)
                     }
                 }
                 Meta(text: [job.scheduleLabel, job.nextRunAt.map { "next \($0)" }].compactMap { $0 }.joined(separator: " · "))
                 if job.health.autoPaused || job.health.consecutiveFailures > 0, let lastError = job.lastError {
                     Text(lastError)
                         .font(.system(size: Theme.micro))
-                        .foregroundStyle(Theme.brick)
+                        .foregroundStyle(Theme.danger)
                         .lineLimit(2)
                         .textSelection(.enabled)
                 }

@@ -9,27 +9,28 @@ struct SettingsView: View {
     @Bindable var store: AppStore
     @State private var secret: SecretTarget?
     @State private var pendingClear: CredentialKey?
+    @AppStorage(Appearance.storageKey) private var appearance: Appearance = .system
 
     var body: some View {
         let settings = store.settings
-        // The window toolbar already shows the "Settings" title. The scroll view
-        // spans the whole pane so its indicator sits at the window edge, and
-        // the content column is centered at a comfortable reading width.
         ScrollView {
-            VStack(alignment: .leading, spacing: 32) {
-                if let error = store.settingsError, secret == nil {
-                    errorBanner(error)
+            VStack(alignment: .leading, spacing: 20) {
+                PageTitle(text: "Settings")
+                VStack(alignment: .leading, spacing: 32) {
+                    if let error = store.settingsError, secret == nil {
+                        errorBanner(error)
+                    }
+                    general
+                    aiProviders(settings)
+                    TelegramSettingsSection(store: store, settings: settings)
+                    codingAgents
+                    apiKeys(settings)
+                    security(settings)
                 }
-                general
-                aiProviders(settings)
-                codingAgents
-                apiKeys(settings)
-                security(settings)
             }
             .frame(maxWidth: Self.columnWidth, alignment: .leading)
-            .padding(.horizontal, 40)
-            .padding(.vertical, 28)
-            .frame(maxWidth: .infinity)
+            .pagePadding()
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .disabled(store.settingsBusy)
@@ -51,22 +52,26 @@ struct SettingsView: View {
         let live = store.booted && store.error == nil
         return SettingsGroup(title: "General") {
             SettingsRow(label: "Server") {
-                StatusText(text: live ? "Connected" : "Starting", color: live ? Theme.moss : Theme.amber)
+                StatusText(text: live ? "Connected" : "Starting", color: live ? Theme.success : Theme.textMuted)
             }
             SettingsRow(label: "Active provider", value: store.provider?.capitalized ?? "Unavailable")
+            SettingsRow(label: "Appearance") {
+                SegmentedControl("Appearance", selection: $appearance, title: \.title)
+                    .fixedSize()
+            }
         }
     }
 
     @ViewBuilder private func aiProviders(_ settings: SettingsData?) -> some View {
         let active = store.provider?.lowercased()
-        SettingsGroup(title: "AI Providers", loading: settings == nil) {
+        SettingsGroup(title: "AI providers", loading: settings == nil) {
             let openAISet = Self.isSet(settings?.credentials, .openaiAPIKey)
             SettingsRow(label: "OpenAI", detail: "Priority 1 · Default model gpt-5.6-terra") {
                 HStack(spacing: 8) {
                     if active == "openai" {
                         Badge(text: "Active")
                     }
-                    StatusText(text: openAISet ? "Configured" : "Not set", color: openAISet ? Theme.moss : Theme.ash)
+                    StatusText(text: openAISet ? "Configured" : "Not set", color: openAISet ? Theme.success : Theme.textMuted)
                     Button(openAISet ? "Replace…" : "Set Key…") {
                         secret = SecretTarget(key: .openaiAPIKey, context: "Enter your OpenAI API key (sk-...). Saved in credentials.toml.")
                     }
@@ -84,7 +89,7 @@ struct SettingsView: View {
                     if active == "anthropic" {
                         Badge(text: "Active")
                     }
-                    StatusText(text: anthropicSet ? "Configured" : "Not set", color: anthropicSet ? Theme.moss : Theme.ash)
+                    StatusText(text: anthropicSet ? "Configured" : "Not set", color: anthropicSet ? Theme.success : Theme.textMuted)
                     Button(anthropicSet ? "Replace…" : "Set Key…") {
                         secret = SecretTarget(key: .anthropicAPIKey, context: "Enter your Anthropic API key (sk-ant-...). Saved in credentials.toml.")
                     }
@@ -101,7 +106,7 @@ struct SettingsView: View {
                     if active == "ollama" {
                         Badge(text: "Active")
                     }
-                    StatusText(text: "No key required", color: Theme.ash)
+                    StatusText(text: "No key required", color: Theme.textMuted)
                 }
             }
         }
@@ -112,7 +117,7 @@ struct SettingsView: View {
         let refresh = GroupAction(title: "Refresh", symbol: "arrow.clockwise") {
             Task { await store.refreshCodingAgents() }
         }
-        SettingsGroup(title: "Coding Agents", loading: store.codingAgents == nil, empty: agents.isEmpty,
+        SettingsGroup(title: "Coding agents", loading: store.codingAgents == nil, empty: agents.isEmpty,
                       emptyText: "Coding agent detection unavailable.", action: refresh) {
             ForEach(agents) { agent in
                 SettingsRow(label: agent.name, detail: Self.agentDetail(agent)) {
@@ -123,12 +128,26 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private func apiKeys(_ settings: SettingsData?) -> some View {
-        SettingsGroup(title: "Search & Tools", loading: settings == nil) {
+        SettingsGroup(title: "Search and tools", loading: settings == nil) {
+            SettingsRow(label: "Tool selection", detail: "Jev picks tools before each turn. Without a TypeSafe key or if selection fails, the agent finds tools itself.") {
+                SegmentedControl("Tool selection", selection: Binding(
+                    get: { ToolSelection(rawValue: settings?.config?["agent"]?["tool_selection"]?.stringValue ?? "jev") ?? .jev },
+                    set: { selection in Task { _ = await store.setToolSelection(selection) } }
+                ), title: \.title)
+                .fixedSize()
+            }
+            SettingsRow(label: "Assess tool purpose with Jev", detail: "Background estimates of relevance, arguments and results. Uses the TypeSafe key; technical outcomes are always recorded.") {
+                Toggle("Assess tool purpose", isOn: Binding(
+                    get: { settings?.config?["agent"]?["tool_evaluation"]?.boolValue ?? true },
+                    set: { enabled in Task { _ = await store.setToolEvaluation(enabled) } }
+                ))
+                .labelsHidden()
+            }
             ForEach(CredentialKey.serviceKeys) { key in
                 let isSet = Self.isSet(settings?.credentials, key)
                 SettingsRow(label: key.title) {
                     HStack(spacing: 8) {
-                        StatusText(text: isSet ? "Set" : "Not set", color: isSet ? Theme.moss : Theme.ash)
+                        StatusText(text: isSet ? "Set" : "Not set", color: isSet ? Theme.success : Theme.textMuted)
                         Button(isSet ? "Replace…" : "Set…") {
                             secret = SecretTarget(key: key, context: key.settingsContext)
                         }
@@ -156,7 +175,7 @@ struct SettingsView: View {
 
     private func errorBanner(_ message: String) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.brick)
+            Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.danger)
             Text(message).font(.system(size: Theme.secondary))
             Spacer()
             Button {
@@ -164,11 +183,11 @@ struct SettingsView: View {
             } label: {
                 Image(systemName: "xmark")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.icon)
             .hoverHint("Dismiss")
         }
         .padding(12)
-        .card(fill: Theme.errorSurface)
+        .card(fill: Theme.dangerSurface)
     }
 
     // MARK: Formatting
@@ -196,9 +215,9 @@ struct SettingsView: View {
 
     private static func agentStatusColor(_ status: CodingAgent.Status) -> Color {
         switch status {
-        case .connected: Theme.moss
-        case .signedOut: Theme.amber
-        case .notInstalled: Theme.ash
+        case .connected: Theme.success
+        case .signedOut: Theme.attentionFill
+        case .notInstalled: Theme.textMuted
         }
     }
 
@@ -225,14 +244,14 @@ private struct SecretTarget: Identifiable {
 }
 
 /// Header button on a settings group.
-private struct GroupAction {
+struct GroupAction {
     let title: String
     let symbol: String
     let perform: () -> Void
 }
 
 /// Titled card whose rows are separated by hairlines.
-private struct SettingsGroup<Content: View>: View {
+struct SettingsGroup<Content: View>: View {
     let title: String
     var loading = false
     var empty = false
@@ -243,14 +262,14 @@ private struct SettingsGroup<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Eyebrow(text: title)
+                SectionTitle(text: title)
                 Spacer()
                 if let action {
                     Button(action: action.perform) {
                         Label(action.title, systemImage: action.symbol)
                             .font(.system(size: Theme.secondary))
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.ghost)
                 }
             }
             VStack(spacing: 0) {
@@ -264,7 +283,7 @@ private struct SettingsGroup<Content: View>: View {
                     Group(subviews: content) { rows in
                         ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                             if index > 0 {
-                                Rectangle().fill(Theme.ridge).frame(height: 1)
+                                Rectangle().fill(Theme.border).frame(height: 1)
                             }
                             row
                         }
@@ -277,10 +296,10 @@ private struct SettingsGroup<Content: View>: View {
 }
 
 /// Label (plus optional detail line) on the left, value or controls on the right.
-private struct SettingsRow<Trailing: View>: View {
+struct SettingsRow<Trailing: View>: View {
     let label: String
     var detail: String?
-    var detailColor: Color = Theme.ash
+    var detailColor: Color = Theme.textMuted
     @ViewBuilder let trailing: Trailing
 
     var body: some View {
@@ -309,7 +328,7 @@ extension SettingsRow where Trailing == AnyView {
             AnyView(
                 Text(value)
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.ash)
+                    .foregroundStyle(Theme.textMuted)
                     .multilineTextAlignment(.trailing)
                     .textSelection(.enabled)
             )
@@ -317,14 +336,14 @@ extension SettingsRow where Trailing == AnyView {
     }
 }
 
-private struct StatusText: View {
+struct StatusText: View {
     let text: String
     let color: Color
 
     var body: some View {
         HStack(spacing: 6) {
             Circle().fill(color).frame(width: 6, height: 6)
-            Text(text).font(.system(size: Theme.secondary)).foregroundStyle(Theme.ash)
+            Text(text).font(.system(size: Theme.secondary)).foregroundStyle(Theme.textMuted)
         }
     }
 }
@@ -335,9 +354,9 @@ private struct Badge: View {
     var body: some View {
         Text(text)
             .font(.caption2.weight(.semibold))
-            .foregroundStyle(Theme.panel)
+            .foregroundStyle(Theme.onAccent)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(Theme.moss, in: Capsule())
+            .background(Theme.accent, in: Capsule())
     }
 }

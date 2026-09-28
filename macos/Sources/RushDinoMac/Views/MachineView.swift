@@ -29,12 +29,8 @@ struct MachineView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     header
-                    Picker("Section", selection: $section) {
-                        ForEach(Section.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(maxWidth: 320)
+                    SegmentedControl("Section", selection: $section, title: \.rawValue)
+                        .fixedSize()
                     if section == .disk {
                         DiskUsageView(store: store)
                     } else if let status = store.machineStatus {
@@ -104,7 +100,7 @@ struct MachineView: View {
                     Image(systemName: "arrow.clockwise")
                 }
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.icon)
             .disabled(store.machineLoading)
             .hoverHint("Measure again")
         }
@@ -145,7 +141,7 @@ struct MachineView: View {
     private func cleanup(_ status: MachineStatus) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Eyebrow(text: "Cleanup")
+                SectionTitle(text: "Cleanup")
                 Meta(text: "\(Bytes.format(status.reclaimableBytes)) in regenerable caches")
             }
             if let result = store.lastCleanup {
@@ -185,11 +181,11 @@ private struct GaugeTile: View {
     let detail: String
     let fraction: Double?
 
-    private var tint: Color {
+    private var tone: Tone {
         switch fraction ?? 0 {
-        case ..<0.7: Theme.moss
-        case ..<0.9: Theme.amber
-        default: Theme.brick
+        case ..<0.7: .success
+        case ..<0.9: .attention
+        default: .danger
         }
     }
 
@@ -198,8 +194,8 @@ private struct GaugeTile: View {
             HStack(spacing: 6) {
                 Image(systemName: symbol)
                     .font(.system(size: Theme.micro, weight: .semibold))
-                    .foregroundStyle(tint)
-                Eyebrow(text: title)
+                    .foregroundStyle(tone.text)
+                SectionTitle(text: title, size: .panel)
             }
             Text(value)
                 .font(.system(size: 24, weight: .semibold, design: .rounded))
@@ -207,14 +203,13 @@ private struct GaugeTile: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
             if let fraction {
-                ProgressView(value: min(max(fraction, 0), 1))
-                    .tint(tint)
+                Meter(value: fraction, tone: tone)
             }
             Meta(text: detail).lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .card(fill: Theme.panel)
+        .card(fill: Theme.surface)
     }
 }
 
@@ -225,7 +220,7 @@ private struct ProcessList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Eyebrow(text: title)
+            SectionTitle(text: title, size: .panel)
             ForEach(processes) { process in
                 HStack(spacing: 8) {
                     Text(process.name)
@@ -236,13 +231,13 @@ private struct ProcessList: View {
                     Spacer(minLength: 8)
                     Text(value(process))
                         .font(.system(size: Theme.secondary, design: .monospaced))
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .card(fill: Theme.panel)
+        .card(fill: Theme.surface)
     }
 }
 
@@ -259,17 +254,17 @@ private struct CleanupRow: View {
                     Text(target.label).font(.system(size: Theme.body))
                     Text(Bytes.format(target.sizeBytes))
                         .font(.system(size: Theme.secondary, design: .monospaced))
-                        .foregroundStyle(target.sizeBytes > 1 << 30 ? Theme.amber : Theme.ash)
+                        .foregroundStyle(target.sizeBytes > 1 << 30 ? Theme.attention : Theme.textMuted)
                     switch target.state {
-                    case "missing": PauseBadge(text: "Not present", tint: Theme.ash)
-                    case "unreadable": PauseBadge(text: "No access", tint: Theme.brick)
-                    case "partial": PauseBadge(text: "At least", tint: Theme.amber)
+                    case "missing": StatusBadge(text: "Not present", tone: .neutral)
+                    case "unreadable": StatusBadge(text: "No access", tone: .danger)
+                    case "partial": StatusBadge(text: "At least", tone: .attention)
                     default: EmptyView()
                     }
                 }
                 Text(target.description)
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.ash)
+                    .foregroundStyle(Theme.textMuted)
                 if let reason = target.reason, target.state != "ok" {
                     Meta(text: reason).lineLimit(2)
                 }

@@ -83,11 +83,11 @@ Dark mode uses `#0F1014`, not pure black, to avoid halation around text. Light m
 
 ## 3. Logo and mascot
 
-The mascot is **Pocket Rex**, an indigo baby dinosaur. The selected pose is **Ready to Rush**, with a playful forward lean and two planted feet. The approved concept is `concepts/pocket-rex-sol/02-ready-to-rush.png`; production exports are in `assets/`. The app icon uses a close-up head that fills the tile, sourced from `concepts/pocket-rex-icons/full-head-source.png`.
+The mascot is **Pocket Rex**, an indigo baby dinosaur. The selected pose is **Ready to Rush**, with a playful forward lean and two planted feet. The approved render is `assets/source/ready-to-rush.png`; production exports are in `assets/`. The app icon uses a close-up head that fills the tile, sourced from `assets/source/full-head.png`. Both generation prompts are in `assets/source/README.md`.
 
 Run `node scripts/export-brand-assets.mjs` from the repository root to export the mascot, head crop, website icon and macOS icon sizes. It also writes a light/dark comparison to `dist/brand-assets/ready-to-rush-preview.png`. Exporting requires the landing project's installed dependencies.
 
-The [Pocket Rex motion library](animations/README.md) provides twelve silent actions at 24 FPS, with MP4, transparent WebM and GIF exports. It assembles newly image-generated poses from the approved character reference; the [local gallery](animations/gallery.html) includes downloads and original frame sheets.
+Concept renders (`concepts/`) and the Pocket Rex motion library (`animations/`) are local working folders and are not tracked in git.
 
 The logo follows these rules:
 

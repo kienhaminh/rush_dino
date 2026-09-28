@@ -64,9 +64,10 @@ impl crate::AgentEngine {
 
     pub async fn execute_prepared_plan_node(
         &self,
-        request: ChatRequest,
+        mut request: ChatRequest,
         trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
     ) -> Result<(String, Option<(u64, u64)>)> {
+        crate::runtime_context::add_current_time(&mut request);
         let purpose =
             crate::tracing::purpose::current().unwrap_or(crate::tracing::Purpose::PlanNode);
         let call = crate::tracing::LlmCall::start(&request, purpose);

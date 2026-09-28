@@ -12,14 +12,14 @@ struct MarkdownText: View {
                 switch block {
                 case .code(let code):
                     ScrollView(.horizontal, showsIndicators: false) {
-                        Text(Self.highlight(code))
+                        Text(code)
                             .font(.system(size: 12, design: .monospaced))
                             .textSelection(.enabled)
                             .padding(10)
                     }
-                    .card(fill: Theme.panel)
+                    .card(fill: Theme.surface)
                 case .heading(let text, let level):
-                    Text(inline(text))
+                    Text(text)
                         .font(.system(size: level == 1 ? 18 : level == 2 ? 16 : Theme.body, weight: .semibold))
                         .textSelection(.enabled)
                 case .paragraph(let text):
@@ -28,35 +28,35 @@ struct MarkdownText: View {
                     list(items)
                 case .quote(let text):
                     prose(text)
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                         .padding(.leading, 12)
                         .overlay(alignment: .leading) {
-                            Rectangle().fill(Theme.ridge).frame(width: 3)
+                            Rectangle().fill(Theme.border).frame(width: 3)
                         }
                 case .table(let table):
                     tableView(table)
                 case .rule:
-                    Rectangle().fill(Theme.ridge).frame(height: 1).padding(.vertical, 4)
+                    Rectangle().fill(Theme.border).frame(height: 1).padding(.vertical, 4)
                 }
             }
         }
     }
 
-    private func prose(_ text: String) -> some View {
-        Text(inline(text))
+    private func prose(_ text: AttributedString) -> some View {
+        Text(text)
             .font(.system(size: Theme.body))
             .lineSpacing(3)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func list(_ items: [ListItem]) -> some View {
+    private func list(_ items: [ListLine]) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(item.marker)
                         .font(.system(size: Theme.body).monospacedDigit())
-                        .foregroundStyle(Theme.ash)
+                        .foregroundStyle(Theme.textMuted)
                     prose(item.text)
                 }
                 .padding(.leading, CGFloat(item.depth) * 18)
@@ -68,16 +68,16 @@ struct MarkdownText: View {
         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 7) {
             GridRow {
                 ForEach(Array(table.header.enumerated()), id: \.offset) { column, cell in
-                    Text(inline(cell))
+                    Text(cell)
                         .font(.system(size: Theme.secondary, weight: .semibold))
                         .gridColumnAlignment(table.alignment(column))
                 }
             }
             ForEach(Array(table.rows.enumerated()), id: \.offset) { _, row in
-                Rectangle().fill(Theme.ridge).frame(height: 1).gridCellUnsizedAxes(.horizontal)
+                Rectangle().fill(Theme.border).frame(height: 1).gridCellUnsizedAxes(.horizontal)
                 GridRow {
                     ForEach(0..<table.header.count, id: \.self) { column in
-                        Text(inline(column < row.count ? row[column] : ""))
+                        Text(column < row.count ? row[column] : AttributedString())
                             .font(.system(size: Theme.secondary))
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -95,10 +95,16 @@ struct MarkdownText: View {
         var text: String
     }
 
+    private struct ListLine {
+        let depth: Int
+        let marker: String
+        let text: AttributedString
+    }
+
     private struct Table {
-        let header: [String]
+        let header: [AttributedString]
         let alignments: [HorizontalAlignment]
-        let rows: [[String]]
+        let rows: [[AttributedString]]
 
         func alignment(_ column: Int) -> HorizontalAlignment {
             column < alignments.count ? alignments[column] : .leading
@@ -106,16 +112,27 @@ struct MarkdownText: View {
     }
 
     private enum Block {
-        case code(String)
-        case heading(String, Int)
-        case paragraph(String)
-        case list([ListItem])
-        case quote(String)
+        case code(AttributedString)
+        case heading(AttributedString, Int)
+        case paragraph(AttributedString)
+        case list([ListLine])
+        case quote(AttributedString)
         case table(Table)
         case rule
     }
 
+    private static var cache: [String: [Block]] = [:]
+    private static let cacheLimit = 512
+
     private var blocks: [Block] {
+        if let cached = Self.cache[source] { return cached }
+        let blocks = Self.parse(source)
+        if Self.cache.count >= Self.cacheLimit { Self.cache.removeAll() }
+        Self.cache[source] = blocks
+        return blocks
+    }
+
+    private static func parse(_ source: String) -> [Block] {
         var blocks: [Block] = []
         var paragraph: [String] = []
         var items: [ListItem] = []
@@ -125,11 +142,13 @@ struct MarkdownText: View {
 
         func flush() {
             let text = paragraph.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty { blocks.append(.paragraph(text)) }
+            if !text.isEmpty { blocks.append(.paragraph(inline(text))) }
             paragraph.removeAll()
-            if !items.isEmpty { blocks.append(.list(items)) }
+            if !items.isEmpty {
+                blocks.append(.list(items.map { ListLine(depth: $0.depth, marker: $0.marker, text: inline($0.text)) }))
+            }
             items.removeAll()
-            if !quote.isEmpty { blocks.append(.quote(quote.joined(separator: "\n"))) }
+            if !quote.isEmpty { blocks.append(.quote(inline(quote.joined(separator: "\n")))) }
             quote.removeAll()
         }
 
@@ -142,7 +161,7 @@ struct MarkdownText: View {
 
             if code != nil {
                 if trimmed.hasPrefix(fence) {
-                    blocks.append(.code(code!.joined(separator: "\n")))
+                    blocks.append(.code(highlight(code!.joined(separator: "\n"))))
                     code = nil
                 } else {
                     code!.append(line)
@@ -156,7 +175,7 @@ struct MarkdownText: View {
             } else if let heading = Self.heading(trimmed) {
                 flush()
                 blocks.append(heading)
-            } else if Self.isRule(trimmed) {
+            } else if isRule(trimmed) {
                 flush()
                 blocks.append(.rule)
             } else if trimmed.hasPrefix(">") {
@@ -164,29 +183,29 @@ struct MarkdownText: View {
                 var body = trimmed.dropFirst()
                 if body.first == " " { body = body.dropFirst() }
                 quote.append(String(body))
-            } else if let item = Self.listItem(line) {
+            } else if let item = listItem(line) {
                 if items.isEmpty { flush() }
                 items.append(item)
             } else if !items.isEmpty, line.first == " " || line.first == "\t" {
                 items[items.count - 1].text += "\n" + trimmed
             } else if index < lines.count, trimmed.contains("|"),
-                      let alignments = Self.tableSeparator(lines[index]) {
+                      let alignments = tableSeparator(lines[index]) {
                 flush()
                 index += 1
-                var rows: [[String]] = []
+                var rows: [[AttributedString]] = []
                 while index < lines.count, lines[index].contains("|"),
                       !lines[index].trimmingCharacters(in: .whitespaces).isEmpty {
-                    rows.append(Self.cells(lines[index]))
+                    rows.append(cells(lines[index]).map(inline))
                     index += 1
                 }
-                blocks.append(.table(Table(header: Self.cells(line), alignments: alignments, rows: rows)))
+                blocks.append(.table(Table(header: cells(line).map(inline), alignments: alignments, rows: rows)))
             } else {
                 if !items.isEmpty || !quote.isEmpty { flush() }
                 paragraph.append(line)
             }
         }
         // An unterminated fence (mid-stream) still renders as code.
-        if let code { blocks.append(.code(code.joined(separator: "\n"))) }
+        if let code { blocks.append(.code(highlight(code.joined(separator: "\n")))) }
         flush()
         return blocks
     }
@@ -198,7 +217,7 @@ struct MarkdownText: View {
         if let closing = text.range(of: #"\s+#+$"#, options: .regularExpression) {
             text.removeSubrange(closing)
         }
-        return .heading(text, hashes)
+        return .heading(inline(text), hashes)
     }
 
     private static func isRule(_ line: String) -> Bool {
@@ -261,24 +280,24 @@ struct MarkdownText: View {
         return cells
     }
 
-    /// Dark code palette over the generic tokenizer.
+    /// Code palette over the generic tokenizer.
     static func highlight(_ code: String) -> AttributedString {
         var result = AttributedString()
         for token in SyntaxTokenizer.tokenize(code) {
             var piece = AttributedString(token.text)
             switch token.kind {
-            case .plain: piece.foregroundColor = Theme.bone
-            case .keyword: piece.foregroundColor = Color(hex: 0xC792EA)
-            case .string: piece.foregroundColor = Theme.moss
-            case .comment: piece.foregroundColor = Theme.ash
-            case .number: piece.foregroundColor = Theme.amber
+            case .plain: piece.foregroundColor = Theme.text
+            case .keyword: piece.foregroundColor = Theme.syntaxKeyword
+            case .string: piece.foregroundColor = Theme.syntaxString
+            case .comment: piece.foregroundColor = Theme.textMuted
+            case .number: piece.foregroundColor = Theme.syntaxNumber
             }
             result += piece
         }
         return result
     }
 
-    private func inline(_ text: String) -> AttributedString {
+    private static func inline(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(
             interpretedSyntax: .inlineOnlyPreservingWhitespace
         )
@@ -286,8 +305,8 @@ struct MarkdownText: View {
             return AttributedString(text)
         }
         for run in result.runs where run.inlinePresentationIntent?.contains(.code) == true {
-            result[run.range].foregroundColor = Theme.amber
-            result[run.range].backgroundColor = Theme.ridge
+            result[run.range].foregroundColor = Theme.accentText
+            result[run.range].backgroundColor = Theme.sunken
         }
         return result
     }

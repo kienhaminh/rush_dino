@@ -1,4 +1,4 @@
-use std::{fs::read_dir, io::Write};
+use std::io::Write;
 
 use uuid::Uuid;
 
@@ -152,89 +152,6 @@ fn markdown_with_claim_metadata_remains_loadable() {
     assert_eq!(template.name, "legacy-agent");
     assert_eq!(template.system_prompt, "Keep this agent available.");
     assert_eq!(template.claim_tags.as_deref(), Some("code, review"));
-}
-
-#[test]
-fn bundled_agent_templates_do_not_pin_models() {
-    let common_agents_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../common/src/agents");
-    let entries = read_dir(&common_agents_dir).expect("bundled agents dir should exist");
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
-            continue;
-        };
-        if !matches!(ext, "toml" | "md") {
-            continue;
-        }
-
-        let content = fs::read_to_string(&path).expect("bundled agent template should load");
-        assert!(
-            !content.lines().any(|line| {
-                let trimmed = line.trim_start();
-                trimmed.starts_with("model = ") || trimmed.starts_with("model:")
-            }),
-            "bundled agent template {} still pins a model",
-            path.display()
-        );
-    }
-}
-
-#[test]
-fn bundled_agent_templates_define_expected_team_skills() {
-    let common_agents_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../common/src/agents");
-    let manager = AgentManager::new(common_agents_dir);
-
-    let designer = manager
-        .get("designer")
-        .expect("designer template should load");
-    let planner = manager
-        .get("planner")
-        .expect("planner template should load");
-    let workflow_generator = manager
-        .get("workflow-generator")
-        .expect("workflow-generator template should load");
-    let writer = manager.get("writer").expect("writer template should load");
-
-    assert_eq!(designer.skills.as_deref(), Some("image-generator"));
-    assert_eq!(planner.skills.as_deref(), Some("skill-creator"));
-    assert_eq!(
-        workflow_generator.skills.as_deref(),
-        Some("plan-orchestration")
-    );
-    assert!(writer.skills.is_none());
-}
-
-#[test]
-fn bundled_agent_templates_enable_agent_inbox() {
-    let common_agents_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../common/src/agents");
-    let entries = read_dir(&common_agents_dir).expect("bundled agents dir should exist");
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
-            continue;
-        };
-        if !matches!(ext, "toml" | "md") {
-            continue;
-        }
-
-        let content = fs::read_to_string(&path).expect("bundled agent template should load");
-        let Some(template) = parse_agent_markdown(&content) else {
-            continue;
-        };
-        let tools = template.tools.unwrap_or_default();
-        assert!(
-            tools.split(',').any(|tool| tool.trim() == "agent_inbox"),
-            "bundled agent template {} is missing agent_inbox",
-            path.display()
-        );
-        assert!(
-            template.inbox_enabled,
-            "bundled agent template {} should enable inbox processing",
-            path.display()
-        );
-    }
 }
 
 #[test]

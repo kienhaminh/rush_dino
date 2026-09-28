@@ -85,7 +85,27 @@ impl Tool for ConversationHistoryTool {
         .await?;
         let current_source = current_source
             .ok_or_else(|| AppError::Validation("user conversation required".into()))?;
-        let cross = current_source == "desktop";
+        let linked_telegram = if current_source == "telegram" {
+            sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM telegram_chat_bindings WHERE conversation_id=?)",
+            )
+            .bind(&current)
+            .fetch_one(self.pool.as_ref())
+            .await?
+        } else {
+            false
+        };
+        let telegram_group = if current_source == "telegram" {
+            sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM telegram_group_bindings WHERE conversation_id=?)",
+            )
+            .bind(&current)
+            .fetch_one(self.pool.as_ref())
+            .await?
+        } else {
+            false
+        };
+        let cross = current_source == "desktop" || (linked_telegram && !telegram_group);
         if !cross
             && query
                 .conversation_id

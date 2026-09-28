@@ -112,16 +112,43 @@ struct ProviderMock {
 }
 
 async fn completions(State(mock): State<ProviderMock>, Json(body): Json<Value>) -> String {
+    if !tool_names(&body)
+        .iter()
+        .any(|name| name.starts_with("probe__"))
+    {
+        let delta = json!({
+            "id": "search", "object": "chat.completion.chunk",
+            "choices": [{"index": 0, "delta": {"tool_calls": [{
+                "index": 0, "id": format!("call_discovery_{}", uuid::Uuid::new_v4()), "type": "function",
+                "function": {"name": "tool_search", "arguments": "{\"query\":\"probe\"}"}
+            }]}, "finish_reason": "tool_calls"}]
+        });
+        return format!("data: {delta}\n\ndata: [DONE]\n\n");
+    }
     let last = body["messages"]
         .as_array()
-        .and_then(|messages| messages.last())
+        .and_then(|messages| {
+            messages
+                .iter()
+                .rev()
+                .find(|message| !support::is_runtime_context(message))
+        })
         .cloned()
         .unwrap_or_default();
-    let delta = if last["role"] == "user" && last["content"] == "use lookup" {
+    let wants_lookup = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .any(|message| message["role"] == "user" && message["content"] == "use lookup");
+    let discovered = last["tool_call_id"]
+        .as_str()
+        .is_some_and(|id| id.starts_with("call_discovery_"));
+    let delta = if wants_lookup && discovered {
         json!({
             "id": "x", "object": "chat.completion.chunk",
             "choices": [{"index": 0, "delta": {"tool_calls": [{
-                "index": 0, "id": "call_lookup", "type": "function",
+                "index": 0, "id": format!("call_lookup_{}", uuid::Uuid::new_v4()), "type": "function",
                 "function": {"name": "probe__lookup", "arguments": "{\"query\":\"seven\"}"},
             }]}, "finish_reason": "tool_calls"}],
         })
@@ -385,7 +412,12 @@ async fn mcp_tool_changes_cross_an_epoch_boundary() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|m| m["role"] == "tool")
+        .find(|m| {
+            m["role"] == "tool"
+                && m["tool_call_id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("call_lookup_"))
+        })
         .map(|m| m["content"].to_string())
         .unwrap_or_default();
     assert!(

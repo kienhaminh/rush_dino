@@ -91,7 +91,7 @@ async fn completions(State(mock): State<Shared>, Json(body): Json<Value>) -> Str
     let system = messages.first().map(text_of).unwrap_or_default();
     let first_user = messages
         .iter()
-        .find(|m| m["role"] == "user")
+        .find(|m| m["role"] == "user" && !support::is_runtime_context(m))
         .map(text_of)
         .unwrap_or_default();
     let after_tools = messages.last().is_some_and(|m| m["role"] == "tool");

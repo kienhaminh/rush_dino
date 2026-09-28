@@ -11,8 +11,7 @@ struct AgentSection<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Eyebrow(text: title)
-                if let count { Meta(text: "\(count)") }
+                SectionTitle(text: title, count: count)
                 Spacer(minLength: 8)
                 if let trailing { Meta(text: trailing) }
             }
@@ -30,7 +29,7 @@ struct AgentRowCard<Content: View>: View {
             Group(subviews: content) { rows in
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                     if index > 0 {
-                        Rectangle().fill(Theme.ridge).frame(height: 1)
+                        Rectangle().fill(Theme.border).frame(height: 1)
                     }
                     row
                 }
@@ -54,7 +53,7 @@ struct AgentItemRow: View {
             if !detail.isEmpty {
                 Text(detail)
                     .font(.system(size: Theme.micro))
-                    .foregroundStyle(Theme.ash)
+                    .foregroundStyle(Theme.textMuted)
                     .lineLimit(2)
             }
         }
@@ -70,8 +69,8 @@ struct AgentStatus: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Circle().fill(active ? Theme.moss : Theme.ash).frame(width: 6, height: 6)
-            Text(text).font(.system(size: Theme.secondary)).foregroundStyle(Theme.ash)
+            Circle().fill(active ? Theme.success : Theme.textMuted).frame(width: 6, height: 6)
+            Text(text).font(.system(size: Theme.secondary)).foregroundStyle(Theme.textMuted)
         }
     }
 }
@@ -84,10 +83,10 @@ struct AgentChips: View {
             ForEach(names, id: \.self) { name in
                 Text(name)
                     .font(.system(size: Theme.micro))
-                    .foregroundStyle(Theme.bone)
+                    .foregroundStyle(Theme.text)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(Theme.ridge, in: Capsule())
+                    .background(Theme.border, in: Capsule())
             }
         }
     }

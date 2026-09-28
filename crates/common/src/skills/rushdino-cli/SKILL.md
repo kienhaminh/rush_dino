@@ -73,8 +73,8 @@ Set API keys and tokens non-interactively. Multiple flags can be combined in one
 | `--anthropic-key <key>` | Anthropic API key |
 | `--brave-api-key <key>` | Brave Search API key |
 | `--gemini-key <key>` | Google Gemini API key |
-| `--telegram-token <token>` | Telegram bot token |
-| `--discord-token <token>` | Discord bot token |
+
+Configure Telegram connections and the bot token in the native app's Telegram settings.
 
 Example:
 ```bash

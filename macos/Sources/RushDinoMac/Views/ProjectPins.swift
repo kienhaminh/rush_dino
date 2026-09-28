@@ -13,55 +13,52 @@ struct ProjectPinsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Eyebrow(text: caption)
+            HStack(alignment: .firstTextBaseline) {
+                SectionTitle(text: "Pinned")
+                if let pins { Meta(text: "~\(pins.estimatedTokens) of \(pins.capTokens) tokens") }
                 Spacer()
                 Button { choose() } label: { Image(systemName: "pin") }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.icon)
                     .hoverHint("Pin a Library file")
             }
             if let error {
                 Text(error)
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.brick)
+                    .foregroundStyle(Theme.danger)
             }
             if let items = pins?.items, !items.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(Array(items.enumerated()), id: \.element) { index, path in
-                        if index > 0 { Rectangle().fill(Theme.ridge).frame(height: 1) }
+                        if index > 0 { Rectangle().fill(Theme.border).frame(height: 1) }
                         HStack(spacing: 10) {
                             Image(systemName: "pin.fill")
                                 .font(.system(size: Theme.micro))
-                                .foregroundStyle(Theme.moss)
+                                .foregroundStyle(Theme.accentText)
                             Text(path)
                                 .font(.system(size: Theme.micro, design: .monospaced))
-                                .foregroundStyle(Theme.bone)
+                                .foregroundStyle(Theme.text)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                             Spacer(minLength: 8)
                             Button { unpin(path) } label: {
                                 Image(systemName: "xmark").font(.system(size: Theme.micro))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.icon)
+                            .controlSize(.mini)
                             .hoverHint("Unpin")
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                     }
                 }
-                .card(fill: Theme.panel)
+                .card(fill: Theme.surface)
             } else {
                 Text("The Glossary and approved Specs are pinned automatically. Pin other Library files here.")
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.ash)
+                    .foregroundStyle(Theme.textMuted)
             }
         }
         .task(id: projectID) { await load() }
-    }
-
-    private var caption: String {
-        guard let pins else { return "Pinned" }
-        return "Pinned · ~\(pins.estimatedTokens) of \(pins.capTokens) tokens"
     }
 
     private func load() async {
