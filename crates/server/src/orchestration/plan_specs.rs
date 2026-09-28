@@ -5,6 +5,34 @@ use rushdino_agent::specs::{format, SpecStore};
 use rushdino_common::{orchestration::PlanGraph, AppError, Result};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
+async fn project_of(pool: &SqlitePool, conversation: &str) -> Result<Option<String>> {
+    Ok(
+        sqlx::query_scalar("SELECT project_id FROM conversations WHERE id = ?")
+            .bind(conversation)
+            .fetch_optional(pool)
+            .await?
+            .flatten(),
+    )
+}
+
+/// Rebinds a scheduled copy to the current approved revisions, then admits it.
+pub(super) async fn admit_scheduled(
+    pool: &SqlitePool,
+    specs: &SpecStore,
+    conversation: &str,
+    graph: &mut PlanGraph,
+) -> Result<Option<String>> {
+    if let Some(project) = project_of(pool, conversation).await? {
+        for spec in &mut graph.specs {
+            let current = specs.approved(&project, &spec.slug).await?;
+            if let Some(number) = current.and_then(|r| r.number) {
+                spec.revision = u32::try_from(number).unwrap_or(spec.revision);
+            }
+        }
+    }
+    admit(pool, specs, conversation, graph).await
+}
+
 /// The Project of `conversation`, when the Plan binds Specs.
 pub(super) async fn admit(
     pool: &SqlitePool,
@@ -12,12 +40,7 @@ pub(super) async fn admit(
     conversation: &str,
     graph: &PlanGraph,
 ) -> Result<Option<String>> {
-    let project: Option<String> =
-        sqlx::query_scalar("SELECT project_id FROM conversations WHERE id = ?")
-            .bind(conversation)
-            .fetch_optional(pool)
-            .await?
-            .flatten();
+    let project = project_of(pool, conversation).await?;
     if let Err(diagnostics) = rushdino_common::orchestration::validate_plan_graph(graph) {
         let listed: Vec<String> = diagnostics
             .iter()
