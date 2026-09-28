@@ -14,7 +14,9 @@
 //! - a scheduled run keeps binding the revision its template was admitted on,
 //!   is not attributed to the Project, or hangs before its Verifier;
 //! - a scheduled run whose Spec gained an uncovered criterion starts anyway,
-//!   or fails without naming the criterion.
+//!   or fails without naming the criterion;
+//! - a scheduled run fails because its Spec dropped a criterion the source
+//!   Plan covers or marks out of scope.
 use crate::support::{
     spec_flow::{
         approve, create_plan, graph, last_verifier_criteria, start, wait_terminal, Evidence, LOGIN,
@@ -128,7 +130,11 @@ async fn scheduled_runs_bind_the_current_revision() {
     )
     .await;
     let mut jobs = Vec::new();
-    for name in ["nightly login check", "weekly login check"] {
+    for name in [
+        "nightly login check",
+        "weekly login check",
+        "monthly login check",
+    ] {
         let job = h
             .api
             .post(
@@ -142,7 +148,7 @@ async fn scheduled_runs_bind_the_current_revision() {
             .await;
         jobs.push(job["id"].as_str().expect("cron job id").to_owned());
     }
-    let (job, later) = (&jobs[0], &jobs[1]);
+    let (job, later, last) = (&jobs[0], &jobs[1], &jobs[2]);
 
     // r2 rewords a criterion under the same ids: the copy binds r2 and verifies it.
     approve(&h, &a, &conv_a, &LOGIN.replace("30 minutes", "15 minutes")).await;
@@ -199,6 +205,24 @@ async fn scheduled_runs_bind_the_current_revision() {
             .as_str()
             .is_some_and(|e| e.contains("AC-4") && e.contains(&template)),
         "{runs}"
+    );
+
+    // r4 drops AC-3 and AC-4: references to them fall away and the run starts.
+    let dropped = LOGIN.replace("- AC-3: lockouts are audited.\n", "");
+    approve(&h, &a, &conv_a, &dropped).await;
+    let (status, run) = h
+        .api
+        .call(Method::POST, &format!("/api/cron/{last}/run"), None)
+        .await;
+    evidence.record("dropped.run", run.clone());
+    assert_eq!(status, StatusCode::OK, "{run}");
+    let dropped_plan = run["planId"].as_str().expect("scheduled plan").to_owned();
+    let detail = h.api.get(&format!("/api/plans/{dropped_plan}")).await;
+    evidence.record("dropped.plan", detail["graph"]["specs"].clone());
+    assert_eq!(detail["graph"]["specs"][0]["revision"], 4, "{detail}");
+    assert!(
+        detail["graph"]["specs"][0]["outOfScope"].is_null(),
+        "{detail}"
     );
 
     evidence.write(

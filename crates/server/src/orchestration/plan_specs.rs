@@ -15,7 +15,8 @@ async fn project_of(pool: &SqlitePool, conversation: &str) -> Result<Option<Stri
     )
 }
 
-/// Rebinds a scheduled copy to the current approved revisions, then admits it.
+/// Rebinds a scheduled copy to the current approved revisions, dropping
+/// references to criteria they removed, then admits it.
 pub(super) async fn admit_scheduled(
     pool: &SqlitePool,
     specs: &SpecStore,
@@ -24,9 +25,22 @@ pub(super) async fn admit_scheduled(
 ) -> Result<Option<String>> {
     if let Some(project) = project_of(pool, conversation).await? {
         for spec in &mut graph.specs {
-            let current = specs.approved(&project, &spec.slug).await?;
-            if let Some(number) = current.and_then(|r| r.number) {
-                spec.revision = u32::try_from(number).unwrap_or(spec.revision);
+            let Some(current) = specs.approved(&project, &spec.slug).await? else {
+                continue;
+            };
+            let Some(number) = current.number.and_then(|n| u32::try_from(n).ok()) else {
+                continue;
+            };
+            spec.revision = number;
+            let criteria: BTreeSet<String> = current.criteria.into_iter().collect();
+            spec.out_of_scope.retain(|id| criteria.contains(id));
+            let prefix = format!("{}#", spec.slug);
+            for node in &mut graph.nodes {
+                node.covers.retain(|reference| {
+                    reference
+                        .strip_prefix(&prefix)
+                        .is_none_or(|id| criteria.contains(id))
+                });
             }
         }
     }
