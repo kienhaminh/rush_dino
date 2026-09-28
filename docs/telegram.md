@@ -8,14 +8,25 @@ receive messages.
 ## Connect
 
 1. Create a Telegram bot with [BotFather](https://t.me/BotFather).
-2. Open Telegram settings in RushDino and enter its bot token.
-3. Enter the numeric Telegram user IDs allowed to use the bot. These identities
-   are trusted as the local owner and share the owner's memory and history.
-4. Enable Telegram and save. Check the connection status, then send the bot a
-   private text message from an allowed account.
+2. Open Telegram settings in RushDino and save its bot token.
+3. Choose **Open Telegram** in the pairing section, then press **Start** in the
+   bot's private chat. RushDino reads your user ID from Telegram's sender identity
+   and pairs the account automatically. You can also send the displayed
+   `/pair <code>` command to the bot.
+4. Wait for the paired account to appear in Settings, then send a private text
+   message. Choose **Pair Telegram account** to link another trusted account.
+
+Pairing enables the gateway without requiring a numeric user ID. The link carries
+a random code that expires after ten minutes and can be used once. Creating a new
+code replaces the previous pending code. Only private messages can redeem it;
+ordinary messages from unpaired accounts are ignored. Paired accounts are trusted
+as the local owner and share the owner's memory, history and tools. Use **Unpair**
+to revoke an account. Manual user IDs remain available as optional configuration.
 
 Tokens are stored in `credentials.toml`. Settings responses mask them. The
-allowlist and enabled flag live in `config.toml`. Long polling uses outbound
+manual allowlist and enabled flag live in `config.toml`. Pairing records live in
+SQLite; only a hash of the pending code is stored. Replacing the bot token or
+changing the API endpoint requires pairing again. Long polling uses outbound
 connections; it does not require a public webhook endpoint. A bot with an
 existing webhook must have that webhook removed before polling can work.
 
@@ -85,7 +96,8 @@ Open Decisions in the app to respond; each request identifies its conversation.
 
 Disabling Telegram pauses polling and delivery. Pending replies remain stored
 and resume when the same bot is enabled again. Removing an allowed user cancels
-delivery to that user. Polling offsets and accepted updates are stored together,
+delivery to that user unless the account is also paired. Unpairing revokes pairing
+access; a manually allowed account remains authorized. Polling offsets and accepted updates are stored together,
 so receiving the same update again does not start another run.
 
 After a restart, the gateway checks the saved run receipt before replying. If
@@ -101,6 +113,7 @@ Run the offline gateway scenario with:
 ```sh
 cargo test -p rushdino-server --test it telegram_gateway:: -- --nocapture
 cargo test -p rushdino-server --test it telegram_groups:: -- --nocapture
+cargo test -p rushdino-server --test it telegram_pairing:: -- --nocapture
 ```
 
 The scenario uses local Telegram and model fixtures, real server composition
@@ -110,3 +123,7 @@ requires no real bot token or operator credentials.
 The group scenario writes `target/tmp/telegram_groups.json`, covering speaker
 context, topic routing, selective participation, separate transcripts and shared
 memory and knowledge across groups and desktop.
+The pairing scenario writes `target/tmp/telegram_pairing.json`, covering signed
+operator access, automatic sender identification, one-time codes, expiry,
+restart persistence, revocation and bot connection changes. Pairing commands
+are excluded from transcripts and model requests.

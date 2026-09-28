@@ -451,11 +451,6 @@ impl Default for TelegramConfig {
 
 impl TelegramConfig {
     pub fn validate(&self) -> crate::Result<()> {
-        if self.enabled && self.allowed_user_ids.is_empty() && self.allowed_group_ids.is_empty() {
-            return Err(crate::AppError::Validation(
-                "telegram.allowed_user_ids or telegram.allowed_group_ids must contain an allowed destination when Telegram is enabled".to_owned(),
-            ));
-        }
         if self
             .allowed_user_ids
             .iter()

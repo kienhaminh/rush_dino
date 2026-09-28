@@ -34,6 +34,20 @@ func telegramRoundTrip(_ api: APIClient) async throws {
     guard !status.enabled, status.state == "disabled" else {
         throw APIError(message: "telegram: disabled bot returned status \(status.state)")
     }
+    let pairing = try await api.telegramPairingStatus()
+    guard pairing.state == "idle", pairing.pairedUsers.isEmpty else {
+        throw APIError(message: "telegram: fresh pairing state is not idle")
+    }
+    try await api.cancelTelegramPairing()
+    var missingTokenRejected = false
+    do {
+        _ = try await api.createTelegramPairing()
+    } catch let error as APIError where error.statusCode == 400 {
+        missingTokenRejected = true
+    }
+    guard missingTokenRejected else {
+        throw APIError(message: "telegram: pairing accepted a missing bot token")
+    }
 
     try await api.setCredential(.telegramBotToken, value: "123456789:telegram-smoke-secret-123")
     let credentials = try await api.credentials()
@@ -47,7 +61,7 @@ func telegramRoundTrip(_ api: APIClient) async throws {
     }
 
     try await telegramSelectionIsolation(api)
-    print("smoke: Telegram group config, masked token, status, channel isolation, and refreshed input decisions ok")
+    print("smoke: Telegram group config, masked token, pairing API, status, channel isolation, and refreshed input decisions ok")
 }
 
 @MainActor

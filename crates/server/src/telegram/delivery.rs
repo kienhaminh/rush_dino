@@ -2,8 +2,8 @@ use chrono::Utc;
 use rushdino_common::Result;
 
 use super::{
-    connection_fingerprint, status_error, storage, valid_telegram_group_id as valid_group_chat_id,
-    TelegramClient, TelegramGateway,
+    connection_fingerprint, pairing_storage, status_error, storage,
+    valid_telegram_group_id as valid_group_chat_id, TelegramClient, TelegramGateway,
 };
 
 impl TelegramGateway {
@@ -64,10 +64,19 @@ impl TelegramGateway {
                         .allowed_group_ids
                         .contains(&item.chat_id)
             } else {
-                current_config
-                    .telegram
-                    .allowed_user_ids
-                    .contains(&item.user_id)
+                item.user_id > 0
+                    && item.user_id <= 4_503_599_627_370_495
+                    && (current_config
+                        .telegram
+                        .allowed_user_ids
+                        .contains(&item.user_id)
+                        || pairing_storage::is_paired_user(
+                            self.pool.as_ref(),
+                            &fingerprint,
+                            item.bot_id,
+                            item.user_id,
+                        )
+                        .await?)
             };
             if !destination_allowed {
                 storage::cancel_outbox(
