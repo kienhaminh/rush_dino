@@ -51,7 +51,10 @@ struct KeyCap: View {
                 .padding(.top, depth)
             shape.fill(face)
                 .overlay { if let outline { shape.strokeBorder(outline) } }
-                .overlay { InnerEdge(color: highlight, radius: radius, edge: .top) }
+                .overlay {
+                    let inset: CGFloat = outline == nil ? 0 : 1
+                    InnerEdge(color: highlight, radius: radius - inset, edge: .top).padding(inset)
+                }
                 .padding(.bottom, depth)
                 .offset(y: pressed ? depth : 0)
         }
