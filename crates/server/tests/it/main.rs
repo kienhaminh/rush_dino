@@ -18,6 +18,7 @@ mod coding_agent_runs;
 mod coding_agents;
 mod compaction_e2e;
 mod cron_reconcile;
+mod delegate_failures;
 mod delegation_epochs;
 #[cfg(target_os = "macos")]
 mod dictation;

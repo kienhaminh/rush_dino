@@ -7,7 +7,13 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use axum::{extract::State, routing::post, Json, Router};
+use axum::{
+    extract::State,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::post,
+    Json, Router,
+};
 use reqwest::Method;
 use rushdino_common::{
     config::{AuthMethod, Provider, ProviderProfile},
@@ -30,6 +36,8 @@ pub struct Llm {
     pub fail_criteria_with: Arc<Mutex<Option<String>>>,
     /// When set, every tool call carries this id (empty: none) instead of a fresh one.
     pub call_id: Arc<Mutex<Option<String>>>,
+    /// Requests whose system prompt contains this text get HTTP 429.
+    pub rate_limit_system_with: Arc<Mutex<Option<String>>>,
 }
 
 fn text(content: &str) -> String {
@@ -67,7 +75,16 @@ fn plan_reply(llm: &Llm, request: &Value) -> String {
 }
 
 /// Requests without tools are Plan nodes or Knowledge extraction (no facts).
-async fn recorded_llm(State(llm): State<Llm>, Json(body): Json<Value>) -> String {
+async fn recorded_llm(State(llm): State<Llm>, Json(body): Json<Value>) -> Response {
+    let limited = llm.rate_limit_system_with.lock().unwrap().clone();
+    let system = body["messages"][0]["content"].as_str().unwrap_or_default();
+    if limited.is_some_and(|marker| system.contains(&marker)) {
+        return (StatusCode::TOO_MANY_REQUESTS, "slow down").into_response();
+    }
+    recorded_reply(llm, body).await.into_response()
+}
+
+async fn recorded_reply(llm: Llm, body: Value) -> String {
     if body["tools"].as_array().is_none_or(Vec::is_empty) {
         let user = body["messages"]
             .as_array()
