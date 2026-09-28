@@ -10,7 +10,10 @@ struct SegmentedControl<Value: Hashable>: View {
 
     @Environment(\.controlSize) private var controlSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlPreview) private var preview
+    @Environment(\.isEnabled) private var isEnabled
     @Namespace private var puck
+    @State private var pressed = false
 
     var body: some View {
         let metrics = ControlMetrics(controlSize)
@@ -25,9 +28,23 @@ struct SegmentedControl<Value: Hashable>: View {
                         Text(title(option))
                     }
                 }
-                .buttonStyle(SegmentButtonStyle(selected: option == selection, metrics: metrics, puck: puck))
+                .buttonStyle(SegmentButtonStyle(selected: option == selection, metrics: metrics) { pressed = $0 })
+                .matchedGeometryEffect(id: option, in: puck, isSource: true)
                 .accessibilityAddTraits(option == selection ? .isSelected : [])
             }
+        }
+        .background {
+            KeyCap(
+                face: Theme.key,
+                highlight: Theme.keyHighlight,
+                lip: Theme.keyLip,
+                outline: Theme.borderStrong,
+                radius: metrics.radius,
+                depth: metrics.depth,
+                pressed: pressed || preview == .pressed
+            )
+            .matchedGeometryEffect(id: selection, in: puck, isSource: false)
+            .opacity(isEnabled ? 1 : 0.45)
         }
         .padding(2)
         .background { Well(radius: metrics.radius + 2, outline: Theme.borderStrong) }
@@ -46,10 +63,10 @@ extension SegmentedControl where Value: CaseIterable, Value.AllCases == [Value] 
 private struct SegmentButtonStyle: ButtonStyle {
     let selected: Bool
     let metrics: ControlMetrics
-    let puck: Namespace.ID
+    let onPress: (Bool) -> Void
 
     func makeBody(configuration: Configuration) -> some View {
-        SegmentBody(configuration: configuration, selected: selected, metrics: metrics, puck: puck)
+        SegmentBody(configuration: configuration, selected: selected, metrics: metrics, onPress: onPress)
     }
 }
 
@@ -57,7 +74,7 @@ private struct SegmentBody: View {
     let configuration: ButtonStyleConfiguration
     let selected: Bool
     let metrics: ControlMetrics
-    let puck: Namespace.ID
+    let onPress: (Bool) -> Void
 
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.controlPreview) private var preview
@@ -75,22 +92,11 @@ private struct SegmentBody: View {
             .frame(maxWidth: .infinity, minHeight: metrics.height - 2)
             .offset(y: selected && pressed ? depth : 0)
             .padding(.bottom, depth)
-            .background {
-                if selected {
-                    KeyCap(
-                        face: Theme.key,
-                        highlight: Theme.keyHighlight,
-                        lip: Theme.keyLip,
-                        outline: Theme.borderStrong,
-                        radius: metrics.radius,
-                        depth: depth,
-                        pressed: pressed
-                    )
-                    .matchedGeometryEffect(id: "puck", in: puck)
-                }
-            }
             .opacity(isEnabled ? 1 : 0.45)
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
+            .onChange(of: configuration.isPressed) { _, isPressed in
+                if selected { onPress(isPressed) }
+            }
     }
 }
