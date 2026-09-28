@@ -1,0 +1,11 @@
+# Dictation
+
+The macOS composer has a microphone button for speech-to-text. Connect an OpenAI OAuth profile in Settings and install Codex CLI before using it. Click the microphone, allow microphone access when macOS asks, then speak. Click Stop to finish recognition and edit the resulting draft. Sending remains a separate action.
+
+Dictation appends to the text already in the composer. Editing and Send are paused while recognition is active so late transcript updates cannot overwrite an edit. Changing the conversation, project or channel cancels capture; stale events cannot update the next conversation. Errors preserve the recognized draft. A recording is limited to five minutes.
+
+The native app requests microphone permission only after an explicit click. A hidden, ephemeral WKWebView captures audio and creates a WebRTC peer. Its fixed page comes from the local RushDino server; the native app signs page and WebSocket requests. Neither the OpenAI credential nor the local API secret is passed into JavaScript. Audio goes to OpenAI through WebRTC; dictated text appears in the composer without starting an agent run or playing assistant speech.
+
+The server uses the connected RushDino OpenAI OAuth profile with an isolated, ephemeral Codex app-server session. On macOS, Seatbelt confines the helper, tools are disabled, all server-originated RPC requests are rejected, and only user-role transcripts are accepted. Stop ends microphone capture immediately, sends Codex an explicit session-close signal and allows up to eight seconds for transcript completion. If the last phrase remains unconfirmed, the app preserves the draft and reports the error. The helper's process group is stopped when the session finishes, fails, times out or disconnects. At most two sessions can be active at once.
+
+This integration uses the experimental Codex V3 WebRTC protocol. V3 requires audio output internally; the hidden peer keeps remote playback muted and accepts only user transcript text. The modality constraint is enforced in [Codex’s realtime implementation](https://github.com/openai/codex/blob/main/codex-rs/core/src/realtime_conversation.rs). Codex protocol changes, account permissions and provider quotas can affect availability. The reproducible checks and captured evidence are in [the dictation research directory](research/oauth-dictation/README.md).

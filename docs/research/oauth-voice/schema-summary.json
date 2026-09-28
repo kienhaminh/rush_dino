@@ -1,0 +1,88 @@
+{
+  "checked_at": "2026-09-28T09:13:04.608507+00:00",
+  "codex_version": "codex-cli 0.157.1",
+  "base_commit": "f836c8a6658b0265f97ff2d9b56bdfd0360c59f0",
+  "stable_realtime_methods": [],
+  "experimental_realtime_methods": [
+    "thread/realtime/start",
+    "thread/realtime/appendAudio",
+    "thread/realtime/appendText",
+    "thread/realtime/appendSpeech",
+    "thread/realtime/stop",
+    "thread/realtime/listVoices"
+  ],
+  "schemas": {
+    "ThreadRealtimeStartParams.json": {
+      "description": "EXPERIMENTAL - start a thread-scoped realtime session.",
+      "required": [
+        "outputModality",
+        "threadId"
+      ],
+      "properties": [
+        "backendReasoningStatus",
+        "clientManagedHandoffs",
+        "codexResponseHandoffChannelPrefixes",
+        "codexResponseHandoffMode",
+        "codexResponseItemPrefix",
+        "codexResponsesAsItems",
+        "delegationAckFiller",
+        "flushTranscriptTailOnSessionEnd",
+        "includeStartupContext",
+        "initialItems",
+        "model",
+        "outputModality",
+        "prompt",
+        "realtimeEndInstructions",
+        "realtimeSessionId",
+        "realtimeStartInstructions",
+        "threadId",
+        "transport",
+        "version",
+        "voice"
+      ]
+    },
+    "ThreadRealtimeAppendAudioParams.json": {
+      "description": "EXPERIMENTAL - append audio input to thread realtime.",
+      "required": [
+        "audio",
+        "threadId"
+      ],
+      "properties": [
+        "audio",
+        "threadId"
+      ]
+    },
+    "ThreadRealtimeAppendTextParams.json": {
+      "description": "EXPERIMENTAL - append text input to thread realtime.",
+      "required": [
+        "text",
+        "threadId"
+      ],
+      "properties": [
+        "role",
+        "text",
+        "threadId"
+      ]
+    },
+    "ThreadRealtimeOutputAudioDeltaNotification.json": {
+      "description": "EXPERIMENTAL - streamed output audio emitted by thread realtime.",
+      "required": [
+        "audio",
+        "threadId"
+      ],
+      "properties": [
+        "audio",
+        "threadId"
+      ]
+    },
+    "ThreadRealtimeStopParams.json": {
+      "description": "EXPERIMENTAL - stop thread realtime.",
+      "required": [
+        "threadId"
+      ],
+      "properties": [
+        "threadId"
+      ]
+    }
+  }
+}

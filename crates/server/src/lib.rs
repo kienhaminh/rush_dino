@@ -1,8 +1,10 @@
 pub mod antigravity_images;
 pub mod approval_gate;
 mod chat_broadcast;
+mod codex_dictation;
 mod codex_image_service;
 mod codex_images;
+mod codex_oauth;
 pub mod coding_agents;
 pub mod commands;
 pub mod cron_runtime;
@@ -122,6 +124,12 @@ pub async fn build_app_with_state(
         )
         .route("/api/chat", post(routes::chat::chat))
         .route("/api/ws/chat", get(ws::ws_chat))
+        .route("/api/ws/dictation", get(routes::dictation::socket))
+        .route("/api/dictation/client", get(routes::dictation::client))
+        .route(
+            "/api/dictation/capabilities",
+            get(routes::dictation::capabilities),
+        )
         .route(
             "/api/conversations",
             get(routes::conversations::list_conversations)

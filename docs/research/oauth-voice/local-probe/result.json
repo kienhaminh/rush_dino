@@ -1,0 +1,41 @@
+{
+  "live": false,
+  "version": "v3",
+  "microphone_used": false,
+  "api_key_used": false,
+  "status": "passed",
+  "voice_catalog": {
+    "voices": {
+      "v1": [
+        "juniper",
+        "maple",
+        "spruce",
+        "ember",
+        "vale",
+        "breeze",
+        "arbor",
+        "sol",
+        "cove"
+      ],
+      "v2": [
+        "alloy",
+        "ash",
+        "ballad",
+        "coral",
+        "echo",
+        "sage",
+        "shimmer",
+        "verse",
+        "marin",
+        "cedar"
+      ],
+      "defaultV1": "cove",
+      "defaultV2": "marin"
+    }
+  },
+  "local_protocol_supported": true,
+  "event_methods": [
+    "remoteControl/status/changed"
+  ],
+  "process_stopped": true
+}

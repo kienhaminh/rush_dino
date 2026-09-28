@@ -3,22 +3,16 @@ mod protocol;
 
 use std::path::Path;
 
+use crate::codex_oauth::CodexOAuthAuth;
 use rushdino_common::{
     provider_failure::{ProviderErrorKind, ProviderFailure},
     AppError, Result,
 };
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) struct CodexImageAuth {
-    pub access_token: String,
-    pub account_id: String,
-    pub plan_type: Option<String>,
-}
-
 #[cfg(target_os = "macos")]
 pub(crate) async fn generate(
     binary: &Path,
-    auth: CodexImageAuth,
+    auth: CodexOAuthAuth,
     prompt: &str,
     resolution: &str,
     aspect_ratio: Option<&str>,
@@ -212,7 +206,7 @@ pub(crate) async fn generate(
 #[cfg(not(target_os = "macos"))]
 pub(crate) async fn generate(
     _binary: &Path,
-    _auth: CodexImageAuth,
+    _auth: CodexOAuthAuth,
     _prompt: &str,
     _resolution: &str,
     _aspect_ratio: Option<&str>,
@@ -224,7 +218,7 @@ pub(crate) async fn generate(
 async fn run_protocol(
     stdin: tokio::process::ChildStdin,
     stdout: tokio::process::ChildStdout,
-    auth: &CodexImageAuth,
+    auth: &CodexOAuthAuth,
     prompt: &str,
     resolution: &str,
     aspect_ratio: Option<&str>,

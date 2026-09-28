@@ -1,0 +1,17 @@
+{
+  "epoch" : {
+    "epochId" : "epoch_f10577f3891941a68c2f8715ac5f1900",
+    "pendingChanges" : false
+  },
+  "killSwitch" : {
+    "engagedBy" : "operator:desktop",
+    "releasedAt" : "2026-09-28T11:46:37.384088+00:00"
+  },
+  "spend" : {
+    "day" : "2026-09-28",
+    "globalCapUsd" : null,
+    "projectCapTokens" : 1000,
+    "projectCapUsd" : 0.5,
+    "usedUsd" : 0
+  }
+}

@@ -18,6 +18,8 @@ mod coding_agents;
 mod compaction_e2e;
 mod cron_reconcile;
 mod delegation_epochs;
+#[cfg(target_os = "macos")]
+mod dictation;
 mod epoch_diff;
 mod experiment_stop;
 mod experiment_trials;

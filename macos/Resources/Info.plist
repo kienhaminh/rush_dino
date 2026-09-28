@@ -13,6 +13,7 @@
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>RushDino uses your microphone only when you start dictation to add speech to your draft.</string>
   <key>NSHumanReadableCopyright</key><string>Copyright © 2026 RushDino. All rights reserved.</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSAppTransportSecurity</key>

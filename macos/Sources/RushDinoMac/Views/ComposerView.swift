@@ -16,7 +16,7 @@ struct ComposerView: View {
 
     private var canSend: Bool {
         !store.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !store.isSending && store.booted
+            && !store.isSending && !store.dictationController.isActive && store.booted
     }
 
     var body: some View {
@@ -33,6 +33,7 @@ struct ComposerView: View {
                     .scrollContentBackground(.hidden)
                     .scrollIndicators(.never)
                     .focused(focused)
+                    .disabled(store.dictationController.isActive)
                     .onKeyPress(.return, phases: .down) { press in
                         handleReturn(press)
                     }
@@ -43,6 +44,22 @@ struct ComposerView: View {
             .padding(.horizontal, 12)
             .padding(.top, 10)
             .padding(.bottom, 6)
+
+            if let status = store.dictationController.phase.statusMessage {
+                HStack(spacing: 6) {
+                    if store.dictationController.phase.isActive {
+                        Image(systemName: store.dictationController.phase == .listening ? "waveform" : "mic")
+                            .foregroundStyle(Theme.accent)
+                    }
+                    Text(status)
+                        .foregroundStyle(store.dictationController.phase.isActive ? Theme.textMuted : Theme.danger)
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                }
+                .font(.system(size: Theme.secondary))
+                .padding(.horizontal, 14)
+                .padding(.bottom, 8)
+            }
 
             Rectangle()
                 .fill(Theme.border)
@@ -58,6 +75,7 @@ struct ComposerView: View {
                     .opacity(canSend || store.canStopRun ? 1 : 0)
                     .lineLimit(1)
                 profilePicker
+                dictationButton
                 sendButton
             }
             .padding(.horizontal, 10)
@@ -68,7 +86,18 @@ struct ComposerView: View {
         .overlay(RoundedRectangle(cornerRadius: Theme.Radius.lg).stroke(Theme.borderStrong))
         .frame(maxWidth: Theme.column)
         .frame(maxWidth: .infinity)
+        .overlay(alignment: .bottomTrailing) {
+            if store.dictationController.hasPeerView {
+                DictationPeerView(controller: store.dictationController)
+                    .frame(width: 1, height: 1)
+                    .clipped()
+                    .opacity(0.01)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
         .onAppear { focused.wrappedValue = true }
+        .onDisappear { store.cancelDictation() }
         .fileImporter(
             isPresented: $showFileImporter,
             allowedContentTypes: [.item],
@@ -102,8 +131,34 @@ struct ComposerView: View {
         .buttonStyle(.secondarySquare)
         .menuIndicator(.hidden)
         .fixedSize()
-        .disabled(!store.booted || store.isSending)
+        .disabled(!store.booted || store.isSending || store.dictationController.isActive)
         .hoverHint("Add skill or file")
+    }
+
+    @ViewBuilder private var dictationButton: some View {
+        switch store.dictationController.phase {
+        case .listening:
+            Button(action: store.stopDictation) {
+                Image(systemName: "stop.fill").font(.system(size: 11, weight: .bold))
+            }
+            .buttonStyle(.secondarySquare)
+            .help("Stop dictation")
+        case .finalizing:
+            ProgressView().controlSize(.small).frame(width: 30, height: 28)
+        case .requestingPermission, .checkingAvailability, .loading, .connecting:
+            Button(action: store.cancelDictation) {
+                Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
+            }
+            .buttonStyle(.secondarySquare)
+            .help("Cancel dictation startup")
+        case .idle, .error:
+            Button(action: store.startDictation) {
+                Image(systemName: "mic").font(.system(size: 12, weight: .semibold))
+            }
+            .buttonStyle(.secondarySquare)
+            .help("Start dictation")
+            .disabled(!store.booted || store.isSending || store.chatBusy)
+        }
     }
 
     private var sendButton: some View {

@@ -1,0 +1,42 @@
+{
+  "agent_runs": 0,
+  "events": [
+    {
+      "sdp": "v=0\r\nfixture-answer",
+      "type": "answer"
+    },
+    {
+      "is_final": false,
+      "text": "Xin ",
+      "type": "transcript"
+    },
+    {
+      "is_final": false,
+      "text": "Xin chào.",
+      "type": "transcript"
+    },
+    {
+      "is_final": true,
+      "text": "Xin chào.",
+      "type": "transcript"
+    },
+    {
+      "is_final": false,
+      "text": "Xin chào. Gửi ",
+      "type": "transcript"
+    },
+    {
+      "is_final": false,
+      "text": "Xin chào. Gửi bản nháp.",
+      "type": "transcript"
+    },
+    {
+      "is_final": true,
+      "text": "Xin chào. Gửi bản nháp.",
+      "type": "transcript"
+    },
+    {
+      "type": "finished"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "functional_input_recognition": true,
+  "source": "live-audio/result.json",
+  "user_transcript": " Hello Rush Dino",
+  "user_role_explicit": true,
+  "normalized_phrase_match": true,
+  "exact_phrase_match": false,
+  "exact_difference": "leading space, brand word spacing and omitted punctuation",
+  "assistant_events_present_and_excluded": true,
+  "input_sent_only_as_webrtc_audio": true,
+  "no_tools_or_handoffs": true,
+  "probe_cleanup_metadata_limitation": "browser_stopped was measured after Playwright context had exited; the probe source was corrected; production E2E provides separate cleanup evidence"
+}

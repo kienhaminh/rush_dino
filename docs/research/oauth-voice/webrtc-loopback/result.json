@@ -1,0 +1,26 @@
+{
+  "live": false,
+  "version": "v3",
+  "transport": "webrtc",
+  "microphone_used": false,
+  "synthetic_silent_input": true,
+  "api_key_used": false,
+  "status": "failed",
+  "sdp_answer_received": false,
+  "peer_connected": false,
+  "audio_received": false,
+  "codex_version": "codex-cli 0.157.1",
+  "offer": {
+    "audio": true,
+    "events_data_channel": true,
+    "opus": true,
+    "direction": "sendrecv",
+    "ice_dtls": true,
+    "candidate_count": 2
+  },
+  "browser_version": "154.0.8037.57",
+  "local_peer_supported": true,
+  "ephemeral_auth_file_absent": true,
+  "browser_stopped": true,
+  "error": "Timeout 10000ms exceeded."
+}
