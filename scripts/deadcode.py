@@ -76,7 +76,7 @@ def unused_exports():
     texts = {path: (ROOT / path).read_text(errors="ignore") for path in sources}
     tokens = collections.Counter(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", "\n".join(texts.values())))
     item = re.compile(
-        r"^\s*pub(?:\([^)]*\))?\s+(?:async\s+)?(?:const\s+)?(fn|struct|enum|const|static|type|trait|mod)\s+([A-Za-z_][A-Za-z0-9_]*)",
+        r"^[ \t]*pub(?:\([^)]*\))?\s+(?:async\s+)?(?:const\s+)?(fn|struct|enum|const|static|type|trait|mod)\s+([A-Za-z_][A-Za-z0-9_]*)",
         re.M,
     )
     found = []
@@ -109,7 +109,7 @@ def unused_scripts():
     for entry in entries:
         needle = Path(entry).name if Path(entry).suffix else entry
         hits = subprocess.run(
-            ["git", "grep", "-l", "-F", needle, "--", ".", ":!%s" % entry, ":!Cargo.lock"],
+            ["git", "grep", "-l", "-F", needle, "--", ".", ":!%s" % entry, ":!Cargo.lock", ":!.config/deadcode.toml"],
             cwd=ROOT,
             capture_output=True,
             text=True,
