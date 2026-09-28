@@ -150,6 +150,7 @@ async fn codex_failures_never_return_text_as_an_image_or_switch_to_gemini() {
     for mode in [
         "no_image",
         "quota",
+        "image_then_quota",
         "bad_image",
         "truncated_png",
         "saved_path",
@@ -167,8 +168,21 @@ async fn codex_failures_never_return_text_as_an_image_or_switch_to_gemini() {
                 "provider": "codex", "prompt": "dinosaur", "filename": "failure"
             }))
             .await
-            .unwrap_err()
-            .to_string();
+            .unwrap_err();
+        if matches!(mode, "quota" | "auth_error") {
+            assert!(
+                matches!(&error, rushdino_common::AppError::ProviderFailed(failure)
+                if failure.kind == if mode == "quota" { rushdino_common::provider_failure::ProviderErrorKind::RateLimited }
+                else { rushdino_common::provider_failure::ProviderErrorKind::Rejected }),
+                "{error}"
+            );
+        } else {
+            assert!(
+                !matches!(&error, rushdino_common::AppError::ProviderFailed(_)),
+                "{error}"
+            );
+        }
+        let error = error.to_string();
         assert!(
             !error.contains(&oauth_token()),
             "credential leaked for {mode}"
@@ -228,7 +242,7 @@ async fn expired_oauth_requires_reconnection_without_starting_image_worker() {
         .get("image")
         .unwrap()
         .execute(json!({
-            "prompt": "dinosaur", "filename": "expired"
+            "provider": "codex", "prompt": "dinosaur", "filename": "expired"
         }))
         .await
         .unwrap_err()

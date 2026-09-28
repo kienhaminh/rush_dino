@@ -88,5 +88,11 @@ elif MODE == 'oversized':
 elif MODE != 'missing_image': path.write_bytes(png)
 if MODE == 'duplicate_artifact': (directory/'probe_image_124.png').write_bytes(png)
 step('DONE')
+if MODE == 'image_then_stderr_quota':
+    print('RESOURCE_EXHAUSTED quota', file=sys.stderr, flush=True)
+    sys.exit(1)
+if MODE == 'image_then_quota':
+    result('ERROR', 'RESOURCE_EXHAUSTED quota')
+    sys.exit(0)
 if MODE == 'duplicate_generation': step('ACTIVE',index=4)
 result()

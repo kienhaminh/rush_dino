@@ -19,7 +19,6 @@ pub const SKILL_PATHS: &[&str] = &[
     "skill-creator/scripts/run_eval.py",
     "skill-creator/scripts/run_loop.py",
     "skill-creator/scripts/utils.py",
-    "image-generator/SKILL.md",
     "rushdino-cli/SKILL.md",
 ];
 
@@ -35,6 +34,8 @@ pub const EMBEDDED_SKILL_FILES: &[(&str, &str)] = embedded![
     "NOTICE.md",
     "plan-orchestration/SKILL.md",
     "agent-generator/SKILL.md",
+    "image-generator/SKILL.md",
+    "image-generator/evals/suite.json",
     "code-review/SKILL.md",
     "code-review/evals/suite.json",
     "codebase-design/SKILL.md",
@@ -73,6 +74,7 @@ pub const EMBEDDED_SKILL_FILES: &[(&str, &str)] = embedded![
 
 /// Embedded skills that ship a Suite at `<name>/evals/suite.json`.
 pub const SUITE_SKILLS: &[&str] = &[
+    "image-generator",
     "code-review",
     "codebase-design",
     "diagnosing-bugs",

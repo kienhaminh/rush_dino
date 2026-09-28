@@ -14,6 +14,9 @@ use crate::{
     tools::bash::current_tool_execution_context,
 };
 
+#[path = "image_routing.rs"]
+mod routing;
+
 pub struct ImageTool {
     api_key: Option<String>,
     images_dir: PathBuf,
@@ -58,11 +61,10 @@ impl Tool for ImageTool {
     }
 
     fn description(&self) -> &str {
-        "Generate an image from a text prompt. Automatically uses connected OpenAI OAuth \
-        through Codex CLI, otherwise Gemini. Set provider to codex, gemini, or antigravity to choose explicitly. \
-        Antigravity uses the signed-in Antigravity CLI account. \
-        Saves the result as a PNG under ~/.rushdino/documents/images/ \
-        and returns the file path."
+        "Generate one image from a text prompt. Auto tries OpenAI OAuth through Codex, \
+        then Antigravity Google sign-in, then a Gemini API key when a backend is unavailable \
+        or denies auth/quota. Explicit codex, antigravity, or gemini stays on that provider. \
+        Returns the provider and saved image path. Use the image-generator skill for parameters."
     }
 
     fn parameters(&self) -> Value {
@@ -72,7 +74,7 @@ impl Tool for ImageTool {
                 "provider": {
                     "type": "string",
                     "enum": ["auto", "codex", "gemini", "antigravity"],
-                    "description": "auto prefers OpenAI OAuth through installed Codex CLI; otherwise Gemini. antigravity uses installed agy with its Google sign-in. Errors do not switch providers."
+                    "description": "auto tries codex, antigravity, then gemini on unavailable, authentication or quota failures. Explicit providers never switch. Timeouts, invalid outputs and permission failures stop the call."
                 },
                 "prompt": {
                     "type": "string",
@@ -144,62 +146,20 @@ impl Tool for ImageTool {
             .get("provider")
             .and_then(Value::as_str)
             .unwrap_or("auto");
-        let use_codex = match provider {
-            "codex" => true,
-            "gemini" | "antigravity" => false,
-            "auto" => match &self.image_broker {
-                Some(broker) => broker.codex_image_available().await?,
-                None => false,
-            },
-            _ => return Err(AppError::Validation("invalid image provider".to_owned())),
-        };
-        if use_codex || provider == "antigravity" {
-            let antigravity = provider == "antigravity";
-            let broker = self.image_broker.as_ref().ok_or_else(|| {
-                AppError::Agent(if antigravity {
-                    "Install Antigravity CLI and sign in with Google to create images".into()
-                } else {
-                    "Connect OpenAI OAuth in Settings to create images with Codex".into()
-                })
-            })?;
-            let request = ImageGenerationRequest {
-                prompt: prompt.to_owned(),
-                resolution: resolution.to_owned(),
-                aspect_ratio: aspect_ratio.map(str::to_owned),
-                run_id: current_tool_execution_context().and_then(|context| context.run_id),
-            };
-            let bytes = if antigravity {
-                broker.generate_antigravity_image(request).await?
-            } else {
-                broker.generate_codex_image(request).await?
-            };
-            let output = self.output_path(filename)?;
-            tokio::fs::write(&output, bytes).await?;
-            if let Some(usage_store) = &self.usage_store {
-                usage_store
-                    .record(
-                        if antigravity { "antigravity" } else { "codex" },
-                        "image_generation",
-                        None,
-                    )
-                    .await;
-            }
-            return Ok(format!(
-                "Provider: {}\nImage saved: {}",
-                if antigravity {
-                    "Antigravity (Google sign-in)"
-                } else {
-                    "Codex (OpenAI OAuth)"
-                },
-                output.display()
-            ));
+        if !matches!(provider, "auto" | "codex" | "antigravity" | "gemini") {
+            return Err(AppError::Validation("invalid image provider".into()));
         }
-        let api_key = self.api_key.as_deref().map(str::trim).filter(|key| !key.is_empty())
-            .ok_or_else(|| AppError::Validation("OpenAI OAuth unavailable; GEMINI_API_KEY missing. Connect OpenAI or set the Gemini key in Settings.".to_owned()))?;
-        let output_path = self.output_path(filename)?;
-
-        self.generate_gemini(api_key, prompt, resolution, aspect_ratio, output_path)
-            .await
+        let request = ImageGenerationRequest {
+            prompt: prompt.to_owned(),
+            resolution: resolution.to_owned(),
+            aspect_ratio: aspect_ratio.map(str::to_owned),
+            run_id: current_tool_execution_context().and_then(|context| context.run_id),
+        };
+        if provider == "auto" {
+            self.generate_auto(&request, filename).await
+        } else {
+            self.generate_provider(provider, &request, filename).await
+        }
     }
 }
 
@@ -321,13 +281,10 @@ impl ImageTool {
             return Err(AppError::Agent("no image returned by model".to_owned()));
         }
 
-        let mut result = text_lines.join("\n");
-        if !result.is_empty() {
-            result.push('\n');
-        }
-        result.push_str(&format!("Image saved: {}", output_path.display()));
-
-        Ok(result)
+        let mut lines = vec!["Provider: Gemini (API key)".to_owned()];
+        lines.extend(text_lines);
+        lines.push(format!("Image saved: {}", output_path.display()));
+        Ok(lines.join("\n"))
     }
 }
 

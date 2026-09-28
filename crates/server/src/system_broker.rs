@@ -361,10 +361,13 @@ impl SystemBroker for LocalSystemBroker {
     ) -> Result<Vec<u8>> {
         self.refuse_command_task(request.run_id.as_deref(), "image")
             .await?;
-        let service = self
-            .codex_images
-            .as_ref()
-            .ok_or_else(|| AppError::Agent("Codex image service is unavailable".to_owned()))?;
+        let service = self.codex_images.as_ref().ok_or_else(|| {
+            AppError::ProviderFailed(rushdino_common::provider_failure::ProviderFailure {
+                kind: rushdino_common::provider_failure::ProviderErrorKind::Unavailable,
+                http_status: None,
+                message: "Codex image service is unavailable".into(),
+            })
+        })?;
         self.safety
             .kill_switch
             .guard(service.generate(&self.coding_agents, request))
@@ -382,10 +385,7 @@ impl SystemBroker for LocalSystemBroker {
             .guard(async {
                 let _active = self.antigravity_active.lock().await;
                 let binary = self.coding_agents.locate_antigravity().ok_or_else(|| {
-                    AppError::Agent(
-                        "Antigravity CLI (agy) is required; install it and sign in with Google"
-                            .into(),
-                    )
+                    crate::antigravity_images::unavailable("requires installed Antigravity CLI (agy); install it and sign in with Google")
                 })?;
                 let auth = self
                     .coding_agents

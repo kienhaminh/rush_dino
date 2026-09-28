@@ -7,7 +7,10 @@ use tokio::{
     process::{ChildStdin, ChildStdout},
 };
 
-use rushdino_common::{AppError, Result};
+use rushdino_common::{
+    provider_failure::{ProviderErrorKind, ProviderFailure},
+    AppError, Result,
+};
 
 const MAX_JSON_LINE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_BUFFERED_NOTIFICATIONS: usize = 1024;
@@ -42,7 +45,13 @@ impl Client {
     pub(super) async fn request(&mut self, method: &str, params: Value) -> Result<Value> {
         self.request_inner(method, params)
             .await
-            .map_err(|error| AppError::Agent(format!("Codex image request {method}: {error}")))
+            .map_err(|error| match error {
+                AppError::ProviderFailed(mut failure) => {
+                    failure.message = format!("Codex image request {method}: {}", failure.message);
+                    AppError::ProviderFailed(failure)
+                }
+                other => AppError::Agent(format!("Codex image request {method}: {other}")),
+            })
     }
 
     async fn request_inner(&mut self, method: &str, params: Value) -> Result<Value> {
@@ -113,6 +122,9 @@ impl Client {
                         continue;
                     }
                     if item["failure"].is_object() {
+                        if image.is_some() {
+                            return Err(incomplete_image());
+                        }
                         return Err(
                             if item["failure"]["type"].as_str() == Some("usageLimitExceeded") {
                                 quota_exceeded()
@@ -139,6 +151,9 @@ impl Client {
                         continue;
                     }
                     if params["turn"]["status"].as_str() != Some("completed") {
+                        if image.is_some() {
+                            return Err(incomplete_image());
+                        }
                         return Err(turn_error(&params["turn"]["error"]));
                     }
                     let image = image.as_deref().ok_or_else(|| {
@@ -153,7 +168,11 @@ impl Client {
                         && params["turnId"].as_str() == Some(turn_id)
                         && is_unauthorized(&params["error"])
                     {
-                        return Err(reconnect());
+                        return Err(if image.is_some() {
+                            incomplete_image()
+                        } else {
+                            reconnect()
+                        });
                     }
                 }
                 "item/started" => {
@@ -337,6 +356,12 @@ fn turn_error(value: &Value) -> AppError {
     AppError::Agent("Codex image generation turn failed".to_owned())
 }
 
+fn incomplete_image() -> AppError {
+    AppError::Agent(
+        "Codex image generation failed after producing image data; request not repeated".into(),
+    )
+}
+
 fn failed() -> AppError {
     AppError::Agent("Codex image generation failed; reconnect OpenAI and try again".to_owned())
 }
@@ -346,12 +371,19 @@ fn unsupported_action() -> AppError {
 }
 
 fn reconnect() -> AppError {
-    AppError::Agent(
-        "Codex image generation needs a refreshed OpenAI connection; reconnect and try again"
-            .to_owned(),
-    )
+    AppError::ProviderFailed(ProviderFailure {
+        kind: ProviderErrorKind::Rejected,
+        http_status: Some(401),
+        message:
+            "Codex image generation needs a refreshed OpenAI connection; reconnect and try again"
+                .into(),
+    })
 }
 
 fn quota_exceeded() -> AppError {
-    AppError::Agent("Codex image generation quota exceeded".to_owned())
+    AppError::ProviderFailed(ProviderFailure {
+        kind: ProviderErrorKind::RateLimited,
+        http_status: Some(429),
+        message: "Codex image generation quota exceeded".into(),
+    })
 }

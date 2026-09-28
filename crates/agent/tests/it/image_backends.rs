@@ -1,22 +1,73 @@
-//! Failure cases: explicit Gemini calls enter Codex, auto falls back after a
-//! Codex failure, invalid inputs launch a worker, or legacy Gemini output is lost.
+//! Failure cases: wrong order, repeated generation, lost parameters, explicit
+//! provider switches, unsafe fallback, invalid inputs launching workers, missing skill.
 
-use std::sync::{
-    atomic::{AtomicUsize, Ordering},
-    Arc,
-};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use axum::{extract::State, routing::post, Json, Router};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use rushdino_agent::{
     system_broker::ImageGenerationRequest, tools::image::ImageTool, InputRequest,
     InputRequestResult, ShellExecRequest, ShellExecResult, SystemBroker, Tool,
 };
-use rushdino_common::{AppError, Result};
+use rushdino_common::{
+    provider_failure::{ProviderErrorKind, ProviderFailure},
+    AppError, HaltReason, RefusalKind, Result,
+};
 use serde_json::{json, Value};
 
+const PNG: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jYZkAAAAASUVORK5CYII=";
+
+#[derive(Clone, Copy)]
+enum Outcome {
+    Success,
+    Missing,
+    Auth,
+    Quota,
+    Halted,
+    Refused,
+    Timeout,
+    InvalidOutput,
+    Rejected,
+}
+
+impl Outcome {
+    fn result(self) -> Result<Vec<u8>> {
+        let (kind, http_status, message) = match self {
+            Self::Success => return Ok(STANDARD.decode(PNG).unwrap()),
+            Self::Missing => (ProviderErrorKind::Unavailable, None, "CLI unavailable"),
+            Self::Auth => (ProviderErrorKind::Rejected, Some(401), "sign-in required"),
+            Self::Quota => (ProviderErrorKind::RateLimited, Some(429), "quota exhausted"),
+            Self::Timeout => (ProviderErrorKind::Timeout, None, "request timed out"),
+            Self::Rejected => (ProviderErrorKind::Rejected, Some(400), "request rejected"),
+            Self::InvalidOutput => {
+                return Err(AppError::Agent(
+                    "invalid image or tool guard failure".into(),
+                ))
+            }
+            Self::Halted => return Err(AppError::Halted(HaltReason::KillSwitch, "stopped".into())),
+            Self::Refused => {
+                return Err(AppError::Refused {
+                    kind: RefusalKind::Invalid,
+                    code: "blocked",
+                    message: "denied".into(),
+                })
+            }
+        };
+        Err(AppError::ProviderFailed(ProviderFailure {
+            kind,
+            http_status,
+            message: message.into(),
+        }))
+    }
+}
+
 struct Broker {
-    calls: AtomicUsize,
+    codex_connected: bool,
+    codex: Outcome,
+    antigravity: Outcome,
+    calls: Arc<Mutex<Vec<String>>>,
 }
 
 #[async_trait]
@@ -31,112 +82,267 @@ impl SystemBroker for Broker {
         value
     }
     async fn codex_image_available(&self) -> Result<bool> {
-        Ok(true)
+        Ok(self.codex_connected)
     }
-    async fn generate_codex_image(&self, _: ImageGenerationRequest) -> Result<Vec<u8>> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        Err(AppError::Agent("Codex quota exhausted".to_owned()))
+    async fn generate_codex_image(&self, request: ImageGenerationRequest) -> Result<Vec<u8>> {
+        self.record("codex", request);
+        self.codex.result()
+    }
+    async fn generate_antigravity_image(&self, request: ImageGenerationRequest) -> Result<Vec<u8>> {
+        self.record("antigravity", request);
+        self.antigravity.result()
     }
 }
 
-async fn gemini(State(calls): State<Arc<AtomicUsize>>, Json(body): Json<Value>) -> Json<Value> {
+impl Broker {
+    fn record(&self, backend: &str, request: ImageGenerationRequest) {
+        assert_eq!(request.prompt, "orange dinosaur");
+        assert_eq!(request.resolution, "2K");
+        assert_eq!(request.aspect_ratio.as_deref(), Some("16:9"));
+        self.calls.lock().unwrap().push(backend.into());
+    }
+}
+
+async fn gemini(
+    State(calls): State<Arc<Mutex<Vec<String>>>>,
+    Json(body): Json<Value>,
+) -> Json<Value> {
     assert_eq!(body["contents"][0]["parts"][0]["text"], "orange dinosaur");
-    calls.fetch_add(1, Ordering::SeqCst);
+    assert_eq!(body["generationConfig"]["imageConfig"]["imageSize"], "2K");
+    assert_eq!(
+        body["generationConfig"]["imageConfig"]["aspectRatio"],
+        "16:9"
+    );
+    calls.lock().unwrap().push("gemini".into());
     Json(json!({"candidates":[{"content":{"parts":[{"inlineData":{
-        "mimeType":"image/png", "data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jYZkAAAAASUVORK5CYII="
+        "mimeType":"image/png", "data":PNG
     }}]}}]}))
 }
 
-#[tokio::test]
-async fn explicit_gemini_stays_available_and_codex_failure_does_not_switch_backends() {
-    let calls = Arc::new(AtomicUsize::new(0));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let app = Router::new()
-        .route("/images", post(gemini))
-        .with_state(calls.clone());
-    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let dir = tempfile::tempdir().unwrap();
-    let broker = Arc::new(Broker {
-        calls: AtomicUsize::new(0),
-    });
-    let tool = ImageTool::new(Some("fixture-key".into()), dir.path().to_owned())
+struct Fixture {
+    dir: tempfile::TempDir,
+    tool: ImageTool,
+    calls: Arc<Mutex<Vec<String>>>,
+    server: tokio::task::JoinHandle<()>,
+}
+
+impl Fixture {
+    async fn new(connected: bool, codex: Outcome, antigravity: Outcome, api_key: bool) -> Self {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let app = Router::new()
+            .route("/images", post(gemini))
+            .with_state(calls.clone());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let dir = tempfile::tempdir().unwrap();
+        let tool = ImageTool::new(
+            api_key.then(|| "fixture-key".into()),
+            dir.path().join("images"),
+        )
         .with_endpoint(format!("http://{address}/images"))
-        .with_image_broker(broker.clone());
-    let result = tool
-        .execute(json!({"provider":"gemini", "prompt":"orange dinosaur", "filename":"gemini"}))
-        .await
-        .unwrap();
-    let path = result
-        .lines()
-        .find_map(|line| line.strip_prefix("Image saved: "))
-        .unwrap();
-    assert_eq!(&std::fs::read(path).unwrap()[..8], b"\x89PNG\r\n\x1a\n");
-    assert_eq!(broker.calls.load(Ordering::SeqCst), 0);
-    let error = tool
-        .execute(json!({"prompt":"orange dinosaur", "filename":"codex"}))
-        .await
-        .unwrap_err();
-    assert!(error.to_string().contains("Codex quota"));
-    assert_eq!(broker.calls.load(Ordering::SeqCst), 1);
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    for args in [
-        json!({"prompt":"orange dinosaur", "filename":"../escape"}),
-        json!({"provider":"other", "prompt":"orange dinosaur", "filename":"test"}),
-    ] {
-        assert!(tool.execute(args).await.is_err());
+        .with_image_broker(Arc::new(Broker {
+            codex_connected: connected,
+            codex,
+            antigravity,
+            calls: calls.clone(),
+        }));
+        Self {
+            dir,
+            tool,
+            calls,
+            server,
+        }
     }
-    assert_eq!(broker.calls.load(Ordering::SeqCst), 1);
-    server.abort();
+    async fn execute(&self, provider: Option<&str>) -> Result<String> {
+        let mut args = json!({"prompt":"orange dinosaur","filename":"dino","resolution":"2K","aspect_ratio":"16:9"});
+        if let Some(provider) = provider {
+            args["provider"] = json!(provider);
+        }
+        self.tool.execute(args).await
+    }
+    fn assert_calls(&self, expected: &[&str]) {
+        assert_eq!(*self.calls.lock().unwrap(), expected);
+    }
+    fn assert_no_image(&self) {
+        assert!(!self.dir.path().join("images").exists());
+    }
 }
 
-struct AntigravityBroker {
-    calls: AtomicUsize,
-}
-
-#[async_trait]
-impl SystemBroker for AntigravityBroker {
-    async fn execute_shell(&self, _: ShellExecRequest) -> Result<ShellExecResult> {
-        unreachable!()
-    }
-    async fn request_user_input(&self, _: InputRequest) -> Result<InputRequestResult> {
-        unreachable!()
-    }
-    async fn resolve_secrets(&self, value: String) -> String {
-        value
-    }
-    async fn codex_image_available(&self) -> Result<bool> {
-        Ok(false)
-    }
-    async fn generate_antigravity_image(
-        &self,
-        request: rushdino_agent::system_broker::ImageGenerationRequest,
-    ) -> Result<Vec<u8>> {
-        assert_eq!(request.prompt, "orange dinosaur");
-        assert_eq!(request.aspect_ratio.as_deref(), Some("1:1"));
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        Err(AppError::Agent("Antigravity quota exhausted".into()))
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.server.abort();
     }
 }
 
 #[tokio::test]
-async fn explicit_antigravity_errors_keep_provider_and_invalid_arguments_do_not_launch() {
-    let dir = tempfile::tempdir().unwrap();
-    let broker = Arc::new(AntigravityBroker {
-        calls: AtomicUsize::new(0),
-    });
-    let tool = ImageTool::new(Some("fixture-key".into()), dir.path().to_owned())
-        .with_endpoint("http://127.0.0.1:1/images")
-        .with_image_broker(broker.clone());
-    let error = tool.execute(json!({"provider":"antigravity", "prompt":"orange dinosaur", "filename":"dino", "aspect_ratio":"1:1"})).await.unwrap_err();
-    assert!(error.to_string().contains("Antigravity quota"));
-    assert_eq!(broker.calls.load(Ordering::SeqCst), 1);
-    for args in [
-        json!({"provider":"antigravity", "prompt":"orange dinosaur", "filename":"../escape"}),
-        json!({"provider":"antigravity", "prompt":"orange dinosaur", "filename":"dino", "resolution":"8K"}),
-    ] {
-        assert!(tool.execute(args).await.is_err());
+async fn auto_uses_the_first_successful_backend_once_and_preserves_parameters() {
+    let cases = [
+        (
+            true,
+            Outcome::Success,
+            Outcome::Success,
+            "Codex",
+            vec!["codex"],
+        ),
+        (
+            false,
+            Outcome::Success,
+            Outcome::Success,
+            "Antigravity",
+            vec!["antigravity"],
+        ),
+        (
+            true,
+            Outcome::Quota,
+            Outcome::Success,
+            "Antigravity",
+            vec!["codex", "antigravity"],
+        ),
+        (
+            true,
+            Outcome::Auth,
+            Outcome::Quota,
+            "Gemini",
+            vec!["codex", "antigravity", "gemini"],
+        ),
+        (
+            false,
+            Outcome::Missing,
+            Outcome::Missing,
+            "Gemini",
+            vec!["antigravity", "gemini"],
+        ),
+    ];
+    let mut observations = Vec::new();
+    for (index, (connected, codex, antigravity, provider, expected)) in
+        cases.into_iter().enumerate()
+    {
+        let fixture = Fixture::new(connected, codex, antigravity, true).await;
+        let result = fixture
+            .execute((index % 2 == 0).then_some("auto"))
+            .await
+            .unwrap();
+        assert!(
+            result.contains(&format!("Provider: {provider}")),
+            "{result}"
+        );
+        fixture.assert_calls(&expected);
+        let path = result
+            .lines()
+            .find_map(|line| line.strip_prefix("Image saved: "))
+            .unwrap();
+        assert!(std::path::Path::new(path).starts_with(fixture.dir.path().join("images")));
+        let png = std::fs::read(path).unwrap();
+        assert_eq!(png, STANDARD.decode(PNG).unwrap());
+        assert_eq!(
+            std::fs::read_dir(fixture.dir.path().join("images"))
+                .unwrap()
+                .count(),
+            1
+        );
+        if index == 2 {
+            assert!(
+                result.contains("Fallback:") && result.contains("quota"),
+                "{result}"
+            );
+        }
+        observations
+            .push(json!({"case":index,"provider":provider,"calls":expected,"bytes":png.len()}));
+        let artifact_dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+        std::fs::create_dir_all(artifact_dir).unwrap();
+        std::fs::write(
+            artifact_dir.join(format!("image_fallback_{index}.png")),
+            png,
+        )
+        .unwrap();
     }
-    assert_eq!(broker.calls.load(Ordering::SeqCst), 1);
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    std::fs::write(
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("image_fallback.json"),
+        serde_json::to_vec_pretty(&observations).unwrap(),
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn explicit_providers_never_switch_and_success_names_the_backend() {
+    for provider in ["codex", "antigravity", "gemini"] {
+        let fixture = Fixture::new(true, Outcome::Quota, Outcome::Quota, true).await;
+        let result = fixture.execute(Some(provider)).await;
+        fixture.assert_calls(&[provider]);
+        if provider == "gemini" {
+            assert!(result.unwrap().contains("Provider: Gemini"));
+        } else {
+            assert!(result.unwrap_err().to_string().contains("quota"));
+            fixture.assert_no_image();
+        }
+    }
+}
+
+#[tokio::test]
+async fn auto_stops_on_halts_refusals_timeouts_rejections_and_invalid_output() {
+    for outcome in [
+        Outcome::Halted,
+        Outcome::Refused,
+        Outcome::Timeout,
+        Outcome::Rejected,
+        Outcome::InvalidOutput,
+    ] {
+        for failing_codex in [true, false] {
+            let fixture = Fixture::new(failing_codex, outcome, outcome, true).await;
+            assert!(fixture.execute(None).await.is_err());
+            fixture.assert_calls(&[if failing_codex {
+                "codex"
+            } else {
+                "antigravity"
+            }]);
+            fixture.assert_no_image();
+        }
+    }
+}
+
+#[tokio::test]
+async fn invalid_arguments_do_not_attempt_a_backend_and_exhaustion_reports_connections() {
+    let fixture = Fixture::new(true, Outcome::Auth, Outcome::Quota, false).await;
+    for patch in [
+        json!({"filename":"../escape"}),
+        json!({"provider":"other"}),
+        json!({"prompt":" "}),
+        json!({"resolution":"8K"}),
+        json!({"aspect_ratio":"22:9"}),
+    ] {
+        let mut args = json!({"prompt":"orange dinosaur","filename":"dino","resolution":"2K","aspect_ratio":"16:9"});
+        args.as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        assert!(fixture.tool.execute(args).await.is_err());
+    }
+    fixture.assert_calls(&[]);
+    let error = fixture.execute(None).await.unwrap_err().to_string();
+    for text in ["Codex", "Antigravity", "Gemini", "key"] {
+        assert!(error.contains(text), "{error}");
+    }
+    fixture.assert_calls(&["codex", "antigravity"]);
+    fixture.assert_no_image();
+}
+
+#[tokio::test]
+async fn image_skill_is_installed_offline_with_its_evaluation_suite() {
+    let home = tempfile::tempdir().unwrap();
+    rushdino_common::init::ensure_rushdino_dir_at(home.path()).unwrap();
+    let skill = home.path().join("skills/image-generator/SKILL.md");
+    let installed = std::fs::read_to_string(&skill).unwrap();
+    assert_eq!(
+        installed,
+        include_str!("../../../common/src/skills/image-generator/SKILL.md")
+    );
+    rushdino_common::skill_format::parse_installed("image-generator", &installed).unwrap();
+    let suite: Value = serde_json::from_slice(
+        &std::fs::read(home.path().join("skills/image-generator/evals/suite.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(suite["inputs"].as_array().unwrap().len() >= 3);
+    let artifact =
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("image_generator_installed.md");
+    std::fs::write(artifact, installed).unwrap();
 }

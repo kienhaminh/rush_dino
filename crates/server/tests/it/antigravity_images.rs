@@ -172,9 +172,25 @@ async fn failures_never_save_text_or_switch_to_an_api_key() {
         "other_tool",
         "auth",
         "quota",
+        "image_then_quota",
+        "image_then_stderr_quota",
     ] {
         let fixture = Fixture::new(mode).await;
-        let error = fixture.execute().await.unwrap_err().to_string();
+        let error = fixture.execute().await.unwrap_err();
+        if matches!(mode, "quota" | "auth") {
+            assert!(
+                matches!(&error, rushdino_common::AppError::ProviderFailed(failure)
+                if failure.kind == if mode == "quota" { rushdino_common::provider_failure::ProviderErrorKind::RateLimited }
+                else { rushdino_common::provider_failure::ProviderErrorKind::Rejected }),
+                "{error}"
+            );
+        } else {
+            assert!(
+                !matches!(&error, rushdino_common::AppError::ProviderFailed(_)),
+                "{error}"
+            );
+        }
+        let error = error.to_string();
         assert!(error.contains("Antigravity"), "{mode}: {error}");
         assert!(!error.contains(SECRET), "{mode}: leaked auth");
         if mode == "auth" {

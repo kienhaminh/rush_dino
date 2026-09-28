@@ -25,7 +25,11 @@ pub(super) async fn read(stdout: ChildStdout, workspace: &Path) -> Result<Image>
                 .await
                 .map_err(|_| error("could not read its event stream"))?;
             if available.is_empty() {
-                return Err(error("ended without a completed image"));
+                return Err(error(if generation.is_some() {
+                    "lost its event stream during image generation; outcome unknown"
+                } else {
+                    "ended without a completed image"
+                }));
             }
             let n = available
                 .iter()
@@ -96,6 +100,11 @@ pub(super) async fn read(stdout: ChildStdout, workspace: &Path) -> Result<Image>
                     .as_str()
                     .filter(|s| !s.is_empty())
                 {
+                    if generation.as_ref().is_some_and(|(_, _, done)| *done) {
+                        return Err(error(
+                            "failed after completing image generation; request not repeated",
+                        ));
+                    }
                     return Err(remote_error(message));
                 }
                 match (step["state"].as_str(), &mut generation) {
@@ -118,6 +127,11 @@ pub(super) async fn read(stdout: ChildStdout, workspace: &Path) -> Result<Image>
                     return Err(error("returned an unexpected conversation"));
                 }
                 if result["status"] != "SUCCESS" {
+                    if generation.as_ref().is_some_and(|(_, _, done)| *done) {
+                        return Err(error(
+                            "failed after completing image generation; request not repeated",
+                        ));
+                    }
                     let message = ["error", "message", "response"]
                         .iter()
                         .filter_map(|key| result.get(key))

@@ -1,4 +1,4 @@
-use super::{error, protocol, remote_error};
+use super::{error, protocol, remote_error, unavailable};
 use rushdino_agent::system_broker::ImageGenerationRequest;
 use rushdino_common::{init, Result};
 use rushdino_security::confinement::{compile, DomainGrant};
@@ -50,9 +50,9 @@ pub(super) async fn generate(
     }
     let binary = binary
         .canonicalize()
-        .map_err(|_| error("requires installed Antigravity CLI (agy)"))?;
+        .map_err(|_| unavailable("requires installed Antigravity CLI (agy)"))?;
     if !binary.is_file() {
-        return Err(error("requires installed Antigravity CLI (agy)"));
+        return Err(unavailable("requires installed Antigravity CLI (agy)"));
     }
     let mut token = Vec::new();
     fs::OpenOptions::new()

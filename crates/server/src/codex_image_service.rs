@@ -6,6 +6,7 @@ use std::{
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use rushdino_common::{
     config::{AuthMethod, Provider, ProviderProfile},
+    provider_failure::{ProviderErrorKind, ProviderFailure},
     AppConfig, AppError, CredentialsConfig, Result,
 };
 use serde_json::Value;
@@ -132,8 +133,8 @@ impl CodexImageService {
         request: rushdino_agent::system_broker::ImageGenerationRequest,
     ) -> Result<Vec<u8>> {
         if !cfg!(target_os = "macos") {
-            return Err(AppError::Agent(
-                "Codex image generation requires macOS process confinement".to_owned(),
+            return Err(unavailable(
+                "Codex image generation requires macOS process confinement",
             ));
         }
         let _active = self.active.lock().await;
@@ -141,7 +142,7 @@ impl CodexImageService {
         let config = AppConfig::load_from_path(&self.config_path)?;
         let configured = CodingAgentProbe::from_config(&config.coding_agents);
         let binary = configured.locate("codex").or_else(|| probe.locate("codex"))
-            .ok_or_else(|| AppError::Agent("Codex CLI is required for OpenAI OAuth image generation. Install Codex CLI, then retry.".to_owned()))?;
+            .ok_or_else(|| unavailable("Codex CLI is required for OpenAI OAuth image generation. Install Codex CLI, then retry."))?;
         codex_images::generate(
             Path::new(&binary),
             auth,
@@ -154,7 +155,17 @@ impl CodexImageService {
 }
 
 fn reconnect(reason: &str) -> AppError {
-    AppError::Agent(format!(
-        "Codex image generation: {reason}. Connect OpenAI again in Settings."
-    ))
+    AppError::ProviderFailed(ProviderFailure {
+        kind: ProviderErrorKind::Rejected,
+        http_status: Some(401),
+        message: format!("Codex image generation: {reason}. Connect OpenAI again in Settings."),
+    })
+}
+
+fn unavailable(message: &str) -> AppError {
+    AppError::ProviderFailed(ProviderFailure {
+        kind: ProviderErrorKind::Unavailable,
+        http_status: None,
+        message: message.into(),
+    })
 }

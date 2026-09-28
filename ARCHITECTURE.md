@@ -218,17 +218,26 @@ The architecture should separate:
 Core should stay lean.
 Optional capability should prefer specialists, skills, workspace-local assets, or extensions over core sprawl.
 
-The `image` tool prefers a connected OpenAI OAuth profile and can explicitly
-select Codex, Gemini or Antigravity. Codex image generation uses the installed Codex CLI's
+The single `image` tool uses `provider: auto` by default: OpenAI OAuth through
+Codex, then Antigravity Google sign-in, then a Gemini API key. Missing connections
+and typed authentication or quota failures advance to the next backend; each is
+attempted at most once, and the first success stops the chain. Explicit `codex`,
+`antigravity` and `gemini` values keep the selected backend. Timeouts, invalid
+outputs, failures after image completion, guard failures, policy refusals and
+cancellation stop without fallback.
+The result identifies the actual backend and any fallback reasons. Jev discovers
+this one capability; the agent chooses its arguments using the embedded
+`image-generator` skill, which is available offline with its evaluation suite.
+
+Codex image generation uses the installed Codex CLI's
 App Server with external tokens over stdin, a fresh ephemeral conversation and
 an isolated, Seatbelt-confined temporary runtime. OAuth credentials refresh
 before each call when expired. The worker cannot read the operator's workspace
 or runtime credentials, and cancellation stops its process group. A completed
 image must pass PNG structure and size checks before it is saved under `documents/images`;
-text responses, auth errors and quota failures never become images or silently
-switch providers. This path consumes Codex subscription limits. Gemini retains
-its API-key path, and missing OpenAI OAuth permits automatic Gemini selection.
-Antigravity is selected explicitly and uses the installed `agy` CLI with a private
+text responses and failed turns never become images. This path consumes Codex
+subscription limits. Gemini uses its API-key path with API dimension parameters.
+Antigravity uses the installed `agy` CLI with a private
 snapshot of its cached sign-in. A custom image agent and mandatory tool hook allow
 one `generate_image` call and deny other operations. The worker runs in Seatbelt
 with a temporary HOME and workspace; settings, hooks and sign-in state in the

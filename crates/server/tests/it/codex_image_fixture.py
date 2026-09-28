@@ -85,6 +85,9 @@ for line in sys.stdin:
             send({"method": "item/completed", "params": {"threadId": "fixture-thread", "turnId": "fixture-turn", "item": item}})
         if mode == "early_image":
             send({"id": request_id, "result": {"turn": {"id": "fixture-turn"}}})
+        if mode == "image_then_quota":
+            send({"method": "turn/completed", "params": {"threadId": "fixture-thread", "turn": {"id": "fixture-turn", "status": "failed", "error": {"codexErrorInfo": "usageLimitExceeded"}}}})
+            continue
         send({"method": "turn/completed", "params": {"threadId": "fixture-thread", "turn": {"id": "fixture-turn", "status": "completed"}}})
         continue
     elif method == "initialized":

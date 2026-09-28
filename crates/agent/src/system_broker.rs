@@ -251,16 +251,25 @@ pub trait SystemBroker: Send + Sync {
         Ok(false)
     }
     async fn generate_codex_image(&self, _request: ImageGenerationRequest) -> Result<Vec<u8>> {
-        Err(rushdino_common::AppError::Agent(
-            "Codex image generation is unavailable through this broker".to_owned(),
+        Err(rushdino_common::AppError::ProviderFailed(
+            rushdino_common::provider_failure::ProviderFailure {
+                kind: rushdino_common::provider_failure::ProviderErrorKind::Unavailable,
+                http_status: None,
+                message: "Codex image generation is unavailable through this broker".to_owned(),
+            },
         ))
     }
     async fn generate_antigravity_image(
         &self,
         _request: ImageGenerationRequest,
     ) -> Result<Vec<u8>> {
-        Err(rushdino_common::AppError::Agent(
-            "Antigravity image generation is unavailable through this broker".to_owned(),
+        Err(rushdino_common::AppError::ProviderFailed(
+            rushdino_common::provider_failure::ProviderFailure {
+                kind: rushdino_common::provider_failure::ProviderErrorKind::Unavailable,
+                http_status: None,
+                message: "Antigravity image generation is unavailable through this broker"
+                    .to_owned(),
+            },
         ))
     }
     /// Substitute any `secret://uuid` tokens in `input` with their stored values.

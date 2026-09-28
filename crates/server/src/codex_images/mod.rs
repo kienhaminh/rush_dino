@@ -3,7 +3,10 @@ mod protocol;
 
 use std::path::Path;
 
-use rushdino_common::{AppError, Result};
+use rushdino_common::{
+    provider_failure::{ProviderErrorKind, ProviderFailure},
+    AppError, Result,
+};
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) struct CodexImageAuth {
@@ -328,7 +331,7 @@ async fn run_protocol(
     let turn_id = turn["turn"]["id"]
         .as_str()
         .filter(|id| !id.is_empty())
-        .ok_or_else(unavailable)?
+        .ok_or_else(|| AppError::Agent("Codex image generation returned no turn identity".into()))?
         .to_owned();
     protocol.image_result(&thread_id, &turn_id).await
 }
@@ -422,12 +425,18 @@ impl Process {
 }
 
 fn unsupported() -> AppError {
-    AppError::Agent("Codex image generation requires macOS process confinement".to_owned())
+    AppError::ProviderFailed(ProviderFailure {
+        kind: ProviderErrorKind::Unavailable,
+        http_status: None,
+        message: "Codex image generation requires macOS process confinement".into(),
+    })
 }
 
 #[cfg(target_os = "macos")]
 fn unavailable() -> AppError {
-    AppError::Agent(
-        "Codex image generation is unavailable; reconnect OpenAI and try again".to_owned(),
-    )
+    AppError::ProviderFailed(ProviderFailure {
+        kind: ProviderErrorKind::Unavailable,
+        http_status: None,
+        message: "Codex image generation is unavailable; reconnect OpenAI and try again".into(),
+    })
 }
