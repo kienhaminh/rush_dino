@@ -8,9 +8,6 @@ license.workspace = true
 hmac = "0.12"
 sha2.workspace = true
 subtle = "2.6"
-aes-gcm = "0.10"
-argon2 = "0.5"
-zeroize = { version = "1.8", features = ["derive"] }
 ed25519-dalek = { version = "2.1", features = ["rand_core"] }
 rand = "0.8"
 base64.workspace = true
@@ -20,12 +17,10 @@ ipnet = "2.9"
 regex = "1"
 url.workspace = true
 tokio = { version = "1", features = ["sync", "time", "net"] }
-chrono = { workspace = true }
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 serde_yaml = "0.9"
-dirs = "5"
 tracing.workspace = true
 thiserror.workspace = true
 hex.workspace = true
