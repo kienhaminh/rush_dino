@@ -32,7 +32,7 @@
 //! - the target's Git state is committed, reset, cleaned or pushed, hooks
 //!   run, or untracked/unrelated user files change;
 //! - credentials or canaries appear in evidence.
-mod support;
+use crate::support;
 
 use std::{
     os::unix::fs::{MetadataExt, PermissionsExt},
@@ -1174,7 +1174,7 @@ async fn recorded_diffs_integrate_without_overwriting_user_edits() {
             .iter()
             .map(|e| serde_json::from_str(&redact(&e.to_string(), &base)).unwrap())
             .collect::<Vec<Value>>(),
-        "cargo test -p rushdino-cli --test workspace_integrate -- --nocapture\n",
+        "cargo test -p rushdino-cli --test it workspace_integrate:: -- --nocapture\n",
         &[
             (
                 "digests.json",

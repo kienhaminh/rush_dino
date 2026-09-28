@@ -33,7 +33,7 @@
 //!   held for an interrupted run drops to zero;
 //! - an unrelated process or another task's domain is touched by recovery;
 //! - credentials appear in evidence.
-mod support;
+use crate::support;
 
 use std::{
     path::{Path, PathBuf},
@@ -572,7 +572,7 @@ async fn interrupted_executions_recover_and_reconcile_without_replay() {
             &json!({"scenario": "H15", "commit": head_commit(), "os": std::env::consts::OS,
                     "result": "sandbox_unavailable on an unsupported host"}),
             &ev.events,
-            "cargo test -p rushdino-cli --test execution_recovery\n",
+            "cargo test -p rushdino-cli --test it execution_recovery::\n",
             &[],
         );
         return;
@@ -1783,7 +1783,7 @@ async fn interrupted_executions_recover_and_reconcile_without_replay() {
         "execution_recovery",
         &manifest,
         &events,
-        "cargo build -p rushdino-supervisor && cargo test -p rushdino-cli --test execution_recovery -- --nocapture\n",
+        "cargo build -p rushdino-supervisor && cargo test -p rushdino-cli --test it execution_recovery:: -- --nocapture\n",
         &[
             ("journal.jsonl", journals),
             ("cessation.jsonl", cessation.iter().map(|c| format!("{c}\n")).collect()),

@@ -26,7 +26,7 @@
 //! - the WebSocket frame carries arguments instead of only a notification;
 //! - an unsigned client reads pending command arguments;
 //! - credentials appear in evidence.
-mod support;
+use crate::support;
 
 use std::{
     path::{Path, PathBuf},
@@ -401,7 +401,7 @@ async fn command_approvals_are_durable_operator_only_and_release_once() {
             &json!({"scenario": "H10 durable command approvals", "commit": head_commit(),
                     "os": std::env::consts::OS, "result": "sandbox_unavailable on an unsupported host"}),
             &ev.events,
-            "cargo test -p rushdino-cli --test durable_approvals\n",
+            "cargo test -p rushdino-cli --test it durable_approvals::\n",
             &[],
         );
         return;
@@ -966,7 +966,7 @@ async fn command_approvals_are_durable_operator_only_and_release_once() {
             "approvalTtlSecs": [600, 300, 2],
         }),
         &events,
-        "cargo build -p rushdino-supervisor && cargo test -p rushdino-cli --test durable_approvals -- --nocapture\n",
+        "cargo build -p rushdino-supervisor && cargo test -p rushdino-cli --test it durable_approvals:: -- --nocapture\n",
         &[
             ("approvals.jsonl", jsonl(&approvals)),
             ("ws.jsonl", jsonl(&frames)),

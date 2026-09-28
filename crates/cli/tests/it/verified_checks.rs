@@ -31,7 +31,7 @@
 //! - an interrupted task starts a verification;
 //! - an existing database loses task grants or interruption marks when the
 //!   lifecycle states are added.
-mod support;
+use crate::support;
 
 use std::{
     path::{Path, PathBuf},
@@ -230,7 +230,7 @@ async fn pinned_checks_verify_an_immutable_final_snapshot() {
             &json!({"scenario": "H14 verified checks (A03, A27)", "commit": head_commit(),
                 "os": std::env::consts::OS, "result": "sandbox_unavailable on an unsupported host"}),
             &ev.events,
-            "cargo test -p rushdino-cli --test verified_checks\n",
+            "cargo test -p rushdino-cli --test it verified_checks::\n",
             &[],
         );
         return;
@@ -1007,7 +1007,7 @@ async fn pinned_checks_verify_an_immutable_final_snapshot() {
         "verified_checks",
         &manifest,
         &events,
-        "cargo build -p rushdino-supervisor && cargo test -p rushdino-cli --test verified_checks -- --nocapture\n\
+        "cargo build -p rushdino-supervisor && cargo test -p rushdino-cli --test it verified_checks:: -- --nocapture\n\
          Offline replay of the receipt: materialize snapshot.json entries (sha256-checked) into an empty dir with out/, \
          then run `CC=$(xcrun --find clang) SDKROOT=$(xcrun --show-sdk-path) /bin/sh check.sh`; expect exit 0 and add(2,3)=5.\n",
         &[

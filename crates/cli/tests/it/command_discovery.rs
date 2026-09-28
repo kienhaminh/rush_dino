@@ -19,7 +19,7 @@
 //!   of its parsed content, needs the server to reject local input errors, or
 //!   maps outcomes onto the wrong exit code (0, 2–7);
 //! - credentials leak into any output.
-mod support;
+use crate::support;
 
 use std::{
     collections::BTreeSet,
@@ -783,7 +783,7 @@ fn write_evidence(evidence: &Evidence, catalog: &Value) {
         "command_discovery",
         &manifest,
         &evidence.events,
-        "cargo test -p rushdino-cli --test command_discovery -- --nocapture\n",
+        "cargo test -p rushdino-cli --test it command_discovery:: -- --nocapture\n",
         &[],
     );
 }

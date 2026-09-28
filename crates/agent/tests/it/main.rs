@@ -1,0 +1,8 @@
+//! Agent integration tests, linked into one binary so the workspace builds a
+//! single test executable instead of one per file.
+
+mod herd_generation;
+mod jev_tool_selection;
+mod team_management;
+mod tool_call_metrics;
+mod tool_discovery;

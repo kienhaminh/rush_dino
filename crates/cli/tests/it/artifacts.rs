@@ -25,7 +25,7 @@
 //!   receipt, or a committed put loses its receipt;
 //! - expiry deletes bytes still referenced by another task's live artifact,
 //!   or reveals expiry to a non-owner.
-mod support;
+use crate::support;
 
 use std::{
     collections::BTreeSet,
@@ -1220,7 +1220,7 @@ async fn artifacts_are_immutable_scoped_bounded_and_recoverable() {
         "artifacts",
         &manifest,
         &events,
-        "cargo test -p rushdino-cli --test artifacts -- --nocapture\n",
+        "cargo test -p rushdino-cli --test it artifacts:: -- --nocapture\n",
         &[(
             "digests.json",
             serde_json::to_string_pretty(&digests).unwrap() + "\n",

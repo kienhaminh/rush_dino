@@ -26,7 +26,7 @@
 //! - status or diff are unbounded, read through links, omit binary digests,
 //!   or disagree between CLI and the agent `command` tool;
 //! - credentials or canaries appear in evidence.
-mod support;
+use crate::support;
 
 use std::{
     os::unix::fs::PermissionsExt,
@@ -1200,7 +1200,7 @@ async fn dirty_workspaces_are_inspected_and_isolated_without_losing_edits() {
         "workspace_snapshots",
         &manifest,
         &ev.events,
-        "cargo test -p rushdino-cli --test workspace_snapshots -- --nocapture\n",
+        "cargo test -p rushdino-cli --test it workspace_snapshots:: -- --nocapture\n",
         &[
             ("digests.json", redact(&serde_json::to_string_pretty(&digests).unwrap(), &base) + "\n"),
             ("isolated.diff", redact(&iso_diff_text, &base)),

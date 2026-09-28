@@ -29,7 +29,7 @@
 //! - a large read spills into an unreferenced or altered artifact, or a page
 //!   no longer fits the inline result bound;
 //! - credentials or canary contents appear in evidence.
-mod support;
+use crate::support;
 
 use std::{
     os::unix::fs::PermissionsExt,
@@ -1798,7 +1798,7 @@ async fn project_files_are_read_and_edited_within_task_grants() {
         "project_files",
         &manifest,
         &events,
-        "cargo test -p rushdino-cli --test project_files -- --nocapture\n",
+        "cargo test -p rushdino-cli --test it project_files:: -- --nocapture\n",
         &[
             ("digests.json", serde_json::to_string_pretty(&json!({"initial": initial, "final": final_state})).unwrap() + "\n"),
             ("ws2-to-ws1.diff", diff),

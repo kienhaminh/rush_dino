@@ -29,7 +29,7 @@
 //!   pre-restart task credential working, or a process outlives its
 //!   wall-clock deadline while no server runs;
 //! - credentials appear in evidence.
-mod support;
+use crate::support;
 
 use std::{
     io::Write,
@@ -362,7 +362,7 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
                 "result": "sandbox_unavailable on an unsupported host",
             }),
             &ev.events,
-            "cargo test -p rushdino-cli --test process_sessions\n",
+            "cargo test -p rushdino-cli --test it process_sessions::\n",
             &[],
         );
         return;
@@ -1456,7 +1456,7 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
         "process_sessions",
         &manifest,
         &events,
-        "cargo build -p rushdino-supervisor && cargo test -p rushdino-cli --test process_sessions -- --nocapture\n",
+        "cargo build -p rushdino-supervisor && cargo test -p rushdino-cli --test it process_sessions:: -- --nocapture\n",
         &[
             ("journal.jsonl", journals),
             (

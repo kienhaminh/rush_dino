@@ -32,7 +32,7 @@
 //!   once a later one passes, a check is not bound to its execution, or
 //!   verification and check spans are unjoinable to the verify command;
 //! - verification events or spans carry check argv, env or criterion text.
-mod support;
+use crate::support;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -529,7 +529,7 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
                 "result": "sandbox_unavailable on an unsupported host",
             }),
             &ev.events,
-            "cargo test -p rushdino-cli --test desktop_traces\n",
+            "cargo test -p rushdino-cli --test it desktop_traces::\n",
             &[],
         );
         return;
@@ -1342,7 +1342,7 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
             "notExercised": "SwiftUI rendering is covered by swift test and the packaged smoke",
         }),
         &events,
-        "cargo build -p rushdino-supervisor && cargo test -p rushdino-cli --test desktop_traces -- --nocapture\n",
+        "cargo build -p rushdino-supervisor && cargo test -p rushdino-cli --test it desktop_traces:: -- --nocapture\n",
         &[
             ("checks.txt", CHECKS.to_owned()),
             ("desktop-events.jsonl", desktop_lines),

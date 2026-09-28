@@ -28,7 +28,7 @@
 //!   reaches operator admission, approval resolution, another task or a
 //!   legacy route;
 //! - credentials appear in evidence.
-mod support;
+use crate::support;
 
 use std::{
     path::{Path, PathBuf},
@@ -361,7 +361,7 @@ async fn scripts_compose_commands_in_a_fresh_bounded_worker() {
                 "result": "sandbox_unavailable on an unsupported host",
             }),
             &ev.events,
-            "cargo test -p rushdino-cli --test script_worker\n",
+            "cargo test -p rushdino-cli --test it script_worker::\n",
             &[],
         );
         return;
@@ -1031,7 +1031,7 @@ return [a.status, b.status, c.error && c.error.code];
         "script_worker",
         &manifest,
         &events,
-        "cargo build -p rushdino-supervisor && cargo test -p rushdino-cli --test script_worker -- --nocapture\n",
+        "cargo build -p rushdino-supervisor && cargo test -p rushdino-cli --test it script_worker:: -- --nocapture\n",
         &[
             (
                 "fixture.diff",

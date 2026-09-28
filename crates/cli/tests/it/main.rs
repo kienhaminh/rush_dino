@@ -1,0 +1,21 @@
+//! CLI integration tests, linked into one binary so the workspace builds a
+//! single test executable instead of one per file.
+
+#[path = "../support/mod.rs"]
+mod support;
+
+mod artifacts;
+mod command_discovery;
+mod contained_process;
+mod desktop_traces;
+mod durable_approvals;
+mod execution_recovery;
+mod kill_switch_cli;
+mod machine_health;
+mod process_sessions;
+mod project_files;
+mod script_worker;
+mod task_admission;
+mod verified_checks;
+mod workspace_integrate;
+mod workspace_snapshots;
