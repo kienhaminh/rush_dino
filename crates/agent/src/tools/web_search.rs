@@ -7,10 +7,15 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
-use rushdino_common::{service_usage::ServiceUsageStore, AppError, Result};
+use rushdino_common::{
+    error::RefusalKind,
+    provider_failure::{ProviderErrorKind, ProviderFailure},
+    service_usage::ServiceUsageStore,
+    AppError, Result,
+};
 use rushdino_security::validation::validate_url;
 
-use crate::tool_registry::Tool;
+use crate::{tool_call_metrics::NOT_CONFIGURED, tool_registry::Tool};
 
 const MAX_QUERIES: usize = 5;
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -116,16 +121,26 @@ impl WebSearchTool {
                 response
             }
             Ok(response) => {
-                return Err(AppError::Agent(format!(
-                    "web search status error: HTTP {}",
-                    response.status().as_u16()
-                )))
+                let status = response.status();
+                let body: String = response
+                    .text()
+                    .await
+                    .unwrap_or_default()
+                    .chars()
+                    .take(300)
+                    .collect();
+                return Err(AppError::ProviderFailed(ProviderFailure::http(
+                    status, &body,
+                )));
             }
             Err(error) => {
                 if let Some(usage_store) = &self.usage_store {
                     usage_store.record("brave", "web_search", None).await;
                 }
-                return Err(AppError::Agent(format!("web search failed: {error}")));
+                return Err(AppError::ProviderFailed(ProviderFailure::request(
+                    &error,
+                    CALL_TIMEOUT,
+                )));
             }
         };
 
@@ -249,7 +264,11 @@ impl Tool for WebSearchTool {
             .api_key
             .as_deref()
             .filter(|x| !x.is_empty())
-            .ok_or_else(|| AppError::Validation("BRAVE API key missing".to_owned()))?;
+            .ok_or_else(|| AppError::Refused {
+                kind: RefusalKind::Invalid,
+                code: NOT_CONFIGURED,
+                message: "no Brave Search API key is configured; add it in Settings".to_owned(),
+            })?;
 
         // SSRF guard: validate the search endpoint URL before issuing the request.
         // This prevents an operator misconfiguration from routing requests to internal IPs.
@@ -258,6 +277,7 @@ impl Tool for WebSearchTool {
 
         let batched = args.get("queries").is_some();
         let mut searches = Vec::with_capacity(queries.len());
+        let mut first_failure = None;
         for query in &queries {
             let search = self
                 .search(&endpoint_url, api_key, query, max_results)
@@ -267,9 +287,23 @@ impl Tool for WebSearchTool {
                 return serde_json::to_string_pretty(&output)
                     .map_err(|e| AppError::Agent(format!("json serialization failed: {e}")));
             }
-            searches.push(
-                search.unwrap_or_else(|err| json!({"query": query, "error": err.to_string()})),
-            );
+            match search {
+                Ok(output) => searches.push(output),
+                Err(err) => {
+                    let rate_limited = matches!(&err, AppError::ProviderFailed(failure)
+                        if failure.kind == ProviderErrorKind::RateLimited);
+                    searches.push(json!({"query": query, "error": err.to_string()}));
+                    first_failure.get_or_insert(err);
+                    if rate_limited {
+                        break;
+                    }
+                }
+            }
+        }
+        if searches.iter().all(|search| search.get("error").is_some()) {
+            if let Some(err) = first_failure {
+                return Err(err);
+            }
         }
 
         serde_json::to_string_pretty(&json!({"searches": searches}))

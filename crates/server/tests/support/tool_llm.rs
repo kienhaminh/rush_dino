@@ -1,6 +1,7 @@
 //! A recorded LLM that turns a user message `{"tool": ..., "args": ...}` into
-//! one call of that tool, or `{"calls": [{"tool", "args"}, ...]}` into one
-//! response with all of them, and a signed server wired to it.
+//! one call of that tool, `{"calls": [{"tool", "args"}, ...]}` into one
+//! response with all of them, or `{"steps": [[...], [...]]}` into one response
+//! per step, and a signed server wired to it.
 use std::{
     path::Path,
     sync::{Arc, Mutex},
@@ -83,14 +84,12 @@ async fn recorded_llm(State(llm): State<Llm>, Json(body): Json<Value>) -> String
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
     requests.lock().unwrap().push(body);
     let last = messages.last().cloned().unwrap_or_default();
-    let content = last["content"].as_str().unwrap_or_default();
-    let call: Option<Value> = (last["role"] == "user")
-        .then(|| {
-            let start = content.find("{\"")?;
-            let end = content.rfind('}')?;
-            serde_json::from_str(&content[start..=end]).ok()
-        })
-        .flatten();
+    let call: Option<Value> = next_step(&messages).or_else(|| {
+        (last["role"] == "user")
+            .then(|| json_in(&last))
+            .flatten()
+            .filter(|request| request.get("steps").is_none())
+    });
     let chunk = match call {
         Some(call) => {
             let calls = call["calls"]
@@ -117,6 +116,29 @@ async fn recorded_llm(State(llm): State<Llm>, Json(body): Json<Value>) -> String
         }
     };
     format!("data: {chunk}\n\ndata: [DONE]\n\n")
+}
+
+fn json_in(message: &Value) -> Option<Value> {
+    let content = message["content"].as_str()?;
+    let start = content.find("{\"")?;
+    let end = content.rfind('}')?;
+    serde_json::from_str(&content[start..=end]).ok()
+}
+
+/// The calls of the next unanswered step when the latest request is `{"steps": ...}`.
+fn next_step(messages: &[Value]) -> Option<Value> {
+    let (at, request) = messages
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, message)| message["role"] == "user")
+        .find_map(|(at, message)| json_in(message).map(|request| (at, request)))?;
+    let answered = messages[at..]
+        .iter()
+        .filter(|m| m["role"] == "assistant")
+        .count();
+    let calls = request["steps"].get(answered)?.clone();
+    Some(json!({"calls": calls}))
 }
 
 pub struct ToolHarness {
@@ -213,6 +235,38 @@ impl ToolHarness {
             messages[assistant]["tool_calls"].clone(),
             messages[assistant + 1..].to_vec(),
         )
+    }
+
+    /// Runs one turn that makes the calls of each step in its own response, and
+    /// returns every tool message the model got back, in order.
+    pub async fn steps(&self, conversation: &str, steps: Vec<Vec<(&str, Value)>>) -> Vec<Value> {
+        let steps: Vec<Vec<Value>> = steps
+            .into_iter()
+            .map(|calls| {
+                calls
+                    .into_iter()
+                    .map(|(tool, args)| json!({"tool": tool, "args": args}))
+                    .collect()
+            })
+            .collect();
+        self.turn(conversation, json!({"steps": steps})).await;
+        let requests = self.requests.lock().unwrap();
+        let messages = requests
+            .last()
+            .and_then(|request| request["messages"].as_array())
+            .cloned()
+            .expect("final request");
+        let user = messages
+            .iter()
+            .rposition(|m| {
+                m["role"] == "user" && json_in(m).is_some_and(|v| v.get("steps").is_some())
+            })
+            .expect("steps message");
+        messages[user..]
+            .iter()
+            .filter(|m| m["role"] == "tool")
+            .cloned()
+            .collect()
     }
 
     async fn turn(&self, conversation: &str, message: Value) {

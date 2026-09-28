@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -22,7 +21,7 @@ use crate::{
     compaction::{compact_messages, needs_compaction},
     context::estimate_tokens,
     engine::AgentConfig,
-    react_loop_guard::RepeatGuard,
+    react_loop_guard::TurnGuard,
     tool_registry::{SessionToolContext, ToolRegistry},
     tools::plan::with_tool_call_id,
 };
@@ -140,9 +139,8 @@ pub async fn run_react_loop(
     let mut last = None;
     let mut total_usage: Option<Usage> = None;
     let mut last_presented_content: Option<RichContent> = None;
-    let mut call_counts: HashMap<String, usize> = HashMap::new();
     let mut all_timing: Vec<ToolTimingRecord> = Vec::new();
-    let mut repeats = RepeatGuard::new(config.repeated_tool_calls);
+    let mut guard = TurnGuard::new(config.repeated_tool_calls);
 
     for iteration in 0..config.max_iterations {
         if needs_compaction(&messages, config.max_context_tokens, &config.compaction) {
@@ -217,8 +215,7 @@ pub async fn run_react_loop(
             response.tool_calls.clone(),
             base_taint,
             event_tx.as_ref(),
-            &mut call_counts,
-            &mut repeats,
+            &mut guard,
             trace,
             tool_observer.as_ref(),
         )
@@ -229,7 +226,7 @@ pub async fn run_react_loop(
         }
 
         last = Some(response);
-        if repeats.tripped() {
+        if guard.stalled() {
             break;
         }
 
@@ -243,7 +240,7 @@ pub async fn run_react_loop(
     // summarise what it has done and give the user a coherent response.
     // The persisted conversation history means the user can continue with a follow-up.
     last.ok_or_else(|| AppError::Agent("empty ReAct execution".to_owned()))?;
-    note_wrap_up_reason(trace, &repeats);
+    note_wrap_up_reason(trace, &guard);
 
     let mut wrap_up_request = build_chat_request(messages.clone(), &session_ctx, config);
     wrap_up_request.tools = None; // force text response, no more tool calls
@@ -309,9 +306,8 @@ pub async fn run_react_loop_streaming(
     let mut last = None;
     let mut total_usage: Option<Usage> = None;
     let mut last_presented_content: Option<RichContent> = None;
-    let mut call_counts: HashMap<String, usize> = HashMap::new();
     let mut all_timing: Vec<ToolTimingRecord> = Vec::new();
-    let mut repeats = RepeatGuard::new(config.repeated_tool_calls);
+    let mut guard = TurnGuard::new(config.repeated_tool_calls);
 
     for iteration in 0..config.max_iterations {
         if needs_compaction(&messages, config.max_context_tokens, &config.compaction) {
@@ -515,8 +511,7 @@ pub async fn run_react_loop_streaming(
             response.tool_calls.clone(),
             base_taint,
             Some(&event_tx),
-            &mut call_counts,
-            &mut repeats,
+            &mut guard,
             trace,
             tool_observer.as_ref(),
         )
@@ -526,7 +521,7 @@ pub async fn run_react_loop_streaming(
             last_presented_content = Some(rc);
         }
         last = Some(response);
-        if repeats.tripped() {
+        if guard.stalled() {
             break;
         }
 
@@ -539,7 +534,7 @@ pub async fn run_react_loop_streaming(
     // summarise what it has done and stream a coherent response to the user.
     // The persisted conversation history means the user can continue with a follow-up.
     last.ok_or_else(|| AppError::Agent("empty ReAct execution".to_owned()))?;
-    note_wrap_up_reason(trace, &repeats);
+    note_wrap_up_reason(trace, &guard);
 
     let mut wrap_up_request = build_chat_request(messages.clone(), &session_ctx, config);
     wrap_up_request.tools = None; // force text response, no more tool calls
@@ -672,9 +667,9 @@ pub async fn run_react_loop_streaming(
     Ok((final_response, messages, all_timing))
 }
 
-fn note_wrap_up_reason(trace: Option<&Arc<crate::tracing::TraceContext>>, repeats: &RepeatGuard) {
+fn note_wrap_up_reason(trace: Option<&Arc<crate::tracing::TraceContext>>, guard: &TurnGuard) {
     if let Some(trace) = trace {
-        let reason = if repeats.tripped() {
+        let reason = if guard.stalled() {
             "loopStall"
         } else {
             "maxIterationsReached"
@@ -781,38 +776,21 @@ async fn append_tool_outputs(
     calls: Vec<ToolCall>,
     base_taint: TaintLevel,
     event_tx: Option<&mpsc::Sender<StreamingEvent>>,
-    call_counts: &mut HashMap<String, usize>,
-    repeats: &mut RepeatGuard,
+    guard: &mut TurnGuard,
     trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
     observer: Option<&crate::tool_call_metrics::ToolCallObserver>,
 ) -> (Option<RichContent>, Vec<ToolTimingRecord>) {
-    // Pre-check loops and rate limits; refused calls carry whether they were a loop.
-    let mut refused: Vec<(ToolCall, String, bool)> = Vec::new();
+    let mut refused: Vec<(ToolCall, crate::react_loop_guard::Refusal)> = Vec::new();
     let mut allowed: Vec<ToolCall> = Vec::new();
 
     for call in calls {
-        if let Some(msg) = repeats.refusal(&call) {
-            refused.push((call, msg, true));
-            continue;
-        }
-        let count = call_counts.entry(call.name.clone()).or_insert(0);
-        let limit = registry
+        let max_per_turn = registry
             .get(&call.name)
-            .and_then(|t| t.max_calls_per_turn());
-        if let Some(max) = limit {
-            if *count >= max {
-                let msg = format!(
-                    "Rate limit: {name} has been called {count} time(s) this turn (max {max}). \
-                     Batch every query into one call next time, and use web_fetch to read \
-                     specific URLs from previous results instead of searching again.",
-                    name = call.name,
-                );
-                refused.push((call, msg, false));
-                continue;
-            }
+            .and_then(|tool| tool.max_calls_per_turn());
+        match guard.refusal(&call, max_per_turn) {
+            Some(refusal) => refused.push((call, refusal)),
+            None => allowed.push(call),
         }
-        *count += 1;
-        allowed.push(call);
     }
 
     let concurrency_safe: Vec<bool> = allowed
@@ -926,11 +904,20 @@ async fn append_tool_outputs(
                         Ok(Ok(Ok(value))) => (call, value, false, None),
                         Ok(Ok(Err(err))) => {
                             let failure = crate::tool_call_metrics::ToolFailure::from_error(&err);
-                            (call, err.to_string(), true, Some(failure))
+                            let output = match err {
+                                AppError::ProviderFailed(failure) => failure.message,
+                                AppError::Refused {
+                                    code: crate::tool_call_metrics::NOT_CONFIGURED,
+                                    message,
+                                    ..
+                                } => message,
+                                err => err.to_string(),
+                            };
+                            (call, output, true, Some(failure))
                         }
                         Ok(Err(panic)) => {
                             let message =
-                                format!("`{}` crashed: {}", call.name, panic_message(&*panic));
+                                format!("`{}` panicked: {}", call.name, panic_message(&*panic));
                             tracing::error!(tool = %call.name, %message, "tool call panicked");
                             let failure =
                                 crate::tool_call_metrics::ToolFailure::new("crashed", false);
@@ -1004,7 +991,15 @@ async fn append_tool_outputs(
             } else {
                 None
             };
-            (outcome.0, outcome.1, outcome.2, outcome.3, invocation_id)
+            let kind = outcome.4.map(|failure| failure.kind);
+            (
+                outcome.0,
+                outcome.1,
+                outcome.2,
+                outcome.3,
+                kind,
+                invocation_id,
+            )
         }
     });
 
@@ -1012,12 +1007,10 @@ async fn append_tool_outputs(
     let mut timing_records: Vec<ToolTimingRecord> = Vec::new();
 
     // Append refused tool results first.
-    for (call, msg, loop_stall) in &refused {
-        let failure = if *loop_stall {
-            crate::tool_call_metrics::ToolFailure::new("loop_stall", false)
-        } else {
-            crate::tool_call_metrics::ToolFailure::new("rate_limit", true)
-        };
+    for (call, refusal) in &refused {
+        let msg = &refusal.message;
+        let failure =
+            crate::tool_call_metrics::ToolFailure::new(refusal.kind, refusal.kind != "loop_stall");
         let invocation_id = if let Some(observer) = observer {
             let invocation = observer.start(call).await;
             observer.finish(invocation, msg, 0, Some(&failure)).await
@@ -1049,8 +1042,7 @@ async fn append_tool_outputs(
             &call.arguments,
             &error_payload,
             0,
-            true,
-            *loop_stall,
+            Some(refusal.kind),
         );
         if let (Some(observer), Some(id)) = (observer, invocation_id) {
             observer.store.link_span(&id, span_id.as_deref()).await;
@@ -1068,9 +1060,10 @@ async fn append_tool_outputs(
     }
 
     // Append normally executed tool results.
-    for (call, output, is_error, duration_ms, invocation_id) in
+    for (call, output, is_error, duration_ms, kind, invocation_id) in
         crate::tracing::scope::within(trace, run_in_call_order(futures, concurrency_safe)).await
     {
+        let kind = kind.filter(|_| is_error);
         if !is_error && call.name == "message" {
             if let Ok(rich_content) = RichContent::from_tool_value(&call.arguments) {
                 presented_content = Some(rich_content);
@@ -1082,16 +1075,23 @@ async fn append_tool_outputs(
             &call.arguments,
             &output,
             duration_ms,
-            is_error,
-            false,
+            kind,
         );
         if let (Some(observer), Some(id)) = (observer, invocation_id) {
             observer.store.link_span(&id, span_id.as_deref()).await;
         }
-        let payload = if is_error {
-            format!("[tool_error:{}] {output}", call.name)
-        } else {
-            output
+        let payload = match kind {
+            Some(kind) => {
+                guard.record_failure(&call.name, kind);
+                match crate::tool_call_metrics::next_step(kind) {
+                    Some(step) => {
+                        format!("[tool_error:{}] {kind}: {output}\nNext: {step}", call.name)
+                    }
+                    None => format!("[tool_error:{}] {output}", call.name),
+                }
+            }
+            None if is_error => format!("[tool_error:{}] {output}", call.name),
+            None => output,
         };
         timing_records.push(ToolTimingRecord {
             tool_call_id: call.id.clone(),
@@ -1150,7 +1150,7 @@ mod tests {
         accumulate_usage, append_tool_outputs, estimate_turn_usage, Message, ToolCall, Usage,
     };
     use crate::{
-        react_loop_guard::RepeatGuard, tool_registry::ToolRegistry,
+        react_loop_guard::TurnGuard, tool_registry::ToolRegistry,
         tools::present_message::PresentMessageTool,
     };
 
@@ -1305,8 +1305,7 @@ mod tests {
             ],
             TaintLevel::Clean,
             None,
-            &mut HashMap::new(),
-            &mut RepeatGuard::new(0),
+            &mut TurnGuard::new(0),
             None,
             None,
         )
@@ -1383,8 +1382,7 @@ mod tests {
             calls,
             TaintLevel::Clean,
             None,
-            &mut HashMap::new(),
-            &mut RepeatGuard::new(0),
+            &mut TurnGuard::new(0),
             None,
             None,
         )
@@ -1395,12 +1393,14 @@ mod tests {
             .iter()
             .map(|message| (message.id.as_str(), message.content.as_str()))
             .collect();
-        assert_eq!(
-            by_id["call-boom"],
-            "[tool_error:boom] `boom` crashed: kaboom"
+        assert!(
+            by_id["call-boom"]
+                .starts_with("[tool_error:boom] crashed: `boom` panicked: kaboom\nNext: "),
+            "{by_id:?}"
         );
         assert!(
-            by_id["call-stuck"].starts_with("[tool_error:stuck] `stuck` did not finish within"),
+            by_id["call-stuck"]
+                .starts_with("[tool_error:stuck] timeout: `stuck` did not finish within"),
             "{by_id:?}"
         );
         assert_eq!(by_id["call-patient"], "fine");

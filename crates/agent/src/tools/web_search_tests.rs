@@ -35,7 +35,7 @@ async fn brave(State(seen): State<Seen>, Query(params): Query<Vec<(String, Strin
         .unwrap_or_default();
     seen.lock().unwrap().push((q.clone(), Instant::now()));
     if q == "fails" {
-        return StatusCode::TOO_MANY_REQUESTS.into_response();
+        return StatusCode::BAD_GATEWAY.into_response();
     }
     Json(json!({"web": {"results": [
         {"title": format!("{q} result"), "url": format!("https://example.com/{q}"), "description": "d"}
@@ -100,7 +100,7 @@ async fn one_failing_query_keeps_the_rest() {
     let searches = out["searches"].as_array().unwrap();
     assert_eq!(searches.len(), 3);
     assert_eq!(searches[0]["count"], 1);
-    assert!(searches[1]["error"].as_str().unwrap().contains("429"));
+    assert!(searches[1]["error"].as_str().unwrap().contains("502"));
     assert!(searches[1].get("results").is_none());
     assert_eq!(searches[2]["count"], 1);
 }

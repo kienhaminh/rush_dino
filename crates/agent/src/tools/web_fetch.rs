@@ -126,7 +126,12 @@ impl Tool for WebFetchTool {
             )
             .send()
             .await
-            .map_err(|e| AppError::Agent(format!("web fetch failed: {e}")))?;
+            .map_err(|e| {
+                AppError::ProviderFailed(rushdino_common::ProviderFailure::request(
+                    &e,
+                    std::time::Duration::from_secs(self.timeout_secs),
+                ))
+            })?;
 
         let status = res.status();
         let content_type = res
