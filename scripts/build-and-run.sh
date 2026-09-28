@@ -134,8 +134,8 @@ cp "$CACHED_ICNS" "$APP_RESOURCES/AppIcon.icns"
 chmod +x "$APP_BINARY" "$APP_RESOURCES/rushdino-server" "$APP_RESOURCES/rushdino-supervisor"
 codesign --force --sign - "$APP_RESOURCES/rushdino-server" >/dev/null
 codesign --force --sign - "$APP_RESOURCES/rushdino-supervisor" >/dev/null
-codesign --force --sign - "$APP_BINARY" >/dev/null
-codesign --force --sign - "$APP_BUNDLE" >/dev/null
+codesign --force --sign - --entitlements "$MACOS_DIR/Resources/RushDino.entitlements" "$APP_BINARY" >/dev/null
+codesign --force --sign - --entitlements "$MACOS_DIR/Resources/RushDino.entitlements" "$APP_BUNDLE" >/dev/null
 
 open_app() {
   /usr/bin/open -n "$APP_BUNDLE"

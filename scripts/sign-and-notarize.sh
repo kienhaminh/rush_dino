@@ -22,6 +22,7 @@ cd "$(dirname "$0")/.."
 
 APP_NAME="${APP_NAME:-RushDino}"
 APP_PATH="dist/${APP_NAME}.app"
+APP_ENTITLEMENTS="macos/Resources/RushDino.entitlements"
 
 : "${APPLE_SIGNING_IDENTITY:?APPLE_SIGNING_IDENTITY is required}"
 : "${APPLE_NOTARY_PROFILE:?APPLE_NOTARY_PROFILE is required}"
@@ -40,10 +41,10 @@ codesign --force --options runtime --timestamp \
   --sign "${APPLE_SIGNING_IDENTITY}" \
   "${APP_PATH}/Contents/Resources/rushdino-supervisor"
 codesign --force --options runtime --timestamp \
-  --sign "${APPLE_SIGNING_IDENTITY}" \
+  --sign "${APPLE_SIGNING_IDENTITY}" --entitlements "${APP_ENTITLEMENTS}" \
   "${APP_PATH}/Contents/MacOS/${APP_NAME}"
 codesign --force --options runtime --timestamp \
-  --sign "${APPLE_SIGNING_IDENTITY}" \
+  --sign "${APPLE_SIGNING_IDENTITY}" --entitlements "${APP_ENTITLEMENTS}" \
   "${APP_PATH}"
 
 echo "▸ verifying signature"

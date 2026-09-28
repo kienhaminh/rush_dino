@@ -1,0 +1,34 @@
+{
+  "failure" : "rushdino-server exited early with status 1",
+  "liftedMs" : 773,
+  "steps" : [
+    {
+      "atMs" : 0,
+      "step" : "server"
+    },
+    {
+      "atMs" : 260,
+      "step" : "conversations"
+    },
+    {
+      "atMs" : 463,
+      "step" : "projects"
+    },
+    {
+      "atMs" : 464,
+      "step" : "profiles"
+    },
+    {
+      "atMs" : 469,
+      "step" : "history"
+    },
+    {
+      "atMs" : 470,
+      "step" : "chat"
+    },
+    {
+      "atMs" : 472,
+      "step" : "ready"
+    }
+  ]
+}

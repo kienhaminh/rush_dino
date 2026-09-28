@@ -33,9 +33,11 @@ final class AppStore {
     var bootFailure: String?
     /// The launch splash covers the window until boot finishes.
     var launching = true
+    var dictationController = DictationController()
 
     var selection: Selection? = .workspace(.chat) {
         didSet {
+            if oldValue != selection { dictationController.cancel() }
             if case .project(let id) = selection {
                 if selectedProjectID != id {
                     selectedProjectID = id
@@ -58,7 +60,14 @@ final class AppStore {
     /// Only the selected conversation's transcript is projected into the chat.
     var messages: [ChatMessage] = []
 
-    var composerText = ""
+    var composerText = "" {
+        didSet {
+            if oldValue != composerText, !applyingDictationDraft, dictationController.isActive {
+                dictationController.cancel()
+            }
+        }
+    }
+    @ObservationIgnored private var applyingDictationDraft = false
     var isSending = false
     var streamingMessageId: String?
     /// Run id of this window's in-flight turn, once the server accepts it.
@@ -240,6 +249,7 @@ final class AppStore {
     }
 
     func shutdown() {
+        dictationController.cancel()
         conversationListPollingTask?.cancel()
         decisionsPollingTask?.cancel()
         autonomyPollingTask?.cancel()
@@ -259,6 +269,10 @@ final class AppStore {
 
     /// Sends the composer text, or `text` when given (the composer is left alone).
     func sendMessage(_ override: String? = nil) {
+        guard !dictationController.isActive else {
+            dictationController.cancel()
+            return
+        }
         let text = (override ?? composerText).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isSending, !chatBusy, booted, let socket else { return }
         let conversationID = selectedConversationID
@@ -288,6 +302,7 @@ final class AppStore {
     func askInDesktopChat(_ prompt: String) {
         selectConversation(id: Self.defaultDesktopConversationID, navigate: showsChat)
         if !showsChat { agentChatVisible = true }
+        dictationController.cancel()
         composerText = prompt
         Task {
             var attempts = 0
@@ -347,6 +362,7 @@ final class AppStore {
         }
         conversationActivityCount[id] = nil
         let changed = id != selectedConversationID
+        if changed { dictationController.cancel() }
         selectedConversationID = id
         if navigate { selection = .conversation(id) }
         guard changed else { return }
@@ -380,6 +396,12 @@ final class AppStore {
         guard conversations.contains(where: { $0.id == id && $0.source == "telegram" }) else { return }
         conversationActivityCount[id] = nil
         selection = .telegramConversation(id)
+    }
+
+    func applyDictationDraft(_ draft: String) {
+        applyingDictationDraft = true
+        composerText = draft
+        applyingDictationDraft = false
     }
 
     func openPlan(_ planID: String) {

@@ -1,0 +1,493 @@
+{
+  "mode": "live",
+  "live": true,
+  "version": "v3",
+  "transport": "webrtc",
+  "output_modality": "audio",
+  "microphone_used": false,
+  "api_key_used": false,
+  "append_text_used": false,
+  "append_audio_used": false,
+  "status": "failed",
+  "failure_stage": "oauth_webrtc_session",
+  "input_fixture": "input.wav",
+  "input_bytes": 239118,
+  "input_sha256": "3cec8951272d57bb878a1bfeacd6bb39459380e6b0f0a65a61c9fd99461d0ad8",
+  "codex_version": "available",
+  "offer": {
+    "audio": true,
+    "events_channel": true,
+    "opus": true,
+    "direction": "sendrecv",
+    "candidate_count": 2
+  },
+  "browser_version": "154.0.8037.57",
+  "local_peer_supported": true,
+  "external_oauth_login_accepted": true,
+  "start_accepted": true,
+  "peer_connected": true,
+  "audio_track_started": true,
+  "data_channel_events": [
+    {
+      "type": "session.started",
+      "keys": [
+        "session",
+        "type"
+      ],
+      "key_paths": [
+        "session",
+        "session.expires_at",
+        "session.id",
+        "session.status",
+        "type"
+      ],
+      "roles": [],
+      "user_input_item": false,
+      "associated_user_input": false,
+      "input_transcript": false,
+      "transcript_field": null,
+      "transcript_text": null,
+      "markers": []
+    },
+    {
+      "type": "input_transcript.added",
+      "keys": [
+        "end_ms",
+        "item",
+        "start_ms",
+        "type"
+      ],
+      "key_paths": [
+        "end_ms",
+        "item",
+        "item.id",
+        "item.text",
+        "item.type",
+        "start_ms",
+        "type"
+      ],
+      "roles": [],
+      "user_input_item": false,
+      "associated_user_input": false,
+      "input_transcript": false,
+      "transcript_field": null,
+      "transcript_text": null,
+      "markers": []
+    },
+    {
+      "type": "turn.created",
+      "keys": [
+        "turn",
+        "type"
+      ],
+      "key_paths": [
+        "turn",
+        "turn.end_ms",
+        "turn.id",
+        "turn.role",
+        "turn.start_ms",
+        "turn.transcript",
+        "type"
+      ],
+      "roles": [
+        {
+          "path": "turn.role",
+          "value": "user"
+        }
+      ],
+      "user_input_item": false,
+      "associated_user_input": false,
+      "input_transcript": false,
+      "transcript_field": null,
+      "transcript_text": null,
+      "markers": []
+    },
+    {
+      "type": "input_transcript.added",
+      "keys": [
+        "end_ms",
+        "item",
+        "start_ms",
+        "type"
+      ],
+      "key_paths": [
+        "end_ms",
+        "item",
+        "item.id",
+        "item.text",
+        "item.type",
+        "start_ms",
+        "type"
+      ],
+      "roles": [],
+      "user_input_item": false,
+      "associated_user_input": false,
+      "input_transcript": false,
+      "transcript_field": null,
+      "transcript_text": null,
+      "markers": []
+    },
+    {
+      "type": "turn.delta",
+      "keys": [
+        "delta",
+        "end_ms",
+        "start_ms",
+        "turn_id",
+        "type"
+      ],
+      "key_paths": [
+        "delta",
+        "end_ms",
+        "start_ms",
+        "turn_id",
+        "type"
+      ],
+      "roles": [],
+      "user_input_item": false,
+      "associated_user_input": false,
+      "input_transcript": false,
+      "transcript_field": null,
+      "transcript_text": null,
+      "markers": []
+    },
+    {
+      "type": "input_transcript.added",
+      "keys": [
+        "end_ms",
+        "item",
+        "start_ms",
+        "type"
+      ],
+      "key_paths": [
+        "end_ms",
+        "item",
+        "item.id",
+        "item.text",
+        "item.type",
+        "start_ms",
+        "type"
+      ],
+      "roles": [],
+      "user_input_item": false,
+      "associated_user_input": false,
+      "input_transcript": false,
+      "transcript_field": null,
+      "transcript_text": null,
+      "markers": []
+    },
+    {
+      "type": "turn.delta",
+      "keys": [
+        "delta",
+        "end_ms",
+        "start_ms",
+        "turn_id",
+        "type"
+      ],
+      "key_paths": [
+        "delta",
+        "end_ms",
+        "start_ms",
+        "turn_id",
+        "type"
+      ],
+      "roles": [],
+      "user_input_item": false,
+      "associated_user_input": false,
+      "input_transcript": false,
+      "transcript_field": null,
+      "transcript_text": null,
+      "markers": []
+    },
+    {
+      "type": "output_transcript.added",
+      "keys": [
+        "end_ms",
+        "item",
+        "start_ms",
+        "type"
+      ],
+      "key_paths": [
+        "end_ms",
+        "item",
+        "item.id",
+        "item.text",
+        "item.type",
+        "start_ms",
+        "type"
+      ],
+      "roles": [],
+      "user_input_item": false,
+      "associated_user_input": false,
+      "input_transcript": false,
+      "transcript_field": null,
+      "transcript_text": null,
+      "markers": []
+    },
+    {
+      "type": "output_transcript.added",
+      "keys": [
+        "end_ms",
+        "item",
+        "start_ms",
+        "type"
+      ],
+      "key_paths": [
+        "end_ms",
+        "item",
+        "item.id",
+        "item.text",
+        "item.type",
+        "start_ms",
+        "type"
+      ],
+      "roles": [],
+      "user_input_item": false,
+      "associated_user_input": false,
+      "input_transcript": false,
+      "transcript_field": null,
+      "transcript_text": null,
+      "markers": []
+    },
+    {
+      "type": "turn.done",
+      "keys": [
+        "turn",
+        "type"
+      ],
+      "key_paths": [
+        "turn",
+        "turn.end_ms",
+        "turn.id",
+        "turn.role",
+        "turn.start_ms",
+        "turn.transcript",
+        "type"
+      ],
+      "roles": [
+        {
+          "path": "turn.role",
+          "value": "user"
+        }
+      ],
+      "user_input_item": false,
+      "associated_user_input": false,
+      "input_transcript": false,
+      "transcript_field": null,
+      "transcript_text": null,
+      "markers": []
+    },
+    {
+      "type": "turn.created",
+      "keys": [
+        "turn",
+        "type"
+      ],
+      "key_paths": [
+        "turn",
+        "turn.end_ms",
+        "turn.id",
+        "turn.role",
+        "turn.start_ms",
+        "turn.transcript",
+        "type"
+      ],
+      "roles": [
+        {
+          "path": "turn.role",
+          "value": "assistant"
+        }
+      ],
+      "user_input_item": false,
+      "associated_user_input": false,
+      "input_transcript": false,
+      "transcript_field": null,
+      "transcript_text": null,
+      "markers": []
+    }
+  ],
+  "input_transcript_events": [
+    {
+      "method": "thread/realtime/transcript/delta",
+      "params_keys": [
+        "delta",
+        "role",
+        "threadId"
+      ],
+      "params_key_paths": [
+        "delta",
+        "role",
+        "threadId"
+      ],
+      "roles": [
+        {
+          "path": "role",
+          "value": "user"
+        }
+      ],
+      "user_transcript_event": true,
+      "transcript_fields": [
+        {
+          "path": "delta",
+          "text": " Hello"
+        }
+      ],
+      "markers": []
+    },
+    {
+      "method": "thread/realtime/transcript/delta",
+      "params_keys": [
+        "delta",
+        "role",
+        "threadId"
+      ],
+      "params_key_paths": [
+        "delta",
+        "role",
+        "threadId"
+      ],
+      "roles": [
+        {
+          "path": "role",
+          "value": "user"
+        }
+      ],
+      "user_transcript_event": true,
+      "transcript_fields": [
+        {
+          "path": "delta",
+          "text": " Rush"
+        }
+      ],
+      "markers": []
+    },
+    {
+      "method": "thread/realtime/transcript/delta",
+      "params_keys": [
+        "delta",
+        "role",
+        "threadId"
+      ],
+      "params_key_paths": [
+        "delta",
+        "role",
+        "threadId"
+      ],
+      "roles": [
+        {
+          "path": "role",
+          "value": "user"
+        }
+      ],
+      "user_transcript_event": true,
+      "transcript_fields": [
+        {
+          "path": "delta",
+          "text": " Dino"
+        }
+      ],
+      "markers": []
+    },
+    {
+      "method": "thread/realtime/transcript/delta",
+      "params_keys": [
+        "delta",
+        "role",
+        "threadId"
+      ],
+      "params_key_paths": [
+        "delta",
+        "role",
+        "threadId"
+      ],
+      "roles": [
+        {
+          "path": "role",
+          "value": "assistant"
+        }
+      ],
+      "user_transcript_event": false,
+      "transcript_fields": [],
+      "markers": []
+    },
+    {
+      "method": "thread/realtime/transcript/delta",
+      "params_keys": [
+        "delta",
+        "role",
+        "threadId"
+      ],
+      "params_key_paths": [
+        "delta",
+        "role",
+        "threadId"
+      ],
+      "roles": [
+        {
+          "path": "role",
+          "value": "assistant"
+        }
+      ],
+      "user_transcript_event": false,
+      "transcript_fields": [],
+      "markers": []
+    },
+    {
+      "method": "thread/realtime/transcript/done",
+      "params_keys": [
+        "role",
+        "text",
+        "threadId"
+      ],
+      "params_key_paths": [
+        "role",
+        "text",
+        "threadId"
+      ],
+      "roles": [
+        {
+          "path": "role",
+          "value": "user"
+        }
+      ],
+      "user_transcript_event": true,
+      "transcript_fields": [
+        {
+          "path": "text",
+          "text": " Hello Rush Dino"
+        }
+      ],
+      "markers": []
+    }
+  ],
+  "input_transcripts": [],
+  "user_transcript_text": " Hello Rush Dino",
+  "user_transcript_role": "user",
+  "transcript_exact": false,
+  "transcript_source": "app_server_transcript_notification_role_user",
+  "event_methods": [
+    "account/login/completed",
+    "account/updated",
+    "remoteControl/status/changed",
+    "thread/realtime/sdp",
+    "thread/realtime/started",
+    "thread/realtime/transcript/delta",
+    "thread/realtime/transcript/done",
+    "thread/started"
+  ],
+  "data_channel_event_types": [
+    "input_transcript.added",
+    "output_transcript.added",
+    "session.started",
+    "turn.created",
+    "turn.delta",
+    "turn.done"
+  ],
+  "no_tool_or_handoff_events": true,
+  "stop_accepted": true,
+  "process_stopped": true,
+  "ephemeral_auth_file_absent": true,
+  "browser_stopped": false,
+  "failure_kind": "RuntimeError"
+}

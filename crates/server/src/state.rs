@@ -126,6 +126,7 @@ impl GuardrailRegistry {
 
 #[derive(Clone)]
 pub struct AppState {
+    pub(crate) dictation_slots: Arc<tokio::sync::Semaphore>,
     pub runtime: Arc<RuntimeState>,
     pub start_time: Instant,
     /// Path to config.toml — used by config API routes for read/write.
@@ -181,6 +182,7 @@ impl AppState {
         Self {
             runtime: cfg.runtime,
             start_time: Instant::now(),
+            dictation_slots: Arc::new(tokio::sync::Semaphore::new(2)),
             config_path: cfg.config_path,
             credentials_path: cfg.credentials_path,
             gate: cfg.gate,
