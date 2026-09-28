@@ -34,6 +34,10 @@ impl Tool for GlobSearchTool {
         "glob"
     }
 
+    fn concurrency_safe(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
         "Find files by glob pattern. Returns matching file paths sorted by modification time \
          (newest first). Supports: `**/*.rs` (recursive), `*.ts` (single dir), \

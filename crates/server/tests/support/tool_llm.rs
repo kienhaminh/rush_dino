@@ -1,11 +1,19 @@
 //! A recorded LLM that turns a user message `{"tool": ..., "args": ...}` into
-//! one call of that tool, and a signed server wired to it.
+//! one call of that tool, `{"calls": [{"tool", "args"}, ...]}` into one
+//! response with all of them, or `{"steps": [[...], [...]]}` into one response
+//! per step, and a signed server wired to it.
 use std::{
     path::Path,
     sync::{Arc, Mutex},
 };
 
-use axum::{extract::State, routing::post, Json, Router};
+use axum::{
+    extract::State,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::post,
+    Json, Router,
+};
 use reqwest::Method;
 use rushdino_common::{
     config::{AuthMethod, Provider, ProviderProfile},
@@ -26,6 +34,10 @@ pub struct Llm {
     pub plan_requests: Requests,
     /// The Verifier fails every criterion containing this text.
     pub fail_criteria_with: Arc<Mutex<Option<String>>>,
+    /// When set, every tool call carries this id (empty: none) instead of a fresh one.
+    pub call_id: Arc<Mutex<Option<String>>>,
+    /// Requests whose system prompt contains this text get HTTP 429.
+    pub rate_limit_system_with: Arc<Mutex<Option<String>>>,
 }
 
 fn text(content: &str) -> String {
@@ -63,7 +75,16 @@ fn plan_reply(llm: &Llm, request: &Value) -> String {
 }
 
 /// Requests without tools are Plan nodes or Knowledge extraction (no facts).
-async fn recorded_llm(State(llm): State<Llm>, Json(body): Json<Value>) -> String {
+async fn recorded_llm(State(llm): State<Llm>, Json(body): Json<Value>) -> Response {
+    let limited = llm.rate_limit_system_with.lock().unwrap().clone();
+    let system = body["messages"][0]["content"].as_str().unwrap_or_default();
+    if limited.is_some_and(|marker| system.contains(&marker)) {
+        return (StatusCode::TOO_MANY_REQUESTS, "slow down").into_response();
+    }
+    recorded_reply(llm, body).await.into_response()
+}
+
+async fn recorded_reply(llm: Llm, body: Value) -> String {
     if body["tools"].as_array().is_none_or(Vec::is_empty) {
         let user = body["messages"]
             .as_array()
@@ -82,26 +103,62 @@ async fn recorded_llm(State(llm): State<Llm>, Json(body): Json<Value>) -> String
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
     requests.lock().unwrap().push(body);
     let last = messages.last().cloned().unwrap_or_default();
-    let content = last["content"].as_str().unwrap_or_default();
-    let call: Option<Value> = (last["role"] == "user")
-        .then(|| {
-            let start = content.find("{\"")?;
-            let end = content.rfind('}')?;
-            serde_json::from_str(&content[start..=end]).ok()
-        })
-        .flatten();
+    let call: Option<Value> = next_step(&messages).or_else(|| {
+        (last["role"] == "user")
+            .then(|| json_in(&last))
+            .flatten()
+            .filter(|request| request.get("steps").is_none())
+    });
+    let fixed_id = llm.call_id.lock().unwrap().clone();
     let chunk = match call {
-        Some(call) => json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
-            "index": 0,
-            "id": format!("call_{}", uuid::Uuid::new_v4().simple()),
-            "type": "function",
-            "function": {"name": call["tool"], "arguments": call["args"].to_string()},
-        }]}, "finish_reason": "tool_calls"}]}),
+        Some(call) => {
+            let calls = call["calls"]
+                .as_array()
+                .cloned()
+                .unwrap_or_else(|| vec![call]);
+            let tool_calls: Vec<Value> = calls
+                .iter()
+                .enumerate()
+                .map(|(index, call)| {
+                    json!({
+                        "index": index,
+                        "id": fixed_id.clone().unwrap_or_else(|| format!("call_{}", uuid::Uuid::new_v4().simple())),
+                        "type": "function",
+                        "function": {"name": call["tool"], "arguments": call["args"].to_string()},
+                    })
+                })
+                .collect();
+            json!({"choices": [{"index": 0, "delta": {"tool_calls": tool_calls},
+                                "finish_reason": "tool_calls"}]})
+        }
         None => {
             json!({"choices": [{"index": 0, "delta": {"content": "done"}, "finish_reason": "stop"}]})
         }
     };
     format!("data: {chunk}\n\ndata: [DONE]\n\n")
+}
+
+fn json_in(message: &Value) -> Option<Value> {
+    let content = message["content"].as_str()?;
+    let start = content.find("{\"")?;
+    let end = content.rfind('}')?;
+    serde_json::from_str(&content[start..=end]).ok()
+}
+
+/// The calls of the next unanswered step when the latest request is `{"steps": ...}`.
+fn next_step(messages: &[Value]) -> Option<Value> {
+    let (at, request) = messages
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, message)| message["role"] == "user")
+        .find_map(|(at, message)| json_in(message).map(|request| (at, request)))?;
+    let answered = messages[at..]
+        .iter()
+        .filter(|m| m["role"] == "assistant")
+        .count();
+    let calls = request["steps"].get(answered)?.clone();
+    Some(json!({"calls": calls}))
 }
 
 pub struct ToolHarness {
@@ -114,6 +171,15 @@ pub struct ToolHarness {
 impl ToolHarness {
     /// `configure` adjusts the config after the recorded provider is set.
     pub async fn start(home: &Path, configure: impl FnOnce(&mut AppConfig)) -> Self {
+        Self::start_with_credentials(home, configure, |_| {}).await
+    }
+
+    /// Like `start`, with `credentials` adjusting the secrets the server starts with.
+    pub async fn start_with_credentials(
+        home: &Path,
+        configure: impl FnOnce(&mut AppConfig),
+        credentials: impl FnOnce(&mut CredentialsConfig),
+    ) -> Self {
         let recorded = Llm::default();
         let requests = recorded.requests.clone();
         let llm = serve(
@@ -135,15 +201,12 @@ impl ToolHarness {
         config.default_profile_id = Some("recorded".to_owned());
         config.security.hmac_auth_enabled = true;
         configure(&mut config);
-        let (app, state) = super::build_test_app_with_state(
-            home,
-            config,
-            CredentialsConfig {
-                api_secret: Some(SECRET.to_owned()),
-                ..Default::default()
-            },
-        )
-        .await;
+        let mut secrets = CredentialsConfig {
+            api_secret: Some(SECRET.to_owned()),
+            ..Default::default()
+        };
+        credentials(&mut secrets);
+        let (app, state) = super::build_test_app_with_state(home, config, secrets).await;
         Self {
             api: Signed::new(serve(app).await, SECRET),
             requests,
@@ -154,7 +217,80 @@ impl ToolHarness {
 
     /// Runs one turn that calls `tool` and returns what the tool gave the model.
     pub async fn tool(&self, conversation: &str, tool: &str, args: Value) -> String {
-        let message = json!({"tool": tool, "args": args}).to_string();
+        self.turn(conversation, json!({"tool": tool, "args": args}))
+            .await;
+        let requests = self.requests.lock().unwrap();
+        requests
+            .last()
+            .and_then(|request| request["messages"].as_array())
+            .and_then(|all| all.iter().rev().find(|m| m["role"] == "tool"))
+            .and_then(|m| m["content"].as_str())
+            .expect("tool result")
+            .to_owned()
+    }
+
+    /// Runs one turn whose single response makes every call in `calls`; returns
+    /// that response's tool calls and the tool messages the model got back, in order.
+    pub async fn tools(
+        &self,
+        conversation: &str,
+        calls: Vec<(&str, Value)>,
+    ) -> (Value, Vec<Value>) {
+        let calls: Vec<Value> = calls
+            .into_iter()
+            .map(|(tool, args)| json!({"tool": tool, "args": args}))
+            .collect();
+        self.turn(conversation, json!({"calls": calls})).await;
+        let requests = self.requests.lock().unwrap();
+        let messages = requests
+            .last()
+            .and_then(|request| request["messages"].as_array())
+            .cloned()
+            .expect("follow-up request");
+        let assistant = messages
+            .iter()
+            .rposition(|m| m["role"] == "assistant")
+            .expect("assistant tool calls");
+        (
+            messages[assistant]["tool_calls"].clone(),
+            messages[assistant + 1..].to_vec(),
+        )
+    }
+
+    /// Runs one turn that makes the calls of each step in its own response, and
+    /// returns every tool message the model got back, in order.
+    pub async fn steps(&self, conversation: &str, steps: Vec<Vec<(&str, Value)>>) -> Vec<Value> {
+        let steps: Vec<Vec<Value>> = steps
+            .into_iter()
+            .map(|calls| {
+                calls
+                    .into_iter()
+                    .map(|(tool, args)| json!({"tool": tool, "args": args}))
+                    .collect()
+            })
+            .collect();
+        self.turn(conversation, json!({"steps": steps})).await;
+        let requests = self.requests.lock().unwrap();
+        let messages = requests
+            .last()
+            .and_then(|request| request["messages"].as_array())
+            .cloned()
+            .expect("final request");
+        let user = messages
+            .iter()
+            .rposition(|m| {
+                m["role"] == "user" && json_in(m).is_some_and(|v| v.get("steps").is_some())
+            })
+            .expect("steps message");
+        messages[user..]
+            .iter()
+            .filter(|m| m["role"] == "tool")
+            .cloned()
+            .collect()
+    }
+
+    async fn turn(&self, conversation: &str, message: Value) {
+        let message = message.to_string();
         let (status, run) = self
             .api
             .call(
@@ -172,14 +308,6 @@ impl ToolHarness {
             ))
             .await;
         assert_eq!(waited["state"], "completed", "{waited}");
-        let requests = self.requests.lock().unwrap();
-        requests
-            .last()
-            .and_then(|request| request["messages"].as_array())
-            .and_then(|all| all.iter().rev().find(|m| m["role"] == "tool"))
-            .and_then(|m| m["content"].as_str())
-            .expect("tool result")
-            .to_owned()
     }
 
     pub async fn create_project(&self, name: &str) -> (String, String) {

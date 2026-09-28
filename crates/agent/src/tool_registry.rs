@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{Arc, RwLock},
+    time::Duration,
 };
 
 use async_trait::async_trait;
@@ -18,6 +19,16 @@ pub trait Tool: Send + Sync {
     /// loop (one user turn). `None` means unlimited. When the limit is reached
     /// the react loop returns a guidance message instead of executing the tool.
     fn max_calls_per_turn(&self) -> Option<usize> {
+        None
+    }
+    /// Only reads, so it may run alongside other such calls from the same
+    /// response; any other call runs alone, in the order the model made it.
+    fn concurrency_safe(&self) -> bool {
+        false
+    }
+    /// Longest one call may run before it fails as `timeout`; `None` lets it
+    /// run until it returns.
+    fn timeout(&self) -> Option<Duration> {
         None
     }
     async fn execute(&self, args: Value) -> Result<String>;

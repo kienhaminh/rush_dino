@@ -99,8 +99,8 @@ impl AgentRuntime {
         }
     }
 
-    pub async fn reconcile_incomplete_runs(&self) -> Result<()> {
-        self.store.reconcile_incomplete_runs().await
+    pub async fn reconcile_incomplete_runs(&self, booted_at: &str) -> Result<()> {
+        self.store.reconcile_incomplete_runs(booted_at).await
     }
 
     pub async fn submit_assistant_run(

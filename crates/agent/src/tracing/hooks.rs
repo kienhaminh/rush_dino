@@ -135,8 +135,7 @@ pub fn note_tool_call(
     args: &serde_json::Value,
     result: &str,
     duration_ms: i64,
-    is_error: bool,
-    loop_stall: bool,
+    failure_kind: Option<&str>,
 ) -> Option<String> {
     let trace = trace?;
     let args_excerpt: String = serde_json::to_string(args)
@@ -144,12 +143,5 @@ pub fn note_tool_call(
         .chars()
         .take(2000)
         .collect();
-    Some(trace.record_tool_call(
-        tool_name,
-        &args_excerpt,
-        result,
-        duration_ms,
-        is_error,
-        loop_stall,
-    ))
+    Some(trace.record_tool_call(tool_name, &args_excerpt, result, duration_ms, failure_kind))
 }

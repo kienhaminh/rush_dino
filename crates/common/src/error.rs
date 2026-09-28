@@ -29,8 +29,6 @@ pub enum AppError {
     /// Autonomous work refused or aborted by the kill switch or an auto-pause.
     #[error("{}: {1}", .0.as_str())]
     Halted(HaltReason, String),
-    #[error("loop detected: {0}")]
-    LoopStall(String),
     /// A refusal clients can match on by `code`.
     #[error("{code}: {message}")]
     Refused {
@@ -104,11 +102,9 @@ impl IntoResponse for AppError {
                 kind: RefusalKind::Conflict,
                 ..
             } => StatusCode::CONFLICT,
-            Self::Config(_)
-            | Self::Provider(_)
-            | Self::ProviderFailed(_)
-            | Self::Agent(_)
-            | Self::LoopStall(_) => StatusCode::BAD_GATEWAY,
+            Self::Config(_) | Self::Provider(_) | Self::ProviderFailed(_) | Self::Agent(_) => {
+                StatusCode::BAD_GATEWAY
+            }
             Self::Db(_) | Self::Migrate(_) | Self::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
 

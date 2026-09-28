@@ -66,6 +66,10 @@ impl Tool for WebFetchTool {
         "web_fetch"
     }
 
+    fn concurrency_safe(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
         "Fetch and extract readable content from a URL (HTML, JSON, or plain text). Use for lightweight page access without browser automation."
     }
@@ -122,7 +126,12 @@ impl Tool for WebFetchTool {
             )
             .send()
             .await
-            .map_err(|e| AppError::Agent(format!("web fetch failed: {e}")))?;
+            .map_err(|e| {
+                AppError::ProviderFailed(rushdino_common::ProviderFailure::request(
+                    &e,
+                    std::time::Duration::from_secs(self.timeout_secs),
+                ))
+            })?;
 
         let status = res.status();
         let content_type = res

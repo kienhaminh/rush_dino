@@ -56,7 +56,14 @@ impl ToolFailure {
     pub fn from_error(error: &AppError) -> Self {
         match error {
             AppError::Validation(_) => Self::new("invalid_arguments", false),
-            AppError::LoopStall(_) => Self::new("loop_stall", false),
+            AppError::Refused {
+                code: NOT_CONFIGURED,
+                ..
+            } => Self {
+                kind: NOT_CONFIGURED,
+                code: None,
+                blocked: true,
+            },
             AppError::Refused { code, .. } => Self {
                 kind: "policy_refusal",
                 code: Some((*code).to_owned()),
@@ -71,20 +78,72 @@ impl ToolFailure {
             AppError::Io(error) if error.kind() == std::io::ErrorKind::TimedOut => {
                 Self::new("timeout", false)
             }
-            AppError::ProviderFailed(failure) => Self {
-                kind: if failure.kind
-                    == rushdino_common::provider_failure::ProviderErrorKind::Timeout
-                {
-                    "timeout"
-                } else {
-                    "execution_error"
-                },
-                code: Some(failure.kind.as_str().to_owned()),
-                blocked: false,
-            },
+            AppError::ProviderFailed(failure) => {
+                use rushdino_common::provider_failure::ProviderErrorKind;
+                let kind = match (failure.kind, failure.http_status) {
+                    (ProviderErrorKind::RateLimited, _) => "rate_limited",
+                    (ProviderErrorKind::Rejected, Some(401 | 403)) => "auth_failed",
+                    (ProviderErrorKind::Rejected, Some(404)) => "not_found",
+                    (ProviderErrorKind::Rejected, _) => "rejected",
+                    (ProviderErrorKind::Timeout, _) => "timeout",
+                    (ProviderErrorKind::ConnectFailed, _) => "connect_failed",
+                    (ProviderErrorKind::Unavailable | ProviderErrorKind::StreamError, _) => {
+                        "unavailable"
+                    }
+                };
+                Self {
+                    kind,
+                    code: Some(failure.kind.as_str().to_owned()),
+                    blocked: false,
+                }
+            }
             _ => Self::new("execution_error", false),
         }
     }
+}
+
+/// `Refused` code a tool returns when a key or connection it needs is missing.
+pub const NOT_CONFIGURED: &str = "not_configured";
+
+/// Failure kinds that will not clear within the turn, so the tool is refused
+/// for the rest of it.
+pub(crate) fn shuts_out_for_turn(kind: &str) -> bool {
+    matches!(kind, "rate_limited" | "auth_failed" | NOT_CONFIGURED)
+}
+
+/// What the model should do after a tool call fails with `kind`.
+pub(crate) fn next_step(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "rate_limited" => {
+            "The service is rate-limiting this tool, so it is refused for the rest of this \
+             turn. Use another tool, or answer with what you have and say the results may \
+             be incomplete."
+        }
+        "auth_failed" => {
+            "The service rejected RushDino's credentials, so the tool is refused for the \
+             rest of this turn. Tell the user which key or connection to check."
+        }
+        NOT_CONFIGURED => {
+            "The tool is not set up, so it is refused for the rest of this turn. Tell the \
+             user what to configure."
+        }
+        "not_found" => "The resource does not exist. Do not retry with the same arguments.",
+        "rejected" | "invalid_arguments" => {
+            "Fix the arguments to match the tool's schema before calling it again."
+        }
+        "unavailable" | "connect_failed" => {
+            "The service is down or unreachable. Retry at most once, then use another tool \
+             or answer with what you have."
+        }
+        "timeout" => {
+            "The call took too long. Retry once with a smaller request, or use another tool."
+        }
+        "crashed" => "The tool failed inside RushDino. Do not retry with the same arguments.",
+        "policy_refusal" | "security_block" | "halted" | "budget_exceeded" => {
+            "This call is not allowed. Do not retry it; tell the user if it blocks the task."
+        }
+        _ => return None,
+    })
 }
 
 impl ToolCallMetricsStore {

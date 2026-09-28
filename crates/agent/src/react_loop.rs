@@ -1,9 +1,8 @@
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
 use chrono::Utc;
-use futures::future::join_all;
+use futures::{future::join_all, FutureExt};
 use uuid::Uuid;
 
 use rushdino_common::{
@@ -22,7 +21,7 @@ use crate::{
     compaction::{compact_messages, needs_compaction},
     context::estimate_tokens,
     engine::AgentConfig,
-    react_loop_guard::RepeatGuard,
+    react_loop_guard::TurnGuard,
     tool_registry::{SessionToolContext, ToolRegistry},
     tools::plan::with_tool_call_id,
 };
@@ -140,9 +139,8 @@ pub async fn run_react_loop(
     let mut last = None;
     let mut total_usage: Option<Usage> = None;
     let mut last_presented_content: Option<RichContent> = None;
-    let mut call_counts: HashMap<String, usize> = HashMap::new();
     let mut all_timing: Vec<ToolTimingRecord> = Vec::new();
-    let mut repeats = RepeatGuard::new(config.repeated_tool_calls);
+    let mut guard = TurnGuard::new(config.repeated_tool_calls);
 
     for iteration in 0..config.max_iterations {
         if needs_compaction(&messages, config.max_context_tokens, &config.compaction) {
@@ -167,7 +165,7 @@ pub async fn run_react_loop(
             "llm_call_context_size"
         );
         // ----------------------------------------
-        let request = build_chat_request(messages.clone(), &session_ctx, config);
+        let request = build_chat_request(messages.clone(), &session_ctx, config, &guard);
         let call = crate::tracing::LlmCall::start(
             &request,
             crate::tracing::purpose::of_iteration(iteration),
@@ -217,18 +215,20 @@ pub async fn run_react_loop(
             response.tool_calls.clone(),
             base_taint,
             event_tx.as_ref(),
-            &mut call_counts,
+            &mut guard,
             trace,
             tool_observer.as_ref(),
         )
         .await;
-        repeats.check(&response.tool_calls, &timing, trace)?;
         all_timing.extend(timing);
         if let Some(rc) = rich_content {
             last_presented_content = Some(rc);
         }
 
         last = Some(response);
+        if guard.stalled() {
+            break;
+        }
 
         // Throttle between iterations to prevent rapid-fire tool cycling.
         if config.turn_delay_ms > 0 {
@@ -236,15 +236,13 @@ pub async fn run_react_loop(
         }
     }
 
-    // Max iterations reached — make one final no-tools call so the model can
+    // Max iterations or a loop stall — make one final no-tools call so the model can
     // summarise what it has done and give the user a coherent response.
     // The persisted conversation history means the user can continue with a follow-up.
     last.ok_or_else(|| AppError::Agent("empty ReAct execution".to_owned()))?;
-    if let Some(trace) = trace {
-        trace.set_attribute("maxIterationsReached", serde_json::Value::Bool(true));
-    }
+    note_wrap_up_reason(trace, &guard);
 
-    let mut wrap_up_request = build_chat_request(messages.clone(), &session_ctx, config);
+    let mut wrap_up_request = build_chat_request(messages.clone(), &session_ctx, config, &guard);
     wrap_up_request.tools = None; // force text response, no more tool calls
 
     // --- Context size log (observability) ---
@@ -308,9 +306,8 @@ pub async fn run_react_loop_streaming(
     let mut last = None;
     let mut total_usage: Option<Usage> = None;
     let mut last_presented_content: Option<RichContent> = None;
-    let mut call_counts: HashMap<String, usize> = HashMap::new();
     let mut all_timing: Vec<ToolTimingRecord> = Vec::new();
-    let mut repeats = RepeatGuard::new(config.repeated_tool_calls);
+    let mut guard = TurnGuard::new(config.repeated_tool_calls);
 
     for iteration in 0..config.max_iterations {
         if needs_compaction(&messages, config.max_context_tokens, &config.compaction) {
@@ -335,7 +332,7 @@ pub async fn run_react_loop_streaming(
             "llm_call_context_size"
         );
         // ----------------------------------------
-        let request = build_chat_request(messages.clone(), &session_ctx, config);
+        let request = build_chat_request(messages.clone(), &session_ctx, config, &guard);
         let call = crate::tracing::LlmCall::start(
             &request,
             crate::tracing::purpose::of_iteration(iteration),
@@ -514,32 +511,32 @@ pub async fn run_react_loop_streaming(
             response.tool_calls.clone(),
             base_taint,
             Some(&event_tx),
-            &mut call_counts,
+            &mut guard,
             trace,
             tool_observer.as_ref(),
         )
         .await;
-        repeats.check(&response.tool_calls, &timing, trace)?;
         all_timing.extend(timing);
         if let Some(rc) = rich_content {
             last_presented_content = Some(rc);
         }
         last = Some(response);
+        if guard.stalled() {
+            break;
+        }
 
         if config.turn_delay_ms > 0 {
             tokio::time::sleep(std::time::Duration::from_millis(config.turn_delay_ms)).await;
         }
     }
 
-    // Max iterations reached — make one final no-tools call so the model can
+    // Max iterations or a loop stall — make one final no-tools call so the model can
     // summarise what it has done and stream a coherent response to the user.
     // The persisted conversation history means the user can continue with a follow-up.
     last.ok_or_else(|| AppError::Agent("empty ReAct execution".to_owned()))?;
-    if let Some(trace) = trace {
-        trace.set_attribute("maxIterationsReached", serde_json::Value::Bool(true));
-    }
+    note_wrap_up_reason(trace, &guard);
 
-    let mut wrap_up_request = build_chat_request(messages.clone(), &session_ctx, config);
+    let mut wrap_up_request = build_chat_request(messages.clone(), &session_ctx, config, &guard);
     wrap_up_request.tools = None; // force text response, no more tool calls
 
     // --- Context size log (observability) ---
@@ -670,6 +667,17 @@ pub async fn run_react_loop_streaming(
     Ok((final_response, messages, all_timing))
 }
 
+fn note_wrap_up_reason(trace: Option<&Arc<crate::tracing::TraceContext>>, guard: &TurnGuard) {
+    if let Some(trace) = trace {
+        let reason = if guard.stalled() {
+            "loopStall"
+        } else {
+            "maxIterationsReached"
+        };
+        trace.set_attribute(reason, serde_json::Value::Bool(true));
+    }
+}
+
 fn finalize_response_content(response: &mut ChatResponse, presented_content: Option<RichContent>) {
     let rich_content =
         presented_content.unwrap_or_else(|| RichContent::from_markdown(response.content.clone()));
@@ -681,9 +689,11 @@ fn build_chat_request(
     messages: Vec<Message>,
     session_ctx: &SessionToolContext,
     config: &AgentConfig,
+    guard: &TurnGuard,
 ) -> ChatRequest {
     let tools = {
-        let defs = session_ctx.active_definitions();
+        let mut defs = session_ctx.active_definitions();
+        defs.retain(|def| guard.offers(&def.name));
         if defs.is_empty() {
             None
         } else {
@@ -768,35 +778,31 @@ async fn append_tool_outputs(
     calls: Vec<ToolCall>,
     base_taint: TaintLevel,
     event_tx: Option<&mpsc::Sender<StreamingEvent>>,
-    call_counts: &mut HashMap<String, usize>,
+    guard: &mut TurnGuard,
     trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
     observer: Option<&crate::tool_call_metrics::ToolCallObserver>,
 ) -> (Option<RichContent>, Vec<ToolTimingRecord>) {
-    // Pre-check rate limits and split calls into allowed vs rate-limited.
-    let mut rate_limited: Vec<(ToolCall, String)> = Vec::new();
+    let mut refused: Vec<(ToolCall, crate::react_loop_guard::Refusal)> = Vec::new();
     let mut allowed: Vec<ToolCall> = Vec::new();
 
     for call in calls {
-        let count = call_counts.entry(call.name.clone()).or_insert(0);
-        let limit = registry
+        let max_per_turn = registry
             .get(&call.name)
-            .and_then(|t| t.max_calls_per_turn());
-        if let Some(max) = limit {
-            if *count >= max {
-                let msg = format!(
-                    "Rate limit: {name} has been called {count} time(s) this turn (max {max}). \
-                     Batch every query into one call next time, and use web_fetch to read \
-                     specific URLs from previous results instead of searching again.",
-                    name = call.name,
-                );
-                rate_limited.push((call, msg));
-                continue;
-            }
+            .and_then(|tool| tool.max_calls_per_turn());
+        match guard.refusal(&call, max_per_turn) {
+            Some(refusal) => refused.push((call, refusal)),
+            None => allowed.push(call),
         }
-        *count += 1;
-        allowed.push(call);
     }
 
+    let concurrency_safe: Vec<bool> = allowed
+        .iter()
+        .map(|call| {
+            registry
+                .get(&call.name)
+                .is_some_and(|tool| tool.concurrency_safe())
+        })
+        .collect();
     let futures = allowed.into_iter().map(|call| {
         let registry = registry.clone();
         let base_taint = base_taint.clone();
@@ -820,7 +826,6 @@ async fn append_tool_outputs(
                         "tool call skipped: empty tool name".to_owned(),
                         true,
                         0i64,
-                        false,
                         Some(crate::tool_call_metrics::ToolFailure::new(
                             "invalid_arguments",
                             false,
@@ -861,7 +866,6 @@ async fn append_tool_outputs(
                         .to_owned(),
                     true,
                     0i64,
-                    false,
                     Some(crate::tool_call_metrics::ToolFailure::new("security_block", true)),
                 );
                     if let Some(event_tx) = event_tx.as_ref() {
@@ -887,18 +891,49 @@ async fn append_tool_outputs(
 
                 if let Some(tool) = registry.get(&call.name) {
                     let start = Instant::now();
-                    let mut stalled = false;
-                    let result = match with_tool_call_id(
+                    let execution = std::panic::AssertUnwindSafe(with_tool_call_id(
                         call.id.clone(),
                         tool.execute(call.arguments.clone()),
-                    )
-                    .await
-                    {
-                        Ok(value) => (call, value, false, None),
-                        Err(err) => {
-                            stalled = matches!(err, AppError::LoopStall(_));
+                    ))
+                    .catch_unwind();
+                    let finished = match tool.timeout() {
+                        Some(limit) => tokio::time::timeout(limit, execution)
+                            .await
+                            .map_err(|_| limit),
+                        None => Ok(execution.await),
+                    };
+                    let result = match finished {
+                        Ok(Ok(Ok(value))) => (call, value, false, None),
+                        Ok(Ok(Err(err))) => {
                             let failure = crate::tool_call_metrics::ToolFailure::from_error(&err);
-                            (call, err.to_string(), true, Some(failure))
+                            let output = match err {
+                                AppError::ProviderFailed(failure) => failure.message,
+                                AppError::Refused {
+                                    code: crate::tool_call_metrics::NOT_CONFIGURED,
+                                    message,
+                                    ..
+                                } => message,
+                                err => err.to_string(),
+                            };
+                            (call, output, true, Some(failure))
+                        }
+                        Ok(Err(panic)) => {
+                            let message =
+                                format!("`{}` panicked: {}", call.name, panic_message(&*panic));
+                            tracing::error!(tool = %call.name, %message, "tool call panicked");
+                            let failure =
+                                crate::tool_call_metrics::ToolFailure::new("crashed", false);
+                            (call, message, true, Some(failure))
+                        }
+                        Err(limit) => {
+                            let message = format!(
+                                "`{}` did not finish within {}s",
+                                call.name,
+                                limit.as_secs()
+                            );
+                            let failure =
+                                crate::tool_call_metrics::ToolFailure::new("timeout", false);
+                            (call, message, true, Some(failure))
                         }
                     };
                     let duration_ms = start.elapsed().as_millis() as i64;
@@ -919,7 +954,7 @@ async fn append_tool_outputs(
                             })
                             .await;
                     }
-                    (result.0, result.1, result.2, duration_ms, stalled, result.3)
+                    (result.0, result.1, result.2, duration_ms, result.3)
                 } else {
                     tracing::warn!(tool = %call.name, "tool call failed: tool not found");
                     let kind = if registry.is_disabled(&call.name) {
@@ -932,7 +967,6 @@ async fn append_tool_outputs(
                         "tool not found".to_owned(),
                         true,
                         0i64,
-                        false,
                         Some(crate::tool_call_metrics::ToolFailure::new(
                             kind,
                             kind == "disabled_tool",
@@ -954,17 +988,18 @@ async fn append_tool_outputs(
             .await;
             let invocation_id = if let Some(observer) = &observer {
                 observer
-                    .finish(invocation, &outcome.1, outcome.3, outcome.5.as_ref())
+                    .finish(invocation, &outcome.1, outcome.3, outcome.4.as_ref())
                     .await
             } else {
                 None
             };
+            let kind = outcome.4.map(|failure| failure.kind);
             (
                 outcome.0,
                 outcome.1,
                 outcome.2,
                 outcome.3,
-                outcome.4,
+                kind,
                 invocation_id,
             )
         }
@@ -973,25 +1008,18 @@ async fn append_tool_outputs(
     let mut presented_content = None;
     let mut timing_records: Vec<ToolTimingRecord> = Vec::new();
 
-    // Append rate-limited tool results first.
-    for (call, msg) in &rate_limited {
+    // Append refused tool results first.
+    for (call, refusal) in &refused {
+        let msg = &refusal.message;
+        let failure =
+            crate::tool_call_metrics::ToolFailure::new(refusal.kind, refusal.kind != "loop_stall");
         let invocation_id = if let Some(observer) = observer {
             let invocation = observer.start(call).await;
-            observer
-                .finish(
-                    invocation,
-                    msg,
-                    0,
-                    Some(&crate::tool_call_metrics::ToolFailure::new(
-                        "rate_limit",
-                        true,
-                    )),
-                )
-                .await
+            observer.finish(invocation, msg, 0, Some(&failure)).await
         } else {
             None
         };
-        tracing::info!(tool = %call.name, "tool call rate-limited");
+        tracing::info!(tool = %call.name, kind = failure.kind, "tool call refused");
         if let Some(tx) = event_tx {
             let _ = tx
                 .send(StreamingEvent::ToolStart {
@@ -1016,8 +1044,7 @@ async fn append_tool_outputs(
             &call.arguments,
             &error_payload,
             0,
-            true,
-            false,
+            Some(refusal.kind),
         );
         if let (Some(observer), Some(id)) = (observer, invocation_id) {
             observer.store.link_span(&id, span_id.as_deref()).await;
@@ -1035,9 +1062,10 @@ async fn append_tool_outputs(
     }
 
     // Append normally executed tool results.
-    for (call, output, is_error, duration_ms, stalled, invocation_id) in
-        crate::tracing::scope::within(trace, join_all(futures)).await
+    for (call, output, is_error, duration_ms, kind, invocation_id) in
+        crate::tracing::scope::within(trace, run_in_call_order(futures, concurrency_safe)).await
     {
+        let kind = kind.filter(|_| is_error);
         if !is_error && call.name == "message" {
             if let Ok(rich_content) = RichContent::from_tool_value(&call.arguments) {
                 presented_content = Some(rich_content);
@@ -1049,16 +1077,23 @@ async fn append_tool_outputs(
             &call.arguments,
             &output,
             duration_ms,
-            is_error,
-            stalled,
+            kind,
         );
         if let (Some(observer), Some(id)) = (observer, invocation_id) {
             observer.store.link_span(&id, span_id.as_deref()).await;
         }
-        let payload = if is_error {
-            format!("[tool_error:{}] {output}", call.name)
-        } else {
-            output
+        let payload = match kind {
+            Some(kind) => {
+                guard.record_failure(&call.name, kind);
+                match crate::tool_call_metrics::next_step(kind) {
+                    Some(step) => {
+                        format!("[tool_error:{}] {kind}: {output}\nNext: {step}", call.name)
+                    }
+                    None => format!("[tool_error:{}] {output}", call.name),
+                }
+            }
+            None if is_error => format!("[tool_error:{}] {output}", call.name),
+            None => output,
         };
         timing_records.push(ToolTimingRecord {
             tool_call_id: call.id.clone(),
@@ -1075,6 +1110,33 @@ async fn append_tool_outputs(
     (presented_content, timing_records)
 }
 
+fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
+    panic
+        .downcast_ref::<&str>()
+        .map(|message| (*message).to_owned())
+        .or_else(|| panic.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "the tool panicked".to_owned())
+}
+
+/// Runs adjacent concurrency-safe calls together and every other call alone, in order.
+async fn run_in_call_order<F: std::future::Future>(
+    futures: impl IntoIterator<Item = F>,
+    concurrency_safe: Vec<bool>,
+) -> Vec<F::Output> {
+    let mut outputs = Vec::new();
+    let mut batch = Vec::new();
+    for (future, safe) in futures.into_iter().zip(concurrency_safe) {
+        if safe {
+            batch.push(future);
+            continue;
+        }
+        outputs.extend(join_all(std::mem::take(&mut batch)).await);
+        outputs.push(future.await);
+    }
+    outputs.extend(join_all(batch).await);
+    outputs
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -1089,7 +1151,10 @@ mod tests {
     use super::{
         accumulate_usage, append_tool_outputs, estimate_turn_usage, Message, ToolCall, Usage,
     };
-    use crate::{tool_registry::ToolRegistry, tools::present_message::PresentMessageTool};
+    use crate::{
+        react_loop_guard::TurnGuard, tool_registry::ToolRegistry,
+        tools::present_message::PresentMessageTool,
+    };
 
     #[test]
     fn context_token_estimate_is_sum_of_message_char_counts_divided_by_4() {
@@ -1242,7 +1307,7 @@ mod tests {
             ],
             TaintLevel::Clean,
             None,
-            &mut HashMap::new(),
+            &mut TurnGuard::new(0),
             None,
             None,
         )
@@ -1253,5 +1318,95 @@ mod tests {
         assert_eq!(rich_content.fallback_text, "Second");
         assert_eq!(messages.len(), 2);
         assert!(messages.iter().all(|message| message.role == Role::Tool));
+    }
+
+    struct Scripted {
+        name: &'static str,
+        timeout: Option<std::time::Duration>,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::tool_registry::Tool for Scripted {
+        fn name(&self) -> &str {
+            self.name
+        }
+        fn description(&self) -> &str {
+            "scripted"
+        }
+        fn parameters(&self) -> serde_json::Value {
+            json!({"type": "object"})
+        }
+        fn timeout(&self) -> Option<std::time::Duration> {
+            self.timeout
+        }
+        async fn execute(&self, _args: serde_json::Value) -> rushdino_common::Result<String> {
+            match self.name {
+                "boom" => panic!("kaboom"),
+                "stuck" => {
+                    tokio::time::sleep(std::time::Duration::from_secs(600)).await;
+                    Ok("never".to_owned())
+                }
+                _ => {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    Ok("fine".to_owned())
+                }
+            }
+        }
+    }
+
+    // Failure modes: a panic unwinds through the batch and ends the turn; a hung
+    // call with a limit never returns; a call without a limit is cut off; the
+    // failure reaches the model under another call's id; calls after it never run.
+    #[tokio::test]
+    async fn panicking_and_hung_tools_become_tool_errors() {
+        let registry = ToolRegistry::new();
+        for (name, timeout) in [
+            ("boom", None),
+            ("stuck", Some(std::time::Duration::from_millis(50))),
+            ("patient", None),
+        ] {
+            registry.register(Scripted { name, timeout });
+        }
+        let calls: Vec<ToolCall> = ["boom", "stuck", "patient"]
+            .into_iter()
+            .map(|name| ToolCall {
+                id: format!("call-{name}"),
+                name: name.to_owned(),
+                arguments: json!({}),
+            })
+            .collect();
+
+        let mut messages = Vec::new();
+        let started = std::time::Instant::now();
+        let (_, timing) = append_tool_outputs(
+            &mut messages,
+            Arc::new(registry),
+            calls,
+            TaintLevel::Clean,
+            None,
+            &mut TurnGuard::new(0),
+            None,
+            None,
+        )
+        .await;
+
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        let by_id: HashMap<&str, &str> = messages
+            .iter()
+            .map(|message| (message.id.as_str(), message.content.as_str()))
+            .collect();
+        assert!(
+            by_id["call-boom"]
+                .starts_with("[tool_error:boom] crashed: `boom` panicked: kaboom\nNext: "),
+            "{by_id:?}"
+        );
+        assert!(
+            by_id["call-stuck"]
+                .starts_with("[tool_error:stuck] timeout: `stuck` did not finish within"),
+            "{by_id:?}"
+        );
+        assert_eq!(by_id["call-patient"], "fine");
+        let errors: Vec<bool> = timing.iter().map(|record| record.is_error).collect();
+        assert_eq!(errors, [true, true, false]);
     }
 }

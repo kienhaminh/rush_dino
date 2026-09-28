@@ -591,8 +591,9 @@ impl CompletionsProvider {
 
             let mut stream = response.bytes_stream();
             let mut buffer = String::new();
-            // Pending tool calls accumulate arguments across deltas: call_id -> (name, partial_args)
-            let mut pending_calls: HashMap<String, (String, String)> = HashMap::new();
+            // Pending tool calls in stream order, accumulating arguments across deltas:
+            // (call_id, name, partial_args)
+            let mut pending_calls: Vec<(String, String, String)> = Vec::new();
             // Maps stream index -> call_id so argument deltas (which have empty call_id) can find
             // the correct pending entry that was keyed by call_id on the first chunk.
             let mut index_to_id: HashMap<String, String> = HashMap::new();
@@ -720,9 +721,13 @@ impl CompletionsProvider {
                             if !call_id.is_empty() {
                                 // First chunk for this tool call: register call_id and index mapping.
                                 index_to_id.insert(index_str.clone(), call_id.clone());
-                                pending_calls
-                                    .entry(call_id.clone())
-                                    .or_insert_with(|| (fn_name.clone(), String::new()));
+                                if !pending_calls.iter().any(|(id, ..)| *id == call_id) {
+                                    pending_calls.push((
+                                        call_id.clone(),
+                                        fn_name.clone(),
+                                        String::new(),
+                                    ));
+                                }
                             }
 
                             // Resolve the key: prefer call_id directly, otherwise look up via index.
@@ -732,13 +737,15 @@ impl CompletionsProvider {
                                 index_to_id.get(&index_str).cloned().unwrap_or(index_str)
                             };
 
-                            if let Some(entry) = pending_calls.get_mut(&key) {
+                            if let Some(entry) =
+                                pending_calls.iter_mut().find(|(id, ..)| *id == key)
+                            {
                                 if !fn_name.is_empty() {
-                                    entry.0 = fn_name.clone();
+                                    entry.1 = fn_name.clone();
                                 }
-                                entry.1.push_str(fn_args_delta);
+                                entry.2.push_str(fn_args_delta);
                             } else if !key.is_empty() {
-                                pending_calls.insert(key, (fn_name, fn_args_delta.to_owned()));
+                                pending_calls.push((key, fn_name, fn_args_delta.to_owned()));
                             }
                         }
                     }
@@ -750,11 +757,14 @@ impl CompletionsProvider {
                         .unwrap_or_default();
 
                     if finish_reason == "tool_calls" {
-                        for (id, (name, args_str)) in pending_calls.drain() {
+                        // Provider ids can be missing or repeat across responses, and
+                        // RushDino keys stored tool messages by id.
+                        for (id, name, args_str) in pending_calls.drain(..) {
                             let arguments =
                                 serde_json::from_str(&args_str).unwrap_or_else(|_| json!({}));
+                            let suffix = uuid::Uuid::new_v4().simple().to_string();
                             finished_tool_calls.push(ToolCall {
-                                id,
+                                id: format!("{id}_{}", &suffix[..12]),
                                 name,
                                 arguments,
                             });

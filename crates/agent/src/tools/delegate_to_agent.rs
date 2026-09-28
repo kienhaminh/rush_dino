@@ -384,7 +384,15 @@ impl Tool for DelegateToAgentTool {
                 Err(err) => trace.finish_error(Some(&err.to_string())),
             }
         }
-        let (response, all_messages, _timing) = result?;
+        let (response, all_messages, _timing) = result.map_err(|err| match err {
+            AppError::ProviderFailed(failure) => {
+                AppError::ProviderFailed(rushdino_common::ProviderFailure {
+                    message: format!("{agent_name}'s model: {}", failure.message),
+                    ..failure
+                })
+            }
+            err => err,
+        })?;
 
         for message in all_messages
             .iter()

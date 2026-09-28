@@ -331,18 +331,6 @@ impl TraceContext {
         }
     }
 
-    /// Marks the repeated `tool_call` span as the cause of this span's loop stall.
-    pub fn note_loop_stall(&self, tool_span_id: &str) {
-        self.note_child_failure(tool_span_id, Some(FailureClass::LoopStall));
-    }
-
-    fn stalled_child(&self) -> Option<String> {
-        match self.failed_child.lock().ok()?.clone()? {
-            (span_id, Some(FailureClass::LoopStall)) => Some(span_id),
-            _ => None,
-        }
-    }
-
     /// Merged into the span's attributes when it closes.
     pub fn set_attribute(&self, key: &str, value: serde_json::Value) {
         if let Ok(mut attributes) = self.attributes.lock() {
@@ -467,8 +455,7 @@ impl TraceContext {
         args_excerpt: &str,
         result: &str,
         duration_ms: i64,
-        is_error: bool,
-        loop_stall: bool,
+        failure_kind: Option<&str>,
     ) -> String {
         let mut attributes = serde_json::Map::new();
         attributes.insert("resultBytes".into(), result.len().into());
@@ -476,19 +463,20 @@ impl TraceContext {
             "resultTokens".into(),
             crate::context::estimate_tokens(result).into(),
         );
-        let status = if is_error {
+        let status = if failure_kind.is_some() {
             SpanStatus::Error
         } else {
             SpanStatus::Ok
         };
         let mut span = self.leaf(SpanKind::ToolCall, tool_name, status);
-        if loop_stall {
-            span.failure_class = Some(FailureClass::LoopStall.as_str().to_owned());
-            if let Some(cause) = self.stalled_child() {
-                attributes.insert("causedBySpanId".into(), cause.into());
-            }
-        } else if is_error {
-            span.failure_class = Some(FailureClass::ToolError.as_str().to_owned());
+        if let Some(kind) = failure_kind {
+            let class = if kind == "loop_stall" {
+                FailureClass::LoopStall
+            } else {
+                FailureClass::ToolError
+            };
+            span.failure_class = Some(class.as_str().to_owned());
+            attributes.insert("errorKind".into(), kind.into());
         }
         span.attributes_json = Some(serde_json::Value::Object(attributes).to_string());
         span.provider = Some(self.provider.clone()).filter(|p| !p.is_empty());
