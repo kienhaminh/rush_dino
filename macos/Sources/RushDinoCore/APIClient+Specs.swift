@@ -27,6 +27,14 @@ extension APIClient {
             body: .object(body)
         )
     }
+
+    public func retireSpec(projectID: String, slug: String) async throws {
+        try await send("POST", Self.specsPath(projectID, "/\(Self.pathSegment(slug))/retire"))
+    }
+
+    public func reinstateSpec(projectID: String, slug: String) async throws {
+        try await send("POST", Self.specsPath(projectID, "/\(Self.pathSegment(slug))/reinstate"))
+    }
 }
 
 extension APIClient {

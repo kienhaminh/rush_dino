@@ -7,9 +7,11 @@ public struct SpecSummary: Codable, Identifiable, Hashable, Sendable {
     public let openState: String?
     public let path: String
     public let drift: Int
+    public let retiredAt: String?
 
     public var id: String { slug }
     public var awaitsApproval: Bool { openState == "submitted" }
+    public var retired: Bool { retiredAt != nil }
 }
 
 public struct SpecList: Decodable, Sendable {
@@ -38,6 +40,7 @@ public struct SpecDetail: Codable, Sendable {
     public let revisions: [SpecRevision]
     public let drift: [SpecDrift]
     public let restored: Bool
+    public let retiredAt: String?
 
     public var submitted: SpecRevision? { revisions.first { $0.state == "submitted" } }
     public var approved: SpecRevision? { revisions.first { $0.state == "approved" } }
