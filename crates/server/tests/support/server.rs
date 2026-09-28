@@ -25,6 +25,28 @@ pub async fn open_db(home: &Path) -> sqlx::SqlitePool {
         .expect("open database")
 }
 
+/// Moves `conversation`'s Epoch binding to before `window`, as if the
+/// scheduled window passed after the binding.
+pub async fn bind_before_window(
+    home: &Path,
+    conversation: &str,
+    window: chrono::DateTime<chrono::Local>,
+) {
+    let bound_at = (window - chrono::Duration::minutes(1)).with_timezone(&chrono::Utc);
+    let moved =
+        sqlx::query("UPDATE conversation_epochs SET bound_at = ? WHERE conversation_id = ?")
+            .bind(bound_at.to_rfc3339())
+            .bind(conversation)
+            .execute(&open_db(home).await)
+            .await
+            .expect("move the Epoch binding");
+    assert_eq!(
+        moved.rows_affected(),
+        1,
+        "{conversation} has no Epoch binding"
+    );
+}
+
 pub fn write_artifact(name: &str, artifact: &Value) {
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     std::fs::write(&path, serde_json::to_string_pretty(artifact).unwrap()).expect("write artifact");

@@ -1330,7 +1330,7 @@ async fn processes_launch_contained_once_with_durable_handles() {
     let (status, sleeper) = launch(
         &sh_,
         &rid(),
-        json!({"workspaceId": ws, "argv": ["/bin/sleep", "3"], "mode": "oneshot"}),
+        json!({"workspaceId": ws, "argv": sh("while [ ! -e out/observed ]; do sleep 0.1; done"), "mode": "oneshot"}),
     )
     .await;
     assert_eq!(status, 202, "{sleeper}");
@@ -1359,6 +1359,7 @@ async fn processes_launch_contained_once_with_durable_handles() {
         async move { wait_exec(&http, &id, json!({"cursor": version, "timeoutMs": 5000})).await }
     }))
     .await;
+    std::fs::write(project.join("out/observed"), "").expect("release the sleeper");
     let waited = waits.iter().filter(|(s, _)| *s == 200).count();
     ev.record(
         "box6.observation-concurrency",
