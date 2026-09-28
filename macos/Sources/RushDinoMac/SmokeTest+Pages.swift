@@ -14,6 +14,7 @@ func renderPages() throws {
     for scheme in PageScheme.all {
         for (name, selection, masterOff) in pages {
             let store = AppStore()
+            store.launching = false
             store.selection = selection
             store.killSwitch = KillSwitchState(engaged: masterOff, changedBy: masterOff ? "operator:desktop" : nil, changedAt: nil)
             try snapshot(RootView(store: store).environment(\.colorScheme, scheme.colorScheme), appearance: scheme.appearance,
@@ -23,6 +24,7 @@ func renderPages() throws {
                      to: output.appendingPathComponent("controls-\(scheme.name).png"))
     }
     try renderSeededScenes(output)
+    try renderLaunch(output)
     print("smoke: page screenshots \(directory)")
 }
 
@@ -98,9 +100,34 @@ private func renderSeededScenes(_ output: URL) throws {
     }
 }
 
+/// The launch splash at each fill stage and after a failed start, and the dino meter across its range.
+@MainActor
+private func renderLaunch(_ output: URL) throws {
+    for scheme in PageScheme.all {
+        for step in [BootStep.server, .conversations, .history, .ready] {
+            let store = AppStore()
+            store.bootStep = step
+            try snapshot(RootView(store: store).environment(\.colorScheme, scheme.colorScheme), appearance: scheme.appearance,
+                         size: pageSize, to: output.appendingPathComponent("launch-\(step)-\(scheme.name).png"))
+        }
+        let failed = AppStore()
+        failed.bootFailure = "rushdino-server exited early with status 1"
+        try snapshot(RootView(store: failed).environment(\.colorScheme, scheme.colorScheme), appearance: scheme.appearance,
+                     size: pageSize, to: output.appendingPathComponent("launch-failed-\(scheme.name).png"))
+        let meter = HStack(spacing: 24) {
+            ForEach([0, 0.25, 0.5, 0.75, 1], id: \.self) { DinoProgress(value: $0, size: 64) }
+        }
+        .padding(24)
+        .background(Theme.canvas)
+        try snapshot(meter.environment(\.colorScheme, scheme.colorScheme), appearance: scheme.appearance, size: nil, scale: 2,
+                     to: output.appendingPathComponent("dino-progress-\(scheme.name)@2x.png"))
+    }
+}
+
 @MainActor
 private func seededStore() throws -> AppStore {
     let store = AppStore()
+    store.launching = false
     store.booted = true
     store.killSwitch = KillSwitchState(engaged: false, changedBy: nil, changedAt: nil)
     store.conversations = try SeedFixtures.conversations()

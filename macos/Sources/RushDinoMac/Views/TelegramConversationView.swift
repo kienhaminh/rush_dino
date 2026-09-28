@@ -48,8 +48,7 @@ struct TelegramConversationView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if loading && messages.isEmpty {
-                ProgressView("Loading conversation…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                DinoLoader(label: "Loading conversation…")
             } else if messages.isEmpty {
                 ContentUnavailableView(
                     "No Telegram messages",

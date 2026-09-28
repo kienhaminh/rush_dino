@@ -98,7 +98,7 @@ struct PlansView: View {
     private var planList: some View {
         VStack(alignment: .leading, spacing: 12) {
             if store.plans.isEmpty && store.planListLoading {
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+                DinoLoader()
             } else if store.plans.isEmpty {
                 Text("No plans yet.")
                     .font(.system(size: Theme.secondary))
@@ -141,9 +141,7 @@ struct PlansView: View {
                 action: requestAction
             )
         } else if store.planDetailLoading {
-            ProgressView("Loading plan…")
-                .controlSize(.small)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            DinoLoader(label: "Loading plan…")
         } else {
             VStack(spacing: 10) {
                 Image(systemName: "arrow.triangle.branch")

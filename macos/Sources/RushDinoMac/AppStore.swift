@@ -26,6 +26,13 @@ final class AppStore {
     var provider: String?
     var error: String?
     var booted = false
+    var bootStep: BootStep = .server {
+        didSet { bootStepStartedAt = Date() }
+    }
+    private(set) var bootStepStartedAt = Date()
+    var bootFailure: String?
+    /// The launch splash covers the window until boot finishes.
+    var launching = true
 
     var selection: Selection? = .workspace(.chat) {
         didSet {
@@ -196,11 +203,16 @@ final class AppStore {
             self.api = api
             provider = (try? await api.get("/healthz", as: HealthResponse.self))?.provider
             booted = true
+            bootStep = .conversations
             await reloadConversations()
+            bootStep = .projects
             await loadProjects()
+            bootStep = .profiles
             await loadProfiles()
+            bootStep = .history
             await reloadHistory()
 
+            bootStep = .chat
             let socketRequestID = UUID()
             conversationSocketRequestID = socketRequestID
             await connectChatSocket(conversationID: selectedConversationID, requestID: socketRequestID)
@@ -213,9 +225,18 @@ final class AppStore {
                     await self?.reloadConversations()
                 }
             }
+            bootStep = .ready
+            try? await Task.sleep(for: .milliseconds(300))
+            launching = false
         } catch {
-            self.error = error.localizedDescription
+            bootFailure = error.localizedDescription
         }
+    }
+
+    func retryBoot() {
+        bootFailure = nil
+        bootStep = .server
+        Task { await boot() }
     }
 
     func shutdown() {

@@ -31,7 +31,7 @@ struct ResourceListView: View {
             }
             rows(items)
         } else {
-            ProgressView().controlSize(.small)
+            DinoLoader()
         }
     }
 

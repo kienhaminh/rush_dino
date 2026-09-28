@@ -156,7 +156,8 @@ case "$MODE" in
     ;;
   --smoke|smoke)
     # Headless: boot the bundled server in a throwaway home, sign a request, open the socket.
-    RUSHDINO_HOME="$(mktemp -d)" RUSHDINO_SMOKE_ARTIFACT="$DIST_DIR/smoke-autonomy.json" "$APP_BINARY" --smoke
+    RUSHDINO_HOME="$(mktemp -d)" RUSHDINO_SMOKE_ARTIFACT="$DIST_DIR/smoke-autonomy.json" \
+      RUSHDINO_LAUNCH_ARTIFACT="$DIST_DIR/smoke-launch.json" "$APP_BINARY" --smoke
     ;;
   --debug|debug)
     lldb -- "$APP_BINARY"

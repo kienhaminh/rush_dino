@@ -11,6 +11,7 @@ struct RootView: View {
     @Bindable var store: AppStore
     @State private var widths = PanelWidths()
     @State private var brainSection: BrainSection = .memory
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let widthRange: ClosedRange<CGFloat> = 200...320
     private static let panelWidthRange: ClosedRange<CGFloat> = 260...640
@@ -73,23 +74,32 @@ struct RootView: View {
                 .transition(.opacity)
             }
         }
+        .overlay {
+            if store.launching {
+                LaunchSplash(store: store)
+                    .ignoresSafeArea()
+                    .transition(.opacity)
+            }
+        }
         // An empty unified toolbar gives the 52pt title band (traffic lights
         // centered); its material is hidden so the content shows through.
         .toolbar {
             placeholderToolbarItem
-            ToolbarItem(placement: .navigation) {
-                HStack(spacing: 14) {
-                    SidebarToggle(store: store)
-                    SearchToggle(store: store)
+            if !store.launching {
+                ToolbarItem(placement: .navigation) {
+                    HStack(spacing: 14) {
+                        SidebarToggle(store: store)
+                        SearchToggle(store: store)
+                    }
                 }
-            }
-            .sharedBackgroundVisibility(.hidden)
-            if store.showsChat {
-                ToolbarItem(placement: .primaryAction) { DecisionsToggle(store: store) }
-                    .sharedBackgroundVisibility(.hidden)
-            } else {
-                ToolbarItem(placement: .primaryAction) { MainAgentChatToggle(store: store) }
-                    .sharedBackgroundVisibility(.hidden)
+                .sharedBackgroundVisibility(.hidden)
+                if store.showsChat {
+                    ToolbarItem(placement: .primaryAction) { DecisionsToggle(store: store) }
+                        .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .primaryAction) { MainAgentChatToggle(store: store) }
+                        .sharedBackgroundVisibility(.hidden)
+                }
             }
         }
         .confirmationDialog("Start a new chat?", isPresented: $store.confirmingNewChat) {
@@ -112,6 +122,7 @@ struct RootView: View {
         .animation(.easeInOut(duration: 0.2), value: store.decisionsVisible)
         .animation(.easeInOut(duration: 0.2), value: store.agentChatVisible)
         .animation(.easeInOut(duration: 0.16), value: store.searchVisible)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.32), value: store.launching)
         .sheet(isPresented: $store.showingNewProjectSheet) {
             NewProjectSheet(store: store, isPresented: $store.showingNewProjectSheet)
                 .hintHost()

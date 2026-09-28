@@ -49,10 +49,7 @@ struct MachineView: View {
                         }
                         cleanup(status)
                     } else if store.machineLoading {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Meta(text: "Measuring the computer…")
-                        }
+                        DinoLoader(label: "Measuring the computer…")
                     }
                 }
                 .padding(.horizontal, 32)

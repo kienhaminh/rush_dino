@@ -68,7 +68,7 @@ struct ExperimentsView: View {
                 .pagePadding()
             }
         } else if model.loading {
-            ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+            DinoLoader()
         } else {
             Text("Create an Experiment to compare Variants side by side.")
                 .foregroundStyle(Theme.textMuted)

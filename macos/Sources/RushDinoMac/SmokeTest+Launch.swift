@@ -1,0 +1,70 @@
+import Foundation
+import RushDinoCore
+
+/// Drives the launch splash through a real `AppStore` in a throwaway home: a
+/// server that exits at once keeps the splash up with the error, then Retry
+/// with the real server walks the boot steps in order and lifts the splash.
+/// The steps and their timings go to `RUSHDINO_LAUNCH_ARTIFACT` when set.
+@MainActor
+func launchRoundTrip() async throws {
+    let fm = FileManager.default
+    let home = fm.temporaryDirectory.appendingPathComponent("rushdino-launch-\(UUID().uuidString)", isDirectory: true)
+    try fm.createDirectory(at: home, withIntermediateDirectories: true)
+    let environment = ProcessInfo.processInfo.environment
+    let restore = { (name: String) in
+        _ = environment[name].map { setenv(name, $0, 1) } ?? unsetenv(name)
+    }
+    let store = AppStore()
+    defer {
+        store.shutdown()
+        restore("RUSHDINO_HOME")
+        restore("RUSHDINO_SERVER_BIN")
+        try? fm.removeItem(at: home)
+    }
+    _ = setenv("RUSHDINO_HOME", home.path, 1)
+
+    guard store.launching, store.bootStep == .server, store.bootFailure == nil else {
+        throw APIError(message: "launch: a fresh store does not start behind the splash")
+    }
+    _ = setenv("RUSHDINO_SERVER_BIN", "/usr/bin/false", 1)
+    await store.boot()
+    guard let failure = store.bootFailure, store.launching, store.bootStep == .server, !store.booted else {
+        throw APIError(message: "launch: a server that exits early did not keep the splash up with its error")
+    }
+    print("smoke: launch failure held on the splash (\(failure))")
+
+    restore("RUSHDINO_SERVER_BIN")
+    let started = Date()
+    var steps: [(BootStep, TimeInterval)] = []
+    store.retryBoot()
+    while store.launching, store.bootFailure == nil, Date().timeIntervalSince(started) < 30 {
+        if steps.last?.0 != store.bootStep {
+            steps.append((store.bootStep, Date().timeIntervalSince(started)))
+        }
+        try await Task.sleep(for: .milliseconds(1))
+    }
+    let lifted = Date().timeIntervalSince(started)
+    if let failure = store.bootFailure {
+        throw APIError(message: "launch: retry failed: \(failure)")
+    }
+    let order = steps.map(\.0.rawValue)
+    guard !store.launching, store.bootStep == .ready, store.booted,
+          order == order.sorted(), steps.first?.0 == .server, steps.last?.0 == .ready else {
+        throw APIError(message: "launch: retry did not walk the boot steps to a lifted splash: \(steps.map(\.0))")
+    }
+    print("smoke: launch retry reached ready and lifted the splash in \(Int(lifted * 1000)) ms")
+
+    if let path = environment["RUSHDINO_LAUNCH_ARTIFACT"] {
+        let artifact: [String: JSONValue] = [
+            "failure": .string(failure),
+            "steps": .array(steps.map { step, at in
+                .object(["step": .string("\(step)"), "atMs": .number(Double(Int(at * 1000)))])
+            }),
+            "liftedMs": .number(Double(Int(lifted * 1000))),
+        ]
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(JSONValue.object(artifact)).write(to: URL(fileURLWithPath: path))
+        print("smoke: artifact \(path)")
+    }
+}

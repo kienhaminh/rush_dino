@@ -155,6 +155,7 @@ Controls are physical parts: keys rise on a hard lip, fields and tracks sink int
 - **Field:** a well with a `borderStrong` outline and a `textSubtle` placeholder; focus draws a 2 pt `canvas` gap and then a 2 pt `accent` ring outside the well. Keyboard focus draws the same ring on keys, switches and tick boxes, so it stays visible on an indigo key.
 - **Menu:** a secondary key showing the current value and an up-down chevron.
 - **Meter:** a 6 pt well filled with the tone's mark colour.
+- **Loading:** the menu bar head is the progress bar: an `accent` silhouette at 16% that inks in with `accent` from the leading edge. The launch splash fills it step by step while the server boots; a full-pane load shows it after a 300 ms grace, easing toward 90% until the content arrives. Inline and in-button spinners stay native.
 - **Badge:**
   - Pill shape.
   - Label in the status colour on its matching surface token: `accentSurface`, `attentionSurface` or `dangerSurface`.
