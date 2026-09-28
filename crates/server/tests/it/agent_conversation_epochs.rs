@@ -5,7 +5,8 @@
 //!   sends a byte-identical system prompt and keeps `epochId`;
 //! - the same holds for a cron job run by the `cron_manage` tool and for a
 //!   turn sent with `session_send`, and `pendingChanges` is false until the edit;
-//! - once the scheduled `[prompt] epoch_window` passes, the next turn sends the edit.
+//! - a turn after the scheduled `[prompt] epoch_window`, on a binding made
+//!   before it, sends the edit.
 //! Writes the timeline to `$CARGO_TARGET_TMPDIR/agent_conversation_epochs.json`.
 //!
 //! Failure modes this guards:
@@ -339,7 +340,7 @@ async fn agent_conversations_keep_epochs_until_a_boundary() {
     .await;
 
     let window_home = tempfile::tempdir().expect("temp home");
-    let window_at = chrono::Local::now() + chrono::Duration::seconds(6);
+    let window_at = chrono::Local::now() - chrono::Duration::minutes(1);
     let w = Harness::start(
         window_home.path(),
         Some(window_at.format("%H:%M:%S").to_string()),
@@ -353,10 +354,7 @@ async fn agent_conversations_keep_epochs_until_a_boundary() {
         .await;
     };
     let before = keeps_epoch_across_edit(&w, "window-probe", send).await;
-    let wait = (window_at - chrono::Local::now())
-        .to_std()
-        .unwrap_or_default();
-    tokio::time::sleep(wait + Duration::from_secs(1)).await;
+    support::server::bind_before_window(window_home.path(), "window-probe", window_at).await;
     send().await;
     let after = w.epoch("window-probe").await;
     assert_ne!(after["epochId"], before["epochId"], "window did not rebind");

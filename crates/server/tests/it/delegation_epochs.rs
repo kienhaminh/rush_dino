@@ -9,7 +9,8 @@
 //! - delegating to an agent created after the Epoch was bound fails with
 //!   `agent_not_in_epoch` until a refresh;
 //! - two inbox messages to one agent reuse its Epoch; an edit to that agent
-//!   reaches its inbox turns only after the scheduled `epoch_window` passes.
+//!   reaches its inbox turns only once their binding predates the scheduled
+//!   `epoch_window`.
 //!
 //! Writes the evidence to `$CARGO_TARGET_TMPDIR/delegation_epochs.json`.
 //!
@@ -341,7 +342,7 @@ async fn delegation(home: &Path) -> Value {
 }
 
 async fn inbox(home: &Path) -> Value {
-    let window_at = chrono::Local::now() + chrono::Duration::seconds(10);
+    let window_at = chrono::Local::now() - chrono::Duration::minutes(1);
     let h = Harness::start(home, Some(window_at.format("%H:%M:%S").to_string())).await;
     let session = "/api/sessions/inbox-writer";
 
@@ -371,10 +372,7 @@ async fn inbox(home: &Path) -> Value {
         );
     }
 
-    let wait = (window_at - chrono::Local::now())
-        .to_std()
-        .unwrap_or_default();
-    tokio::time::sleep(wait + Duration::from_secs(1)).await;
+    support::server::bind_before_window(home, "inbox-writer", window_at).await;
     let fourth = h.send_inbox("four").await;
     let rebound = h.epoch(session).await;
     assert_ne!(
