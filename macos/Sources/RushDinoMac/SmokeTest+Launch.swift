@@ -54,14 +54,17 @@ func launchRoundTrip() async throws {
         throw APIError(message: "launch: retry did not walk the boot steps to a lifted splash: \(steps.map(\.0))")
     }
     print("smoke: launch retry reached ready and lifted the splash in \(Int(lifted * 1000)) ms")
+    guard store.error == AppStore.executionOfflineMessage else {
+        throw APIError(message: "launch: a home without a default profile did not say how to enable chats: \(store.error ?? "no error")")
+    }
 
     // Quick switches through a stale load: the loader must clear whether the
-    // live load fails (no model profile yet) or lands.
+    // server keeps history offline (no model profile yet) or the load lands.
     store.selectConversation(id: "launch-smoke-a", navigate: false)
     store.selectConversation(id: "launch-smoke-b", navigate: false)
     _ = try await historyLoaderSettles(store, on: "launch-smoke-b")
-    guard store.error != nil else {
-        throw APIError(message: "launch: history loaded without a model profile")
+    guard store.error == AppStore.executionOfflineMessage, store.messages.isEmpty else {
+        throw APIError(message: "launch: offline history without a default profile showed \(store.error ?? "no error")")
     }
     guard let api = store.api else { throw APIError(message: "launch: booted store has no API client") }
     let profile = try await api.createProfile(ProfileDraft(
