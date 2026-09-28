@@ -6,9 +6,10 @@
 //! `$CARGO_TARGET_TMPDIR/cron_reconcile_*/`.
 //!
 //! Failure modes this guards:
-//! - a receipt whose template is gone fails the claim, so no due job runs in
-//!   that tick or any later one;
-//! - such a receipt stays pending, or completes without naming the template;
+//! - a receipt whose template is gone, or whose copy admission refuses, fails
+//!   the claim, so no due job runs in that tick or any later one;
+//! - such a receipt stays pending, or completes without naming the template
+//!   or the uncovered criterion;
 //! - the failed receipt does not count toward the job's auto-pause, or leaves
 //!   the job marked running.
 use crate::support::{
@@ -23,6 +24,8 @@ use sqlx::SqlitePool;
 struct Scheduler {
     h: ToolHarness,
     db: SqlitePool,
+    project: String,
+    conversation: String,
     template: String,
     _home: tempfile::TempDir,
 }
@@ -43,6 +46,8 @@ impl Scheduler {
         Self {
             h,
             db,
+            project,
+            conversation,
             template,
             _home: home,
         }
@@ -187,5 +192,32 @@ async fn a_missing_template_does_not_stall_the_scheduler() {
     evidence.write(
         "cron_reconcile_missing_template",
         "cron_reconcile::a_missing_template_does_not_stall_the_scheduler",
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_refused_scheduled_copy_does_not_stall_the_scheduler() {
+    let mut evidence = Evidence(Vec::new());
+    let s = Scheduler::start().await;
+    let stalled = s.template_job("nightly login check").await;
+    approve(
+        &s.h,
+        &s.project,
+        &s.conversation,
+        &format!("{LOGIN}- AC-4: unlocks are audited.\n"),
+    )
+    .await;
+    let run = s.crash_before_dispatch(&stalled).await;
+    let ping = s.due_ping().await;
+
+    s.tick().await;
+
+    s.assert_failed(&mut evidence, &stalled, &run, &["AC-4", &s.template])
+        .await;
+    let ran = s.ping_ran(&ping).await;
+    evidence.record("healthy.run", ran);
+    evidence.write(
+        "cron_reconcile_refused_copy",
+        "cron_reconcile::a_refused_scheduled_copy_does_not_stall_the_scheduler",
     );
 }
