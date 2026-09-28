@@ -23,7 +23,7 @@
 //!   them, or outgrows the inline bound and comes back empty;
 //! - a rescan hides the previous result;
 //! - an unreadable folder fails the scan instead of being counted.
-mod support;
+use crate::support;
 
 use std::{
     os::unix::fs::{symlink, PermissionsExt},
@@ -357,7 +357,7 @@ async fn machine_status_and_operator_cleanup_stay_inside_allowlisted_caches() {
         "machine_health",
         &json!({"test": "machine_health", "commit": head_commit(), "targets": TARGETS}),
         &evidence.events,
-        "cargo test -p rushdino-cli --test machine_health\n",
+        "cargo test -p rushdino-cli --test it machine_health::\n",
         &[],
     );
     eprintln!("evidence: {}", dir.display());
@@ -579,7 +579,7 @@ async fn disk_usage_scan_is_operator_started_sorted_and_bounded() {
         "machine_disk_usage",
         &json!({"test": "machine_disk_usage", "commit": head_commit()}),
         &evidence.events,
-        "cargo test -p rushdino-cli --test machine_health disk_usage\n",
+        "cargo test -p rushdino-cli --test it machine_health::disk_usage\n",
         &[],
     );
     eprintln!("evidence: {}", dir.display());

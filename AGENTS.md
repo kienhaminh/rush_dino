@@ -58,7 +58,7 @@ RushDino is a local AI workspace: a persistent agent team with one outward ident
 
 - Errors: return `rushdino_common::Result` / `AppError`; log background-task failures with `tracing` and keep the server running.
 - SQL: runtime `sqlx::query(...)` with bound parameters (the codebase uses no `query!` macros). The schema starts at `crates/common/migrations/20260925172557_baseline.sql`; `db::open_and_migrate` backs up and rebuilds databases older than it. Schema changes go in a new `<UTC YYYYMMDDHHMMSS>_description.sql` (the `sqlx migrate add` format); one semantic change per migration, never edit a migration once it is merged.
-- Tests: unit tests in a sibling `foo_tests.rs` wired from `foo.rs` via `#[cfg(test)] #[path = "foo_tests.rs"] mod tests;`; integration tests in `crates/<crate>/tests/` with shared helpers under `tests/support/`.
+- Tests: unit tests in a sibling `foo_tests.rs` wired from `foo.rs` via `#[cfg(test)] #[path = "foo_tests.rs"] mod tests;`; integration tests are modules of `crates/<crate>/tests/it/main.rs`, so each crate links one test binary (run one with `--test it <module>::`), with shared helpers under `tests/support/`. A crate's modules run in parallel in one process, so each test keeps its state local: its own temp dir and `RUSHDINO_HOME`, listeners bound to `127.0.0.1:0`, and environment passed to child processes with `Command::env` rather than set on the test process.
 - Keep files small and split by concern (existing pattern: `engine_chat.rs`, `engine_cron.rs`, `plan_service.rs`, ...). Grep for an existing module or tool before adding a parallel one.
 - Removing a feature means removing it fully: routes, aliases, startup migrations, tests, docs references.
 

@@ -35,7 +35,7 @@
 //! - observations spend the task's admission budget, or run without a
 //!   bound of their own;
 //! - credentials appear in evidence.
-mod support;
+use crate::support;
 
 use std::{
     path::{Path, PathBuf},
@@ -1528,7 +1528,7 @@ async fn processes_launch_contained_once_with_durable_handles() {
         "contained_process",
         &manifest,
         &events,
-        "cargo build -p rushdino-supervisor && cargo test -p rushdino-cli --test contained_process -- --nocapture\n",
+        "cargo build -p rushdino-supervisor && cargo test -p rushdino-cli --test it contained_process:: -- --nocapture\n",
         &[
             (
                 "digests.json",

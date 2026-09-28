@@ -29,7 +29,7 @@
 //! - task spend is not attributed to its project, is charged twice, escapes
 //!   the project cap, or a project-cap overrun still admits a task;
 //! - credentials appear in evidence.
-mod support;
+use crate::support;
 
 use std::{
     path::Path,
@@ -1212,7 +1212,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         "task_admission",
         &manifest,
         &events,
-        "cargo test -p rushdino-cli --test task_admission -- --nocapture\n",
+        "cargo test -p rushdino-cli --test it task_admission:: -- --nocapture\n",
         &[
             (
                 "journals.json",
