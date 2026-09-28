@@ -2,7 +2,7 @@ pub mod approval_gate;
 mod chat_broadcast;
 pub mod coding_agents;
 pub mod commands;
-mod cron_runtime;
+pub mod cron_runtime;
 pub mod guardrail_broker;
 pub mod input_request_gate;
 mod knowledge_graph_bridge;

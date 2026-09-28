@@ -108,6 +108,7 @@ pub struct ToolHarness {
     pub api: Signed,
     pub requests: Requests,
     pub llm: Llm,
+    pub state: rushdino_server::AppState,
 }
 
 impl ToolHarness {
@@ -134,7 +135,7 @@ impl ToolHarness {
         config.default_profile_id = Some("recorded".to_owned());
         config.security.hmac_auth_enabled = true;
         configure(&mut config);
-        let app = super::build_test_app(
+        let (app, state) = super::build_test_app_with_state(
             home,
             config,
             CredentialsConfig {
@@ -147,6 +148,7 @@ impl ToolHarness {
             api: Signed::new(serve(app).await, SECRET),
             requests,
             llm: recorded,
+            state,
         }
     }
 

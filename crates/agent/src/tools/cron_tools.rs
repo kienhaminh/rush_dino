@@ -198,12 +198,14 @@ pub fn cron_manage_tool(
                     "run_now" => {
                         let job_id = required_job_id(&args, "run_now")?;
                         let job = manager.get_job(job_id).await?;
+                        let mut _settling = None;
                         if let CronTargetInput::PlanRun { plan_id, .. } = &job.target {
                             let _ = inspect_plan_from_tool_context(
                                 plan_broker.as_ref(),
                                 plan_id,
                             )
                             .await?;
+                            _settling = Some(manager.settle_plan_runs().await);
                         }
                         let run_id = manager.begin_run(job_id, "manual", Utc::now()).await?;
                         let execution: Result<(Value, Option<String>, Option<String>, &'static str)> = async {
