@@ -103,10 +103,6 @@ impl RuntimeState {
         (*self.status.load_full()).clone()
     }
 
-    pub fn engine_handle(&self) -> Arc<ArcSwapOption<AgentEngine>> {
-        self.engine.clone()
-    }
-
     pub(crate) fn pool(&self) -> Arc<SqlitePool> {
         self.pool.clone()
     }

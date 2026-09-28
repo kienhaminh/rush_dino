@@ -1,0 +1,637 @@
+#!/usr/bin/env python3
+"""Performance snapshot of the shipped RushDino server.
+
+Builds the release rushdino-server and rushdino-supervisor, runs the server on
+disposable RUSHDINO_HOMEs against a local mock LLM, and writes
+dist/benchmarks/<UTC>-<commit>/ with results.json, REPORT.md, server.log and
+upstream.log.
+
+    python3 scripts/benchmark.py [--skip-build] [--compare <results.json>]
+"""
+
+import argparse
+import atexit
+import base64
+import datetime
+import hashlib
+import hmac
+import http.client
+import json
+import math
+import multiprocessing
+import os
+import platform
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SECRET = "rushdino-benchmark-secret"
+ASSETS = ROOT / "crates" / "common" / "src"
+SPAWNED = []
+CHAT_INTERVAL = 0.55
+
+
+def run(cmd, **kwargs):
+    return subprocess.run(cmd, check=True, capture_output=True, text=True, cwd=ROOT, **kwargs).stdout.strip()
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def percentile(values, p):
+    if not values:
+        return None
+    ordered = sorted(values)
+    return ordered[max(0, math.ceil(p / 100 * len(ordered)) - 1)]
+
+
+def stats(values):
+    if not values:
+        return {}
+    return {
+        "n": len(values),
+        "min": round(min(values), 3),
+        "p50": round(percentile(values, 50), 3),
+        "p95": round(percentile(values, 95), 3),
+        "p99": round(percentile(values, 99), 3),
+        "max": round(max(values), 3),
+        "mean": round(sum(values) / len(values), 3),
+    }
+
+
+def histogram(codes):
+    counts = {}
+    for code in codes:
+        counts[str(code)] = counts.get(str(code), 0) + 1
+    return counts
+
+
+def environment():
+    commit = run(["git", "rev-parse", "HEAD"])
+    dirty = bool(run(["git", "status", "--porcelain", "--untracked-files=no"]))
+    env = {
+        "commit": commit,
+        "dirty": dirty,
+        "rustc": run(["rustc", "-V"]),
+        "python": platform.python_version(),
+        "os": platform.platform(),
+        "cpu_count": os.cpu_count(),
+        "load_average_start": [round(x, 2) for x in os.getloadavg()],
+    }
+    if sys.platform == "darwin":
+        env["os"] = "macOS " + run(["sw_vers", "-productVersion"])
+        env["cpu"] = run(["sysctl", "-n", "machdep.cpu.brand_string"])
+        env["memory_gb"] = round(int(run(["sysctl", "-n", "hw.memsize"])) / 2**30, 1)
+    return env
+
+
+class MockUpstream(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, log_path):
+        super().__init__(("127.0.0.1", 0), MockUpstreamHandler)
+        self.lock = threading.Lock()
+        self.calls = 0
+        self.assets = 0
+        self.unhandled = []
+        self.log = open(log_path, "a", buffering=1)
+
+    @property
+    def base_url(self):
+        return "http://127.0.0.1:%d" % self.server_address[1]
+
+
+class MockUpstreamHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        self.server.log.write("%s %s\n" % (datetime.datetime.now(datetime.timezone.utc).isoformat(), fmt % args))
+
+    def _body(self):
+        length = int(self.headers.get("content-length") or 0)
+        return self.rfile.read(length) if length else b""
+
+    def _reply(self, status, body, content_type):
+        self.send_response(status)
+        self.send_header("content-type", content_type)
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _unhandled(self):
+        self._body()
+        with self.server.lock:
+            self.server.unhandled.append("%s %s" % (self.command, self.path))
+        self._reply(404, b"{}", "application/json")
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        source = ASSETS / path[len("/assets/"):] if path.startswith("/assets/") else None
+        if source is None or ".." in path or not source.is_file():
+            return self._unhandled()
+        with self.server.lock:
+            self.server.assets += 1
+        self._reply(200, source.read_bytes(), "application/octet-stream")
+
+    def do_POST(self):
+        if self.path.split("?")[0] != "/v1/chat/completions":
+            return self._unhandled()
+        self._body()
+        with self.server.lock:
+            self.server.calls += 1
+        chunk = {
+            "choices": [{"index": 0, "delta": {"content": "done"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 40, "completion_tokens": 2, "total_tokens": 42},
+        }
+        body = ("data: %s\n\ndata: [DONE]\n\n" % json.dumps(chunk)).encode()
+        self._reply(200, body, "text/event-stream")
+
+
+def make_home(parent, port, llm_base):
+    home = Path(tempfile.mkdtemp(prefix="home-", dir=parent))
+    assert str(home).startswith(str(parent)), home
+    (home / "config.toml").write_text(
+        f'''host = "127.0.0.1"
+port = {port}
+log_level = "info"
+default_profile_id = "benchmark"
+data_dir = "{home}"
+db_path = "{home / 'data.db'}"
+
+[[profiles]]
+id = "benchmark"
+name = "benchmark"
+provider_kind = "ollama"
+auth_method = "none"
+default_model = "benchmark"
+base_url = "{llm_base}"
+
+[security]
+tls_mode = "proxy"
+allowed_origins = ["http://127.0.0.1:{port}"]
+hmac_auth_enabled = true
+allowed_external_hosts = []
+trusted_proxies = []
+'''
+    )
+    credentials = home / "credentials.toml"
+    credentials.write_text(f'api_secret = "{SECRET}"\nopenai_api_key = "sk-benchmark"\n\n[profiles]\n')
+    credentials.chmod(0o600)
+    return home
+
+
+def signature(method, path, body):
+    ts = int(time.time())
+    nonce = uuid.uuid4().hex
+    message = "%d:%s:%s:%s:%s" % (ts, nonce, method, path.split("?")[0], hashlib.sha256(body).hexdigest())
+    mac = hmac.new(SECRET.encode(), message.encode(), hashlib.sha256).digest()
+    return "HMAC-SHA256 %d.%s.%s" % (ts, nonce, base64.urlsafe_b64encode(mac).rstrip(b"=").decode())
+
+
+class Client:
+    def __init__(self, port):
+        self.port = port
+        self.conn = None
+
+    def request(self, method, path, payload=None, signed=True):
+        body = json.dumps(payload).encode() if payload is not None else b""
+        headers = {"content-type": "application/json"} if payload is not None else {}
+        if signed:
+            headers["authorization"] = signature(method, path, body)
+        for attempt in (0, 1):
+            if self.conn is None:
+                self.conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+            try:
+                start = time.perf_counter()
+                self.conn.request(method, path, body=body or None, headers=headers)
+                response = self.conn.getresponse()
+                data = response.read()
+                return response.status, data, (time.perf_counter() - start) * 1000
+            except (ConnectionError, http.client.HTTPException, OSError):
+                self.conn.close()
+                self.conn = None
+                if attempt:
+                    raise
+        raise AssertionError("unreachable")
+
+
+class Server:
+    def __init__(self, binary, home, port, log, upstream):
+        self.binary, self.home, self.port, self.log = binary, home, port, log
+        self.assets_base = upstream.base_url + "/assets"
+        self.proc = None
+
+    def start(self, label):
+        self.log.write("\n===== %s =====\n" % label)
+        self.log.flush()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("RUSHDINO_")}
+        env.update(RUSHDINO_HOME=str(self.home), RUSHDINO_ASSETS_BASE=self.assets_base, RUST_LOG="info")
+        start = time.perf_counter()
+        self.proc = subprocess.Popen(
+            [str(self.binary)], env=env, cwd=self.home, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True
+        )
+        SPAWNED.append(self.proc)
+        deadline = start + 60
+        while time.perf_counter() < deadline:
+            if self.proc.poll() is not None:
+                raise SystemExit("server exited during boot (code %s); see server.log" % self.proc.returncode)
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=1)
+                conn.request("GET", "/healthz")
+                if conn.getresponse().status == 200:
+                    conn.close()
+                    return (time.perf_counter() - start) * 1000
+                conn.close()
+            except OSError:
+                pass
+            time.sleep(0.005)
+        raise SystemExit("server not ready within 60 s; see server.log")
+
+    def ps(self, field):
+        return run(["ps", "-o", field + "=", "-p", str(self.proc.pid)])
+
+    def rss_kb(self):
+        return int(self.ps("rss"))
+
+    def footprint_kb(self):
+        if sys.platform != "darwin":
+            return None
+        out = run(["footprint", str(self.proc.pid)])
+        match = re.search(r"Footprint: ([\d.]+) (B|KB|MB|GB)", out)
+        return round(float(match.group(1)) * {"B": 1 / 1024, "KB": 1, "MB": 1024, "GB": 1024**2}[match.group(2)])
+
+    def cpu_seconds(self):
+        value = self.ps("time")
+        days, _, clock = value.rpartition("-")
+        seconds = 0.0
+        for part in clock.split(":"):
+            seconds = seconds * 60 + float(part)
+        return seconds + (int(days) * 86400 if days else 0)
+
+    def stop(self):
+        start = time.perf_counter()
+        terminate(self.proc)
+        return (time.perf_counter() - start) * 1000
+
+
+def terminate(proc):
+    if proc.poll() is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+    except ProcessLookupError:
+        pass
+
+
+def cleanup(*_):
+    for proc in SPAWNED:
+        terminate(proc)
+
+
+def wait_for_asset_sync(upstream, quiet=2.0, limit=60.0):
+    deadline = time.perf_counter() + limit
+    seen, since = upstream.assets, time.perf_counter()
+    while time.perf_counter() < deadline:
+        time.sleep(0.2)
+        if upstream.assets != seen:
+            seen, since = upstream.assets, time.perf_counter()
+        elif time.perf_counter() - since >= quiet:
+            return
+    raise SystemExit("bundled-asset sync still downloading after %d s" % limit)
+
+
+def load_worker(args):
+    port, path, seconds = args
+    client = Client(port)
+    latencies, codes = [], []
+    deadline = time.perf_counter() + seconds
+    while time.perf_counter() < deadline:
+        status, _, ms = client.request("GET", path, signed=False)
+        codes.append(status)
+        if status == 200:
+            latencies.append(ms)
+    return latencies, codes
+
+
+class RssSampler(threading.Thread):
+    def __init__(self, server):
+        super().__init__(daemon=True)
+        self.server, self.peak, self.running = server, 0, True
+
+    def run(self):
+        while self.running:
+            try:
+                self.peak = max(self.peak, self.server.rss_kb())
+            except subprocess.CalledProcessError:
+                return
+            time.sleep(0.1)
+
+    def finish(self):
+        self.running = False
+        self.join()
+        return self.peak
+
+
+def boot_series(binary, parent, llm, log, runs, warm):
+    ready, rss, stop = [], [], []
+    port = free_port()
+    home = make_home(parent, port, llm.base_url)
+    if warm:
+        server = Server(binary, home, port, log, llm)
+        server.start("warm-boot prime")
+        server.stop()
+    for i in range(runs):
+        if not warm and i:
+            port = free_port()
+            home = make_home(parent, port, llm.base_url)
+        server = Server(binary, home, port, log, llm)
+        ready.append(server.start("%s boot %d" % ("warm" if warm else "cold", i + 1)))
+        time.sleep(0.2)
+        rss.append(server.rss_kb())
+        stop.append(server.stop())
+        if not warm:
+            shutil.rmtree(home)
+    return {"ready_ms": stats(ready), "rss_kb_at_ready": stats(rss), "stop_ms": stats(stop), "samples": {"ready_ms": ready}}
+
+
+def steady_state(binary, parent, llm, log, params):
+    port = free_port()
+    home = make_home(parent, port, llm.base_url)
+    server = Server(binary, home, port, log, llm)
+    server.start("steady state")
+    client = Client(port)
+    result = {}
+    last_chat = [0.0]
+
+    def chat(message):
+        time.sleep(max(0.0, last_chat[0] + CHAT_INTERVAL - time.perf_counter()))
+        last_chat[0] = time.perf_counter()
+        return client.request("POST", "/api/chat", {"message": message})
+
+    for _ in range(3):
+        status, data, _ = chat("warm up")
+        if status != 200:
+            raise SystemExit("warm-up chat returned %d: %s" % (status, data[:300]))
+    wait_for_asset_sync(llm)
+    time.sleep(params.settle)
+
+    rss0, cpu0 = server.rss_kb(), server.cpu_seconds()
+    time.sleep(params.idle)
+    result["idle"] = {
+        "seconds": params.idle,
+        "cpu_percent": round((server.cpu_seconds() - cpu0) / params.idle * 100, 3),
+        "rss_kb_start": rss0,
+        "rss_kb_end": server.rss_kb(),
+        "footprint_kb": server.footprint_kb(),
+    }
+
+    result["latency"] = {}
+    for name, path, signed in (("healthz", "/healthz", False), ("sessions", "/api/sessions", True)):
+        samples, codes = [], []
+        for _ in range(params.requests):
+            status, _, ms = client.request("GET", path, signed=signed)
+            codes.append(status)
+            if status == 200:
+                samples.append(ms)
+        if len(samples) != params.requests:
+            raise SystemExit("GET %s returned %s" % (path, histogram(codes)))
+        result["latency"][name] = {"ms": stats(samples), "status": histogram(codes), "samples_ms": samples}
+
+    sampler = RssSampler(server)
+    sampler.start()
+    result["throughput"] = []
+    with multiprocessing.Pool(max(params.concurrency)) as pool:
+        for clients in params.concurrency:
+            rounds, latencies, codes = [], [], []
+            for _ in range(params.load_rounds):
+                chunks = pool.map(load_worker, [(port, "/healthz", params.load_seconds)] * clients)
+                done = [ms for chunk, _ in chunks for ms in chunk]
+                rounds.append(round(len(done) / params.load_seconds, 1))
+                latencies += done
+                codes += [code for _, chunk in chunks for code in chunk]
+            result["throughput"].append(
+                {
+                    "clients": clients,
+                    "seconds_per_round": params.load_seconds,
+                    "rounds_requests_per_second": rounds,
+                    "requests_per_second": percentile(rounds, 50),
+                    "ms": stats(latencies),
+                    "status": histogram(codes),
+                }
+            )
+
+    calls_before = llm.calls
+    samples, statuses = [], []
+    for i in range(params.chat_turns):
+        status, data, ms = chat("benchmark turn %d" % i)
+        reply = json.loads(data) if status == 200 else {}
+        statuses.append(reply.get("status", status))
+        if status != 200 or reply.get("status") != "completed":
+            raise SystemExit("chat turn %d returned %d: %s" % (i, status, data[:300]))
+        samples.append(ms)
+    result["chat"] = {
+        "turns": params.chat_turns,
+        "ms": stats(samples),
+        "llm_calls_per_turn": round((llm.calls - calls_before) / params.chat_turns, 2),
+        "status": histogram(statuses),
+        "samples_ms": samples,
+    }
+    result["memory"] = {
+        "peak_rss_kb_under_load": sampler.finish(),
+        "rss_kb_after_chat": server.rss_kb(),
+        "footprint_kb_after_chat": server.footprint_kb(),
+    }
+    result["stop_ms"] = round(server.stop(), 3)
+    return result
+
+
+def kb_to_mb(kb):
+    return None if kb is None else round(kb / 1024, 1)
+
+
+def summarize(results):
+    s = {
+        "server_binary_mb": round(results["binaries"]["rushdino-server"] / 2**20, 2),
+        "supervisor_binary_mb": round(results["binaries"]["rushdino-supervisor"] / 2**20, 2),
+        "cold_boot_p50_ms": results["boot"]["cold"]["ready_ms"]["p50"],
+        "warm_boot_p50_ms": results["boot"]["warm"]["ready_ms"]["p50"],
+        "idle_rss_mb": round(results["steady"]["idle"]["rss_kb_end"] / 1024, 1),
+        "idle_footprint_mb": kb_to_mb(results["steady"]["idle"]["footprint_kb"]),
+        "footprint_after_chat_mb": kb_to_mb(results["steady"]["memory"]["footprint_kb_after_chat"]),
+        "idle_cpu_percent": results["steady"]["idle"]["cpu_percent"],
+        "healthz_p50_ms": results["steady"]["latency"]["healthz"]["ms"]["p50"],
+        "sessions_p50_ms": results["steady"]["latency"]["sessions"]["ms"]["p50"],
+        "chat_turn_p50_ms": results["steady"]["chat"]["ms"]["p50"],
+        "chat_turn_p95_ms": results["steady"]["chat"]["ms"]["p95"],
+        "llm_calls_per_turn": results["steady"]["chat"]["llm_calls_per_turn"],
+        "peak_rss_mb": round(results["steady"]["memory"]["peak_rss_kb_under_load"] / 1024, 1),
+    }
+    for row in results["steady"]["throughput"]:
+        s["healthz_rps_c%d" % row["clients"]] = row["requests_per_second"]
+    return s
+
+
+def report(results, compare):
+    e, s, st = results["environment"], results["summary"], results["steady"]
+    lines = [
+        "# RushDino performance snapshot",
+        "",
+        "Run `%s` at %s on %s (%s, %s cores, %s GB), %s, commit `%s`%s."
+        % (
+            results["run"]["id"],
+            results["run"]["started_utc"],
+            e["os"],
+            e.get("cpu", "unknown CPU"),
+            e["cpu_count"],
+            e.get("memory_gb", "?"),
+            e["rustc"],
+            e["commit"][:12],
+            " (dirty)" if e["dirty"] else "",
+        ),
+        "",
+        "Reproduce: `%s`" % results["run"]["command"],
+        "",
+        "Load average (1, 5, 15 min) was %s at the start and %s at the end.%s"
+        % (
+            e["load_average_start"],
+            e["load_average_end"],
+            " Other work was using the CPU, so treat throughput and tail latencies as noisy."
+            if max(e["load_average_start"][0], e["load_average_end"][0]) > e["cpu_count"] / 2
+            else "",
+        ),
+        "",
+        "## Summary",
+        "",
+        "| Metric | Value |" + (" Baseline | Change |" if compare else ""),
+        "| --- | ---: |" + (" ---: | ---: |" if compare else ""),
+    ]
+    for key, value in s.items():
+        row = "| %s | %s |" % (key, value)
+        if compare:
+            old = compare.get(key)
+            delta = "%+.1f%%" % ((value - old) / old * 100) if isinstance(old, (int, float)) and old and isinstance(value, (int, float)) else "—"
+            row += " %s | %s |" % ("—" if old is None else old, delta)
+        lines.append(row)
+    lines += ["", "## Load (`GET /healthz`)", "", "| Clients | req/s | p50 ms | p99 ms | Status |", "| ---: | ---: | ---: | ---: | --- |"]
+    for row in st["throughput"]:
+        lines.append(
+            "| %d | %s | %s | %s | %s |"
+            % (row["clients"], row["requests_per_second"], row["ms"].get("p50"), row["ms"].get("p99"), ", ".join("%s×%d" % kv for kv in row["status"].items()))
+        )
+    lines += [
+        "",
+        "## Mock upstream",
+        "",
+        "The local mock answered %d chat completions and %d bundled-asset downloads (served from `crates/common/src` via `RUSHDINO_ASSETS_BASE`); unhandled requests: %s."
+        % (results["upstream"]["llm_calls"], results["upstream"]["asset_requests"], ", ".join(results["upstream"]["unhandled"]) or "none"),
+        "",
+        "## Definitions",
+        "",
+        "- **Binary size**: stripped release `rushdino-server` and `rushdino-supervisor` (LTO, `codegen-units = 1`).",
+        "- **Cold boot**: spawn to first `GET /healthz` 200 on an empty home, so it includes creating the home and running every migration. Bundled-asset sync continues in the background after this point.",
+        "- **Warm boot**: the same, on a home whose database is already migrated.",
+        "- **Footprint**: macOS physical footprint (dirty memory, the Memory column in Activity Monitor). RSS also counts clean, shared code pages and moves with system memory pressure, so compare footprints.",
+        "- **Idle**: RSS, footprint and CPU over %s s with no requests, after three chat turns, the bundled-asset sync finishing and a %s s settle." % (st["idle"]["seconds"], results["run"]["params"]["settle"]),
+        "- **Latency**: client-observed round trip on one keep-alive connection; `/api/sessions` is HMAC-signed like the desktop app.",
+        "- **Load**: one Python process per client, each looping `GET /healthz` on its own keep-alive connection for %s rounds of %s s; req/s is the median round. At high client counts the Python clients may limit throughput before the server does." % (results["run"]["params"]["load_rounds"], results["run"]["params"]["load_seconds"]),
+        "- **Chat turn**: signed `POST /api/chat` into the main conversation until a completed reply, against a mock LLM that answers at once. It measures the server's own work per turn: prompt assembly, persistence, tracing and the provider round trip over loopback. Turns start %.2f s apart to stay under the endpoint's 2 requests/s limit." % CHAT_INTERVAL,
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--skip-build", action="store_true", help="use the existing release binaries")
+    parser.add_argument("--boots", type=int, default=5)
+    parser.add_argument("--requests", type=int, default=300)
+    parser.add_argument("--chat-turns", type=int, default=30)
+    parser.add_argument("--concurrency", type=int, nargs="+", default=[1, 8, 32])
+    parser.add_argument("--load-seconds", type=float, default=3.0)
+    parser.add_argument("--load-rounds", type=int, default=3)
+    parser.add_argument("--idle", type=float, default=10.0)
+    parser.add_argument("--settle", type=float, default=3.0)
+    parser.add_argument("--out", type=Path, default=ROOT / "dist" / "benchmarks")
+    parser.add_argument("--compare", type=Path, help="results.json of an earlier run")
+    params = parser.parse_args()
+
+    atexit.register(cleanup)
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: sys.exit(130))
+
+    started = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0, tzinfo=None)
+    env = environment()
+    run_id = "%s-%s%s" % (started.strftime("%Y%m%dT%H%M%SZ"), env["commit"][:8], "-dirty" if env["dirty"] else "")
+    out = params.out / run_id
+    out.mkdir(parents=True)
+
+    if not params.skip_build:
+        print("building release rushdino-server and rushdino-supervisor ...", flush=True)
+        subprocess.run(["cargo", "build", "--release", "-p", "rushdino-server", "-p", "rushdino-supervisor"], check=True, cwd=ROOT)
+    target = Path(json.loads(run(["cargo", "metadata", "--no-deps", "--format-version", "1"]))["target_directory"])
+    binary = target / "release" / "rushdino-server"
+    binaries = {name: (target / "release" / name).stat().st_size for name in ("rushdino-server", "rushdino-supervisor")}
+
+    parent = Path(tempfile.mkdtemp(prefix="rushdino-bench-"))
+    llm = MockUpstream(out / "upstream.log")
+    threading.Thread(target=llm.serve_forever, daemon=True).start()
+    try:
+        with open(out / "server.log", "a") as log:
+            print("cold boots ...", flush=True)
+            cold = boot_series(binary, parent, llm, log, params.boots, warm=False)
+            print("warm boots ...", flush=True)
+            warm = boot_series(binary, parent, llm, log, params.boots, warm=True)
+            print("steady state: idle, latency, load, chat ...", flush=True)
+            steady = steady_state(binary, parent, llm, log, params)
+    finally:
+        cleanup()
+        llm.shutdown()
+        shutil.rmtree(parent, ignore_errors=True)
+
+    env["load_average_end"] = [round(x, 2) for x in os.getloadavg()]
+    leaked = [p.pid for p in SPAWNED if p.poll() is None]
+    if leaked:
+        raise SystemExit("server processes still running: %s" % leaked)
+
+    results = {
+        "schema": 1,
+        "run": {
+            "id": run_id,
+            "started_utc": started.isoformat() + "Z",
+            "command": "python3 scripts/benchmark.py " + " ".join(sys.argv[1:]),
+            "params": {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(params).items()},
+        },
+        "environment": env,
+        "binaries": binaries,
+        "boot": {"cold": cold, "warm": warm},
+        "steady": steady,
+        "upstream": {"llm_calls": llm.calls, "asset_requests": llm.assets, "unhandled": sorted(set(llm.unhandled))},
+    }
+    results["summary"] = summarize(results)
+    (out / "results.json").write_text(json.dumps(results, indent=2) + "\n")
+    baseline = json.loads(params.compare.read_text())["summary"] if params.compare else None
+    text = report(results, baseline)
+    (out / "REPORT.md").write_text(text)
+    print(text)
+    print("artifacts: %s" % out)
+
+
+if __name__ == "__main__":
+    main()

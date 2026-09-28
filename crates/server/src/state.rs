@@ -77,10 +77,6 @@ impl PendingOAuthStore {
         self.sessions.read().await.get(session_id).cloned()
     }
 
-    pub async fn remove(&self, session_id: &str) -> Option<PendingOAuthSession> {
-        self.sessions.write().await.remove(session_id)
-    }
-
     pub async fn take_if_fresh(
         &self,
         session_id: &str,
@@ -125,19 +121,6 @@ impl GuardrailRegistry {
             .entry(agent_id.to_owned())
             .or_insert_with(|| Arc::new(Mutex::new(TrustState::new(agent_id))))
             .clone()
-    }
-
-    /// Register the guardrail pipeline for a newly started agent session.
-    pub async fn register_session(&self, session_id: &str, pipeline: Arc<GuardrailPipeline>) {
-        self.pipelines
-            .write()
-            .await
-            .insert(session_id.to_owned(), pipeline);
-    }
-
-    /// Remove the guardrail pipeline for a completed or aborted session.
-    pub async fn unregister_session(&self, session_id: &str) {
-        self.pipelines.write().await.remove(session_id);
     }
 }
 
@@ -225,10 +208,6 @@ impl AppState {
 
     pub fn engine_opt(&self) -> Option<Arc<AgentEngine>> {
         self.runtime.engine_opt()
-    }
-
-    pub fn system_broker(&self) -> rushdino_agent::SharedSystemBroker {
-        self.runtime.system_broker()
     }
 
     pub fn knowledge_graph(&self) -> Option<Arc<rushdino_knowledge_graph::KnowledgeGraphService>> {

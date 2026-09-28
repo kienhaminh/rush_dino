@@ -181,10 +181,6 @@ public final class APIClient: Sendable {
         )
     }
 
-    public func getProjectFolders(_ id: String) async throws -> ProjectFolderListResponse {
-        try await get("/api/projects/\(Self.pathSegment(id))/folders")
-    }
-
     public func addProjectFolder(projectID: String, path: String, name: String? = nil) async throws -> ProjectFolder {
         let req = AddProjectFolderRequest(path: path, name: name)
         let body = try JSONEncoder().encode(req)

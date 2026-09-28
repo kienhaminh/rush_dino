@@ -16,6 +16,7 @@ mod codex_images;
 mod coding_agent_runs;
 mod coding_agents;
 mod compaction_e2e;
+mod cron_reconcile;
 mod delegation_epochs;
 mod epoch_diff;
 mod experiment_stop;

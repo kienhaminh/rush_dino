@@ -5,8 +5,7 @@ mod codex_image_service;
 mod codex_images;
 pub mod coding_agents;
 pub mod commands;
-mod cron_runtime;
-pub mod guardrail_broker;
+pub mod cron_runtime;
 #[cfg(target_os = "macos")]
 mod image_artifacts;
 pub mod input_request_gate;

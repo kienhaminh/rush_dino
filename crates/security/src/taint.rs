@@ -22,28 +22,6 @@ pub struct TaintedString {
 }
 
 impl TaintedString {
-    pub fn clean(value: impl Into<String>) -> Self {
-        Self {
-            value: value.into(),
-            taint: TaintLevel::Clean,
-        }
-    }
-
-    pub fn user_input(value: impl Into<String>) -> Self {
-        Self {
-            value: value.into(),
-            taint: TaintLevel::UserInput,
-        }
-    }
-
-    /// Upgrade taint to at least the given level, returning a new `TaintedString`.
-    pub fn with_taint(mut self, level: TaintLevel) -> Self {
-        if level > self.taint {
-            self.taint = level;
-        }
-        self
-    }
-
     /// Combine taint from multiple sources, keeping the maximum.
     pub fn propagate_max<'a>(
         base: TaintLevel,

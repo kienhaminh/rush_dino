@@ -479,61 +479,6 @@ impl AgentRuntime {
         Ok(snapshot)
     }
 
-    pub async fn mark_blocked(&self, run_id: &str, reason: &str) -> Result<RunSnapshot> {
-        let current = self.store.get_run(run_id).await?;
-        let policy = RunPolicySnapshot {
-            reason: Some(reason.to_owned()),
-            ..current.policy.clone()
-        };
-        let snapshot = self
-            .store
-            .patch_run(
-                run_id,
-                RunPatch {
-                    state: Some(if current.abort_requested {
-                        RunState::Aborted
-                    } else {
-                        RunState::Blocked
-                    }),
-                    active_tool: FieldUpdate::Clear,
-                    policy: Some(policy),
-                    error: FieldUpdate::Set(reason.to_owned()),
-                    set_completed_at: current.abort_requested,
-                    event_type: Some(if current.abort_requested {
-                        "aborted".to_owned()
-                    } else {
-                        "blocked".to_owned()
-                    }),
-                    event_message: Some(reason.to_owned()),
-                    ..RunPatch::default()
-                },
-            )
-            .await?;
-        self.notify_run(run_id).await;
-        Ok(snapshot)
-    }
-
-    pub async fn record_event(
-        &self,
-        run_id: &str,
-        event_type: &str,
-        message: impl Into<String>,
-    ) -> Result<RunSnapshot> {
-        let snapshot = self
-            .store
-            .patch_run(
-                run_id,
-                RunPatch {
-                    event_type: Some(event_type.to_owned()),
-                    event_message: Some(message.into()),
-                    ..RunPatch::default()
-                },
-            )
-            .await?;
-        self.notify_run(run_id).await;
-        Ok(snapshot)
-    }
-
     pub async fn finish_assistant_run(&self, run_id: &str) -> Result<Option<String>> {
         let current = self.store.get_run(run_id).await?;
         let Some(conversation_id) = current.conversation_id.as_deref() else {

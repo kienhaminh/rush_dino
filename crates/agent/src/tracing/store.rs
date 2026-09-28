@@ -14,9 +14,8 @@ use uuid::Uuid;
 use rushdino_common::Result;
 
 use super::{
-    cost::estimate_cost_micro_usd,
     redact::ExcerptRedactor,
-    types::{FailureClass, SpanKind, SpanRecord, SpanStatus},
+    types::{FailureClass, SpanRecord, SpanStatus},
 };
 
 enum QueuedOp {
@@ -79,10 +78,6 @@ impl TraceStore {
         self.redactor.redact(text)
     }
 
-    pub fn redact_optional(&self, text: Option<&str>) -> Option<String> {
-        self.redactor.redact_optional(text)
-    }
-
     /// Remembers `digest` as the latest prompt prefix of the conversation in
     /// `epoch`; returns the previous one when it differs.
     pub fn swap_prefix(
@@ -99,13 +94,6 @@ impl TraceStore {
         prefixes
             .insert(key, digest.to_owned())
             .filter(|previous| previous != digest)
-    }
-
-    pub fn dropped_counts(&self) -> (u64, u64) {
-        (
-            self.dropped_excerpts.load(Ordering::Relaxed),
-            self.dropped_spans.load(Ordering::Relaxed),
-        )
     }
 
     pub fn record(&self, mut span: SpanRecord) {
@@ -212,14 +200,6 @@ impl TraceStore {
         }
     }
 
-    pub async fn trace_for_message(&self, message_id: &str) -> Option<String> {
-        sqlx::query_scalar("SELECT trace_id FROM trace_message_links WHERE message_id = ?1")
-            .bind(message_id)
-            .fetch_optional(self.pool.as_ref())
-            .await
-            .unwrap_or(None)
-    }
-
     pub async fn traces_for_messages(
         &self,
         message_ids: &[String],
@@ -246,10 +226,6 @@ impl TraceStore {
         }
         out
     }
-}
-
-pub fn cost_for(provider: &str, model: &str, usage: &rushdino_providers::types::Usage) -> i64 {
-    estimate_cost_micro_usd(provider, model, usage)
 }
 
 pub(crate) async fn insert_span<'e, E>(executor: E, span: &SpanRecord) -> Result<()>
@@ -335,12 +311,4 @@ async fn reopen_span(pool: &SqlitePool, span_id: &str) -> Result<()> {
     .execute(pool)
     .await?;
     Ok(())
-}
-
-pub fn parse_kind(value: &str) -> SpanKind {
-    SpanKind::parse(value)
-}
-
-pub fn parse_status(value: &str) -> SpanStatus {
-    SpanStatus::parse(value)
 }

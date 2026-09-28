@@ -71,10 +71,6 @@ impl AgentMessageStore {
         }
     }
 
-    pub fn message_notify(&self) -> Arc<tokio::sync::Notify> {
-        self.message_notify.clone()
-    }
-
     fn map_row(row: sqlx::sqlite::SqliteRow) -> Result<AgentMessage> {
         let state: String = row.try_get("state")?;
         Ok(AgentMessage {
