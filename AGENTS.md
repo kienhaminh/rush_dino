@@ -47,6 +47,7 @@ RushDino is a local AI workspace: a persistent agent team with one outward ident
   - Build with the configured profile and features; a per-command `--features`, `RUSTFLAGS` or `CARGO_INCREMENTAL` adds another full set.
   - A `Cargo.lock` change leaves the old set behind. `scripts/prune-target.sh` removes it, and after `scripts/prune-target.sh install` (once per clone; the hooks serve every worktree) it runs on each merge, checkout or rebase that changes `Cargo.lock`. Run `cargo clean` after a Rust upgrade.
 - Run `cargo fmt` on the files you touched (`cargo fmt -p <crate>` or `rustfmt <file>`), keeping unrelated uncommitted edits intact.
+- Performance: `python3 scripts/benchmark.py` builds the release server, measures it on a disposable home against a mock LLM and writes `dist/benchmarks/<run>/`; run it before and after a change that can affect boot time, memory or per-turn latency, passing `--compare <earlier results.json>`.
 - macOS app: `./scripts/build-and-run.sh [smoke|release]`, unit tests `cd macos && swift test`. All shell scripts live in `scripts/` (`release.sh`, `install.sh`, `sign-and-notarize.sh`, `xcode-bundle-server.sh`, `prune-target.sh`).
 
 ## Local runtime
