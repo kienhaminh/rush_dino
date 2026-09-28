@@ -107,6 +107,7 @@ impl crate::engine::AgentEngine {
     }
 
     async fn reconcile_scheduled_plan_runs(&self) -> Result<()> {
+        let _settling = self.cron_manager.settle_plan_runs().await;
         for pending in self.cron_manager.pending_plan_runs().await? {
             if let Err(error) = self.reconcile_plan_run(&pending).await {
                 tracing::warn!(
@@ -223,16 +224,17 @@ impl crate::engine::AgentEngine {
         trigger_kind: &str,
     ) -> Result<(CronJobRecord, Option<String>, Option<String>)> {
         let job = self.cron_manager.get_job(job_id).await?;
-        match &job.target {
-            CronTargetInput::PlanRun { .. } => {}
+        let _settling = match &job.target {
+            CronTargetInput::PlanRun { .. } => Some(self.cron_manager.settle_plan_runs().await),
             CronTargetInput::AgentTurn {
                 conversation_id, ..
             } => {
                 if let Some(id) = conversation_id {
                     self.validate_agent_turn_conversation(id).await?;
                 }
+                None
             }
-        }
+        };
 
         let run_id = self
             .cron_manager

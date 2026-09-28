@@ -173,11 +173,21 @@ const SELECT_JOBS: &str = "SELECT id, name, description, schedule_kind, schedule
 #[derive(Clone)]
 pub struct CronManager {
     pool: Arc<SqlitePool>,
+    settling_plan_runs: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl CronManager {
     pub fn new(pool: Arc<SqlitePool>) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            settling_plan_runs: Arc::default(),
+        }
+    }
+
+    /// Held while plan-run receipts are started or reconciled, so no receipt
+    /// is settled twice.
+    pub(crate) async fn settle_plan_runs(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.settling_plan_runs.lock().await
     }
 
     pub async fn list_jobs(&self) -> Result<Vec<CronJobRecord>> {
