@@ -42,6 +42,7 @@ const SZOMB: u32 = 5;
 const SSTOP: u32 = 4;
 const MAX_SEEN: usize = 8192;
 const MAX_PASSES: usize = 512;
+const COUNT_PASSES: usize = 5;
 
 extern "C" {
     fn sandbox_check_by_audit_token(
@@ -397,10 +398,19 @@ impl Label {
         (alive, uncertain)
     }
 
-    /// Current members, or `None` when membership cannot be established.
+    /// Current members from the first of a few passes that identifies every
+    /// process it sees, or `None` when none does.
     pub fn members(&self) -> Option<usize> {
-        let pass = self.pass(0, &mut Vec::new());
-        (!pass.enumeration_error && pass.uncertain == 0).then_some(pass.members)
+        for attempt in 0..COUNT_PASSES {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let pass = self.pass(0, &mut Vec::new());
+            if !pass.enumeration_error && pass.uncertain == 0 {
+                return Some(pass.members);
+            }
+        }
+        None
     }
 
     /// Sends SIGTERM once to every member, including members forked during

@@ -11,6 +11,15 @@ use sqlx::{Row, SqlitePool};
 pub(crate) const DEFAULT_MAX_ADMISSIONS: i64 = 64;
 pub(crate) const DEFAULT_DEADLINE_MS: i64 = 30 * 60 * 1000;
 const IN_FLIGHT_WAIT: Duration = Duration::from_secs(10);
+/// Delay before each retry of a receipt write that failed.
+const SETTLE_RETRIES: [Duration; 6] = [
+    Duration::from_millis(50),
+    Duration::from_millis(100),
+    Duration::from_millis(200),
+    Duration::from_millis(400),
+    Duration::from_millis(800),
+    Duration::from_millis(1600),
+];
 /// States in which a task's grant is in force.
 pub(crate) const LIVE: [&str; 3] = ["running", "awaiting_agent", "verifying"];
 /// States in which a task admits commands beyond observing its lifecycle.
@@ -699,18 +708,27 @@ impl TaskStore {
         result: &CommandResult,
     ) {
         let stored = serde_json::to_string(result).unwrap_or_default();
-        if let Err(error) = sqlx::query(
-            "UPDATE command_invocations SET state = 'settled', result = ?, settled_at = ? \
-             WHERE task_id = ? AND request_id = ? AND state = 'admitted'",
-        )
-        .bind(stored)
-        .bind(now())
-        .bind(task_id)
-        .bind(request_id)
-        .execute(self.pool.as_ref())
-        .await
-        {
-            tracing::error!(%error, task_id, request_id, "command receipt was not recorded");
+        let mut retries = SETTLE_RETRIES.iter();
+        loop {
+            let Err(error) = sqlx::query(
+                "UPDATE command_invocations SET state = 'settled', result = ?, settled_at = ? \
+                 WHERE task_id = ? AND request_id = ? AND state = 'admitted'",
+            )
+            .bind(&stored)
+            .bind(now())
+            .bind(task_id)
+            .bind(request_id)
+            .execute(self.pool.as_ref())
+            .await
+            else {
+                return;
+            };
+            let Some(delay) = retries.next() else {
+                tracing::error!(%error, task_id, request_id, "command receipt was not recorded");
+                return;
+            };
+            tracing::warn!(%error, task_id, request_id, "retrying a command receipt");
+            tokio::time::sleep(*delay).await;
         }
     }
 

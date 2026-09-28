@@ -16,6 +16,7 @@ mod process_sessions;
 mod project_files;
 mod script_worker;
 mod task_admission;
+mod verification_settle;
 mod verified_checks;
 mod workspace_integrate;
 mod workspace_snapshots;

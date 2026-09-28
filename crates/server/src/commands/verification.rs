@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rushdino_common::commands::{CommandError, ErrorCode};
+use rushdino_common::commands::{CommandError, Effect, ErrorCode};
 use rushdino_security::workspace_fs::{digest, WorkspaceRoot};
 use serde_json::{json, Value};
 use sqlx::Row;
@@ -375,6 +375,43 @@ impl CommandService {
         })
     }
 
+    /// The task's admitted invocations other than `invocation`, except
+    /// observations, which change nothing a verification captures.
+    async fn unsettled_work(
+        &self,
+        task: &TaskBinding,
+        invocation: &str,
+    ) -> Result<Vec<Value>, CommandError> {
+        let catalog = self.registry.catalog();
+        let rows = sqlx::query(
+            "SELECT invocation_id, request_id, command_id, principal, created_at \
+             FROM command_invocations WHERE task_id = ? AND state = 'admitted' \
+             AND invocation_id != ? ORDER BY created_at",
+        )
+        .bind(&task.task_id)
+        .bind(invocation)
+        .fetch_all(self.tasks.pool())
+        .await
+        .map_err(store_error)?;
+        Ok(rows
+            .iter()
+            .filter(|row| {
+                !catalog
+                    .command(&row.get::<String, _>("command_id"))
+                    .is_some_and(|contract| contract.effects == [Effect::Observation])
+            })
+            .map(|row| {
+                json!({
+                    "invocationId": row.get::<String, _>("invocation_id"),
+                    "requestId": row.get::<String, _>("request_id"),
+                    "commandId": row.get::<String, _>("command_id"),
+                    "principal": row.get::<String, _>("principal"),
+                    "admittedAt": row.get::<String, _>("created_at"),
+                })
+            })
+            .collect())
+    }
+
     /// Waits for admissions made before the freeze, then stops every live
     /// execution of the task and waits for confirmed stops.
     async fn settle_work(
@@ -385,22 +422,15 @@ impl CommandService {
         let pool = self.tasks.pool();
         let started = Instant::now();
         loop {
-            let open: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM command_invocations WHERE task_id = ? AND state = 'admitted' \
-                 AND invocation_id != ?",
-            )
-            .bind(&task.task_id)
-            .bind(invocation)
-            .fetch_one(pool)
-            .await
-            .map_err(store_error)?;
-            if open == 0 {
+            let unsettled = self.unsettled_work(task, invocation).await?;
+            if unsettled.is_empty() {
                 break;
             }
             if started.elapsed() > SETTLE_WAIT {
                 return Ok(Some(Outcome::new(
                     "incomplete",
-                    json!({"reason": "admitted_work_unsettled", "invocations": open}),
+                    json!({"reason": "admitted_work_unsettled", "invocations": unsettled.len(),
+                        "unsettled": unsettled}),
                 )));
             }
             tokio::time::sleep(POLL).await;
