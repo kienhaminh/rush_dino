@@ -78,10 +78,6 @@ impl TraceStore {
         self.redactor.redact(text)
     }
 
-    pub fn redact_optional(&self, text: Option<&str>) -> Option<String> {
-        self.redactor.redact_optional(text)
-    }
-
     /// Remembers `digest` as the latest prompt prefix of the conversation in
     /// `epoch`; returns the previous one when it differs.
     pub fn swap_prefix(

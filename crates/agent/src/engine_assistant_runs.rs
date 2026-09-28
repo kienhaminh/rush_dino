@@ -200,17 +200,6 @@ impl crate::engine::AgentEngine {
         self.runtime.counts().await
     }
 
-    pub async fn record_approval_resolution(
-        &self,
-        run_id: &str,
-        approved: bool,
-        reason: Option<String>,
-    ) -> Result<RunSnapshot> {
-        self.runtime
-            .record_approval_resolution(run_id, approved, reason)
-            .await
-    }
-
     pub(crate) async fn execute_assistant_run(self: Arc<Self>, mut job: AssistantRunJob) {
         loop {
             let run_id = job.run_id.clone();

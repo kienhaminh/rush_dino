@@ -47,11 +47,6 @@ impl WebFetchTool {
         }
     }
 
-    pub fn with_allowed_hosts(mut self, hosts: Vec<String>) -> Self {
-        self.allowed_external_hosts = hosts;
-        self
-    }
-
     /// Attach an LLM provider used to extract key information from HTML pages.
     pub fn with_provider(mut self, provider: Arc<Provider>) -> Self {
         self.provider = Some(provider);

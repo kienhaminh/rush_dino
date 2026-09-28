@@ -140,39 +140,6 @@ impl MemoryManager {
         Ok(snippets)
     }
 
-    /// Returns the files the agent should have in context on every session start
-    /// (USER.md, TOOLS.md, IDENTITY.md, MEMORY.md, yesterday's daily note).
-    /// Excludes BOOTSTRAP.md, which is handled separately by the system prompt builder.
-    pub fn startup_context(&self) -> String {
-        let mut sections = Vec::new();
-
-        for name in ["SOUL.md", "USER.md", "TOOLS.md", "IDENTITY.md"] {
-            if let Ok(content) = self.read_named(name) {
-                sections.push(format!("### {name}\n\n{content}"));
-            }
-        }
-
-        if let Ok(memory) = self.read_named("MEMORY.md") {
-            sections.push(format!("### MEMORY.md\n\n{memory}"));
-        }
-
-        // Yesterday's daily note for recent context.
-        let yesterday = chrono::Utc::now()
-            .date_naive()
-            .checked_sub_days(chrono::Days::new(1))
-            .unwrap_or_else(|| chrono::Utc::now().date_naive());
-        let daily_path = self
-            .root
-            .join("memory")
-            .join("daily")
-            .join(format!("{yesterday}.md"));
-        if let Ok(daily) = std::fs::read_to_string(daily_path) {
-            sections.push(format!("### Daily note ({yesterday})\n\n{daily}"));
-        }
-
-        sections.join("\n\n")
-    }
-
     pub fn load_context(&self) -> Result<String> {
         let mut sections = Vec::new();
         self.push_file_if_exists(&mut sections, "BOOTSTRAP.md")?;

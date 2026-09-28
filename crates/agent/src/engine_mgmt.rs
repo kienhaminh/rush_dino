@@ -7,7 +7,7 @@ use rushdino_common::{models::Message, Result};
 use rushdino_providers::types::ThinkingLevel;
 
 use crate::{
-    agent_manager::{AgentManager, AgentTemplate},
+    agent_manager::AgentTemplate,
     memory::MemoryManager,
     skill_manager::Skill,
     tool_registry::{SessionToolContext, ToolRegistry},
@@ -179,14 +179,6 @@ impl crate::engine::AgentEngine {
 
     pub fn memory(&self) -> &MemoryManager {
         &self.memory
-    }
-
-    pub fn agent_manager(&self) -> &AgentManager {
-        &self.agent_manager
-    }
-
-    pub fn message_store(&self) -> &crate::agent_message_store::AgentMessageStore {
-        &self.message_store
     }
 
     pub fn skill_manager(&self) -> &crate::skill_manager::SkillManager {

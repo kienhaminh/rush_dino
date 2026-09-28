@@ -29,7 +29,6 @@ struct CompiledPattern {
 /// Registry of secret/PII detection patterns. Shared by DataRedactor and OutputScanner.
 pub struct PatternRegistry {
     patterns: Vec<CompiledPattern>,
-    sensitivity: Sensitivity,
 }
 
 impl Default for PatternRegistry {
@@ -119,10 +118,7 @@ impl PatternRegistry {
             })
             .collect();
 
-        Self {
-            patterns,
-            sensitivity,
-        }
+        Self { patterns }
     }
 
     pub fn add_pattern(&mut self, entry: PatternEntry) -> Result<(), regex::Error> {
@@ -195,10 +191,6 @@ impl PatternRegistry {
             result.replace_range(m.start..m.end, &replacement);
         }
         result
-    }
-
-    pub fn sensitivity(&self) -> Sensitivity {
-        self.sensitivity
     }
 }
 

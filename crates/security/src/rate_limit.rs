@@ -61,11 +61,6 @@ impl IpRateLimiter {
             }
         })
     }
-
-    /// Evict all entries — useful for tests or manual GC.
-    pub fn clear(&self) {
-        self.limiters.clear();
-    }
 }
 
 /// Pre-configured limiters for the standard RushDino endpoints.

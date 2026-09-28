@@ -1,7 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::FromRow;
 
 use crate::rich_content::RichContent;
 
@@ -116,14 +115,4 @@ pub struct Conversation {
     pub kind: ConversationKind,
     #[serde(default)]
     pub project_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct Job {
-    pub id: String,
-    pub instructions: String,
-    pub status: String,
-    pub result: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub completed_at: Option<DateTime<Utc>>,
 }
