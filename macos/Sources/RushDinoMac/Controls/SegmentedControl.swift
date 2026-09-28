@@ -30,7 +30,7 @@ struct SegmentedControl<Value: Hashable>: View {
             }
         }
         .padding(2)
-        .background { Well(radius: metrics.radius + 2) }
+        .background { Well(radius: metrics.radius + 2, outline: Theme.borderStrong) }
         .animation(controlMotion(reduceMotion, 0.2), value: selection)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
@@ -64,7 +64,7 @@ private struct SegmentBody: View {
     @State private var hovering = false
 
     var body: some View {
-        let depth: CGFloat = 1.5
+        let depth = metrics.depth
         let pressed = configuration.isPressed || (selected && preview == .pressed)
         configuration.label
             .font(.system(size: metrics.font, weight: selected ? .semibold : .medium))
