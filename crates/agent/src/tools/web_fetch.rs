@@ -47,21 +47,6 @@ impl WebFetchTool {
         }
     }
 
-    pub fn with_max_chars(mut self, n: usize) -> Self {
-        self.max_chars = n.max(100);
-        self
-    }
-
-    pub fn with_max_response_bytes(mut self, n: usize) -> Self {
-        self.max_response_bytes = n.clamp(32_000, 10_000_000);
-        self
-    }
-
-    pub fn with_timeout_secs(mut self, n: u64) -> Self {
-        self.timeout_secs = n;
-        self
-    }
-
     pub fn with_allowed_hosts(mut self, hosts: Vec<String>) -> Self {
         self.allowed_external_hosts = hosts;
         self

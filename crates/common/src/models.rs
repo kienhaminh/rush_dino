@@ -22,13 +22,6 @@ pub struct ToolCall {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ToolResult {
-    pub tool_call_id: String,
-    pub content: String,
-    pub is_error: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Message {
     pub id: String,
     pub role: Role,
@@ -123,27 +116,6 @@ pub struct Conversation {
     pub kind: ConversationKind,
     #[serde(default)]
     pub project_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct StoredMessage {
-    pub id: String,
-    pub conversation_id: String,
-    pub role: String,
-    pub content: String,
-    pub tool_calls: Option<String>,
-    pub rich_content: Option<String>,
-    pub thinking: Option<String>,
-    pub created_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum JobStatus {
-    Pending,
-    Running,
-    Done,
-    Failed,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]

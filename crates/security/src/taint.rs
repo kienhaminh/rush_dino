@@ -36,14 +36,6 @@ impl TaintedString {
         }
     }
 
-    /// Upgrade taint to at least the given level, returning a new `TaintedString`.
-    pub fn with_taint(mut self, level: TaintLevel) -> Self {
-        if level > self.taint {
-            self.taint = level;
-        }
-        self
-    }
-
     /// Combine taint from multiple sources, keeping the maximum.
     pub fn propagate_max<'a>(
         base: TaintLevel,

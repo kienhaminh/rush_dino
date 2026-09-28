@@ -236,18 +236,6 @@ impl MemoryManager {
         Ok(path)
     }
 
-    /// Update IDENTITY.md to reflect the currently active agent.
-    /// Silently skips on I/O errors so it never blocks the session.
-    pub fn sync_agent_identity(&self, agent_name: &str, icon: Option<&str>, description: &str) {
-        let content = format!(
-            "# Active Agent\n\nname: {agent_name}\nicon: {icon}\ndescription: {description}\n",
-            icon = icon.unwrap_or("🤖"),
-        );
-        if let Err(e) = self.write_named("IDENTITY.md", &content) {
-            tracing::warn!(agent = %agent_name, error = %e, "failed to sync IDENTITY.md");
-        }
-    }
-
     pub fn write_memory(&self, content: &str, daily: bool) -> Result<PathBuf> {
         let path = if daily {
             let today = Utc::now().date_naive();

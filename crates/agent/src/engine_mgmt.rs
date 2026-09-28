@@ -66,20 +66,6 @@ impl crate::engine::AgentEngine {
         self.conversation.list_agent_conversations().await
     }
 
-    pub async fn list_usage_metrics(
-        &self,
-        start: Option<&str>,
-        end: Option<&str>,
-        provider: Option<&str>,
-        model: Option<&str>,
-        conversation_id: Option<&str>,
-        limit: i64,
-    ) -> Result<Vec<crate::usage_metrics_store::UsageMetricRow>> {
-        self.usage_metrics
-            .list_usage(start, end, provider, model, conversation_id, limit)
-            .await
-    }
-
     pub async fn latest_usage_metric(
         &self,
         conversation_id: &str,
@@ -183,11 +169,6 @@ impl crate::engine::AgentEngine {
             .unwrap_or_else(|e| e.into_inner())
             .clone()
             .unwrap_or_else(|| self.config.thinking_level.clone())
-    }
-
-    /// Expose the override Arc so it can be shared with RuntimeState.
-    pub fn thinking_level_override_arc(&self) -> Arc<RwLock<Option<ThinkingLevel>>> {
-        self.thinking_level_override.clone()
     }
 
     /// Replace the override Arc with an externally-managed shared one.

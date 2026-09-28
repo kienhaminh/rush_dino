@@ -3,7 +3,6 @@ mod chat_broadcast;
 pub mod coding_agents;
 pub mod commands;
 pub mod cron_runtime;
-pub mod guardrail_broker;
 pub mod input_request_gate;
 mod knowledge_graph_bridge;
 pub mod mcp_manager;

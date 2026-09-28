@@ -211,15 +211,6 @@ impl crate::engine::AgentEngine {
             .await
     }
 
-    pub async fn record_run_event(
-        &self,
-        run_id: &str,
-        event_type: &str,
-        message: impl Into<String>,
-    ) -> Result<RunSnapshot> {
-        self.runtime.record_event(run_id, event_type, message).await
-    }
-
     pub(crate) async fn execute_assistant_run(self: Arc<Self>, mut job: AssistantRunJob) {
         loop {
             let run_id = job.run_id.clone();

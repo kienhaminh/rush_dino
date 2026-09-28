@@ -6,8 +6,8 @@ pub mod types;
 
 use tokio::sync::mpsc;
 
-use rushdino_common::{config::Provider as ProviderKind, AppError, Result};
-use types::{ChatChunk, ChatRequest, ChatResponse, ModelInfo, ProviderConfig};
+use rushdino_common::Result;
+use types::{ChatChunk, ChatRequest, ChatResponse, ProviderConfig};
 
 pub use anthropic::AnthropicProvider;
 pub use openai::completions::CompletionsProvider;
@@ -108,27 +108,6 @@ impl ProviderService {
         }
     }
 
-    /// Returns the provider kind's static local catalog. This does not contact
-    /// the provider and does not establish that any model is remotely available
-    /// or enabled for the current account.
-    pub fn static_model_catalog(&self) -> Vec<ModelInfo> {
-        let kind = match self {
-            Self::Ollama(_) => ProviderKind::Ollama,
-            Self::OpenAI(_) => ProviderKind::OpenAI,
-            Self::Anthropic(_) => ProviderKind::Anthropic,
-        };
-        catalog::get_static_models(kind)
-    }
-
-    /// Backward-compatible alias for [`Self::static_model_catalog`].
-    ///
-    /// Despite its historical name, this method does not query a remote model
-    /// endpoint. Use an explicitly defined inference probe when remote
-    /// connectivity or model access needs to be verified.
-    pub async fn list_models(&self) -> Result<Vec<ModelInfo>> {
-        Ok(self.static_model_catalog())
-    }
-
     /// Subscription/OAuth auth: calls are metered in tokens, not USD.
     pub fn subscription_auth(&self) -> bool {
         match self {
@@ -144,13 +123,6 @@ impl ProviderService {
             Self::OpenAI(p) => p.model(),
             Self::Anthropic(p) => &p.model,
         }
-    }
-
-    pub fn ensure_key(label: &str, key: &Option<String>) -> Result<()> {
-        if key.as_deref().unwrap_or_default().is_empty() {
-            return Err(AppError::Provider(format!("missing API key for {label}")));
-        }
-        Ok(())
     }
 }
 

@@ -13,8 +13,6 @@ use crate::taint::TaintLevel;
 
 /// Maximum allowed chat-message body size (64 KiB).
 pub const MAX_CHAT_BODY_BYTES: usize = 64 * 1024;
-/// Maximum allowed WebSocket frame size (256 KiB).
-pub const MAX_WS_FRAME_BYTES: usize = 256 * 1024;
 /// Maximum allowed document ingest path length (characters).
 pub const MAX_DOCUMENT_PATH_LEN: usize = 1024;
 
@@ -267,17 +265,6 @@ pub fn check_body_size(bytes: usize) -> Result<(), ValidationError> {
         Err(ValidationError::MessageTooLarge {
             size: bytes,
             max: MAX_CHAT_BODY_BYTES,
-        })
-    } else {
-        Ok(())
-    }
-}
-
-pub fn check_ws_frame_size(bytes: usize) -> Result<(), ValidationError> {
-    if bytes > MAX_WS_FRAME_BYTES {
-        Err(ValidationError::MessageTooLarge {
-            size: bytes,
-            max: MAX_WS_FRAME_BYTES,
         })
     } else {
         Ok(())
