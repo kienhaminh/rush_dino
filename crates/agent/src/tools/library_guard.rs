@@ -68,6 +68,10 @@ impl Tool for LibraryGuard {
         self.inner.concurrency_safe()
     }
 
+    fn timeout(&self) -> Option<std::time::Duration> {
+        self.inner.timeout()
+    }
+
     async fn execute(&self, args: Value) -> Result<String> {
         let writes = matches!(self.inner.name(), "write" | "edit");
         if writes && crate::specs::protected(&self.home, &self.target(&args)) {

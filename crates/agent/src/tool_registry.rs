@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{Arc, RwLock},
+    time::Duration,
 };
 
 use async_trait::async_trait;
@@ -24,6 +25,11 @@ pub trait Tool: Send + Sync {
     /// response; any other call runs alone, in the order the model made it.
     fn concurrency_safe(&self) -> bool {
         false
+    }
+    /// Longest one call may run before it fails as `timeout`; `None` lets it
+    /// run until it returns.
+    fn timeout(&self) -> Option<Duration> {
+        None
     }
     async fn execute(&self, args: Value) -> Result<String>;
 }

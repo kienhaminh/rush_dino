@@ -211,6 +211,10 @@ impl Tool for TrialTool {
         self.inner.concurrency_safe()
     }
 
+    fn timeout(&self) -> Option<std::time::Duration> {
+        self.inner.timeout()
+    }
+
     async fn execute(&self, mut args: Value) -> Result<String> {
         match &self.behaviour {
             Behaviour::Run => self.inner.execute(args).await,

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use chrono::Utc;
-use futures::future::join_all;
+use futures::{future::join_all, FutureExt};
 use uuid::Uuid;
 
 use rushdino_common::{
@@ -911,16 +911,40 @@ async fn append_tool_outputs(
 
                 if let Some(tool) = registry.get(&call.name) {
                     let start = Instant::now();
-                    let result = match with_tool_call_id(
+                    let execution = std::panic::AssertUnwindSafe(with_tool_call_id(
                         call.id.clone(),
                         tool.execute(call.arguments.clone()),
-                    )
-                    .await
-                    {
-                        Ok(value) => (call, value, false, None),
-                        Err(err) => {
+                    ))
+                    .catch_unwind();
+                    let finished = match tool.timeout() {
+                        Some(limit) => tokio::time::timeout(limit, execution)
+                            .await
+                            .map_err(|_| limit),
+                        None => Ok(execution.await),
+                    };
+                    let result = match finished {
+                        Ok(Ok(Ok(value))) => (call, value, false, None),
+                        Ok(Ok(Err(err))) => {
                             let failure = crate::tool_call_metrics::ToolFailure::from_error(&err);
                             (call, err.to_string(), true, Some(failure))
+                        }
+                        Ok(Err(panic)) => {
+                            let message =
+                                format!("`{}` crashed: {}", call.name, panic_message(&*panic));
+                            tracing::error!(tool = %call.name, %message, "tool call panicked");
+                            let failure =
+                                crate::tool_call_metrics::ToolFailure::new("crashed", false);
+                            (call, message, true, Some(failure))
+                        }
+                        Err(limit) => {
+                            let message = format!(
+                                "`{}` did not finish within {}s",
+                                call.name,
+                                limit.as_secs()
+                            );
+                            let failure =
+                                crate::tool_call_metrics::ToolFailure::new("timeout", false);
+                            (call, message, true, Some(failure))
                         }
                     };
                     let duration_ms = start.elapsed().as_millis() as i64;
@@ -1082,6 +1106,14 @@ async fn append_tool_outputs(
     }
 
     (presented_content, timing_records)
+}
+
+fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
+    panic
+        .downcast_ref::<&str>()
+        .map(|message| (*message).to_owned())
+        .or_else(|| panic.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "the tool panicked".to_owned())
 }
 
 /// Runs adjacent concurrency-safe calls together and every other call alone, in order.
@@ -1285,5 +1317,94 @@ mod tests {
         assert_eq!(rich_content.fallback_text, "Second");
         assert_eq!(messages.len(), 2);
         assert!(messages.iter().all(|message| message.role == Role::Tool));
+    }
+
+    struct Scripted {
+        name: &'static str,
+        timeout: Option<std::time::Duration>,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::tool_registry::Tool for Scripted {
+        fn name(&self) -> &str {
+            self.name
+        }
+        fn description(&self) -> &str {
+            "scripted"
+        }
+        fn parameters(&self) -> serde_json::Value {
+            json!({"type": "object"})
+        }
+        fn timeout(&self) -> Option<std::time::Duration> {
+            self.timeout
+        }
+        async fn execute(&self, _args: serde_json::Value) -> rushdino_common::Result<String> {
+            match self.name {
+                "boom" => panic!("kaboom"),
+                "stuck" => {
+                    tokio::time::sleep(std::time::Duration::from_secs(600)).await;
+                    Ok("never".to_owned())
+                }
+                _ => {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    Ok("fine".to_owned())
+                }
+            }
+        }
+    }
+
+    // Failure modes: a panic unwinds through the batch and ends the turn; a hung
+    // call with a limit never returns; a call without a limit is cut off; the
+    // failure reaches the model under another call's id; calls after it never run.
+    #[tokio::test]
+    async fn panicking_and_hung_tools_become_tool_errors() {
+        let registry = ToolRegistry::new();
+        for (name, timeout) in [
+            ("boom", None),
+            ("stuck", Some(std::time::Duration::from_millis(50))),
+            ("patient", None),
+        ] {
+            registry.register(Scripted { name, timeout });
+        }
+        let calls: Vec<ToolCall> = ["boom", "stuck", "patient"]
+            .into_iter()
+            .map(|name| ToolCall {
+                id: format!("call-{name}"),
+                name: name.to_owned(),
+                arguments: json!({}),
+            })
+            .collect();
+
+        let mut messages = Vec::new();
+        let started = std::time::Instant::now();
+        let (_, timing) = append_tool_outputs(
+            &mut messages,
+            Arc::new(registry),
+            calls,
+            TaintLevel::Clean,
+            None,
+            &mut HashMap::new(),
+            &mut RepeatGuard::new(0),
+            None,
+            None,
+        )
+        .await;
+
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        let by_id: HashMap<&str, &str> = messages
+            .iter()
+            .map(|message| (message.id.as_str(), message.content.as_str()))
+            .collect();
+        assert_eq!(
+            by_id["call-boom"],
+            "[tool_error:boom] `boom` crashed: kaboom"
+        );
+        assert!(
+            by_id["call-stuck"].starts_with("[tool_error:stuck] `stuck` did not finish within"),
+            "{by_id:?}"
+        );
+        assert_eq!(by_id["call-patient"], "fine");
+        let errors: Vec<bool> = timing.iter().map(|record| record.is_error).collect();
+        assert_eq!(errors, [true, true, false]);
     }
 }

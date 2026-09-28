@@ -13,6 +13,7 @@ use rushdino_security::validation::validate_url;
 use crate::tool_registry::Tool;
 
 const MAX_QUERIES: usize = 5;
+const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// Brave's free plan allows one request per second.
 const BRAVE_MIN_INTERVAL: Duration = Duration::from_millis(1100);
 
@@ -205,6 +206,10 @@ impl Tool for WebSearchTool {
 
     fn max_calls_per_turn(&self) -> Option<usize> {
         Some(1)
+    }
+
+    fn timeout(&self) -> Option<Duration> {
+        Some(CALL_TIMEOUT)
     }
 
     fn parameters(&self) -> Value {

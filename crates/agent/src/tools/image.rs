@@ -1,4 +1,4 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -58,6 +58,10 @@ impl ImageTool {
 impl Tool for ImageTool {
     fn name(&self) -> &str {
         "image"
+    }
+
+    fn timeout(&self) -> Option<Duration> {
+        Some(Duration::from_secs(180))
     }
 
     fn description(&self) -> &str {

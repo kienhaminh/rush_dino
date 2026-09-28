@@ -140,6 +140,10 @@ impl Tool for CommandTaskGate {
         self.inner.concurrency_safe()
     }
 
+    fn timeout(&self) -> Option<std::time::Duration> {
+        self.inner.timeout()
+    }
+
     async fn execute(&self, args: Value) -> Result<String> {
         let run = current_tool_execution_context().and_then(|ctx| ctx.run_id.or(ctx.root_run_id));
         if let Some(run) = run {
