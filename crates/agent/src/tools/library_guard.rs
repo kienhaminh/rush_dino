@@ -73,6 +73,12 @@ impl Tool for LibraryGuard {
                     .to_owned(),
             ));
         }
+        if writes && crate::library::uploads::contains(&self.home, &self.target(&args)) {
+            return Err(AppError::Validation(
+                "Library uploads are read-only; write new Documents elsewhere in the managed folder"
+                    .to_owned(),
+            ));
+        }
         if let Some(scope) = project_scope::current() {
             let target = self.target(&args);
             if let Some(owner) = self

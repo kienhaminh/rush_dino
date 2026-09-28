@@ -93,7 +93,8 @@ pub fn workflow(managed: &Path, linked: &[String]) -> String {
             .to_owned(),
         format!(
             "- Managed folder `{}`: `glossary.md`, `specs/<slug>.md` (approved, read-only), \
-             `specs/<slug>.draft.md`, `specs/retired/` (retired, read-only), `decisions/`, \
+             `specs/<slug>.draft.md`, `specs/retired/` (retired, read-only), `uploads/` \
+             (operator uploads, read-only; `<name>.txt` holds each one's text), `decisions/`, \
              `research/`, `handoffs/`. Write Documents here.",
             managed.display()
         ),

@@ -31,6 +31,7 @@ mod plan_run_admission_epoch;
 mod project_caps;
 mod project_conversations;
 mod project_library;
+mod project_library_uploads;
 mod project_pins;
 mod project_plan_specs;
 mod project_spec_retirement;

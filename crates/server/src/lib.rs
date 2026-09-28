@@ -276,6 +276,10 @@ pub async fn build_app_with_state(
                 .post(routes::library::pin)
                 .delete(routes::library::unpin),
         )
+        .route(
+            "/api/projects/:id/library/uploads",
+            get(routes::library::uploads).post(routes::library::upload),
+        )
         .route("/api/projects/:id/specs", get(routes::specs::list))
         .route("/api/projects/:id/specs/:slug", get(routes::specs::get))
         .route(
