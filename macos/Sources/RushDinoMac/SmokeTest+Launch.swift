@@ -3,7 +3,8 @@ import RushDinoCore
 
 /// Drives the launch splash through a real `AppStore` in a throwaway home: a
 /// server that exits at once keeps the splash up with the error, then Retry
-/// with the real server walks the boot steps in order and lifts the splash.
+/// with the real server walks the boot steps in order and lifts the splash;
+/// a conversation switch then holds the history loader until the load lands.
 /// The steps and their timings go to `RUSHDINO_LAUNCH_ARTIFACT` when set.
 @MainActor
 func launchRoundTrip() async throws {
@@ -53,6 +54,42 @@ func launchRoundTrip() async throws {
         throw APIError(message: "launch: retry did not walk the boot steps to a lifted splash: \(steps.map(\.0))")
     }
     print("smoke: launch retry reached ready and lifted the splash in \(Int(lifted * 1000)) ms")
+    guard store.error == AppStore.executionOfflineMessage else {
+        throw APIError(message: "launch: a home without a default profile did not say how to enable chats: \(store.error ?? "no error")")
+    }
+
+    // Quick switches through a stale load: the loader must clear whether the
+    // server keeps history offline (no model profile yet) or the load lands.
+    store.selectConversation(id: "launch-smoke-a", navigate: false)
+    store.selectConversation(id: "launch-smoke-b", navigate: false)
+    _ = try await historyLoaderSettles(store, on: "launch-smoke-b")
+    guard store.error == AppStore.executionOfflineMessage, store.messages.isEmpty else {
+        throw APIError(message: "launch: offline history without a default profile showed \(store.error ?? "no error")")
+    }
+    guard let api = store.api else { throw APIError(message: "launch: booted store has no API client") }
+    let profile = try await api.createProfile(ProfileDraft(
+        name: "Launch smoke", providerKind: .ollama, defaultModel: "smoke", baseURL: "http://127.0.0.1:9"
+    ))
+    guard let profileID = profile["id"]?.stringValue else { throw APIError(message: "launch: profile has no id") }
+    try await api.setDefaultProfile(id: profileID)
+    store.selectConversation(id: "launch-smoke-c", navigate: false)
+    store.selectConversation(id: ConversationSelection.desktopDefaultID, navigate: false)
+    let historyLoaded = try await historyLoaderSettles(store, on: ConversationSelection.desktopDefaultID)
+    guard store.error == nil else {
+        throw APIError(message: "launch: desktop history failed after a switch: \(store.error ?? "")")
+    }
+    print("smoke: conversation switches held the history loader until the load failed or landed (\(Int(historyLoaded * 1000)) ms)")
+
+    // Asking from a Project switches to its conversation; the prompt must wait
+    // for that conversation's socket instead of being dropped.
+    let project = try await api.createProject(CreateProjectRequest(name: "Launch smoke"))
+    let prompt = "Draft the launch smoke spec"
+    await store.askInProjectChat(project, prompt: prompt)
+    guard store.selectedConversation?.projectID == project.id, store.composerText.isEmpty,
+          store.messages.contains(where: { $0.role == .user && $0.content == prompt }) else {
+        throw APIError(message: "launch: asking in a project chat left the prompt unsent")
+    }
+    print("smoke: project chat sent its prompt once the conversation's socket connected")
 
     if let path = environment["RUSHDINO_LAUNCH_ARTIFACT"] {
         let artifact: [String: JSONValue] = [
@@ -61,10 +98,28 @@ func launchRoundTrip() async throws {
                 .object(["step": .string("\(step)"), "atMs": .number(Double(Int(at * 1000)))])
             }),
             "liftedMs": .number(Double(Int(lifted * 1000))),
+            "historyLoadedMs": .number(Double(Int(historyLoaded * 1000))),
         ]
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(JSONValue.object(artifact)).write(to: URL(fileURLWithPath: path))
         print("smoke: artifact \(path)")
     }
+}
+
+/// The switch that just ran raised the history loader over an empty transcript,
+/// and it clears on the conversation selected last.
+@MainActor
+private func historyLoaderSettles(_ store: AppStore, on conversationID: String) async throws -> TimeInterval {
+    guard store.historyLoading, store.messages.isEmpty else {
+        throw APIError(message: "launch: switching conversations did not raise the history loader")
+    }
+    let started = Date()
+    while store.historyLoading, Date().timeIntervalSince(started) < 10 {
+        try await Task.sleep(for: .milliseconds(1))
+    }
+    guard !store.historyLoading, store.selectedConversationID == conversationID else {
+        throw APIError(message: "launch: history loader stuck after switching to \(conversationID)")
+    }
+    return Date().timeIntervalSince(started)
 }

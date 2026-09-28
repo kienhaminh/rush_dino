@@ -52,6 +52,8 @@ final class AppStore {
     var sidebarVisible = true
     var searchVisible = false
     static let defaultDesktopConversationID = ConversationSelection.desktopDefaultID
+    /// The server keeps conversations offline until a default model profile works.
+    static let executionOfflineMessage = "Chats are unavailable until a default model profile works. Set one in Settings → AI providers."
     /// The desktop has one chat; other threads open only via deep links
     /// (e.g. a plan's source), so every launch starts on the desktop chat.
     private(set) var selectedConversationID = AppStore.defaultDesktopConversationID
@@ -59,6 +61,7 @@ final class AppStore {
     var conversationActivityCount: [String: Int] = [:]
     /// Only the selected conversation's transcript is projected into the chat.
     var messages: [ChatMessage] = []
+    var historyLoading = false
 
     var composerText = "" {
         didSet {
@@ -193,7 +196,7 @@ final class AppStore {
 
     @ObservationIgnored private var backend: BackendProcess?
     @ObservationIgnored var api: APIClient?
-    @ObservationIgnored private var socket: ChatSocket?
+    @ObservationIgnored private(set) var socket: ChatSocket?
     @ObservationIgnored private var conversationSocketRequestID = UUID()
     @ObservationIgnored private var conversationListPollingTask: Task<Void, Never>?
 
@@ -382,6 +385,7 @@ final class AppStore {
         pendingInputRequests = []
         stoppedMessageIDs = []
         messages = []
+        historyLoading = true
         latestMetrics = nil
         conversationEpochID = nil
         conversationPendingChanges = false
@@ -592,9 +596,13 @@ final class AppStore {
     }
 
     func reloadHistory(conversationID: String? = nil, requestID: UUID? = nil) async {
-        guard let api else { return }
         let conversationID = conversationID ?? selectedConversationID
         let requestID = requestID ?? conversationSocketRequestID
+        historyLoading = true
+        defer {
+            if selectedConversationID == conversationID, conversationSocketRequestID == requestID { historyLoading = false }
+        }
+        guard let api else { return }
         do {
             let detail = try await api.getConversation(conversationID)
             guard !Task.isCancelled,
@@ -608,10 +616,11 @@ final class AppStore {
                 pendingInputRequests.append(request)
             }
         } catch {
+            let executionOffline = (try? await api.get("/healthz", as: HealthResponse.self))?.status == "degraded"
             guard !Task.isCancelled,
                   selectedConversationID == conversationID,
                   conversationSocketRequestID == requestID else { return }
-            self.error = error.localizedDescription
+            self.error = executionOffline ? Self.executionOfflineMessage : error.localizedDescription
         }
     }
 
