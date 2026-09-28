@@ -30,8 +30,55 @@ APP_VERSION="${RUSHDINO_APP_VERSION:-$(
 APP_BUILD_NUMBER="${RUSHDINO_BUILD_NUMBER:-1}"
 
 if [[ "$MODE" != "smoke" && "$MODE" != "--smoke" ]]; then
-  pkill -f "$APP_BINARY" >/dev/null 2>&1 || true
-  pkill -f "$APP_RESOURCES/rushdino-server" >/dev/null 2>&1 || true
+  python3 - "$BUNDLE_ID" "$EXECUTABLE" <<'PY'
+import os
+import plistlib
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+bundle_id, executable_name = sys.argv[1:]
+processes = []
+for line in subprocess.check_output(["ps", "-axo", "pid=,ppid=,uid=,comm="], text=True).splitlines():
+    fields = line.split(None, 3)
+    if len(fields) == 4 and int(fields[2]) == os.getuid():
+        processes.append((int(fields[0]), int(fields[1]), Path(fields[3])))
+
+apps = {}
+for pid, _, executable in processes:
+    if executable.name != executable_name or executable.parent.name != "MacOS":
+        continue
+    bundle = executable.parent.parent.parent
+    try:
+        with (bundle / "Contents" / "Info.plist").open("rb") as source:
+            if plistlib.load(source).get("CFBundleIdentifier") == bundle_id:
+                apps[pid] = bundle.resolve()
+    except (OSError, plistlib.InvalidFileException):
+        continue
+
+targets = set(apps)
+targets.update(pid for pid, parent, executable in processes
+               if parent in apps and executable.resolve() == apps[parent] / "Contents" / "Resources" / "rushdino-server")
+for pid in targets:
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+
+deadline = time.monotonic() + 10
+while targets:
+    for pid in tuple(targets):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            targets.remove(pid)
+    if targets and time.monotonic() >= deadline:
+        raise SystemExit("RushDino is still stopping; retry once it has closed.")
+    if targets:
+        time.sleep(0.1)
+PY
 fi
 
 # 1. Rust backend.

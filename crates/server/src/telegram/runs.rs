@@ -7,7 +7,7 @@ use rushdino_agent::{AssistantRunOutput, InputRequest};
 use rushdino_common::{
     config::{CredentialsConfig, TelegramGroupResponseMode},
     models::LOCAL_CONVERSATION_OWNER_ID,
-    AppConfig, AppError, Result,
+    AppError, Result,
 };
 use rushdino_security::{
     taint::TaintLevel,
@@ -15,7 +15,7 @@ use rushdino_security::{
 };
 
 use super::{
-    connection_fingerprint,
+    connection_fingerprint, pairing_storage,
     storage::{self, InboxRecord},
     valid_telegram_group_id as valid_group_chat_id, Admission, TelegramGateway,
 };
@@ -717,7 +717,7 @@ impl TelegramGateway {
         run_token: Option<&str>,
         proactive: bool,
     ) -> Result<()> {
-        if !self.send_allowed_now(update) {
+        if !self.send_allowed_now(update).await? {
             return Ok(());
         }
         let current_token = CredentialsConfig::load_from_path(&self.credentials_path)
@@ -758,22 +758,34 @@ impl TelegramGateway {
         if !config.telegram.enabled {
             return Admission::Paused;
         }
-        let destination_allowed = if update.is_group() {
-            valid_group_chat_id(update.chat_id)
-                && config.telegram.allowed_group_ids.contains(&update.chat_id)
-        } else {
-            update.user_id > 0
-                && update.user_id <= 4_503_599_627_370_495
-                && config.telegram.allowed_user_ids.contains(&update.user_id)
-        };
-        if !destination_allowed {
-            return Admission::Revoked;
-        }
         let token = credentials
             .telegram_bot_token
             .as_deref()
             .unwrap_or_default();
         let fingerprint = connection_fingerprint(token, &config.telegram.api_base_url);
+        let destination_allowed = if update.is_group() {
+            valid_group_chat_id(update.chat_id)
+                && config.telegram.allowed_group_ids.contains(&update.chat_id)
+        } else if update.user_id <= 0 || update.user_id > 4_503_599_627_370_495 {
+            false
+        } else if config.telegram.allowed_user_ids.contains(&update.user_id) {
+            true
+        } else {
+            match pairing_storage::is_paired_user(
+                self.pool.as_ref(),
+                &fingerprint,
+                update.bot_id,
+                update.user_id,
+            )
+            .await
+            {
+                Ok(paired) => paired,
+                Err(_) => return Admission::Paused,
+            }
+        };
+        if !destination_allowed {
+            return Admission::Revoked;
+        }
         match storage::get_runtime_status(self.pool.as_ref()).await {
             Ok(status)
                 if status.state == "connected"
@@ -786,18 +798,35 @@ impl TelegramGateway {
         }
     }
 
-    fn send_allowed_now(&self, update: &InboxRecord) -> bool {
-        let Ok(config) = AppConfig::load_from_path(&self.config_path) else {
-            return false;
+    async fn send_allowed_now(&self, update: &InboxRecord) -> Result<bool> {
+        let Ok((config, credentials)) = self.load_settings() else {
+            return Ok(false);
         };
-        if update.is_group() {
-            valid_group_chat_id(update.chat_id)
-                && config.telegram.allowed_group_ids.contains(&update.chat_id)
-        } else {
-            update.user_id > 0
-                && update.user_id <= 4_503_599_627_370_495
-                && config.telegram.allowed_user_ids.contains(&update.user_id)
+        if !config.telegram.enabled {
+            return Ok(false);
         }
+        if update.is_group() {
+            return Ok(valid_group_chat_id(update.chat_id)
+                && config.telegram.allowed_group_ids.contains(&update.chat_id));
+        }
+        if update.user_id <= 0 || update.user_id > 4_503_599_627_370_495 {
+            return Ok(false);
+        }
+        if config.telegram.allowed_user_ids.contains(&update.user_id) {
+            return Ok(true);
+        }
+        let token = credentials
+            .telegram_bot_token
+            .as_deref()
+            .unwrap_or_default();
+        let fingerprint = connection_fingerprint(token, &config.telegram.api_base_url);
+        pairing_storage::is_paired_user(
+            self.pool.as_ref(),
+            &fingerprint,
+            update.bot_id,
+            update.user_id,
+        )
+        .await
     }
 
     fn current_token(&self) -> Option<String> {

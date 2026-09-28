@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import RushDinoCore
 import SwiftUI
 
@@ -14,6 +15,18 @@ struct TelegramSettingsSection: View {
     @State private var status: TelegramStatus?
     @State private var statusLoading = true
     @State private var statusError: String?
+    @State private var pairingStatus: TelegramPairingStatus?
+    @State private var pairingLink: TelegramPairingLink?
+    @State private var pairingStatusLoading = true
+    @State private var pairingStatusError: String?
+    @State private var pairingBusy = false
+    @State private var pairingStatusRevision = 0
+    @State private var pairingWasPending = false
+    @State private var pairedUserIDsWhenLinkCreated: Set<Int64> = []
+    @State private var copiedPairingCommand = false
+    @State private var userToUnpair: TelegramPairedUser?
+    @State private var confirmingUnpair = false
+    @State private var didSeedConfiguration = false
     @State private var inputError: String?
     @State private var confirmingTokenClear = false
 
@@ -31,7 +44,7 @@ struct TelegramSettingsSection: View {
                 HStack(spacing: 8) {
                     StatusText(text: statusText, color: statusColor)
                     Button {
-                        Task { await refreshStatus() }
+                        Task { await refreshTelegram() }
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
@@ -51,12 +64,14 @@ struct TelegramSettingsSection: View {
                 SettingsRow(label: "Bot", value: "@\(username)")
             }
 
+            pairingControls
+
             SettingsRow(label: "Telegram bot", detail: "Enable or pause incoming Telegram messages.") {
                 Toggle("Telegram bot enabled", isOn: $enabled)
                     .labelsHidden()
             }
 
-            SettingsRow(label: "Allowed user IDs", detail: "Comma-separated numeric Telegram user IDs.") {
+            SettingsRow(label: "Allowed user IDs (optional)", detail: "Advanced: manually allow specific accounts without pairing.") {
                 TextField("123456789, 987654321", text: $allowedUserIDs)
                     .textFieldStyle(.well)
                     .font(.system(size: Theme.secondary, design: .monospaced))
@@ -64,7 +79,7 @@ struct TelegramSettingsSection: View {
                     .accessibilityLabel("Allowed Telegram user IDs")
             }
 
-            SettingsRow(label: "Owner access", detail: "Allowed IDs are trusted operators with the same local memory and tools. This is not per-user isolation.") {
+            SettingsRow(label: "Owner access", detail: "Paired accounts and manual IDs share local memory and tools; access is not isolated.") {
                 Meta(text: "Local owner")
             }
 
@@ -144,10 +159,10 @@ struct TelegramSettingsSection: View {
         .onChange(of: groupCooldownSecs) { _, _ in inputError = nil }
         .task {
             seedConfiguration(telegramConfig)
-            await refreshStatus()
+            await refreshTelegram()
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(10)) } catch { return }
-                await refreshStatus()
+                await refreshTelegram()
             }
         }
         .confirmationDialog("Clear Telegram bot token?", isPresented: $confirmingTokenClear) {
@@ -155,9 +170,134 @@ struct TelegramSettingsSection: View {
                 Task {
                     if await store.setCredential(.telegramBotToken, value: nil) {
                         token = ""
+                        pairingLink = nil
+                        pairedUserIDsWhenLinkCreated = []
                         await refreshStatus()
+                        await refreshPairingStatus()
                     }
                 }
+            }
+        }
+        .confirmationDialog(
+            "Unpair Telegram account?",
+            isPresented: $confirmingUnpair,
+            presenting: userToUnpair
+        ) { user in
+            Button("Unpair \(user.displayName)", role: .destructive) {
+                Task { await unpair(user.userID) }
+            }
+        } message: { _ in
+            Text("Remove this account's pairing. If its ID is manually allowed, remove that ID too to revoke access.")
+        }
+    }
+
+    @ViewBuilder
+    private var pairingControls: some View {
+        let pairedUsers = pairingStatus?.pairedUsers ?? []
+        let hasSavedToken = tokenIsSet
+
+        SettingsRow(
+            label: "Account pairing",
+            detail: hasSavedToken
+                ? "Pair an account to let it message the bot."
+                : "Save a bot token to pair a Telegram account."
+        ) {
+            HStack(spacing: 8) {
+                StatusText(
+                    text: pairingStateText,
+                    color: pairingStateColor
+                )
+                if hasSavedToken, pairingLink == nil {
+                    Button(pairingButtonTitle) {
+                        Task { await startPairing() }
+                    }
+                    .buttonStyle(.secondary)
+                    .controlSize(.small)
+                    .disabled(store.settingsBusy || pairingBusy)
+                }
+            }
+        }
+
+        if let pairingStatusError {
+            SettingsRow(label: "Pairing status", value: pairingStatusError)
+        }
+
+        if pairingLink != nil, hasSavedToken {
+            if let url = pairingLinkURL {
+                SettingsRow(
+                    label: "Pairing link",
+                    detail: "Open @\(pairingLink?.botUsername ?? "bot") in Telegram and tap Start within 10 minutes."
+                ) {
+                    Link("Open Telegram", destination: url)
+                        .buttonStyle(.secondary)
+                }
+            } else {
+                SettingsRow(label: "Pairing link", value: "The server returned an invalid Telegram link.")
+            }
+
+            SettingsRow(
+                label: "Fallback command",
+                detail: "Send this in the bot chat if the link does not start it."
+            ) {
+                HStack(spacing: 8) {
+                    Text(pairingCommand)
+                        .font(.system(size: Theme.secondary, design: .monospaced))
+                        .textSelection(.enabled)
+                    Button(copiedPairingCommand ? "Copied" : "Copy") {
+                        copyPairingCommand()
+                    }
+                    .buttonStyle(.secondary)
+                    .controlSize(.small)
+                    .disabled(pairingBusy)
+                }
+            }
+
+            SettingsRow(label: "Pairing request", detail: "Waiting for Telegram Start") {
+                Button("Cancel") {
+                    Task { await cancelPairing() }
+                }
+                .buttonStyle(.secondary)
+                .controlSize(.small)
+                .disabled(store.settingsBusy || pairingBusy)
+            }
+        } else if pairingStatus?.state == "pending" {
+            SettingsRow(
+                label: "Pairing request",
+                detail: hasSavedToken
+                    ? "The pending link is unavailable here. Create a new link or cancel."
+                    : "Cancel this pending request or save a bot token to create a new link."
+            ) {
+                HStack(spacing: 8) {
+                    if hasSavedToken {
+                        Button("Create new link") {
+                            Task { await startPairing() }
+                        }
+                        .buttonStyle(.secondary)
+                        .controlSize(.small)
+                        .disabled(store.settingsBusy || pairingBusy)
+                    }
+                    Button("Cancel") {
+                        Task { await cancelPairing() }
+                    }
+                    .buttonStyle(.secondary)
+                    .controlSize(.small)
+                    .disabled(store.settingsBusy || pairingBusy)
+                }
+            }
+        }
+
+        ForEach(pairedUsers) { user in
+            SettingsRow(
+                label: user.displayName,
+                detail: Self.pairedUserDetail(user)
+            ) {
+                Button("Unpair") {
+                    userToUnpair = user
+                    confirmingUnpair = true
+                }
+                .buttonStyle(.secondary)
+                .controlSize(.small)
+                .disabled(store.settingsBusy || pairingBusy)
             }
         }
     }
@@ -184,11 +324,67 @@ struct TelegramSettingsSection: View {
 
     private var statusGuidance: String? {
         guard let message = status?.lastError, !message.isEmpty else { return nil }
-        return message
+        return "Telegram reported a connection issue. Check the bot token and refresh status."
+    }
+
+    private var pairingStateText: String {
+        if pairingBusy, pairingLink == nil { return "Creating link…" }
+        if pairingStatusLoading, pairingStatus == nil { return "Checking…" }
+        if pairingStatusError != nil, pairingStatus == nil { return "Unavailable" }
+        if pairingLink != nil { return "Waiting for Start" }
+        return switch pairingStatus?.state {
+        case "pending": "Pending"
+        case "expired": "Expired"
+        case "paired": "Paired"
+        case "idle": pairingStatus?.pairedUsers.isEmpty == false ? "Paired" : "Not paired"
+        default: "Unavailable"
+        }
+    }
+
+    private var pairingStateColor: Color {
+        if pairingBusy { return Theme.attentionFill }
+        if pairingLink != nil || pairingStatus?.state == "pending" { return Theme.attentionFill }
+        if pairingStatus?.state == "paired" || pairingStatus?.pairedUsers.isEmpty == false { return Theme.success }
+        if pairingStatus?.state == "expired" { return Theme.danger }
+        return Theme.textMuted
+    }
+
+    private var pairingButtonTitle: String {
+        if pairingStatus?.state == "pending" { return "Create new link" }
+        if pairingStatus?.state == "paired" || pairingStatus?.pairedUsers.isEmpty == false {
+            return "Pair another account"
+        }
+        return "Pair Telegram account"
+    }
+
+    private var pairingLinkURL: URL? {
+        guard let deepLink = pairingLink?.deepLink,
+              let url = URL(string: deepLink),
+              url.scheme == "https",
+              url.host == "t.me" else { return nil }
+        return url
+    }
+
+    private var pairingCommand: String {
+        "/pair \(pairingLink?.code ?? "")"
+    }
+
+    private static func pairedUserDetail(_ user: TelegramPairedUser) -> String {
+        var details = [String]()
+        if let username = user.username, !username.isEmpty {
+            details.append("@\(username)")
+        }
+        details.append("ID \(user.userID)")
+        return details.joined(separator: " · ")
     }
 
     private func seedConfiguration(_ value: JSONValue?) {
         guard let value else { return }
+        if didSeedConfiguration {
+            enabled = value["enabled"]?.boolValue ?? false
+            return
+        }
+        didSeedConfiguration = true
         enabled = value["enabled"]?.boolValue ?? false
         let ids = value["allowed_user_ids"]?.arrayValue?.compactMap { value -> Int64? in
             guard let number = value.doubleValue else { return nil }
@@ -280,8 +476,71 @@ struct TelegramSettingsSection: View {
         guard !value.isEmpty else { return }
         if await store.setCredential(.telegramBotToken, value: value) {
             token = ""
+            await startPairing()
             await refreshStatus()
         }
+    }
+
+    @MainActor
+    private func startPairing() async {
+        guard tokenIsSet, !pairingBusy else { return }
+        pairingBusy = true
+        pairingStatusRevision += 1
+        pairingLink = nil
+        pairedUserIDsWhenLinkCreated = []
+        pairingWasPending = false
+        copiedPairingCommand = false
+        defer { pairingBusy = false }
+        guard let link = await store.createTelegramPairing() else { return }
+        enabled = true
+        pairingLink = link
+        pairedUserIDsWhenLinkCreated = Set(pairingStatus?.pairedUsers.map(\.userID) ?? [])
+        pairingWasPending = true
+        pairingStatusError = nil
+        pairingStatusRevision += 1
+    }
+
+    @MainActor
+    private func cancelPairing() async {
+        guard !pairingBusy else { return }
+        pairingBusy = true
+        pairingStatusRevision += 1
+        let canceled = await store.cancelTelegramPairing()
+        pairingBusy = false
+        if canceled {
+            pairingLink = nil
+            pairedUserIDsWhenLinkCreated = []
+            pairingWasPending = false
+            copiedPairingCommand = false
+            await refreshPairingStatus()
+        }
+    }
+
+    @MainActor
+    private func unpair(_ userID: Int64) async {
+        guard !pairingBusy else { return }
+        pairingBusy = true
+        pairingStatusRevision += 1
+        let removed = await store.unpairTelegramUser(userID)
+        pairingBusy = false
+        userToUnpair = nil
+        if removed { await refreshPairingStatus() }
+    }
+
+    @MainActor
+    private func copyPairingCommand() {
+        guard pairingLink != nil else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(pairingCommand, forType: .string)
+        copiedPairingCommand = true
+    }
+
+    @MainActor
+    private func refreshTelegram() async {
+        async let statusRefresh: Void = refreshStatus()
+        async let pairingRefresh: Void = refreshPairingStatus()
+        await statusRefresh
+        await pairingRefresh
     }
 
     @MainActor
@@ -302,6 +561,45 @@ struct TelegramSettingsSection: View {
         } catch {
             status = nil
             statusError = "Could not read Telegram status. Check the server connection and retry."
+        }
+    }
+
+    @MainActor
+    private func refreshPairingStatus() async {
+        guard !pairingBusy else { return }
+        guard let api = store.api else {
+            pairingStatusLoading = false
+            pairingStatusError = "The local server is not connected."
+            return
+        }
+        pairingStatusRevision += 1
+        let revision = pairingStatusRevision
+        pairingStatusLoading = true
+        defer {
+            if revision == pairingStatusRevision { pairingStatusLoading = false }
+        }
+        do {
+            let latest = try await api.telegramPairingStatus()
+            guard revision == pairingStatusRevision else { return }
+            pairingStatus = latest
+            pairingStatusError = nil
+            let pairedIDs = Set(latest.pairedUsers.map(\.userID))
+            let newlyPaired = !pairedIDs.subtracting(pairedUserIDsWhenLinkCreated).isEmpty
+            if latest.state == "pending" {
+                pairingWasPending = true
+            } else if latest.state == "expired" || latest.state == "idle"
+                        || (latest.state == "paired" && (newlyPaired || pairingWasPending)) {
+                pairingLink = nil
+                pairedUserIDsWhenLinkCreated = []
+                pairingWasPending = false
+                copiedPairingCommand = false
+            }
+        } catch let error as APIError where error.statusCode == 404 {
+            guard revision == pairingStatusRevision else { return }
+            pairingStatusError = "Account pairing is unavailable on this server version."
+        } catch {
+            guard revision == pairingStatusRevision else { return }
+            pairingStatusError = "Could not read account pairing status. Check the server connection and retry."
         }
     }
 }

@@ -1,5 +1,7 @@
 mod client;
 mod delivery;
+pub(crate) mod pairing;
+mod pairing_storage;
 mod runs;
 mod storage;
 
@@ -293,6 +295,7 @@ impl TelegramGateway {
                                 update,
                                 &current_config.telegram.allowed_user_ids,
                                 &current_config.telegram.allowed_group_ids,
+                                &fingerprint,
                             )
                             .await
                         {
@@ -390,7 +393,57 @@ impl TelegramGateway {
         update: TelegramUpdate,
         allowed_user_ids: &[i64],
         allowed_group_ids: &[i64],
+        fingerprint: &str,
     ) -> Result<()> {
+        if let Some(message) = update.message.as_ref() {
+            if let Some(code) =
+                pairing::pairing_control(message.text.as_deref(), bot.username.as_deref())
+            {
+                let user = message.from.as_ref();
+                let eligible = user.is_some_and(|user| {
+                    message.chat.kind == "private"
+                        && message.sender_chat.is_none()
+                        && user.id == message.chat.id
+                        && !user.is_bot
+                        && user.id != bot.id
+                        && valid_telegram_user_id(user.id)
+                        && (1..=4_503_599_627_370_495).contains(&message.message_id)
+                });
+                let code_hash = code.as_deref().map(pairing::hash_code);
+                pairing_storage::ingest_pairing_control(
+                    self.pool.as_ref(),
+                    bot.id,
+                    update.update_id,
+                    message,
+                    fingerprint,
+                    code_hash.as_deref(),
+                    eligible,
+                )
+                .await?;
+                return Ok(());
+            }
+        }
+        let paired_user = match update.message.as_ref().filter(|message| {
+            message.chat.kind == "private"
+                && message.sender_chat.is_none()
+                && message.from.as_ref().is_some_and(|user| {
+                    user.id == message.chat.id
+                        && !user.is_bot
+                        && user.id != bot.id
+                        && valid_telegram_user_id(user.id)
+                })
+        }) {
+            Some(message) => {
+                let user_id = message
+                    .from
+                    .as_ref()
+                    .map(|user| user.id)
+                    .expect("filtered Telegram message has a sender");
+                pairing_storage::is_paired_user(self.pool.as_ref(), fingerprint, bot.id, user_id)
+                    .await?
+            }
+            None => false,
+        };
         let accepted = update.message.as_ref().is_some_and(|message| {
             if message
                 .text
@@ -406,7 +459,12 @@ impl TelegramGateway {
                 return false;
             }
             match message.chat.kind.as_str() {
-                "private" => user.id == message.chat.id && allowed_user_ids.contains(&user.id),
+                "private" => {
+                    message.sender_chat.is_none()
+                        && user.id == message.chat.id
+                        && (1..=4_503_599_627_370_495).contains(&message.message_id)
+                        && (allowed_user_ids.contains(&user.id) || paired_user)
+                }
                 "group" | "supergroup" => {
                     message.sender_chat.is_none()
                         && valid_telegram_group_id(message.chat.id)

@@ -20,7 +20,7 @@ At a high level, the system has six layers:
 
 The native macOS app is where the user experiences RushDino. It launches the
 local server and talks to it over HTTP and a chat WebSocket. Telegram is an
-additional private text conversation surface for allowlisted identities of the
+additional private text conversation surface for paired or manually allowed identities of the
 local owner. The desktop app configures the connection, displays channel
 history separately and handles approvals. The gateway follows the local
 server's lifecycle. Other historical external transcripts remain readable.
@@ -91,7 +91,11 @@ content is retained as a separate legacy conversation.
 
 The server owns Telegram long polling and persistent bot/chat bindings,
 update receipts and an outbound delivery queue. Private text messages
-from allowlisted Telegram user IDs are admitted as the local owner's input.
+from paired accounts or manually allowed Telegram user IDs are admitted as the
+local owner's input. The native app creates a single-use pairing link; a private
+Telegram message proves possession of its code and supplies the sender's user ID.
+Pairing codes expire after ten minutes, are stored as hashes and are bound to the
+bot connection. Paired identities survive restarts and can be revoked in Settings.
 Explicitly allowed groups admit participant text with speaker and reply
 metadata, with a separate conversation per topic. Group turns use a restricted
 prompt and registry with access to their own topic history and the main agent's

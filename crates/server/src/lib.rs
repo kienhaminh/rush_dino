@@ -467,6 +467,16 @@ pub async fn build_app_with_state(
         .route("/api/mcp/status", get(routes::mcp::get_mcp_status))
         .route("/api/telegram/status", get(telegram::status))
         .route(
+            "/api/telegram/pairing",
+            get(telegram::pairing::get_pairing)
+                .post(telegram::pairing::create_pairing)
+                .delete(telegram::pairing::cancel_pairing),
+        )
+        .route(
+            "/api/telegram/pairing/users/:user_id",
+            axum::routing::delete(telegram::pairing::revoke_user),
+        )
+        .route(
             "/api/profiles/:id",
             axum::routing::put(routes::providers::update_profile)
                 .delete(routes::providers::delete_profile),

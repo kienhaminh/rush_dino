@@ -55,6 +55,7 @@ mod system_smoke;
 mod team_management;
 mod telegram_gateway;
 mod telegram_groups;
+mod telegram_pairing;
 mod tool_discovery;
 mod tool_quality;
 mod trace_analytics;
