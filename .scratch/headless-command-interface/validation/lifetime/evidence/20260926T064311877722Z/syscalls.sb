@@ -1,4 +1,0 @@
-(version 1)
-(allow default)
-(deny syscall-unix (syscall-number 147))
-(deny syscall-unix (syscall-number 82))

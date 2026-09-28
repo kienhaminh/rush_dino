@@ -1,4 +1,0 @@
-{"event":"ready","helper":"native","pid":64240,"sup_gen":1,"t":1790451659.412665}
-{"error":"stale-generation","event":"rejected","t":1790451659.462147,"type":"probe"}
-{"error":"stale-generation","event":"rejected","t":1790451667.781733,"type":"probe"}
-{"error":"stale-generation","event":"rejected","t":1790451667.799055,"type":"status"}

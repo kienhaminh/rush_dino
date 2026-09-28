@@ -69,6 +69,7 @@ def main():
         str(path.relative_to(ROOT)): sha256(path)
         for path in [*sorted(SCRIPT_DIR.glob("*.py")), KEYCHAIN_SOURCE,
                      ROOT / ".scratch/seatbelt-supervisor/validation/s01/failure-inventory.md"]
+        if path.exists()
     }
     temp_root = None
     listeners = None

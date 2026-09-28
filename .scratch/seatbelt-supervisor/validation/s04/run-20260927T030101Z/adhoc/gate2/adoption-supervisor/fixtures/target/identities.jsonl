@@ -1,8 +1,0 @@
-{"pid":5925,"pidversion":8295964,"token":[501,501,20,501,20,5925,100023,8295964],"role":"steady","ppid":5912}
-{"pid":5926,"pidversion":8295965,"token":[501,501,20,501,20,5926,100023,8295965],"role":"detached-intermediate","ppid":5925}
-{"pid":5927,"pidversion":8295966,"token":[501,501,20,501,20,5927,100023,8295966],"role":"steady-worker-0","ppid":5925}
-{"pid":5928,"pidversion":8295967,"token":[501,501,20,501,20,5928,100023,8295967],"role":"detached-writer","ppid":1}
-{"pid":5929,"pidversion":8295968,"token":[501,501,20,501,20,5929,100023,8295968],"role":"steady-worker-1","ppid":5925}
-{"pid":5930,"pidversion":8295969,"token":[501,501,20,501,20,5930,100023,8295969],"role":"steady-worker-2","ppid":5925}
-{"pid":5931,"pidversion":8295970,"token":[501,501,20,501,20,5931,100023,8295970],"role":"steady-worker-3","ppid":5925}
-{"pid":5932,"pidversion":8295971,"token":[501,501,20,501,20,5932,100023,8295971],"role":"steady-worker-4","ppid":5925}

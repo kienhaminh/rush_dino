@@ -1,1 +1,0 @@
-{"argv": ["git", "-C", "/Users/kien.ha/Code/RushDino/.worktrees/headless-command-interface", "rev-parse", "HEAD"], "interrupted": true, "outer_process_group_cleanup": {"error": "SIGKILL: [Errno 1] Operation not permitted", "group_absent": false, "pgid": 20790, "sigkill_sent": false, "sigterm_sent": true}, "seconds": 0.885562708004727}

@@ -1,2 +1,0 @@
-cargo test -p rushdino-server --test it project_conversations:: -- --nocapture
-./scripts/build-and-run.sh smoke   # macos-smoke.txt: desktop client project conversation round trip

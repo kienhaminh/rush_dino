@@ -1,2 +1,0 @@
-{"monotonic": 179070.358241958, "domain": "4e4b834dc4588a3bdf7eb5f6", "operation": "scan", "rows": [{"pid": 92238, "pidversion": 8420723, "ppid": 1, "uid": 501, "ruid": 501, "status": 2, "name": "label_workload", "class": "member", "reason": "label-allowed", "birth_sec": 1790480443, "birth_usec": 580058, "birth_known": true, "token_known": true, "token": [501, 501, 20, 501, 20, 92238, 100023, 8420723]}]}
-{"monotonic": 179075.647983791, "domain": "4e4b834dc4588a3bdf7eb5f6", "operation": "scan", "rows": []}

@@ -1,4 +1,0 @@
---- a/calc.c (broken by the agent)
-+++ b/calc.c (fixed by exec.script)
--    return a - b;
-+    return a + b;

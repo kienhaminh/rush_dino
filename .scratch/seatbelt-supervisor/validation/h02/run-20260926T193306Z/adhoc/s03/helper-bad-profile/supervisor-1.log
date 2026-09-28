@@ -1,4 +1,0 @@
-{"event":"ready","helper":"native","pid":58026,"sup_gen":1,"t":1790451502.659736}
-{"error":"stale-generation","event":"rejected","t":1790451502.707946,"type":"probe"}
-{"detail":"profile-invalid: sandbox-exec: unbound variable: this-is-not-an-operation at /private/tmp/rushdino-s03-59hc0z6v/helper-bad-profile/home/profiles/preflight.sb, line 15, column 8\n\nBacktrace: \n/private/tmp/rushdino-s03-59hc0z6v/helper-bad-profile/home/profiles/preflight.sb:15:8:\n\tthis-is-not-an-operation","event":"sandbox-unavailable","t":1790451502.727718}
-{"error":"sandbox_unavailable","event":"rejected","t":1790451502.727825,"type":"start"}
