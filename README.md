@@ -1,64 +1,81 @@
 # RushDino
 
 <p align="center">
-  <img src="./logo.png" alt="RushDino logo" width="320" />
+  <img src="./docs/brand/assets/ready-to-rush.png" alt="Pocket Rex, the RushDino mascot" width="280" />
 </p>
 
-RushDino is an **open-source local AI assistant platform** written in Rust, designed to run powerful agents on your own machine with fast, privacy‑preserving workflows. It focuses on being **developer-friendly, extensible, and easy to integrate** into your existing tools and automation.
+RushDino is a local AI workspace. A persistent agent team with one outward identity carries out your work across projects on your own machine, backed by approval gates, full tracing, quality control and self-improvement from measured results.
 
-## Product Docs
+## How it runs
 
-- [Vision](./VISION.md)
-- [Security](./SECURITY.md)
-- [Architecture](./ARCHITECTURE.md)
+- **macOS app** (`macos/`): the native SwiftUI app is where you work with RushDino. It launches the local Rust server, shows approvals and manages Telegram connections.
+- **Local server** (`rushdino-server`): serves the API and chat WebSocket on port `28847`.
+- **Telegram**: an optional private chat with your main assistant. See [docs/telegram.md](./docs/telegram.md).
+- **CLI** (`rushdino`): bootstrap, service control and repair.
 
-## Quickstart (pre-built binary)
+Runtime data lives in `~/.rushdino` (`config.toml`, `credentials.toml` and the SQLite database). Set `RUSHDINO_HOME` to use another directory.
 
-**Linux x86_64 (glibc 2.39+, e.g. Ubuntu 24.04+):**
+## Run on macOS
+
+Requires Rust stable and Xcode.
 
 ```bash
-# One-liner installer
-curl -fsSL https://raw.githubusercontent.com/kienhaminh/rush_dino/main/scripts/install.sh | bash
-
+./scripts/build-and-run.sh
 ```
 
-After installing, run `rushdino init` then `rushdino start`.
+Or open `macos/RushDino.xcodeproj` in Xcode and run it; the build bundles `rushdino-server` and `rushdino-supervisor` into the app.
 
-## Quickstart (from source)
+## Run the server headless
 
-1. Install Rust stable
-2. Build the backend:
-   - `./scripts/install.sh`
-3. Initialize config:
-   - `rushdino init`
-4. Start server in foreground:
-   - `rushdino start`
+Pre-built binary for Linux x86_64 (glibc 2.39+, e.g. Ubuntu 24.04+):
 
-On macOS, build and run the native SwiftUI app (`macos/`) with
-`./scripts/build-and-run.sh`. The standalone server exposes APIs on port
-`28847`; it no longer serves a browser UI.
+```bash
+curl -fsSL https://raw.githubusercontent.com/kienhaminh/rush_dino/main/scripts/install.sh | bash
+```
 
-## Release
+From a source checkout, `./scripts/install.sh` builds and installs the CLI instead. Then:
 
-- Build a stable release: `./scripts/release.sh patch --latest`
-- Build a beta release: `./scripts/release.sh patch --beta`
-
-## Upgrade and Downgrade
-
-- Upgrade to latest stable: `rushdino upgrade`
-- Upgrade to latest beta: `rushdino upgrade --beta`
-- Upgrade to a pinned release: `rushdino upgrade --version 1.2.3`
-- Downgrade to a pinned release: `rushdino downgrade --version 1.2.3`
+```bash
+rushdino init
+rushdino start              # add --foreground to stay attached
+```
 
 ## CLI
 
-- `rushdino init`
-- `rushdino start`
-- `rushdino stop`
-- `rushdino restart`
-- `rushdino status`
-- `rushdino upgrade`
-- `rushdino downgrade --version <version>`
+| Command | Purpose |
+| --- | --- |
+| `rushdino init` | Create the runtime home and config |
+| `rushdino start` / `stop` / `restart` / `status` | Control the local server |
+| `rushdino health`, `rushdino doctor` | Check the running system |
+| `rushdino approvals` | List, approve or deny pending requests |
+| `rushdino plan` | List, inspect, pause, resume, cancel or retry plans |
+| `rushdino kill-switch engage` / `release` / `status` | Halt or resume all autonomous work, even while the server is down |
+| `rushdino upgrade [--beta \| --version <v>]` | Upgrade to the latest stable, beta or a pinned release |
+| `rushdino downgrade --version <v>` | Install an earlier release |
+
+Run `rushdino --help` for the full list.
+
+## Development
+
+All three must pass before a change is done:
+
+```bash
+cargo check --workspace
+cargo clippy --workspace -- -D warnings
+cargo test --workspace
+```
+
+macOS unit tests: `cd macos && swift test`. Contributor conventions are in [AGENTS.md](./AGENTS.md).
+
+Release with `./scripts/release.sh patch --latest` (stable) or `./scripts/release.sh patch --beta`.
+
+## Docs
+
+- [Architecture](./ARCHITECTURE.md)
+- [Domain terms](./CONTEXT.md)
+- [Architecture decisions](./docs/adr/)
+- [Brand and design system](./docs/brand/BRAND.md)
+- [Telegram](./docs/telegram.md)
 
 ## License
 
