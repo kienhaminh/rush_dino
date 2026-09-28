@@ -5,6 +5,48 @@ use rushdino_agent::specs::{format, SpecStore};
 use rushdino_common::{orchestration::PlanGraph, AppError, Result};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
+async fn project_of(pool: &SqlitePool, conversation: &str) -> Result<Option<String>> {
+    Ok(
+        sqlx::query_scalar("SELECT project_id FROM conversations WHERE id = ?")
+            .bind(conversation)
+            .fetch_optional(pool)
+            .await?
+            .flatten(),
+    )
+}
+
+/// Rebinds a scheduled copy to the current approved revisions, dropping
+/// references to criteria they removed, then admits it.
+pub(super) async fn admit_scheduled(
+    pool: &SqlitePool,
+    specs: &SpecStore,
+    conversation: &str,
+    graph: &mut PlanGraph,
+) -> Result<Option<String>> {
+    if let Some(project) = project_of(pool, conversation).await? {
+        for spec in &mut graph.specs {
+            let Some(current) = specs.approved(&project, &spec.slug).await? else {
+                continue;
+            };
+            let Some(number) = current.number.and_then(|n| u32::try_from(n).ok()) else {
+                continue;
+            };
+            spec.revision = number;
+            let criteria: BTreeSet<String> = current.criteria.into_iter().collect();
+            spec.out_of_scope.retain(|id| criteria.contains(id));
+            let prefix = format!("{}#", spec.slug);
+            for node in &mut graph.nodes {
+                node.covers.retain(|reference| {
+                    reference
+                        .strip_prefix(&prefix)
+                        .is_none_or(|id| criteria.contains(id))
+                });
+            }
+        }
+    }
+    admit(pool, specs, conversation, graph).await
+}
+
 /// The Project of `conversation`, when the Plan binds Specs.
 pub(super) async fn admit(
     pool: &SqlitePool,
@@ -12,12 +54,7 @@ pub(super) async fn admit(
     conversation: &str,
     graph: &PlanGraph,
 ) -> Result<Option<String>> {
-    let project: Option<String> =
-        sqlx::query_scalar("SELECT project_id FROM conversations WHERE id = ?")
-            .bind(conversation)
-            .fetch_optional(pool)
-            .await?
-            .flatten();
+    let project = project_of(pool, conversation).await?;
     if let Err(diagnostics) = rushdino_common::orchestration::validate_plan_graph(graph) {
         let listed: Vec<String> = diagnostics
             .iter()
@@ -37,7 +74,10 @@ pub(super) async fn admit(
     let mut problems = Vec::new();
     for spec in &graph.specs {
         let Some(approved) = specs.approved(&project, &spec.slug).await? else {
-            problems.push(format!("spec {} has no approved revision", spec.slug));
+            problems.push(format!(
+                "spec {} has no approved revision or is retired",
+                spec.slug
+            ));
             continue;
         };
         let current = approved.number.unwrap_or(0);

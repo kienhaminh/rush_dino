@@ -276,11 +276,23 @@ pub async fn build_app_with_state(
                 .post(routes::library::pin)
                 .delete(routes::library::unpin),
         )
+        .route(
+            "/api/projects/:id/library/uploads",
+            get(routes::library::uploads).post(routes::library::upload),
+        )
         .route("/api/projects/:id/specs", get(routes::specs::list))
         .route("/api/projects/:id/specs/:slug", get(routes::specs::get))
         .route(
             "/api/projects/:id/specs/:slug/revisions/:revision/decision",
             post(routes::specs::decide),
+        )
+        .route(
+            "/api/projects/:id/specs/:slug/retire",
+            post(routes::specs::retire),
+        )
+        .route(
+            "/api/projects/:id/specs/:slug/reinstate",
+            post(routes::specs::reinstate),
         )
         .route(
             "/api/projects/:id/conversations",

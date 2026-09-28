@@ -27,8 +27,9 @@ struct Stamp {
     mtime_ns: i64,
 }
 
-/// Text files under `root`, honouring Git ignore rules when it is a work tree.
-fn list(root: &Path) -> Vec<Stamp> {
+/// Text files under `root`, honouring Git ignore rules when it is a work tree;
+/// under `uploads` only the extracted text of each upload.
+fn list(root: &Path, uploads: Option<&Path>) -> Vec<Stamp> {
     if !root.is_dir() {
         return Vec::new();
     }
@@ -55,6 +56,9 @@ fn list(root: &Path) -> Vec<Stamp> {
         if !text {
             continue;
         }
+        if uploads.is_some_and(|dir| path.starts_with(dir)) && !super::uploads::is_text(path) {
+            continue;
+        }
         if let Some(tracked) = &tracked {
             let Some(relative) = path.strip_prefix(root).ok().and_then(Path::to_str) else {
                 continue;
@@ -79,7 +83,8 @@ fn list(root: &Path) -> Vec<Stamp> {
 /// Brings the index of `root` up to date with the files on disk.
 pub(super) async fn refresh(pool: &SqlitePool, root: &Root) -> Result<()> {
     let dir = root.path.clone();
-    let files = tokio::task::spawn_blocking(move || list(&dir))
+    let uploads = (root.name == "managed").then(|| dir.join("uploads"));
+    let files = tokio::task::spawn_blocking(move || list(&dir, uploads.as_deref()))
         .await
         .map_err(|e| rushdino_common::AppError::Agent(format!("library scan failed: {e}")))?;
     let known: HashMap<String, (i64, i64, String)> = sqlx::query(

@@ -111,14 +111,34 @@ impl crate::engine::AgentEngine {
             let plan_id = if let Some(plan_id) = pending.plan_id {
                 plan_id
             } else {
-                let result = self
+                let started = self
                     .plan_broker
                     .start_scheduled_plan(
                         &pending.template_plan_id,
                         &pending.run_id,
                         pending.input.as_deref(),
                     )
-                    .await?;
+                    .await;
+                let result = match started {
+                    Err(AppError::Validation(refused)) => {
+                        self.cron_manager
+                            .complete_run(CompleteRunParams {
+                                job_id: &pending.job_id,
+                                run_id: &pending.run_id,
+                                status: CronRunStatus::Error,
+                                summary: None,
+                                error: Some(&refused),
+                                session_id: None,
+                                plan_id: None,
+                                now: Utc::now(),
+                            })
+                            .await?;
+                        self.record_cron_outcome(&pending.job_id, &pending.run_id, true)
+                            .await?;
+                        continue;
+                    }
+                    other => other?,
+                };
                 let plan_id = result
                     .get("planId")
                     .and_then(serde_json::Value::as_str)

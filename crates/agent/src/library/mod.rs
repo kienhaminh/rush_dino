@@ -2,6 +2,7 @@
 //! with FTS5 and refreshed on every search.
 mod index;
 pub mod pins;
+pub mod uploads;
 
 use std::{
     path::{Path, PathBuf},

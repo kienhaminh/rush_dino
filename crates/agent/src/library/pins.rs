@@ -93,7 +93,9 @@ pub fn workflow(managed: &Path, linked: &[String]) -> String {
             .to_owned(),
         format!(
             "- Managed folder `{}`: `glossary.md`, `specs/<slug>.md` (approved, read-only), \
-             `specs/<slug>.draft.md`, `decisions/`, `research/`, `handoffs/`. Write Documents here.",
+             `specs/<slug>.draft.md`, `specs/retired/` (retired, read-only), `uploads/` \
+             (operator uploads, read-only; `<name>.txt` holds each one's text), `decisions/`, \
+             `research/`, `handoffs/`. Write Documents here.",
             managed.display()
         ),
     ];
@@ -163,7 +165,7 @@ impl Pins {
                     (SELECT p.content FROM spec_revisions p WHERE p.spec_id = s.id \
                        AND p.number = r.number - 1) AS previous \
              FROM specs s JOIN spec_revisions r ON r.spec_id = s.id AND r.state = 'approved' \
-             WHERE s.project_id = ? ORDER BY s.slug",
+             WHERE s.project_id = ? AND s.retired_at IS NULL ORDER BY s.slug",
         )
         .bind(project)
         .fetch_all(&self.pool)

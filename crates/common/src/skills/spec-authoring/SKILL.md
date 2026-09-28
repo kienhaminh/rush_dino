@@ -18,6 +18,10 @@ A Spec says **what** a feature or area must do; a Playbook or Plan says how. Onl
 
 A request needs a new revision when it changes the Spec's goal, its scope, or any acceptance criterion. Wording fixes that change none of them do not. When unsure, treat it as a revision and say why.
 
+## When the area is gone
+
+A request that removes a feature or area entirely is not a revision. Ask the operator to retire the Spec from the Project's Specs; a retired Spec stays readable under `specs/retired/` and no longer binds work. `spec` refuses drafts on a retired Spec until the operator reinstates it.
+
 ## Write the draft
 
 1. `spec` `get` the slug. If a revision is open, continue it; a Spec has one open revision at a time. If the last decision was "request changes", its note is your brief.

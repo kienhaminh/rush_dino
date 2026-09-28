@@ -43,6 +43,7 @@ impl OrchestrationService {
         // that the operator may since have revised.
         match self.store.graph_get(self.graph_owner()?, &work).await {
             Ok(existing) => {
+                self.link_scheduled(&work, template, None).await?;
                 if existing["state"] != "queued"
                     || existing["reason"] != "draft"
                     || existing["planVersion"] != 1
@@ -75,6 +76,20 @@ impl OrchestrationService {
             graph.objective.push_str("\nScheduled input:\n");
             graph.objective.push_str(input);
         }
+        let conversation = detail["conversationId"].as_str();
+        let project = super::plan_specs::admit_scheduled(
+            self.store.pool(),
+            &self.specs(),
+            conversation.unwrap_or_default(),
+            &mut graph,
+        )
+        .await
+        .map_err(|error| match error {
+            AppError::Validation(message) => {
+                AppError::Validation(format!("{message}; revise the scheduled Plan {template}"))
+            }
+            other => other,
+        })?;
         let created = self
             .execute_graph_command(
                 &work,
@@ -85,9 +100,11 @@ impl OrchestrationService {
                     graph: Some(graph),
                     reason: None,
                 },
-                detail["conversationId"].as_str(),
+                conversation,
                 Some(cron_run),
             )
+            .await?;
+        self.link_scheduled(&work, template, project.as_deref())
             .await?;
         self.execute_graph_command(
             &work,
@@ -105,6 +122,36 @@ impl OrchestrationService {
         )
         .await
     }
+    /// Attributes a scheduled copy to its template's Projects.
+    async fn link_scheduled(
+        &self,
+        work: &str,
+        template: &str,
+        project: Option<&str>,
+    ) -> Result<()> {
+        let now = chrono::Utc::now().to_rfc3339();
+        sqlx::query(
+            "INSERT OR IGNORE INTO project_workflows (project_id, work_id, created_at) \
+             SELECT project_id, ?, ? FROM project_workflows WHERE work_id = ?",
+        )
+        .bind(work)
+        .bind(&now)
+        .bind(template)
+        .execute(self.store.pool())
+        .await?;
+        if let Some(project) = project {
+            sqlx::query(
+                "INSERT OR IGNORE INTO project_workflows (project_id, work_id, created_at) VALUES (?, ?, ?)",
+            )
+            .bind(project)
+            .bind(work)
+            .bind(&now)
+            .execute(self.store.pool())
+            .await?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn set_graph_profile(&self, profile: Option<(String, String)>) {
         *self.graph_profile.write().expect("graph profile lock") = profile;
     }

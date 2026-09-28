@@ -12,7 +12,11 @@ struct ProjectSpecsSection: View {
     @State private var reviewing: SpecSummary?
 
     private var ordered: [SpecSummary] {
-        specs.sorted { ($0.awaitsApproval ? 0 : 1, $0.slug) < ($1.awaitsApproval ? 0 : 1, $1.slug) }
+        specs.sorted { (rank($0), $0.slug) < (rank($1), $1.slug) }
+    }
+
+    private func rank(_ spec: SpecSummary) -> Int {
+        spec.awaitsApproval ? 0 : spec.retired ? 2 : 1
     }
 
     var body: some View {
@@ -106,7 +110,10 @@ private struct SpecRow: View {
                     StatusBadge(text: "Drift ×\(spec.drift)", tone: .danger)
                         .hoverHint("Runs failed this Spec's criteria without a new revision")
                 }
-                if spec.awaitsApproval {
+                if spec.retired {
+                    StatusBadge(text: "Retired", tone: .neutral)
+                        .hoverHint("No longer pinned or bindable; reinstate it from the Spec")
+                } else if spec.awaitsApproval {
                     StatusBadge(text: "Awaiting approval", tone: .attention)
                 } else if spec.openState == "draft" {
                     StatusBadge(text: "Draft", tone: .neutral)
@@ -138,6 +145,7 @@ private struct SpecReviewSheet: View {
     @State private var note = ""
     @State private var error: String?
     @State private var deciding = false
+    @State private var changing = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -217,6 +225,20 @@ private struct SpecReviewSheet: View {
                         .buttonStyle(.primary)
                         .disabled(deciding)
                 }
+            } else if detail.retiredAt != nil {
+                HStack {
+                    Spacer()
+                    Button("Reinstate") { lifecycle(retire: false) }
+                        .disabled(changing)
+                        .hoverHint("Pin this Spec again and let new Plans bind it")
+                }
+            } else {
+                HStack {
+                    Spacer()
+                    Button("Retire") { lifecycle(retire: true) }
+                        .disabled(changing)
+                        .hoverHint("The area is gone: stop pinning this Spec and binding new Plans to it, and reject any open draft. Reversible.")
+                }
             }
         }
         .padding(20)
@@ -229,6 +251,8 @@ private struct SpecReviewSheet: View {
         case "submitted":
             let base = revision.baseNumber.map { "changes to r\($0)" } ?? "first revision"
             return "Awaiting approval · \(base) · \(revision.criteria.joined(separator: ", "))"
+        case "approved" where detail.retiredAt != nil:
+            return "Retired · last approved r\(revision.number ?? 0) · \(detail.path)"
         case "approved":
             return "Approved r\(revision.number ?? 0) · \(detail.path)"
         default:
@@ -262,6 +286,24 @@ private struct SpecReviewSheet: View {
             detail = try await api.getSpec(projectID: projectID, slug: slug)
         } catch {
             self.error = "Failed to load the Spec: \(error.localizedDescription)"
+        }
+    }
+
+    private func lifecycle(retire: Bool) {
+        guard let api = store.api else { return }
+        changing = true
+        Task {
+            defer { changing = false }
+            do {
+                if retire {
+                    try await api.retireSpec(projectID: projectID, slug: slug)
+                } else {
+                    try await api.reinstateSpec(projectID: projectID, slug: slug)
+                }
+                close()
+            } catch {
+                self.error = "\(retire ? "Retire" : "Reinstate") failed: \(error.localizedDescription)"
+            }
         }
     }
 

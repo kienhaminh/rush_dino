@@ -1,9 +1,9 @@
-//! The operator's Pinned Documents of a Project.
+//! The operator's Pinned Documents and uploads of a Project.
 use axum::{
     extract::{Path, State},
     Json,
 };
-use rushdino_agent::library::{pins::Pins, Library};
+use rushdino_agent::library::{pins::Pins, uploads, Library};
 use rushdino_common::{AppError, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -74,4 +74,33 @@ pub async fn unpin(
         )));
     }
     Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UploadRequest {
+    pub path: String,
+    pub text: String,
+}
+
+pub async fn uploads(Path(id): Path<String>, State(state): State<AppState>) -> Result<Json<Value>> {
+    pins(&state, &id).await?;
+    let items = uploads::list(&state.config().data_dir, &id).await?;
+    Ok(Json(json!({ "items": items })))
+}
+
+pub async fn upload(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+    Json(request): Json<UploadRequest>,
+) -> Result<Json<Value>> {
+    pins(&state, &id).await?;
+    let upload = uploads::store(
+        &state.config().data_dir,
+        &id,
+        std::path::Path::new(&request.path),
+        &request.text,
+    )
+    .await?;
+    Ok(Json(json!({ "upload": upload })))
 }
