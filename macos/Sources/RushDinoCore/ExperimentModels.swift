@@ -17,11 +17,6 @@ public struct ExperimentList: Decodable, Sendable {
 public struct VariantModel: Codable, Equatable, Hashable, Sendable {
     public let profileId: String
     public let model: String
-
-    public init(profileId: String, model: String) {
-        self.profileId = profileId
-        self.model = model
-    }
 }
 
 public struct PromptOverrides: Decodable, Equatable, Sendable {

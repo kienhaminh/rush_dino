@@ -2,10 +2,6 @@ import Foundation
 
 public struct ProjectListResponse: Decodable, Sendable {
     public let items: [ProjectSummary]
-
-    public init(items: [ProjectSummary]) {
-        self.items = items
-    }
 }
 
 public struct ProjectFolder: Codable, Identifiable, Hashable, Sendable {
@@ -15,24 +11,8 @@ public struct ProjectFolder: Codable, Identifiable, Hashable, Sendable {
     public let name: String
     public let createdAt: String
 
-    public init(id: String, projectId: String, path: String, name: String, createdAt: String) {
-        self.id = id
-        self.projectId = projectId
-        self.path = path
-        self.name = name
-        self.createdAt = createdAt
-    }
-
     enum CodingKeys: String, CodingKey {
         case id, projectId, path, name, createdAt
-    }
-}
-
-public struct ProjectFolderListResponse: Decodable, Sendable {
-    public let items: [ProjectFolder]
-
-    public init(items: [ProjectFolder]) {
-        self.items = items
     }
 }
 
@@ -62,30 +42,6 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
     /// Per-Project overrides; nil falls back to the `[limits]` default.
     public let dailyUsdCap: Double?
     public let dailyTokensCap: Int?
-
-    public init(
-        id: String,
-        name: String,
-        description: String,
-        path: String,
-        planCount: Int,
-        folders: [ProjectFolder]? = nil,
-        createdAt: String,
-        updatedAt: String,
-        dailyUsdCap: Double? = nil,
-        dailyTokensCap: Int? = nil
-    ) {
-        self.id = id
-        self.name = name
-        self.description = description
-        self.path = path
-        self.planCount = planCount
-        self.folders = folders
-        self.createdAt = createdAt
-        self.updatedAt = updatedAt
-        self.dailyUsdCap = dailyUsdCap
-        self.dailyTokensCap = dailyTokensCap
-    }
 
     enum CodingKeys: String, CodingKey {
         case id, name, description, path, planCount, folders, createdAt, updatedAt, dailyUsdCap, dailyTokensCap

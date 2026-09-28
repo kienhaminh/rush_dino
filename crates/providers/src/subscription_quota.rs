@@ -33,11 +33,7 @@ pub struct QuotaWindow {
     pub resets_at: Option<String>,
 }
 
-impl QuotaWindow {
-    pub fn remaining_percent(&self) -> f64 {
-        100.0 - self.used_percent
-    }
-}
+impl QuotaWindow {}
 
 pub async fn fetch(config: &ProviderConfig) -> Result<SubscriptionQuotaSnapshot> {
     let client = Client::builder()

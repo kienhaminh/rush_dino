@@ -1,0 +1,19 @@
+# Findings from scripts/deadcode.py that were reviewed and kept.
+ignore = [
+  # Compiled on Linux only.
+  "orphan-files:crates/cli/src/service/linux.rs",
+  # Manual validation harnesses for Seatbelt, the supervisor and the QuickJS worker.
+  "unused-scripts:scripts/headless-js-worker",
+  "unused-scripts:scripts/sandbox-validation",
+  "unused-scripts:scripts/test-plan-chat.py",
+  # Periphery false positives: `as type:` parameters drive generic inference; `_body` is a SwiftUI protocol requirement.
+  "unused-swift:macos/Sources/RushDinoCore/APIClient.swift var.parameter type",
+  "unused-swift:macos/Tests/RushDinoCoreTests/ExperimentModelsTests.swift var.parameter type",
+  "unused-swift:macos/Sources/RushDinoMac/Controls/FieldStyle.swift function.method.instance _body(configuration:)",
+  "unused-swift:macos/Sources/RushDinoMac/Controls/FieldStyle.swift struct WellField",
+  # Debug-only hot reload used by scripts/dev-watch.sh.
+  "unused-swift:macos/Sources/RushDinoMac/HotReload.swift class InjectionObserver",
+  "unused-swift:macos/Sources/RushDinoMac/HotReload.swift struct ObserveInjection",
+  "unused-swift:macos/Sources/RushDinoMac/HotReload.swift var.instance observer",
+  "unused-swift:macos/Sources/RushDinoMac/HotReload.swift function.method.instance enableInjection()",
+]

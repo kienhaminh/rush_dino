@@ -43,9 +43,6 @@ public enum CredentialKey: String, CaseIterable, Identifiable, Sendable {
 
     public var id: String { rawValue }
 
-    /// AI provider credential keys managed directly.
-    public static let aiProviderKeys: [CredentialKey] = [.openaiAPIKey, .anthropicAPIKey]
-
     /// Service keys shown in the search and tools group.
     public static let serviceKeys: [CredentialKey] = [.braveAPIKey, .geminiAPIKey, .typesafeAPIKey]
 

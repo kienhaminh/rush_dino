@@ -30,7 +30,6 @@ futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
-toml.workspace = true
 tokio.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
@@ -47,9 +46,7 @@ rushdino-agent = { path = "../agent" }
 rushdino-knowledge-graph = { path = "../knowledge-graph" }
 rushdino-security = { path = "../security" }
 rushdino-supervisor = { path = "../supervisor" }
-serde_yaml = "0.9"
 self_update = { workspace = true }
-semver.workspace = true
 rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]

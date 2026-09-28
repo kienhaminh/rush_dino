@@ -517,10 +517,6 @@ public struct CommandTimeline: Sendable {
         }
     }
 
-    public func artifacts(of id: String) -> [CommandEvent] {
-        events.filter { $0.kind == .artifactAvailable && $0.parentExecutionId == id }
-    }
-
     static func date(_ text: String) -> Date? {
         let fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

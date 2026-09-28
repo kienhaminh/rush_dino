@@ -29,17 +29,6 @@ impl Grant {
         self.capabilities.contains(capability)
     }
 
-    /// The child's authority: never more than either side.
-    pub fn intersect(&self, other: &Grant) -> Grant {
-        Grant {
-            capabilities: self
-                .capabilities
-                .intersection(&other.capabilities)
-                .cloned()
-                .collect(),
-        }
-    }
-
     pub fn capabilities(&self) -> impl Iterator<Item = &str> {
         self.capabilities.iter().map(String::as_str)
     }

@@ -6,8 +6,6 @@ use std::{collections::BTreeMap, sync::OnceLock};
 
 use serde::Deserialize;
 
-use crate::error::Result;
-
 #[derive(Debug, Deserialize)]
 struct PricingDocument {
     providers: BTreeMap<String, BTreeMap<String, ModelPrice>>,
@@ -88,10 +86,4 @@ pub fn estimate_cost_usd(
         prompt_tokens as f64 * rates.input / 1_000_000.0,
         completion_tokens as f64 * rates.output / 1_000_000.0,
     )
-}
-
-/// Human-readable validation for startup checks and tests.
-pub fn validate_table() -> Result<()> {
-    let _ = pricing_document();
-    Ok(())
 }

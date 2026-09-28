@@ -34,23 +34,6 @@ impl SpanKind {
             Self::Verification => "verification",
         }
     }
-
-    pub fn parse(value: &str) -> Self {
-        match value {
-            "plan_run" => Self::PlanRun,
-            "node_attempt" => Self::NodeAttempt,
-            "delegation" => Self::Delegation,
-            "coding_agent_run" => Self::CodingAgentRun,
-            "llm_call" => Self::LlmCall,
-            "tool_call" => Self::ToolCall,
-            "control" => Self::Control,
-            "command" => Self::Command,
-            "script" => Self::Script,
-            "process" => Self::Process,
-            "verification" => Self::Verification,
-            _ => Self::Request,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -67,14 +50,6 @@ impl SpanStatus {
             Self::Running => "running",
             Self::Ok => "ok",
             Self::Error => "error",
-        }
-    }
-
-    pub fn parse(value: &str) -> Self {
-        match value {
-            "ok" => Self::Ok,
-            "error" => Self::Error,
-            _ => Self::Running,
         }
     }
 }

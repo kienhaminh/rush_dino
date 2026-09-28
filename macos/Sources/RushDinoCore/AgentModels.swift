@@ -71,13 +71,6 @@ public struct AgentRuntime: Decodable, Sendable {
     public let toolsProfile: String
     public let toolSections: [AgentToolSection]
     public let skills: [AgentSkill]
-
-    public init(files: [AgentFile], toolsProfile: String, toolSections: [AgentToolSection], skills: [AgentSkill]) {
-        self.files = files
-        self.toolsProfile = toolsProfile
-        self.toolSections = toolSections
-        self.skills = skills
-    }
 }
 
 public struct PersistAgentRequest: Encodable, Sendable {
@@ -164,8 +157,4 @@ public struct AvailableSkillsResponse: Decodable, Sendable {
 
 public struct RegisteredToolsResponse: Decodable, Sendable {
     public let tools: [RegisteredToolItem]
-
-    public init(tools: [RegisteredToolItem]) {
-        self.tools = tools
-    }
 }

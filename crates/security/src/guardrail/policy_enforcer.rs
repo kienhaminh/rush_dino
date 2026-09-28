@@ -99,10 +99,6 @@ impl PolicyEnforcer {
         self.allow_rules.entry(category).or_default().push(pattern);
     }
 
-    pub fn deny_rules(&self) -> &HashMap<ActionCategory, Vec<String>> {
-        &self.deny_rules
-    }
-
     pub fn allow_rules(&self) -> &HashMap<ActionCategory, Vec<String>> {
         &self.allow_rules
     }
