@@ -19,6 +19,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@cargo-hakari
+      - name: Workspace hack is current
+        run: |
+          cargo hakari generate --diff
+          cargo hakari manage-deps --dry-run
       - name: Check
         run: cargo check --workspace
       - name: Clippy

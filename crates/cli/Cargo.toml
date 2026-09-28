@@ -34,6 +34,7 @@ rushdino-server = { path = "../server" }
 rushdino-auth = { path = "../auth" }
 rushdino-security = { path = "../security" }
 rushdino-supervisor = { path = "../supervisor" }
+rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 
 [dev-dependencies]

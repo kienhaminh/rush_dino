@@ -50,6 +50,7 @@ rushdino-supervisor = { path = "../supervisor" }
 serde_yaml = "0.9"
 self_update = { workspace = true }
 semver.workspace = true
+rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
 tempfile = "3"
