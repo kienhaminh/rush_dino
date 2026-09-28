@@ -1,5 +1,7 @@
 pub mod approval_gate;
 mod chat_broadcast;
+mod codex_image_service;
+mod codex_images;
 pub mod coding_agents;
 pub mod commands;
 mod cron_runtime;

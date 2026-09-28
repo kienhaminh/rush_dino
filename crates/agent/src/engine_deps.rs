@@ -194,6 +194,7 @@ pub fn build_engine_deps(
         r.register(web_search);
         r.register(
             ImageTool::new(gemini_api_key, home_c.join("documents/images"))
+                .with_codex_broker(system_broker_c.clone())
                 .with_usage_store(usage_c.clone()),
         );
         let broker = &system_broker_c;

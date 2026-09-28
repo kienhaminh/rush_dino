@@ -143,6 +143,11 @@ struct SettingsView: View {
                 ))
                 .labelsHidden()
             }
+            SettingsRow(label: "Image generation", detail: "Uses connected OpenAI OAuth through installed Codex CLI. Consumes Codex usage limits. Gemini is available with its own API key; the agent can select either provider.") {
+                Text("OpenAI OAuth / Gemini")
+                    .font(.system(size: Theme.body))
+                    .foregroundStyle(Theme.textMuted)
+            }
             ForEach(CredentialKey.serviceKeys) { key in
                 let isSet = Self.isSet(settings?.credentials, key)
                 SettingsRow(label: key.title) {

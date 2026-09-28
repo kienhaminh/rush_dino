@@ -190,6 +190,14 @@ pub struct CodingAgentOutcome {
     pub activity: Vec<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct CodexImageRequest {
+    pub prompt: String,
+    pub resolution: String,
+    pub aspect_ratio: Option<String>,
+    pub run_id: Option<String>,
+}
+
 #[async_trait]
 pub trait SystemBroker: Send + Sync {
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult>;
@@ -237,6 +245,14 @@ pub trait SystemBroker: Send + Sync {
     async fn run_coding_agent(&self, _task: CodingAgentTask) -> Result<CodingAgentOutcome> {
         Err(rushdino_common::AppError::Agent(
             "coding agents are unavailable through this broker".to_owned(),
+        ))
+    }
+    async fn codex_image_available(&self) -> Result<bool> {
+        Ok(false)
+    }
+    async fn generate_codex_image(&self, _request: CodexImageRequest) -> Result<Vec<u8>> {
+        Err(rushdino_common::AppError::Agent(
+            "Codex image generation is unavailable through this broker".to_owned(),
         ))
     }
     /// Substitute any `secret://uuid` tokens in `input` with their stored values.

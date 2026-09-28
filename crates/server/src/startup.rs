@@ -114,6 +114,7 @@ impl ServerServices {
             )
             .with_plan(orchestration.clone())
             .with_commands(commands.clone())
+            .with_codex_images(config_path.clone(), credentials_path.clone())
             .with_coding_agents(crate::coding_agents::CodingAgentProbe::from_config(
                 &config.coding_agents,
             )),

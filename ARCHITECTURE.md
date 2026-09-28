@@ -218,6 +218,17 @@ The architecture should separate:
 Core should stay lean.
 Optional capability should prefer specialists, skills, workspace-local assets, or extensions over core sprawl.
 
+The `image` tool prefers a connected OpenAI OAuth profile and can explicitly
+select Codex or Gemini. Codex image generation uses the installed Codex CLI's
+App Server with external tokens over stdin, a fresh ephemeral conversation and
+an isolated, Seatbelt-confined temporary runtime. OAuth credentials refresh
+before each call when expired. The worker cannot read the operator's workspace
+or runtime credentials, and cancellation stops its process group. A completed
+image must pass PNG structure and size checks before it is saved under `documents/images`;
+text responses, auth errors and quota failures never become images or silently
+switch providers. This path consumes Codex subscription limits. Gemini retains
+its API-key path, and missing OpenAI OAuth permits automatic Gemini selection.
+
 ## 6. Operator Control Plane
 
 RushDino is UI-first for operators.
