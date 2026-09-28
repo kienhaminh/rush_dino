@@ -123,6 +123,10 @@ impl CodingAgentProbe {
         self.find_binary(spec.binaries)
     }
 
+    pub(crate) fn locate_antigravity(&self) -> Option<PathBuf> {
+        self.find_binary(&["agy"])
+    }
+
     /// `PATH` for agent processes, so their own tools resolve like in a shell.
     pub fn child_path(&self) -> OsString {
         std::env::join_paths(self.search_dirs.iter().filter(|dir| dir.is_dir())).unwrap_or_default()

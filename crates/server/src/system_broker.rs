@@ -26,6 +26,7 @@ pub struct LocalSystemBroker {
     commands: Option<Arc<crate::commands::CommandService>>,
     safety: Arc<rushdino_agent::safety::Safety>,
     coding_agents: CodingAgentProbe,
+    antigravity_active: tokio::sync::Mutex<()>,
     codex_images: Option<Arc<crate::codex_image_service::CodexImageService>>,
 }
 
@@ -47,6 +48,7 @@ impl LocalSystemBroker {
             safety,
             coding_agents: CodingAgentProbe::from_config(&Default::default()),
             codex_images: None,
+            antigravity_active: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -355,7 +357,7 @@ impl SystemBroker for LocalSystemBroker {
 
     async fn generate_codex_image(
         &self,
-        request: rushdino_agent::system_broker::CodexImageRequest,
+        request: rushdino_agent::system_broker::ImageGenerationRequest,
     ) -> Result<Vec<u8>> {
         self.refuse_command_task(request.run_id.as_deref(), "image")
             .await?;
@@ -366,6 +368,31 @@ impl SystemBroker for LocalSystemBroker {
         self.safety
             .kill_switch
             .guard(service.generate(&self.coding_agents, request))
+            .await
+    }
+
+    async fn generate_antigravity_image(
+        &self,
+        request: rushdino_agent::system_broker::ImageGenerationRequest,
+    ) -> Result<Vec<u8>> {
+        self.refuse_command_task(request.run_id.as_deref(), "image")
+            .await?;
+        self.safety
+            .kill_switch
+            .guard(async {
+                let _active = self.antigravity_active.lock().await;
+                let binary = self.coding_agents.locate_antigravity().ok_or_else(|| {
+                    AppError::Agent(
+                        "Antigravity CLI (agy) is required; install it and sign in with Google"
+                            .into(),
+                    )
+                })?;
+                let auth = self
+                    .coding_agents
+                    .home
+                    .join(".gemini/antigravity-cli/antigravity-oauth-token");
+                crate::antigravity_images::generate(&binary, &auth, &request).await
+            })
             .await
     }
 

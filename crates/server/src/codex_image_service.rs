@@ -129,7 +129,7 @@ impl CodexImageService {
     pub async fn generate(
         &self,
         probe: &CodingAgentProbe,
-        request: rushdino_agent::system_broker::CodexImageRequest,
+        request: rushdino_agent::system_broker::ImageGenerationRequest,
     ) -> Result<Vec<u8>> {
         if !cfg!(target_os = "macos") {
             return Err(AppError::Agent(

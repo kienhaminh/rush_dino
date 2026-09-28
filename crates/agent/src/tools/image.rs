@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use rushdino_common::{service_usage::ServiceUsageStore, AppError, Result};
 
 use crate::{
-    system_broker::{CodexImageRequest, SharedSystemBroker},
+    system_broker::{ImageGenerationRequest, SharedSystemBroker},
     tool_registry::Tool,
     tools::bash::current_tool_execution_context,
 };
@@ -19,7 +19,7 @@ pub struct ImageTool {
     images_dir: PathBuf,
     endpoint: String,
     usage_store: Option<Arc<ServiceUsageStore>>,
-    codex_broker: Option<SharedSystemBroker>,
+    image_broker: Option<SharedSystemBroker>,
 }
 
 const DEFAULT_ENDPOINT: &str = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image-preview:generateContent";
@@ -31,7 +31,7 @@ impl ImageTool {
             images_dir,
             endpoint: DEFAULT_ENDPOINT.to_owned(),
             usage_store: None,
-            codex_broker: None,
+            image_broker: None,
         }
     }
 
@@ -45,8 +45,8 @@ impl ImageTool {
         self
     }
 
-    pub fn with_codex_broker(mut self, broker: SharedSystemBroker) -> Self {
-        self.codex_broker = Some(broker);
+    pub fn with_image_broker(mut self, broker: SharedSystemBroker) -> Self {
+        self.image_broker = Some(broker);
         self
     }
 }
@@ -59,7 +59,8 @@ impl Tool for ImageTool {
 
     fn description(&self) -> &str {
         "Generate an image from a text prompt. Automatically uses connected OpenAI OAuth \
-        through Codex CLI, otherwise Gemini. Set provider to codex or gemini to choose explicitly. \
+        through Codex CLI, otherwise Gemini. Set provider to codex, gemini, or antigravity to choose explicitly. \
+        Antigravity uses the signed-in Antigravity CLI account. \
         Saves the result as a PNG under ~/.rushdino/documents/images/ \
         and returns the file path."
     }
@@ -70,8 +71,8 @@ impl Tool for ImageTool {
             "properties": {
                 "provider": {
                     "type": "string",
-                    "enum": ["auto", "codex", "gemini"],
-                    "description": "auto prefers OpenAI OAuth through installed Codex CLI; otherwise Gemini. Errors do not trigger a switch to another provider."
+                    "enum": ["auto", "codex", "gemini", "antigravity"],
+                    "description": "auto prefers OpenAI OAuth through installed Codex CLI; otherwise Gemini. antigravity uses installed agy with its Google sign-in. Errors do not switch providers."
                 },
                 "prompt": {
                     "type": "string",
@@ -84,7 +85,7 @@ impl Tool for ImageTool {
                 "resolution": {
                     "type": "string",
                     "enum": ["1K", "2K", "4K"],
-                    "description": "Target resolution (default: 1K). Codex chooses final output dimensions."
+                    "description": "Target resolution (default: 1K). CLI backends choose final output dimensions."
                 },
                 "aspect_ratio": {
                     "type": "string",
@@ -145,34 +146,51 @@ impl Tool for ImageTool {
             .unwrap_or("auto");
         let use_codex = match provider {
             "codex" => true,
-            "gemini" => false,
-            "auto" => match &self.codex_broker {
+            "gemini" | "antigravity" => false,
+            "auto" => match &self.image_broker {
                 Some(broker) => broker.codex_image_available().await?,
                 None => false,
             },
             _ => return Err(AppError::Validation("invalid image provider".to_owned())),
         };
-        if use_codex {
-            let broker = self.codex_broker.as_ref().ok_or_else(|| {
-                AppError::Agent(
-                    "Connect OpenAI OAuth in Settings to create images with Codex".into(),
-                )
-            })?;
-            let bytes = broker
-                .generate_codex_image(CodexImageRequest {
-                    prompt: prompt.to_owned(),
-                    resolution: resolution.to_owned(),
-                    aspect_ratio: aspect_ratio.map(str::to_owned),
-                    run_id: current_tool_execution_context().and_then(|context| context.run_id),
+        if use_codex || provider == "antigravity" {
+            let antigravity = provider == "antigravity";
+            let broker = self.image_broker.as_ref().ok_or_else(|| {
+                AppError::Agent(if antigravity {
+                    "Install Antigravity CLI and sign in with Google to create images".into()
+                } else {
+                    "Connect OpenAI OAuth in Settings to create images with Codex".into()
                 })
-                .await?;
+            })?;
+            let request = ImageGenerationRequest {
+                prompt: prompt.to_owned(),
+                resolution: resolution.to_owned(),
+                aspect_ratio: aspect_ratio.map(str::to_owned),
+                run_id: current_tool_execution_context().and_then(|context| context.run_id),
+            };
+            let bytes = if antigravity {
+                broker.generate_antigravity_image(request).await?
+            } else {
+                broker.generate_codex_image(request).await?
+            };
             let output = self.output_path(filename)?;
             tokio::fs::write(&output, bytes).await?;
             if let Some(usage_store) = &self.usage_store {
-                usage_store.record("codex", "image_generation", None).await;
+                usage_store
+                    .record(
+                        if antigravity { "antigravity" } else { "codex" },
+                        "image_generation",
+                        None,
+                    )
+                    .await;
             }
             return Ok(format!(
-                "Provider: Codex (OpenAI OAuth)\nImage saved: {}",
+                "Provider: {}\nImage saved: {}",
+                if antigravity {
+                    "Antigravity (Google sign-in)"
+                } else {
+                    "Codex (OpenAI OAuth)"
+                },
                 output.display()
             ));
         }

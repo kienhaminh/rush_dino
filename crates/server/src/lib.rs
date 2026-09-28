@@ -1,3 +1,4 @@
+pub mod antigravity_images;
 pub mod approval_gate;
 mod chat_broadcast;
 mod codex_image_service;
@@ -6,6 +7,8 @@ pub mod coding_agents;
 pub mod commands;
 mod cron_runtime;
 pub mod guardrail_broker;
+#[cfg(target_os = "macos")]
+mod image_artifacts;
 pub mod input_request_gate;
 mod knowledge_graph_bridge;
 pub mod mcp_manager;

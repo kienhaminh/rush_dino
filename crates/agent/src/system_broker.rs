@@ -191,7 +191,7 @@ pub struct CodingAgentOutcome {
 }
 
 #[derive(Debug, Clone)]
-pub struct CodexImageRequest {
+pub struct ImageGenerationRequest {
     pub prompt: String,
     pub resolution: String,
     pub aspect_ratio: Option<String>,
@@ -250,9 +250,17 @@ pub trait SystemBroker: Send + Sync {
     async fn codex_image_available(&self) -> Result<bool> {
         Ok(false)
     }
-    async fn generate_codex_image(&self, _request: CodexImageRequest) -> Result<Vec<u8>> {
+    async fn generate_codex_image(&self, _request: ImageGenerationRequest) -> Result<Vec<u8>> {
         Err(rushdino_common::AppError::Agent(
             "Codex image generation is unavailable through this broker".to_owned(),
+        ))
+    }
+    async fn generate_antigravity_image(
+        &self,
+        _request: ImageGenerationRequest,
+    ) -> Result<Vec<u8>> {
+        Err(rushdino_common::AppError::Agent(
+            "Antigravity image generation is unavailable through this broker".to_owned(),
         ))
     }
     /// Substitute any `secret://uuid` tokens in `input` with their stored values.

@@ -143,8 +143,8 @@ struct SettingsView: View {
                 ))
                 .labelsHidden()
             }
-            SettingsRow(label: "Image generation", detail: "Uses connected OpenAI OAuth through installed Codex CLI. Consumes Codex usage limits. Gemini is available with its own API key; the agent can select either provider.") {
-                Text("OpenAI OAuth / Gemini")
+            SettingsRow(label: "Image generation", detail: "Uses connected OpenAI OAuth through Codex CLI, or Google sign-in through Antigravity CLI. Each uses its account quota. Gemini is available with its own API key; the agent can choose a provider.") {
+                Text("OpenAI / Antigravity / Gemini")
                     .font(.system(size: Theme.body))
                     .foregroundStyle(Theme.textMuted)
             }

@@ -22,6 +22,7 @@ console = { version = "0.15" }
 crossbeam-utils = { version = "0.8" }
 crypto-common = { version = "0.1", default-features = false, features = ["getrandom", "std"] }
 digest = { version = "0.10", features = ["mac", "std"] }
+flate2 = { version = "1" }
 futures-channel = { version = "0.3", features = ["sink"] }
 futures-core = { version = "0.3" }
 futures-sink = { version = "0.3" }
@@ -29,6 +30,8 @@ futures-util = { version = "0.3", default-features = false, features = ["async-a
 getrandom = { version = "0.2", default-features = false, features = ["std"] }
 log = { version = "0.4", default-features = false, features = ["std"] }
 memchr = { version = "2" }
+miniz_oxide = { version = "0.8", features = ["simd"] }
+num-traits = { version = "0.2" }
 once_cell = { version = "1" }
 portable-atomic = { version = "1", features = ["require-cas"] }
 rand_core = { version = "0.6", default-features = false, features = ["std"] }
@@ -40,6 +43,7 @@ rustls-webpki = { version = "0.103", default-features = false, features = ["ring
 serde_core = { version = "1", default-features = false, features = ["alloc", "rc", "result", "std"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha2 = { version = "0.10" }
+simd-adler32 = { version = "0.3" }
 smallvec = { version = "1", default-features = false, features = ["const_new"] }
 sqlx-core = { version = "0.8", features = ["_rt-tokio", "_tls-rustls-ring-webpki", "any", "chrono", "json", "migrate", "offline"] }
 sqlx-sqlite = { version = "0.8", default-features = false, features = ["any", "bundled", "chrono", "json", "migrate", "offline"] }
@@ -63,6 +67,7 @@ futures-util = { version = "0.3", default-features = false, features = ["async-a
 getrandom = { version = "0.2", default-features = false, features = ["std"] }
 log = { version = "0.4", default-features = false, features = ["std"] }
 memchr = { version = "2" }
+num-traits = { version = "0.2" }
 once_cell = { version = "1" }
 rand_core = { version = "0.6", default-features = false, features = ["std"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

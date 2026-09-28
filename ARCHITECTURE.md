@@ -219,7 +219,7 @@ Core should stay lean.
 Optional capability should prefer specialists, skills, workspace-local assets, or extensions over core sprawl.
 
 The `image` tool prefers a connected OpenAI OAuth profile and can explicitly
-select Codex or Gemini. Codex image generation uses the installed Codex CLI's
+select Codex, Gemini or Antigravity. Codex image generation uses the installed Codex CLI's
 App Server with external tokens over stdin, a fresh ephemeral conversation and
 an isolated, Seatbelt-confined temporary runtime. OAuth credentials refresh
 before each call when expired. The worker cannot read the operator's workspace
@@ -228,6 +228,14 @@ image must pass PNG structure and size checks before it is saved under `document
 text responses, auth errors and quota failures never become images or silently
 switch providers. This path consumes Codex subscription limits. Gemini retains
 its API-key path, and missing OpenAI OAuth permits automatic Gemini selection.
+Antigravity is selected explicitly and uses the installed `agy` CLI with a private
+snapshot of its cached sign-in. A custom image agent and mandatory tool hook allow
+one `generate_image` call and deny other operations. The worker runs in Seatbelt
+with a temporary HOME and workspace; settings, hooks and sign-in state in the
+operator's home are not changed. Only an image in the completed conversation's
+artifact directory is accepted, decoded with resource limits and saved as PNG.
+Cancellation stops the worker's process group. Antigravity uses its Google account
+quota; CLI backends treat requested resolution and aspect ratio as prompt constraints.
 
 ## 6. Operator Control Plane
 

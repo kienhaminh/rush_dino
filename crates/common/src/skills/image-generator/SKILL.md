@@ -43,9 +43,12 @@ Choose parameters based on the request:
 
 | Parameter | Default | When to change |
 |-----------|---------|----------------|
+| `provider` | `auto` | Choose `codex` for OpenAI OAuth, `antigravity` for Google sign-in through installed Antigravity CLI, or `gemini` for a Gemini API key. Auto prefers Codex, otherwise Gemini. |
 | `resolution` | `1K` | Use `2K` if user says "high quality", "detailed", or "print". Use `4K` only if explicitly requested. |
 | `aspect_ratio` | *(omit — let model decide)* | Set `2:3` for portraits/vertical subjects. Set `16:9` for landscapes/wide scenes. Set `1:1` for icons, logos, or square formats. |
 | `filename` | Derived from subject, snake_case, ≤3 words | Keep it descriptive: `red_fox_snow`, `gothic_cathedral_night` |
+
+> Codex and Antigravity treat resolution and aspect ratio as prompt constraints; their models choose the final dimensions. Provider errors do not switch backends.
 
 > If the subject doesn't clearly fit portrait, landscape, or square — omit `aspect_ratio` and let the model decide.
 
