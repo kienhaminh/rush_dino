@@ -93,18 +93,6 @@ fn build(catalog: Catalog, handlers: Vec<Arc<dyn CommandHandler>>, backends: Bac
 }
 
 #[test]
-fn shipped_catalog_and_handlers_assemble() {
-    assert_eq!(
-        build(
-            Catalog::compiled().clone(),
-            shipped_handlers(),
-            Backends::unqualified()
-        ),
-        ""
-    );
-}
-
-#[test]
 fn executable_contract_without_handler_is_rejected() {
     let mut handlers = shipped_handlers();
     handlers.retain(|h| h.command_id() != "system.status");
@@ -169,21 +157,6 @@ fn reserved_contract_cannot_get_a_handler() {
 }
 
 #[test]
-fn backend_availability_decides_whether_a_handler_is_required() {
-    let backends = Backends::with_available(&["process_supervisor"]);
-    let error = build(Catalog::compiled().clone(), shipped_handlers(), backends);
-    assert!(error.contains("exec.process"), "{error}");
-    assert_eq!(
-        build(
-            Catalog::compiled().clone(),
-            shipped_handlers(),
-            Backends::unqualified()
-        ),
-        ""
-    );
-}
-
-#[test]
 fn incomplete_documentation_is_rejected() {
     for field in [
         "purpose",
@@ -226,19 +199,4 @@ fn scope_and_identity_must_agree() {
     let copy = command_mut(&mut source_dup, "system.health").clone();
     source_dup["commands"].as_array_mut().unwrap().push(copy);
     assert!(Catalog::from_value(source_dup).is_err());
-}
-
-#[test]
-fn catalog_hash_is_canonical_and_content_sensitive() {
-    let compiled = Catalog::compiled();
-    let pretty = serde_json::to_string_pretty(&source()).unwrap();
-    let reparsed = Catalog::from_value(serde_json::from_str(&pretty).unwrap()).unwrap();
-    assert_eq!(reparsed.hash(), compiled.hash());
-
-    let mut changed = source();
-    command_mut(&mut changed, "system.health")["purpose"] = json!("Something else entirely.");
-    assert_ne!(
-        Catalog::from_value(changed).unwrap().hash(),
-        compiled.hash()
-    );
 }

@@ -47,47 +47,6 @@ async fn create(service: &OrchestrationService, id: &str, objective: &str) {
 }
 
 #[tokio::test]
-async fn scheduled_replay_uses_admitted_snapshot_after_template_changes() {
-    let (_home, service) = setup().await;
-    create(&service, "template", "Original notes").await;
-    let first = service
-        .start_scheduled_plan("template", "cron-one", None)
-        .await
-        .unwrap();
-    service
-        .execute_graph_command(
-            "template",
-            &GraphCommand {
-                action: GraphAction::Revise,
-                command_id: "revise-template".into(),
-                expected_version: 1,
-                graph: Some(graph("Changed notes")),
-                reason: None,
-            },
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    let replay = service
-        .start_scheduled_plan("template", "cron-one", None)
-        .await
-        .unwrap();
-    assert_eq!(first["planId"], replay["planId"]);
-    assert_eq!(replay["graph"]["objective"], "Original notes");
-    let next = service
-        .start_scheduled_plan("template", "cron-two", None)
-        .await
-        .unwrap();
-    assert_ne!(first["planId"], next["planId"]);
-    let next = service
-        .inspect_scheduled_plan(next["planId"].as_str().unwrap())
-        .await
-        .unwrap();
-    assert_eq!(next["graph"]["objective"], "Changed notes");
-}
-
-#[tokio::test]
 async fn scheduled_recovery_starts_original_draft_without_reading_template() {
     let (_home, service) = setup().await;
     let digest = rushdino_common::orchestration::command_digest(

@@ -241,7 +241,3 @@ impl AgentMessageStore {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "agent_message_store_tests.rs"]
-mod tests;

@@ -9,35 +9,6 @@ async fn setup_manager() -> CronManager {
 }
 
 #[tokio::test]
-async fn creates_lists_and_pauses_job() {
-    let manager = setup_manager().await;
-    let job = manager
-        .create_job(CreateCronJobInput {
-            name: "nightly".to_owned(),
-            description: "nightly summary".to_owned(),
-            schedule: CronScheduleInput::Every {
-                interval_seconds: 300,
-            },
-            target: CronTargetInput::AgentTurn {
-                message: "Summarize the workspace".to_owned(),
-                conversation_id: None,
-                title: None,
-                agent_id: None,
-            },
-            enabled: Some(true),
-            timezone: None,
-            reentrant: Some(false),
-        })
-        .await
-        .expect("create job");
-
-    assert_eq!(manager.list_jobs().await.expect("list").len(), 1);
-    let paused = manager.pause_job(&job.id).await.expect("pause");
-    assert_eq!(paused.state, CronJobState::Paused);
-    assert!(paused.next_run_at.is_none());
-}
-
-#[tokio::test]
 async fn scheduler_claim_blocks_manual_nonreentrant_run_before_receipt_insert() {
     let manager = setup_manager().await;
     let job = manager

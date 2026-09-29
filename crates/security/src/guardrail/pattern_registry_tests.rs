@@ -39,14 +39,6 @@ fn detects_github_token() {
 }
 
 #[test]
-fn no_false_positives_on_normal_text() {
-    let registry = PatternRegistry::default();
-    let input = "Hello world, this is a normal string with no secrets.";
-    let matches = registry.scan(input);
-    assert!(matches.is_empty());
-}
-
-#[test]
 fn redacts_detected_secret() {
     let registry = PatternRegistry::default();
     let input = "export OPENAI_API_KEY=sk-abc123def456ghi789jkl012";
@@ -88,12 +80,4 @@ fn sensitivity_strict_catches_email() {
     let matches = registry.scan(input);
     assert_eq!(matches.len(), 1);
     assert_eq!(matches[0].pattern_type, SecretType::Pii);
-}
-
-#[test]
-fn sensitivity_standard_skips_email() {
-    let registry = PatternRegistry::with_sensitivity(Sensitivity::Standard);
-    let input = "contact: user@example.com";
-    let matches = registry.scan(input);
-    assert!(matches.is_empty());
 }

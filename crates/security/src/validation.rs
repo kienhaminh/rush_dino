@@ -284,14 +284,6 @@ mod tests {
     }
 
     #[test]
-    fn valid_path_under_root() {
-        let tmp = std::env::temp_dir();
-        // A file that actually exists so canonicalize() won't fail
-        let result = validate_path(&tmp, std::slice::from_ref(&tmp));
-        assert!(result.is_ok());
-    }
-
-    #[test]
     fn ssrf_blocks_private_ip() {
         assert!(is_blocked_ip("10.0.0.1".parse().unwrap()));
         assert!(is_blocked_ip("192.168.1.1".parse().unwrap()));

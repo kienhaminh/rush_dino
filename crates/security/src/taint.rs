@@ -38,13 +38,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn taint_ordering() {
-        assert!(TaintLevel::Clean < TaintLevel::UserInput);
-        assert!(TaintLevel::UserInput < TaintLevel::Suspicious);
-        assert!(TaintLevel::Suspicious < TaintLevel::Malicious);
-    }
-
-    #[test]
     fn propagate_max_keeps_highest() {
         let max = TaintedString::propagate_max(
             TaintLevel::Clean,

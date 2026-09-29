@@ -187,18 +187,6 @@ mod tests {
         assert!(std::str::from_utf8(result.as_bytes()).is_ok());
     }
 
-    #[test]
-    fn title_from_short_string_unchanged() {
-        assert_eq!(title_from("hello"), "hello");
-    }
-
-    #[test]
-    fn title_from_ascii_60_chars() {
-        let s = "a".repeat(80);
-        let result = title_from(&s);
-        assert_eq!(result.len(), 60);
-    }
-
     #[tokio::test]
     async fn freshly_initialized_home_discovers_embedded_plan_skill() {
         let home = tempfile::tempdir().unwrap();

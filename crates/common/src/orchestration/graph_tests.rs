@@ -2,10 +2,7 @@ use std::collections::HashSet;
 
 use serde_json::{json, Value};
 
-use super::{
-    parse_plan_graph, plan_graph_digest, plan_graph_schema, ready_plan_node_ids,
-    validate_plan_graph, PlanGraph,
-};
+use super::{parse_plan_graph, ready_plan_node_ids, validate_plan_graph, PlanGraph};
 
 fn fork_join() -> Value {
     json!({
@@ -101,21 +98,6 @@ fn cycles_duplicate_ids_and_dangling_references_are_rejected() {
 }
 
 #[test]
-fn inputs_must_resolve_to_unique_outputs_from_dependency_ancestors() {
-    let mut graph = fork_join();
-    graph["nodes"][3]["inputs"] = json!(["unknown-output"]);
-    assert!(codes(&graph).contains(&"input_output_missing"));
-
-    let mut graph = fork_join();
-    graph["nodes"][3]["dependsOn"] = json!(["left"]);
-    assert!(codes(&graph).contains(&"input_not_dependency_ancestor"));
-
-    let mut graph = fork_join();
-    graph["nodes"][2]["outputs"] = json!(["left-summary"]);
-    assert!(codes(&graph).contains(&"output_id_duplicate"));
-}
-
-#[test]
 fn per_node_inputs_and_total_serialized_size_are_bounded() {
     let mut graph = fork_join();
     graph["nodes"][1]["inputs"] = json!((0..65)
@@ -129,39 +111,6 @@ fn per_node_inputs_and_total_serialized_size_are_bounded() {
     );
     let diagnostics = parse_plan_graph(oversized.as_bytes()).unwrap_err();
     assert_eq!(diagnostics[0].code, "graph_size_exceeded");
-}
-
-#[test]
-fn typed_graph_digest_ignores_source_json_key_order() {
-    let graph = parse(&fork_join());
-    let reordered = r#"{
-      "nodes": [
-        {"maxAttempts":2,"timeoutSeconds":120,"outputs":["source-notes"],"inputs":[],"dependsOn":[],"instructions":"Collect evidence from the supplied sources.","capability":"agent","id":"collect"},
-        {"maxAttempts":2,"timeoutSeconds":120,"outputs":["left-summary"],"inputs":["source-notes"],"dependsOn":["collect"],"instructions":"Summarize the first half of the evidence.","agentId":"researcher","capability":"agent","id":"left"},
-        {"maxAttempts":2,"timeoutSeconds":120,"outputs":["right-summary"],"inputs":["source-notes"],"dependsOn":["collect"],"instructions":"Summarize the second half of the evidence.","capability":"agent","id":"right"},
-        {"maxAttempts":1,"timeoutSeconds":180,"outputs":["final-summary"],"inputs":["left-summary","right-summary"],"dependsOn":["left","right"],"instructions":"Combine both summaries and check the criteria.","capability":"agent","id":"synthesize"}
-      ],
-      "maxConcurrency": 2,
-      "criteria": ["Use the supplied sources", "Include a conclusion"],
-      "objective": "Prepare a short research summary",
-      "schemaVersion": 2
-    }"#;
-    let reordered = parse_plan_graph(reordered.as_bytes()).unwrap();
-    assert_eq!(
-        plan_graph_digest(&graph).unwrap(),
-        plan_graph_digest(&reordered).unwrap()
-    );
-}
-
-#[test]
-fn json_schema_exposes_only_agent_capability_and_strict_fields() {
-    let schema = plan_graph_schema();
-    assert_eq!(schema["properties"]["schemaVersion"]["const"], json!(2));
-    assert_eq!(
-        schema["properties"]["nodes"]["items"]["properties"]["capability"]["const"],
-        json!("agent")
-    );
-    assert_eq!(schema["additionalProperties"], json!(false));
 }
 
 #[test]

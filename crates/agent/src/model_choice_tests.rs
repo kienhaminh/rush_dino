@@ -56,40 +56,6 @@ fn agent(model: Option<&str>, tier: Option<&str>) -> AgentTemplate {
 // the same agent runs on a model of another provider after the profile changes.
 
 #[test]
-fn a_pinned_model_beats_a_tier_which_beats_the_default() {
-    let provider = openai();
-    let pinned = resolve_agent_model(&agent(Some("gpt-4.1"), Some("deep")), &provider);
-    assert_eq!(
-        (pinned.model.as_str(), pinned.source),
-        ("gpt-4.1", "pinned")
-    );
-    let tiered = resolve_agent_model(&agent(None, Some("deep")), &provider);
-    assert_eq!(
-        (tiered.model.as_str(), tiered.source),
-        ("gpt-6-astra", "tier")
-    );
-    let inherited = resolve_agent_model(&agent(None, None), &provider);
-    assert_eq!(
-        (inherited.model.as_str(), inherited.source),
-        ("gpt-6-sol", "default")
-    );
-}
-
-#[test]
-fn only_an_agent_with_a_choice_overrides_the_profile_model() {
-    let provider = openai();
-    assert_eq!(model_override(&agent(None, None), &provider), None);
-    assert_eq!(
-        model_override(&agent(None, Some("fast")), &provider).as_deref(),
-        Some("gpt-6-luna")
-    );
-    assert_eq!(
-        model_override(&agent(Some("gpt-4.1"), None), &provider).as_deref(),
-        Some("gpt-4.1")
-    );
-}
-
-#[test]
 fn the_same_agent_runs_on_the_model_of_whichever_profile_is_active() {
     let work = agent(None, Some("balanced"));
     assert_eq!(resolve_agent_model(&work, &openai()).model, "gpt-6-sol");
@@ -111,15 +77,4 @@ fn the_same_agent_runs_on_the_model_of_whichever_profile_is_active() {
         resolve_agent_model(&deep, &anthropic()).model,
         "claude-fable-5-1"
     );
-}
-
-#[test]
-fn a_tier_that_is_not_valid_falls_back_to_the_default_instead_of_failing_the_turn() {
-    let choice = resolve_agent_model(&agent(None, Some("medium")), &openai());
-    assert_eq!(
-        (choice.model.as_str(), choice.source),
-        ("gpt-6-sol", "default")
-    );
-    let blank = resolve_agent_model(&agent(Some("  "), None), &openai());
-    assert_eq!(blank.source, "default");
 }

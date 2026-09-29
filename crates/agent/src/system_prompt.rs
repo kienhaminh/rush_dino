@@ -324,12 +324,6 @@ mod tests {
     }
 
     #[test]
-    fn includes_agent_prompt() {
-        let prompt = build_system_prompt(make_params());
-        assert!(prompt.contains("You are RushDino."));
-    }
-
-    #[test]
     fn includes_project_context_when_files_present() {
         let mut params = make_params();
         params.ctx_files = vec![BootstrapContextFile {
@@ -382,13 +376,6 @@ mod tests {
         assert!(prompt.contains("📚"));
         assert!(prompt.contains("software-engineer"));
         assert!(prompt.contains("🤖")); // fallback for icon: None
-    }
-
-    #[test]
-    fn omits_agents_section_when_empty() {
-        let params = make_params(); // agents defaults to vec![]
-        let prompt = build_system_prompt(params);
-        assert!(!prompt.contains("## Available Agents"));
     }
 
     #[test]

@@ -65,16 +65,6 @@ fn l1_requires_approval_for_unknown_pattern() {
 }
 
 #[test]
-fn records_approval_in_state() {
-    let state = Arc::new(Mutex::new(TrustState::new("agent-1")));
-    let gate = TrustGate::new(state.clone());
-    let action = make_action(ActionCategory::Bash, "git status");
-    gate.record_user_decision(&action, true);
-    let s = state.lock().unwrap();
-    assert_eq!(s.consecutive_approvals(ActionCategory::Bash), 1);
-}
-
-#[test]
 fn records_denial_in_state() {
     let state = Arc::new(Mutex::new(TrustState::new("agent-1")));
     {

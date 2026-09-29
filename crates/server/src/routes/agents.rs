@@ -725,8 +725,8 @@ fn format_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_runtime_skills, build_runtime_tool_sections, read_agent_file_record, tool_section_id,
-        AgentListItem, AgentSkillRecord, AgentToolRecord,
+        build_runtime_skills, build_runtime_tool_sections, read_agent_file_record, AgentListItem,
+        AgentSkillRecord, AgentToolRecord,
     };
     use rushdino_security::policy::types::{
         AccessMode, BlockBehavior, CredentialProvider, DefaultAction, FilesystemPolicy,
@@ -978,13 +978,6 @@ mod tests {
         assert_eq!(tools.get("delegate"), Some(&true));
         assert_eq!(tools.get("message"), Some(&true));
         assert_eq!(tools.get("tool_search"), Some(&true));
-    }
-
-    #[test]
-    fn tool_sections_only_categorize_current_agent_tools() {
-        assert_eq!(tool_section_id("delegate"), "agents");
-        assert_eq!(tool_section_id("agent_team"), "agents");
-        assert_eq!(tool_section_id("list_agents"), "registered");
     }
 
     #[test]

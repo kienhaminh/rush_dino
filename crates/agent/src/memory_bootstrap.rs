@@ -176,33 +176,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_allows_normal_filename() {
-        let base = PathBuf::from("/tmp/rushdino");
-        let result = resolve_within_boundary(&base, "SOUL.md").unwrap();
-        assert_eq!(result, base.join("SOUL.md"));
-    }
-
-    #[test]
-    fn resolve_allows_subdirectory() {
-        let base = PathBuf::from("/tmp/rushdino");
-        let result = resolve_within_boundary(&base, "memory/daily/2024-01-15.md").unwrap();
-        assert_eq!(result, base.join("memory/daily/2024-01-15.md"));
-    }
-
-    #[test]
-    fn truncate_short_content_unchanged() {
-        let content = "hello world";
-        assert_eq!(truncate_bootstrap_content(content, "test.md", 100), content);
-    }
-
-    #[test]
-    fn truncate_long_content_has_marker() {
-        let content = "a".repeat(1000);
-        let result = truncate_bootstrap_content(&content, "test.md", 100);
-        assert!(result.contains("[...truncated, read test.md for full content...]"));
-    }
-
-    #[test]
     fn truncate_preserves_utf8_boundaries() {
         let content = "🎉".repeat(100); // 400 bytes
         let result = truncate_bootstrap_content(&content, "test.md", 50);

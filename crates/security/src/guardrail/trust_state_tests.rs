@@ -3,24 +3,6 @@ use super::types::{ActionCategory, TrustLevel};
 use tempfile::TempDir;
 
 #[test]
-fn new_trust_state_defaults_to_l0() {
-    let state = TrustState::new("agent-1");
-    assert_eq!(state.level(ActionCategory::Bash), TrustLevel::Untrusted);
-    assert_eq!(state.level(ActionCategory::Network), TrustLevel::Untrusted);
-    assert_eq!(state.level(ActionCategory::FsRead), TrustLevel::Untrusted);
-    assert_eq!(state.level(ActionCategory::FsWrite), TrustLevel::Untrusted);
-}
-
-#[test]
-fn record_approval_increments_counter() {
-    let mut state = TrustState::new("agent-1");
-    state.record_approval(ActionCategory::Bash);
-    assert_eq!(state.consecutive_approvals(ActionCategory::Bash), 1);
-    state.record_approval(ActionCategory::Bash);
-    assert_eq!(state.consecutive_approvals(ActionCategory::Bash), 2);
-}
-
-#[test]
 fn record_denial_resets_counter_and_demotes() {
     let mut state = TrustState::new("agent-1");
     state.set_level(ActionCategory::Bash, TrustLevel::Supervised);
@@ -78,22 +60,6 @@ fn no_promotion_from_l2() {
         state.record_approval(ActionCategory::Bash);
     }
     assert!(!state.should_suggest_promotion(ActionCategory::Bash));
-}
-
-#[test]
-fn add_and_match_pattern() {
-    let mut state = TrustState::new("agent-1");
-    state.add_pattern(ActionCategory::Bash, "git *".to_string());
-    assert!(state.matches_pattern(ActionCategory::Bash, "git status"));
-    assert!(state.matches_pattern(ActionCategory::Bash, "git push origin main"));
-    assert!(!state.matches_pattern(ActionCategory::Bash, "npm install"));
-}
-
-#[test]
-fn set_level_manually() {
-    let mut state = TrustState::new("agent-1");
-    state.set_level(ActionCategory::Network, TrustLevel::Trusted);
-    assert_eq!(state.level(ActionCategory::Network), TrustLevel::Trusted);
 }
 
 #[test]

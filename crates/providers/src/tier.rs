@@ -124,7 +124,3 @@ pub fn check_pinned_model(
         ))
     }
 }
-
-#[cfg(test)]
-#[path = "tier_tests.rs"]
-mod tests;

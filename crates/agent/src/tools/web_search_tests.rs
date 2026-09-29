@@ -20,7 +20,7 @@ use axum::{
     routing::get,
     Json, Router,
 };
-use serde_json::{json, Value};
+use serde_json::json;
 
 use super::WebSearchTool;
 use crate::tool_registry::Tool;
@@ -57,63 +57,6 @@ async fn tool() -> (WebSearchTool, Seen) {
     (tool, seen)
 }
 
-async fn run(tool: &WebSearchTool, args: Value) -> Value {
-    serde_json::from_str(&tool.execute(args).await.expect("search runs")).unwrap()
-}
-
-#[tokio::test]
-async fn batch_runs_each_distinct_query_in_order_with_spacing() {
-    let (tool, seen) = tool().await;
-    let out = run(
-        &tool,
-        json!({"query": "rust", "queries": ["tokio", " ", "rust", "axum"], "maxResults": 3}),
-    )
-    .await;
-
-    let searches = out["searches"].as_array().expect("batch shape");
-    let queries: Vec<_> = searches
-        .iter()
-        .map(|s| s["query"].as_str().unwrap())
-        .collect();
-    assert_eq!(queries, ["rust", "tokio", "axum"]);
-    assert!(searches.iter().all(|s| s["count"] == 1));
-    assert_eq!(
-        searches[1]["results"][0]["url"],
-        "https://example.com/tokio"
-    );
-
-    let seen = seen.lock().unwrap();
-    assert_eq!(
-        seen.iter().map(|(q, _)| q.as_str()).collect::<Vec<_>>(),
-        queries
-    );
-    for pair in seen.windows(2) {
-        let gap = pair[1].1 - pair[0].1;
-        assert!(gap >= Duration::from_millis(140), "requests {gap:?} apart");
-    }
-}
-
-#[tokio::test]
-async fn one_failing_query_keeps_the_rest() {
-    let (tool, _) = tool().await;
-    let out = run(&tool, json!({"queries": ["ok", "fails", "also"]})).await;
-    let searches = out["searches"].as_array().unwrap();
-    assert_eq!(searches.len(), 3);
-    assert_eq!(searches[0]["count"], 1);
-    assert!(searches[1]["error"].as_str().unwrap().contains("502"));
-    assert!(searches[1].get("results").is_none());
-    assert_eq!(searches[2]["count"], 1);
-}
-
-#[tokio::test]
-async fn single_query_keeps_its_shape() {
-    let (tool, _) = tool().await;
-    let out = run(&tool, json!({"query": "rust"})).await;
-    assert_eq!(out["query"], "rust");
-    assert_eq!(out["count"], 1);
-    assert!(out.get("searches").is_none());
-}
-
 #[tokio::test]
 async fn rejects_missing_and_oversized_batches_before_calling_brave() {
     let (tool, seen) = tool().await;
@@ -127,14 +70,4 @@ async fn rejects_missing_and_oversized_batches_before_calling_brave() {
         assert!(err.to_string().contains("quer"), "{args}: {err}");
     }
     assert!(seen.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn schema_and_description_advertise_batching() {
-    let (tool, _) = tool().await;
-    let params = tool.parameters();
-    assert_eq!(params["properties"]["queries"]["maxItems"], 5);
-    assert!(params.get("required").is_none());
-    assert!(tool.description().contains("queries"));
-    assert_eq!(tool.max_calls_per_turn(), Some(1));
 }

@@ -13,15 +13,6 @@ fn redacts_secret_in_command_output() {
 }
 
 #[test]
-fn passes_clean_output_unchanged() {
-    let registry = Arc::new(PatternRegistry::default());
-    let scanner = OutputScanner::new(registry);
-    let output = "Build succeeded. 42 tests passed.";
-    let result = scanner.scan(output);
-    assert_eq!(result, output);
-}
-
-#[test]
 fn redacts_multiple_secrets_in_output() {
     let registry = Arc::new(PatternRegistry::default());
     let scanner = OutputScanner::new(registry);

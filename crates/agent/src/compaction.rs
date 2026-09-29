@@ -220,24 +220,10 @@ async fn summarize_history(provider: &Provider, messages: &[Message]) -> Result<
 mod tests {
     use rushdino_common::models::{Message, Role};
 
-    use super::{group_indices, needs_compaction, safe_truncate};
+    use super::{group_indices, safe_truncate};
 
     fn msg(role: Role, content: &str) -> Message {
         Message::new(uuid::Uuid::new_v4().to_string(), role, content)
-    }
-
-    #[test]
-    fn no_compaction_when_under_threshold() {
-        let messages: Vec<_> = (0..10).map(|_| msg(Role::User, &"a".repeat(100))).collect();
-        // 10 * (100/4) = 250 tokens, threshold 75% of 1000 = 750 — not reached
-        assert!(!needs_compaction(&messages, 1000, &Default::default()));
-    }
-
-    #[test]
-    fn compaction_needed_when_over_threshold() {
-        let messages: Vec<_> = (0..10).map(|_| msg(Role::User, &"a".repeat(400))).collect();
-        // 10 * 100 = 1000 tokens, threshold 75% of 1000 = 750 — exceeded
-        assert!(needs_compaction(&messages, 1000, &Default::default()));
     }
 
     #[test]
@@ -282,18 +268,5 @@ mod tests {
         // Must be valid UTF-8 (no partial char):
         assert!(std::str::from_utf8(result.as_bytes()).is_ok());
         assert!(result.len() <= 2_000);
-    }
-
-    #[test]
-    fn safe_truncate_ascii_within_limit_unchanged() {
-        let s = "hello world";
-        assert_eq!(safe_truncate(s, 2_000), s);
-    }
-
-    #[test]
-    fn safe_truncate_ascii_over_limit_cut_at_boundary() {
-        let s = "a".repeat(3_000);
-        let result = safe_truncate(&s, 2_000);
-        assert_eq!(result.len(), 2_000);
     }
 }

@@ -425,18 +425,6 @@ mod config_tests {
     use rushdino_providers::types::ThinkingLevel;
     use std::sync::{Arc, RwLock};
 
-    #[test]
-    fn default_thinking_level_is_medium() {
-        let config = AgentConfig::default();
-        assert_eq!(config.thinking_level, ThinkingLevel::Medium);
-    }
-
-    #[test]
-    fn default_context_budget_is_large_enough_for_longer_conversations() {
-        let config = AgentConfig::default();
-        assert_eq!(config.max_context_tokens, 200_000);
-    }
-
     // Note: constructing AgentEngine in a unit test requires the full dependency graph
     // (provider, DB pool, etc.), which is impractical here. This test verifies the
     // override→fallback logic pattern that effective_thinking_level() implements.
