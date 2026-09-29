@@ -377,14 +377,29 @@ impl Default for CompactionConfig {
 pub struct PromptConfig {
     /// Local `HH:MM` after which conversations pick up pending changes on their next turn.
     pub epoch_window: String,
+    #[serde(default, deserialize_with = "deserialize_epoch_retention_days")]
+    pub epoch_retention_days: u32,
 }
 
 impl Default for PromptConfig {
     fn default() -> Self {
         Self {
             epoch_window: "04:00".to_owned(),
+            epoch_retention_days: 0,
         }
     }
+}
+
+fn deserialize_epoch_retention_days<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<u32, D::Error> {
+    let days = u32::deserialize(deserializer)?;
+    if days > 36_500 {
+        return Err(serde::de::Error::custom(
+            "epoch_retention_days must be between 0 and 36500",
+        ));
+    }
+    Ok(days)
 }
 
 /// Bootstrap file injection limits for the system prompt.

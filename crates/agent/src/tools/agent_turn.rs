@@ -170,7 +170,7 @@ pub(crate) async fn agent_turn_snapshot(
     ctx: &AgentTurnCtx,
     session_ctx: &SessionToolContext,
 ) -> EpochSnapshot {
-    prompt_snapshot(
+    let mut snapshot = prompt_snapshot(
         &ctx.config,
         ctx.memory.as_ref(),
         ctx.skill_manager.as_ref(),
@@ -178,5 +178,13 @@ pub(crate) async fn agent_turn_snapshot(
         ctx.agent_manager.list(),
         PromptVariant::AgentTurn,
     )
-    .await
+    .await;
+    if let Err(error) = ctx
+        .epochs
+        .with_learning(&mut snapshot, PromptVariant::AgentTurn)
+        .await
+    {
+        tracing::warn!("learning guidance unavailable: {error}");
+    }
+    snapshot
 }

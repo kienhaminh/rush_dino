@@ -210,6 +210,8 @@ struct RootView: View {
             AgentsView(store: store)
         case .workspace(.metrics):
             MetricsView(store: store)
+        case .workspace(.learning):
+            SystemLearningView(store: store)
         case .workspace(.experiments):
             ExperimentsView(store: store)
         case .workspace(.brain):

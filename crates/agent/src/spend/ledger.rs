@@ -494,6 +494,12 @@ async fn project_of(
             .fetch_one(&mut **tx)
             .await?
         }
+        Origin::LearningReview => {
+            sqlx::query_scalar("SELECT id FROM projects WHERE id = ?")
+                .bind(source)
+                .fetch_optional(&mut **tx)
+                .await?
+        }
         Origin::Task => {
             sqlx::query_scalar("SELECT project_id FROM command_tasks WHERE id = ?")
                 .bind(source)

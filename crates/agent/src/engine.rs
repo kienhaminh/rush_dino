@@ -110,6 +110,7 @@ pub struct AgentEngine {
     pub(crate) experiments: Arc<crate::experiments::ExperimentStore>,
     pub(crate) trials: Arc<crate::experiments::TrialStore>,
     pub(crate) suites: Arc<crate::experiments::SuiteStore>,
+    pub(crate) active_learning_reviews: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     pub(crate) trials_dir: std::path::PathBuf,
     inbox_dispatcher: Arc<crate::inbox_dispatcher::InboxDispatcher>,
     inbox_task: std::sync::Mutex<Option<crate::inbox_dispatcher::InboxTask>>,
@@ -298,6 +299,7 @@ impl AgentEngine {
             experiments,
             trials,
             suites,
+            active_learning_reviews: Arc::default(),
             trials_dir,
         })
     }

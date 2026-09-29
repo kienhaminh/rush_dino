@@ -20,6 +20,7 @@ struct SettingsView: View {
                     aiProviders(settings)
                     codingAgents
                     apiKeys(settings)
+                    EpochRetentionSettingsView(store: store)
                     security(settings)
                 }
             }

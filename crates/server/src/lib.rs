@@ -8,6 +8,7 @@ mod codex_oauth;
 pub mod coding_agents;
 pub mod commands;
 pub mod cron_runtime;
+mod epoch_retention;
 #[cfg(target_os = "macos")]
 mod image_artifacts;
 pub mod input_request_gate;
@@ -292,6 +293,23 @@ pub async fn build_app_with_state(
             "/api/projects/:id/library/uploads",
             get(routes::library::uploads).post(routes::library::upload),
         )
+        .route(
+            "/api/learning-lessons",
+            get(routes::learning_reviews::lessons).post(routes::learning_reviews::approve_lesson),
+        )
+        .route(
+            "/api/learning-lessons/:id",
+            axum::routing::delete(routes::learning_reviews::revoke_lesson),
+        )
+        .route(
+            "/api/learning-reviews",
+            get(routes::learning_reviews::list_system)
+                .post(routes::learning_reviews::analyze_system),
+        )
+        .route(
+            "/api/projects/:id/learning-reviews",
+            get(routes::learning_reviews::list).post(routes::learning_reviews::analyze),
+        )
         .route("/api/projects/:id/specs", get(routes::specs::list))
         .route("/api/projects/:id/specs/:slug", get(routes::specs::get))
         .route(
@@ -329,6 +347,10 @@ pub async fn build_app_with_state(
             post(routes::conversations::refresh_epoch),
         )
         .route("/api/epochs", get(routes::epochs::list_epochs))
+        .route(
+            "/api/epochs/retention",
+            get(routes::epoch_retention::preview).post(routes::epoch_retention::cleanup),
+        )
         .route("/api/epochs/:a/diff/:b", get(routes::epochs::diff_epochs))
         .route(
             "/api/experiments",

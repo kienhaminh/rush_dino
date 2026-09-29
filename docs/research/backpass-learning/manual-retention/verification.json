@@ -1,0 +1,48 @@
+{
+  "verifiedAt": "2026-09-29T01:46:14.149502+00:00",
+  "branch": "feat/backpass-learning",
+  "scope": "Manual cleanup button, current status, persisted cleanup result; uncommitted worktree",
+  "checks": {
+    "cargo check --workspace": "pass",
+    "cargo clippy --workspace -- -D warnings": "pass",
+    "cargo test --workspace": {
+      "result": "pass",
+      "passed": 563,
+      "ignored": 2
+    },
+    "focused retention E2E": "pass",
+    "swift test": {
+      "result": "pass",
+      "passed": 108
+    },
+    "native smoke": "pass",
+    "native screenshots": "pass; inspected before dark and after light",
+    "git diff --check": "pass"
+  },
+  "sourceSha256": {
+    "crates/agent/src/epoch/retention.rs": "baf59f3fb075a6753c65c3979bd74541be3d25bd84bd2523ccf52a97bae4472a",
+    "crates/server/src/epoch_retention.rs": "7491c549533073968bfef3749c202f0e93cc56af350cc5bf44674acd0b60e5c8",
+    "crates/server/src/routes/epoch_retention.rs": "6c282d053c0497a0924202932c9706127bfadc72ad4802686ceb7829704e8242",
+    "crates/common/migrations/20260929114500_epoch_retention_state.sql": "7b50564932295f8ff77ffc50db16ff662a1976d7aea24076e69d8be867d39cf1",
+    "crates/server/tests/it/epoch_retention.rs": "39ef6f4a1b3112f470ee1ce120a8333ff857888194dc4f8196a910c6fc903c2a",
+    "macos/Sources/RushDinoCore/APIClient+EpochRetention.swift": "1b6049cec17f22bbfe9b90d02d089bdb32007ffdd201d82e9aed70d07db81255",
+    "macos/Sources/RushDinoMac/AppStore+EpochRetention.swift": "61ec9b760a35d0f89ab26a4b68602b409034d26f1b70496d2ab89a9429c6e1cf",
+    "macos/Sources/RushDinoMac/AppStore+Settings.swift": "5f44b1bec9cdfcf5b4918a842fc7a89d31a7ca3a427a918d0610bdb10a7e1c97",
+    "macos/Sources/RushDinoMac/AppStore.swift": "3b42d0ae11d17a57cebea00bb0b51c235d21bf0af0a063dff95b26f81b4e5041",
+    "macos/Sources/RushDinoMac/Views/EpochRetentionSettingsView.swift": "0d89286102434271ddbb50f63679cad1ead82cb233e34b6243c1082e6e96cacb",
+    "macos/Sources/RushDinoMac/SmokeTest+EpochRetention.swift": "6660317c935f49baa1412db12237574aa40bc1f84d65eab8e8859d24eed0c5d7",
+    "macos/Sources/RushDinoMac/SmokeTest.swift": "40adf8c33ba5a6978757ee5e978a3ec677abbc811ac315e0fcc685526ab57a9f"
+  },
+  "artifactSha256": {
+    "epoch-retention-after.dark.png": "428bb378d3c9e94dc860b70d6408475a44f5b72f34c99bc207437676beee2935",
+    "epoch-retention-before.light.png": "f7c7e8caaf19bb5b9ebaa3a4915568de0a56bf2edd2a7bfbc34ec33819ec0d7b",
+    "epoch-retention.json": "e7410432085b4ad73d126d9503d1ce924ec2c57f259e2f0e131dd87d7a7c7b50",
+    "epoch-retention-before.dark.png": "5618fc2d3d610957f4d505a77215933517981488ee8f9a99b1ef980933bb24a8",
+    "epoch-retention-disabled.dark.png": "760745b497fae7ccdc63bf2345253d89c22d82aada0703216c0d4968703ed06f",
+    "epoch-retention-after.light.png": "feeafc8e99bc3ab0d987a933e6f2a9c3d76318dbe534d4fdeb8ab1fbc9f6b4c4",
+    "PERFORMANCE.md": "234d1782b899ea2418a7a82a4a6a90aff28e8f1ea31ecaaf6cd7edcb0cab44d0",
+    "README.md": "ca5c2f3eeeb86d9bae243c529fcfc85e3b2c294d6c34888851bf45ac40330639",
+    "performance.json": "58bc20f0773e1f27481d0878c225f5f30f7b163033718c9b1966185fbf5016d0",
+    "epoch-retention-disabled.light.png": "67f068d99e0f0cd2722b70e2fb4781ff8103ea69f2574c873341fe8f48aa19b3"
+  }
+}

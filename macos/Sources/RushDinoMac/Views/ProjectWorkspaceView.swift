@@ -119,6 +119,7 @@ struct ProjectWorkspaceView: View {
         VStack(alignment: .leading, spacing: 28) {
             plansSection(project)
             ProjectSpecsSection(store: store, projectID: projectID)
+            ProjectLearningSection(store: store, projectID: projectID)
             activitySection
         }
         .frame(maxWidth: .infinity, alignment: .leading)
