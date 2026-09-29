@@ -30,7 +30,7 @@ Every member is given one personality, once, and `spawn_agents` refuses to creat
 - `curious` (tò mò): looks at everything. Researchers, scouts, analysts.
 - `stern` (nghiêm túc): serious, formal, economical. Security, compliance, accounting.
 
-Make the personality show in the system prompt as a short paragraph about tone, pace and habits, for example how tersely it answers, how much it double-checks, how it reacts to a vague request. The temperament shapes manner, never quality: it must not reduce accuracy, honesty, safety or a required check.
+Make the personality show in the system prompt as a short paragraph about tone, pace and habits, for example how tersely it answers, how much it double-checks, how it reacts to a vague request. The temperament shapes manner, never quality: it must not reduce accuracy, honesty, safety or a required check. The `avatar` skill draws and animates the member from this same trait.
 
 A temperament never changes. `agent_team` `update` can only give one to an older member that has none, and the API refuses to replace one. If a member's personality no longer fits the work, say so and offer to replace the member: with the user's agreement, because it removes the member's workspace, remove it with `agent_delete` and create a new member with `spawn_agents` under a new name and the temperament you now want.
 
@@ -69,3 +69,7 @@ Call `spawn_agents` once per member. It persists a member and makes it available
 Use the canonical member name returned by the tool. Check the returned description, instructions, temperament, tools, skills and inbox setting. A duplicate name is an error: reuse the existing member when suitable, otherwise choose a different name. Never overwrite an existing member or write agent identity files directly to bypass creation checks.
 
 When the user requested creation only, report the member's name and capability. When work is also requested, call `delegate` with the saved name and a bounded task including relevant context, ownership, expected output and completion checks. Keep Main responsible for integrating and checking the result. Do not claim a member has performed work merely because it was created.
+
+## Give the member an avatar
+
+When the user asks for an avatar, picture or animation for the member, and after the member is saved, load the installed `avatar` skill with the member's canonical name. The avatar reads the member's saved `temperament`, description and system prompt with `agent_team` `get`, so nothing is re-described. Report the file paths and the checks it ran. Keep `icon` an emoji; never put a path there. Skip the avatar when it was not requested.

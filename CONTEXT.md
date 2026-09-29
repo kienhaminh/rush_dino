@@ -22,8 +22,12 @@ A worker definition (prompt, model, tools, claim tags) that PMs delegate tasks t
 _Avoid_: Employee, worker
 
 **Temperament**:
-The personality an Agent is given once, when it is created: one primary trait and at most one secondary trait, stored on the Agent, written into its instructions as manner and never as lower quality. It never changes; a different personality means removing the Agent and creating a new one.
+The personality an Agent is given once, when it is created: one primary trait and at most one secondary trait, stored on the Agent, written into its instructions as manner and never as lower quality, and drawn by its Avatar. It never changes; a different personality means removing the Agent and creating a new one.
 _Avoid_: Persona, mood
+
+**Avatar**:
+The drawing (SVG) and 5-second looping animation (Lottie) of a dinosaur Agent, made by the `avatar` skill from the Agent's Temperament and checked by the skill's anatomy script.
+_Avoid_: Icon, profile picture
 
 ### Planning
 
