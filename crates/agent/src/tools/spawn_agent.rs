@@ -86,6 +86,11 @@ impl Tool for SpawnAgentTool {
                     "type": "string",
                     "description": "Optional emoji icon for the agent"
                 },
+                "model_tier": {
+                    "type": "string",
+                    "enum": ["fast", "balanced", "deep"],
+                    "description": "How much capability this agent's work needs. fast: simple or high-volume work. balanced: ordinary work (the usual choice). deep: deep reasoning or complex coding, and costlier. It resolves to a model of the active provider when the agent runs; omit it only to inherit the profile's default model"
+                },
                 "temperament": {
                     "type": "string",
                     "description": "The personality this agent is given once and never changes: one primary trait, optionally followed by a secondary trait after a comma. Choose eager, grumpy, diligent, free-spirited, shy, calm, dreamy, mischievous, curious or stern (Vietnamese names such as 'khó tính' or 'chăm chỉ' also work) to fit the work, and write it into the system prompt"
@@ -139,6 +144,9 @@ impl Tool for SpawnAgentTool {
         let icon = metadata("icon")?;
         let requested_role = metadata("role")?;
         let requested_temperament = metadata("temperament")?;
+        let model_tier = metadata("model_tier")?
+            .map(|tier| crate::team_ops::validate_model_tier(&tier))
+            .transpose()?;
         if description.trim().is_empty() {
             return Err(AppError::Validation(
                 "description must not be empty".to_owned(),
@@ -282,6 +290,7 @@ impl Tool for SpawnAgentTool {
                 inbox_enabled,
                 create,
                 temperament: Some(temperament),
+                model_tier,
                 ..Default::default()
             },
         )?;

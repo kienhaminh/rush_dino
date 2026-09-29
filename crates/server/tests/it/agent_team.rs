@@ -208,6 +208,55 @@ async fn a_chosen_temperament_is_kept_and_never_changed_through_the_api() {
 }
 
 #[tokio::test]
+async fn a_model_tier_is_set_through_the_api_and_reported_with_the_model_it_resolves_to() {
+    let home = std::env::temp_dir().join(format!("rushdino-team-tier-{}", uuid::Uuid::new_v4()));
+    let app = create_test_app(&home).await;
+    let post = |body: Value| send_json(&app, Method::POST, "/api/agents", body);
+
+    let (status, plain) = post(
+        json!({"name": "plain", "description": "Does chores", "systemPrompt": "You do chores."}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        plain.get("modelTier").is_none(),
+        "a new agent inherits the default model"
+    );
+    assert_eq!(plain["modelSource"], "default");
+
+    let (status, created) = post(json!({"name": "thinker", "description": "Reasons hard", "systemPrompt": "You reason.", "modelTier": " Deep "})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(created["modelTier"], "deep");
+    assert_eq!(created["modelSource"], "tier");
+    assert!(created["resolvedModel"]
+        .as_str()
+        .is_some_and(|m| !m.is_empty()));
+
+    let (_, kept) = post(json!({"name": "thinker", "description": "Reasons harder"})).await;
+    assert_eq!(
+        kept["modelTier"], "deep",
+        "an update that names none keeps the tier"
+    );
+
+    for bad in ["", "medium", "deep\nmodel: x"] {
+        let (status, _) =
+            post(json!({"name": "thinker", "description": "x", "modelTier": bad})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad:?}");
+    }
+    let (_, listed) = send_json(&app, Method::GET, "/api/agents", json!({})).await;
+    let thinker = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == "thinker")
+        .unwrap();
+    assert_eq!(thinker["modelTier"], "deep");
+    assert_eq!(thinker["resolvedModel"], created["resolvedModel"]);
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[tokio::test]
 async fn create_rejects_an_existing_agent_id() {
     let home = std::env::temp_dir().join(format!("rushdino-team-dup-{}", uuid::Uuid::new_v4()));
     let app = create_test_app(&home).await;

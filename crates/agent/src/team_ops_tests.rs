@@ -270,3 +270,65 @@ fn a_teammate_saved_before_temperaments_existed_is_left_alone() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// Ways a model tier can go wrong: an unknown tier is stored; an update that names none drops it;
+// a refused change still writes; a new agent gets a tier nobody chose, which would silently move it
+// off the profile's default model.
+
+#[test]
+fn a_model_tier_is_stored_kept_and_validated() {
+    let dir = temp_dir();
+    let manager = AgentManager::new(dir.clone());
+
+    let unchosen = persist_teammate(&manager, persist_input("plain", "Does chores")).unwrap();
+    assert_eq!(
+        unchosen.model_tier, None,
+        "a new agent inherits the profile's default model"
+    );
+
+    let mut deep = persist_input("thinker", "Reasons hard");
+    deep.model_tier = Some(" Deep ".to_owned());
+    assert_eq!(
+        persist_teammate(&manager, deep)
+            .unwrap()
+            .model_tier
+            .as_deref(),
+        Some("deep")
+    );
+    let file = std::fs::read_to_string(dir.join("thinker.md")).unwrap();
+    assert!(file.contains("model_tier: deep\n"), "{file}");
+
+    let mut other_field = persist_input("thinker", "Reasons harder");
+    other_field.system_prompt = String::new();
+    assert_eq!(
+        persist_teammate(&manager, other_field)
+            .unwrap()
+            .model_tier
+            .as_deref(),
+        Some("deep")
+    );
+
+    let mut lighter = persist_input("thinker", "Reasons harder");
+    lighter.model_tier = Some("fast".to_owned());
+    assert_eq!(
+        persist_teammate(&manager, lighter)
+            .unwrap()
+            .model_tier
+            .as_deref(),
+        Some("fast")
+    );
+
+    for bad in ["", "medium", "fast, deep", "fast\nmodel: gpt-4.1"] {
+        let mut input = persist_input("thinker", "Reasons much harder");
+        input.model_tier = Some(bad.to_owned());
+        assert!(persist_teammate(&manager, input).is_err(), "{bad:?}");
+    }
+    let after = manager.get("thinker").unwrap();
+    assert_eq!(
+        (after.model_tier.as_deref(), after.description.as_str()),
+        (Some("fast"), "Reasons harder")
+    );
+    assert_eq!(after.model, None, "a tier never writes a pinned model");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

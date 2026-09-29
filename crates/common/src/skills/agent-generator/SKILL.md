@@ -48,7 +48,17 @@ Use `agent_team` with `action: "list"` to inspect current members and available 
 
 Assign only registered tools needed for the work. Tool names are comma-separated; include `agent_inbox` for inbox work and `read` when attaching file-based skills. A code-inspection member might use `read, glob, grep, agent_inbox`; a member asked to edit local files may also need `write, edit, bash`. Tool availability and runtime approval gates still apply. Do not give every tool by default or invent tool names.
 
-Attach only installed skills that match the specialty. Read their SKILL.md files to confirm fit. If a new skill is necessary, use the installed skill-creator workflow first, then attach its actual installed name. Leave skills out when none is needed. Inherit the active model; do not pin a model or change provider configuration.
+Attach only installed skills that match the specialty. Read their SKILL.md files to confirm fit. If a new skill is necessary, use the installed skill-creator workflow first, then attach its actual installed name. Leave skills out when none is needed. Do not change provider configuration.
+
+## Choose a model tier
+
+Set `model_tier` for every member from the work it owns, not from its temperament. The tier is resolved to a concrete model of the provider profile that is active when the member runs, so it stays right when the model or the provider changes. Call `agent_team` `list` first: its `model_tiers` shows what each tier means on this machine now.
+
+- `balanced`: the usual choice for ordinary work such as summaries, edits, searches and coordination.
+- `fast`: simple or high-volume work where speed and cost matter more than depth, such as classification, formatting or polling.
+- `deep`: deep reasoning or complex coding, long chains of dependent decisions, or hard debugging. It is the costliest tier, so use it only when the work needs it.
+
+Pin an exact model name only when the user names one, with `agent_team` `update` and `model`; it is checked against the active provider and wins over the tier. Tell the user which model the tier resolved to (the returned `model_choice`) and how it is billed: per token on an API key, against the plan's quota on a sign-in. Never quote a dollar figure for a sign-in profile. The tier can change later with `agent_team` `update` and `model_tier` (`null` inherits the profile's default model). To justify a change, run a Trial whose Variants differ only in model and let the user decide; do not escalate a tier on your own.
 
 ## Create and verify
 
@@ -61,12 +71,13 @@ Call `spawn_agents` once per member. It persists a member and makes it available
   "system_prompt": "You are Pocket Rex, a precise dinosaur teammate. Inspect the assigned code changes. Own only the requested review scope. Report demonstrable defects with file locations, impact and supporting evidence. State checks performed and unresolved limits. Return findings to Main; ask Main for missing context that blocks the review.",
   "icon": "🦖",
   "temperament": "khó tính, chăm chỉ",
+  "model_tier": "balanced",
   "tools": "read, glob, grep, agent_inbox",
   "inbox_enabled": true
 }
 ```
 
-Use the canonical member name returned by the tool. Check the returned description, instructions, temperament, tools, skills and inbox setting. A duplicate name is an error: reuse the existing member when suitable, otherwise choose a different name. Never overwrite an existing member or write agent identity files directly to bypass creation checks.
+Use the canonical member name returned by the tool. Check the returned description, instructions, temperament, model tier, tools, skills and inbox setting. A duplicate name is an error: reuse the existing member when suitable, otherwise choose a different name. Never overwrite an existing member or write agent identity files directly to bypass creation checks.
 
 When the user requested creation only, report the member's name and capability. When work is also requested, call `delegate` with the saved name and a bounded task including relevant context, ownership, expected output and completion checks. Keep Main responsible for integrating and checking the result. Do not claim a member has performed work merely because it was created.
 

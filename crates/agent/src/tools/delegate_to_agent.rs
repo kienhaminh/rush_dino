@@ -236,13 +236,12 @@ impl Tool for DelegateToAgentTool {
         });
 
         // --- Per-agent model override ---
-        let child_config = if template.model.is_some() {
-            AgentConfig {
-                model_override: template.model.clone(),
+        let child_config = match crate::model_choice::model_override(&template, &self.provider) {
+            Some(model) => AgentConfig {
+                model_override: Some(model),
                 ..self.config.clone()
-            }
-        } else {
-            self.config.clone()
+            },
+            None => self.config.clone(),
         };
 
         // --- Per-agent workspace isolation ---
@@ -591,6 +590,7 @@ mod tests {
                 inbox_enabled: false,
                 claim_tags: None,
                 temperament: None,
+                model_tier: None,
                 sandbox_policy: None,
             })
             .unwrap();

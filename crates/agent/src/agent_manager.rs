@@ -24,6 +24,11 @@ pub struct AgentTemplate {
     /// overrides the engine's default model for this agent's requests.
     #[serde(default)]
     pub model: Option<String>,
+    /// How much capability this agent's work needs: "fast", "balanced" or "deep". It resolves to a
+    /// concrete model of the active provider profile when a turn starts. A pinned `model` wins
+    /// over it; with neither, the agent uses the profile's default model.
+    #[serde(default)]
+    pub model_tier: Option<String>,
     /// Whether this agent should auto-consume inter-agent inbox messages.
     #[serde(default)]
     pub inbox_enabled: bool,
@@ -81,6 +86,7 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
     let mut skills: Option<String> = None;
     let mut color: Option<String> = None;
     let mut model: Option<String> = None;
+    let mut model_tier: Option<String> = None;
     let mut inbox_enabled: Option<bool> = None;
     let mut claim_tags: Option<String> = None;
     let mut temperament: Option<String> = None;
@@ -97,6 +103,7 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
                 "skills" => skills = Some(value),
                 "color" => color = Some(value),
                 "model" => model = Some(value),
+                "model_tier" => model_tier = Some(value).filter(|v| !v.is_empty()),
                 "inbox_enabled" => inbox_enabled = Some(value == "true"),
                 "claim_tags" => claim_tags = Some(value),
                 "temperament" => temperament = Some(value).filter(|v| !v.is_empty()),
@@ -116,6 +123,7 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
         skills,
         color,
         model,
+        model_tier,
         inbox_enabled: inbox_enabled.unwrap_or(false),
         claim_tags,
         temperament,
@@ -272,6 +280,9 @@ impl AgentManager {
         }
         if let Some(model) = &template.model {
             content.push_str(&format!("model: {}\n", model));
+        }
+        if let Some(model_tier) = &template.model_tier {
+            content.push_str(&format!("model_tier: {}\n", model_tier));
         }
         if template.inbox_enabled {
             content.push_str("inbox_enabled: true\n");

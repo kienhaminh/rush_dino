@@ -57,6 +57,18 @@ pub fn validate_temperament(value: &str) -> Result<String> {
     Ok(text.to_owned())
 }
 
+/// A model tier is one of the names in [`ModelTier`], stored in its canonical lower case.
+pub fn validate_model_tier(value: &str) -> Result<String> {
+    rushdino_providers::ModelTier::parse(value)
+        .map(|tier| tier.as_str().to_owned())
+        .ok_or_else(|| {
+            AppError::Validation(
+                "model_tier must be fast (simple, high-volume work), balanced (ordinary work) or deep (deep reasoning or complex coding)"
+                    .to_owned(),
+            )
+        })
+}
+
 /// The one rule for changing a personality: an agent is given one once and keeps it. Asking again
 /// for the same value is harmless; asking for another is refused. A different personality means
 /// removing the agent and creating a new one.
@@ -85,6 +97,9 @@ pub struct PersistTeammateInput {
     /// The personality to assign. Omitted on create, a stable default is assigned; omitted on
     /// update, the existing one is kept. An agent that has one can never be given another.
     pub temperament: Option<String>,
+    /// The capability tier to use: fast, balanced or deep. Omitted, the existing tier is kept, and
+    /// a new agent inherits the profile's default model.
+    pub model_tier: Option<String>,
     /// Create only: fail instead of overwriting an agent with the same id.
     pub create: bool,
 }
@@ -151,6 +166,7 @@ pub fn persist_teammate(
         ("icon", &input.icon),
         ("claim_tags", &input.claim_tags),
         ("temperament", &input.temperament),
+        ("model_tier", &input.model_tier),
     ] {
         if value
             .as_ref()
@@ -196,6 +212,12 @@ pub fn persist_teammate(
             .or_else(|| Some(DEFAULT_TEAM_TOOLS.to_owned())),
     };
 
+    let model_tier = match input.model_tier.as_deref() {
+        Some(raw) => Some(validate_model_tier(raw)?),
+        None => existing
+            .as_ref()
+            .and_then(|teammate| teammate.model_tier.clone()),
+    };
     let current = existing
         .as_ref()
         .and_then(|teammate| teammate.temperament.as_deref());
@@ -221,6 +243,7 @@ pub fn persist_teammate(
             .or_else(|| existing.as_ref().and_then(|t| t.skills.clone())),
         color: existing.as_ref().and_then(|t| t.color.clone()),
         model: existing.as_ref().and_then(|t| t.model.clone()),
+        model_tier,
         inbox_enabled: input
             .inbox_enabled
             .unwrap_or_else(|| existing.as_ref().map(|t| t.inbox_enabled).unwrap_or(true)),

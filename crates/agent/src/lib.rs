@@ -33,6 +33,7 @@ pub mod knowledge_graph;
 pub mod library;
 pub mod memory;
 pub mod memory_bootstrap;
+pub mod model_choice;
 mod project_checkpoint;
 pub mod project_requests;
 pub mod project_scope;

@@ -286,13 +286,16 @@ pub fn build_engine_deps(
             safety.clone(),
             project_team.clone(),
         ));
-        r.register(AgentTeamTool::new(
-            agent_manager_c2.clone(),
-            weak_registry.clone(),
-            skills.clone(),
-            safety.clone(),
-            project_team.clone(),
-        ));
+        r.register(
+            AgentTeamTool::new(
+                agent_manager_c2.clone(),
+                weak_registry.clone(),
+                skills.clone(),
+                safety.clone(),
+                project_team.clone(),
+            )
+            .with_provider(provider.clone()),
+        );
         r
     });
 

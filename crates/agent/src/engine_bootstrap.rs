@@ -168,6 +168,7 @@ mod tests {
             inbox_enabled: false,
             claim_tags: None,
             temperament: None,
+            model_tier: None,
             sandbox_policy: None,
         }];
         let msg = system_message(&config, &memory, vec![], &session_ctx, &agents);

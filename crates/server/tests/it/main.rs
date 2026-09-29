@@ -37,6 +37,7 @@ mod metrics;
 mod metrics_bottlenecks;
 mod metrics_compare;
 mod model_switch_context;
+mod model_tiers;
 mod pause_deadline;
 mod plan_run_admission_epoch;
 mod project_caps;
