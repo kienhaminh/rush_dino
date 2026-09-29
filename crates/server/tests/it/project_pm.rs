@@ -661,16 +661,31 @@ async fn interrupted_tool_effects_are_not_blindly_replayed() {
     let calls: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM messages WHERE conversation_id=? AND role='assistant' AND tool_calls LIKE '%call_project_checkpoint_write%'"
     ).bind(&pm).fetch_one(h.state.pool().as_ref()).await.expect("persisted tool round");
-    let results: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM messages WHERE id IN ('call_project_checkpoint_write','call_project_checkpoint_input')"
-    ).fetch_one(h.state.pool().as_ref()).await.expect("tool round results");
     assert_eq!(calls, 1);
+    let encoded_calls: String = sqlx::query_scalar(
+        "SELECT tool_calls FROM messages WHERE conversation_id=? AND role='assistant' AND tool_calls LIKE '%call_project_checkpoint_write%'"
+    ).bind(&pm).fetch_one(h.state.pool().as_ref()).await.expect("checkpoint tool calls");
+    let tool_calls: Vec<rushdino_common::models::ToolCall> =
+        serde_json::from_str(&encoded_calls).expect("stored tool calls");
+    assert_eq!(tool_calls.len(), 2);
+    assert_eq!(tool_calls[0].name, "write");
+    assert_eq!(tool_calls[1].name, "request_user_input");
+    let tool_ids = [&tool_calls[0].id, &tool_calls[1].id];
+    assert_ne!(tool_ids[0], tool_ids[1]);
+    let results: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE conversation_id=? AND id IN (?,?)")
+            .bind(&pm)
+            .bind(tool_ids[0])
+            .bind(tool_ids[1])
+            .fetch_one(h.state.pool().as_ref())
+            .await
+            .expect("tool round results");
     assert_eq!(results, 0, "the input blocks the tool-result checkpoint");
     evidence.record(
         "checkpoint.before_stop",
         json!({
             "runId": run_id, "pendingInput": pending, "toolRounds": calls,
-            "recordedResults": results, "file": "written-before-input"
+            "recordedResults": results, "toolIds": tool_ids, "file": "written-before-input"
         }),
     );
 
@@ -715,8 +730,8 @@ async fn interrupted_tool_effects_are_not_blindly_replayed() {
         "recovery replayed a write whose outcome was unknown"
     );
     let unknown: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM messages WHERE conversation_id=? AND id IN ('call_project_checkpoint_write','call_project_checkpoint_input') AND role='tool' AND content LIKE '%tool_error:interrupted%'"
-    ).bind(&pm).fetch_one(reopened.state.pool().as_ref()).await.expect("unknown tool outcomes");
+        "SELECT COUNT(*) FROM messages WHERE conversation_id=? AND id IN (?,?) AND role='tool' AND content LIKE '%tool_error:interrupted%'"
+    ).bind(&pm).bind(tool_ids[0]).bind(tool_ids[1]).fetch_one(reopened.state.pool().as_ref()).await.expect("unknown tool outcomes");
     assert_eq!(unknown, 2);
     let inputs: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE conversation_id=? AND id=?")
