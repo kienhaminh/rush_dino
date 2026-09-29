@@ -50,9 +50,8 @@ use sqlx::SqlitePool;
 use support::{
     assert_error, free_port, head_commit,
     process::{
-        add_conversation, admit, admit_checks, call, configure, create_project, developer_dir,
-        launch, rid, scrub, settle, sh, sha, supervisor_binary, verification_settled, wait_run,
-        Task,
+        admit, admit_checks, call, configure, create_project, developer_dir, launch, rid, scrub,
+        settle, sh, sha, supervisor_binary, verification_settled, wait_run, Task,
     },
     start_isolated_server, Evidence, Http, IsolatedServer, PROVIDER_KEY,
 };
@@ -152,19 +151,25 @@ fn tool_results(llm: &Llm, objective: &str) -> Vec<String> {
         .iter()
         .filter(|body| {
             body["messages"].as_array().is_some_and(|all| {
-                all.iter().any(|m| {
-                    m["role"] == "user"
-                        && m["content"]
-                            .as_str()
-                            .is_some_and(|c| objective_of(c) == objective)
-                })
+                all.iter()
+                    .rev()
+                    .find(|m| m["role"] == "user")
+                    .is_some_and(|m| {
+                        m["role"] == "user"
+                            && m["content"]
+                                .as_str()
+                                .is_some_and(|c| objective_of(c) == objective)
+                    })
             })
         })
         .max_by_key(|body| body["messages"].as_array().map_or(0, Vec::len))
         .unwrap_or_else(|| panic!("no llm request for {objective}"));
-    last["messages"]
-        .as_array()
-        .unwrap()
+    let messages = last["messages"].as_array().unwrap();
+    let start = messages
+        .iter()
+        .rposition(|message| message["role"] == "user")
+        .unwrap();
+    messages[start..]
         .iter()
         .filter(|m| m["role"] == "tool")
         .map(|m| m["content"].as_str().unwrap_or_default().to_owned())
@@ -510,11 +515,11 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
     let db = SqlitePool::connect(&format!("sqlite://{}", home.join("data.db").display()))
         .await
         .expect("observe db");
-    let (alpha, ws, _) = create_project(&http, "alpha", &project).await;
+    let (alpha, ws) = create_project(&http, "alpha", &project).await;
     let beta_dir = root.join("beta");
     std::fs::create_dir_all(&beta_dir).unwrap();
-    let (beta, _, beta_c) = create_project(&http, "beta", &beta_dir).await;
-    let other = admit(&http, &beta, &beta_c, "idle").await;
+    let (beta, _) = create_project(&http, "beta", &beta_dir).await;
+    let other = admit(&http, &beta, "idle").await;
     wait_run(&http, &other.run).await;
     let mut frames_seen: Vec<Value> = Vec::new();
 
@@ -537,7 +542,6 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
     let mut socket = desktop_socket(port).await;
 
     // --- A09 through the agent: one tool call, a failed child caught by the script.
-    let a09_conversation = add_conversation(&http, &alpha, "a09").await;
     let shell = format!("echo key={PROVIDER_KEY}; echo boom >&2; exit 3");
     let objective = json!([
         {"tool": "command", "arguments": {"commandId": "exec.script", "contractVersion": 1,
@@ -545,7 +549,7 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
             "arguments": {"source": A09_JS, "input": {"workspaceId": ws, "shell": shell}}}},
     ])
     .to_string();
-    let a09 = admit(&http, &alpha, &a09_conversation, &objective).await;
+    let a09 = admit(&http, &alpha, &objective).await;
     assert_eq!(wait_run(&http, &a09.run).await["state"], "completed");
     let accepted: Value =
         serde_json::from_str(&tool_results(&llm, &objective)[0]).expect("tool envelope");
@@ -701,7 +705,7 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
     assert_eq!(child_command["parentSpanId"], script_id.as_str());
     for span in [&script_span, &child_span, script_command, child_command] {
         assert_eq!(span["projectId"], alpha.as_str(), "{span}");
-        assert_eq!(span["conversationId"], a09_conversation.as_str(), "{span}");
+        assert_eq!(span["conversationId"], "desktop", "{span}");
         assert_eq!(span["epochId"], json!(epoch), "{span}");
     }
     for event in &a09_events {
@@ -840,7 +844,6 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
 
     // --- A verified task: lifecycle states and verifications in the feed and the trace.
     std::fs::write(project.join("h16-state.txt"), "draft\n").unwrap();
-    let verified_conversation = add_conversation(&http, &alpha, "verified").await;
     let ready = json!({
         "id": "ready",
         "criterion": format!("the state file says ready {CHECK_CANARY}"),
@@ -850,8 +853,7 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
         "env": {"H16_CANARY": CHECK_CANARY},
         "timeoutMs": 30_000,
     });
-    let (status, admitted) =
-        admit_checks(&http, &alpha, &verified_conversation, json!([ready]), None).await;
+    let (status, admitted) = admit_checks(&http, &alpha, json!([ready]), None).await;
     assert_eq!(status, 202, "{admitted}");
     let verified = Task {
         id: admitted["data"]["taskId"].as_str().unwrap().to_owned(),
@@ -1025,11 +1027,7 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
         assert_eq!(process["parentSpanId"], id, "{process}");
         for span in [&span, command, process] {
             assert_eq!(span["projectId"], alpha.as_str(), "{span}");
-            assert_eq!(
-                span["conversationId"],
-                verified_conversation.as_str(),
-                "{span}"
-            );
+            assert_eq!(span["conversationId"], "desktop", "{span}");
             assert_eq!(span["epochId"], json!(vepoch), "{span}");
         }
     }
@@ -1047,8 +1045,7 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
     frames_seen.extend(frames_until(&mut socket, &verified.id, tail).await);
 
     // --- Stop visibility: requested and cleaning up before confirmed stopped.
-    let stop_conversation = add_conversation(&http, &alpha, "stop").await;
-    let stop = admit(&http, &alpha, &stop_conversation, "idle").await;
+    let stop = admit(&http, &alpha, "idle").await;
     wait_run(&http, &stop.run).await;
     let sh = stop.http(port);
     let (status, started) = launch(
@@ -1099,8 +1096,7 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
     frames_seen.extend(frames_until(&mut socket, &stop.id, last_stop_cursor).await);
 
     // --- Unknown: a corrupt journal across a restart; no replay, only reconciliation.
-    let unknown_conversation = add_conversation(&http, &alpha, "unknown").await;
-    let unknown = admit(&http, &alpha, &unknown_conversation, "idle").await;
+    let unknown = admit(&http, &alpha, "idle").await;
     wait_run(&http, &unknown.run).await;
     let tick = project.join("out/h16-tick.txt");
     let (status, started) = launch(
@@ -1226,8 +1222,7 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
     .fetch_one(&db)
     .await
     .unwrap();
-    let burst_conversation = add_conversation(&http, &alpha, "burst").await;
-    let burst = admit(&http, &alpha, &burst_conversation, "idle").await;
+    let burst = admit(&http, &alpha, "idle").await;
     wait_run(&http, &burst.run).await;
     let dropped: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM runtime_logs WHERE target = 'tracing' AND message LIKE 'trace % dropped%'",

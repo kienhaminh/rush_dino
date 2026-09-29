@@ -42,16 +42,25 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
     /// Per-Project overrides; nil falls back to the `[limits]` default.
     public let dailyUsdCap: Double?
     public let dailyTokensCap: Int?
+    public let pmAgentId: String?
+    public let pmState: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, description, path, planCount, folders, createdAt, updatedAt, dailyUsdCap, dailyTokensCap
+        case id, name, description, path, planCount, folders, createdAt, updatedAt
+        case dailyUsdCap, dailyTokensCap, pmAgentId, pmState
     }
+}
+
+public struct ProjectPMStatus: Decodable, Sendable {
+    public let agentId: String?
+    public let state: String
+    public let error: String?
 }
 
 public struct ProjectDetail: Decodable, Identifiable, Sendable {
     public let project: ProjectSummary
     public let plans: [PlanSummary]
-    /// Conversations bound to this project, newest first.
+    /// Historical conversations associated with this project, newest first.
     public let conversations: [ConversationSummary]
     /// Recent runs in those conversations, whether or not a Plan exists.
     public let activity: [ProjectActivity]
@@ -103,24 +112,6 @@ public struct ProjectActivityExecutions: Decodable, Hashable, Sendable {
     public let failed: Int
     public let unknown: Int
     public let cleanupUnconfirmed: Int
-}
-
-public enum ProjectConversationPicker {
-    /// The project's most recently updated bound conversation.
-    public static func pick(projectID: String, from conversations: [ConversationSummary]) -> String? {
-        conversations
-            .filter { $0.projectID == projectID }
-            .max { ($0.updatedAt ?? "") < ($1.updatedAt ?? "") }?
-            .id
-    }
-}
-
-public struct CreateProjectConversationRequest: Encodable, Sendable {
-    public let title: String?
-
-    public init(title: String? = nil) {
-        self.title = title
-    }
 }
 
 public struct CreateProjectRequest: Encodable, Sendable {

@@ -45,9 +45,9 @@ use sqlx::SqlitePool;
 use support::{
     assert_error, cli_env, free_port, head_commit,
     process::{
-        add_conversation, admit, admit_with, call, configure, create_project, developer_dir,
-        get_exec, launch, lines, rid, scrub, sdk_path, settle, sh, sha, supervisor_binary,
-        supervisor_pids, tool, wait_exec, wait_run, Task, OUTPUT_MAX,
+        admit, admit_with, call, configure, create_project, developer_dir, get_exec, launch, lines,
+        rid, scrub, sdk_path, settle, sh, sha, supervisor_binary, supervisor_pids, tool, wait_exec,
+        wait_run, Task, OUTPUT_MAX,
     },
     start_isolated_server, Evidence, Http, PROVIDER_KEY,
 };
@@ -321,23 +321,22 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     let db = SqlitePool::connect(&format!("sqlite://{}", home.join("data.db").display()))
         .await
         .expect("observe db");
-    let (alpha, ws, _) = create_project(&http, "alpha", &project).await;
+    let (alpha, ws) = create_project(&http, "alpha", &project).await;
     let beta_dir = root.join("beta");
     std::fs::create_dir_all(&beta_dir).unwrap();
-    let (beta, _, beta_c) = create_project(&http, "beta", &beta_dir).await;
+    let (beta, _) = create_project(&http, "beta", &beta_dir).await;
     let mut tokens: Vec<String> = Vec::new();
     let mut cessation: Vec<Value> = Vec::new();
-    let fresh = |title: &'static str, limits: Option<Value>| {
+    let fresh = |_title: &'static str, limits: Option<Value>| {
         let http = &http;
         let alpha = alpha.clone();
         async move {
-            let conversation = add_conversation(http, &alpha, title).await;
-            let task = admit_with(http, &alpha, &conversation, "idle", limits).await;
+            let task = admit_with(http, &alpha, "idle", limits).await;
             assert_eq!(wait_run(http, &task.run).await["state"], "completed");
             task
         }
     };
-    let other = admit(&http, &beta, &beta_c, "idle").await;
+    let other = admit(&http, &beta, "idle").await;
     wait_run(&http, &other.run).await;
     let oh = other.http(port);
     tokens.push(other.token.clone());
@@ -1062,8 +1061,8 @@ async fn sessions_take_input_and_every_trigger_stops_all_descendants() {
     let gamma_dir = root.join("gamma");
     std::fs::create_dir_all(gamma_dir.join("out")).unwrap();
     let gamma_dir = gamma_dir.canonicalize().unwrap();
-    let (gamma, gamma_ws, gamma_c) = create_project(&http, "gamma", &gamma_dir).await;
-    let g = admit(&http, &gamma, &gamma_c, "idle").await;
+    let (gamma, gamma_ws) = create_project(&http, "gamma", &gamma_dir).await;
+    let g = admit(&http, &gamma, "idle").await;
     wait_run(&http, &g.run).await;
     let gh = g.http(port);
     tokens.push(g.token.clone());

@@ -14,10 +14,15 @@ public struct AgentSummary: Decodable, Identifiable, Hashable, Sendable {
     public let inboxEnabled: Bool
     public let dataCapable: Bool
     public let claimTags: String?
+    public let projectID: String?
+    public let projectName: String?
+    public let teamRole: String?
+    public let managerAgentID: String?
     public let health: ItemHealth
 
     enum CodingKeys: String, CodingKey {
         case id, name, emoji, workspace, description, tools, inboxEnabled, dataCapable, claimTags
+        case projectID = "projectId", projectName, teamRole, managerAgentID = "managerAgentId"
     }
 
     public init(from decoder: Decoder) throws {
@@ -31,6 +36,10 @@ public struct AgentSummary: Decodable, Identifiable, Hashable, Sendable {
         inboxEnabled = try container.decode(Bool.self, forKey: .inboxEnabled)
         dataCapable = try container.decode(Bool.self, forKey: .dataCapable)
         claimTags = try container.decodeIfPresent(String.self, forKey: .claimTags)
+        projectID = try container.decodeIfPresent(String.self, forKey: .projectID)
+        projectName = try container.decodeIfPresent(String.self, forKey: .projectName)
+        teamRole = try container.decodeIfPresent(String.self, forKey: .teamRole)
+        managerAgentID = try container.decodeIfPresent(String.self, forKey: .managerAgentID)
         health = try ItemHealth(from: decoder)
     }
 }
@@ -133,7 +142,7 @@ public struct RegisteredToolItem: Decodable, Hashable, Identifiable, Sendable {
         RegisteredToolItem(name: "image", description: "Generate or inspect images"),
         RegisteredToolItem(name: "plan", description: "Create or inspect background plans"),
         RegisteredToolItem(name: "spawn_agent", description: "Spawn a sub-agent to perform tasks"),
-        RegisteredToolItem(name: "delegate_to_agent", description: "Delegate tasks to another agent"),
+        RegisteredToolItem(name: "delegate", description: "Delegate tasks to another agent"),
         RegisteredToolItem(name: "memory_search", description: "Search agent memories"),
         RegisteredToolItem(name: "memory_write", description: "Save notes to memory"),
     ]

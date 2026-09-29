@@ -9,6 +9,7 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
     public var role: ChatRole
     public var content: String
     public var createdAt: String?
+    public var projectId: String?
     /// Calls an assistant message asked for; their results follow as tool messages.
     public var toolCalls: [ToolCallInfo]?
     /// Set on tool messages streamed live over the socket.
@@ -20,18 +21,21 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
         content: String,
         id: String = UUID().uuidString,
         createdAt: String? = nil,
+        projectId: String? = nil,
         liveStep: ToolStep? = nil
     ) {
         self.id = id
         self.role = role
         self.content = content
         self.createdAt = createdAt
+        self.projectId = projectId
         self.liveStep = liveStep
     }
 
     enum CodingKeys: String, CodingKey {
         case id, role, content
         case createdAt = "created_at"
+        case projectId
         case toolCalls = "tool_calls"
         case traceId
     }
@@ -51,6 +55,7 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
         content = try RichContent.markdown(of: rich ?? nil)
             ?? container.decodeIfPresent(String.self, forKey: .content) ?? ""
         createdAt = try container.decodeIfPresent(String.self, forKey: .createdAt)
+        projectId = try container.decodeIfPresent(String.self, forKey: .projectId)
         toolCalls = try? container.decodeIfPresent([ToolCallInfo].self, forKey: .toolCalls)
         traceId = try container.decodeIfPresent(String.self, forKey: .traceId)
     }

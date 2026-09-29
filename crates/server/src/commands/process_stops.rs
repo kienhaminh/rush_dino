@@ -52,7 +52,10 @@ impl CommandService {
         let rows = sqlx::query(
             "SELECT e.id, e.task_id, e.deadline_at, t.state AS task_state, t.deadline_at AS task_deadline, \
              g.revoked_at, EXISTS(SELECT 1 FROM conversations c WHERE c.id = t.conversation_id \
-                AND c.project_id = t.project_id) AS bound, \
+                AND c.project_id = t.project_id) OR EXISTS( \
+               SELECT 1 FROM runtime_run_projects p WHERE p.run_id=t.run_id \
+                    AND p.project_id=t.project_id AND p.origin_conversation_id=t.conversation_id \
+             ) AS bound, \
              EXISTS(SELECT 1 FROM command_approvals a WHERE a.task_id = e.task_id \
                 AND a.request_id = e.request_id AND a.state = 'revoked') AS withdrawn \
              FROM command_executions e JOIN command_tasks t ON t.id = e.task_id \

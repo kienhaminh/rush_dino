@@ -21,6 +21,7 @@ pub mod memory_search;
 pub mod memory_write;
 pub mod plan;
 pub mod present_message;
+pub mod project;
 pub mod request_user_input;
 pub mod session_tools;
 pub mod spawn_agent;

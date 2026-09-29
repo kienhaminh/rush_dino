@@ -352,11 +352,29 @@ impl SessionToolContext {
     }
 
     pub fn for_teammate(&self, allowed: &[&str]) -> Self {
+        self.for_agent(allowed, false, false)
+    }
+
+    pub fn for_project_pm(&self, allowed: &[&str]) -> Self {
+        self.for_agent(allowed, true, true)
+    }
+
+    pub fn for_project_specialist(&self, allowed: &[&str]) -> Self {
+        self.for_agent(allowed, false, true)
+    }
+
+    fn for_agent(&self, allowed: &[&str], pm: bool, project: bool) -> Self {
         let mut pool = self.tools.clone();
         if let Some(external) = &self.external {
             pool.extend(external.enabled_external_tools());
         }
-        pool.retain(|tool| !crate::tools::agent_team::MAIN_ONLY_TOOLS.contains(&tool.name()));
+        pool.retain(|tool| {
+            let name = tool.name();
+            (!crate::tools::agent_team::MAIN_ONLY_TOOLS.contains(&name)
+                || (pm && matches!(name, "spawn_agents" | "agent_team")))
+                && (!project
+                    || !crate::tools::agent_team::PROJECT_TEAM_BLOCKED_TOOLS.contains(&name))
+        });
         let mut scoped = Self::scoped(&pool, allowed).with_jev(self.jev.clone());
         scoped.tool_metrics = self.tool_metrics.clone();
         scoped

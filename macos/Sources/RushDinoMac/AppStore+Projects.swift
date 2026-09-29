@@ -1,8 +1,7 @@
 import Foundation
 import RushDinoCore
 
-/// Project workspace state. Projects and plans load independently;
-/// request IDs drop stale responses when the selection changes mid-flight.
+/// Project workspace state; request IDs drop stale responses when the selection changes mid-flight.
 extension AppStore {
     func openProject(_ id: String) {
         selection = .project(id)
@@ -16,39 +15,31 @@ extension AppStore {
         }
     }
 
-    /// Selects the project's bound conversation, creating one on first use.
-    func openProjectConversation(_ project: ProjectSummary) async {
-        guard let api else { return }
-        let known = conversations + (projectDetail?.conversations ?? [])
-        if let id = ProjectConversationPicker.pick(projectID: project.id, from: known) {
-            selectConversation(id: id)
-            return
-        }
+    func askMainAboutProject(_ project: ProjectSummary, prompt: String) async {
+        guard let api, !projectCommandPending else { return }
+        revealMainChat()
         projectCommandPending = true
         defer { projectCommandPending = false }
         do {
-            let created = try await api.createProjectConversation(projectID: project.id, title: project.name)
-            await reloadConversations()
-            selectConversation(id: created.id)
+            if project.pmAgentId == nil || project.pmState?.lowercased() == "failed" {
+                let status = try await api.ensureProjectPM(projectID: project.id)
+                if status.state.lowercased() == "failed", let error = status.error {
+                    projectError = error
+                }
+            }
+            var link = URLComponents()
+            link.scheme = "rushdino"
+            link.host = "projects"
+            link.path = "/\(project.id)"
+            guard let url = link.url else { return }
+            let name = project.name.replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "[", with: "\\[")
+                .replacingOccurrences(of: "]", with: "\\]")
+                .replacingOccurrences(of: "\n", with: " ")
+            askInMainChat("[\(name)](\(url.absoluteString))\n\n\(prompt)", projectID: project.id)
         } catch {
-            projectError = "Could not open the project conversation: \(error.localizedDescription)"
+            projectError = "Could not send the project request: \(error.localizedDescription)"
         }
-    }
-
-    /// Sends `prompt` in the project's conversation, opening it first. If the
-    /// socket never connects, the prompt stays in the composer.
-    func askInProjectChat(_ project: ProjectSummary, prompt: String) async {
-        await openProjectConversation(project)
-        guard selectedConversation?.projectID == project.id else { return }
-        let conversationID = selectedConversationID
-        composerText = prompt
-        var attempts = 0
-        while socket == nil || chatBusy || isSending, attempts < 50 {
-            attempts += 1
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        guard selectedConversationID == conversationID, composerText == prompt else { return }
-        sendMessage()
     }
 
     func loadProjects() async {
@@ -79,7 +70,8 @@ extension AppStore {
     }
 
     func loadProjectDetail(_ id: String) async {
-        guard let api else { return }
+        guard let api, !Task.isCancelled,
+              case .project(let currentID) = selection, currentID == id else { return }
         let requestID = UUID()
         projectDetailRequestID = requestID
         selectedProjectID = id
@@ -94,26 +86,17 @@ extension AppStore {
             projectPlans = detail.plans
             projectDetailLoading = false
             projectError = nil
+            if let specs = try? await api.getSpecs(projectID: id) {
+                guard !Task.isCancelled,
+                      requestID == projectDetailRequestID,
+                      case .project(let currentID) = selection,
+                      currentID == id else { return }
+                projectSpecs[id] = specs
+            }
         } catch {
             guard !Task.isCancelled, requestID == projectDetailRequestID else { return }
             projectDetailLoading = false
             projectError = "Could not load project details."
-        }
-    }
-
-    func loadProjectPlans(_ id: String) async {
-        guard let api else { return }
-        do {
-            let response = try await api.getProjectPlans(id)
-            guard !Task.isCancelled,
-                  case .project(let currentID) = selection,
-                  currentID == id else { return }
-            projectPlans = response.items
-            if let detail = projectDetail, detail.id == id {
-                projectDetail = ProjectDetail(project: detail.project, plans: response.items)
-            }
-        } catch {
-            // Non-fatal background refresh
         }
     }
 
@@ -127,6 +110,10 @@ extension AppStore {
             projectCommandPending = false
             await loadProjects()
             openProject(created.id)
+            await askMainAboutProject(
+                created,
+                prompt: "Initialize the assigned Project Manager for this Project. Read the Project instructions, folders, and Library, then report when you are ready."
+            )
             return created
         } catch {
             projectCommandPending = false
@@ -168,6 +155,7 @@ extension AppStore {
                 projectPlans = []
                 selection = .workspace(.chat)
             }
+            projectSpecs[id] = nil
             await loadProjects()
             return true
         } catch {

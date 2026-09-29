@@ -54,9 +54,9 @@ use sqlx::SqlitePool;
 use support::{
     assert_error, cli_env, free_port, head_commit,
     process::{
-        add_conversation, admit, call, configure, create_project, developer_dir, digest_tree,
-        get_exec, launch, lines, prepares, read_stream, rid, scrub, sdk_path, settle, sh, sha,
-        supervisor_binary, supervisor_dirs, supervisor_pids, tool, wait_exec, wait_run, OUTPUT_MAX,
+        admit, call, configure, create_project, developer_dir, digest_tree, get_exec, launch,
+        lines, prepares, read_stream, rid, scrub, sdk_path, settle, sh, sha, supervisor_binary,
+        supervisor_dirs, supervisor_pids, tool, wait_exec, wait_run, OUTPUT_MAX,
     },
     serve, start_server, write_home, Evidence, Http, PROVIDER_KEY,
 };
@@ -116,19 +116,25 @@ fn tool_results(llm: &Llm, objective: &str) -> Vec<String> {
         .iter()
         .filter(|body| {
             body["messages"].as_array().is_some_and(|all| {
-                all.iter().any(|m| {
-                    m["role"] == "user"
-                        && m["content"]
-                            .as_str()
-                            .is_some_and(|c| objective_of(c) == objective)
-                })
+                all.iter()
+                    .rev()
+                    .find(|m| m["role"] == "user")
+                    .is_some_and(|m| {
+                        m["role"] == "user"
+                            && m["content"]
+                                .as_str()
+                                .is_some_and(|c| objective_of(c) == objective)
+                    })
             })
         })
         .max_by_key(|body| body["messages"].as_array().map_or(0, Vec::len))
         .unwrap_or_else(|| panic!("no llm request for {objective}"));
-    last["messages"]
-        .as_array()
-        .unwrap()
+    let messages = last["messages"].as_array().unwrap();
+    let start = messages
+        .iter()
+        .rposition(|message| message["role"] == "user")
+        .unwrap();
+    messages[start..]
         .iter()
         .filter(|m| m["role"] == "tool")
         .map(|m| m["content"].as_str().unwrap_or_default().to_owned())
@@ -352,26 +358,23 @@ async fn processes_launch_contained_once_with_durable_handles() {
         .await
         .expect("observe db");
 
-    let (alpha, ws, alpha_c1) = create_project(&http, "alpha", &project).await;
-    let alpha_c2 = add_conversation(&http, &alpha, "alpha agent").await;
-    let alpha_c3 = add_conversation(&http, &alpha, "alpha legacy").await;
+    let (alpha, ws) = create_project(&http, "alpha", &project).await;
     let other_dir = root.join("other");
     std::fs::create_dir_all(&other_dir).unwrap();
-    let (beta, beta_ws, beta_c1) = create_project(&http, "beta", &other_dir).await;
-    let t = admit(&http, &alpha, &alpha_c1, "idle").await;
-    let b = admit(&http, &beta, &beta_c1, "idle").await;
+    let (beta, beta_ws) = create_project(&http, "beta", &other_dir).await;
+    let t = admit(&http, &alpha, "idle").await;
+    let b = admit(&http, &beta, "idle").await;
     for task in [&t, &b] {
         assert_eq!(wait_run(&http, &task.run).await["state"], "completed");
     }
     let (th, bh) = (t.http(port), b.http(port));
     let mut tokens = vec![t.token.clone(), b.token.clone()];
     // Each box runs under its own task.
-    let fresh = |title: &'static str| {
+    let fresh = |_title: &'static str| {
         let http = &http;
         let alpha = alpha.clone();
         async move {
-            let conversation = add_conversation(http, &alpha, title).await;
-            let task = admit(http, &alpha, &conversation, "idle").await;
+            let task = admit(http, &alpha, "idle").await;
             assert_eq!(wait_run(http, &task.run).await["state"], "completed");
             task
         }
@@ -534,7 +537,7 @@ async fn processes_launch_contained_once_with_durable_handles() {
         {"tool": "command", "arguments": {"commandId": "exec.process", "contractVersion": 1, "requestId": "agent-check-1", "arguments": http_args.clone()}},
     ])
     .to_string();
-    let agent_task = admit(&http, &alpha, &alpha_c2, &objective).await;
+    let agent_task = admit(&http, &alpha, &objective).await;
     assert_eq!(wait_run(&http, &agent_task.run).await["state"], "completed");
     let via_agent: Value =
         serde_json::from_str(&tool_results(&llm, &objective)[0]).expect("tool envelope");
@@ -876,7 +879,7 @@ async fn processes_launch_contained_once_with_durable_handles() {
             assert_eq!(hidden["error"]["message"], absent["error"]["message"]);
         }
     }
-    let same_project = admit(&http, &alpha, &alpha_c3, "idle").await;
+    let same_project = admit(&http, &alpha, "idle").await;
     wait_run(&http, &same_project.run).await;
     let (status, hidden) = get_exec(&same_project.http(port), &long_id, json!({})).await;
     assert_eq!(status, 404, "another task in the same project: {hidden}");
@@ -1290,8 +1293,7 @@ async fn processes_launch_contained_once_with_durable_handles() {
         {"tool": "coding_agent", "arguments": {"agent": "claude", "prompt": "write legacy.txt"}},
     ])
     .to_string();
-    let legacy_conversation = add_conversation(&http, &alpha, "alpha bash").await;
-    let legacy_task = admit(&http, &alpha, &legacy_conversation, &legacy).await;
+    let legacy_task = admit(&http, &alpha, &legacy).await;
     wait_run(&http, &legacy_task.run).await;
     let legacy_results = tool_results(&llm, &legacy);
     ev.record("box5.legacy", "agent", json!({"results": legacy_results}));
@@ -1312,7 +1314,7 @@ async fn processes_launch_contained_once_with_durable_handles() {
                 "protocolVersion": 1, "commandId": "exec.task", "contractVersion": 1, "requestId": rid(),
                 "arguments": {
                     "projectId": alpha,
-                    "conversationId": add_conversation(&http, &alpha, "alpha budget").await,
+                    "conversationId": "desktop",
                     "objective": "idle", "mode": "reasoning", "limits": {"maxAdmissions": 4},
                 },
             }),
@@ -1436,8 +1438,8 @@ async fn processes_launch_contained_once_with_durable_handles() {
         );
         let spare_server = start_server(&spare_home, config).await;
         let spare_http = Http::new(spare_port, Some(SECRET));
-        let (p, w, c) = create_project(&spare_http, case, &spare_project).await;
-        let task = admit(&spare_http, &p, &c, "idle").await;
+        let (p, w) = create_project(&spare_http, case, &spare_project).await;
+        let task = admit(&spare_http, &p, "idle").await;
         wait_run(&spare_http, &task.run).await;
         if case == "modified" {
             let mut bytes = std::fs::read(&copy).unwrap();

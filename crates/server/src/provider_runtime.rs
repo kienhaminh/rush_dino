@@ -198,6 +198,7 @@ pub async fn refresh_runtime_from_disk(
     runtime: &RuntimeState,
     mcp_manager: Option<&McpManager>,
 ) -> Result<()> {
+    let _refresh = runtime.refresh_lock.lock().await;
     let config = Arc::new(AppConfig::load_from_path(runtime.config_path())?);
     let mut credentials =
         CredentialsConfig::load_from_path(runtime.credentials_path())?.with_env_fallbacks();
@@ -344,6 +345,10 @@ pub async fn refresh_runtime_from_disk(
                 mgr.register_into(&engine_inner.tool_registry);
             }
             let engine = Arc::new(engine_inner);
+            if let Some(previous) = runtime.engine_opt() {
+                previous.stop_background_work().await;
+            }
+            engine.start_background_work();
             let _ = background_spans.set(rushdino_agent::tracing::SpanOpener::new(
                 engine.trace_store().clone(),
                 engine.trace_identity(),
@@ -360,6 +365,9 @@ pub async fn refresh_runtime_from_disk(
             runtime.update_available(config, engine, knowledge_graph_service, status);
         }
         Err(err) => {
+            if let Some(previous) = runtime.engine_opt() {
+                previous.stop_background_work().await;
+            }
             runtime.set_graph_profile(None);
             status.unavailable_error = Some(err.to_string());
             tracing::warn!("runtime refresh unavailable: {err}");

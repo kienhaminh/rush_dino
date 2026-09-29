@@ -23,6 +23,7 @@ pub struct RuntimeConfigPaths {
 }
 
 pub struct RuntimeState {
+    pub(crate) refresh_lock: tokio::sync::Mutex<()>,
     // Held by every background owner, so dispatch ownership outlives the HTTP router.
     orchestration: Arc<crate::orchestration::OrchestrationService>,
     engine: Arc<ArcSwapOption<AgentEngine>>,
@@ -63,6 +64,7 @@ impl RuntimeState {
         orchestration: Arc<crate::orchestration::OrchestrationService>,
     ) -> Self {
         Self {
+            refresh_lock: tokio::sync::Mutex::new(()),
             orchestration,
             engine: Arc::new(ArcSwapOption::new(None)),
             config: Arc::new(ArcSwap::new(initial_config)),

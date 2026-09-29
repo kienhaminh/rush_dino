@@ -163,18 +163,27 @@ async fn prompt_cache_history_uses_reported_per_call_usage_and_caps_points() {
     let pool = support::server::open_db(home.path()).await;
 
     let other = api
-        .post("/api/conversations", json!({"title":"Other"}))
+        .post(
+            "/api/conversations",
+            json!({"source":"mobile", "title":"Other"}),
+        )
         .await;
     let empty = api
-        .post("/api/conversations", json!({"title":"Empty"}))
+        .post(
+            "/api/conversations",
+            json!({"source":"mobile", "title":"Empty"}),
+        )
         .await;
     let cap = api
-        .post("/api/conversations", json!({"title":"Capped"}))
+        .post(
+            "/api/conversations",
+            json!({"source":"mobile", "title":"Capped"}),
+        )
         .await;
     let invalid = api
         .post(
             "/api/conversations",
-            json!({"title":"Invalid cache reports"}),
+            json!({"source":"mobile", "title":"Invalid cache reports"}),
         )
         .await;
     let other_id = other["id"].as_str().expect("other conversation id");

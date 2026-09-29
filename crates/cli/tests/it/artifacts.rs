@@ -161,26 +161,14 @@ impl Task {
     }
 }
 
-async fn create_project(http: &Http, name: &str) -> (String, String) {
+async fn create_project(http: &Http, name: &str) -> String {
     let (status, project) = http.post("/api/projects", &json!({"name": name})).await;
     assert!(status == 200 || status == 201, "{project}");
     let id = project["id"].as_str().expect("project id").to_owned();
-    let conversation = add_conversation(http, &id, name).await;
-    (id, conversation)
+    id
 }
 
-async fn add_conversation(http: &Http, project: &str, title: &str) -> String {
-    let (status, conversation) = http
-        .post(
-            &format!("/api/projects/{project}/conversations"),
-            &json!({"title": title}),
-        )
-        .await;
-    assert_eq!(status, 201, "{conversation}");
-    conversation["id"].as_str().unwrap().to_owned()
-}
-
-async fn admit(http: &Http, project: &str, conversation: &str, objective: &str) -> Task {
+async fn admit(http: &Http, project: &str, objective: &str) -> Task {
     let (status, admitted) = http
         .post(
             "/api/commands/v1/tasks",
@@ -191,7 +179,7 @@ async fn admit(http: &Http, project: &str, conversation: &str, objective: &str) 
                 "requestId": rid(),
                 "arguments": {
                     "projectId": project,
-                    "conversationId": conversation,
+                    "conversationId": "desktop",
                     "objective": objective,
                     "mode": "reasoning",
                 },
@@ -388,16 +376,13 @@ async fn artifacts_are_immutable_scoped_bounded_and_recoverable() {
         .await
         .expect("observe db");
 
-    let (alpha, alpha_c1) = create_project(&http, "alpha").await;
-    let alpha_c2 = add_conversation(&http, &alpha, "alpha second").await;
-    let alpha_c3 = add_conversation(&http, &alpha, "alpha quota").await;
-    let alpha_c4 = add_conversation(&http, &alpha, "alpha race").await;
-    let (beta, beta_c1) = create_project(&http, "beta").await;
-    let a = admit(&http, &alpha, &alpha_c1, "idle").await;
-    let c = admit(&http, &alpha, &alpha_c2, "idle").await;
-    let d = admit(&http, &alpha, &alpha_c3, "idle").await;
-    let e = admit(&http, &alpha, &alpha_c4, "idle").await;
-    let b = admit(&http, &beta, &beta_c1, "idle").await;
+    let alpha = create_project(&http, "alpha").await;
+    let beta = create_project(&http, "beta").await;
+    let a = admit(&http, &alpha, "idle").await;
+    let c = admit(&http, &alpha, "idle").await;
+    let d = admit(&http, &alpha, "idle").await;
+    let e = admit(&http, &alpha, "idle").await;
+    let b = admit(&http, &beta, "idle").await;
     for task in [&a, &b, &c, &d, &e] {
         assert_eq!(wait_run(&http, &task.run).await["state"], "completed");
     }
@@ -962,8 +947,7 @@ async fn artifacts_are_immutable_scoped_bounded_and_recoverable() {
         {"commandId": "catalog.list", "contractVersion": 1, "arguments": {"availableOnly": false}},
     ])
     .to_string();
-    let alpha_c5 = add_conversation(&http, &alpha, "alpha tool").await;
-    let t = admit(&http, &alpha, &alpha_c5, &calls).await;
+    let t = admit(&http, &alpha, &calls).await;
     assert_eq!(wait_run(&http, &t.run).await["state"], "completed");
     let results = tool_results(&llm, &calls);
     ev.record("A01.tool", "tool", json!(results));

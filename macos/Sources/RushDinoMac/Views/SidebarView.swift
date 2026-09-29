@@ -18,7 +18,7 @@ struct SidebarView: View {
         List {
             Section {
                 SidebarRow(selected: chatSelected) {
-                    store.selectConversation(id: AppStore.defaultDesktopConversationID)
+                    store.openMainChat()
                 } label: {
                     Label {
                         HStack {

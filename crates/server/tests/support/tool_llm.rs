@@ -4,7 +4,10 @@
 //! per step, and a signed server wired to it.
 use std::{
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
 };
 
 use axum::{
@@ -20,12 +23,34 @@ use rushdino_common::{
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
+use tokio::sync::Notify;
 
-use super::signed::{serve, Signed};
+use super::signed::{OwnedServer, Signed};
 
 const SECRET: &str = "tool-llm-operator-secret";
 
 pub type Requests = Arc<Mutex<Vec<Value>>>;
+
+#[derive(Default)]
+pub struct ProviderBarrier {
+    started: Notify,
+    release: Notify,
+    consumed: AtomicBool,
+}
+
+impl ProviderBarrier {
+    pub async fn wait_for_request(&self) {
+        self.started.notified().await;
+    }
+
+    pub fn release(&self) {
+        self.release.notify_one();
+    }
+
+    async fn wait_until_released(&self) {
+        self.release.notified().await;
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct Llm {
@@ -38,12 +63,32 @@ pub struct Llm {
     pub call_id: Arc<Mutex<Option<String>>>,
     /// Requests whose system prompt contains this text get HTTP 429.
     pub rate_limit_system_with: Arc<Mutex<Option<String>>>,
+    pause_request: Arc<Mutex<Option<(String, Arc<ProviderBarrier>)>>>,
+}
+
+impl Llm {
+    pub fn pause_request_containing(&self, marker: &str) -> Arc<ProviderBarrier> {
+        let barrier = Arc::new(ProviderBarrier::default());
+        *self.pause_request.lock().unwrap() = Some((marker.to_owned(), barrier.clone()));
+        barrier
+    }
+
+    fn release_paused_request(&self) {
+        if let Some((_, barrier)) = self.pause_request.lock().unwrap().as_ref() {
+            barrier.release();
+        }
+    }
 }
 
 fn text(content: &str) -> String {
     let chunk =
         json!({"choices": [{"index": 0, "delta": {"content": content}, "finish_reason": "stop"}]});
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
+    let usage = json!({"choices": [], "usage": {
+        "prompt_tokens": 12,
+        "completion_tokens": 3,
+        "total_tokens": 15
+    }});
+    format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
 }
 
 /// A Plan node answers with its instructions; the Verifier cites them.
@@ -102,13 +147,38 @@ async fn recorded_reply(llm: Llm, body: Value) -> String {
     let requests = llm.requests.clone();
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
     requests.lock().unwrap().push(body);
+    let barrier = llm
+        .pause_request
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|(marker, barrier)| {
+            (messages
+                .iter()
+                .any(|message| message.to_string().contains(marker))
+                && !barrier.consumed.swap(true, Ordering::AcqRel))
+            .then(|| barrier.clone())
+        });
+    if let Some(barrier) = barrier {
+        barrier.started.notify_one();
+        barrier.wait_until_released().await;
+    }
     let last = messages.last().cloned().unwrap_or_default();
-    let call: Option<Value> = next_step(&messages).or_else(|| {
-        (last["role"] == "user")
-            .then(|| json_in(&last))
-            .flatten()
-            .filter(|request| request.get("steps").is_none())
-    });
+    let content = last["content"].as_str().unwrap_or_default();
+    let checkpoint_request = last["role"] == "user" && content.contains("PM_CHECKPOINT_MULTI_TOOL");
+    let call: Option<Value> = if checkpoint_request {
+        Some(json!({"calls": [
+            {"id": "call_project_checkpoint_write", "tool": "write", "args": {"path": "checkpoint-effect.txt", "content": "written-before-input"}},
+            {"id": "call_project_checkpoint_input", "tool": "request_user_input", "args": {"kind": "question", "prompt": "Confirm the change", "name": "approved", "type": "text", "required": true}}
+        ]}))
+    } else {
+        next_step(&messages).or_else(|| {
+            (last["role"] == "user")
+                .then(|| json_in(&last))
+                .flatten()
+                .filter(|request| request.get("steps").is_none())
+        })
+    };
     let fixed_id = llm.call_id.lock().unwrap().clone();
     let chunk = match call {
         Some(call) => {
@@ -122,7 +192,7 @@ async fn recorded_reply(llm: Llm, body: Value) -> String {
                 .map(|(index, call)| {
                     json!({
                         "index": index,
-                        "id": fixed_id.clone().unwrap_or_else(|| format!("call_{}", uuid::Uuid::new_v4().simple())),
+                        "id": call["id"].as_str().map(str::to_owned).or_else(|| fixed_id.clone()).unwrap_or_else(|| format!("call_{}", uuid::Uuid::new_v4().simple())),
                         "type": "function",
                         "function": {"name": call["tool"], "arguments": call["args"].to_string()},
                     })
@@ -135,7 +205,12 @@ async fn recorded_reply(llm: Llm, body: Value) -> String {
             json!({"choices": [{"index": 0, "delta": {"content": "done"}, "finish_reason": "stop"}]})
         }
     };
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
+    let usage = json!({"choices": [], "usage": {
+        "prompt_tokens": 12,
+        "completion_tokens": 3,
+        "total_tokens": 15
+    }});
+    format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
 }
 
 fn json_in(message: &Value) -> Option<Value> {
@@ -166,6 +241,8 @@ pub struct ToolHarness {
     pub requests: Requests,
     pub llm: Llm,
     pub state: rushdino_server::AppState,
+    app_server: OwnedServer,
+    llm_server: OwnedServer,
 }
 
 impl ToolHarness {
@@ -182,7 +259,7 @@ impl ToolHarness {
     ) -> Self {
         let recorded = Llm::default();
         let requests = recorded.requests.clone();
-        let llm = serve(
+        let llm_server = OwnedServer::start(
             Router::new()
                 .route("/v1/chat/completions", post(recorded_llm))
                 .with_state(recorded.clone()),
@@ -196,7 +273,7 @@ impl ToolHarness {
             provider_kind: Provider::Ollama,
             auth_method: AuthMethod::None,
             default_model: "recorded".to_owned(),
-            base_url: Some(llm),
+            base_url: Some(llm_server.base.clone()),
         }];
         config.default_profile_id = Some("recorded".to_owned());
         config.security.hmac_auth_enabled = true;
@@ -207,26 +284,44 @@ impl ToolHarness {
         };
         credentials(&mut secrets);
         let (app, state) = super::build_test_app_with_state(home, config, secrets).await;
+        let app_server = OwnedServer::start(app).await;
         Self {
-            api: Signed::new(serve(app).await, SECRET),
+            api: Signed::new(app_server.base.clone(), SECRET),
             requests,
             llm: recorded,
             state,
+            app_server,
+            llm_server,
         }
     }
 
-    /// Runs one turn that calls `tool` and returns what the tool gave the model.
-    pub async fn tool(&self, conversation: &str, tool: &str, args: Value) -> String {
-        self.turn(conversation, json!({"tool": tool, "args": args}))
+    pub async fn stop(mut self) {
+        if let Some(engine) = self.state.engine_opt() {
+            engine.stop_background_work().await;
+        }
+        self.llm.release_paused_request();
+        self.app_server.stop().await;
+        self.llm_server.stop().await;
+    }
+
+    pub async fn tool(&self, project_pm: &str, tool: &str, args: Value) -> String {
+        self.tool_request(project_pm, tool, args).await.0
+    }
+
+    pub async fn tool_request(&self, project_pm: &str, tool: &str, args: Value) -> (String, Value) {
+        let request = self
+            .turn(project_pm, json!({"tool": tool, "args": args}))
             .await;
-        let requests = self.requests.lock().unwrap();
-        requests
-            .last()
-            .and_then(|request| request["messages"].as_array())
-            .and_then(|all| all.iter().rev().find(|m| m["role"] == "tool"))
-            .and_then(|m| m["content"].as_str())
-            .expect("tool result")
-            .to_owned()
+        let result = request["messages"]
+            .as_array()
+            .expect("tool request messages")
+            .iter()
+            .rev()
+            .find(|message| message["role"] == "tool")
+            .and_then(|message| message["content"].as_str())
+            .expect("tool result from this run")
+            .to_owned();
+        (result, request)
     }
 
     /// Runs one turn whose single response makes every call in `calls`; returns
@@ -289,15 +384,29 @@ impl ToolHarness {
             .collect()
     }
 
-    async fn turn(&self, conversation: &str, message: Value) {
+    async fn turn(&self, project_pm: &str, message: Value) -> Value {
         let message = message.to_string();
+        let project_id: Option<String> = if project_pm == "desktop" {
+            None
+        } else {
+            sqlx::query_scalar("SELECT project_id FROM project_pm WHERE agent_id = ?")
+                .bind(project_pm)
+                .fetch_optional(self.state.pool().as_ref())
+                .await
+                .expect("resolve Project PM owner")
+        };
+        assert!(
+            project_pm == "desktop" || project_id.is_some(),
+            "unknown Project PM {project_pm}"
+        );
+        let request_start = self.requests.lock().unwrap().len();
+        let mut payload = json!({"message": message, "conversationId": "desktop"});
+        if let Some(project_id) = project_id {
+            payload["projectId"] = json!(project_id);
+        }
         let (status, run) = self
             .api
-            .call(
-                Method::POST,
-                "/api/runs",
-                Some(json!({"message": message, "conversationId": conversation})),
-            )
+            .call(Method::POST, "/api/runs", Some(payload))
             .await;
         assert!(status.is_success(), "{run}");
         let id = run["id"].as_str().expect("run id");
@@ -308,20 +417,31 @@ impl ToolHarness {
             ))
             .await;
         assert_eq!(waited["state"], "completed", "{waited}");
+        let requests = self.requests.lock().unwrap();
+        let request = requests[request_start..]
+            .iter()
+            .rev()
+            .find(|request| {
+                let Some(all) = request["messages"].as_array() else {
+                    return false;
+                };
+                all.iter()
+                    .rfind(|entry| entry["role"] == "user")
+                    .is_some_and(|entry| entry["content"] == message)
+                    && all.last().is_some_and(|entry| entry["role"] == "tool")
+            })
+            .expect("provider request with the current tool result")
+            .clone();
+        request
     }
 
     pub async fn create_project(&self, name: &str) -> (String, String) {
-        let project = self.api.post("/api/projects", json!({"name": name})).await["id"]
+        let project = self.api.post("/api/projects", json!({"name": name})).await;
+        let project_id = project["id"].as_str().expect("project id").to_owned();
+        let pm_agent_id = project["pmAgentId"]
             .as_str()
-            .expect("project id")
+            .expect("Project PM id")
             .to_owned();
-        let conversation = self
-            .api
-            .post(&format!("/api/projects/{project}/conversations"), json!({}))
-            .await["id"]
-            .as_str()
-            .expect("conversation id")
-            .to_owned();
-        (project, conversation)
+        (project_id, pm_agent_id)
     }
 }

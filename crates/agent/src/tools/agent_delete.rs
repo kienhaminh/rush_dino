@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use crate::{
     agent_manager::AgentManager,
+    project_team::ProjectTeam,
     safety::{ItemKind, Safety},
     team_ops::normalize_agent_name,
     tool_registry::Tool,
@@ -15,11 +16,20 @@ use crate::{
 pub struct AgentDeleteTool {
     manager: Arc<AgentManager>,
     safety: Arc<Safety>,
+    project_team: Arc<ProjectTeam>,
 }
 
 impl AgentDeleteTool {
-    pub fn new(manager: Arc<AgentManager>, safety: Arc<Safety>) -> Self {
-        Self { manager, safety }
+    pub fn new(
+        manager: Arc<AgentManager>,
+        safety: Arc<Safety>,
+        project_team: Arc<ProjectTeam>,
+    ) -> Self {
+        Self {
+            manager,
+            safety,
+            project_team,
+        }
     }
 }
 
@@ -55,6 +65,14 @@ impl Tool for AgentDeleteTool {
             return Err(AppError::NotFound(format!(
                 "unknown agent: {name}; use agent_team action=list to find a member"
             )));
+        }
+        if self.project_team.project_of_pm(&name).await?.is_some() {
+            return Err(AppError::Conflict(format!(
+                "cannot delete assigned Project PM {name} without reassignment"
+            )));
+        }
+        if self.project_team.owner_of(&name).await?.is_some() {
+            self.project_team.remove_specialist(&name).await?;
         }
         self.manager.delete(&name)?;
         self.safety.auto_pause.reset(ItemKind::Agent, &name).await?;

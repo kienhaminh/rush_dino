@@ -49,6 +49,17 @@ impl Scheduler {
             json!([{"slug": "login", "revision": 1, "outOfScope": ["AC-3"]}]),
         )
         .await;
+        let template_context: Option<(String, Option<String>)> = sqlx::query_as(
+            "SELECT project_id, agent_id FROM work_project_context WHERE work_id = ?",
+        )
+        .bind(&template)
+        .fetch_optional(&db)
+        .await
+        .expect("template Project context");
+        assert_eq!(
+            template_context,
+            Some((project.clone(), Some(conversation.clone())))
+        );
         Self {
             h,
             db,
@@ -269,6 +280,16 @@ async fn a_plan_store_outage_leaves_the_receipt_for_the_next_tick() {
     let resumed = s.receipt(&job, &run).await;
     evidence.record("released.receipt", resumed.clone());
     assert!(resumed["planId"].is_string(), "{resumed}");
+    let scheduled_context: (String, Option<String>) =
+        sqlx::query_as("SELECT project_id, agent_id FROM work_project_context WHERE work_id = ?")
+            .bind(resumed["planId"].as_str().expect("scheduled plan id"))
+            .fetch_one(&s.db)
+            .await
+            .expect("scheduled Plan Project context");
+    assert_eq!(
+        scheduled_context,
+        (s.project.clone(), Some(s.conversation.clone()))
+    );
     evidence.write(
         "cron_reconcile_plan_store_outage",
         "cron_reconcile::a_plan_store_outage_leaves_the_receipt_for_the_next_tick",

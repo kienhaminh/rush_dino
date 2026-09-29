@@ -6,6 +6,7 @@ use futures::{SinkExt, StreamExt};
 use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
+use tokio::{sync::oneshot, task::JoinHandle};
 use tokio_tungstenite::{
     connect_async,
     tungstenite::{client::IntoClientRequest, Message},
@@ -16,6 +17,50 @@ pub async fn serve(app: Router) -> String {
     let addr = listener.local_addr().expect("addr");
     tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
     format!("http://{addr}")
+}
+
+pub struct OwnedServer {
+    pub base: String,
+    shutdown: Option<oneshot::Sender<()>>,
+    task: Option<JoinHandle<()>>,
+}
+
+impl OwnedServer {
+    pub async fn start(app: Router) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let (shutdown, stopped) = oneshot::channel();
+        let task = tokio::spawn(async move {
+            axum::serve(listener, app)
+                .with_graceful_shutdown(async {
+                    let _ = stopped.await;
+                })
+                .await
+                .expect("serve");
+        });
+        Self {
+            base: format!("http://{addr}"),
+            shutdown: Some(shutdown),
+            task: Some(task),
+        }
+    }
+
+    pub async fn stop(&mut self) {
+        if let Some(shutdown) = self.shutdown.take() {
+            let _ = shutdown.send(());
+        }
+        if let Some(task) = self.task.take() {
+            task.await.expect("server task");
+        }
+    }
+}
+
+impl Drop for OwnedServer {
+    fn drop(&mut self) {
+        if let Some(shutdown) = self.shutdown.take() {
+            let _ = shutdown.send(());
+        }
+    }
 }
 
 pub fn authorization(secret: &str, method: &str, path: &str, body: &[u8]) -> String {
@@ -131,11 +176,20 @@ impl Signed {
             .await
             .expect("send chat");
         let reply = tokio::time::timeout(Duration::from_secs(20), async {
+            let mut accepted_run = None;
             while let Some(Ok(frame)) = socket.next().await {
                 let Message::Text(text) = frame else { continue };
                 let payload: Value = serde_json::from_str(&text).unwrap_or_default();
                 match payload["type"].as_str() {
-                    Some("assistant_message") if payload.get("plan_id").is_none() => {
+                    Some("run_accepted") => {
+                        accepted_run = payload["run_id"].as_str().map(str::to_owned);
+                    }
+                    Some("assistant_message")
+                        if payload.get("plan_id").is_none()
+                            && accepted_run
+                                .as_deref()
+                                .is_some_and(|run| payload["run_id"] == run) =>
+                    {
                         return payload;
                     }
                     Some("error") => panic!("chat failed: {payload}"),

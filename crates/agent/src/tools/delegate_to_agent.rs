@@ -66,6 +66,7 @@ pub(crate) fn parse_tool_list(tools: &Option<String>) -> Vec<String> {
 }
 
 pub struct DelegateToAgentTool {
+    pub project_team: Arc<crate::project_team::ProjectTeam>,
     pub agent_manager: Arc<AgentManager>,
     pub provider: Arc<Provider>,
     pub config: AgentConfig,
@@ -147,6 +148,25 @@ impl Tool for DelegateToAgentTool {
             .agent_manager
             .get(agent_name)
             .ok_or_else(|| AppError::Agent(format!("unknown agent: {agent_name}")))?;
+        let project =
+            crate::project_scope::current().and_then(|scope| scope.project_id().map(str::to_owned));
+        let member = self.project_team.owner_of(agent_name).await?;
+        if let Some(member) = &member {
+            if member.role == "pm" {
+                return Err(AppError::Validation(
+                    "Use project dispatch to send work to a Project PM".into(),
+                ));
+            }
+            if project.as_deref() != Some(member.project_id.as_str()) {
+                return Err(AppError::Validation(
+                    "Project specialist is outside the current Project".into(),
+                ));
+            }
+        } else if project.is_some() {
+            return Err(AppError::Validation(
+                "Create a specialist in this Project before delegating to it".into(),
+            ));
+        }
 
         if self.safety.kill_switch.engaged() {
             return Err(crate::safety::halted());
@@ -175,18 +195,45 @@ impl Tool for DelegateToAgentTool {
         })?;
         let binding = self
             .epochs
-            .conversation_binding(caller)
+            .conversation_binding(if project.is_some() {
+                &parent_ctx.actor_id
+            } else {
+                caller
+            })
             .await?
             .ok_or_else(|| {
                 AppError::Validation(format!("conversation {caller} has no bound epoch"))
             })?;
-        let (epoch, variant) = (binding.epoch, binding.variant);
+        let (mut epoch, variant) = (binding.epoch, binding.variant);
+        let conv_id_str = agent_name.to_lowercase().replace(' ', "-");
+        self.conversation
+            .create_agent_conversation_with_id(
+                &conv_id_str,
+                &format!("{agent_name}: {}", title_from(task)),
+            )
+            .await?;
+        if project.is_some() && epoch.agent_prompt(agent_name).is_none() {
+            let mut snapshot = epoch.snapshot.clone();
+            snapshot.agents.push(crate::epoch::EpochAgent {
+                name: template.name.clone(),
+                system_prompt: template.system_prompt.clone(),
+            });
+            snapshot.agents.sort_by(|a, b| a.name.cmp(&b.name));
+            epoch = self
+                .epochs
+                .rebind_conversation(&conv_id_str, variant, snapshot)
+                .await?;
+        }
 
         // --- Per-agent tool scoping ---
         // Parse the template's `tools` field and create a filtered SessionToolContext.
         let allowed = parse_tool_list(&template.tools);
         let refs: Vec<&str> = allowed.iter().map(String::as_str).collect();
-        let scoped_ctx = Arc::new(session_ctx.for_teammate(&refs));
+        let scoped_ctx = Arc::new(if project.is_some() {
+            session_ctx.for_project_specialist(&refs)
+        } else {
+            session_ctx.for_teammate(&refs)
+        });
 
         // --- Per-agent model override ---
         let child_config = if template.model.is_some() {
@@ -222,6 +269,12 @@ impl Tool for DelegateToAgentTool {
                     self.task_memory.load_task_log(agent_name),
                 ),
                 ("Parent Context", parent_ctx.parent_context.clone()),
+                (
+                    "Pinned Project Documents",
+                    project
+                        .as_ref()
+                        .map(|_| epoch.snapshot.layers.pinned.clone()),
+                ),
             ],
         );
 
@@ -231,11 +284,6 @@ impl Tool for DelegateToAgentTool {
         ));
 
         // Use agent name as the stable session ID so each team agent gets one persistent session.
-        let conv_id_str = agent_name.to_lowercase().replace(' ', "-");
-        let conv_title = format!("{agent_name}: {}", title_from(task));
-        self.conversation
-            .create_agent_conversation_with_id(&conv_id_str, &conv_title)
-            .await?;
         self.epochs
             .bind_conversation(&conv_id_str, &epoch.id, variant)
             .await?;
@@ -263,9 +311,21 @@ impl Tool for DelegateToAgentTool {
         let parent_ws_tx = parent_ctx.ws_event_tx.clone();
         let child_ctx = ToolExecutionContext {
             actor_id: agent_name.to_owned(),
-            session_id: Some(conv_id_str.clone()),
-            conversation_id: Some(conv_id_str.clone()),
-            run_id: None,
+            session_id: if project.is_some() {
+                parent_ctx.session_id.clone()
+            } else {
+                Some(conv_id_str.clone())
+            },
+            conversation_id: if project.is_some() {
+                parent_ctx.conversation_id.clone()
+            } else {
+                Some(conv_id_str.clone())
+            },
+            run_id: if project.is_some() {
+                parent_ctx.run_id.clone()
+            } else {
+                None
+            },
             delegation_depth: current_depth + 1,
             workspace_override: Some(agent_workspace),
             root_run_id: parent_ctx.run_id.clone().or(parent_ctx.root_run_id.clone()),
@@ -356,7 +416,11 @@ impl Tool for DelegateToAgentTool {
         }
         let delegation = crate::spend::rescope(
             crate::spend::Origin::Delegation,
-            Some(conv_id_str.clone()),
+            if project.is_some() {
+                parent_ctx.run_id.clone()
+            } else {
+                Some(conv_id_str.clone())
+            },
             with_tool_execution_context(
                 child_ctx,
                 crate::tracing::purpose::within(
@@ -461,7 +525,9 @@ mod tests {
     /// the conversation layer, so no migrations are needed.
     async fn make_test_pool() -> Arc<SqlitePool> {
         let opts = SqliteConnectOptions::from_str("sqlite::memory:").unwrap();
-        Arc::new(SqlitePool::connect_with(opts).await.unwrap())
+        let pool = Arc::new(SqlitePool::connect_with(opts).await.unwrap());
+        rushdino_common::db::run_migrations(&pool).await.unwrap();
+        pool
     }
 
     async fn make_tool_with_manager(dir: &std::path::Path) -> DelegateToAgentTool {
@@ -469,6 +535,10 @@ mod tests {
 
         let pool = make_test_pool().await;
         DelegateToAgentTool {
+            project_team: Arc::new(crate::project_team::ProjectTeam::new(
+                pool.clone(),
+                Arc::new(AgentManager::new(dir.to_owned())),
+            )),
             agent_manager: Arc::new(AgentManager::new(dir.to_owned())),
             provider: make_dummy_provider(),
             config: AgentConfig::default(),
@@ -526,6 +596,10 @@ mod tests {
 
         let pool = make_test_pool().await;
         let tool = DelegateToAgentTool {
+            project_team: Arc::new(crate::project_team::ProjectTeam::new(
+                pool.clone(),
+                manager.clone(),
+            )),
             agent_manager: manager,
             provider: make_dummy_provider(),
             config: AgentConfig::default(),

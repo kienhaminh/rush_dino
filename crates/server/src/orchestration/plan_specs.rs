@@ -20,12 +20,22 @@ async fn project_of(pool: &SqlitePool, conversation: &str) -> Result<Option<Stri
 pub(super) async fn admit_scheduled(
     pool: &SqlitePool,
     specs: &SpecStore,
+    template: &str,
     conversation: &str,
     graph: &mut PlanGraph,
 ) -> Result<Option<String>> {
-    if let Some(project) = project_of(pool, conversation).await? {
+    let project: Option<String> =
+        sqlx::query_scalar("SELECT project_id FROM work_project_context WHERE work_id=?")
+            .bind(template)
+            .fetch_optional(pool)
+            .await?;
+    let project = match project {
+        Some(project) => Some(project),
+        None => project_of(pool, conversation).await?,
+    };
+    if let Some(project) = project.as_deref() {
         for spec in &mut graph.specs {
-            let Some(current) = specs.approved(&project, &spec.slug).await? else {
+            let Some(current) = specs.approved(project, &spec.slug).await? else {
                 continue;
             };
             let Some(number) = current.number.and_then(|n| u32::try_from(n).ok()) else {
@@ -44,7 +54,7 @@ pub(super) async fn admit_scheduled(
             }
         }
     }
-    admit(pool, specs, conversation, graph).await
+    admit_with_project(specs, project, graph).await
 }
 
 /// The Project of `conversation`, when the Plan binds Specs.
@@ -55,6 +65,24 @@ pub(super) async fn admit(
     graph: &PlanGraph,
 ) -> Result<Option<String>> {
     let project = project_of(pool, conversation).await?;
+    admit_with_project(specs, project, graph).await
+}
+
+/// Admits a Plan against a trusted Project run's Project rather than a
+/// conversation's optional Project binding.
+pub(super) async fn admit_for_project(
+    specs: &SpecStore,
+    project: &str,
+    graph: &PlanGraph,
+) -> Result<Option<String>> {
+    admit_with_project(specs, Some(project.to_owned()), graph).await
+}
+
+async fn admit_with_project(
+    specs: &SpecStore,
+    project: Option<String>,
+    graph: &PlanGraph,
+) -> Result<Option<String>> {
     if let Err(diagnostics) = rushdino_common::orchestration::validate_plan_graph(graph) {
         let listed: Vec<String> = diagnostics
             .iter()
@@ -69,7 +97,7 @@ pub(super) async fn admit(
         return Ok(project);
     }
     let project = project.ok_or_else(|| {
-        AppError::Validation("a Plan binds Specs only in a Project conversation".into())
+        AppError::Validation("a Plan binds Specs only in a Project context".into())
     })?;
     let mut problems = Vec::new();
     for spec in &graph.specs {
@@ -138,7 +166,7 @@ pub(crate) async fn verifier_criteria(
     for spec in &graph.specs {
         let content: Option<String> = sqlx::query_scalar(
             "SELECT r.content FROM spec_revisions r JOIN specs s ON s.id = r.spec_id \
-             JOIN project_workflows pw ON pw.project_id = s.project_id \
+             JOIN work_project_context pw ON pw.project_id = s.project_id \
              WHERE pw.work_id = ? AND s.slug = ? AND r.number = ?",
         )
         .bind(work)
@@ -181,12 +209,11 @@ pub(crate) async fn record_drift(
     if keys.is_empty() {
         return Ok(());
     }
-    let project: Option<String> = sqlx::query_scalar(
-        "SELECT project_id FROM project_workflows WHERE work_id = ? ORDER BY created_at LIMIT 1",
-    )
-    .bind(work)
-    .fetch_optional(&mut **tx)
-    .await?;
+    let project: Option<String> =
+        sqlx::query_scalar("SELECT project_id FROM work_project_context WHERE work_id = ?")
+            .bind(work)
+            .fetch_optional(&mut **tx)
+            .await?;
     let now = chrono::Utc::now().to_rfc3339();
     for key in keys {
         let evidence = serde_json::json!({"planId": work, "verification": output}).to_string();

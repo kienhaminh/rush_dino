@@ -19,22 +19,45 @@ async fn run_session_turn(
     conversation_id: &str,
     input: &str,
 ) -> Result<ChatResponse> {
+    if matches!(
+        crate::project_scope::current(),
+        Some(crate::project_scope::ProjectScope::Project(_))
+    ) {
+        return Err(AppError::Validation(
+            "Use delegate for work within this Project".into(),
+        ));
+    }
+    let project_agent: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM project_pm WHERE agent_id=? UNION ALL SELECT 1 FROM project_team_members WHERE agent_id=?)")
+        .bind(conversation_id).bind(conversation_id).fetch_one(ctx.conversation.pool().as_ref()).await?;
+    if project_agent {
+        return Err(AppError::Validation(
+            "Use project dispatch for assigned Project agents".into(),
+        ));
+    }
     if conversation_id == DESKTOP_CONVERSATION_ID {
         return Err(AppError::Validation(
             "cannot send to the desktop conversation from a tool; reply directly instead"
                 .to_owned(),
         ));
     }
-    let history = ctx
-        .conversation
-        .get_messages(conversation_id)
-        .await
-        .unwrap_or_default();
-    if history.is_empty() {
-        let _ = ctx
-            .conversation
-            .create_agent_conversation_with_id(conversation_id, input)
-            .await?;
+    match ctx.conversation.get_conversation(conversation_id).await {
+        Ok(conversation) if conversation.project_id.is_some() => {
+            return Err(AppError::Validation(
+                "Project history is read-only; use project dispatch through Main".into(),
+            ));
+        }
+        Ok(conversation) if conversation.source == "desktop" => {
+            return Err(AppError::Validation(
+                "Desktop history is read-only; reply in Main".into(),
+            ));
+        }
+        Ok(_) => {}
+        Err(AppError::NotFound(_)) => {
+            ctx.conversation
+                .create_agent_conversation_with_id(conversation_id, input)
+                .await?;
+        }
+        Err(err) => return Err(err),
     }
     let span_name = format!("session: {conversation_id}");
     let span = SpanStart {

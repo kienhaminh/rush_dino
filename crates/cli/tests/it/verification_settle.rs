@@ -93,8 +93,8 @@ impl Setup {
         let db = SqlitePool::connect(&format!("sqlite://{}", home.join("data.db").display()))
             .await
             .expect("observe db");
-        let (alpha, ws, conversation) = create_project(&http, "alpha", &project).await;
-        let (status, admitted) = admit_checks(&http, &alpha, &conversation, json!([]), None).await;
+        let (alpha, ws) = create_project(&http, "alpha", &project).await;
+        let (status, admitted) = admit_checks(&http, &alpha, json!([]), None).await;
         assert_eq!(status, 202, "{admitted}");
         wait_run(&http, admitted["data"]["runId"].as_str().unwrap()).await;
         Some(Self {

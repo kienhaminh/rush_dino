@@ -39,7 +39,7 @@ struct RushDinoApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("New Chat") {
                     let store = appDelegate.store
-                    if !store.showsChat { store.selectConversation(id: AppStore.defaultDesktopConversationID) }
+                    if !store.showsChat { store.openMainChat() }
                     if store.canStartNewChat { store.confirmingNewChat = true }
                 }
                 .keyboardShortcut("n")

@@ -194,8 +194,8 @@ impl TaskStore {
         binding(&row).map_err(store_error)
     }
 
-    /// The task bound to an assistant run; the first command call of a run
-    /// in a project conversation creates it under the agent grant.
+    /// The task bound to an assistant run; a Project run binding establishes
+    /// its Project when the source conversation is Main.
     pub async fn for_run(
         &self,
         run_id: &str,
@@ -274,7 +274,10 @@ impl TaskStore {
         let row = sqlx::query(
             "SELECT t.state, t.deadline_at, g.revoked_at, \
              EXISTS(SELECT 1 FROM conversations c WHERE c.id = t.conversation_id \
-                    AND c.project_id = t.project_id) AS bound \
+                    AND c.project_id = t.project_id) OR EXISTS( \
+               SELECT 1 FROM runtime_run_projects p WHERE p.run_id=t.run_id \
+                    AND p.project_id=t.project_id AND p.origin_conversation_id=t.conversation_id \
+             ) AS bound \
              FROM command_tasks t JOIN command_task_grants g ON g.task_id = t.id WHERE t.id = ?",
         )
         .bind(&binding.task_id)

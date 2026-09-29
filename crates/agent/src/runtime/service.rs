@@ -64,6 +64,7 @@ pub struct AgentRuntime {
     store: RunStore,
     lanes: Mutex<HashMap<String, ConversationLane>>,
     waiters: Mutex<HashMap<String, Arc<Notify>>>,
+    inbox_notify: Arc<Notify>,
     /// Background Trial runs by Experiment.
     trial_tasks: std::sync::Mutex<HashMap<String, Vec<TrialBatch>>>,
 }
@@ -95,8 +96,13 @@ impl AgentRuntime {
             store: RunStore::new(pool),
             lanes: Mutex::new(HashMap::new()),
             waiters: Mutex::new(HashMap::new()),
+            inbox_notify: Arc::new(Notify::new()),
             trial_tasks: Default::default(),
         }
+    }
+
+    pub(crate) fn inbox_notify(&self) -> Arc<Notify> {
+        self.inbox_notify.clone()
     }
 
     pub async fn reconcile_incomplete_runs(&self, booted_at: &str) -> Result<()> {
@@ -150,7 +156,13 @@ impl AgentRuntime {
         run_id: &str,
         conversation_id: &str,
     ) -> Result<(RunSnapshot, bool)> {
-        let (start_now, queue_position) = self.enqueue_run(conversation_id, run_id).await;
+        let run = self.store.get_run(run_id).await?;
+        let lane_id = if run.source.as_deref() == Some("command_task") {
+            format!("command-task:{run_id}")
+        } else {
+            conversation_id.to_owned()
+        };
+        let (start_now, queue_position) = self.enqueue_run(&lane_id, run_id).await;
         let next = if start_now {
             self.mark_running(run_id, "Run entered active execution.")
                 .await?
@@ -486,7 +498,12 @@ impl AgentRuntime {
             return Ok(None);
         };
 
-        let next_run = self.advance_lane(conversation_id, run_id).await?;
+        let lane_id = if current.source.as_deref() == Some("command_task") {
+            format!("command-task:{run_id}")
+        } else {
+            conversation_id.to_owned()
+        };
+        let next_run = self.advance_lane(&lane_id, run_id).await?;
         self.notify_run(run_id).await;
         Ok(next_run)
     }
@@ -502,7 +519,12 @@ impl AgentRuntime {
 
         if snapshot.state == RunState::Queued {
             let removed = if let Some(conversation_id) = snapshot.conversation_id.as_deref() {
-                self.remove_queued_run(conversation_id, run_id).await?
+                let lane_id = if snapshot.source.as_deref() == Some("command_task") {
+                    format!("command-task:{run_id}")
+                } else {
+                    conversation_id.to_owned()
+                };
+                self.remove_queued_run(&lane_id, run_id).await?
             } else {
                 false
             };

@@ -1,5 +1,6 @@
 use axum::{extract::Path, extract::State, Json};
 use serde::Serialize;
+use sqlx::Row;
 use tracing::debug;
 
 use rushdino_agent::{
@@ -38,12 +39,21 @@ pub struct ConversationMetrics {
 pub struct ConversationDetail {
     pub id: String,
     pub project_id: Option<String>,
-    pub messages: Vec<rushdino_common::models::Message>,
+    pub messages: Vec<ConversationMessage>,
     pub pending_input_requests: Vec<InputRequest>,
     pub latest_metrics: Option<ConversationMetrics>,
     pub active_run: Option<RunSnapshot>,
     #[serde(flatten)]
     pub epoch: EpochStatus,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationMessage {
+    #[serde(flatten)]
+    pub message: rushdino_common::models::Message,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -93,6 +103,26 @@ pub async fn get_conversation(
         .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &id)
         .await?;
     let messages = engine.get_conversation_messages(&id).await?;
+    let projects: std::collections::HashMap<String, String> = sqlx::query(
+        "SELECT run_id,project_id FROM runtime_run_projects WHERE origin_conversation_id=?",
+    )
+    .bind(&id)
+    .fetch_all(state.pool().as_ref())
+    .await?
+    .into_iter()
+    .flat_map(|row| {
+        let run: String = row.get("run_id");
+        let project: String = row.get("project_id");
+        ["user", "ack", "result"].map(|phase| (format!("project-{phase}-{run}"), project.clone()))
+    })
+    .collect();
+    let messages = messages
+        .into_iter()
+        .map(|message| ConversationMessage {
+            project_id: projects.get(&message.id).cloned(),
+            message,
+        })
+        .collect();
     let pending_input_requests = state.input_gate.list_pending_for_conversation(&id).await;
     let latest_metrics = build_latest_metrics(&engine, &id).await.ok().flatten();
     let active_run = engine

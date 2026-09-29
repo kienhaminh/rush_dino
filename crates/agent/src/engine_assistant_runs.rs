@@ -37,9 +37,18 @@ impl crate::engine::AgentEngine {
         oneshot::Receiver<std::result::Result<crate::engine::AssistantRunOutput, String>>,
     )> {
         let conversation_id = conversation_id.to_owned();
-        self.conversation
+        let conversation = self
+            .conversation
             .get_owned_conversation("local", &conversation_id)
             .await?;
+        if conversation.project_id.is_some()
+            || (conversation.source == "desktop"
+                && conversation.id != rushdino_common::models::DESKTOP_CONVERSATION_ID)
+        {
+            return Err(rushdino_common::AppError::Validation(
+                "Historical chats are read-only; send work through Main".into(),
+            ));
+        }
         let (snapshot, start_now) = self
             .runtime
             .submit_assistant_run(
@@ -96,9 +105,18 @@ impl crate::engine::AgentEngine {
         event_tx: mpsc::Sender<WsStreamEvent>,
     ) -> Result<RunSnapshot> {
         let conversation_id = conversation_id.to_owned();
-        self.conversation
+        let conversation = self
+            .conversation
             .get_owned_conversation("local", &conversation_id)
             .await?;
+        if conversation.project_id.is_some()
+            || (conversation.source == "desktop"
+                && conversation.id != rushdino_common::models::DESKTOP_CONVERSATION_ID)
+        {
+            return Err(rushdino_common::AppError::Validation(
+                "Historical chats are read-only; send work through Main".into(),
+            ));
+        }
         let provider_name = overrides
             .provider_name
             .unwrap_or_else(|| self.provider_name.clone());
@@ -655,7 +673,7 @@ impl crate::engine::AgentEngine {
     }
 }
 
-async fn forward_runtime_events(
+pub(crate) async fn forward_runtime_events(
     runtime: Arc<AgentRuntime>,
     run_id: String,
     conversation_id: String,

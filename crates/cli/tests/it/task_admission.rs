@@ -256,18 +256,25 @@ fn journal(dir: &Path) -> Vec<Value> {
     items
 }
 
-async fn create_project(http: &Http, name: &str) -> (String, String) {
+async fn create_project(http: &Http, name: &str) -> String {
     let (status, project) = http.post("/api/projects", &json!({"name": name})).await;
     assert!(status == 200 || status == 201, "{project}");
-    let id = project["id"].as_str().expect("project id").to_owned();
-    let (status, conversation) = http
-        .post(
-            &format!("/api/projects/{id}/conversations"),
-            &json!({"title": format!("{name} work")}),
-        )
-        .await;
-    assert_eq!(status, 201, "{conversation}");
-    (id, conversation["id"].as_str().unwrap().to_owned())
+    project["id"].as_str().expect("project id").to_owned()
+}
+
+async fn historical_project_conversation(db: &SqlitePool, project: &str) -> String {
+    let id = uuid::Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO conversations (id, title, kind, owner_id, source, project_id, created_at, updated_at) \
+         VALUES (?, 'historical Project transcript', 'user', 'local', 'desktop', ?, \
+         strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+    )
+    .bind(&id)
+    .bind(project)
+    .execute(db)
+    .await
+    .expect("persist historical Project transcript");
+    id
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -291,19 +298,25 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         .await
         .expect("observe db");
 
-    let (p1, c1) = create_project(&http, "alpha").await;
-    let (p2, c2) = create_project(&http, "beta").await;
+    let p1 = create_project(&http, "alpha").await;
+    let p2 = create_project(&http, "beta").await;
+    let c1 = "desktop".to_owned();
+    let c2 = c1.clone();
+    let historical = historical_project_conversation(&db, &p2).await;
     let (_, unbound) = http
-        .post("/api/conversations", &json!({"title": "unbound"}))
+        .post(
+            "/api/conversations",
+            &json!({"source": "mobile", "title": "unbound"}),
+        )
         .await;
     let unbound = unbound["id"].as_str().unwrap().to_owned();
-    let runs_in = |conversation: String| {
+    let runs_for_project = |project: String| {
         let db = db.clone();
         async move {
             count(
                 &db,
-                "SELECT COUNT(*) FROM runtime_runs WHERE conversation_id = ?",
-                &conversation,
+                "SELECT COUNT(*) FROM runtime_run_projects WHERE project_id = ?",
+                &project,
             )
             .await
         }
@@ -338,7 +351,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     assert_eq!(dead_journal[0]["commandId"], "exec.task");
     assert_eq!(dead_journal[0]["contractVersion"], 1);
     assert!(dead_journal[0]["payloadDigest"].as_str().unwrap().len() == 64);
-    assert_eq!(runs_in(c1.clone()).await, 0);
+    assert_eq!(runs_for_project(p1.clone()).await, 0);
 
     // A28: admission through a proxy that loses the reply.
     let (proxy_port, lost) = lossy_proxy(port).await;
@@ -386,7 +399,11 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     let client_journal = journal(client);
     assert_eq!(client_journal.len(), 1);
     assert_eq!(client_journal[0]["requestId"], x);
-    assert_eq!(runs_in(c1.clone()).await, 1, "the lost admission ran once");
+    assert_eq!(
+        runs_for_project(p1.clone()).await,
+        1,
+        "the lost admission ran once"
+    );
     phases.push(db_counts(&db, "after-lost-reply").await);
     assert_eq!(
         count(
@@ -440,7 +457,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     assert_eq!(retried["data"]["mode"], "reasoning");
     assert_eq!(retried["data"]["credential"]["version"], 2);
     let retry_token = token(&retried);
-    assert_eq!(runs_in(c1.clone()).await, 1);
+    assert_eq!(runs_for_project(p1.clone()).await, 1);
     assert_eq!(journal(client).len(), 1);
     phases.push(db_counts(&db, "after-same-id-retry").await);
 
@@ -488,7 +505,11 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     assert_error(&results[3], "task_active");
     assert_error(&results[4], "invalid_arguments");
     assert_error(&results[5], "command_unavailable");
-    assert_eq!(runs_in(c1.clone()).await, 1, "no duplicate chat loop");
+    assert_eq!(
+        runs_for_project(p1.clone()).await,
+        1,
+        "no duplicate task run"
+    );
     assert_eq!(
         count(
             &db,
@@ -556,7 +577,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     assert_eq!(rejoin["data"]["taskId"], t1);
     assert_eq!(rejoin["data"]["runId"], run1);
     assert_eq!(rejoin["data"]["limits"], receipt["data"]["limits"]);
-    assert_eq!(runs_in(c1.clone()).await, 1);
+    assert_eq!(runs_for_project(p1.clone()).await, 1);
 
     // Task credentials never reach admission, legacy routes or other tasks,
     // and a failing credential never falls back to the operator secret.
@@ -629,7 +650,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         assert_eq!(body["data"]["taskId"], t_dup);
         assert_eq!(body["data"]["runId"], replies[0].1["data"]["runId"]);
     }
-    assert_eq!(runs_in(c1.clone()).await, 2);
+    assert_eq!(runs_for_project(p1.clone()).await, 2);
     assert_eq!(
         count(
             &db,
@@ -669,13 +690,20 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     forged["principal"] = json!("operator");
     let (status, rejected) = http.post("/api/commands/v1/tasks", &forged).await;
     assert_eq!(status, 400, "{rejected}");
-    assert_eq!(runs_in(c1.clone()).await, 2, "rejections admit nothing");
+    assert_eq!(
+        runs_for_project(p1.clone()).await,
+        2,
+        "rejections admit nothing"
+    );
 
-    // A27: conversation must be bound to the named project.
+    // A27: every Project-bound transcript is read-only; only Main can admit.
+    let before_rejections = runs_for_project(p1.clone()).await;
     for (project, conversation, code) in [
-        (p2.as_str(), c1.as_str(), "project_mismatch"),
+        (p2.as_str(), historical.as_str(), "project_mismatch"),
+        (p1.as_str(), historical.as_str(), "project_mismatch"),
         (p1.as_str(), unbound.as_str(), "project_mismatch"),
         (p1.as_str(), "no-such-conversation", "task_not_found"),
+        ("no-such-project", "desktop", "project_mismatch"),
     ] {
         let (status, rejected) = http
             .post(
@@ -694,7 +722,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         assert_error(&rejected, code);
         assert!(status == 403 || status == 404, "{rejected}");
     }
-    assert_eq!(runs_in(unbound.clone()).await, 0);
+    assert_eq!(runs_for_project(p1.clone()).await, before_rejections);
 
     // A06: concurrent duplicate invocation within a task, then conflicts.
     let z = uuid::Uuid::new_v4().to_string();
@@ -895,7 +923,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     assert_eq!(cancelled["error"]["details"]["state"], "cancelled");
 
     // Project caps (#85) and the ledger (#81): one row per billable call.
-    let (p3, c3) = create_project(&http, "gamma").await;
+    let p3 = create_project(&http, "gamma").await;
     let (status, capped) = http
         .send(
             "PATCH",
@@ -911,7 +939,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
             "/api/commands/v1/tasks",
             &admission(
                 &uuid::Uuid::new_v4().to_string(),
-                json!({"projectId": p3, "conversationId": c3, "objective": greedy, "mode": "reasoning"}),
+                json!({"projectId": p3, "conversationId": "desktop", "objective": greedy, "mode": "reasoning"}),
             ),
         )
         .await;
@@ -936,7 +964,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
             "/api/commands/v1/tasks",
             &admission(
                 &uuid::Uuid::new_v4().to_string(),
-                json!({"projectId": p3, "conversationId": c3, "objective": "idle", "mode": "reasoning"}),
+                json!({"projectId": p3, "conversationId": "desktop", "objective": "idle", "mode": "reasoning"}),
             ),
         )
         .await;
@@ -952,7 +980,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     let (status, plain) = http
         .post(
             "/api/runs",
-            &json!({"message": "idle", "conversationId": c1, "projectId": p1}),
+            &json!({"message": "idle", "conversationId": "desktop", "projectId": p1}),
         )
         .await;
     assert_eq!(status, 200, "{plain}");
@@ -971,7 +999,13 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         ledger.push(json!({"origin": origin, "source": row.get::<Option<String>, _>("source_id"), "project": project}));
         match origin.as_str() {
             "task" => assert_eq!(project, row.get::<Option<String>, _>("task_project")),
-            "interactive" => assert_eq!(project.as_deref(), Some(p1.as_str())),
+            "inbox" => {
+                assert_eq!(project.as_deref(), Some(p1.as_str()));
+                assert_eq!(
+                    row.get::<Option<String>, _>("source_id").as_deref(),
+                    plain["id"].as_str()
+                );
+            }
             other => panic!("unexpected origin {other}"),
         }
     }
@@ -1082,7 +1116,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         json!({"status": status, "body": deleted}),
     );
     assert_eq!(status, 200, "{deleted}");
-    let (status, kept) = http.get(&format!("/api/conversations/{c2}")).await;
+    let (status, kept) = http.get(&format!("/api/conversations/{historical}")).await;
     assert_eq!(status, 200, "{kept}");
     assert_eq!(kept["projectId"], Value::Null);
     let (status, orphaned) = Http::task(port, &t2_renewed)

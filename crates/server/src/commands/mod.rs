@@ -43,6 +43,7 @@ use rushdino_common::commands::{
     Effect, ErrorCode, PROTOCOL_VERSION,
 };
 use serde_json::{json, Value};
+use sqlx::Row;
 pub use tasks::{TaskBinding, TaskStore};
 
 const MAX_ARGUMENT_BYTES: usize = 64 * 1024;
@@ -608,21 +609,59 @@ impl CommandService {
         });
     }
 
-    /// The agent principal, attributed to its conversation's persisted
-    /// project; a run in a project conversation is bound to one task.
+    /// The agent principal, attributed to its persisted run Project when
+    /// present, with conversation ownership retained for legacy runs.
     pub async fn agent_caller(
         &self,
         context: rushdino_agent::CommandCallContext,
     ) -> rushdino_common::Result<Caller> {
-        let project_id: Option<String> = match &context.conversation_id {
-            Some(conversation) => {
-                sqlx::query_scalar("SELECT project_id FROM conversations WHERE id = ?")
-                    .bind(conversation)
-                    .fetch_optional(self.tasks.pool())
-                    .await?
-                    .flatten()
-            }
-            None => None,
+        let run_project = sqlx::query(
+            "SELECT p.project_id,p.origin_conversation_id,r.conversation_id AS run_conversation_id,r.source \
+             FROM runtime_runs r LEFT JOIN runtime_run_projects p ON p.run_id=r.id WHERE r.id=?",
+        )
+        .bind(&context.run_id)
+        .fetch_optional(self.tasks.pool())
+        .await?;
+        let project_id: Option<String> = match run_project {
+            Some(row) => match row.get::<Option<String>, _>("project_id") {
+                Some(project) => {
+                    let origin: Option<String> = row.get("origin_conversation_id");
+                    let run_conversation: Option<String> = row.get("run_conversation_id");
+                    let matches = origin.as_deref() == context.conversation_id.as_deref()
+                        || run_conversation.as_deref() == context.conversation_id.as_deref();
+                    if !matches {
+                        return Err(rushdino_common::AppError::Validation(
+                            "command requires the bound Project run conversation".into(),
+                        ));
+                    }
+                    Some(project)
+                }
+                None if row.get::<Option<String>, _>("source").as_deref() == Some("project_pm") => {
+                    return Err(rushdino_common::AppError::Validation(
+                        "Project PM run has no persisted Project binding".into(),
+                    ));
+                }
+                None => match &context.conversation_id {
+                    Some(conversation) => {
+                        sqlx::query_scalar("SELECT project_id FROM conversations WHERE id = ?")
+                            .bind(conversation)
+                            .fetch_optional(self.tasks.pool())
+                            .await?
+                            .flatten()
+                    }
+                    None => None,
+                },
+            },
+            None => match &context.conversation_id {
+                Some(conversation) => {
+                    sqlx::query_scalar("SELECT project_id FROM conversations WHERE id = ?")
+                        .bind(conversation)
+                        .fetch_optional(self.tasks.pool())
+                        .await?
+                        .flatten()
+                }
+                None => None,
+            },
         };
         let task = match (&project_id, &context.conversation_id, context.delegated) {
             (Some(project), Some(conversation), false) => {

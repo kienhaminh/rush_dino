@@ -68,7 +68,13 @@ async fn epoch_digest(pool: &sqlx::SqlitePool, epoch_id: &str) -> String {
 
 /// A conversation bound to the live prompt as of now.
 async fn bound_conversation(app: &Router) -> String {
-    let (status, created) = send(app, Method::POST, "/api/conversations", json!({})).await;
+    let (status, created) = send(
+        app,
+        Method::POST,
+        "/api/conversations",
+        json!({"source":"mobile"}),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{created}");
     let id = created["id"].as_str().unwrap().to_owned();
     let (status, refreshed) = send(

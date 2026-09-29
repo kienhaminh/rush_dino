@@ -18,7 +18,6 @@ pub struct CreateRunRequest {
     pub message: String,
     pub session_id: Option<String>,
     pub conversation_id: Option<String>,
-    /// The project the caller is working in; must match the conversation's binding.
     pub project_id: Option<String>,
 }
 
@@ -49,6 +48,21 @@ pub async fn create_run(
         .session_id
         .unwrap_or_else(|| format!("ui-run-{}", Uuid::new_v4()));
     let conversation_id = payload.conversation_id.as_deref().unwrap_or("desktop");
+    if let Some(project) = &payload.project_id {
+        return Ok(Json(
+            engine
+                .project_requests
+                .enqueue(
+                    project,
+                    conversation_id,
+                    &session_id,
+                    &payload.message,
+                    None,
+                    true,
+                )
+                .await?,
+        ));
+    }
     engine
         .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, conversation_id)
         .await?

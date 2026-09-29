@@ -94,6 +94,16 @@ impl AgentMessageStore {
         state: AgentMessageState,
         reply_to_message_id: Option<&str>,
     ) -> Result<AgentMessage> {
+        if state == AgentMessageState::Pending {
+            let project_agent: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM project_team_members WHERE agent_id=? UNION ALL SELECT 1 FROM project_pm WHERE agent_id=?)")
+                .bind(to).bind(to).fetch_one(self.pool.as_ref()).await?;
+            if project_agent {
+                return Err(rushdino_common::AppError::Validation(
+                    "Project agents receive work through project dispatch or their PM's delegate"
+                        .into(),
+                ));
+            }
+        }
         let id = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
 

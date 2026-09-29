@@ -315,7 +315,9 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                 .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &conversation_id)
                 .await
                 .and_then(|conversation| {
-                    conversation.admit_project(request.project_id.as_deref())?;
+                    if conversation_id != DESKTOP_CONVERSATION_ID {
+                        conversation.admit_project(request.project_id.as_deref())?;
+                    }
                     Ok(conversation)
                 }) {
                 Ok(conversation) => conversation,
@@ -354,16 +356,30 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                 }
             };
 
-            match engine
-                .submit_ws_run(
-                    &session_id_clone,
-                    &conversation_id,
-                    &user_text,
-                    overrides,
-                    event_tx,
-                )
-                .await
-            {
+            let submitted = if let Some(project) = request.project_id.as_deref() {
+                engine
+                    .project_requests
+                    .enqueue(
+                        project,
+                        &conversation_id,
+                        &session_id_clone,
+                        &user_text,
+                        None,
+                        true,
+                    )
+                    .await
+            } else {
+                engine
+                    .submit_ws_run(
+                        &session_id_clone,
+                        &conversation_id,
+                        &user_text,
+                        overrides,
+                        event_tx,
+                    )
+                    .await
+            };
+            match submitted {
                 Ok(run) => {
                     // Lets the client route this run to the selected source conversation.
                     let _ = outbound_tx
@@ -375,6 +391,13 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                             "state": run.state,
                         }))
                         .await;
+                    if request.project_id.is_some() {
+                        if let Ok(Some(content)) =
+                            engine.project_requests.acknowledgment(&run.id).await
+                        {
+                            let _ = outbound_tx.send(json!({"type":"assistant_message","run_id":run.id,"conversation_id":conversation_id,"source":source,"content":content})).await;
+                        }
+                    }
                     // Start forwarding only now so `run_accepted` always
                     // precedes the run's own events; they buffer until then.
                     let outbound_tx_clone = outbound_tx.clone();

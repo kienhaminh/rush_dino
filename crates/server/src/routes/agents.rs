@@ -31,6 +31,10 @@ pub struct AgentListItem {
     pub data_capable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claim_tags: Option<String>,
+    pub project_id: Option<String>,
+    pub project_name: Option<String>,
+    pub team_role: Option<String>,
+    pub manager_agent_id: Option<String>,
     #[serde(flatten)]
     pub health: rushdino_agent::safety::ItemHealth,
 }
@@ -139,7 +143,7 @@ pub async fn list_agents(State(state): State<AppState>) -> Result<Json<serde_jso
         .auto_pause
         .health_map(ItemKind::Agent)
         .await?;
-    let mapped = items
+    let mut mapped = items
         .into_iter()
         .map(|agent| {
             let workspace = agent_workspace(&agents_dir, &agent.name);
@@ -150,6 +154,9 @@ pub async fn list_agents(State(state): State<AppState>) -> Result<Json<serde_jso
             }
         })
         .collect::<Vec<_>>();
+    for agent in &mut mapped {
+        project_owner(agent, state.pool().as_ref()).await?;
+    }
 
     Ok(Json(serde_json::json!({ "items": mapped })))
 }
@@ -166,10 +173,12 @@ pub async fn resume_agent(
     let auto_pause = &state.orchestration.safety.auto_pause;
     auto_pause.reset(ItemKind::Agent, &id).await?;
     let workspace = agent_workspace(&state.config().data_dir.join("agents"), &id);
-    Ok(Json(AgentListItem {
+    let mut item = AgentListItem {
         health: auto_pause.health(ItemKind::Agent, &id).await?,
         ..agent_to_list_item(agent, workspace)
-    }))
+    };
+    project_owner(&mut item, state.pool().as_ref()).await?;
+    Ok(Json(item))
 }
 
 pub async fn get_agent_runtime(
@@ -207,7 +216,14 @@ pub async fn get_agent_runtime(
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>();
-    let teammate_context = engine.session_ctx().for_teammate(&allowed_tool_refs);
+    let member = engine.project_team.owner_of(&id).await?;
+    let teammate_context = match member.as_ref().map(|member| member.role.as_str()) {
+        Some("pm") => engine.session_ctx().for_project_pm(&allowed_tool_refs),
+        Some(_) => engine
+            .session_ctx()
+            .for_project_specialist(&allowed_tool_refs),
+        None => engine.session_ctx().for_teammate(&allowed_tool_refs),
+    };
     let teammate_tool_ids = teammate_context
         .pool_tools()
         .iter()
@@ -353,7 +369,7 @@ pub async fn delete_agent(
         return Err(AppError::Validation("invalid agent id".to_owned()));
     }
 
-    engine.delete_agent_template(&agent_id)?;
+    engine.delete_agent_template(&agent_id).await?;
     Ok(Json(serde_json::json!({ "deleted": true, "id": agent_id })))
 }
 
@@ -536,8 +552,26 @@ pub(crate) fn agent_to_list_item(
         inbox_enabled: agent.inbox_enabled,
         data_capable,
         claim_tags: agent.claim_tags,
+        project_id: None,
+        project_name: None,
+        team_role: None,
+        manager_agent_id: None,
         health: Default::default(),
     }
+}
+
+pub(crate) async fn project_owner(
+    agent: &mut AgentListItem,
+    pool: &sqlx::SqlitePool,
+) -> Result<()> {
+    let owner: Option<(String,String,String,Option<String>)> = sqlx::query_as("SELECT m.project_id,p.name,m.role,m.manager_agent_id FROM project_team_members m JOIN projects p ON p.id=m.project_id WHERE m.agent_id=?").bind(&agent.id).fetch_optional(pool).await?;
+    if let Some((id, name, role, manager)) = owner {
+        agent.project_id = Some(id);
+        agent.project_name = Some(name);
+        agent.team_role = Some(role);
+        agent.manager_agent_id = manager;
+    }
+    Ok(())
 }
 
 pub(crate) fn humanize_agent_name(raw: &str) -> String {
@@ -716,6 +750,10 @@ mod tests {
                 }],
             }),
             claim_tags: None,
+            project_id: None,
+            project_name: None,
+            team_role: None,
+            manager_agent_id: None,
             health: Default::default(),
         };
 
@@ -736,6 +774,10 @@ mod tests {
             data_capable: false,
             sandbox_policy: None,
             claim_tags: None,
+            project_id: None,
+            project_name: None,
+            team_role: None,
+            manager_agent_id: None,
             health: Default::default(),
         };
 

@@ -116,6 +116,10 @@ struct RootView: View {
                 store.openPlan(link.planId)
                 return .handled
             }
+            if url.scheme == "rushdino", url.host == "projects", !url.lastPathComponent.isEmpty {
+                store.openProject(url.lastPathComponent)
+                return .handled
+            }
             return .systemAction
         })
         .animation(.easeInOut(duration: 0.2), value: store.sidebarVisible)
@@ -139,6 +143,17 @@ struct RootView: View {
                 TaskActivityPanel(store: store, api: api, target: target)
                     .hintHost()
                     .frame(minWidth: 980, idealWidth: 1160, minHeight: 600, idealHeight: 740)
+            }
+        }
+        .sheet(item: $store.sourceConversation) { target in
+            if let api = store.api {
+                SourceConversationView(
+                    api: api, conversationID: target.id,
+                    title: store.conversations.first(where: { $0.id == target.id })?.displayTitle ?? "Source conversation"
+                ) { store.sourceConversation = nil }
+                .id(target.id)
+                .hintHost()
+                .frame(minWidth: 760, idealWidth: 920, minHeight: 560, idealHeight: 720)
             }
         }
         .hintHost()

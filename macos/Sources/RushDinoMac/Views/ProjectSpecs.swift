@@ -7,9 +7,12 @@ struct ProjectSpecsSection: View {
     @Bindable var store: AppStore
     let projectID: String
 
-    @State private var specs: [SpecSummary] = []
     @State private var error: String?
     @State private var reviewing: SpecSummary?
+
+    private var specs: [SpecSummary] {
+        store.projectSpecs[projectID] ?? []
+    }
 
     private var ordered: [SpecSummary] {
         specs.sorted { (rank($0), $0.slug) < (rank($1), $1.slug) }
@@ -26,8 +29,8 @@ struct ProjectSpecsSection: View {
                 Spacer()
                 Button("Generate Specs", action: generate)
                     .controlSize(.small)
-                    .disabled(project == nil)
-                    .hoverHint("Ask the PM to draft Specs from this Project's folders and Library")
+                    .disabled(project == nil || store.projectCommandPending)
+                    .hoverHint("Ask Main to have the PM draft Specs from this Project's folders and Library")
             }
             if let error {
                 Text(error)
@@ -70,9 +73,9 @@ struct ProjectSpecsSection: View {
     private func generate() {
         guard let project else { return }
         Task {
-            await store.askInProjectChat(
+            await store.askMainAboutProject(
                 project,
-                prompt: "Generate Specs for this Project with the spec-bootstrap skill."
+                prompt: "Generate Specs with the spec-bootstrap skill."
             )
         }
     }
@@ -80,7 +83,9 @@ struct ProjectSpecsSection: View {
     private func load() async {
         guard let api = store.api else { return }
         do {
-            specs = try await api.getSpecs(projectID: projectID)
+            let specs = try await api.getSpecs(projectID: projectID)
+            guard !Task.isCancelled else { return }
+            store.projectSpecs[projectID] = specs
             error = nil
         } catch {
             self.error = "Failed to load Specs: \(error.localizedDescription)"

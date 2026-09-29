@@ -61,16 +61,17 @@ impl Tool for SpecTool {
     async fn execute(&self, args: Value) -> Result<String> {
         let Some(ProjectScope::Project(project)) = project_scope::current() else {
             return Err(AppError::Validation(
-                "spec is only available in a Project conversation".into(),
+                "spec requires a scoped Project run".into(),
             ));
         };
         let result = match text(&args, "action")? {
             "list" => json!({"specs": self.specs.list(&project).await?}),
             "get" => json!(self.specs.detail(&project, text(&args, "slug")?).await?),
             "draft" => {
-                let author = current_tool_execution_context()
-                    .and_then(|ctx| ctx.conversation_id)
-                    .map_or_else(|| "agent".to_owned(), |id| format!("conversation:{id}"));
+                let author = current_tool_execution_context().map_or_else(
+                    || "agent".to_owned(),
+                    |ctx| format!("agent:{}", ctx.actor_id),
+                );
                 let revision = self
                     .specs
                     .draft(

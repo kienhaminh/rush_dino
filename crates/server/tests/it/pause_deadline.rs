@@ -145,7 +145,7 @@ impl Harness {
             .send(
                 reqwest::Method::POST,
                 "/api/conversations",
-                json!({ "title": title }),
+                json!({ "source": "mobile", "title": title }),
             )
             .await["id"]
             .as_str()

@@ -133,7 +133,7 @@ struct ChatView: View {
                         UserTurn(
                             message: message,
                             edit: idle && message.id == lastUser?.id ? {
-                                store.editInComposer(message.content)
+                                store.editInComposer(message.content, projectID: message.projectId)
                                 composerFocused = true
                             } : nil,
                             openTrace: unanswered[message.id].map { id in { store.openTurnTrace(id) } }
@@ -145,7 +145,7 @@ struct ChatView: View {
                                 ? store.streamingStartedAt ?? Date() : nil,
                             stopped: agent.messageIDs.contains(where: store.stoppedMessageIDs.contains),
                             askAgain: idle && turn.id == turns.last?.id
-                                ? lastUser.map { user in { store.sendMessage(user.content) } } : nil,
+                                ? lastUser.map { user in { store.sendMessage(user.content, projectID: user.projectId) } } : nil,
                             openTrace: agent.traceId == nil ? nil : { store.openTrace(for: agent) },
                             inspectTask: { task, execution in
                                 store.openTaskActivity(taskID: task, executionID: execution)

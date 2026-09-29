@@ -32,6 +32,12 @@ struct HerdMemberCard: View {
                             .frame(height: 36, alignment: .topLeading)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    if let project = agent.projectName {
+                        Text("\(agent.teamRole == "pm" ? "PM" : "Specialist") · \(project)")
+                            .font(.system(size: Theme.micro))
+                            .foregroundStyle(Theme.accentText)
+                            .lineLimit(1)
+                    }
                 }
                 .multilineTextAlignment(.leading)
                 .contentShape(Rectangle())

@@ -1,6 +1,11 @@
 //! Background worker that auto-processes pending inter-agent inbox messages.
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use tokio::time;
 use uuid::Uuid;
@@ -26,6 +31,11 @@ use rushdino_common::{
 
 pub const HEARTBEAT_INTERVAL_SECS: u64 = 15;
 
+pub(crate) struct InboxTask {
+    pub task: tokio::task::JoinHandle<()>,
+    pub stop: tokio::sync::watch::Sender<bool>,
+}
+
 pub struct InboxDispatcher {
     pub turn: AgentTurnCtx,
     pub store: Arc<AgentMessageStore>,
@@ -34,6 +44,7 @@ pub struct InboxDispatcher {
     pub message_notify: Arc<tokio::sync::Notify>,
     pub spend: Option<Arc<crate::spend::SpendLedger>>,
     pub safety: Arc<crate::safety::Safety>,
+    pub projects: Option<Arc<crate::project_requests::ProjectRequests>>,
 }
 
 impl InboxDispatcher {
@@ -53,6 +64,7 @@ impl InboxDispatcher {
             message_notify,
             spend: None,
             safety,
+            projects: None,
         }
     }
 
@@ -61,78 +73,202 @@ impl InboxDispatcher {
         self
     }
 
-    pub fn start(self: Arc<Self>) {
-        tokio::spawn(async move {
+    pub fn with_projects(
+        mut self,
+        projects: Arc<crate::project_requests::ProjectRequests>,
+    ) -> Self {
+        self.projects = Some(projects);
+        self
+    }
+
+    pub(crate) fn start(self: Arc<Self>) -> InboxTask {
+        let (stop, mut stopped) = tokio::sync::watch::channel(false);
+        let task = tokio::spawn(async move {
+            if let Some(projects) = &self.projects {
+                if let Err(error) = projects.recover().await {
+                    tracing::warn!(%error, "Project requests recovery failed");
+                }
+            }
             let mut heartbeat = time::interval(Duration::from_secs(HEARTBEAT_INTERVAL_SECS));
+            let limit = Arc::new(tokio::sync::Semaphore::new(4));
+            let mut workers = tokio::task::JoinSet::<(String, Result<()>)>::new();
+            let mut active = HashSet::new();
+            let mut worker_names = HashMap::<tokio::task::Id, String>::new();
             loop {
                 tokio::select! {
+                    _ = stopped.changed() => {
+                        workers.abort_all();
+                        while workers.join_next().await.is_some() {}
+                        break;
+                    }
                     _ = self.message_notify.notified() => {}
                     _ = heartbeat.tick() => {}
+                    completed = workers.join_next_with_id(), if !workers.is_empty() => {
+                        match completed {
+                            Some(Ok((id, (name, result)))) => {
+                                worker_names.remove(&id);
+                                active.remove(&name);
+                                if let Err(error) = result {
+                                    tracing::warn!(%error, agent=%name, "inbox worker failed");
+                                    if let Err(error) = self.fail_claimed_messages(&name, &error.to_string()).await { tracing::warn!(%error, "inbox failure recovery failed"); }
+                                }
+                            }
+                            Some(Err(error)) => {
+                                tracing::error!(%error, "inbox worker panicked");
+                                if let Some(name) = worker_names.remove(&error.id()) {
+                                    active.remove(&name);
+                                    if let Err(error) = self.fail_claimed_messages(&name, "Inbox worker stopped unexpectedly; inspect existing artifacts before retrying.").await { tracing::warn!(%error, "inbox failure recovery failed"); }
+                                }
+                            }
+                            None => {}
+                        }
+                    }
                 }
-                if let Err(e) = self.poll_once().await {
-                    tracing::warn!(error = %e, "inbox dispatcher poll error");
+                let names = match self.pending_agents().await {
+                    Ok(names) => names,
+                    Err(error) => {
+                        tracing::warn!(%error, "inbox dispatcher poll error");
+                        continue;
+                    }
+                };
+                for name in names {
+                    if !active.insert(name.clone()) {
+                        continue;
+                    }
+                    let dispatcher = self.clone();
+                    let limit = limit.clone();
+                    let worker_name = name.clone();
+                    let handle = workers.spawn(async move {
+                        let result = async {
+                            let _permit = limit
+                                .acquire_owned()
+                                .await
+                                .map_err(|error| AppError::Agent(error.to_string()))?;
+                            dispatcher.process_agent(&name).await
+                        }
+                        .await;
+                        (name, result)
+                    });
+                    worker_names.insert(handle.id(), worker_name);
                 }
             }
         });
+        InboxTask { task, stop }
     }
 
-    async fn poll_once(&self) -> Result<()> {
+    async fn fail_claimed_messages(&self, name: &str, error: &str) -> Result<()> {
+        let messages: Vec<String> = sqlx::query_scalar(
+            "SELECT id FROM agent_messages WHERE to_agent=? AND state='processing'",
+        )
+        .bind(name)
+        .fetch_all(self.turn.conversation.pool().as_ref())
+        .await?;
+        for message in messages {
+            self.fail_message(&message, error).await?;
+        }
+        Ok(())
+    }
+
+    async fn fail_message(&self, message: &str, error: &str) -> Result<()> {
+        self.store.mark_failed(message, error).await?;
+        if let Some(projects) = &self.projects {
+            if let Some(binding) = projects.for_message(message).await? {
+                projects.runtime.mark_failed(&binding.run_id, error).await?;
+                if projects
+                    .team
+                    .pm(&binding.project_id)
+                    .await?
+                    .is_some_and(|pm| pm.state != "ready")
+                {
+                    projects
+                        .team
+                        .set_pm_state(&binding.project_id, "failed", Some(error))
+                        .await?;
+                }
+                projects.publish_results().await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn pending_agents(&self) -> Result<Vec<String>> {
+        if let Some(projects) = &self.projects {
+            projects.publish_results().await?;
+        }
         if let Some(spend) = &self.spend {
             if crate::spend::precheck(spend, crate::spend::Origin::Inbox, &self.turn.provider)
                 .await?
                 == crate::spend::Decision::Deny
             {
-                return Ok(());
+                return Ok(Vec::new());
             }
         }
-        let inbox_agents: Vec<_> = self
+        let pending: HashSet<String> = sqlx::query_scalar(
+            "SELECT DISTINCT to_agent FROM agent_messages WHERE state='pending'",
+        )
+        .fetch_all(self.turn.conversation.pool().as_ref())
+        .await?
+        .into_iter()
+        .collect();
+        Ok(self
             .turn
             .agent_manager
             .list()
             .into_iter()
-            .filter(|agent| agent.inbox_enabled)
-            .collect();
+            .filter(|agent| agent.inbox_enabled && pending.contains(&agent.name))
+            .map(|agent| agent.name)
+            .collect())
+    }
 
-        for agent in inbox_agents {
-            loop {
-                if self.safety.kill_switch.engaged()
-                    || self
-                        .safety
-                        .auto_pause
-                        .is_paused(crate::safety::ItemKind::Agent, &agent.name)
-                        .await?
-                {
-                    break;
-                }
-                let Some(message) = self.store.claim_next_pending(&agent.name).await? else {
-                    break;
-                };
-                let processed = self
+    #[cfg(test)]
+    async fn poll_once(&self) -> Result<()> {
+        for name in self.pending_agents().await? {
+            self.process_agent(&name).await?;
+        }
+        Ok(())
+    }
+
+    async fn process_agent(&self, name: &str) -> Result<()> {
+        loop {
+            if self.safety.kill_switch.engaged()
+                || self
                     .safety
-                    .kill_switch
-                    .guard(self.process_message(&agent.name, message.clone()))
-                    .await;
-                self.safety
-                    .record_agent_outcome(&agent.name, &message.id, &processed)
-                    .await;
-                if let Err(err) = processed {
-                    self.store
-                        .mark_failed(&message.id, &err.to_string())
-                        .await?;
-                    tracing::warn!(
-                        agent = %agent.name,
-                        message_id = %message.id,
-                        error = %err,
-                        "inbox message processing failed"
-                    );
-                }
+                    .auto_pause
+                    .is_paused(crate::safety::ItemKind::Agent, name)
+                    .await?
+            {
+                break;
+            }
+            let Some(message) = self.store.claim_next_pending(name).await? else {
+                break;
+            };
+            let processed = self
+                .safety
+                .kill_switch
+                .guard(Box::pin(self.process_message(name, message.clone())))
+                .await;
+            self.safety
+                .record_agent_outcome(name, &message.id, &processed)
+                .await;
+            if let Err(err) = processed {
+                self.fail_message(&message.id, &err.to_string()).await?;
+                tracing::warn!(
+                    agent = name,
+                    message_id = %message.id,
+                    error = %err,
+                    "inbox message processing failed"
+                );
             }
         }
-
         Ok(())
     }
 
     async fn process_message(&self, agent_name: &str, message: AgentMessage) -> Result<()> {
+        if let Some(projects) = &self.projects {
+            if let Some(binding) = projects.for_message(&message.id).await? {
+                return Box::pin(self.process_project_message(projects, binding, message)).await;
+            }
+        }
         let template = self
             .turn
             .agent_manager

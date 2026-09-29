@@ -324,7 +324,7 @@ private func seededChat() throws -> AppStore {
 
 /// Draws `view` offscreen at `scale` pixels per point; a nil size fits the view's own height.
 @MainActor
-private func snapshot(_ root: some View, appearance: NSAppearance.Name, size: NSSize?, scale: CGFloat = 1, to url: URL) throws {
+func snapshot(_ root: some View, appearance: NSAppearance.Name, size: NSSize?, scale: CGFloat = 1, to url: URL) throws {
     let view = NSHostingView(rootView: root)
     let frame = NSRect(origin: .zero, size: size ?? view.fittingSize)
     view.sizingOptions = []

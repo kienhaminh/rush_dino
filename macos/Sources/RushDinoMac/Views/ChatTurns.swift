@@ -32,10 +32,11 @@ struct UserTurn: View {
                 }
                 Meta(text: message.createdAt.map { "\(speaker) · \(shortTime($0))" } ?? speaker)
             }
-            Text(message.content)
+            Text(displayContent)
                 .font(.system(size: Theme.body))
                 .lineSpacing(3)
                 .foregroundStyle(Theme.onAccent)
+                .tint(Theme.onAccent)
                 .textSelection(.enabled)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
@@ -45,6 +46,15 @@ struct UserTurn: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
         .contentShape(Rectangle())
         .onHover { hover.inside = $0 }
+    }
+
+    private var displayContent: AttributedString {
+        guard message.content.contains("](rushdino://projects/"),
+              let linked = try? AttributedString(
+                markdown: message.content,
+                options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+              ) else { return AttributedString(message.content) }
+        return linked
     }
 }
 
