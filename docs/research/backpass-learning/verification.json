@@ -1,0 +1,74 @@
+{
+  "verifiedAt": "2026-09-28T19:12:52.809877+00:00",
+  "branch": "feat/backpass-learning",
+  "base": "66b9782d2782d1114261c69baffdfae66f129ea3",
+  "scope": "System and Project Learning, bounded tool evidence, reviewed/revocable Main and shared lessons; uncommitted worktree.",
+  "environment": {
+    "RUSTC_WRAPPER": "",
+    "PATH_note": "/opt/homebrew/bin prepended for git-secrets fixture hook"
+  },
+  "checks": [
+    {
+      "command": "cargo check --workspace",
+      "result": "pass"
+    },
+    {
+      "command": "cargo clippy --workspace -- -D warnings",
+      "result": "pass"
+    },
+    {
+      "command": "cargo test --workspace",
+      "result": "pass",
+      "passed": 562,
+      "ignored": 2
+    },
+    {
+      "command": "cargo test -p rushdino-server --test it system_learning::",
+      "result": "pass",
+      "passed": 4
+    },
+    {
+      "command": "swift test --package-path macos",
+      "result": "pass",
+      "passed": 108
+    },
+    {
+      "command": "./scripts/build-and-run.sh smoke",
+      "result": "pass",
+      "learning": "Typed Project/system APIs, scope isolation and no implicit lesson activation"
+    },
+    {
+      "command": "RUSHDINO_SKIP_RUST=1 RUSHDINO_LEARNING_ARTIFACT=$PWD/docs/research/backpass-learning/system-learning.json ./scripts/build-and-run.sh smoke",
+      "result": "pass",
+      "artifacts": "System page, tool evidence and approval sheet, dark/light; page light and approval dark visually inspected"
+    },
+    {
+      "command": "git diff --check",
+      "result": "pass"
+    }
+  ],
+  "artifactSha256": {
+    "evidence.dark.png": "2021b715748b11129407e52b95825528146c9660d6b2ff783340817f65915bf0",
+    "evidence.light.png": "67145eae3ab0ee4196a0a5807ba055d527c53c6a945cb9f4fcaa4e9173813481",
+    "report.dark.png": "2de78d2a09ddc065b31b6340a728203550712325b9448d825b9aeba736308684",
+    "report.json": "0a62eea2a790cfa74c39301b94efacef39c662708ad74ca0e7e9e931380a833e",
+    "report.light.png": "f805344ebfa6142f1078b86c74ea85c02e15e3929550d06bd91358749bd61cb5",
+    "runtime-report.json": "24174c6b1e1ee9a4b425d914a12ab9e1267674c77658ede2db3ae7a7ddf07f85",
+    "system-learning-bounded.json": "63e0c0cf75f4ee63801f2bc3220ee3d1789f828c2735f91f7247d7f8c73a6101",
+    "system-learning-evidence.json": "6c88518644b62f374fba8d0b79c1cde045e4ee140e55fc158e1901092e5d42b4",
+    "system-learning.approval.dark.png": "3e39420ba57fd5fe609c2f1d55907e90e81d5d5ad9993e609c0916f42219378d",
+    "system-learning.approval.light.png": "88824632f9513f5510e681dc8f56aaecf976f525c7130917d6e7380fb7b0e973",
+    "system-learning.dark.png": "323b97f9a0d7c3cc860cf421469aa53b6687969f29ff535bcbbe9488f8b5d427",
+    "system-learning.evidence.dark.png": "6619a0f96f85423dbb5625f90f2a1162d9c2aca37acb6b1d8a27266326fb62ea",
+    "system-learning.evidence.light.png": "a2854a898fc52c608ec2610d728eaf0a72ab5ac37da859342505a4e9fbb1cc4c",
+    "system-learning.json": "1d5557f97a75659eb9a1f9d66d791280fcecd720e8aa7ebc6a9dbaac595ab043",
+    "system-learning.light.png": "5150a8e254c4a2b34fc0cac08d34794ec042f170c19e0ad094b5cb9ea3aa3a21",
+    "system-performance.json": "a88d86169230ac0a3d3e1273f63de785c3ba92310a55d1d02f441b112fa6f6a3"
+  },
+  "limits": [
+    "Mock-provider E2E validates plumbing and provenance, not real-model recommendation quality.",
+    "Shared prompt guidance; no automatic skill-file, knowledge-record or runtime-code patches, scheduled reviews or automatic Experiments.",
+    "Screenshots render production views from saved E2E output; no click-through UI automation.",
+    "Debug performance smoke is a short noisy sample, with no active lessons."
+  ]
+}

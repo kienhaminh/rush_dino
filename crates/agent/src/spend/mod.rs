@@ -25,6 +25,7 @@ pub enum Origin {
     Background,
     Experiment,
     Task,
+    LearningReview,
 }
 
 impl Origin {
@@ -38,6 +39,7 @@ impl Origin {
             Self::Background => "background",
             Self::Experiment => "experiment",
             Self::Task => "task",
+            Self::LearningReview => "learning_review",
         }
     }
 }

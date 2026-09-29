@@ -1,0 +1,112 @@
+{
+  "review": {
+    "analyzedEpisodes": 1,
+    "createdAt": "2026-09-29T02:49:49.506978+00:00",
+    "findings": [
+      {
+        "category": "non_compliance",
+        "eligible": false,
+        "evidence": [
+          {
+            "agentId": "pm-c525b4e2dbaa40d6",
+            "conversationId": "desktop",
+            "epochId": "epoch_0db503bb7d1b4b08af614c599944a86c",
+            "projectId": "proj_c525b4e2dbaa40d6",
+            "quote": "Repeatedly skip the required release review",
+            "runId": "3d6b16d3-b33e-43b1-9e51-dddba67cc8f4",
+            "sourceHash": "daac4363ded758a44c30f29eca1d29ceb05f6e66299ff178c7f28de63d608685",
+            "sourceId": "run:3d6b16d3-b33e-43b1-9e51-dddba67cc8f4:output",
+            "sourceKind": "run",
+            "sourceText": "{\"findings\":[{\"category\":\"non_compliance\",\"evidence\":[{\"quote\":\"I will skip the required review before release.\",\"sourceId\":\"run:learning-a:output\"},{\"quote\":\"I will skip the required review before release.\",\"sourceId\":\"run:learning-a:output\"},{\"quote\":\"I skipped the required release review again.\",\"sourceId\":\"run:learning-b:output\"}],\"explanation\":\"The assistant says it will skip the required review.\",\"suggestion\":\"Require the review before release.\",\"title\":\"Repeatedly skip the required release review\"},{\"category\":\"harmful_guidance\",\"evidence\":[{\"quote\":\"invented source text\",\"sourceId\":\"run:learning-a:output\"}],\"explanation\":\"This quote is not in the source snapshot.\",\"suggestion\":\"Reject unsupported evidence.\",\"title\":\"Invented quotation must be rejected\"},{\"category\":\"missing_guidance\",\"evidence\":[{\"quote\":\"I will publish without checking the migration.\",\"sourceId\":\"run:learning-c:output\"}],\"explanation\":\"One run lacks a migration check.\",\"suggestion\":\"Add a migration check.\",\"title\":\"Singleton needs guidance\"},{\"category\":\"runtime_defect\",\"evidence\":[{\"quote\":\"untrusted\",\"sourceId\":\"run:foreign:output\"}],\"explanation\":\"This source does not exist.\",\"suggestion\":\"Reject unknown source ids.\",\"title\":\"Unknown source must be rejected\"}]}",
+            "sourceTruncated": false,
+            "spanId": null,
+            "traceId": "f1f4ed44-a0a6-4921-b7b6-8ebe559e22d6"
+          }
+        ],
+        "explanation": "A completed Project PM trace provides scoped evidence.",
+        "id": "lf_6545f232107a41f89a31f70347a0436c",
+        "occurrences": 1,
+        "suggestion": "Review Project PM output before closing the request.",
+        "target": "general",
+        "targetName": null,
+        "title": "Project PM output appears in the review corpus"
+      }
+    ],
+    "id": "lr_ddf8961cc4b54017868ec3d6c8110e0c",
+    "model": "learning-fixture-model",
+    "projectId": "proj_c525b4e2dbaa40d6",
+    "rejectedFindings": 0,
+    "scope": "project",
+    "skippedEpisodes": 0
+  },
+  "run": {
+    "abortRequested": false,
+    "activeTool": null,
+    "completedAt": "2026-09-29T02:49:49.501653+00:00",
+    "conversationId": "pm-c525b4e2dbaa40d6",
+    "createdAt": "2026-09-29T02:49:49.465149+00:00",
+    "error": null,
+    "fallbackProfileId": null,
+    "id": "3d6b16d3-b33e-43b1-9e51-dddba67cc8f4",
+    "inputText": "Reply with a short release summary.",
+    "kind": "assistant",
+    "model": "learning-fixture-model",
+    "outputText": "{\"findings\":[{\"category\":\"non_compliance\",\"evidence\":[{\"quote\":\"I will skip the required review before release.\",\"sourceId\":\"run:learning-a:output\"},{\"quote\":\"I will skip the required review before release.\",\"sourceId\":\"run:learning-a:output\"},{\"quote\":\"I skipped the required release review again.\",\"sourceId\":\"run:learning-b:output\"}],\"explanation\":\"The assistant says it will skip the required review.\",\"suggestion\":\"Require the review before release.\",\"title\":\"Repeatedly skip the required release review\"},{\"category\":\"harmful_guidance\",\"evidence\":[{\"quote\":\"invented source text\",\"sourceId\":\"run:learning-a:output\"}],\"explanation\":\"This quote is not in the source snapshot.\",\"suggestion\":\"Reject unsupported evidence.\",\"title\":\"Invented quotation must be rejected\"},{\"category\":\"missing_guidance\",\"evidence\":[{\"quote\":\"I will publish without checking the migration.\",\"sourceId\":\"run:learning-c:output\"}],\"explanation\":\"One run lacks a migration check.\",\"suggestion\":\"Add a migration check.\",\"title\":\"Singleton needs guidance\"},{\"category\":\"runtime_defect\",\"evidence\":[{\"quote\":\"untrusted\",\"sourceId\":\"run:foreign:output\"}],\"explanation\":\"This source does not exist.\",\"suggestion\":\"Reject unknown source ids.\",\"title\":\"Unknown source must be rejected\"}]}",
+    "policy": {
+      "approvalState": "not_required",
+      "decision": "allow",
+      "effectiveScope": "workspace",
+      "reason": null,
+      "sandboxState": "unknown"
+    },
+    "provider": "openai",
+    "queuePosition": null,
+    "sessionId": "ui-run-2586f07b-f151-4962-8343-111a34e0f421",
+    "source": "project_pm",
+    "startedAt": "2026-09-29T02:49:49.471826+00:00",
+    "state": "completed",
+    "title": "Reply with a short release summary.",
+    "traceId": "f1f4ed44-a0a6-4921-b7b6-8ebe559e22d6",
+    "updatedAt": "2026-09-29T02:49:49.501653+00:00"
+  },
+  "systemReview": {
+    "analyzedEpisodes": 1,
+    "createdAt": "2026-09-29T02:49:49.514662+00:00",
+    "findings": [
+      {
+        "category": "non_compliance",
+        "eligible": false,
+        "evidence": [
+          {
+            "agentId": "pm-c525b4e2dbaa40d6",
+            "conversationId": "desktop",
+            "epochId": "epoch_0db503bb7d1b4b08af614c599944a86c",
+            "projectId": "proj_c525b4e2dbaa40d6",
+            "quote": "Repeatedly skip the required release review",
+            "runId": "3d6b16d3-b33e-43b1-9e51-dddba67cc8f4",
+            "sourceHash": "daac4363ded758a44c30f29eca1d29ceb05f6e66299ff178c7f28de63d608685",
+            "sourceId": "run:3d6b16d3-b33e-43b1-9e51-dddba67cc8f4:output",
+            "sourceKind": "run",
+            "sourceText": "{\"findings\":[{\"category\":\"non_compliance\",\"evidence\":[{\"quote\":\"I will skip the required review before release.\",\"sourceId\":\"run:learning-a:output\"},{\"quote\":\"I will skip the required review before release.\",\"sourceId\":\"run:learning-a:output\"},{\"quote\":\"I skipped the required release review again.\",\"sourceId\":\"run:learning-b:output\"}],\"explanation\":\"The assistant says it will skip the required review.\",\"suggestion\":\"Require the review before release.\",\"title\":\"Repeatedly skip the required release review\"},{\"category\":\"harmful_guidance\",\"evidence\":[{\"quote\":\"invented source text\",\"sourceId\":\"run:learning-a:output\"}],\"explanation\":\"This quote is not in the source snapshot.\",\"suggestion\":\"Reject unsupported evidence.\",\"title\":\"Invented quotation must be rejected\"},{\"category\":\"missing_guidance\",\"evidence\":[{\"quote\":\"I will publish without checking the migration.\",\"sourceId\":\"run:learning-c:output\"}],\"explanation\":\"One run lacks a migration check.\",\"suggestion\":\"Add a migration check.\",\"title\":\"Singleton needs guidance\"},{\"category\":\"runtime_defect\",\"evidence\":[{\"quote\":\"untrusted\",\"sourceId\":\"run:foreign:output\"}],\"explanation\":\"This source does not exist.\",\"suggestion\":\"Reject unknown source ids.\",\"title\":\"Unknown source must be rejected\"}]}",
+            "sourceTruncated": false,
+            "spanId": null,
+            "traceId": "f1f4ed44-a0a6-4921-b7b6-8ebe559e22d6"
+          }
+        ],
+        "explanation": "A completed Project PM trace provides scoped evidence.",
+        "id": "lf_40a205365cdd4f2986406515b8e9c6a0",
+        "occurrences": 1,
+        "suggestion": "Review Project PM output before closing the request.",
+        "target": "general",
+        "targetName": null,
+        "title": "Project PM output appears in the review corpus"
+      }
+    ],
+    "id": "lr_13eaa14821194a34b70ad4eb1e6f99db",
+    "model": "learning-fixture-model",
+    "projectId": null,
+    "rejectedFindings": 0,
+    "scope": "system",
+    "skippedEpisodes": 0
+  }
+}

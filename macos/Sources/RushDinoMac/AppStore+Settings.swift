@@ -71,6 +71,16 @@ extension AppStore {
         await runSettingsMutation { api in try await api.setToolSelection(selection) }
     }
 
+    func setEpochRetentionDays(_ days: Int) async -> Bool {
+        guard !epochRetentionCleanupRunning else { return false }
+        let saved = await runSettingsMutation { api in try await api.setEpochRetentionDays(days) }
+        if saved {
+            epochRetentionStale = true
+            _ = await refreshEpochRetentionReport()
+        }
+        return saved
+    }
+
     func setCredential(_ key: CredentialKey, value: String?) async -> Bool {
         await runSettingsMutation { api in try await api.setCredential(key, value: value) }
     }

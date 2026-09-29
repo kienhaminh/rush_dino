@@ -11,6 +11,10 @@ pub struct PromptLayers {
     /// The Project's Pinned Documents, empty outside a Project.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub pinned: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub learning: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub team_learning: String,
 }
 
 impl PromptLayers {
@@ -21,6 +25,9 @@ impl PromptLayers {
         }
         if !self.l2_slow.trim().is_empty() {
             layers.push(self.l2_slow.clone());
+        }
+        if !self.learning.trim().is_empty() {
+            layers.push(self.learning.clone());
         }
         if !self.pinned.trim().is_empty() {
             layers.push(self.pinned.clone());
@@ -267,6 +274,8 @@ pub fn build_prompt_layers(params: SystemPromptParams) -> PromptLayers {
         l2_slow,
         l3_fast,
         pinned: String::new(),
+        learning: String::new(),
+        team_learning: String::new(),
     }
 }
 

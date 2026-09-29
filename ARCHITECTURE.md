@@ -143,6 +143,25 @@ A daily rollup keeps Epoch and purpose after detailed Spans expire. The metrics
 API compares two cohorts (model, Agent, Epoch, purpose, time range), ranks
 bottlenecks and diffs Epochs with their token delta.
 
+### System and Project learning
+
+Learning reviews analyze bounded, redacted Main/Project run and tool evidence against
+recorded Epochs. Findings retain exact source snapshots and attribution; recurrence
+counts independent root runs. The analyzer has no tools and uses the spend gate.
+The operator can turn eligible system findings into reviewed, revocable shared lessons.
+Fresh Epochs capture that guidance for Main and employee agents; conversation turns
+cross an Epoch boundary when guidance changes. Main-specific lessons stay with Main.
+Learning does not mutate skill files, knowledge records, runtime code or permissions.
+See [Learning reviews](docs/learning-reviews.md).
+
+Epoch retention is configured in desktop Settings (`prompt.epoch_retention_days`;
+0 keeps forever). A daily sweep prunes expired, unreferenced conversation history
+and snapshots by last use. Current bindings, Plan/task/Variant references, retained
+traces and saved Learning evidence protect their Epochs. Cleanup selection and
+deletion are atomic; preview and explicit cleanup share the same rules. Desktop
+Settings exposes current retention counts and manual cleanup. Cleanup results
+persist atomically with deletion; the response includes the updated state.
+
 ### Experiments
 
 Past Spans cannot show that a configuration is better, so the operator runs

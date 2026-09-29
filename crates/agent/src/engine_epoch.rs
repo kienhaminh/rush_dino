@@ -7,7 +7,7 @@ use crate::epoch::{
 
 impl crate::engine::AgentEngine {
     pub(crate) async fn current_epoch_snapshot(&self, variant: PromptVariant) -> EpochSnapshot {
-        prompt_snapshot(
+        let mut snapshot = prompt_snapshot(
             &self.config,
             self.memory.as_ref(),
             self.skill_manager.as_ref(),
@@ -15,7 +15,11 @@ impl crate::engine::AgentEngine {
             self.agent_manager.list(),
             variant,
         )
-        .await
+        .await;
+        if let Err(error) = self.epochs.with_learning(&mut snapshot, variant).await {
+            tracing::warn!("learning guidance unavailable: {error}");
+        }
+        snapshot
     }
 
     /// The prompt a conversation's next Epoch would freeze, with its Project's

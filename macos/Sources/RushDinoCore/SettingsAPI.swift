@@ -237,6 +237,12 @@ extension APIClient {
         ]))
     }
 
+    public func setEpochRetentionDays(_ days: Int) async throws {
+        try await send("PATCH", "/api/config", body: .object([
+            "prompt": .object(["epoch_retention_days": .number(Double(days))])
+        ]))
+    }
+
     /// Store a secret, or clear it with `nil`.
     public func setCredential(_ key: CredentialKey, value: String?) async throws {
         try await send("PATCH", "/api/credentials", body: .object([key.rawValue: value.map(JSONValue.string) ?? .null]))

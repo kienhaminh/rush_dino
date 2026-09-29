@@ -8,7 +8,9 @@ enum SmokeTest {
     static func runAndExit() -> Never {
         let environment = ProcessInfo.processInfo.environment
         if environment["RUSHDINO_HERD_ARTIFACT_DIR"] == nil && environment["RUSHDINO_PAGES_ARTIFACT_DIR"] == nil
-            && environment["RUSHDINO_PROMPT_CACHE_ARTIFACT"] == nil {
+            && environment["RUSHDINO_PROMPT_CACHE_ARTIFACT"] == nil
+            && environment["RUSHDINO_LEARNING_ARTIFACT"] == nil
+            && environment["RUSHDINO_RETENTION_ARTIFACT_DIR"] == nil {
             Task.detached { exit(await run()) }
             dispatchMain()
         }
@@ -25,6 +27,14 @@ enum SmokeTest {
         do {
             if ProcessInfo.processInfo.environment["RUSHDINO_PROMPT_CACHE_ARTIFACT"] != nil {
                 try await renderPromptCacheArtifact()
+                return 0
+            }
+            if ProcessInfo.processInfo.environment["RUSHDINO_LEARNING_ARTIFACT"] != nil {
+                try await renderLearningArtifact()
+                return 0
+            }
+            if ProcessInfo.processInfo.environment["RUSHDINO_RETENTION_ARTIFACT_DIR"] != nil {
+                try await renderEpochRetentionArtifact()
                 return 0
             }
             backend = try await BackendProcess.start()
@@ -53,12 +63,12 @@ enum SmokeTest {
                 throw APIError(message: "socket closed after chat send")
             }
             print("smoke: chat send answered with \(reply)")
+            try await herdRoundTrip(api)
             try await chatControlsRoundTrip(api)
             try await settingsRoundTrip(api)
             try await telegramRoundTrip(api)
             try await channelMetricsRoundTrip(api)
             try await autonomyRoundTrip(api)
-            try await herdRoundTrip(api)
             try await tokenAnalyticsRoundTrip(api)
             try await experimentsRoundTrip(api)
             try await machineRoundTrip(api)
@@ -130,6 +140,7 @@ private func chatControlsRoundTrip(_ api: APIClient) async throws {
     }
     print("smoke: metrics report ok")
     try await projectPmRoundTrip(api)
+    try await learningRoundTrip(api)
     try await commandApprovalRoundTrip(api)
     try await api.deleteProfile(id: profileID)
 }
@@ -283,6 +294,14 @@ private func settingsRoundTrip(_ api: APIClient) async throws {
     func profileKey(_ id: String) async throws -> String? {
         try await api.credentials()["profiles"]?[id]?["api_key"]?.stringValue
     }
+
+    for days in [45, 0] {
+        try await api.setEpochRetentionDays(days)
+        let saved = try await api.getJSON("/api/config")
+        try check(saved["prompt"]?["epoch_retention_days"]?.intValue == days, "epoch retention did not persist")
+    }
+    print("smoke: settings custom epoch retention and keep forever ok")
+    try await epochRetentionRoundTrip(api)
 
     let created = try await api.createProfile(ProfileDraft(
         name: "Smoke", providerKind: .anthropic, defaultModel: "claude-sonnet-5", apiKey: "sk-smoke"

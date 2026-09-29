@@ -203,6 +203,7 @@ impl ServerServices {
         });
         spawn_cron_runtime(runtime_state.clone());
         crate::trace_retention::spawn_trace_retention(runtime_state.clone());
+        crate::epoch_retention::spawn_epoch_retention(runtime_state.clone());
         commands.start_artifact_retention().await;
         commands.recover_executions().await;
         commands.recover_integrations().await;

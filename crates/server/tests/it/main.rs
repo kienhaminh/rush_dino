@@ -23,6 +23,7 @@ mod delegation_epochs;
 #[cfg(target_os = "macos")]
 mod dictation;
 mod epoch_diff;
+mod epoch_retention;
 mod experiment_stop;
 mod experiment_trials;
 mod experiment_variants;
@@ -39,6 +40,7 @@ mod model_switch_context;
 mod pause_deadline;
 mod plan_run_admission_epoch;
 mod project_caps;
+mod project_learning;
 mod project_library;
 mod project_library_uploads;
 mod project_pins;
@@ -77,3 +79,5 @@ mod usage_cache_metrics;
 mod variant_promotion;
 mod web_search_failures;
 mod ws_chat_overrides;
+
+mod system_learning;

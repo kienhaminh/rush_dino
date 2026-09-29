@@ -78,6 +78,10 @@ impl TraceStore {
         self.redactor.redact(text)
     }
 
+    pub fn redact_with_limit(&self, text: &str, max_bytes: usize) -> (String, bool) {
+        self.redactor.redact_with_limit(text, max_bytes)
+    }
+
     /// Remembers `digest` as the latest prompt prefix of the conversation in
     /// `epoch`; returns the previous one when it differs.
     pub fn swap_prefix(
