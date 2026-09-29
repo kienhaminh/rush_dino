@@ -289,13 +289,13 @@ impl InboxDispatcher {
         let refs: Vec<&str> = allowed.iter().map(String::as_str).collect();
         let scoped_ctx = Arc::new(session_ctx.for_teammate(&refs));
 
-        let child_config = if template.model.is_some() {
-            AgentConfig {
-                model_override: template.model.clone(),
+        let child_config = match crate::model_choice::model_override(&template, &self.turn.provider)
+        {
+            Some(model) => AgentConfig {
+                model_override: Some(model),
                 ..self.turn.config.clone()
-            }
-        } else {
-            self.turn.config.clone()
+            },
+            None => self.turn.config.clone(),
         };
 
         let agent_workspace = self

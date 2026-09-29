@@ -41,6 +41,7 @@ mod learning_tool_sources;
 pub mod library;
 pub mod memory;
 pub mod memory_bootstrap;
+pub mod model_choice;
 mod project_checkpoint;
 pub mod project_requests;
 pub mod project_scope;
@@ -98,6 +99,7 @@ pub use tool_registry::{Tool, ToolRegistry};
 pub use usage_metrics_store::{UsageMetricRow, UsageMetricSnapshot, UsageMetricsStore};
 
 pub use team_ops::{
-    assign_work, handoff, list_teammates, persist_teammate, teammate_is_data_capable,
-    AssignWorkInput, AssignmentRecord, HandoffInput, PersistTeammateInput, OPERATOR_ID,
+    assign_work, default_temperament, handoff, list_teammates, persist_teammate,
+    teammate_is_data_capable, AssignWorkInput, AssignmentRecord, HandoffInput,
+    PersistTeammateInput, DEFAULT_TEMPERAMENTS, OPERATOR_ID,
 };

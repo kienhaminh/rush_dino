@@ -18,8 +18,20 @@ The persistent agent assigned to one Project; it initializes the Project, manage
 _Avoid_: Project manager agent, lead
 
 **Agent**:
-A worker definition (prompt, model, tools, claim tags) that PMs delegate tasks to.
+A worker definition (prompt, model tier, tools, claim tags) that PMs delegate tasks to.
 _Avoid_: Employee, worker
+
+**Model tier**:
+How much capability an Agent's work needs (`fast`, `balanced` or `deep`), resolved to a concrete model of the active provider profile when the Agent runs. A pinned model name wins over it; with neither, the Agent uses the profile's default model.
+_Avoid_: Model level, model size
+
+**Temperament**:
+The personality an Agent is given once, when it is created: one primary trait and at most one secondary trait, stored on the Agent, written into its instructions as manner and never as lower quality, and drawn by its Avatar. It never changes; a different personality means removing the Agent and creating a new one.
+_Avoid_: Persona, mood
+
+**Avatar**:
+The drawing (SVG) and 5-second looping animation (Lottie) of a dinosaur Agent, made by the `avatar` skill from the Agent's Temperament and checked by the skill's anatomy script.
+_Avoid_: Icon, profile picture
 
 ### Planning
 

@@ -23,6 +23,65 @@ pub const DEFAULT_TEAM_TOOLS: &str = "agent_inbox";
 /// teammate as data-capable and does not specify a custom tool list.
 pub const DEFAULT_DATA_TOOLS: &str = "read, write, edit, bash, glob, grep, agent_inbox";
 
+/// Temperaments handed out when nobody chose one. The `avatar` skill defines what each looks like.
+pub const DEFAULT_TEMPERAMENTS: [&str; 10] = [
+    "eager",
+    "grumpy",
+    "diligent",
+    "free-spirited",
+    "shy",
+    "calm",
+    "dreamy",
+    "mischievous",
+    "curious",
+    "stern",
+];
+
+/// A stable temperament for `name`, so a teammate created without a chosen one still has one.
+pub fn default_temperament(name: &str) -> &'static str {
+    let seed = name.bytes().fold(0usize, |acc, b| {
+        acc.wrapping_mul(31).wrapping_add(usize::from(b))
+    });
+    DEFAULT_TEMPERAMENTS[seed % DEFAULT_TEMPERAMENTS.len()]
+}
+
+/// A temperament is one line naming a primary trait, optionally followed by a secondary one.
+pub fn validate_temperament(value: &str) -> Result<String> {
+    let text = value.trim();
+    if text.is_empty() || text.chars().count() > 80 || text.contains(['\n', '\r']) {
+        return Err(AppError::Validation(
+            "temperament must be one line of 1-80 characters naming a trait, such as \"eager\" or \"khó tính, chăm chỉ\""
+                .to_owned(),
+        ));
+    }
+    Ok(text.to_owned())
+}
+
+/// A model tier is one of the names in [`ModelTier`], stored in its canonical lower case.
+pub fn validate_model_tier(value: &str) -> Result<String> {
+    rushdino_providers::ModelTier::parse(value)
+        .map(|tier| tier.as_str().to_owned())
+        .ok_or_else(|| {
+            AppError::Validation(
+                "model_tier must be fast (simple, high-volume work), balanced (ordinary work) or deep (deep reasoning or complex coding)"
+                    .to_owned(),
+            )
+        })
+}
+
+/// The one rule for changing a personality: an agent is given one once and keeps it. Asking again
+/// for the same value is harmless; asking for another is refused. A different personality means
+/// removing the agent and creating a new one.
+pub fn assign_temperament(name: &str, current: Option<&str>, asked: &str) -> Result<String> {
+    let asked = validate_temperament(asked)?;
+    match current {
+        Some(existing) if existing != asked => Err(AppError::Conflict(format!(
+            "agent {name:?} already has the temperament {existing:?}, which never changes; to give the work a different personality, remove the agent with agent_delete and create a new one with spawn_agents"
+        ))),
+        _ => Ok(asked),
+    }
+}
+
 /// Input for creating or updating a named teammate on disk.
 #[derive(Debug, Clone, Default)]
 pub struct PersistTeammateInput {
@@ -35,6 +94,12 @@ pub struct PersistTeammateInput {
     pub inbox_enabled: Option<bool>,
     pub data_capable: bool,
     pub claim_tags: Option<String>,
+    /// The personality to assign. Omitted on create, a stable default is assigned; omitted on
+    /// update, the existing one is kept. An agent that has one can never be given another.
+    pub temperament: Option<String>,
+    /// The capability tier to use: fast, balanced or deep. Omitted, the existing tier is kept, and
+    /// a new agent inherits the profile's default model.
+    pub model_tier: Option<String>,
     /// Create only: fail instead of overwriting an agent with the same id.
     pub create: bool,
 }
@@ -100,6 +165,8 @@ pub fn persist_teammate(
         ("skills", &input.skills),
         ("icon", &input.icon),
         ("claim_tags", &input.claim_tags),
+        ("temperament", &input.temperament),
+        ("model_tier", &input.model_tier),
     ] {
         if value
             .as_ref()
@@ -145,6 +212,24 @@ pub fn persist_teammate(
             .or_else(|| Some(DEFAULT_TEAM_TOOLS.to_owned())),
     };
 
+    let model_tier = match input.model_tier.as_deref() {
+        Some(raw) => Some(validate_model_tier(raw)?),
+        None => existing
+            .as_ref()
+            .and_then(|teammate| teammate.model_tier.clone()),
+    };
+    let current = existing
+        .as_ref()
+        .and_then(|teammate| teammate.temperament.as_deref());
+    let temperament = match input.temperament.as_deref() {
+        Some(asked) => Some(assign_temperament(&name, current, asked)?),
+        None => match (&existing, current) {
+            (_, Some(kept)) => Some(kept.to_owned()),
+            (None, None) => Some(default_temperament(&name).to_owned()),
+            (Some(_), None) => None,
+        },
+    };
+
     let template = AgentTemplate {
         name: name.clone(),
         description,
@@ -158,12 +243,14 @@ pub fn persist_teammate(
             .or_else(|| existing.as_ref().and_then(|t| t.skills.clone())),
         color: existing.as_ref().and_then(|t| t.color.clone()),
         model: existing.as_ref().and_then(|t| t.model.clone()),
+        model_tier,
         inbox_enabled: input
             .inbox_enabled
             .unwrap_or_else(|| existing.as_ref().map(|t| t.inbox_enabled).unwrap_or(true)),
         claim_tags: input
             .claim_tags
             .or_else(|| existing.as_ref().and_then(|t| t.claim_tags.clone())),
+        temperament,
         sandbox_policy: existing.as_ref().and_then(|t| t.sandbox_policy.clone()),
     };
 

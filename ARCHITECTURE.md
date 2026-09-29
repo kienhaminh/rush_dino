@@ -192,6 +192,17 @@ risk tiers. Skill switches and `USER.md` apply at once with a changelog entry an
 revert; Main's prompt, tools, default model and compaction wait for approval.
 Promotions take effect for new turns at their next Epoch boundary (ADR 0005).
 
+### Agent models and temperaments
+
+An Agent's front-matter carries a `temperament` (given once, never changed) and
+optionally a `model_tier` (`fast`, `balanced` or `deep`) or a pinned `model`.
+When an Agent's delegated or inbox turn starts, `model_choice` resolves the model
+against the provider profile that is active then: a pinned name that the profile's
+catalog lists, else the tier's model from `crates/providers/src/tier.rs`, else the
+profile's default. A tier never crosses providers, and a local profile uses its own
+model for every tier. Plan nodes run on the engine's model and do not read the
+Agent's tier.
+
 ## 3. Shared Soul, Identity, and Memory
 
 RushDino's team shares a single higher-level companion identity.

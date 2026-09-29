@@ -191,6 +191,14 @@ impl crate::engine::AgentEngine {
         self.agent_manager.get(name)
     }
 
+    /// The model an agent's next turn runs on, with where the choice came from.
+    pub fn resolve_agent_model(
+        &self,
+        template: &crate::agent_manager::AgentTemplate,
+    ) -> crate::model_choice::AgentModel {
+        crate::model_choice::resolve_agent_model(template, &self.provider)
+    }
+
     pub async fn persist_teammate(
         &self,
         input: crate::team_ops::PersistTeammateInput,

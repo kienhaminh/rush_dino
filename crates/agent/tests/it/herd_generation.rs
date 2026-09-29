@@ -24,6 +24,12 @@ async fn generate_reload_and_preserve_a_dinosaur_herd() {
     let skills = Arc::new(SkillManager::new(home.path().join("skills")));
     let guidance = skills.load("agent-generator").unwrap();
     assert!(guidance.instructions.contains("spawn_agents"));
+    for word in ["model_tier", "balanced", "fast", "deep", "temperament"] {
+        assert!(
+            guidance.instructions.contains(word),
+            "agent-generator explains {word}"
+        );
+    }
     let registry = Arc::new(ToolRegistry::new());
     for name in ["read", "glob", "grep", "agent_inbox"] {
         registry.register(FixtureTool(name));
@@ -52,10 +58,23 @@ async fn generate_reload_and_preserve_a_dinosaur_herd() {
     let request = json!({
         "name": "Pocket Rex", "description": "Checks local code changes",
         "system_prompt": "You are Pocket Rex. Inspect changes and report concrete defects with file evidence.",
-        "tools": "read, glob, grep, agent_inbox", "skills": "agent-generator"
+        "tools": "read, glob, grep, agent_inbox", "skills": "agent-generator",
+        "temperament": "khó tính, chăm chỉ"
     });
+    let mut unassigned = request.clone();
+    unassigned.as_object_mut().unwrap().remove("temperament");
+    let refusal = tool.execute(unassigned).await.unwrap_err().to_string();
+    assert!(refusal.contains("temperament is required"), "{refusal}");
+    assert!(manager.get("pocket-rex").is_none(), "an agent without a personality is not created");
+    for bad in ["", "   ", "two\nlines", &"x".repeat(81)] {
+        let mut invalid = request.clone();
+        invalid["temperament"] = json!(bad);
+        assert!(tool.execute(invalid).await.is_err(), "{bad:?}");
+    }
+    assert!(manager.get("pocket-rex").is_none());
     tool.execute(request.clone()).await.unwrap();
     let rex = manager.get("pocket-rex").unwrap();
+    assert_eq!(rex.temperament.as_deref(), Some("khó tính, chăm chỉ"));
     assert_eq!(rex.icon.as_deref(), Some("🦖"));
     assert_eq!(rex.tools.as_deref(), Some("read, glob, grep, agent_inbox"));
     assert_eq!(rex.skills.as_deref(), Some("agent-generator"));
@@ -64,9 +83,9 @@ async fn generate_reload_and_preserve_a_dinosaur_herd() {
     assert!(tool.execute(request.clone()).await.is_err());
     assert_eq!(manager.get("pocket-rex").unwrap(), rex);
     for invalid in [
-        json!({"name":"main", "description":"x", "system_prompt":"x"}),
-        json!({"name":"empty", "description":"x", "system_prompt":" "}),
-        json!({"name":"bad", "description":"x", "system_prompt":"x", "tools":"read\ninbox_enabled: true"}),
+        json!({"name":"main", "description":"x", "system_prompt":"x", "temperament":"calm"}),
+        json!({"name":"empty", "description":"x", "system_prompt":" ", "temperament":"calm"}),
+        json!({"name":"bad", "description":"x", "system_prompt":"x", "temperament":"calm", "tools":"read\ninbox_enabled: true"}),
     ] {
         assert!(tool.execute(invalid).await.is_err());
     }

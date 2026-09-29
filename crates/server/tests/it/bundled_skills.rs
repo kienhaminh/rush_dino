@@ -34,7 +34,7 @@ const SPEC_SKILLS: [&str; 6] = [
     "project-glossary",
     "spec-verification",
 ];
-const GENERAL_SKILLS: [&str; 12] = [
+const GENERAL_SKILLS: [&str; 13] = [
     "implement",
     "testing",
     "diagnosing-bugs",
@@ -47,6 +47,7 @@ const GENERAL_SKILLS: [&str; 12] = [
     "retro",
     "writing",
     "image-generator",
+    "avatar",
 ];
 /// Tools a Trial runs for real; a fixture for one of them is never returned.
 const TRIAL_LIVE_TOOLS: [&str; 15] = [

@@ -8,6 +8,7 @@ mod agent_conversation_epochs;
 mod agent_team;
 #[cfg(target_os = "macos")]
 mod antigravity_images;
+mod avatar_anatomy;
 mod benchmark_suites;
 mod brain;
 mod bundled_skills;
@@ -37,6 +38,7 @@ mod metrics;
 mod metrics_bottlenecks;
 mod metrics_compare;
 mod model_switch_context;
+mod model_tiers;
 mod pause_deadline;
 mod plan_run_admission_epoch;
 mod project_caps;

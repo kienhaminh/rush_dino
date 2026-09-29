@@ -31,6 +31,19 @@ pub struct AgentListItem {
     pub data_capable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claim_tags: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperament: Option<String>,
+    /// The capability tier chosen for this agent: fast, balanced or deep.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_tier: Option<String>,
+    /// An exact model name pinned on this agent, which wins over the tier.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The model the next turn runs on, and whether it is `pinned`, from the `tier` or the `default`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolved_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_source: Option<&'static str>,
     pub project_id: Option<String>,
     pub project_name: Option<String>,
     pub team_role: Option<String>,
@@ -148,8 +161,11 @@ pub async fn list_agents(State(state): State<AppState>) -> Result<Json<serde_jso
         .map(|agent| {
             let workspace = agent_workspace(&agents_dir, &agent.name);
             let agent_health = health.remove(&agent.name).unwrap_or_default();
+            let choice = engine.resolve_agent_model(&agent);
             AgentListItem {
                 health: agent_health,
+                resolved_model: Some(choice.model),
+                model_source: Some(choice.source),
                 ..agent_to_list_item(agent, workspace)
             }
         })
@@ -173,8 +189,11 @@ pub async fn resume_agent(
     let auto_pause = &state.orchestration.safety.auto_pause;
     auto_pause.reset(ItemKind::Agent, &id).await?;
     let workspace = agent_workspace(&state.config().data_dir.join("agents"), &id);
+    let choice = engine.resolve_agent_model(&agent);
     let mut item = AgentListItem {
         health: auto_pause.health(ItemKind::Agent, &id).await?,
+        resolved_model: Some(choice.model),
+        model_source: Some(choice.source),
         ..agent_to_list_item(agent, workspace)
     };
     project_owner(&mut item, state.pool().as_ref()).await?;
@@ -552,6 +571,11 @@ pub(crate) fn agent_to_list_item(
         inbox_enabled: agent.inbox_enabled,
         data_capable,
         claim_tags: agent.claim_tags,
+        temperament: agent.temperament,
+        model_tier: agent.model_tier,
+        model: agent.model,
+        resolved_model: None,
+        model_source: None,
         project_id: None,
         project_name: None,
         team_role: None,
@@ -750,6 +774,11 @@ mod tests {
                 }],
             }),
             claim_tags: None,
+            temperament: None,
+            model_tier: None,
+            model: None,
+            resolved_model: None,
+            model_source: None,
             project_id: None,
             project_name: None,
             team_role: None,
@@ -774,6 +803,11 @@ mod tests {
             data_capable: false,
             sandbox_policy: None,
             claim_tags: None,
+            temperament: None,
+            model_tier: None,
+            model: None,
+            resolved_model: None,
+            model_source: None,
             project_id: None,
             project_name: None,
             team_role: None,

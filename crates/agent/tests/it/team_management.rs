@@ -100,7 +100,7 @@ async fn main_manages_team_and_inbox_identity_is_enforced() {
     }
     let store = Arc::new(AgentMessageStore::new(pool.clone()));
     let inbox = AgentInboxTool::new(store.clone(), manager.clone());
-    let request = json!({"name":"pocket-rex","description":"Review code","system_prompt":"Review carefully.","tools":"read, agent_inbox","skills":"agent-generator"});
+    let request = json!({"name":"pocket-rex","description":"Review code","system_prompt":"Review carefully.","tools":"read, agent_inbox","skills":"agent-generator","temperament":"grumpy"});
     assert!(delete.execute(json!({"name":"pocket-rex"})).await.is_err());
     assert!(spawn.execute(request.clone()).await.is_err());
     with_tool_execution_context(context("main", 0), async {
@@ -148,10 +148,33 @@ async fn main_manages_team_and_inbox_identity_is_enforced() {
         assert_eq!(updated.system_prompt, "Review carefully.");
         assert_eq!(updated.tools.as_deref(), Some("read, agent_inbox"));
         assert!(!updated.inbox_enabled);
+        assert_eq!(updated.temperament.as_deref(), Some("grumpy"), "updating other fields keeps the personality");
+        team.execute(json!({"action":"update","name":"pocket-rex","temperament":"grumpy"})).await.unwrap();
+        let refusal = team.execute(json!({"action":"update","name":"pocket-rex","temperament":"free-spirited"})).await.unwrap_err().to_string();
+        assert!(refusal.contains("never changes") && refusal.contains("agent_delete"), "{refusal}");
+        for bad in [json!(null), json!(""), json!("a\nb"), json!(5)] {
+            let result = team.execute(json!({"action":"update","name":"pocket-rex","temperament":bad})).await;
+            assert!(result.is_err(), "a personality cannot be cleared or corrupted");
+        }
+        assert_eq!(manager.get("pocket-rex").unwrap().temperament.as_deref(), Some("grumpy"));
+        let got: Value = serde_json::from_str(&team.execute(json!({"action":"get","name":"pocket-rex"})).await.unwrap()).unwrap();
+        assert_eq!(got["agent"]["temperament"], "grumpy");
+
+        // An older member with none can be given one, once.
+        let mut older = manager.get("pocket-rex").unwrap();
+        older.name = "old-rex".into();
+        older.temperament = None;
+        manager.save(&older).unwrap();
+        team.execute(json!({"action":"update","name":"old-rex","temperament":"calm"})).await.unwrap();
+        assert_eq!(manager.get("old-rex").unwrap().temperament.as_deref(), Some("calm"));
+        assert!(team.execute(json!({"action":"update","name":"old-rex","temperament":"eager"})).await.is_err());
+        manager.delete("old-rex").unwrap();
+        assert_eq!(team.parameters()["oneOf"][2]["properties"]["temperament"]["type"], "string");
+        let updated = manager.get("pocket-rex").unwrap();
         assert!(team.execute(json!({"action":"update","name":"ghost","description":"x"})).await.is_err());
         assert!(team.execute(json!({"action":"update","name":"pocket-rex","tools":"missing-tool"})).await.is_err());
         assert_eq!(manager.get("pocket-rex").unwrap(), updated);
-        spawn.execute(json!({"name":"tiny-trike","description":"Write","system_prompt":"Write."})).await.unwrap();
+        spawn.execute(json!({"name":"tiny-trike","description":"Write","system_prompt":"Write.","temperament":"shy"})).await.unwrap();
         inbox.execute(json!({"action":"send","to":"tiny-trike","content":"hello"})).await.unwrap();
         assert_eq!(store.inbox("tiny-trike", true).await.unwrap()[0].from_agent, "main");
     }).await;
@@ -241,4 +264,173 @@ async fn main_manages_team_and_inbox_identity_is_enforced() {
         .join("../../dist/team-management-smoke.json");
     std::fs::create_dir_all(artifact.parent().unwrap()).unwrap();
     std::fs::write(artifact, serde_json::to_string_pretty(&json!({"mainManagement":true,"teammateManagementDenied":true,"capabilitiesValidated":true,"inboxIdentityBound":true,"partialUpdatePreserved":true,"deleteReloadVerified":true,"remainingAgents":manager.list()})).unwrap()).unwrap();
+}
+
+#[tokio::test]
+async fn model_tiers_are_set_validated_and_reported_through_the_team_tools() {
+    use rushdino_providers::{
+        types::{OpenAIAuth, ProviderConfig},
+        Provider,
+    };
+    let home = tempfile::tempdir().unwrap();
+    ensure_rushdino_dir_at(home.path()).unwrap();
+    let pool = Arc::new(db::init_pool(&home.path().join("data.db")).await.unwrap());
+    db::run_migrations(&pool).await.unwrap();
+    let manager = Arc::new(AgentManager::new(home.path().join("agents")));
+    let skills = Arc::new(SkillManager::new(home.path().join("skills")));
+    let registry = Arc::new(ToolRegistry::new());
+    for name in ["read", "agent_inbox"] {
+        registry.register(RegisteredTool(name));
+    }
+    let safety = Arc::new(
+        rushdino_agent::safety::Safety::load((*pool).clone(), 3)
+            .await
+            .unwrap(),
+    );
+    let project_team = Arc::new(rushdino_agent::project_team::ProjectTeam::new(
+        pool.clone(),
+        manager.clone(),
+    ));
+    let provider = Arc::new(
+        Provider::from_config(&ProviderConfig::OpenAI {
+            auth: OpenAIAuth::ApiKey {
+                api_key: "k".into(),
+            },
+            model: "gpt-6-sol".into(),
+            base_url: None,
+        })
+        .unwrap(),
+    );
+    let team = AgentTeamTool::new(
+        manager.clone(),
+        Arc::downgrade(&registry),
+        skills.clone(),
+        safety,
+        project_team.clone(),
+    )
+    .with_provider(provider);
+    let spawn = SpawnAgentTool::new(
+        manager.clone(),
+        Arc::downgrade(&registry),
+        skills,
+        project_team,
+    );
+    let new_agent = |name: &str, tier: Option<Value>| {
+        let mut args = json!({"name": name, "description": "Probe", "system_prompt": "Probe.", "temperament": "calm", "tools": "read, agent_inbox"});
+        if let Some(tier) = tier {
+            args["model_tier"] = tier;
+        }
+        args
+    };
+    let call = |args: Value| async {
+        team.execute(args)
+            .await
+            .map(|text| serde_json::from_str::<Value>(&text).unwrap())
+    };
+
+    with_tool_execution_context(context("main", 0), async {
+        spawn
+            .execute(new_agent("tier-rex", Some(json!("Deep"))))
+            .await
+            .unwrap();
+        assert_eq!(
+            manager.get("tier-rex").unwrap().model_tier.as_deref(),
+            Some("deep")
+        );
+        for bad in [json!("medium"), json!(""), json!(3)] {
+            assert!(spawn
+                .execute(new_agent("bad-tier", Some(bad)))
+                .await
+                .is_err());
+            assert!(
+                manager.get("bad-tier").is_none(),
+                "an invalid tier creates nothing"
+            );
+        }
+        spawn.execute(new_agent("inherit-rex", None)).await.unwrap();
+        assert_eq!(
+            manager.get("inherit-rex").unwrap().model_tier,
+            None,
+            "omitting the tier inherits the default"
+        );
+
+        let got = call(json!({"action":"get","name":"tier-rex"}))
+            .await
+            .unwrap();
+        assert_eq!(got["model_choice"]["model"], "gpt-6-astra");
+        assert_eq!(got["model_choice"]["source"], "tier");
+
+        let updated = call(json!({"action":"update","name":"tier-rex","model_tier":"fast"}))
+            .await
+            .unwrap();
+        assert_eq!(updated["model_choice"]["model"], "gpt-6-luna");
+        assert_eq!(updated["agent"]["model_tier"], "fast");
+        for bad in [json!("medium"), json!(5)] {
+            assert!(
+                call(json!({"action":"update","name":"tier-rex","model_tier":bad}))
+                    .await
+                    .is_err()
+            );
+        }
+        assert_eq!(
+            manager.get("tier-rex").unwrap().model_tier.as_deref(),
+            Some("fast"),
+            "a refused change writes nothing"
+        );
+
+        let pinned = call(json!({"action":"update","name":"tier-rex","model":"gpt-4.1"}))
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                pinned["model_choice"]["model"].as_str(),
+                pinned["model_choice"]["source"].as_str()
+            ),
+            (Some("gpt-4.1"), Some("pinned"))
+        );
+        let refusal = call(json!({"action":"update","name":"tier-rex","model":"made-up-model"}))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(refusal.contains("model tier"), "{refusal}");
+        assert_eq!(
+            manager.get("tier-rex").unwrap().model.as_deref(),
+            Some("gpt-4.1")
+        );
+        let unpinned = call(json!({"action":"update","name":"tier-rex","model":null}))
+            .await
+            .unwrap();
+        assert_eq!(
+            unpinned["model_choice"]["source"], "tier",
+            "removing the pin falls back to the tier"
+        );
+        let cleared = call(json!({"action":"update","name":"tier-rex","model_tier":null}))
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                cleared["model_choice"]["model"].as_str(),
+                cleared["model_choice"]["source"].as_str()
+            ),
+            (Some("gpt-6-sol"), Some("default"))
+        );
+
+        let listed = call(json!({"action":"list"})).await.unwrap();
+        for (tier, model) in [
+            ("fast", "gpt-6-luna"),
+            ("balanced", "gpt-6-sol"),
+            ("deep", "gpt-6-astra"),
+        ] {
+            assert_eq!(
+                listed["model_tiers"][tier]["model"], model,
+                "Main can see what each tier means now"
+            );
+        }
+        assert!(listed["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|agent| agent["model_choice"]["model"].is_string()));
+    })
+    .await;
 }

@@ -20,6 +20,8 @@ fn sample_template(name: &str) -> AgentTemplate {
         model: None,
         inbox_enabled: false,
         claim_tags: None,
+        temperament: None,
+        model_tier: None,
         sandbox_policy: None,
     }
 }
