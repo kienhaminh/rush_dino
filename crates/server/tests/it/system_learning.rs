@@ -32,7 +32,7 @@ fn findings() -> Value {
 }
 
 async fn fixture(api: &Signed, pool: &SqlitePool) -> String {
-    let (project, conversation) = project_conversation(api, "System learning project").await;
+    let (project, conversation) = project_conversation(api, pool, "System learning project").await;
     seed_run(
         pool,
         &project,
@@ -388,7 +388,7 @@ async fn tool_heavy_history_fits_request_budget_and_omitted_sources_cannot_be_ci
     let home = tempfile::tempdir().unwrap();
     let mock = Mock::new(json!({"findings":[{"category":"missing_guidance","target":"tool_usage","title":"Old excluded work","explanation":"Should not be accepted from outside the transmitted corpus","suggestion":"Check evidence","evidence":[{"sourceId":"run:load-00:output","quote":"OLDER_RUN_OUTPUT"},{"sourceId":"run:load-01:output","quote":"OLDER_RUN_OUTPUT"}]}]}).to_string());
     let (api, pool) = setup(home.path(), mock.clone()).await;
-    let (project, conversation) = project_conversation(&api, "Tool-heavy history").await;
+    let (project, conversation) = project_conversation(&api, &pool, "Tool-heavy history").await;
     for index in 0..20 {
         let id = format!("load-{index:02}");
         seed_run(

@@ -8,6 +8,7 @@
 //! - evidence loses source snapshots, hashes, trace/conversation/Epoch provenance, or redaction;
 //! - analysis gains tools or mutates project guidance/configuration while reviewing;
 //! - empty input calls the provider, malformed output is stored as a clean review, or concurrent scans race.
+//! - Project PM runs lose project/origin/agent provenance or forged trace attribution enters either corpus.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/project_learning.json` for repeatable API evidence.
 use crate::support::{self, server::write_artifact, signed, signed::Signed};
@@ -165,19 +166,35 @@ pub(super) async fn setup(home: &Path, mock: Mock) -> (Signed, sqlx::SqlitePool)
     )
 }
 
-pub(super) async fn project_conversation(api: &Signed, name: &str) -> (String, String) {
+pub(super) async fn seed_project_conversation(
+    pool: &sqlx::SqlitePool,
+    project_id: &str,
+    title: &str,
+) -> String {
+    let conversation_id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO conversations (id,title,kind,owner_id,source,project_id,created_at,updated_at) \
+         VALUES (?1,?2,'user','local','desktop',?3,?4,?4)",
+    )
+    .bind(&conversation_id)
+    .bind(title)
+    .bind(project_id)
+    .bind(now)
+    .execute(pool)
+    .await
+    .expect("seed Project-owned user conversation");
+    conversation_id
+}
+
+pub(super) async fn project_conversation(
+    api: &Signed,
+    pool: &sqlx::SqlitePool,
+    name: &str,
+) -> (String, String) {
     let project = api.post("/api/projects", json!({"name": name})).await;
     let project_id = project["id"].as_str().expect("project id").to_owned();
-    let conversation = api
-        .post(
-            &format!("/api/projects/{project_id}/conversations"),
-            json!({}),
-        )
-        .await;
-    let conversation_id = conversation["id"]
-        .as_str()
-        .expect("conversation id")
-        .to_owned();
+    let conversation_id = seed_project_conversation(pool, &project_id, name).await;
     (project_id, conversation_id)
 }
 
@@ -241,8 +258,9 @@ async fn project_learning_review_validates_evidence_and_preserves_provenance() {
     let mock = Mock::valid();
     let home = tempfile::tempdir().expect("home");
     let (api, pool) = setup(home.path(), mock.clone()).await;
-    let (project, conversation) = project_conversation(&api, "Learning Alpha").await;
-    let (foreign_project, foreign_conversation) = project_conversation(&api, "Learning Beta").await;
+    let (project, conversation) = project_conversation(&api, &pool, "Learning Alpha").await;
+    let (foreign_project, foreign_conversation) =
+        project_conversation(&api, &pool, "Learning Beta").await;
     seed_run(&pool, &project, &conversation, "learning-a", "The user included token learning-review-operator-secret. Please follow the release process.", OUTPUT_A).await;
     seed_run(
         &pool,
@@ -589,7 +607,7 @@ async fn empty_projects_skip_inference_and_real_completed_chat_enters_the_corpus
     let mock = Mock::valid();
     let home = tempfile::tempdir().expect("home");
     let (api, pool) = setup(home.path(), mock.clone()).await;
-    let (project, conversation) = project_conversation(&api, "Empty Learning Project").await;
+    let (project, conversation) = project_conversation(&api, &pool, "Empty Learning Project").await;
     let endpoint = format!("/api/projects/{project}/learning-reviews");
     assert!(api.get(&endpoint).await["items"]
         .as_array()
@@ -614,11 +632,23 @@ async fn empty_projects_skip_inference_and_real_completed_chat_enters_the_corpus
         mock.requests.lock().unwrap().is_empty(),
         "empty/unknown Projects never trigger inference"
     );
-    let (status, run) = api.call(Method::POST, "/api/runs", Some(json!({
-        "message": "Reply with a short release summary.", "conversationId": conversation, "projectId": project
-    }))).await;
+    let foreign_project = api
+        .post("/api/projects", json!({"name":"Foreign PM Project"}))
+        .await;
+    let foreign_project = foreign_project["id"].as_str().unwrap().to_owned();
+    let (status, run) = api
+        .call(
+            Method::POST,
+            "/api/runs",
+            Some(json!({
+                "message": "Reply with a short release summary.",
+                "conversationId": "desktop",
+                "projectId": project
+            })),
+        )
+        .await;
     assert_eq!(status, StatusCode::OK, "{run}");
-    let id = run["id"].as_str().unwrap();
+    let id = run["id"].as_str().unwrap().to_owned();
     let completed = api
         .get(&format!(
             "/api/runs/{id}/wait?timeoutMs=30000&requireTerminal=true"
@@ -627,21 +657,144 @@ async fn empty_projects_skip_inference_and_real_completed_chat_enters_the_corpus
     assert_eq!(completed["state"], "completed", "{completed}");
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
-            let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM trace_spans WHERE conversation_id=? AND parent_span_id IS NULL AND status='ok' AND epoch_id IS NOT NULL")
-                .bind(&conversation).fetch_one(&pool).await.unwrap();
-            if count > 0 { break; }
+            let count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM runtime_run_projects rp \
+                 JOIN runtime_runs r ON r.id=rp.run_id \
+                 JOIN project_requests pr ON pr.run_id=r.id \
+                 JOIN trace_spans t ON t.trace_id=r.trace_id \
+                 WHERE r.id=? AND rp.project_id=? AND rp.origin_conversation_id='desktop' \
+                   AND t.parent_span_id IS NULL AND t.kind='request' AND t.name='Project PM' \
+                   AND t.status='ok' AND t.project_id=rp.project_id AND t.agent_id=rp.agent_id \
+                   AND t.conversation_id=rp.origin_conversation_id AND t.epoch_id IS NOT NULL",
+            )
+            .bind(&id)
+            .bind(&project)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if count > 0 {
+                break;
+            }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-    }).await.expect("completed production root trace flushes");
+    })
+    .await
+    .expect("completed Project PM request, assignment, and correctly attributed root trace flush");
+    let (pm_agent,): (String,) =
+        sqlx::query_as("SELECT agent_id FROM runtime_run_projects WHERE run_id=?")
+            .bind(&id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    *mock.content.lock().unwrap() = json!({"findings":[{
+        "category":"non_compliance",
+        "title":"Project PM output appears in the review corpus",
+        "explanation":"A completed Project PM trace provides scoped evidence.",
+        "suggestion":"Review Project PM output before closing the request.",
+        "evidence":[{"sourceId":format!("run:{id}:output"),"quote":"Repeatedly skip the required release review"}]
+    }]}).to_string();
     let (status, actual) = api.call(Method::POST, &endpoint, Some(json!({}))).await;
     assert_eq!(status, StatusCode::CREATED, "{actual}");
     assert_eq!(
         actual["analyzedEpisodes"], 1,
-        "production-created run must enter corpus: {actual}"
+        "a completed Project PM run must enter its Project corpus: {actual}"
+    );
+    let pm_finding = actual["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|finding| finding["title"] == "Project PM output appears in the review corpus")
+        .expect("supported PM output finding");
+    let pm_evidence = &pm_finding["evidence"][0];
+    assert_eq!(pm_evidence["runId"], id);
+    assert_eq!(pm_evidence["conversationId"], "desktop");
+    assert_eq!(pm_evidence["projectId"], project);
+    assert_eq!(pm_evidence["agentId"], pm_agent);
+
+    let (status, system_report) = api
+        .call(Method::POST, "/api/learning-reviews", Some(json!({})))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{system_report}");
+    assert_eq!(system_report["analyzedEpisodes"], 1, "{system_report}");
+    let system_pm_finding = system_report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|finding| finding["title"] == "Project PM output appears in the review corpus")
+        .expect("system review includes matching PM evidence");
+    let system_pm_evidence = &system_pm_finding["evidence"][0];
+    assert_eq!(system_pm_evidence["conversationId"], "desktop");
+    assert_eq!(system_pm_evidence["projectId"], project);
+    assert_eq!(system_pm_evidence["agentId"], pm_agent);
+    let inference_requests_before_forged_scope_checks = mock.requests.lock().unwrap().len();
+
+    sqlx::query("UPDATE trace_spans SET project_id=? WHERE trace_id=(SELECT trace_id FROM runtime_runs WHERE id=?) AND parent_span_id IS NULL")
+        .bind(&foreign_project)
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for route in [endpoint.as_str(), "/api/learning-reviews"] {
+        let (status, report) = api.call(Method::POST, route, Some(json!({}))).await;
+        assert_eq!(status, StatusCode::CREATED, "{route}: {report}");
+        assert_eq!(
+            report["analyzedEpisodes"], 0,
+            "forged root project: {report}"
+        );
+    }
+    sqlx::query("UPDATE trace_spans SET project_id=?,agent_id='forged-pm' WHERE trace_id=(SELECT trace_id FROM runtime_runs WHERE id=?) AND parent_span_id IS NULL")
+        .bind(&project)
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for route in [endpoint.as_str(), "/api/learning-reviews"] {
+        let (status, report) = api.call(Method::POST, route, Some(json!({}))).await;
+        assert_eq!(status, StatusCode::CREATED, "{route}: {report}");
+        assert_eq!(report["analyzedEpisodes"], 0, "forged root agent: {report}");
+    }
+    sqlx::query("UPDATE trace_spans SET agent_id=?,conversation_id=? WHERE trace_id=(SELECT trace_id FROM runtime_runs WHERE id=?) AND parent_span_id IS NULL")
+        .bind(&pm_agent)
+        .bind(&conversation)
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for route in [endpoint.as_str(), "/api/learning-reviews"] {
+        let (status, report) = api.call(Method::POST, route, Some(json!({}))).await;
+        assert_eq!(status, StatusCode::CREATED, "{route}: {report}");
+        assert_eq!(
+            report["analyzedEpisodes"], 0,
+            "forged root origin: {report}"
+        );
+    }
+    sqlx::query("UPDATE trace_spans SET conversation_id='desktop' WHERE trace_id=(SELECT trace_id FROM runtime_runs WHERE id=?) AND parent_span_id IS NULL")
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE runtime_run_projects SET project_id=? WHERE run_id=?")
+        .bind(&foreign_project)
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for route in [endpoint.as_str(), "/api/learning-reviews"] {
+        let (status, report) = api.call(Method::POST, route, Some(json!({}))).await;
+        assert_eq!(status, StatusCode::CREATED, "{route}: {report}");
+        assert_eq!(
+            report["analyzedEpisodes"], 0,
+            "foreign PM assignment: {report}"
+        );
+    }
+    assert_eq!(
+        mock.requests.lock().unwrap().len(),
+        inference_requests_before_forged_scope_checks,
+        "forged PM attribution never reaches either review model"
     );
     write_artifact(
         "project_learning_runtime.json",
-        &json!({"run": completed, "review": actual}),
+        &json!({"run": completed, "review": actual, "systemReview": system_report}),
     );
 }
 
@@ -650,7 +803,8 @@ async fn malformed_model_output_is_not_saved_as_a_clean_review() {
     let mock = Mock::new("not a JSON object".to_owned());
     let home = tempfile::tempdir().expect("home");
     let (api, pool) = setup(home.path(), mock.clone()).await;
-    let (project, conversation) = project_conversation(&api, "Malformed Learning Project").await;
+    let (project, conversation) =
+        project_conversation(&api, &pool, "Malformed Learning Project").await;
     seed_run(
         &pool,
         &project,
@@ -694,15 +848,8 @@ async fn project_cap_and_kill_switch_block_learning_inference() {
         )
         .await;
     let capped_id = capped["id"].as_str().unwrap().to_owned();
-    let capped_conversation = api
-        .post(
-            &format!("/api/projects/{capped_id}/conversations"),
-            json!({}),
-        )
-        .await["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let capped_conversation =
+        seed_project_conversation(&pool, &capped_id, "Capped Learning Project").await;
     seed_run(
         &pool,
         &capped_id,
@@ -739,7 +886,8 @@ async fn project_cap_and_kill_switch_block_learning_inference() {
         "cap rejection precedes provider call"
     );
 
-    let (project, conversation) = project_conversation(&api, "Kill Switch Learning Project").await;
+    let (project, conversation) =
+        project_conversation(&api, &pool, "Kill Switch Learning Project").await;
     seed_run(
         &pool,
         &project,
@@ -782,7 +930,8 @@ async fn concurrent_project_reviews_return_conflict() {
     let mock = Mock::gated();
     let home = tempfile::tempdir().expect("home");
     let (api, pool) = setup(home.path(), mock.clone()).await;
-    let (project, conversation) = project_conversation(&api, "Concurrent Learning Project").await;
+    let (project, conversation) =
+        project_conversation(&api, &pool, "Concurrent Learning Project").await;
     seed_run(
         &pool,
         &project,

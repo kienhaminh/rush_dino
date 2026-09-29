@@ -19,6 +19,8 @@ The corpus fixtures use direct child tool spans; recursive depth and selection w
 
 ## Artifacts
 
+- [PR integration verification](PR-VERIFICATION.md): final checks after integration with Project PM and single Main chat on `dev`.
+
 - [System round trip](system-learning.json): analyzed review, the two approved lesson records at activation, Main/worker Epoch contents, real provider request, and before/approved/revoked Epoch IDs. The lesson records are the activation snapshot; the test subsequently revokes them.
 - [Bounded corpus](system-learning-bounded.json): tool-heavy coverage and serialized request size.
 - [System evidence](system-learning-evidence.json): Main + Project tool evidence, rejected fabricated source, cache invalidation and persisted reports.
@@ -29,7 +31,7 @@ The corpus fixtures use direct child tool spans; recursive depth and selection w
 
 Native screenshots render production SwiftUI views from the saved E2E report. This is a deterministic rendering check, not a click-through UI test. Native smoke also exercises the typed Project/system API, history separation and the absence of automatically activated lessons.
 
-Verified on the final code: `cargo check` and strict Clippy passed; the full Rust suite passed 562 tests (2 ignored), including five Project and four system Learning E2E scenarios. Swift passed 108 tests; the full native bundle smoke and system/approval rendering passed.
+At the system Learning stage, before the later retention and Project PM integration: `cargo check` and strict Clippy passed; the full Rust suite passed 562 tests (2 ignored), including five Project and four system Learning E2E scenarios. Swift passed 108 tests; the full native bundle smoke and system/approval rendering passed.
 
 ## Repeat
 

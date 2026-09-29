@@ -13,7 +13,7 @@
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/epoch_retention.json` for repeatable API evidence.
 use crate::{
-    project_learning::{Mock, project_conversation, setup},
+    project_learning::{project_conversation, setup, Mock},
     support::{
         server::{open_db, write_artifact},
         signed::Signed,
@@ -26,7 +26,7 @@ use rushdino_agent::{
     system_prompt::PromptLayers,
 };
 use rushdino_common::AppConfig;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::sync::Arc;
 
 const EXPIRED_ORPHAN: &str = "retention-expired-orphan";
@@ -303,7 +303,7 @@ async fn epoch_retention_config_preview_cleanup_and_protection_contract() {
     std::fs::write(&config_path, legacy_config).expect("write legacy config without retention");
     let legacy_config = AppConfig::load_from_path(&config_path).expect("load legacy config");
     assert_eq!(legacy_config.prompt.epoch_retention_days, 0);
-    let (project, conversation) = project_conversation(&api, "Epoch Retention").await;
+    let (project, conversation) = project_conversation(&api, &pool, "Epoch Retention").await;
 
     let initial_config = api.get("/api/config").await;
     assert_eq!(initial_config["prompt"]["epoch_retention_days"], 0);

@@ -5,6 +5,10 @@ import SwiftUI
 
 func learningRoundTrip(_ api: APIClient) async throws {
     let project = try await api.createProject(CreateProjectRequest(name: "Learning smoke"))
+    let detail = try await api.getProject(project.id)
+    guard detail.project.id == project.id, detail.conversations.isEmpty else {
+        throw APIError(message: "learning: new Project did not load through the project detail API")
+    }
     let before = try await api.getProjectLearningReviews(projectID: project.id)
     guard before.isEmpty else {
         throw APIError(message: "learning: a new Project already has reports")

@@ -46,6 +46,7 @@ pub(super) struct EpisodeRow {
     pub(super) run_id: String,
     pub(super) conversation_id: String,
     pub(super) project_id: Option<String>,
+    agent_id: Option<String>,
     pub(super) root_span_id: String,
     input_text: Option<String>,
     output_text: Option<String>,
@@ -76,8 +77,9 @@ impl AgentEngine {
         let total: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM runtime_runs r \
              JOIN conversations c ON c.id=r.conversation_id \
+             LEFT JOIN runtime_run_projects rp ON rp.run_id=r.id \
              WHERE r.kind='assistant' AND r.state IN ('completed','failed') AND r.completed_at >= ? \
-               AND (? IS NULL OR c.project_id=?)",
+               AND (? IS NULL OR COALESCE(rp.project_id,c.project_id)=?)",
         )
         .bind(&cutoff)
         .bind(project_id)
@@ -86,26 +88,37 @@ impl AgentEngine {
         .await?;
 
         let rows = sqlx::query(
-            "SELECT DISTINCT r.id AS run_id, r.conversation_id, c.project_id, root.span_id AS root_span_id, r.input_text, r.output_text, \
+            "SELECT DISTINCT r.id AS run_id, origin.id AS conversation_id, \
+                    COALESCE(rp.project_id,c.project_id) AS project_id, root.agent_id, \
+                    root.span_id AS root_span_id, r.input_text, r.output_text, \
                     r.trace_id, r.completed_at, root.epoch_id, e.digest AS epoch_digest, \
                     e.layers_json, e.agents_json \
              FROM runtime_runs r \
              JOIN conversations c ON c.id=r.conversation_id \
+             LEFT JOIN runtime_run_projects rp ON rp.run_id=r.id \
+             JOIN conversations origin ON origin.id=COALESCE(rp.origin_conversation_id,c.id) \
              JOIN trace_spans root ON root.trace_id=r.trace_id \
                AND root.parent_span_id IS NULL AND root.kind='request' \
-               AND root.name='request' AND root.status IN ('ok','error') \
-               AND root.conversation_id=c.id AND (root.project_id IS NULL OR root.project_id=c.project_id) \
+               AND root.status IN ('ok','error') AND root.conversation_id=origin.id \
                AND root.epoch_id IS NOT NULL \
-               AND root.plan_id IS NULL AND root.node_attempt_id IS NULL \
-               AND root.cron_job_id IS NULL AND root.agent_id IS NULL \
+               AND root.plan_id IS NULL AND root.node_attempt_id IS NULL AND root.cron_job_id IS NULL \
              JOIN prompt_epochs e ON e.id=root.epoch_id \
              WHERE r.kind='assistant' AND r.state IN ('completed','failed') AND r.completed_at >= ? \
-               AND r.trace_id IS NOT NULL AND (r.source IS NULL OR r.source=c.source) \
-               AND c.source IN ('desktop','telegram') \
-               AND (? IS NULL OR c.project_id=?) AND c.owner_id='local' AND c.kind='user' \
-               AND (c.source='desktop' OR (c.source='telegram' AND EXISTS ( \
-                    SELECT 1 FROM telegram_chat_bindings b WHERE b.conversation_id=c.id))) \
-               AND NOT EXISTS (SELECT 1 FROM telegram_group_bindings g WHERE g.conversation_id=c.id) \
+               AND r.trace_id IS NOT NULL \
+               AND (? IS NULL OR COALESCE(rp.project_id,c.project_id)=?) \
+               AND origin.owner_id='local' AND origin.kind='user' \
+               AND origin.source IN ('desktop','telegram') \
+               AND (origin.source='desktop' OR EXISTS ( \
+                    SELECT 1 FROM telegram_chat_bindings b WHERE b.conversation_id=origin.id)) \
+               AND NOT EXISTS (SELECT 1 FROM telegram_group_bindings g WHERE g.conversation_id=origin.id) \
+               AND ((rp.run_id IS NULL AND root.name='request' AND root.agent_id IS NULL \
+                    AND (root.project_id IS NULL OR root.project_id=c.project_id) \
+                    AND (r.source IS NULL OR r.source=c.source)) \
+                 OR (rp.run_id IS NOT NULL AND r.source='project_pm' AND c.kind='agent' \
+                    AND c.id=rp.agent_id AND origin.id='desktop' AND root.name='Project PM' \
+                    AND root.agent_id=rp.agent_id AND root.project_id=rp.project_id \
+                    AND EXISTS (SELECT 1 FROM project_pm pm WHERE pm.project_id=rp.project_id AND pm.agent_id=rp.agent_id) \
+                    AND EXISTS (SELECT 1 FROM project_requests pr WHERE pr.run_id=r.id))) \
                AND ((r.input_text IS NOT NULL AND length(trim(r.input_text)) > 0) \
                     OR (r.output_text IS NOT NULL AND length(trim(r.output_text)) > 0)) \
              ORDER BY r.completed_at DESC, r.id DESC LIMIT ?",
@@ -125,6 +138,7 @@ impl AgentEngine {
             let row = EpisodeRow {
                 run_id: row.try_get("run_id")?,
                 project_id: row.try_get("project_id")?,
+                agent_id: row.try_get("agent_id")?,
                 root_span_id: row.try_get("root_span_id")?,
                 conversation_id: row.try_get("conversation_id")?,
                 input_text: row.try_get("input_text")?,
@@ -167,7 +181,7 @@ impl AgentEngine {
                 let source_id = format!("run:{}:{kind}", row.run_id);
                 let evidence = LearningEvidence {
                     project_id: row.project_id.clone(),
-                    agent_id: None,
+                    agent_id: row.agent_id.clone(),
                     span_id: None,
                     source_kind: "run".into(),
                     run_id: row.run_id.clone(),

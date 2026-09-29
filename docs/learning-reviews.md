@@ -1,12 +1,12 @@
 # Learning across Main and Projects
 
-The **Learning** page reviews Main and local Project chat work together. A Project page also keeps its own Learning history. Analysis is operator-triggered and uses the configured model. It reads saved execution evidence without tools or authority to change the workspace.
+The **Learning** page reviews Main and local Project PM work together, including retained Project chat history. A Project page also keeps its own Learning history. Analysis is operator-triggered and uses the configured model. It reads saved execution evidence without tools or authority to change the workspace.
 
 The improvement loop is: completed work → evidence-backed finding → operator-reviewed lesson → fresh Epoch → subsequent Main/team work. Lessons can be revoked. Approval changes shared guidance; it does not rewrite skill files, knowledge-graph records, tool implementations or permissions.
 
 ## Evidence and scope
 
-A review selects at most 20 completed or failed assistant chat runs from the last 30 days. Each needs a matching root trace, recorded Epoch and a local-owner desktop or private Telegram conversation. System reviews include Main and Projects; Project reviews filter by the immutable conversation Project binding. Group conversations, Trials, standalone delegated/Plan runs, active work and unattributed runs are excluded. Descendant tools of an eligible root can contribute evidence; they never count as independent episodes.
+A review selects at most 20 completed or failed assistant chat runs from the last 30 days. Each needs a matching root trace, recorded Epoch and a local-owner desktop or private Telegram origin. Project PM runs additionally need a persisted Project request whose agent, Project and Main origin match the root trace. System reviews include Main and Projects; Project reviews filter by the persisted PM run attribution or the immutable binding of a retained Project conversation. Group conversations, Trials, standalone delegated/Plan runs, active work and unattributed runs are excluded. Descendant tools of an eligible root can contribute evidence; they never count as independent episodes.
 
 The serialized corpus is capped at 48,000 bytes, reduced further using the configured/catalog model context (32,768 fallback for unknown models), reserving output and instruction space. The collector trims trailing sources per episode, then removes oldest episodes until the request fits. Only transmitted sources can validate a citation; skipped coverage includes omitted runs. This conservative byte budget is not an exact tokenizer count.
 

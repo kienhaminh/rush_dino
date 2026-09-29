@@ -63,12 +63,12 @@ enum SmokeTest {
                 throw APIError(message: "socket closed after chat send")
             }
             print("smoke: chat send answered with \(reply)")
+            try await herdRoundTrip(api)
             try await chatControlsRoundTrip(api)
             try await settingsRoundTrip(api)
             try await telegramRoundTrip(api)
             try await channelMetricsRoundTrip(api)
             try await autonomyRoundTrip(api)
-            try await herdRoundTrip(api)
             try await tokenAnalyticsRoundTrip(api)
             try await experimentsRoundTrip(api)
             try await machineRoundTrip(api)
