@@ -455,21 +455,53 @@ async fn project_of(
     let Some(source) = &request.source_id else {
         return Ok(None);
     };
-    let sql = match request.origin {
+    Ok(match request.origin {
         Origin::PlanNode => {
-            "SELECT project_id FROM project_workflows WHERE work_id = ? \
-             ORDER BY created_at, project_id LIMIT 1"
+            sqlx::query_scalar(
+                "SELECT COALESCE( \
+                   (SELECT project_id FROM work_project_context WHERE work_id=?), \
+                   (SELECT project_id FROM project_workflows WHERE work_id=? \
+                    ORDER BY created_at,project_id LIMIT 1) \
+                 )",
+            )
+            .bind(source)
+            .bind(source)
+            .fetch_one(&mut **tx)
+            .await?
         }
-        Origin::Task => "SELECT project_id FROM command_tasks WHERE id = ?",
+        Origin::Inbox => {
+            sqlx::query_scalar(
+                "SELECT COALESCE( \
+                   (SELECT project_id FROM runtime_run_projects WHERE run_id=?), \
+                   (SELECT p.project_id FROM project_requests q \
+                    JOIN runtime_run_projects p ON p.run_id=q.run_id WHERE q.message_id=?) \
+                 )",
+            )
+            .bind(source)
+            .bind(source)
+            .fetch_one(&mut **tx)
+            .await?
+        }
         Origin::Interactive | Origin::Delegation => {
-            "SELECT project_id FROM conversations WHERE id = ? AND project_id IS NOT NULL"
+            sqlx::query_scalar(
+                "SELECT COALESCE( \
+                   (SELECT project_id FROM runtime_run_projects WHERE run_id=?), \
+                   (SELECT project_id FROM conversations WHERE id=? AND project_id IS NOT NULL) \
+                 )",
+            )
+            .bind(source)
+            .bind(source)
+            .fetch_one(&mut **tx)
+            .await?
         }
-        _ => return Ok(None),
-    };
-    Ok(sqlx::query_scalar(sql)
-        .bind(source)
-        .fetch_optional(&mut **tx)
-        .await?)
+        Origin::Task => {
+            sqlx::query_scalar("SELECT project_id FROM command_tasks WHERE id = ?")
+                .bind(source)
+                .fetch_optional(&mut **tx)
+                .await?
+        }
+        _ => None,
+    })
 }
 
 async fn project_override(

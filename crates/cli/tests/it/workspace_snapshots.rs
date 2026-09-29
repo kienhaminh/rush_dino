@@ -329,7 +329,7 @@ fn seed_repo(
     head
 }
 
-async fn create_project(http: &Http, name: &str, path: &Path) -> (String, String, String) {
+async fn create_project(http: &Http, name: &str, path: &Path) -> (String, String) {
     let (status, project) = http
         .post(
             "/api/projects",
@@ -344,8 +344,7 @@ async fn create_project(http: &Http, name: &str, path: &Path) -> (String, String
         .as_str()
         .expect("folder")
         .to_owned();
-    let conversation = new_conversation(http, &id, name).await;
-    (id, folder, conversation)
+    (id, folder)
 }
 
 async fn add_folder(http: &Http, project: &str, path: &Path) -> String {
@@ -359,17 +358,6 @@ async fn add_folder(http: &Http, project: &str, path: &Path) -> String {
     folder["id"].as_str().unwrap().to_owned()
 }
 
-async fn new_conversation(http: &Http, project: &str, title: &str) -> String {
-    let (status, conversation) = http
-        .post(
-            &format!("/api/projects/{project}/conversations"),
-            &json!({"title": title}),
-        )
-        .await;
-    assert_eq!(status, 201, "{conversation}");
-    conversation["id"].as_str().unwrap().to_owned()
-}
-
 fn envelope(command: &str, request_id: &str, arguments: Value) -> Value {
     json!({
         "protocolVersion": 1,
@@ -381,12 +369,7 @@ fn envelope(command: &str, request_id: &str, arguments: Value) -> Value {
 }
 
 /// Operator admission; returns (taskId, runId, token).
-async fn admit(
-    http: &Http,
-    project: &str,
-    conversation: &str,
-    objective: &str,
-) -> (String, String, String) {
+async fn admit(http: &Http, project: &str, objective: &str) -> (String, String, String) {
     let (status, admitted) = http
         .post(
             "/api/commands/v1/tasks",
@@ -395,7 +378,7 @@ async fn admit(
                 &uuid::Uuid::new_v4().to_string(),
                 json!({
                     "projectId": project,
-                    "conversationId": conversation,
+                    "conversationId": "desktop",
                     "objective": objective,
                     "mode": "reasoning",
                 }),
@@ -563,10 +546,10 @@ async fn dirty_workspaces_are_inspected_and_isolated_without_losing_edits() {
         .await
         .expect("observe db");
 
-    let (p1, src, c1) = create_project(&http, "alpha", &repo).await;
+    let (p1, src) = create_project(&http, "alpha", &repo).await;
     let linked_id = add_folder(&http, &p1, &linked).await;
     let plain_id = add_folder(&http, &p1, &plain).await;
-    let (t1, run1, token1) = admit(&http, &p1, &c1, "idle").await;
+    let (t1, run1, token1) = admit(&http, &p1, "idle").await;
     assert_eq!(wait_run(&http, &run1).await["state"], "completed");
     let task = TaskCli::new(&home, &base, &t1);
     let as_task = Http::task(port, &token1);
@@ -681,8 +664,7 @@ async fn dirty_workspaces_are_inspected_and_isolated_without_losing_edits() {
         {"commandId": "workspace.status", "contractVersion": 1, "arguments": {"workspaceId": src}},
     ])
     .to_string();
-    let c2 = new_conversation(&http, &p1, "tool").await;
-    let (t2, run2, token2) = admit(&http, &p1, &c2, &tool_calls).await;
+    let (t2, run2, token2) = admit(&http, &p1, &tool_calls).await;
     assert_eq!(wait_run(&http, &run2).await["state"], "completed");
     let tool_results = tool_outputs(&llm, &tool_calls);
     ev.record(

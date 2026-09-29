@@ -11,10 +11,10 @@ The global main chat that receives the user's requests, routes them to projects,
 _Avoid_: Director, CEO, orchestrator
 
 **Project**:
-A unit of ongoing work with its own folders, conversation, pinned Playbooks, and runs.
+A unit of ongoing work with its own folders, Library, assigned PM, team, pinned Playbooks, and runs.
 
 **PM**:
-The agent driving a Project's conversation; it splits requests, delegates to agents, and builds Plans.
+The persistent agent assigned to one Project; it initializes the Project, manages its specialists, splits requests, delegates work, builds Plans, and reports to Main.
 _Avoid_: Project manager agent, lead
 
 **Agent**:
@@ -72,7 +72,7 @@ A Project's collection of Documents: a RushDino-managed folder agents write to, 
 _Avoid_: Docs store, knowledge base
 
 **Pinned Document**:
-A Document the Project's conversations load into context at each Epoch boundary; the Glossary and the criteria and changed sections of every approved Spec are pinned automatically.
+A Document the Project's agents load into context at each Epoch boundary; the Glossary and the criteria and changed sections of every approved Spec are pinned automatically.
 
 **Knowledge**:
 Facts and relations extracted automatically from conversations, Runs, and Documents; derived, so it can be stale or wrong and never overrides a Document.

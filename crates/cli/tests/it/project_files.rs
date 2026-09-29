@@ -120,24 +120,30 @@ async fn recorded_llm(State(llm): State<Llm>, Json(body): Json<Value>) -> String
     format!("data: {chunk}\n\ndata: [DONE]\n\n")
 }
 
-/// Raw tool results of the longest conversation whose user message carries
-/// `marker`, in call order.
+/// Raw results after the current user request carrying `marker`, in call order.
 fn tool_outputs(llm: &Llm, marker: &str) -> Vec<String> {
     let requests = llm.requests.lock().unwrap();
     let last = requests
         .iter()
         .filter(|body| {
             body["messages"].as_array().is_some_and(|all| {
-                all.iter().any(|m| {
-                    m["role"] == "user" && m["content"].as_str().is_some_and(|c| c.contains(marker))
-                })
+                all.iter()
+                    .rev()
+                    .find(|m| m["role"] == "user")
+                    .is_some_and(|m| {
+                        m["role"] == "user"
+                            && m["content"].as_str().is_some_and(|c| c.contains(marker))
+                    })
             })
         })
         .max_by_key(|body| body["messages"].as_array().map_or(0, Vec::len))
         .unwrap_or_else(|| panic!("no llm request for {marker}"));
-    last["messages"]
-        .as_array()
-        .unwrap()
+    let messages = last["messages"].as_array().unwrap();
+    let start = messages
+        .iter()
+        .rposition(|message| message["role"] == "user")
+        .unwrap();
+    messages[start..]
         .iter()
         .filter(|m| m["role"] == "tool")
         .map(|m| m["content"].as_str().unwrap_or_default().to_owned())
@@ -281,7 +287,7 @@ fn seed_workspace(root: &Path) {
     std::os::unix::fs::symlink("../outside", root.join("race-link")).unwrap();
 }
 
-async fn create_project(http: &Http, name: &str, path: &Path) -> (String, String, String) {
+async fn create_project(http: &Http, name: &str, path: &Path) -> (String, String) {
     let (status, project) = http
         .post(
             "/api/projects",
@@ -296,28 +302,11 @@ async fn create_project(http: &Http, name: &str, path: &Path) -> (String, String
         .as_str()
         .expect("folder")
         .to_owned();
-    let conversation = new_conversation(http, &id, name).await;
-    (id, folder, conversation)
-}
-
-async fn new_conversation(http: &Http, project: &str, title: &str) -> String {
-    let (status, conversation) = http
-        .post(
-            &format!("/api/projects/{project}/conversations"),
-            &json!({"title": title}),
-        )
-        .await;
-    assert_eq!(status, 201, "{conversation}");
-    conversation["id"].as_str().unwrap().to_owned()
+    (id, folder)
 }
 
 /// Operator admission; returns (taskId, runId, token).
-async fn admit(
-    http: &Http,
-    project: &str,
-    conversation: &str,
-    objective: &str,
-) -> (String, String, String) {
+async fn admit(http: &Http, project: &str, objective: &str) -> (String, String, String) {
     let (status, admitted) = http
         .post(
             "/api/commands/v1/tasks",
@@ -326,7 +315,7 @@ async fn admit(
                 &uuid::Uuid::new_v4().to_string(),
                 json!({
                     "projectId": project,
-                    "conversationId": conversation,
+                    "conversationId": "desktop",
                     "objective": objective,
                     "mode": "reasoning",
                 }),
@@ -417,9 +406,9 @@ async fn project_files_are_read_and_edited_within_task_grants() {
         .await
         .expect("observe db");
 
-    let (p1, w1, c1) = create_project(&http, "alpha", &ws1).await;
-    let (p2, w2, c2) = create_project(&http, "beta", &ws2).await;
-    let (t1, run1, token1) = admit(&http, &p1, &c1, "idle").await;
+    let (p1, w1) = create_project(&http, "alpha", &ws1).await;
+    let (p2, w2) = create_project(&http, "beta", &ws2).await;
+    let (t1, run1, token1) = admit(&http, &p1, "idle").await;
     assert_eq!(wait_run(&http, &run1).await["state"], "completed");
     let task = TaskCli::new(&home, &t1);
     let as_task = Http::task(port, &token1);
@@ -602,7 +591,7 @@ async fn project_files_are_read_and_edited_within_task_grants() {
         {"commandId": "files.read", "contractVersion": 1, "arguments": {"workspaceId": w1, "path": "src/lib.rs"}},
     ])
     .to_string();
-    let (t2, run2, _) = admit(&http, &p2, &c2, &tool_calls).await;
+    let (t2, run2, _) = admit(&http, &p2, &tool_calls).await;
     assert_eq!(wait_run(&http, &run2).await["state"], "completed");
     let tool_results = envelopes(&tool_outputs(&llm, &tool_calls));
     ev.record(
@@ -1151,8 +1140,7 @@ async fn project_files_are_read_and_edited_within_task_grants() {
             swaps
         })
     };
-    let race_conversation = new_conversation(&http, &p1, "race").await;
-    let (_, race_run, race_token) = admit(&http, &p1, &race_conversation, "idle").await;
+    let (_, race_run, race_token) = admit(&http, &p1, "idle").await;
     assert_eq!(wait_run(&http, &race_run).await["state"], "completed");
     let as_racer = Http::task(port, &race_token);
     let mut race = json!({"read": {}, "write": {}});
@@ -1449,7 +1437,6 @@ async fn project_files_are_read_and_edited_within_task_grants() {
     assert_error(&gone.envelope(), "not_found");
 
     // Legacy file tools are unavailable to a command task and its delegate.
-    let c3 = new_conversation(&http, &p1, "legacy").await;
     let delegated =
         json!([{"tool": "read", "args": {"path": outside.join("data.txt").display().to_string()}}])
             .to_string();
@@ -1462,7 +1449,7 @@ async fn project_files_are_read_and_edited_within_task_grants() {
         {"tool": "delegate", "args": {"agent_name": "software-engineer", "task": delegated}},
     ])
     .to_string();
-    let (_, run3, _) = admit(&http, &p1, &c3, &legacy_calls).await;
+    let (_, run3, _) = admit(&http, &p1, &legacy_calls).await;
     let finished = wait_run(&http, &run3).await;
     assert_eq!(finished["state"], "completed", "{finished}");
     let legacy = tool_outputs(&llm, &legacy_calls);
@@ -1480,14 +1467,13 @@ async fn project_files_are_read_and_edited_within_task_grants() {
         README
     );
     // A project chat run without a command task keeps the legacy tools.
-    let plain_conversation = new_conversation(&http, &p1, "plain").await;
     let plain_calls =
         json!([{"tool": "read", "args": {"path": ws1.join("README.md").display().to_string()}}])
             .to_string();
     let (status, run) = http
         .post(
             "/api/runs",
-            &json!({"message": plain_calls, "conversationId": plain_conversation, "projectId": p1}),
+            &json!({"message": plain_calls, "conversationId": "desktop", "projectId": p1}),
         )
         .await;
     assert!(status == 200 || status == 202, "{run}");
@@ -1501,9 +1487,7 @@ async fn project_files_are_read_and_edited_within_task_grants() {
     assert!(plain[0].contains("TODO: document"), "{plain:?}");
 
     // Cursor pages are stable until the tree changes.
-    let paging_conversation = new_conversation(&http, &p1, "paging").await;
-    let (paging_task, paging_run, paging_token) =
-        admit(&http, &p1, &paging_conversation, "idle").await;
+    let (paging_task, paging_run, paging_token) = admit(&http, &p1, "idle").await;
     assert_eq!(wait_run(&http, &paging_run).await["state"], "completed");
     let as_pager = Http::task(port, &paging_token);
     let (_, first) = as_pager

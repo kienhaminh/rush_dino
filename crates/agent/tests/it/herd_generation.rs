@@ -28,7 +28,22 @@ async fn generate_reload_and_preserve_a_dinosaur_herd() {
     for name in ["read", "glob", "grep", "agent_inbox"] {
         registry.register(FixtureTool(name));
     }
-    let tool = SpawnAgentTool::new(manager.clone(), Arc::downgrade(&registry), skills.clone());
+    let pool = Arc::new(
+        rushdino_common::db::init_pool(&home.path().join("data.db"))
+            .await
+            .unwrap(),
+    );
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let project_team = Arc::new(rushdino_agent::project_team::ProjectTeam::new(
+        pool,
+        manager.clone(),
+    ));
+    let tool = SpawnAgentTool::new(
+        manager.clone(),
+        Arc::downgrade(&registry),
+        skills.clone(),
+        project_team,
+    );
     with_tool_execution_context(ToolExecutionContext {
         actor_id: "main".into(), session_id: None, conversation_id: None, run_id: None,
         delegation_depth: 0, workspace_override: None, root_run_id: None,

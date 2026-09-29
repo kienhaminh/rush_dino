@@ -45,9 +45,8 @@ use sqlx::SqlitePool;
 use support::{
     assert_error, cli, free_port, head_commit,
     process::{
-        add_conversation, admit_checks, call, configure, create_project, developer_dir, launch,
-        rid, scrub, sdk_path, settle, sh, sha, supervisor_binary, tool, verification_settled,
-        wait_run, Task,
+        admit_checks, call, configure, create_project, developer_dir, launch, rid, scrub, sdk_path,
+        settle, sh, sha, supervisor_binary, tool, verification_settled, wait_run, Task,
     },
     renew, start_isolated_server, Evidence, Http, PROVIDER_KEY,
 };
@@ -98,11 +97,10 @@ async fn recorded_llm(Json(_body): Json<Value>) -> String {
 async fn admitted(
     http: &Http,
     project: &str,
-    conversation: &str,
     checks: Value,
     limits: Option<Value>,
 ) -> (Task, Value) {
-    let (status, receipt) = admit_checks(http, project, conversation, checks, limits).await;
+    let (status, receipt) = admit_checks(http, project, checks, limits).await;
     assert_eq!(status, 202, "{receipt}");
     let task = Task {
         id: receipt["data"]["taskId"].as_str().unwrap().to_owned(),
@@ -211,14 +209,25 @@ async fn pinned_checks_verify_an_immutable_final_snapshot() {
     let db = SqlitePool::connect(&format!("sqlite://{}", home.join("data.db").display()))
         .await
         .expect("observe db");
-    let (alpha, ws, alpha_c) = create_project(&http, "alpha", &project).await;
+    let (alpha, ws) = create_project(&http, "alpha", &project).await;
     let beta_dir = root.join("beta");
     std::fs::create_dir_all(&beta_dir).unwrap();
-    let (_, beta_ws, beta_c) = create_project(&http, "beta", &beta_dir).await;
+    let (beta, beta_ws) = create_project(&http, "beta", &beta_dir).await;
+    let historical = uuid::Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO conversations (id, title, kind, owner_id, source, project_id, created_at, updated_at) \
+         VALUES (?, 'historical Project transcript', 'user', 'local', 'desktop', ?, \
+         strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+    )
+    .bind(&historical)
+    .bind(&beta)
+    .execute(&db)
+    .await
+    .expect("persist historical Project transcript");
     let mut tokens: Vec<String> = Vec::new();
 
     if !macos {
-        let (status, refused) = admit_checks(&http, &alpha, &alpha_c, json!([]), None).await;
+        let (status, refused) = admit_checks(&http, &alpha, json!([]), None).await;
         assert_eq!(status, 202, "{refused}");
         let t = refused["data"]["taskId"].as_str().unwrap().to_owned();
         let (status, unavailable) = verify(&http, &t, 1).await;
@@ -260,7 +269,19 @@ async fn pinned_checks_verify_an_immutable_final_snapshot() {
     });
 
     // --- A27: admission under another project, and closed check definitions.
-    let (status, mismatch) = admit_checks(&http, &alpha, &beta_c, json!([]), None).await;
+    let (status, mismatch) = http
+        .post(
+            "/api/commands/v1/tasks",
+            &json!({
+                "protocolVersion": 1,
+                "commandId": "exec.task",
+                "contractVersion": 1,
+                "requestId": rid(),
+                "arguments": {"projectId": alpha, "conversationId": historical,
+                    "objective": "idle", "mode": "reasoning", "checks": []},
+            }),
+        )
+        .await;
     ev.record("A27.project-mismatch", "http", mismatch.clone());
     assert_eq!(status, 403, "{mismatch}");
     assert_error(&mismatch, "project_mismatch");
@@ -304,21 +325,13 @@ async fn pinned_checks_verify_an_immutable_final_snapshot() {
         ),
     ];
     for (case, checks, code) in refusals {
-        let (_, refused) = admit_checks(&http, &alpha, &alpha_c, checks, None).await;
+        let (_, refused) = admit_checks(&http, &alpha, checks, None).await;
         ev.record(&format!("A27.checks.{case}"), "http", refused.clone());
         assert_error(&refused, code);
     }
 
     // --- Task A: checks pinned at admission.
-    let conversation = add_conversation(&http, &alpha, "fix").await;
-    let (a, a_receipt) = admitted(
-        &http,
-        &alpha,
-        &conversation,
-        json!([calc_test, slow_lint]),
-        None,
-    )
-    .await;
+    let (a, a_receipt) = admitted(&http, &alpha, json!([calc_test, slow_lint]), None).await;
     tokens.push(a.token.clone());
     ev.record("A03.admitted", "http", a_receipt["data"]["checks"].clone());
     let pinned = &a_receipt["data"]["checks"];
@@ -663,11 +676,9 @@ async fn pinned_checks_verify_an_immutable_final_snapshot() {
     assert_eq!(String::from_utf8_lossy(&replayed.stdout), "add(2,3)=5\n");
 
     // --- Task B: checks read a read-only source and write only outputs.
-    let conversation = add_conversation(&http, &alpha, "confined").await;
     let (b, _) = admitted(
         &http,
         &alpha,
-        &conversation,
         json!([
             {"id": "write-source", "criterion": "a check cannot rewrite its source", "evaluator": "deterministic",
                 "workspaceId": ws, "argv": sh("echo hacked > calc.c")},
@@ -718,11 +729,9 @@ async fn pinned_checks_verify_an_immutable_final_snapshot() {
     );
 
     // --- Task C: natural-language criteria need the independent Verifier.
-    let conversation = add_conversation(&http, &alpha, "semantic").await;
     let (c, _) = admitted(
         &http,
         &alpha,
-        &conversation,
         json!([{"id": "readable", "criterion": "The code is easy to read", "evaluator": "semantic"}]),
         None,
     )
@@ -755,8 +764,7 @@ async fn pinned_checks_verify_an_immutable_final_snapshot() {
     );
 
     // --- Task D: no checks, nothing to verify.
-    let conversation = add_conversation(&http, &alpha, "unchecked").await;
-    let (d, _) = admitted(&http, &alpha, &conversation, json!([]), None).await;
+    let (d, _) = admitted(&http, &alpha, json!([]), None).await;
     tokens.push(d.token.clone());
     let dh = d.http(port);
     let version = task_view(&dh, &d.id).await["version"].as_i64().unwrap();
@@ -771,11 +779,9 @@ async fn pinned_checks_verify_an_immutable_final_snapshot() {
     );
 
     // --- Task E: the task deadline stops a running check.
-    let conversation = add_conversation(&http, &alpha, "deadline").await;
     let (e, _) = admitted(
         &http,
         &alpha,
-        &conversation,
         json!([{"id": "slow", "criterion": "never finishes in time", "evaluator": "deterministic",
             "workspaceId": ws, "argv": ["/bin/sleep", "60"]}]),
         Some(json!({"deadlineMs": 8000})),
@@ -804,11 +810,9 @@ async fn pinned_checks_verify_an_immutable_final_snapshot() {
     );
 
     // --- Task F: the server is lost while a check runs.
-    let conversation = add_conversation(&http, &alpha, "lost").await;
     let (f, _) = admitted(
         &http,
         &alpha,
-        &conversation,
         json!([{"id": "hang", "criterion": "outlives its server", "evaluator": "deterministic",
             "workspaceId": ws, "argv": ["/bin/sleep", "120"], "timeoutMs": 180_000}]),
         None,

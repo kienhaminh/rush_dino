@@ -42,8 +42,8 @@ use sqlx::SqlitePool;
 use support::{
     assert_error, free_port, head_commit,
     process::{
-        add_conversation, admit, call, configure, create_project, developer_dir, get_exec, launch,
-        prepares, rid, scrub, sdk_path, settle, sh, sha, supervisor_binary, tool, wait_run,
+        admit, call, configure, create_project, developer_dir, get_exec, launch, prepares, rid,
+        scrub, sdk_path, settle, sh, sha, supervisor_binary, tool, wait_run,
     },
     start_isolated_server, Evidence, Http, PROVIDER_KEY,
 };
@@ -200,12 +200,15 @@ fn model_turns(llm: &Llm, objective: &str) -> (usize, Vec<String>) {
         .iter()
         .filter(|body| {
             body["messages"].as_array().is_some_and(|all| {
-                all.iter().any(|m| {
-                    m["role"] == "user"
-                        && m["content"]
-                            .as_str()
-                            .is_some_and(|c| objective_of(c) == objective)
-                })
+                all.iter()
+                    .rev()
+                    .find(|m| m["role"] == "user")
+                    .is_some_and(|m| {
+                        m["role"] == "user"
+                            && m["content"]
+                                .as_str()
+                                .is_some_and(|c| objective_of(c) == objective)
+                    })
             })
         })
         .collect();
@@ -213,9 +216,12 @@ fn model_turns(llm: &Llm, objective: &str) -> (usize, Vec<String>) {
         .iter()
         .max_by_key(|body| body["messages"].as_array().map_or(0, Vec::len))
         .unwrap_or_else(|| panic!("no llm request for {objective}"));
-    let results = last["messages"]
-        .as_array()
-        .unwrap()
+    let messages = last["messages"].as_array().unwrap();
+    let start = messages
+        .iter()
+        .rposition(|message| message["role"] == "user")
+        .unwrap();
+    let results = messages[start..]
         .iter()
         .filter(|m| m["role"] == "tool")
         .map(|m| m["content"].as_str().unwrap_or_default().to_owned())
@@ -322,22 +328,21 @@ async fn scripts_compose_commands_in_a_fresh_bounded_worker() {
     let db = SqlitePool::connect(&format!("sqlite://{}", home.join("data.db").display()))
         .await
         .expect("observe db");
-    let (alpha, ws, _) = create_project(&http, "alpha", &project).await;
+    let (alpha, ws) = create_project(&http, "alpha", &project).await;
     let beta_dir = root.join("beta");
     std::fs::create_dir_all(&beta_dir).unwrap();
-    let (beta, _, beta_c) = create_project(&http, "beta", &beta_dir).await;
+    let (beta, _) = create_project(&http, "beta", &beta_dir).await;
     let mut tokens: Vec<String> = Vec::new();
-    let fresh = |title: &'static str| {
+    let fresh = |_title: &'static str| {
         let http = &http;
         let alpha = alpha.clone();
         async move {
-            let conversation = add_conversation(http, &alpha, title).await;
-            let task = admit(http, &alpha, &conversation, "idle").await;
+            let task = admit(http, &alpha, "idle").await;
             assert_eq!(wait_run(http, &task.run).await["state"], "completed");
             task
         }
     };
-    let other = admit(&http, &beta, &beta_c, "idle").await;
+    let other = admit(&http, &beta, "idle").await;
     wait_run(&http, &other.run).await;
     tokens.push(other.token.clone());
 
@@ -371,14 +376,13 @@ async fn scripts_compose_commands_in_a_fresh_bounded_worker() {
     let env = json!({"SDKROOT": sdk, "CC": clang, "LANG": "C"});
 
     // --- A03: one agent tool call composes the whole fix; no reasoning turn per child.
-    let fix_conversation = add_conversation(&http, &alpha, "fix").await;
     let objective = json!([
         {"tool": "command", "arguments": {"commandId": "exec.script", "contractVersion": 1,
             "requestId": "agent-fix-1",
             "arguments": {"source": FIX_JS, "input": {"workspaceId": ws, "env": env}}}},
     ])
     .to_string();
-    let fix = admit(&http, &alpha, &fix_conversation, &objective).await;
+    let fix = admit(&http, &alpha, &objective).await;
     tokens.push(fix.token.clone());
     assert_eq!(wait_run(&http, &fix.run).await["state"], "completed");
     let (turns, results) = model_turns(&llm, &objective);

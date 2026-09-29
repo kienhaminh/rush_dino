@@ -73,7 +73,7 @@ struct ProjectWorkspaceView: View {
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
                 guard !Task.isCancelled, store.selectedProjectID == projectID else { return }
-                await store.loadProjectPlans(projectID)
+                await store.loadProjectDetail(projectID)
             }
         }
         .sheet(isPresented: $showingEditSheet) {
@@ -147,13 +147,12 @@ struct ProjectWorkspaceView: View {
                 Button("Link Plan") { showingLinkSheet = true }
                     .help("Link a plan")
                 Button {
-                    Task { await store.openProjectConversation(project) }
+                    store.revealMainChat()
                 } label: {
-                    Label("Project Chat", systemImage: "bubble.left.and.bubble.right")
+                    Label("Main Chat", systemImage: "bubble.left.and.bubble.right")
                 }
                 .buttonStyle(.primary)
-                .disabled(store.projectCommandPending)
-                .help("Open this project's conversation")
+                .help("Show Main Agent Chat")
             }
 
             if !project.path.isEmpty, !folders.contains(where: { $0.path == project.path }) {
@@ -173,7 +172,59 @@ struct ProjectWorkspaceView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            projectManager(project)
             stats
+        }
+    }
+
+    private func projectManager(_ project: ProjectSummary) -> some View {
+        let state = project.pmState?.lowercased() ?? (project.pmAgentId == nil ? "missing" : "assigned")
+        let hasActivePMRun = store.projectDetail?.activity.contains {
+            $0.kind == "assistant" && $0.taskId == nil
+                && ["queued", "running", "awaiting_input", "awaiting_approval"].contains($0.state)
+        } == true
+        let needsSetup = project.pmAgentId == nil || state == "failed" || (state == "initializing" && !hasActivePMRun)
+        let action = state == "failed" ? "Retry PM" : "Set Up PM"
+
+        return HStack(spacing: 10) {
+            Image(systemName: "person.crop.circle")
+                .font(.system(size: 16))
+                .foregroundStyle(Theme.textMuted)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Project Manager")
+                    .font(.system(size: Theme.secondary, weight: .semibold))
+                Text(project.pmAgentId.map { "Owner · \($0)" } ?? "No Project Manager assigned")
+                    .font(.system(size: Theme.micro, design: .monospaced))
+                    .foregroundStyle(Theme.textMuted)
+                    .lineLimit(1)
+                    .textSelection(.enabled)
+            }
+            Spacer(minLength: 8)
+            StatusBadge(text: state, tone: projectManagerTone(state))
+            if needsSetup {
+                Button(action) {
+                    Task {
+                        await store.askMainAboutProject(
+                            project,
+                            prompt: "Initialize the assigned Project Manager for this Project. Read the Project instructions, folders, and Library, then report when you are ready."
+                        )
+                    }
+                }
+                .controlSize(.small)
+                .disabled(store.projectCommandPending)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .card(fill: Theme.surface)
+    }
+
+    private func projectManagerTone(_ state: String) -> Tone {
+        switch state {
+        case "ready": .success
+        case "failed": .danger
+        case "initializing", "pending": .attention
+        default: .neutral
         }
     }
 
@@ -214,7 +265,7 @@ struct ProjectWorkspaceView: View {
         VStack(alignment: .leading, spacing: 8) {
             SectionTitle(text: "Activity", count: activity.isEmpty ? nil : activity.count)
             if activity.isEmpty {
-                Text("No runs in this project's conversations yet.")
+                Text("No Project requests yet.")
                     .font(.system(size: Theme.secondary))
                     .foregroundStyle(Theme.textMuted)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -230,8 +281,11 @@ struct ProjectWorkspaceView: View {
                         ActivityRow(
                             run: run,
                             conversation: conversationTitle(run.conversationId),
-                            open: { store.selectConversation(id: run.conversationId) },
-                            inspect: run.taskId.map { taskID in { store.openTaskActivity(taskID: taskID) } }
+                            open: { store.openSourceConversation(run.conversationId) },
+                            inspect: run.taskId.map { taskID in { store.openTaskActivity(taskID: taskID) } },
+                            stop: run.kind == "assistant" && run.taskId == nil && ["queued", "running", "awaiting_input", "awaiting_approval"].contains(run.state)
+                                ? { Task { await store.stopProjectRun(run.id, projectID: projectID) } } : nil,
+                            stopping: store.projectCommandPending
                         )
                     }
                 }
@@ -241,7 +295,8 @@ struct ProjectWorkspaceView: View {
     }
 
     private func conversationTitle(_ id: String) -> String {
-        store.projectDetail?.conversations.first { $0.id == id }?.displayTitle ?? id
+        if id == AppStore.defaultDesktopConversationID { return "Main" }
+        return store.projectDetail?.conversations.first { $0.id == id }?.displayTitle ?? id
     }
 
     private var foldersSection: some View {
@@ -375,7 +430,7 @@ struct ProjectWorkspaceView: View {
         .contextMenu {
             Button("Open in Plans") { store.openPlan(plan.planId) }
             if let conversationId = plan.conversationId {
-                Button("Open Source Conversation") { store.selectConversation(id: conversationId) }
+                Button("Open Source Conversation") { store.openSourceConversation(conversationId) }
             }
             Divider()
             Button("Unlink from Project…", role: .destructive) { pendingUnlink = plan }
@@ -422,6 +477,8 @@ private struct ActivityRow: View {
     let conversation: String
     let open: () -> Void
     var inspect: (() -> Void)?
+    var stop: (() -> Void)?
+    var stopping = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -460,6 +517,12 @@ private struct ActivityRow: View {
                 }
                 .buttonStyle(.ghost)
                 .hoverHint("Inspect this task's executions")
+            }
+            if let stop {
+                Button("Stop", action: stop)
+                    .controlSize(.small)
+                    .disabled(stopping)
+                    .hoverHint("Stop this Project request after the current step returns")
             }
         }
         .padding(.vertical, 8)

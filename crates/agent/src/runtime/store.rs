@@ -69,7 +69,7 @@ impl RunStore {
         // Collect IDs of non-terminal runs before the batch update (for event insertion).
         let stale_ids: Vec<String> = sqlx::query(
             "SELECT id FROM runtime_runs WHERE state NOT IN ('completed', 'failed', 'aborted') \
-             AND created_at < ?1 LIMIT 500",
+             AND created_at < ?1 AND NOT EXISTS (SELECT 1 FROM project_requests p WHERE p.run_id=runtime_runs.id) LIMIT 500",
         )
         .bind(booted_at)
         .fetch_all(self.pool.as_ref())
@@ -93,6 +93,7 @@ impl RunStore {
                 completed_at = ?1,
                 updated_at   = ?1
             WHERE state NOT IN ('completed', 'failed', 'aborted') AND created_at < ?2
+              AND NOT EXISTS (SELECT 1 FROM project_requests p WHERE p.run_id=runtime_runs.id)
             "#,
         )
         .bind(&now)
@@ -252,7 +253,12 @@ impl RunStore {
     }
 
     pub async fn patch_run(&self, run_id: &str, patch: RunPatch) -> Result<RunSnapshot> {
-        let mut current = self.get_run(run_id).await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let row = sqlx::query("SELECT * FROM runtime_runs WHERE id=?")
+            .bind(run_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        let mut current = map_run_row(row)?;
         let now = Utc::now().to_rfc3339();
 
         if let Some(state) = patch.state {
@@ -331,11 +337,11 @@ impl RunStore {
         .bind(&current.started_at)
         .bind(&current.completed_at)
         .bind(&current.updated_at)
-        .execute(self.pool.as_ref())
+        .execute(&mut *tx)
         .await?;
 
         if let Some(event_type) = patch.event_type {
-            self.insert_event(
+            event_insert(
                 &current.id,
                 &event_type,
                 Some(current.state),
@@ -343,9 +349,10 @@ impl RunStore {
                 patch.event_message,
                 &current.policy,
             )
+            .execute(&mut *tx)
             .await?;
         }
-
+        tx.commit().await?;
         Ok(current)
     }
 

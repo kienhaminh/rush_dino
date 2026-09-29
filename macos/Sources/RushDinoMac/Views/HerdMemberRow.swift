@@ -39,6 +39,12 @@ struct HerdMemberRow: View {
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                         HerdMemberStatus(paused: agent.health.autoPaused)
+                        if let project = agent.projectName {
+                            Text("\(agent.teamRole == "pm" ? "PM" : "Specialist") · \(project)")
+                                .font(.system(size: Theme.micro))
+                                .foregroundStyle(Theme.accentText)
+                                .lineLimit(1)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: "chevron.right")

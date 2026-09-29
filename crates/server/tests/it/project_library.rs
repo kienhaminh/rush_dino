@@ -102,14 +102,8 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
     .await;
     let api = &h.api;
 
-    let a = api.post("/api/projects", json!({"name": "Alpha"})).await["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let b = api.post("/api/projects", json!({"name": "Beta"})).await["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let (a, pm_a) = h.create_project("Alpha").await;
+    let (b, pm_b) = h.create_project("Beta").await;
     for (project, folder) in [(&a, &folder_a), (&b, &folder_b)] {
         let (status, body) = api
             .call(
@@ -120,18 +114,8 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
             .await;
         assert!(status.is_success(), "{body}");
     }
-    let conv_a = api
-        .post(&format!("/api/projects/{a}/conversations"), json!({}))
-        .await["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let conv_b = api
-        .post(&format!("/api/projects/{b}/conversations"), json!({}))
-        .await["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let conv_a = pm_a;
+    let conv_b = pm_b;
     let main = "desktop";
 
     // Alpha: a Spec in its managed folder and a linked Git repo with an ignored file.
@@ -183,22 +167,33 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
     assert!(paths.iter().any(|p| p.ends_with("docs/overview.md")));
 
     // A delegated agent keeps the Project scope of the run that delegated.
-    std::fs::write(
-        home.path().join("agents/librarian.md"),
-        "---\nname: librarian\ndescription: searches the Library\ntools: library_search\n---\n\nYou search.\n",
-    )
-    .unwrap();
+    let specialist: Value = serde_json::from_str(
+        &h.tool(
+            &conv_a,
+            "spawn_agents",
+            json!({"name":"librarian","role":"librarian","description":"searches the Library","system_prompt":"You search the Project Library.","tools":"library_search"}),
+        ).await,
+    ).expect("Project librarian");
+    let librarian = specialist["agent"]["name"]
+        .as_str()
+        .expect("librarian identity");
     let before = h.requests.lock().unwrap().len();
     let task = json!({"tool": "library_search", "args": {"query": "zebracorn"}}).to_string();
     h.tool(
         &conv_a,
         "delegate",
-        json!({"agent_name": "librarian", "task": task}),
+        json!({"agent_name": librarian, "task": task}),
     )
     .await;
     let delegated: Vec<String> = h.requests.lock().unwrap()[before..]
         .iter()
         .filter_map(|request| request["messages"].as_array().cloned())
+        .filter(|messages| {
+            messages
+                .iter()
+                .rfind(|m| m["role"] == "user")
+                .is_some_and(|m| m["content"] == task)
+        })
         .flatten()
         .filter(|m| m["role"] == "tool")
         .filter_map(|m| m["content"].as_str().map(str::to_owned))
@@ -302,7 +297,11 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
         )
         .await;
     let denied_grep = h
-        .tool(&conv_a, "grep", json!({"pattern": "quokkaline"}))
+        .tool(
+            &conv_a,
+            "grep",
+            json!({"pattern": "quokkaline", "path": managed_b.to_str().unwrap()}),
+        )
         .await;
     let own_read = h
         .tool(

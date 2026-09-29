@@ -31,15 +31,36 @@ impl Evidence {
     }
 }
 
-/// The system prompt of `conversation`'s next turn.
+/// The Project context is per-turn user context alongside the PM prompt.
 async fn system_prompt(h: &ToolHarness, conversation: &str) -> String {
-    h.tool(conversation, "spec", json!({"action": "list"}))
+    let (_, request) = h
+        .tool_request(conversation, "spec", json!({"action": "list"}))
         .await;
-    let requests = h.requests.lock().unwrap();
-    requests.last().expect("request")["messages"][0]["content"]
-        .as_str()
-        .expect("system prompt")
-        .to_owned()
+    let messages = request["messages"].as_array().expect("provider messages");
+    let system = messages
+        .iter()
+        .find(|message| message["role"] == "system")
+        .and_then(|message| message["content"].as_str())
+        .unwrap_or_default();
+    let context = messages
+        .iter()
+        .filter(|message| {
+            message["role"] == "user"
+                && message["content"].as_str().is_some_and(|content| {
+                    content.contains("## Project\n")
+                        || content.contains("# Pinned Project Documents")
+                })
+        })
+        .filter_map(|message| message["content"].as_str())
+        .map(|content| {
+            content
+                .split("\n\n## Task history\n")
+                .next()
+                .unwrap_or(content)
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    format!("{system}\n\n{context}")
 }
 
 async fn epochs(h: &ToolHarness, conversation: &str) -> usize {
@@ -105,7 +126,10 @@ async fn pinned_documents_reach_every_run_of_their_project() {
     assert!(prompt.contains("# Pinned Project Documents"), "{prompt}");
     assert!(prompt.contains("**Session**: one signed-in period"));
     let prompt_b = system_prompt(&h, &conv_b).await;
-    assert!(!prompt_b.contains("Pinned Project Documents"), "{prompt_b}");
+    assert!(
+        !prompt_b.contains("**Session**: one signed-in period"),
+        "{prompt_b}"
+    );
 
     // An approved Spec is pinned at the next boundary, with its changed sections.
     let before = epochs(&h, &conv_a).await;

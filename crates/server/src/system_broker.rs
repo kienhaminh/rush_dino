@@ -252,6 +252,19 @@ impl PermissionHandler for GatePermission {
 
 #[async_trait]
 impl SystemBroker for LocalSystemBroker {
+    async fn discard_run_decisions(&self, run_id: &str) -> Result<()> {
+        while let Some(request) = self.input_request_gate.find_pending_for_run(run_id).await {
+            self.input_request_gate
+                .resolve(&request.request_id, InputRequestResult::cancelled())
+                .await?;
+        }
+        while let Some(request) = self.approval_gate.find_pending_for_run(run_id).await {
+            self.approval_gate
+                .resolve(&request.session_id, &request.request_id, false)
+                .await?;
+        }
+        Ok(())
+    }
     async fn inspect_plan(&self, plan_id: &str) -> Result<serde_json::Value> {
         self.work
             .as_ref()

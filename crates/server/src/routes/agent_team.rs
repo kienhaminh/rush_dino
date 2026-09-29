@@ -76,20 +76,24 @@ pub async fn persist_agent(
 ) -> Result<Json<AgentListItem>> {
     let engine = state.engine()?;
     let config = state.config();
-    let template = engine.persist_teammate(PersistTeammateInput {
-        name: payload.name,
-        description: payload.description,
-        system_prompt: payload.system_prompt,
-        icon: payload.icon,
-        tools: payload.tools,
-        skills: payload.skills,
-        inbox_enabled: payload.inbox_enabled,
-        data_capable: payload.data_capable,
-        claim_tags: payload.claim_tags,
-        create: payload.create,
-    })?;
+    let template = engine
+        .persist_teammate(PersistTeammateInput {
+            name: payload.name,
+            description: payload.description,
+            system_prompt: payload.system_prompt,
+            icon: payload.icon,
+            tools: payload.tools,
+            skills: payload.skills,
+            inbox_enabled: payload.inbox_enabled,
+            data_capable: payload.data_capable,
+            claim_tags: payload.claim_tags,
+            create: payload.create,
+        })
+        .await?;
     let workspace = agent_workspace(&config.data_dir.join("agents"), &template.name);
-    Ok(Json(agent_to_list_item(template, workspace)))
+    let mut item = agent_to_list_item(template, workspace);
+    crate::routes::agents::project_owner(&mut item, state.pool().as_ref()).await?;
+    Ok(Json(item))
 }
 
 /// POST /api/agents/:id/assign — persist work targeted at a named teammate.

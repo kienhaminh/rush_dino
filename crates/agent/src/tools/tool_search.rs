@@ -18,7 +18,7 @@ pub struct ToolSearchTool {
 }
 
 pub(crate) fn is_core(name: &str) -> bool {
-    matches!(name, "message" | "request_user_input")
+    matches!(name, "message" | "request_user_input" | "project")
 }
 
 impl ToolSearchTool {

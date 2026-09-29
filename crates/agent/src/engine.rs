@@ -95,6 +95,8 @@ pub struct AgentEngine {
     pub(crate) jev: Option<Arc<JevClient>>,
     pub(crate) session_ctx: Arc<SessionToolContext>,
     pub(crate) message_store: Arc<crate::agent_message_store::AgentMessageStore>,
+    pub project_team: Arc<crate::project_team::ProjectTeam>,
+    pub project_requests: Arc<crate::project_requests::ProjectRequests>,
     pub(crate) config: AgentConfig,
     /// Shared runtime override — same Arc as RuntimeState.thinking_level_override.
     pub(crate) thinking_level_override: Arc<RwLock<Option<ThinkingLevel>>>,
@@ -109,6 +111,8 @@ pub struct AgentEngine {
     pub(crate) trials: Arc<crate::experiments::TrialStore>,
     pub(crate) suites: Arc<crate::experiments::SuiteStore>,
     pub(crate) trials_dir: std::path::PathBuf,
+    inbox_dispatcher: Arc<crate::inbox_dispatcher::InboxDispatcher>,
+    inbox_task: std::sync::Mutex<Option<crate::inbox_dispatcher::InboxTask>>,
 }
 
 #[derive(Debug, Clone)]
@@ -184,6 +188,35 @@ pub struct AssistantRunOverrides {
 }
 
 impl AgentEngine {
+    pub fn start_background_work(&self) {
+        let mut task = self
+            .inbox_task
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if task.is_none() {
+            *task = Some(self.inbox_dispatcher.clone().start());
+        }
+    }
+
+    pub async fn stop_background_work(&self) {
+        let task = self
+            .inbox_task
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
+        if let Some(task) = task {
+            let _ = task.stop.send(true);
+            let _ = task.task.await;
+            match sqlx::query_scalar::<_,String>("SELECT p.run_id FROM runtime_run_projects p JOIN runtime_runs r ON r.id=p.run_id WHERE r.source='project_pm' AND r.state NOT IN ('completed','failed','aborted')").fetch_all(self.pool.as_ref()).await {
+                Ok(runs) => for run in runs {
+                    if let Err(error) = self.plan_broker.discard_run_decisions(&run).await { tracing::warn!(%error, "Project decisions cleanup failed"); }
+                },
+                Err(error) => tracing::warn!(%error, "Project run cleanup failed"),
+            }
+            let _ = self.project_requests.broadcast.send(serde_json::json!({"type":"conversation_activity","conversation_id":"desktop","source":"desktop","activity":"project_restart"}));
+        }
+    }
+
     pub fn new(
         input: crate::engine_deps::EngineBuildInput,
         provider_name: String,
@@ -225,13 +258,17 @@ impl AgentEngine {
                 deps.message_notify.clone(),
                 safety.clone(),
             )
-            .with_spend(spend.clone()),
+            .with_spend(spend.clone())
+            .with_projects(deps.project_requests.clone()),
         );
-        inbox_dispatcher.start();
 
         Ok(Self {
+            inbox_dispatcher,
+            inbox_task: Default::default(),
             provider,
             pool: deps.pool.clone(),
+            project_team: deps.project_team,
+            project_requests: deps.project_requests,
             conversation: deps.conversation,
             tool_registry: deps.tool_registry,
             memory: deps.memory,
@@ -364,6 +401,19 @@ impl AgentEngine {
                     .join("\n")
             ),
         ))
+    }
+}
+
+impl Drop for AgentEngine {
+    fn drop(&mut self) {
+        if let Some(task) = self
+            .inbox_task
+            .get_mut()
+            .unwrap_or_else(|error| error.into_inner())
+            .take()
+        {
+            task.task.abort();
+        }
     }
 }
 

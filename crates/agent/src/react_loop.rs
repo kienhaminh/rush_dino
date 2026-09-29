@@ -191,6 +191,7 @@ pub async fn run_react_loop(
                 )
             };
             messages.push(assistant_message);
+            crate::project_checkpoint::flush(&messages).await?;
             response.usage = total_usage.clone();
             return Ok((response, messages, all_timing));
         }
@@ -204,6 +205,7 @@ pub async fn run_react_loop(
             )
         };
         messages.push(assistant_message);
+        crate::project_checkpoint::flush(&messages).await?;
 
         if let Some(observer) = tool_observer.as_mut() {
             session_ctx.refresh_tool_observer(observer);
@@ -220,6 +222,7 @@ pub async fn run_react_loop(
             tool_observer.as_ref(),
         )
         .await;
+        crate::project_checkpoint::flush(&messages).await?;
         all_timing.extend(timing);
         if let Some(rc) = rich_content {
             last_presented_content = Some(rc);
@@ -279,6 +282,7 @@ pub async fn run_react_loop(
         system_layers: None,
         created_at: Utc::now(),
     });
+    crate::project_checkpoint::flush(&messages).await?;
     Ok((response, messages, all_timing))
 }
 

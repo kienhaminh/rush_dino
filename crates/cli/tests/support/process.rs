@@ -53,9 +53,8 @@ impl Task {
     }
 }
 
-/// A project whose single folder is `path`; returns project, workspace
-/// and conversation IDs.
-pub async fn create_project(http: &Http, name: &str, path: &Path) -> (String, String, String) {
+/// A project whose single folder is `path`; returns project and workspace IDs.
+pub async fn create_project(http: &Http, name: &str, path: &Path) -> (String, String) {
     let (status, project) = http
         .post(
             "/api/projects",
@@ -70,36 +69,23 @@ pub async fn create_project(http: &Http, name: &str, path: &Path) -> (String, St
         .as_str()
         .expect("folder id")
         .to_owned();
-    let conversation = add_conversation(http, &id, name).await;
-    (id, workspace, conversation)
+    (id, workspace)
 }
 
-pub async fn add_conversation(http: &Http, project: &str, title: &str) -> String {
-    let (status, conversation) = http
-        .post(
-            &format!("/api/projects/{project}/conversations"),
-            &json!({"title": title}),
-        )
-        .await;
-    assert_eq!(status, 201, "{conversation}");
-    conversation["id"].as_str().unwrap().to_owned()
-}
-
-pub async fn admit(http: &Http, project: &str, conversation: &str, objective: &str) -> Task {
-    admit_with(http, project, conversation, objective, None).await
+pub async fn admit(http: &Http, project: &str, objective: &str) -> Task {
+    admit_with(http, project, objective, None).await
 }
 
 /// Operator admission with optional `limits`.
 pub async fn admit_with(
     http: &Http,
     project: &str,
-    conversation: &str,
     objective: &str,
     limits: Option<Value>,
 ) -> Task {
     let mut arguments = json!({
         "projectId": project,
-        "conversationId": conversation,
+        "conversationId": "desktop",
         "objective": objective,
         "mode": "reasoning",
     });
@@ -134,13 +120,12 @@ pub async fn admit_with(
 pub async fn admit_checks(
     http: &Http,
     project: &str,
-    conversation: &str,
     checks: Value,
     limits: Option<Value>,
 ) -> (u16, Value) {
     let mut arguments = json!({
         "projectId": project,
-        "conversationId": conversation,
+        "conversationId": "desktop",
         "objective": "idle",
         "mode": "reasoning",
         "checks": checks,

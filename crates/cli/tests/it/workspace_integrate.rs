@@ -236,7 +236,7 @@ fn seed_repo(repo: &Path, markers: &Path, git_home: &Path) -> String {
     head
 }
 
-async fn create_project(http: &Http, name: &str, path: &Path) -> (String, String, String) {
+async fn create_project(http: &Http, name: &str, path: &Path) -> (String, String) {
     let (status, project) = http
         .post(
             "/api/projects",
@@ -251,8 +251,7 @@ async fn create_project(http: &Http, name: &str, path: &Path) -> (String, String
         .as_str()
         .expect("folder")
         .to_owned();
-    let conversation = new_conversation(http, &id, name).await;
-    (id, folder, conversation)
+    (id, folder)
 }
 
 async fn add_folder(http: &Http, project: &str, path: &Path) -> String {
@@ -264,17 +263,6 @@ async fn add_folder(http: &Http, project: &str, path: &Path) -> String {
         .await;
     assert_eq!(status, 201, "{folder}");
     folder["id"].as_str().unwrap().to_owned()
-}
-
-async fn new_conversation(http: &Http, project: &str, title: &str) -> String {
-    let (status, conversation) = http
-        .post(
-            &format!("/api/projects/{project}/conversations"),
-            &json!({"title": title}),
-        )
-        .await;
-    assert_eq!(status, 201, "{conversation}");
-    conversation["id"].as_str().unwrap().to_owned()
 }
 
 fn rid() -> String {
@@ -292,10 +280,10 @@ fn envelope(command: &str, request_id: &str, arguments: Value) -> Value {
 }
 
 /// Operator admission; returns (taskId, token).
-async fn admit(http: &Http, project: &str, conversation: &str, grant: Value) -> (String, String) {
+async fn admit(http: &Http, project: &str, grant: Value) -> (String, String) {
     let mut arguments = json!({
         "projectId": project,
-        "conversationId": conversation,
+        "conversationId": "desktop",
         "objective": "idle",
         "mode": "reasoning",
     });
@@ -468,9 +456,9 @@ async fn recorded_diffs_integrate_without_overwriting_user_edits() {
         .await
         .expect("observe db");
 
-    let (p1, src, c1) = create_project(&http, "alpha", &repo).await;
+    let (p1, src) = create_project(&http, "alpha", &repo).await;
     let other_id = add_folder(&http, &p1, &other).await;
-    let (t1, token1) = admit(&http, &p1, &c1, Value::Null).await;
+    let (t1, token1) = admit(&http, &p1, Value::Null).await;
     let th = Http::task(port, &token1);
 
     let listed = ok(&th, "catalog.list", json!({"scope": "workspace"})).await;
@@ -610,8 +598,7 @@ async fn recorded_diffs_integrate_without_overwriting_user_edits() {
     }
 
     // Another task cannot name this task's workspace or diff.
-    let c2 = new_conversation(&http, &p1, "other task").await;
-    let (_t2, token2) = admit(&http, &p1, &c2, Value::Null).await;
+    let (_t2, token2) = admit(&http, &p1, Value::Null).await;
     let th2 = Http::task(port, &token2);
     let (_, foreign) = call(
         &th2,
@@ -1055,11 +1042,9 @@ async fn recorded_diffs_integrate_without_overwriting_user_edits() {
     assert_eq!(read(&repo.join("src/once.rs")), "// once\n");
 
     // --- Approval-gated integration waits for the operator.
-    let c3 = new_conversation(&http, &p1, "gated").await;
     let (t3, token3) = admit(
         &http,
         &p1,
-        &c3,
         json!({"approvalRequired": ["workspace.integrate"]}),
     )
     .await;

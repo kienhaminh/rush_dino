@@ -83,14 +83,29 @@ fn sha(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
-async fn system_prompt(h: &ToolHarness, conversation: &str) -> String {
-    h.tool(conversation, "library_search", json!({"query": "login"}))
+fn turn_context(request: &Value) -> String {
+    request["messages"]
+        .as_array()
+        .expect("provider messages")
+        .iter()
+        .filter(|message| {
+            message["role"] == "system"
+                || message["role"] == "developer"
+                || (message["role"] == "user"
+                    && message["content"].as_str().is_some_and(|content| {
+                        content.contains("## Project\n") || content.contains("# Project Workflow")
+                    }))
+        })
+        .filter_map(|message| message["content"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+async fn system_prompt(h: &ToolHarness, project_pm: &str) -> String {
+    let (_, request) = h
+        .tool_request(project_pm, "library_search", json!({"query": "login"}))
         .await;
-    let requests = h.requests.lock().unwrap();
-    requests.last().expect("request")["messages"][0]["content"]
-        .as_str()
-        .expect("system prompt")
-        .to_owned()
+    turn_context(&request)
 }
 
 async fn skill_suites(h: &ToolHarness) -> Vec<Value> {
@@ -266,8 +281,8 @@ async fn bundled_skills_install_with_suites_and_guide_the_pm() {
     }
 
     // The PM of a Project is pointed at the spec skills; Main is not.
-    let (project, conversation) = h.create_project("Alpha").await;
-    let prompt = system_prompt(&h, &conversation).await;
+    let (project, pm_agent_id) = h.create_project("Alpha").await;
+    let prompt = system_prompt(&h, &pm_agent_id).await;
     evidence.record("prompt.project", json!(prompt));
     assert!(prompt.contains("# Project Workflow"), "{prompt}");
     let managed = home.path().join("projects").join(&project).join("library");
@@ -281,7 +296,7 @@ async fn bundled_skills_install_with_suites_and_guide_the_pm() {
     for skill in SPEC_SKILLS.iter().chain(&GENERAL_SKILLS) {
         assert!(
             prompt.contains(&format!("\n- {skill}: ")),
-            "index misses {skill}"
+            "index misses {skill}: {prompt}"
         );
     }
     assert!(prompt.contains("`specs`") && prompt.contains("`covers`"));

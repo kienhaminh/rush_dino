@@ -181,6 +181,7 @@ async fn http_and_websocket_turns_load_deferred_schemas_then_reset() {
     );
     let core_and_search = vec![
         "message".to_owned(),
+        "project".to_owned(),
         "request_user_input".to_owned(),
         "tool_search".to_owned(),
     ];
@@ -202,6 +203,10 @@ async fn http_and_websocket_turns_load_deferred_schemas_then_reset() {
         assert!(
             system.contains("memory_search"),
             "the scoped tool name index should include the deferred tool: {system}"
+        );
+        assert!(
+            system.contains("Main coordinates Projects through their assigned PM agents."),
+            "Main's Project dispatch guidance is missing: {system}"
         );
         assert!(
             !system.contains("Search root MEMORY.md and memory/daily/*.md files"),

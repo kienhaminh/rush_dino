@@ -54,7 +54,7 @@ async fn specs_change_only_through_approved_revisions() {
     let from_main = h.tool("desktop", "spec", json!({"action": "list"})).await;
     evidence.record("main.refused", json!(from_main));
     assert!(
-        from_main.contains("only available in a Project"),
+        from_main.contains("spec requires a scoped Project run"),
         "{from_main}"
     );
 

@@ -6,6 +6,8 @@ use serde_json::{json, Value};
 
 use crate::{
     agent_manager::AgentManager,
+    project_scope::{self, ProjectScope},
+    project_team::{ProjectMember, ProjectTeam},
     safety::{ItemKind, Safety},
     skill_manager::SkillManager,
     team_ops::normalize_agent_name,
@@ -13,7 +15,19 @@ use crate::{
     tools::bash::current_tool_execution_context,
 };
 
-pub const MAIN_ONLY_TOOLS: &[&str] = &["spawn_agents", "agent_team", "agent_delete"];
+pub const MAIN_ONLY_TOOLS: &[&str] = &["spawn_agents", "agent_team", "agent_delete", "project"];
+pub const PROJECT_TEAM_BLOCKED_TOOLS: &[&str] = &[
+    "session_send",
+    "session_manage",
+    "conversation_history",
+    "cron_manage",
+];
+
+#[derive(Debug, Clone)]
+pub enum TeamActor {
+    Main,
+    ProjectPm(ProjectMember),
+}
 
 pub fn require_main_agent() -> Result<()> {
     let context = current_tool_execution_context().ok_or_else(|| {
@@ -33,13 +47,55 @@ pub fn validate_capabilities(
     tools: Option<&str>,
     configured_skills: Option<&str>,
 ) -> Result<()> {
+    validate_capabilities_with(registry, skills, tools, configured_skills, &[], false)
+}
+
+pub fn validate_project_pm_capabilities(
+    registry: &ToolRegistry,
+    skills: &SkillManager,
+    tools: Option<&str>,
+    configured_skills: Option<&str>,
+) -> Result<()> {
+    validate_capabilities_with(
+        registry,
+        skills,
+        tools,
+        configured_skills,
+        &["spawn_agents", "agent_team"],
+        true,
+    )
+}
+
+pub fn validate_project_specialist_capabilities(
+    registry: &ToolRegistry,
+    skills: &SkillManager,
+    tools: Option<&str>,
+    configured_skills: Option<&str>,
+) -> Result<()> {
+    validate_capabilities_with(registry, skills, tools, configured_skills, &[], true)
+}
+
+fn validate_capabilities_with(
+    registry: &ToolRegistry,
+    skills: &SkillManager,
+    tools: Option<&str>,
+    configured_skills: Option<&str>,
+    allowed_management_tools: &[&str],
+    project_scoped: bool,
+) -> Result<()> {
+    if project_scoped && tools.is_none_or(|tools| tools.trim().is_empty()) {
+        return Err(AppError::Validation(
+            "Project agents must have an explicit bounded tool list".into(),
+        ));
+    }
     for name in tools
         .unwrap_or_default()
         .split(',')
         .map(str::trim)
         .filter(|name| !name.is_empty())
     {
-        if MAIN_ONLY_TOOLS.contains(&name)
+        if (MAIN_ONLY_TOOLS.contains(&name) && !allowed_management_tools.contains(&name))
+            || (project_scoped && PROJECT_TEAM_BLOCKED_TOOLS.contains(&name))
             || (name != "tool_search" && registry.get(name).is_none())
             || registry.is_disabled(name)
         {
@@ -63,11 +119,55 @@ pub fn validate_capabilities(
     Ok(())
 }
 
+pub async fn authorize_team_actor(project_team: &ProjectTeam) -> Result<TeamActor> {
+    let context = current_tool_execution_context().ok_or_else(|| {
+        AppError::Validation("team management requires a trusted agent context".into())
+    })?;
+    if context.actor_id == "main" && context.delegation_depth == 0 {
+        return Ok(TeamActor::Main);
+    }
+    let Some(ProjectScope::Project(project_id)) = project_scope::current() else {
+        return Err(AppError::Validation(
+            "Project team management requires a Project scope".into(),
+        ));
+    };
+    if context.delegation_depth != 0 {
+        return Err(AppError::Validation(
+            "only the assigned Project PM can manage Project specialists".into(),
+        ));
+    }
+    let member = project_team
+        .owner_of(&context.actor_id)
+        .await?
+        .filter(|member| {
+            member.project_id == project_id
+                && member.agent_id == context.actor_id
+                && member.role == "pm"
+                && member.manager_agent_id.is_none()
+        })
+        .ok_or_else(|| {
+            AppError::Validation(
+                "only the assigned Project PM can manage Project specialists".into(),
+            )
+        })?;
+    let pm = project_team
+        .pm(&project_id)
+        .await?
+        .ok_or_else(|| AppError::Validation("Project has no assigned PM".into()))?;
+    if pm.agent_id != context.actor_id || pm.state != "ready" {
+        return Err(AppError::Validation(
+            "only a ready assigned Project PM can manage specialists".into(),
+        ));
+    }
+    Ok(TeamActor::ProjectPm(member))
+}
+
 pub struct AgentTeamTool {
     manager: Arc<AgentManager>,
     registry: Weak<ToolRegistry>,
     skills: Arc<SkillManager>,
     safety: Arc<Safety>,
+    project_team: Arc<ProjectTeam>,
 }
 
 impl AgentTeamTool {
@@ -76,12 +176,14 @@ impl AgentTeamTool {
         registry: Weak<ToolRegistry>,
         skills: Arc<SkillManager>,
         safety: Arc<Safety>,
+        project_team: Arc<ProjectTeam>,
     ) -> Self {
         Self {
             manager,
             registry,
             skills,
             safety,
+            project_team,
         }
     }
 }
@@ -92,7 +194,7 @@ impl Tool for AgentTeamTool {
         "agent_team"
     }
     fn description(&self) -> &str {
-        "Main-agent team management. Changes persist on disk; agent instructions in an existing conversation apply after its epoch refresh. List teammates and available capabilities, get full instructions and health, update a teammate's instructions/tools/skills/model, or resume an auto-paused teammate. Updates preserve omitted fields. Create teammates with spawn_agents. Delete teammates with agent_delete. list takes only action; get/resume require name; update requires name and at least one changed field."
+        "Main manages global teammates. An assigned Project PM can list, inspect, update, and resume only its Project specialists. Changes persist on disk; instructions in an existing conversation apply after its epoch refresh. Main creates teammates with spawn_agents and deletes them with agent_delete. list takes only action; get/resume require name; update requires name and at least one changed field."
     }
     fn parameters(&self) -> Value {
         let mut update = json!({"type":"object","properties":{
@@ -100,7 +202,7 @@ impl Tool for AgentTeamTool {
             "name":{"type":"string","minLength":1,"description":"Existing teammate name"},
             "description":{"type":"string","minLength":1,"description":"Nonempty, single-line description"},
             "system_prompt":{"type":"string","minLength":1,"description":"Nonempty full instructions; applies after conversation epoch refresh"},
-            "tools":{"type":"string","description":"Comma-separated names from list.available_tools; empty string leaves only base tools"},
+            "tools":{"type":"string","description":"Comma-separated names from list.available_tools; Project PMs and specialists need an explicit bounded list"},
             "skills":{"type":"string","description":"Comma-separated names from list.available_skills; empty string clears skills"},
             "icon":{"type":["string","null"],"description":"Single-line emoji; null clears"},
             "model":{"type":["string","null"],"description":"Single-line model name; null uses the default"},
@@ -129,7 +231,7 @@ impl Tool for AgentTeamTool {
     }
 
     async fn execute(&self, args: Value) -> Result<String> {
-        require_main_agent()?;
+        let actor = authorize_team_actor(&self.project_team).await?;
         let object = args
             .as_object()
             .ok_or_else(|| AppError::Validation("arguments must be an object".into()))?;
@@ -174,13 +276,30 @@ impl Tool for AgentTeamTool {
             .upgrade()
             .ok_or_else(|| AppError::Agent("tool registry unavailable".into()))?;
         if action == "list" {
-            let mut agents = self.manager.list();
+            let project_scoped = matches!(&actor, TeamActor::ProjectPm(_));
+            let mut members = match &actor {
+                TeamActor::Main => self.manager.list(),
+                TeamActor::ProjectPm(pm) => {
+                    let members = self.project_team.members(&pm.project_id).await?;
+                    members
+                        .into_iter()
+                        .filter(|member| {
+                            member.role == "specialist"
+                                && member.manager_agent_id.as_deref() == Some(pm.agent_id.as_str())
+                        })
+                        .filter_map(|member| self.manager.get(&member.agent_id))
+                        .collect()
+                }
+            };
+            let agents = &mut members;
             agents.sort_by(|a, b| a.name.cmp(&b.name));
             let mut available_tools: Vec<_> = registry
                 .definitions()
                 .into_iter()
                 .filter(|tool| {
                     !MAIN_ONLY_TOOLS.contains(&tool.name.as_str())
+                        && (!project_scoped
+                            || !PROJECT_TEAM_BLOCKED_TOOLS.contains(&tool.name.as_str()))
                         && !registry.is_disabled(&tool.name)
                 })
                 .map(|tool| tool.name)
@@ -197,42 +316,91 @@ impl Tool for AgentTeamTool {
                 .map(|skill| skill.name)
                 .collect();
             available_skills.sort();
-            return Ok(json!({"agents":agents,"available_tools":available_tools,"available_skills":available_skills,"next_actions":{"inspect":"agent_team: action=get, name=<member>","create":"spawn_agents","delete":"agent_delete: name=<member>"}}).to_string());
+            let (project, next_actions) = match &actor {
+                TeamActor::Main => (
+                    None,
+                    json!({"inspect":"agent_team: action=get, name=<member>","create":"spawn_agents","delete":"agent_delete: name=<member>"}),
+                ),
+                TeamActor::ProjectPm(pm) => (
+                    Some(json!({
+                        "projectId": pm.project_id,
+                        "managerAgentId": pm.agent_id,
+                        "role": "pm"
+                    })),
+                    json!({"inspect":"agent_team: action=get, name=<specialist>","create":"spawn_agents"}),
+                ),
+            };
+            return Ok(json!({"agents":agents,"project":project,"available_tools":available_tools,"available_skills":available_skills,"next_actions":next_actions}).to_string());
         }
         let name = normalize_agent_name(
             args["name"]
                 .as_str()
                 .ok_or_else(|| AppError::Validation("name is required".into()))?,
         );
+        let owner = self.authorize_target(&actor, &name).await?;
         let mut agent = self
             .manager
             .get(&name)
             .ok_or_else(|| AppError::NotFound(format!("unknown agent: {name}")))?;
         match action {
-            "get" => Ok(json!({"agent":agent,"health":self.safety.auto_pause.health(ItemKind::Agent, &name).await?,"next_actions":{"update":{"tool":"agent_team","action":"update","name":name,"instruction":"Include at least one changed field; omit fields to preserve them"},"resume":{"tool":"agent_team","action":"resume","name":name},"delete":{"tool":"agent_delete","name":name}}}).to_string()),
+            "get" => {
+                let mut next_actions = json!({
+                    "update":{"tool":"agent_team","action":"update","name":name,"instruction":"Include at least one changed field; omit fields to preserve them"},
+                    "resume":{"tool":"agent_team","action":"resume","name":name}
+                });
+                if matches!(actor, TeamActor::Main) {
+                    next_actions["delete"] = json!({"tool":"agent_delete","name":name});
+                }
+                Ok(json!({"agent":agent,"membership":owner,"health":self.safety.auto_pause.health(ItemKind::Agent, &name).await?,"next_actions":next_actions}).to_string())
+            }
             "update" => {
-                for (key, target) in [("description", &mut agent.description), ("system_prompt", &mut agent.system_prompt)] {
+                for (key, target) in [
+                    ("description", &mut agent.description),
+                    ("system_prompt", &mut agent.system_prompt),
+                ] {
                     if let Some(value) = object.get(key) {
-                        let text = value.as_str().filter(|text| !text.trim().is_empty()).ok_or_else(|| AppError::Validation(format!("{key} must be a nonempty string")))?;
-                        if key == "description" && text.contains(['\n','\r']) {
-                            return Err(AppError::Validation("description must be a single-line string".into()));
+                        let text = value
+                            .as_str()
+                            .filter(|text| !text.trim().is_empty())
+                            .ok_or_else(|| {
+                                AppError::Validation(format!("{key} must be a nonempty string"))
+                            })?;
+                        if key == "description" && text.contains(['\n', '\r']) {
+                            return Err(AppError::Validation(
+                                "description must be a single-line string".into(),
+                            ));
                         }
                         *target = text.trim().to_owned();
                     }
                 }
-                for (key, target) in [("tools", &mut agent.tools), ("skills", &mut agent.skills), ("icon", &mut agent.icon), ("model", &mut agent.model), ("color", &mut agent.color), ("claim_tags", &mut agent.claim_tags)] {
+                for (key, target) in [
+                    ("tools", &mut agent.tools),
+                    ("skills", &mut agent.skills),
+                    ("icon", &mut agent.icon),
+                    ("model", &mut agent.model),
+                    ("color", &mut agent.color),
+                    ("claim_tags", &mut agent.claim_tags),
+                ] {
                     if let Some(value) = object.get(key) {
                         *target = match value {
-                            Value::String(text) if !text.contains(['\n','\r']) => Some(text.trim().to_owned()),
+                            Value::String(text) if !text.contains(['\n', '\r']) => {
+                                Some(text.trim().to_owned())
+                            }
                             Value::Null if !matches!(key, "tools" | "skills") => None,
-                            _ => return Err(AppError::Validation(format!("{key} must be a single-line string"))),
+                            _ => {
+                                return Err(AppError::Validation(format!(
+                                    "{key} must be a single-line string"
+                                )));
+                            }
                         };
                     }
                 }
                 if let Some(value) = object.get("inbox_enabled") {
-                    agent.inbox_enabled = value.as_bool().ok_or_else(|| AppError::Validation("inbox_enabled must be a boolean".into()))?;
+                    agent.inbox_enabled = value.as_bool().ok_or_else(|| {
+                        AppError::Validation("inbox_enabled must be a boolean".into())
+                    })?;
                 }
-                validate_capabilities(&registry, &self.skills, agent.tools.as_deref(), agent.skills.as_deref())?;
+                self.validate_target_capabilities(owner.as_ref(), &registry, &agent)?;
                 self.manager.save(&agent)?;
                 Ok(json!({"status":"updated","agent":self.manager.get(&name)}).to_string())
             }
@@ -241,6 +409,60 @@ impl Tool for AgentTeamTool {
                 Ok(json!({"status":"resumed","agent":agent,"health":self.safety.auto_pause.health(ItemKind::Agent, &name).await?}).to_string())
             }
             _ => Err(AppError::Validation(format!("unknown action: {action}"))),
+        }
+    }
+}
+
+impl AgentTeamTool {
+    async fn authorize_target(
+        &self,
+        actor: &TeamActor,
+        name: &str,
+    ) -> Result<Option<ProjectMember>> {
+        let owner = self.project_team.owner_of(name).await?;
+        if let TeamActor::ProjectPm(pm) = actor {
+            let Some(owner) = owner.as_ref() else {
+                return Err(AppError::Validation(
+                    "Project PMs may only manage their assigned specialists".into(),
+                ));
+            };
+            if owner.project_id != pm.project_id
+                || owner.role != "specialist"
+                || owner.manager_agent_id.as_deref() != Some(pm.agent_id.as_str())
+            {
+                return Err(AppError::Validation(
+                    "Project PMs may only manage their assigned specialists".into(),
+                ));
+            }
+        }
+        Ok(owner)
+    }
+
+    fn validate_target_capabilities(
+        &self,
+        owner: Option<&ProjectMember>,
+        registry: &ToolRegistry,
+        agent: &crate::agent_manager::AgentTemplate,
+    ) -> Result<()> {
+        match owner.map(|member| member.role.as_str()) {
+            Some("pm") => validate_project_pm_capabilities(
+                registry,
+                &self.skills,
+                agent.tools.as_deref(),
+                agent.skills.as_deref(),
+            ),
+            Some("specialist") => validate_project_specialist_capabilities(
+                registry,
+                &self.skills,
+                agent.tools.as_deref(),
+                agent.skills.as_deref(),
+            ),
+            _ => validate_capabilities(
+                registry,
+                &self.skills,
+                agent.tools.as_deref(),
+                agent.skills.as_deref(),
+            ),
         }
     }
 }

@@ -45,6 +45,8 @@ async fn retired_specs_stop_binding_until_reinstated() {
     let reinstate = format!("/api/projects/{a}/specs/login/reinstate");
     let bound = json!([{"slug": "login", "revision": 1, "outOfScope": ["AC-3"]}]);
 
+    h.tool(&conv_a, "spec", json!({"action": "list"})).await;
+    let glossary_only_tokens = pinned_tokens(&h, &a).await;
     approve(&h, &a, &conv_a, LOGIN).await;
     let admitted = create_plan(&h, &conv_a, bound.clone()).await;
     let pinned_before = pinned_tokens(&h, &a).await;
@@ -158,7 +160,8 @@ async fn retired_specs_stop_binding_until_reinstated() {
     );
     assert!(write.contains("read-only"), "{write}");
     assert_eq!(std::fs::read_to_string(&retired_file).unwrap(), LOGIN);
-    assert_eq!(pinned_retired, 0);
+    assert_eq!(pinned_retired, glossary_only_tokens);
+    assert!(pinned_retired < pinned_before);
     assert!(redraft.contains("is retired"), "{redraft}");
     assert!(new_plan.contains("is retired"), "{new_plan}");
     assert!(listed["items"][0]["retiredAt"].is_string(), "{listed}");
@@ -184,6 +187,7 @@ async fn retired_specs_stop_binding_until_reinstated() {
         .as_i64()
         .unwrap();
     let glossary = library.join("glossary.md");
+    let original_glossary = std::fs::read_to_string(&glossary).unwrap();
     let mut length = 30_000usize;
     for _ in 0..2 {
         std::fs::write(&glossary, "g".repeat(length)).unwrap();
@@ -202,7 +206,7 @@ async fn retired_specs_stop_binding_until_reinstated() {
     assert!(over.to_string().contains("token"), "{over}");
     assert!(!live_file.exists());
 
-    std::fs::remove_file(&glossary).unwrap();
+    std::fs::write(&glossary, original_glossary).unwrap();
     let (status, reinstated) = h.api.call(Method::POST, &reinstate, None).await;
     evidence.record("reinstate", reinstated.clone());
     assert_eq!(status, StatusCode::OK, "{reinstated}");

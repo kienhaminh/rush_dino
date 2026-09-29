@@ -50,9 +50,9 @@ use sqlx::{Row, SqlitePool};
 use support::{
     assert_error, cli_env, free_port, head_commit,
     process::{
-        add_conversation, call, configure, create_project, developer_dir, envelope, get_exec,
-        launch, lines, rid, scrub, sdk_path, settle, sha, supervisor_binary, supervisor_pids, tool,
-        wait_run, Task, OUTPUT_MAX,
+        call, configure, create_project, developer_dir, envelope, get_exec, launch, lines, rid,
+        scrub, sdk_path, settle, sha, supervisor_binary, supervisor_pids, tool, wait_run, Task,
+        OUTPUT_MAX,
     },
     start_isolated_server, Evidence, Http, IsolatedServer, PROVIDER_KEY,
 };
@@ -164,9 +164,24 @@ impl Llm {
             .lock()
             .unwrap()
             .iter()
-            .filter(|body| body.contains(task))
+            .filter(|body| current_request(body).contains(task))
             .count()
     }
+}
+
+fn current_request(body: &str) -> String {
+    let request: Value = serde_json::from_str(body).unwrap();
+    request["messages"]
+        .as_array()
+        .and_then(|messages| {
+            messages
+                .iter()
+                .rev()
+                .find(|message| message["role"] == "user")
+        })
+        .and_then(|message| message["content"].as_str())
+        .unwrap_or_default()
+        .to_owned()
 }
 
 async fn llm(
@@ -175,7 +190,7 @@ async fn llm(
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
     llm.calls.lock().unwrap().push(body.clone());
-    if body.contains("HANG") {
+    if current_request(&body).contains("HANG") {
         llm.hung.fetch_add(1, Ordering::SeqCst);
         tokio::time::sleep(Duration::from_secs(3600)).await;
     }
@@ -191,8 +206,7 @@ struct Kept {
     admission: Value,
 }
 
-async fn admit_kept(http: &Http, project: &str, title: &str, objective: &str) -> Kept {
-    let conversation = add_conversation(http, project, title).await;
+async fn admit_kept(http: &Http, project: &str, _title: &str, objective: &str) -> Kept {
     let admission = json!({
         "protocolVersion": 1,
         "commandId": "exec.task",
@@ -200,7 +214,7 @@ async fn admit_kept(http: &Http, project: &str, title: &str, objective: &str) ->
         "requestId": rid(),
         "arguments": {
             "projectId": project,
-            "conversationId": conversation,
+            "conversationId": "desktop",
             "objective": objective,
             "mode": "reasoning",
         },
@@ -554,7 +568,7 @@ async fn interrupted_executions_recover_and_reconcile_without_replay() {
     let db = SqlitePool::connect(&format!("sqlite://{}", home.join("data.db").display()))
         .await
         .expect("observe db");
-    let (alpha, ws, _) = create_project(&http, "alpha", &project).await;
+    let (alpha, ws) = create_project(&http, "alpha", &project).await;
     let mut tokens: Vec<String> = Vec::new();
 
     if !macos {

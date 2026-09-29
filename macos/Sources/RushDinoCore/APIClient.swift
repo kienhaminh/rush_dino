@@ -141,10 +141,9 @@ public final class APIClient: Sendable {
         try await get("/api/projects/\(Self.pathSegment(id))")
     }
 
-    public func createProjectConversation(projectID: String, title: String? = nil) async throws -> ConversationSummary {
-        let body = try JSONEncoder().encode(CreateProjectConversationRequest(title: title))
-        let data = try await self.request("POST", "/api/projects/\(Self.pathSegment(projectID))/conversations", body: body)
-        return try JSONDecoder().decode(ConversationSummary.self, from: data)
+    public func ensureProjectPM(projectID: String) async throws -> ProjectPMStatus {
+        let value = try await send("POST", "/api/projects/\(Self.pathSegment(projectID))/pm")
+        return try JSONDecoder().decode(ProjectPMStatus.self, from: JSONEncoder().encode(value))
     }
 
     public func createProject(_ request: CreateProjectRequest) async throws -> ProjectSummary {
@@ -161,10 +160,6 @@ public final class APIClient: Sendable {
 
     public func deleteProject(_ id: String) async throws {
         _ = try await request("DELETE", "/api/projects/\(Self.pathSegment(id))", body: nil)
-    }
-
-    public func getProjectPlans(_ id: String) async throws -> PlanListResponse {
-        try await get("/api/projects/\(Self.pathSegment(id))/plans")
     }
 
     public func linkProjectPlan(projectID: String, planID: String) async throws {

@@ -6,6 +6,7 @@ use rushdino_agent::{spend::Decision, AgentEngine};
 use rushdino_common::commands::{
     CommandError, CommandRequest, CommandResult, CommandStatus, ErrorCode,
 };
+use rushdino_common::models::DESKTOP_CONVERSATION_ID;
 use rushdino_security::grants::issue_task_credential;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -209,8 +210,22 @@ impl CommandService {
             return Ok(receipt);
         }
 
+        let project_exists: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)")
+                .bind(&args.project_id)
+                .fetch_one(pool)
+                .await
+                .map_err(internal)?;
+        if !project_exists {
+            return Err(CommandError::new(
+                ErrorCode::ProjectMismatch,
+                "the requested Project does not exist",
+            )
+            .with_details(json!({"projectId": args.project_id})));
+        }
         let conversation = sqlx::query(
-            "SELECT project_id FROM conversations WHERE id = ? AND owner_id = ? AND archived_at IS NULL",
+            "SELECT project_id, source, kind FROM conversations \
+             WHERE id = ? AND owner_id = ? AND archived_at IS NULL",
         )
         .bind(&args.conversation_id)
         .bind(rushdino_common::models::LOCAL_CONVERSATION_OWNER_ID)
@@ -225,10 +240,16 @@ impl CommandService {
             .with_details(json!({"conversationId": args.conversation_id}))
         })?;
         let bound: Option<String> = conversation.get("project_id");
-        if bound.as_deref() != Some(args.project_id.as_str()) {
+        let source: String = conversation.get("source");
+        let kind: String = conversation.get("kind");
+        let canonical_main = args.conversation_id == DESKTOP_CONVERSATION_ID
+            && source == "desktop"
+            && kind == "user"
+            && bound.is_none();
+        if !canonical_main {
             return Err(CommandError::new(
                 ErrorCode::ProjectMismatch,
-                "the conversation is not bound to this project",
+                "initial admission requires unbound Main; Project transcripts are read-only",
             )
             .with_details(json!({
                 "projectId": args.project_id,
@@ -310,6 +331,16 @@ impl CommandService {
             .insert_task_run_in(&mut tx, &run_id, &task_id, &args.conversation_id, &input)
             .await
             .map_err(internal)?;
+        sqlx::query(
+            "INSERT INTO runtime_run_projects (run_id,project_id,agent_id,origin_conversation_id) \
+             VALUES (?,?, 'operator', ?)",
+        )
+        .bind(&run_id)
+        .bind(&args.project_id)
+        .bind(&args.conversation_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
         let mut data = json!({
             "taskId": task_id,
             "runId": run_id,

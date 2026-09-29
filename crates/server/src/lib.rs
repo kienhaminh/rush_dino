@@ -308,8 +308,11 @@ pub async fn build_app_with_state(
         )
         .route(
             "/api/projects/:id/conversations",
-            get(routes::projects::list_project_conversations)
-                .post(routes::projects::create_project_conversation),
+            get(routes::projects::list_project_conversations),
+        )
+        .route(
+            "/api/projects/:id/pm",
+            post(routes::projects::ensure_project_pm),
         )
         .route("/api/plans", get(orchestration::plans_api::list))
         .route("/api/plans/:id", get(orchestration::plans_api::get))

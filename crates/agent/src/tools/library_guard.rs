@@ -6,8 +6,10 @@ use serde_json::Value;
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    library::Library, project_scope, tool_registry::Tool,
-    tools::bash::current_tool_execution_context,
+    library::Library,
+    project_scope,
+    tool_registry::Tool,
+    tools::bash::{current_tool_execution_context, with_tool_execution_context},
 };
 
 /// A file tool that refuses paths reaching another Project's Library.
@@ -31,7 +33,7 @@ impl LibraryGuard {
     }
 
     fn target(&self, args: &Value) -> PathBuf {
-        let base = if self.walks() {
+        let base = if self.walks() || matches!(self.inner.name(), "write" | "edit") {
             current_tool_execution_context()
                 .and_then(|ctx| ctx.workspace_override)
                 .unwrap_or_else(|| self.home.clone())
@@ -99,6 +101,24 @@ impl Tool for LibraryGuard {
                      pass a path inside this Project",
                     target.display()
                 )));
+            }
+            if writes {
+                if let project_scope::ProjectScope::Project(project_id) = scope {
+                    let managed = crate::library::canonical(&crate::library::managed_dir(
+                        &self.home,
+                        &project_id,
+                    ));
+                    let target = crate::library::canonical(&target);
+                    if target.starts_with(&managed) {
+                        if let Some(mut context) = current_tool_execution_context() {
+                            context.workspace_override = Some(managed);
+                            let mut args = args;
+                            args["path"] = Value::String(target.to_string_lossy().into_owned());
+                            return with_tool_execution_context(context, self.inner.execute(args))
+                                .await;
+                        }
+                    }
+                }
             }
         }
         self.inner.execute(args).await

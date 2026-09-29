@@ -80,16 +80,7 @@ func launchRoundTrip() async throws {
     }
     print("smoke: conversation switches held the history loader until the load failed or landed (\(Int(historyLoaded * 1000)) ms)")
 
-    // Asking from a Project switches to its conversation; the prompt must wait
-    // for that conversation's socket instead of being dropped.
-    let project = try await api.createProject(CreateProjectRequest(name: "Launch smoke"))
-    let prompt = "Draft the launch smoke spec"
-    await store.askInProjectChat(project, prompt: prompt)
-    guard store.selectedConversation?.projectID == project.id, store.composerText.isEmpty,
-          store.messages.contains(where: { $0.role == .user && $0.content == prompt }) else {
-        throw APIError(message: "launch: asking in a project chat left the prompt unsent")
-    }
-    print("smoke: project chat sent its prompt once the conversation's socket connected")
+    let handoffs = try await chatHandoffsRoundTrip(store, api: api)
 
     if let path = environment["RUSHDINO_LAUNCH_ARTIFACT"] {
         let artifact: [String: JSONValue] = [
@@ -99,6 +90,7 @@ func launchRoundTrip() async throws {
             }),
             "liftedMs": .number(Double(Int(lifted * 1000))),
             "historyLoadedMs": .number(Double(Int(historyLoaded * 1000))),
+            "chatHandoffs": handoffs,
         ]
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

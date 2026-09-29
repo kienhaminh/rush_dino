@@ -66,14 +66,24 @@ async fn main_manages_team_and_inbox_identity_is_enforced() {
             .await
             .unwrap(),
     );
+    let project_team = Arc::new(rushdino_agent::project_team::ProjectTeam::new(
+        pool.clone(),
+        manager.clone(),
+    ));
     let team = AgentTeamTool::new(
         manager.clone(),
         Arc::downgrade(&registry),
         skills.clone(),
         safety.clone(),
+        project_team.clone(),
     );
-    let delete = AgentDeleteTool::new(manager.clone(), safety.clone());
-    let spawn = SpawnAgentTool::new(manager.clone(), Arc::downgrade(&registry), skills);
+    let delete = AgentDeleteTool::new(manager.clone(), safety.clone(), project_team.clone());
+    let spawn = SpawnAgentTool::new(
+        manager.clone(),
+        Arc::downgrade(&registry),
+        skills,
+        project_team,
+    );
     registry.register(RegisteredTool("agent_team"));
     registry.register(RegisteredTool("agent_delete"));
     registry.register(RegisteredTool("spawn_agents"));

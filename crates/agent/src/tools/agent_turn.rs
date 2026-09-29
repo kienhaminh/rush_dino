@@ -47,6 +47,23 @@ pub(crate) async fn run_agent_turn(
     origin: crate::spend::Origin,
     span: SpanStart<'_>,
 ) -> Result<ChatResponse> {
+    let conversation = ctx.conversation.get_conversation(conversation_id).await?;
+    crate::project_scope::within(
+        Some(crate::project_scope::of_conversation(
+            conversation.project_id,
+        )),
+        run_scoped_agent_turn(ctx, conversation_id, input, origin, span),
+    )
+    .await
+}
+
+async fn run_scoped_agent_turn(
+    ctx: &AgentTurnCtx,
+    conversation_id: &str,
+    input: &str,
+    origin: crate::spend::Origin,
+    span: SpanStart<'_>,
+) -> Result<ChatResponse> {
     let registry = ctx
         .registry
         .upgrade()

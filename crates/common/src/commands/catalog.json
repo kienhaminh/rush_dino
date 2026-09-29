@@ -1519,9 +1519,9 @@
       ],
       "id": "exec.task",
       "scope": "exec",
-      "purpose": "Admit or join a bounded command task that owns the grant, limits and pinned Epoch for coding work in one project conversation.",
+      "purpose": "Admit or join a bounded command task that owns the grant, limits and pinned Epoch for coding work in one Project from Main.",
       "fits": [
-        "The operator assigns a coding objective to a project conversation and wants one queued assistant run with task credentials.",
+        "The operator assigns a coding objective to a Project from Main and wants one queued assistant run with task credentials.",
         "An agent run or task credential needs its current task handle, limits and consumption."
       ],
       "doesNotFit": [
@@ -1536,8 +1536,8 @@
       ],
       "resources": [
         {
-          "resource": "project conversation",
-          "selector": "operator initial admission names projectId and a conversationId already bound to it"
+          "resource": "Main conversation and Project",
+          "selector": "operator initial admission names an existing projectId and the canonical desktop conversationId"
         },
         {
           "resource": "task",
@@ -1546,7 +1546,7 @@
       ],
       "preconditions": [
         "initial admission comes from the signed operator, never from a task credential",
-        "the conversation's persisted project binding matches projectId",
+        "the conversation is the unbound canonical desktop Main and projectId names an existing Project",
         "mode is reasoning; observe and auto need a validated JEV policy",
         "the project and global spend caps are not exhausted",
         "check definitions are closed, name folders of the project, and every pinned path exists"

@@ -202,6 +202,9 @@ pub struct ImageGenerationRequest {
 pub trait SystemBroker: Send + Sync {
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult>;
     async fn request_user_input(&self, request: InputRequest) -> Result<InputRequestResult>;
+    async fn discard_run_decisions(&self, _run_id: &str) -> Result<()> {
+        Ok(())
+    }
     /// Execute a Plan command through the orchestration authority.
     ///
     /// The default keeps broker mocks and non-server embeddings source

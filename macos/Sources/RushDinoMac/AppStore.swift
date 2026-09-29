@@ -55,8 +55,7 @@ final class AppStore {
     static let defaultDesktopConversationID = ConversationSelection.desktopDefaultID
     /// The server keeps conversations offline until a default model profile works.
     static let executionOfflineMessage = "Chats are unavailable until a default model profile works. Set one in Settings → AI providers."
-    /// The desktop has one chat; other threads open only via deep links
-    /// (e.g. a plan's source), so every launch starts on the desktop chat.
+    /// The desktop has one writable chat; source histories open separately.
     private(set) var selectedConversationID = AppStore.defaultDesktopConversationID
     var conversations: [ConversationSummary] = []
     var conversationActivityCount: [String: Int] = [:]
@@ -66,11 +65,23 @@ final class AppStore {
 
     var composerText = "" {
         didSet {
+            if oldValue != composerText {
+                if composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    editedComposerProjectID = nil
+                }
+                if pendingComposerProjectPrompt != composerText {
+                    pendingComposerProjectID = nil
+                    pendingComposerProjectPrompt = nil
+                }
+            }
             if oldValue != composerText, !applyingDictationDraft, dictationController.isActive {
                 dictationController.cancel()
             }
         }
     }
+    @ObservationIgnored var pendingComposerProjectID: String?
+    @ObservationIgnored var pendingComposerProjectPrompt: String?
+    @ObservationIgnored var editedComposerProjectID: String?
     @ObservationIgnored private var applyingDictationDraft = false
     var isSending = false
     var streamingMessageId: String?
@@ -140,6 +151,7 @@ final class AppStore {
     /// Open trace panel; `nil` when closed.
     var traceTarget: TraceTarget?
     var taskActivityTarget: TaskActivityTarget?
+    var sourceConversation: SourceConversationTarget?
     /// Latest event cursor a socket notice reported per command task.
     var commandEventCursors: [String: Int] = [:]
     /// Bumped on each chat socket connect so open views re-read what they
@@ -168,6 +180,7 @@ final class AppStore {
     var selectedProjectID: String?
     var projectDetail: ProjectDetail?
     var projectPlans: [PlanSummary] = []
+    var projectSpecs: [String: [SpecSummary]] = [:]
     var projectLoading = false
     var projectDetailLoading = false
     var projectCommandPending = false
@@ -272,7 +285,7 @@ final class AppStore {
     // MARK: UI actions
 
     /// Sends the composer text, or `text` when given (the composer is left alone).
-    func sendMessage(_ override: String? = nil) {
+    func sendMessage(_ override: String? = nil, projectID explicitProjectID: String? = nil) {
         guard !dictationController.isActive else {
             dictationController.cancel()
             return
@@ -280,10 +293,26 @@ final class AppStore {
         let text = (override ?? composerText).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isSending, !chatBusy, booted, let socket else { return }
         let conversationID = selectedConversationID
-        let projectID = selectedConversation?.projectID
-        if override == nil { composerText = "" }
+        let draftProjectID = override == nil
+            ? editedComposerProjectID
+                ?? (pendingComposerProjectPrompt == text ? pendingComposerProjectID : nil)
+            : nil
+        let projectID = explicitProjectID
+            ?? draftProjectID
+            ?? selectedConversation?.projectID
+        if override == nil {
+            composerText = ""
+            pendingComposerProjectID = nil
+            pendingComposerProjectPrompt = nil
+            editedComposerProjectID = nil
+        }
         error = nil
-        messages.append(ChatMessage(role: .user, content: text, createdAt: Date().ISO8601Format()))
+        messages.append(ChatMessage(
+            role: .user,
+            content: text,
+            createdAt: Date().ISO8601Format(),
+            projectId: projectID
+        ))
         let streaming = ChatMessage(role: .assistant, content: "")
         streamingMessageId = streaming.id
         messages.append(streaming)
@@ -298,24 +327,6 @@ final class AppStore {
                 guard selectedConversationID == conversationID else { return }
                 handle(.failure(error.localizedDescription))
             }
-        }
-    }
-
-    /// Sends `prompt` to the desktop chat: in the side panel on any screen but
-    /// Chat. If the socket never connects, the prompt stays in the composer.
-    func askInDesktopChat(_ prompt: String) {
-        selectConversation(id: Self.defaultDesktopConversationID, navigate: showsChat)
-        if !showsChat { agentChatVisible = true }
-        dictationController.cancel()
-        composerText = prompt
-        Task {
-            var attempts = 0
-            while socket == nil || chatBusy || isSending, attempts < 50 {
-                attempts += 1
-                try? await Task.sleep(for: .milliseconds(100))
-            }
-            guard selectedConversationID == Self.defaultDesktopConversationID, composerText == prompt else { return }
-            sendMessage()
         }
     }
 
@@ -343,6 +354,7 @@ final class AppStore {
         }
         if destination == .automations { return }
         if destination == .chat {
+            selectConversation(id: Self.defaultDesktopConversationID, navigate: false)
             if !isSending { Task { await reloadHistory() } }
             return
         }
@@ -381,6 +393,9 @@ final class AppStore {
         streamingStartedAt = nil
         historyStale = false
         composerText = ""
+        pendingComposerProjectID = nil
+        pendingComposerProjectPrompt = nil
+        editedComposerProjectID = nil
         error = nil
         pendingApprovals = []
         pendingInputRequests = []
@@ -560,7 +575,7 @@ final class AppStore {
                 available: conversations
             )
             if resolved != selectedConversationID {
-                selectConversation(id: resolved)
+                selectConversation(id: resolved, navigate: false)
             }
         } catch {
             // The desktop default remains usable if an older server lacks the list route.
@@ -651,12 +666,14 @@ final class AppStore {
         case .completed(let content, let runId):
             if isRemote(runId) || !isSending {
                 remoteHistoryChanged()
+                refreshSelectedProjectAfterChatResult()
                 return
             }
             if let content, !content.isEmpty, let index = streamingIndex {
                 messages[index].content = content
             }
             finishStreaming()
+            refreshSelectedProjectAfterChatResult()
             if historyStale {
                 historyStale = false
                 Task { await reloadHistory() }

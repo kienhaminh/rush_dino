@@ -30,6 +30,9 @@ pub struct ConversationManager {
 }
 
 impl ConversationManager {
+    pub(crate) fn pool(&self) -> Arc<SqlitePool> {
+        self.pool.clone()
+    }
     pub fn new(pool: Arc<SqlitePool>) -> Self {
         Self { pool }
     }
@@ -114,33 +117,19 @@ impl ConversationManager {
         source: &str,
         title: &str,
     ) -> Result<Conversation> {
+        if owner_id == rushdino_common::models::LOCAL_CONVERSATION_OWNER_ID && source == "desktop" {
+            return self
+                .create_user_conversation_with_id(
+                    rushdino_common::models::DESKTOP_CONVERSATION_ID,
+                    "Main",
+                    owner_id,
+                    source,
+                )
+                .await;
+        }
         let id = Uuid::new_v4().to_string();
         self.create_user_conversation_with_id(&id, title, owner_id, source)
             .await
-    }
-
-    /// A user conversation bound to `project_id`; the binding never changes.
-    pub async fn create_project_conversation(
-        &self,
-        owner_id: &str,
-        project_id: &str,
-        title: &str,
-    ) -> Result<Conversation> {
-        let id = Uuid::new_v4().to_string();
-        let now = Utc::now().to_rfc3339();
-        sqlx::query(
-            "INSERT INTO conversations \
-             (id, title, created_at, updated_at, kind, owner_id, source, project_id) \
-             VALUES (?1, ?2, ?3, ?3, 'user', ?4, 'desktop', ?5)",
-        )
-        .bind(&id)
-        .bind(title)
-        .bind(now)
-        .bind(owner_id)
-        .bind(project_id)
-        .execute(self.pool.as_ref())
-        .await?;
-        self.get_conversation(&id).await
     }
 
     pub async fn list_project_conversations(
@@ -208,17 +197,20 @@ impl ConversationManager {
             .await?;
         }
 
-        let Some(start) =
+        if let Some(start) =
             start_id.and_then(|start_id| messages.iter().position(|m| m.id == start_id))
-        else {
-            return Ok(messages);
-        };
-        let mut context: Vec<Message> = summary
-            .as_deref()
-            .map(|summary| crate::compaction::summary_pair(summary).to_vec())
-            .unwrap_or_default();
-        context.extend(messages.split_off(start));
-        Ok(context)
+        {
+            let mut context: Vec<Message> = summary
+                .as_deref()
+                .map(|summary| crate::compaction::summary_pair(summary).to_vec())
+                .unwrap_or_default();
+            context.extend(messages.split_off(start));
+            messages = context;
+        }
+        if id == rushdino_common::models::DESKTOP_CONVERSATION_ID {
+            messages = crate::context::completed_tool_history(&messages);
+        }
+        Ok(messages)
     }
 
     /// Records compaction: later turns send `summary`, then the history from

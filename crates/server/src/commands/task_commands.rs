@@ -36,7 +36,7 @@ impl CommandHandler for Task {
         let Some(task) = call.task else {
             return Err(CommandError::new(
                 ErrorCode::TaskNotFound,
-                "no task is bound; the operator admits tasks into a project conversation",
+                "no task is bound; initial admission requires an authenticated operator and Project",
             ));
         };
         if join.objective.is_some()

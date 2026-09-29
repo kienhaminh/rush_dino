@@ -106,6 +106,7 @@ struct AgentDetailView: View {
                     .disabled(agent?.workspace.isEmpty ?? true)
                 Divider()
                 Button("Delete Member…", role: .destructive, action: onDelete)
+                    .disabled(agent?.teamRole == "pm")
             } label: {
                 Image(systemName: "ellipsis")
             }

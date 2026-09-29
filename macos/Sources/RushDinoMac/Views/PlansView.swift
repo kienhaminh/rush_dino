@@ -136,7 +136,7 @@ struct PlansView: View {
                 selectedNodeID: $selectedNodeID,
                 commandPending: store.planCommandPending,
                 sourceLabel: sourceLabel,
-                openSource: { id in store.selectConversation(id: id) },
+                openSource: { id in store.openSourceConversation(id) },
                 openTrace: { attempt in store.openTrace(for: attempt, planID: plan.planId) },
                 action: requestAction
             )

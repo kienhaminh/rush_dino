@@ -136,7 +136,7 @@ struct AgentsView: View {
         .contextMenu {
             Button("Open Member") { openMember(agent) }
             Button("Delete Member…", role: .destructive) { pendingDelete = agent }
-                .disabled(store.agentCommandPending)
+                .disabled(store.agentCommandPending || agent.teamRole == "pm")
         }
     }
 

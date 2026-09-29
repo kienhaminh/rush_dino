@@ -69,7 +69,7 @@ public final class ChatSocket: @unchecked Sendable {
         try await send(Self.chatFrame(message, thinkingMode: thinkingMode, projectID: projectID))
     }
 
-    /// The server rejects a `project_id` that differs from the conversation's binding.
+    /// Project context routes this Main chat request to the assigned Project Manager.
     static func chatFrame(_ message: String, thinkingMode: String, projectID: String?) -> [String: JSONValue] {
         var frame: [String: JSONValue] = [
             "message": .string(message),

@@ -83,7 +83,7 @@ struct MachineView: View {
             }
             Spacer()
             Button {
-                store.askInDesktopChat(AppStore.machineReviewPrompt)
+                store.askInMainChat(AppStore.machineReviewPrompt)
             } label: {
                 Label("Ask Agent to Review", systemImage: "sparkles")
             }

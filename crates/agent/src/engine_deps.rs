@@ -100,6 +100,8 @@ pub struct EngineDeps {
     pub tracer: Arc<TraceStore>,
     pub spans: SpanOpener,
     pub turn_ctx: AgentTurnCtx,
+    pub project_team: Arc<crate::project_team::ProjectTeam>,
+    pub project_requests: Arc<crate::project_requests::ProjectRequests>,
 }
 
 pub fn build_engine_deps(
@@ -115,7 +117,7 @@ pub fn build_engine_deps(
         allowed_external_hosts,
         gemini_api_key,
         config,
-        runtime: _,
+        runtime,
         system_broker,
         knowledge_graph,
         jev,
@@ -152,7 +154,7 @@ pub fn build_engine_deps(
     );
     let cron_manager = Arc::new(CronManager::new(pool.clone()));
     let task_memory = Arc::new(AgentTaskMemory::new(home_dir.clone()));
-    let message_notify = Arc::new(tokio::sync::Notify::new());
+    let message_notify = runtime.inbox_notify();
     let message_store = Arc::new(AgentMessageStore::with_notify(
         pool.clone(),
         message_notify.clone(),
@@ -163,6 +165,22 @@ pub fn build_engine_deps(
     // ConversationManager is constructed before the cyclic closure because
     // DelegateToAgentTool needs it to create isolated sub-conversations.
     let conversation = Arc::new(ConversationManager::new(pool.clone()));
+    let project_team = Arc::new(crate::project_team::ProjectTeam::new(
+        pool.clone(),
+        agent_manager.clone(),
+    ));
+    let project_requests = Arc::new(crate::project_requests::ProjectRequests {
+        pool: pool.clone(),
+        team: project_team.clone(),
+        runtime,
+        conversation: conversation.clone(),
+        notify: message_notify.clone(),
+        broadcast: broadcast_tx.clone(),
+        provider: crate::spend::provider_label(&provider).to_owned(),
+        model: provider.model().to_owned(),
+        agents: agent_manager.clone(),
+        safety: safety.clone(),
+    });
 
     // Clone all variables needed inside Arc::new_cyclic closures before they
     // capture them. The closures are SYNC so all construction inside must be sync.
@@ -261,16 +279,19 @@ pub fn build_engine_deps(
             agent_manager_c2.clone(),
             weak_registry.clone(),
             skills.clone(),
+            project_team.clone(),
         ));
         r.register(AgentDeleteTool::new(
             agent_manager_c2.clone(),
             safety.clone(),
+            project_team.clone(),
         ));
         r.register(AgentTeamTool::new(
             agent_manager_c2.clone(),
             weak_registry.clone(),
             skills.clone(),
             safety.clone(),
+            project_team.clone(),
         ));
         r
     });
@@ -280,6 +301,7 @@ pub fn build_engine_deps(
     registry.register(web_fetch);
     registry.register(ConversationHistoryTool::new(pool.clone()));
     registry.register(SessionManageTool::new(conversation.clone()));
+    registry.register(crate::tools::project::ProjectTool(project_requests.clone()));
     registry.register(cron_list_tool(cron_manager.clone()));
 
     // Inter-agent messaging tool.
@@ -314,6 +336,7 @@ pub fn build_engine_deps(
         // live back-reference rather than the permanently-dead Weak::new() sentinel that
         // was previously used when the tool was registered in the registry closure.
         registry.register(DelegateToAgentTool {
+            project_team: project_team.clone(),
             agent_manager: agent_manager.clone(),
             provider: provider.clone(),
             config: config.clone(),
@@ -355,5 +378,7 @@ pub fn build_engine_deps(
         tracer,
         spans,
         turn_ctx: turn_out.expect("session context built"),
+        project_team,
+        project_requests,
     })
 }

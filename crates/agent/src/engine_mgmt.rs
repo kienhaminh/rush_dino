@@ -37,16 +37,6 @@ impl crate::engine::AgentEngine {
             .create_owned_conversation(owner_id, source, title)
             .await
     }
-    pub async fn create_project_conversation(
-        &self,
-        owner_id: &str,
-        project_id: &str,
-        title: &str,
-    ) -> Result<rushdino_common::models::Conversation> {
-        self.conversation
-            .create_project_conversation(owner_id, project_id, title)
-            .await
-    }
     pub async fn list_project_conversations(
         &self,
         owner_id: &str,
@@ -201,7 +191,7 @@ impl crate::engine::AgentEngine {
         self.agent_manager.get(name)
     }
 
-    pub fn persist_teammate(
+    pub async fn persist_teammate(
         &self,
         input: crate::team_ops::PersistTeammateInput,
     ) -> Result<AgentTemplate> {
@@ -223,12 +213,16 @@ impl crate::engine::AgentEngine {
             .skills
             .as_deref()
             .or_else(|| existing.as_ref().and_then(|agent| agent.skills.as_deref()));
-        crate::tools::agent_team::validate_capabilities(
-            &self.tool_registry,
-            &self.skill_manager,
-            tools,
-            skills,
-        )?;
+        let member = self
+            .project_team
+            .owner_of(&crate::team_ops::normalize_agent_name(&input.name))
+            .await?;
+        let validate = match member.as_ref().map(|member| member.role.as_str()) {
+            Some("pm") => crate::tools::agent_team::validate_project_pm_capabilities,
+            Some(_) => crate::tools::agent_team::validate_project_specialist_capabilities,
+            None => crate::tools::agent_team::validate_capabilities,
+        };
+        validate(&self.tool_registry, &self.skill_manager, tools, skills)?;
         crate::team_ops::persist_teammate(&self.agent_manager, input)
     }
 
@@ -236,6 +230,33 @@ impl crate::engine::AgentEngine {
         &self,
         input: crate::team_ops::AssignWorkInput,
     ) -> Result<crate::team_ops::AssignmentRecord> {
+        if let Some(member) = self.project_team.owner_of(&input.agent_id).await? {
+            let run = self
+                .project_requests
+                .enqueue(
+                    &member.project_id,
+                    "desktop",
+                    "operator-project",
+                    &input.message,
+                    None,
+                    true,
+                )
+                .await?;
+            let pm = self
+                .project_team
+                .pm(&member.project_id)
+                .await?
+                .ok_or_else(|| rushdino_common::AppError::Validation("Project has no PM".into()))?;
+            return Ok(crate::team_ops::AssignmentRecord {
+                assignment_id: run.id,
+                agent_id: pm.agent_id.clone(),
+                agent_name: pm.agent_id,
+                conversation_id: "desktop".into(),
+                from: "operator".into(),
+                to: input.agent_id,
+                message: input.message,
+            });
+        }
         crate::team_ops::assign_work(
             &self.agent_manager,
             &self.message_store,
@@ -252,7 +273,18 @@ impl crate::engine::AgentEngine {
         crate::team_ops::handoff(&self.agent_manager, &self.message_store, input).await
     }
 
-    pub fn delete_agent_template(&self, name: &str) -> Result<()> {
+    pub async fn delete_agent_template(&self, name: &str) -> Result<()> {
+        let assigned: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM project_pm WHERE agent_id=?)")
+                .bind(name)
+                .fetch_one(self.pool.as_ref())
+                .await?;
+        if assigned {
+            return Err(rushdino_common::AppError::Conflict(
+                "Reassign the Project before deleting its PM".into(),
+            ));
+        }
+        self.project_team.remove_specialist(name).await?;
         self.agent_manager.delete(name)
     }
 
