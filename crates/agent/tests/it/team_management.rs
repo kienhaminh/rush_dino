@@ -100,7 +100,7 @@ async fn main_manages_team_and_inbox_identity_is_enforced() {
     }
     let store = Arc::new(AgentMessageStore::new(pool.clone()));
     let inbox = AgentInboxTool::new(store.clone(), manager.clone());
-    let request = json!({"name":"pocket-rex","description":"Review code","system_prompt":"Review carefully.","tools":"read, agent_inbox","skills":"agent-generator"});
+    let request = json!({"name":"pocket-rex","description":"Review code","system_prompt":"Review carefully.","tools":"read, agent_inbox","skills":"agent-generator","temperament":"grumpy"});
     assert!(delete.execute(json!({"name":"pocket-rex"})).await.is_err());
     assert!(spawn.execute(request.clone()).await.is_err());
     with_tool_execution_context(context("main", 0), async {
@@ -148,10 +148,33 @@ async fn main_manages_team_and_inbox_identity_is_enforced() {
         assert_eq!(updated.system_prompt, "Review carefully.");
         assert_eq!(updated.tools.as_deref(), Some("read, agent_inbox"));
         assert!(!updated.inbox_enabled);
+        assert_eq!(updated.temperament.as_deref(), Some("grumpy"), "updating other fields keeps the personality");
+        team.execute(json!({"action":"update","name":"pocket-rex","temperament":"grumpy"})).await.unwrap();
+        let refusal = team.execute(json!({"action":"update","name":"pocket-rex","temperament":"free-spirited"})).await.unwrap_err().to_string();
+        assert!(refusal.contains("never changes") && refusal.contains("agent_delete"), "{refusal}");
+        for bad in [json!(null), json!(""), json!("a\nb"), json!(5)] {
+            let result = team.execute(json!({"action":"update","name":"pocket-rex","temperament":bad})).await;
+            assert!(result.is_err(), "a personality cannot be cleared or corrupted");
+        }
+        assert_eq!(manager.get("pocket-rex").unwrap().temperament.as_deref(), Some("grumpy"));
+        let got: Value = serde_json::from_str(&team.execute(json!({"action":"get","name":"pocket-rex"})).await.unwrap()).unwrap();
+        assert_eq!(got["agent"]["temperament"], "grumpy");
+
+        // An older member with none can be given one, once.
+        let mut older = manager.get("pocket-rex").unwrap();
+        older.name = "old-rex".into();
+        older.temperament = None;
+        manager.save(&older).unwrap();
+        team.execute(json!({"action":"update","name":"old-rex","temperament":"calm"})).await.unwrap();
+        assert_eq!(manager.get("old-rex").unwrap().temperament.as_deref(), Some("calm"));
+        assert!(team.execute(json!({"action":"update","name":"old-rex","temperament":"eager"})).await.is_err());
+        manager.delete("old-rex").unwrap();
+        assert_eq!(team.parameters()["oneOf"][2]["properties"]["temperament"]["type"], "string");
+        let updated = manager.get("pocket-rex").unwrap();
         assert!(team.execute(json!({"action":"update","name":"ghost","description":"x"})).await.is_err());
         assert!(team.execute(json!({"action":"update","name":"pocket-rex","tools":"missing-tool"})).await.is_err());
         assert_eq!(manager.get("pocket-rex").unwrap(), updated);
-        spawn.execute(json!({"name":"tiny-trike","description":"Write","system_prompt":"Write."})).await.unwrap();
+        spawn.execute(json!({"name":"tiny-trike","description":"Write","system_prompt":"Write.","temperament":"shy"})).await.unwrap();
         inbox.execute(json!({"action":"send","to":"tiny-trike","content":"hello"})).await.unwrap();
         assert_eq!(store.inbox("tiny-trike", true).await.unwrap()[0].from_agent, "main");
     }).await;

@@ -208,6 +208,7 @@ impl Tool for AgentTeamTool {
             "model":{"type":["string","null"],"description":"Single-line model name; null uses the default"},
             "color":{"type":["string","null"],"description":"Single-line color; null clears"},
             "claim_tags":{"type":["string","null"],"description":"Single-line claim tags; null clears"},
+            "temperament":{"type":"string","description":"Assign a personality only to a member that has none (an older member): one primary trait, optionally followed by a secondary trait after a comma. It never changes afterwards; to give the work a different personality, remove the member with agent_delete and create a new one with spawn_agents"},
             "inbox_enabled":{"type":"boolean","description":"Whether this teammate receives inbox work"}
         },"required":["action","name"],"minProperties":3,"additionalProperties":false});
         update["description"] = json!(
@@ -394,6 +395,16 @@ impl Tool for AgentTeamTool {
                             }
                         };
                     }
+                }
+                if let Some(value) = object.get("temperament") {
+                    let text = value.as_str().ok_or_else(|| {
+                        AppError::Validation("temperament must be a single-line string".into())
+                    })?;
+                    agent.temperament = Some(crate::team_ops::assign_temperament(
+                        &name,
+                        agent.temperament.as_deref(),
+                        text,
+                    )?);
                 }
                 if let Some(value) = object.get("inbox_enabled") {
                     agent.inbox_enabled = value.as_bool().ok_or_else(|| {

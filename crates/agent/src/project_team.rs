@@ -346,6 +346,7 @@ pub fn pm_template(
         model: None,
         inbox_enabled: true,
         claim_tags: Some(format!("project:{project_id}, manager")),
+        temperament: Some("diligent".to_owned()),
         sandbox_policy: None,
     }
 }

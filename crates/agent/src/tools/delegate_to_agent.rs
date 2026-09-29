@@ -590,6 +590,7 @@ mod tests {
                 model: None,
                 inbox_enabled: false,
                 claim_tags: None,
+                temperament: None,
                 sandbox_policy: None,
             })
             .unwrap();

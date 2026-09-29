@@ -30,6 +30,11 @@ pub struct AgentTemplate {
     /// Informational list of claim tags (e.g. "data, analytics, statistics").
     #[serde(default)]
     pub claim_tags: Option<String>,
+    /// The personality assigned to this agent for life: a primary trait such as "eager" or
+    /// "khó tính", optionally followed by a secondary trait after a comma. Agents created
+    /// before temperaments existed have none until one is assigned.
+    #[serde(default)]
+    pub temperament: Option<String>,
     /// Optional sandbox policy loaded from `{agents_dir}/{name}/sandbox.yaml`.
     /// Present only when the file exists; absent for agents without a sandbox config.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,6 +83,7 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
     let mut model: Option<String> = None;
     let mut inbox_enabled: Option<bool> = None;
     let mut claim_tags: Option<String> = None;
+    let mut temperament: Option<String> = None;
 
     for line in front_matter.lines() {
         if let Some(colon_pos) = line.find(':') {
@@ -93,6 +99,7 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
                 "model" => model = Some(value),
                 "inbox_enabled" => inbox_enabled = Some(value == "true"),
                 "claim_tags" => claim_tags = Some(value),
+                "temperament" => temperament = Some(value).filter(|v| !v.is_empty()),
                 _ => {}
             }
         }
@@ -111,6 +118,7 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
         model,
         inbox_enabled: inbox_enabled.unwrap_or(false),
         claim_tags,
+        temperament,
         // sandbox_policy is populated by AgentManager::get/list after parsing.
         sandbox_policy: None,
     })
@@ -270,6 +278,9 @@ impl AgentManager {
         }
         if let Some(claim_tags) = &template.claim_tags {
             content.push_str(&format!("claim_tags: {}\n", claim_tags));
+        }
+        if let Some(temperament) = &template.temperament {
+            content.push_str(&format!("temperament: {}\n", temperament));
         }
         content.push_str("---\n\n");
         content.push_str(&template.system_prompt);

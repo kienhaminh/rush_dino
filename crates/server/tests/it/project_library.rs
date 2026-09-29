@@ -171,7 +171,7 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
         &h.tool(
             &conv_a,
             "spawn_agents",
-            json!({"name":"librarian","role":"librarian","description":"searches the Library","system_prompt":"You search the Project Library.","tools":"library_search"}),
+            json!({"name":"librarian","role":"librarian","description":"searches the Library","system_prompt":"You search the Project Library.","tools":"library_search","temperament":"calm"}),
         ).await,
     ).expect("Project librarian");
     let librarian = specialist["agent"]["name"]

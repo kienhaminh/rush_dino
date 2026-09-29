@@ -793,12 +793,20 @@ async fn project_pm_team_membership_stays_with_its_project() {
     let (alpha, pm_alpha) = h.create_project("Alpha Team").await;
     let (beta, pm_beta) = h.create_project("Beta Team").await;
     let specialist_name = "alpha-spec-writer";
+    let pm_file =
+        std::fs::read_to_string(home.path().join("agents").join(format!("{pm_alpha}.md")))
+            .expect("the PM template");
+    assert!(
+        pm_file.contains("temperament: diligent\n"),
+        "a Project PM is given a personality: {pm_file}"
+    );
     let spec_writer = json!({
         "name": specialist_name,
         "description": "Writes Project specs",
         "system_prompt": "Write and review Project specs.",
         "tools": "read, agent_inbox",
-        "inbox_enabled": true
+        "inbox_enabled": true,
+        "temperament": "diligent"
     });
 
     let missing_role = h.tool(&pm_alpha, "spawn_agents", spec_writer.clone()).await;

@@ -31,6 +31,8 @@ pub struct AgentListItem {
     pub data_capable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claim_tags: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperament: Option<String>,
     pub project_id: Option<String>,
     pub project_name: Option<String>,
     pub team_role: Option<String>,
@@ -552,6 +554,7 @@ pub(crate) fn agent_to_list_item(
         inbox_enabled: agent.inbox_enabled,
         data_capable,
         claim_tags: agent.claim_tags,
+        temperament: agent.temperament,
         project_id: None,
         project_name: None,
         team_role: None,
@@ -750,6 +753,7 @@ mod tests {
                 }],
             }),
             claim_tags: None,
+            temperament: None,
             project_id: None,
             project_name: None,
             team_role: None,
@@ -774,6 +778,7 @@ mod tests {
             data_capable: false,
             sandbox_policy: None,
             claim_tags: None,
+            temperament: None,
             project_id: None,
             project_name: None,
             team_role: None,

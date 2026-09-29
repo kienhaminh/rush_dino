@@ -9,7 +9,7 @@ use crate::{
     agent_manager::AgentManager,
     project_team::{pm_agent_id, ProjectTeam},
     skill_manager::SkillManager,
-    team_ops::{persist_teammate, PersistTeammateInput},
+    team_ops::{persist_teammate, validate_temperament, PersistTeammateInput},
     tool_registry::{Tool, ToolRegistry},
     tools::agent_team::{
         authorize_team_actor, validate_capabilities, validate_project_specialist_capabilities,
@@ -86,8 +86,12 @@ impl Tool for SpawnAgentTool {
                     "type": "string",
                     "description": "Optional emoji icon for the agent"
                 },
+                "temperament": {
+                    "type": "string",
+                    "description": "The personality this agent is given once and never changes: one primary trait, optionally followed by a secondary trait after a comma. Choose eager, grumpy, diligent, free-spirited, shy, calm, dreamy, mischievous, curious or stern (Vietnamese names such as 'khó tính' or 'chăm chỉ' also work) to fit the work, and write it into the system prompt"
+                },
             },
-            "required": ["name", "description", "system_prompt"]
+            "required": ["name", "description", "system_prompt", "temperament"]
         })
     }
 
@@ -134,6 +138,7 @@ impl Tool for SpawnAgentTool {
         let skills = metadata("skills")?;
         let icon = metadata("icon")?;
         let requested_role = metadata("role")?;
+        let requested_temperament = metadata("temperament")?;
         if description.trim().is_empty() {
             return Err(AppError::Validation(
                 "description must not be empty".to_owned(),
@@ -198,6 +203,12 @@ impl Tool for SpawnAgentTool {
                 )
             }
         };
+        let temperament = validate_temperament(&requested_temperament.ok_or_else(|| {
+            AppError::Validation(
+                "temperament is required: give the new agent a personality, such as \"diligent\" or \"khó tính\""
+                    .to_owned(),
+            )
+        })?)?;
         let registry = self
             .registry
             .upgrade()
@@ -270,6 +281,7 @@ impl Tool for SpawnAgentTool {
                 skills,
                 inbox_enabled,
                 create,
+                temperament: Some(temperament),
                 ..Default::default()
             },
         )?;

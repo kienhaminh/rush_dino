@@ -23,6 +23,7 @@ pub struct PersistTeammateRequest {
     #[serde(default)]
     pub data_capable: bool,
     pub claim_tags: Option<String>,
+    pub temperament: Option<String>,
     /// True when creating: an existing agent with the same id is a conflict.
     #[serde(default)]
     pub create: bool,
@@ -87,6 +88,7 @@ pub async fn persist_agent(
             inbox_enabled: payload.inbox_enabled,
             data_capable: payload.data_capable,
             claim_tags: payload.claim_tags,
+            temperament: payload.temperament,
             create: payload.create,
         })
         .await?;

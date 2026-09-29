@@ -21,6 +21,10 @@ _Avoid_: Project manager agent, lead
 A worker definition (prompt, model, tools, claim tags) that PMs delegate tasks to.
 _Avoid_: Employee, worker
 
+**Temperament**:
+The personality an Agent is given once, when it is created: one primary trait and at most one secondary trait, stored on the Agent, written into its instructions as manner and never as lower quality. It never changes; a different personality means removing the Agent and creating a new one.
+_Avoid_: Persona, mood
+
 ### Planning
 
 **Plan**:

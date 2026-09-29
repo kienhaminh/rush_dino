@@ -138,3 +138,135 @@ async fn handoff_persists_sender_and_receiver() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// Ways a temperament can go wrong, written before the tests:
+// - a teammate created without a chosen one has none, or gets a different one each time;
+// - an update of another field drops it, or a later update quietly replaces it;
+// - a multi-line value writes extra keys into the front-matter;
+// - a teammate saved before temperaments existed is given one by an unrelated update, or can never be given one;
+// - the value does not survive a save and reload.
+
+#[test]
+fn a_created_teammate_always_has_a_stable_temperament() {
+    let dir = temp_dir();
+    let manager = AgentManager::new(dir.clone());
+
+    let saved = persist_teammate(&manager, persist_input("csv wrangler", "Cleans CSVs")).unwrap();
+    let assigned = saved
+        .temperament
+        .clone()
+        .expect("a created teammate is given a temperament");
+    assert!(DEFAULT_TEMPERAMENTS.contains(&assigned.as_str()));
+    assert_eq!(assigned, default_temperament("csv-wrangler"));
+    assert_eq!(
+        manager.get("csv-wrangler").unwrap().temperament,
+        Some(assigned.clone())
+    );
+    let file = std::fs::read_to_string(dir.join("csv-wrangler.md")).unwrap();
+    assert!(
+        file.contains(&format!("temperament: {assigned}\n")),
+        "{file}"
+    );
+
+    let mut chosen = persist_input("night owl", "Runs overnight batches");
+    chosen.temperament = Some("  điềm tĩnh, mơ màng ".to_owned());
+    assert_eq!(
+        persist_teammate(&manager, chosen)
+            .unwrap()
+            .temperament
+            .as_deref(),
+        Some("điềm tĩnh, mơ màng")
+    );
+
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"];
+    let picks: std::collections::BTreeSet<_> =
+        names.iter().map(|n| default_temperament(n)).collect();
+    assert!(
+        picks.len() >= 5,
+        "defaults spread across the traits: {picks:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_assigned_temperament_never_changes_and_bad_lines_are_rejected() {
+    let dir = temp_dir();
+    let manager = AgentManager::new(dir.clone());
+    let mut first = persist_input("scout", "Finds sources");
+    first.temperament = Some("curious".to_owned());
+    persist_teammate(&manager, first).unwrap();
+
+    let mut other_field = persist_input("scout", "Finds better sources");
+    other_field.system_prompt = String::new();
+    let kept = persist_teammate(&manager, other_field).unwrap();
+    assert_eq!(
+        kept.temperament.as_deref(),
+        Some("curious"),
+        "an update that names none keeps it"
+    );
+
+    let mut same = persist_input("scout", "Finds better sources");
+    same.temperament = Some(" curious ".to_owned());
+    assert_eq!(
+        persist_teammate(&manager, same)
+            .unwrap()
+            .temperament
+            .as_deref(),
+        Some("curious"),
+        "asking for the same one is harmless"
+    );
+
+    let mut changed = persist_input("scout", "Finds even better sources");
+    changed.temperament = Some("shy".to_owned());
+    let refusal = persist_teammate(&manager, changed).unwrap_err().to_string();
+    assert!(
+        refusal.contains("never changes") && refusal.contains("spawn_agents"),
+        "{refusal}"
+    );
+
+    for bad in [
+        "",
+        "   ",
+        "two\nlines",
+        "eager\ninbox_enabled: true",
+        &"x".repeat(81),
+    ] {
+        let mut input = persist_input("scout", "Finds better sources");
+        input.temperament = Some(bad.to_owned());
+        assert!(persist_teammate(&manager, input).is_err(), "{bad:?}");
+    }
+    let after = manager.get("scout").unwrap();
+    assert_eq!(after.temperament.as_deref(), Some("curious"));
+    assert_eq!(
+        after.description, "Finds better sources",
+        "a refused change writes nothing"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_teammate_saved_before_temperaments_existed_is_left_alone() {
+    let dir = temp_dir();
+    let manager = AgentManager::new(dir.clone());
+    std::fs::write(
+        dir.join("old-rex.md"),
+        "---\nname: old-rex\ndescription: Existing profile\n---\n\nKeep working.",
+    )
+    .unwrap();
+    assert_eq!(manager.get("old-rex").unwrap().temperament, None);
+
+    let mut update = persist_input("old-rex", "Existing profile, edited");
+    update.system_prompt = String::new();
+    let saved = persist_teammate(&manager, update).unwrap();
+    assert_eq!(
+        saved.temperament, None,
+        "an unrelated update does not assign a personality"
+    );
+    assert!(!std::fs::read_to_string(dir.join("old-rex.md"))
+        .unwrap()
+        .contains("temperament"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
