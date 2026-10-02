@@ -10,14 +10,15 @@ func renderPages() throws {
     let output = URL(fileURLWithPath: directory, isDirectory: true)
     let telegramMetricsFixture = try channelMetricsScreenshotReport()
     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-    let pages: [(String, Selection, Bool)] = Destination.sections.map { ($0.rawValue, .workspace($0), false) }
-        + [("settings", .settings, false), ("telegram", .telegramChannel, false),
-           ("master-switch-off", .workspace(.plans), true)]
+    let pages: [(String, Selection, Bool, SettingsSection)] = Destination.sections.map { ($0.rawValue, .workspace($0), false, .general) }
+        + SettingsSection.allCases.map { ("settings-\($0.rawValue)", .settings, false, $0) }
+        + [("telegram", .telegramChannel, false, .general), ("master-switch-off", .workspace(.plans), true, .general)]
     for scheme in PageScheme.all {
-        for (name, selection, masterOff) in pages {
+        for (name, selection, masterOff, section) in pages {
             let store = AppStore()
             store.launching = false
             store.selection = selection
+            store.settingsSection = section
             if selection == .settings || selection == .telegramChannel {
                 store.agentChatVisible = false
                 store.settings = SettingsData(

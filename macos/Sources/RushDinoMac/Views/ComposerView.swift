@@ -256,7 +256,7 @@ struct ComposerView: View {
     @ViewBuilder private var profilePicker: some View {
         if store.profiles.isEmpty {
             Button(store.profilesLoading ? "Loading models…" : "Set up an AI key…") {
-                store.openSettings()
+                store.openSettings(.providers)
             }
             .buttonStyle(.textLink)
             .controlSize(.small)
@@ -277,7 +277,7 @@ struct ComposerView: View {
                     }
                 }
                 Divider()
-                Button("Manage keys…") { store.openSettings() }
+                Button("Manage keys…") { store.openSettings(.providers) }
             } label: {
                 HStack(spacing: 4) {
                     if store.profileSwitchPending {

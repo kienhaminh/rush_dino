@@ -55,11 +55,14 @@ final class AppStore {
             }
         }
     }
+    /// Where the Settings sidebar's Back button returns to.
+    var selectionBeforeSettings: Selection?
+    var settingsSection: SettingsSection = .general
     var sidebarVisible = true
     var searchVisible = false
     static let defaultDesktopConversationID = ConversationSelection.desktopDefaultID
     /// The server keeps conversations offline until a default model profile works.
-    static let executionOfflineMessage = "Chats are unavailable until a default model profile works. Set one in Settings → AI providers."
+    static let executionOfflineMessage = "Chats are unavailable until a default model profile works. Set one in Settings → Providers."
     /// The desktop has one writable chat; source histories open separately.
     private(set) var selectedConversationID = AppStore.defaultDesktopConversationID
     var conversations: [ConversationSummary] = []
@@ -362,10 +365,6 @@ final class AppStore {
         }
         if destination == .agents {
             Task { await loadAgents() }
-            return
-        }
-        if destination == .metrics {
-            Task { await loadMetricsReport() }
             return
         }
         if destination == .machine {
