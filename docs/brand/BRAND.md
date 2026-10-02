@@ -5,7 +5,7 @@ RushDino is a local AI workspace: an agent team with one outward identity that d
 - **Source of truth for values:** [`tokens.json`](tokens.json).
 - **Visual check:** run `python3 scripts/brand-preview.py`. It writes [`preview.html`](preview.html) and exits non-zero if any text pair or chart colour misses its contrast target.
 - **Implementations:**
-  - macOS: `macos/Sources/RushDinoMac/Theme.swift`
+  - macOS: `macos/Sources/RushDinoMac/Theme.swift` (the `semantic` tokens with the `nativeSemantic` overrides, see 2.2)
   - Landing: `landing/app/globals.css`
 
 ## 1. Brand idea
@@ -59,6 +59,8 @@ Components use semantic tokens only. Each token has a dark and a light value:
 | `thumb`, `thumbHover`, `thumbLip`, `thumbMark` | Switch thumb face, its hover face, its lip, and the glyph engraved on it |
 | `syntaxKeyword`, `syntaxString`, `syntaxNumber` | Code highlighting |
 
+The macOS app overrides the neutral tokens with `nativeSemantic` in `tokens.json` and adds `chrome`. It draws the window in three layers: `chrome` (the window frame and the sidebar), `canvas` (the content panel, inset 4 pt from the window edge with 12 pt corners) and `surface` (cards on that panel). Every token that `nativeSemantic` leaves out keeps its `semantic` value. The web uses `semantic` only.
+
 ### 2.3 Contrast targets
 
 These targets sit above WCAG AA on purpose: the app is read for hours.
@@ -72,7 +74,7 @@ These targets sit above WCAG AA on purpose: the app is read for hours.
 | Button labels | ≥ 4.5:1 |
 | Accent fill and chart marks against their background | ≥ 3:1 |
 
-Dark mode uses `#0F1014`, not pure black, to avoid halation around text. Light mode uses pure white `#FFFFFF`, so content areas stay neutral.
+Dark mode uses `#0F1014`, not pure black, to avoid halation around text. Light mode uses pure white `#FFFFFF`, so content areas stay neutral. The macOS app lifts its dark content panel to `#1B1C1E` on a `#141516` frame, and its light panel is `#FCFCFC` on a `#F5F5F5` frame. The same targets apply to both palettes, and `scripts/brand-preview.py` checks both.
 
 ### 2.4 Rules
 

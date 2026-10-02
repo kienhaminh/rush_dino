@@ -156,7 +156,7 @@ struct SidebarView: View {
         .listStyle(.sidebar)
         // Flat panel color instead of the system's translucent sidebar material.
         .scrollContentBackground(.hidden)
-        .background(Theme.surface)
+        .background(Theme.chrome)
         .safeAreaInset(edge: .top, spacing: 0) {
             Color.clear.frame(height: RootView.titleBarHeight)
         }
@@ -181,7 +181,6 @@ struct SidebarView: View {
     /// Pinned Settings row, styled like a list row and highlighted while open.
     private var footer: some View {
         VStack(spacing: 0) {
-            Rectangle().fill(Theme.border).frame(height: 1)
             SidebarRow(selected: store.selection == .settings) {
                 store.openSettings()
             } label: {
@@ -191,7 +190,7 @@ struct SidebarView: View {
             .padding(.horizontal, 10)
                 .padding(.vertical, 8)
         }
-        .background(Theme.surface)
+        .background(Theme.chrome)
     }
 }
 

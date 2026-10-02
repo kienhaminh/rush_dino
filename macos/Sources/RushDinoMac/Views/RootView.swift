@@ -17,49 +17,36 @@ struct RootView: View {
     private static let panelWidthRange: ClosedRange<CGFloat> = 260...640
     /// Height of the title-bar band; traffic lights sit inside it.
     static let titleBarHeight: CGFloat = 52
+    /// Gap between the content panel and the window edge.
+    static let panelInset: CGFloat = 4
+    /// Header inside the content panel: the band less the panel's inset above and
+    /// below, so its controls sit on the traffic lights' line.
+    static let headerHeight: CGFloat = titleBarHeight - 2 * panelInset
     /// Leading space the traffic lights and the toolbar navigation toggles occupy
     /// when the sidebar is hidden.
-    private static let collapsedTitleInset: CGFloat = 172
+    private static let collapsedTitleInset: CGFloat = 172 - panelInset
 
     var body: some View {
         HStack(spacing: 0) {
             if store.sidebarVisible {
-                ResizablePanel(widths: widths, width: \.sidebar, range: Self.widthRange, edge: .trailing) {
+                ResizablePanel(widths: widths, width: \.sidebar, range: Self.widthRange, edge: .trailing, showsLine: false) {
                     if store.selection == .settings {
                         SettingsSidebarView(store: store)
                     } else {
                         SidebarView(store: store)
                     }
                 }
-                .background(Theme.surface)
                 .transition(.move(edge: .leading))
             }
-            VStack(spacing: 0) {
-                header
-                if store.killSwitchEngaged {
-                    MasterSwitchBanner(store: store)
-                }
-                if let error = store.error {
-                    ErrorBanner(message: error) { store.dismissError() }
-                }
-                detail
-                    .environment(\.accentYielded, store.showsChat && store.decisionsVisible && store.decisionCount > 0)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
-            }
-            .background(Theme.canvas)
-            if store.showsChat && store.decisionsVisible {
-                ResizablePanel(widths: widths, width: \.decisions, range: Self.panelWidthRange, edge: .leading) {
-                    DecisionsPanel(store: store)
-                }
-                .transition(.move(edge: .trailing))
-            } else if !store.showsChat && store.agentChatVisible {
-                ResizablePanel(widths: widths, width: \.agentChat, range: Self.panelWidthRange, edge: .leading) {
-                    MainAgentChatPanel(store: store)
-                }
-                .transition(.move(edge: .trailing))
-            }
+            contentPanel
+                .padding(EdgeInsets(
+                    top: Self.panelInset,
+                    leading: store.sidebarVisible ? 0 : Self.panelInset,
+                    bottom: Self.panelInset,
+                    trailing: Self.panelInset
+                ))
         }
+        .background(Theme.chrome.ignoresSafeArea())
         .ignoresSafeArea()
         .background(WindowConfigurator())
         .overlay {
@@ -178,6 +165,39 @@ struct RootView: View {
         store.showsChat ? !store.decisionsVisible : !store.agentChatVisible
     }
 
+    /// The rounded panel that floats on the window frame: header, page and the right-hand panel.
+    private var contentPanel: some View {
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                header
+                if store.killSwitchEngaged {
+                    MasterSwitchBanner(store: store)
+                }
+                if let error = store.error {
+                    ErrorBanner(message: error) { store.dismissError() }
+                }
+                detail
+                    .environment(\.accentYielded, store.showsChat && store.decisionsVisible && store.decisionCount > 0)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+            }
+            if store.showsChat && store.decisionsVisible {
+                ResizablePanel(widths: widths, width: \.decisions, range: Self.panelWidthRange, edge: .leading) {
+                    DecisionsPanel(store: store)
+                }
+                .transition(.move(edge: .trailing))
+            } else if !store.showsChat && store.agentChatVisible {
+                ResizablePanel(widths: widths, width: \.agentChat, range: Self.panelWidthRange, edge: .leading) {
+                    MainAgentChatPanel(store: store)
+                }
+                .transition(.move(edge: .trailing))
+            }
+        }
+        .background(Theme.canvas)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.lg).strokeBorder(Theme.border))
+    }
+
     private var header: some View {
         HStack(spacing: 10) {
             if store.selection == .workspace(.brain) {
@@ -190,9 +210,7 @@ struct RootView: View {
                 .padding(.trailing, collapsedPanelToggle ? Self.panelToggleInset : 16)
         }
         .padding(.leading, store.sidebarVisible ? 20 : Self.collapsedTitleInset)
-        .frame(height: Self.titleBarHeight)
-        .background(Theme.surface)
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
+        .frame(height: Self.headerHeight)
     }
 
     @ViewBuilder private var detail: some View {
@@ -243,6 +261,7 @@ private struct ResizablePanel<Content: View>: View {
     let width: ReferenceWritableKeyPath<PanelWidths, CGFloat>
     let range: ClosedRange<CGFloat>
     let edge: HorizontalEdge
+    var showsLine = true
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -252,7 +271,8 @@ private struct ResizablePanel<Content: View>: View {
                 ResizeHandle(
                     width: Binding(get: { widths[keyPath: width] }, set: { widths[keyPath: width] = $0 }),
                     range: range,
-                    edge: edge
+                    edge: edge,
+                    showsLine: showsLine
                 )
             }
     }
@@ -264,10 +284,11 @@ private struct ResizeHandle: View {
     @Binding var width: CGFloat
     let range: ClosedRange<CGFloat>
     let edge: HorizontalEdge
+    var showsLine = true
 
     var body: some View {
         Rectangle()
-            .fill(Theme.border)
+            .fill(showsLine ? Theme.border : .clear)
             .frame(width: 1)
             .frame(maxHeight: .infinity)
             .overlay {
