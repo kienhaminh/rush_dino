@@ -32,18 +32,18 @@ if (!flag('--traits') && !option('--resolve') && !option('--spec') && !option('-
 // hue in degrees; accessories are the signature parts; zone is where their centre sits on the head.
 const SPECIES = {
   rex: { hue: 239, head: 'head', aspect: [1.0, 1.5], accessories: [
-    { re: /^crest-(left|center|right)$/, count: 3, zone: 'top', layer: 'behind', shade: 'darker' }], pairs: [['crest-left', 'crest-right']] },
+    { re: /^crest-(left|center|right)$/, count: 3, zone: 'top', layer: 'behind', shade: 'darker', material: 'soft' }], pairs: [['crest-left', 'crest-right']] },
   triceratops: { hue: 5, head: 'frill-head', aspect: [0.95, 1.4], accessories: [
-    { re: /^horn-(left|right)$/, count: 2, zone: 'side', layer: 'front' },
-    { re: /^horn-center$/, count: 1, zone: 'front', layer: 'front' }], face: ['brow-left', 'brow-right'], pairs: [['horn-left', 'horn-right']] },
+    { re: /^horn-(left|right)$/, count: 2, zone: 'side', layer: 'front', material: 'rigid', rides: 'face' },
+    { re: /^horn-center$/, count: 1, zone: 'front', layer: 'front', material: 'rigid', rides: 'face' }], face: ['brow-left', 'brow-right'], pairs: [['horn-left', 'horn-right']] },
   stego: { hue: 173, head: 'head', aspect: [1.0, 1.5], accessories: [
-    { re: /^plate-(left|center|right)$/, count: 3, zone: 'top', layer: 'behind', shade: 'darker' }], face: ['brow-right'], pairs: [['plate-left', 'plate-right']] },
+    { re: /^plate-(left|center|right)$/, count: 3, zone: 'top', layer: 'behind', shade: 'darker', material: 'rigid' }], face: ['brow-left', 'brow-right'], pairs: [['plate-left', 'plate-right']] },
   sauropod: { hue: 43, head: 'head', aspect: [0.6, 1.0], accessories: [], eyesMin: { ry: 32 } },
   parasaur: { hue: 262, head: 'head', aspect: [0.85, 1.3], accessories: [
-    { re: /^crest$/, count: 1, zone: 'top', layer: 'behind', shade: 'darker' },
-    { re: /^side-plate-(upper|middle)$/, count: 2, zone: 'side', layer: 'behind', shade: 'darker' }] },
+    { re: /^crest$/, count: 1, zone: 'top', layer: 'behind', shade: 'darker', material: 'rigid' },
+    { re: /^side-plate-(upper|middle)$/, count: 2, zone: 'side', layer: 'behind', shade: 'darker', material: 'soft' }] },
   ankylo: { hue: 210, head: 'head', aspect: [1.1, 1.8], accessories: [
-    { re: /^cheek-spike-(left|right)$/, count: 2, zone: 'side', layer: 'behind', shade: 'darker' }], face: ['brow-left', 'brow-right'], pairs: [['cheek-spike-left', 'cheek-spike-right']] },
+    { re: /^cheek-spike-(left|right)$/, count: 2, zone: 'side', layer: 'behind', shade: 'darker', material: 'rigid' }], face: ['brow-left', 'brow-right'], pairs: [['cheek-spike-left', 'cheek-spike-right']] },
 };
 // Accessory vocabulary: with a reference design, a part named like another species' signature is a wrong-species tell.
 const VOCAB = /^(crest|horn|plate|side-plate|cheek-spike|spike|frill|fin|sail|hood|ear)(-|$)/;
@@ -246,14 +246,21 @@ function evaluate(t) {
   })(root, local(layer.ks, t), 1);
   return states;
 }
+let speciesName;
+const issues = [];
+const report = (id, severity, part, message, fix, at = []) => issues.push({ id, severity, part, message, fix, frames: ranges(at) });
+// A crash must not discard the findings already collected: print them, add one error that says the check stopped, exit 1.
+process.on('uncaughtException', error => {
+  report('X0', 'error', 'check', `the check stopped before it finished: ${error.message}`, 'fix the errors above and run it again; if there are none, the file is malformed in a way the check cannot read');
+  try { printResult(); } catch { console.error(`anatomy_check: ${error.message}`); }
+  process.exit(1);
+});
 const times = [];
 for (let t = 0; t <= FRAMES + 1e-9; t += STEP) times.push(t);
 const frames = times.map(evaluate);
 const rest = frames[0];
 
 // ---------- reporting ----------
-const issues = [];
-const report = (id, severity, part, message, fix, at = []) => issues.push({ id, severity, part, message, fix, frames: ranges(at) });
 function ranges(list) {
   const out = [];
   for (const f of list) {
@@ -286,13 +293,13 @@ if (size > 120 * 1024) report('F5', 'warn', 'size', `${(size / 1024).toFixed(0)}
 })(root);
 
 // ---------- what the avatar is meant to be ----------
-let spec, speciesName, character = null, traitName = option('--trait');
+let spec, character = null, traitName = option('--trait');
 if (option('--spec')) {
   try { character = JSON.parse(readFileSync(option('--spec'), 'utf8')); } catch (e) { fail(`cannot read the character file: ${e.message}`); }
   const body = character.body ?? character;
   speciesName = character.species ?? body.species ?? character.name ?? 'custom';
   spec = { ...body, custom: true };
-  spec.accessories = (body.accessories || []).map(a => ({ ...a, re: new RegExp(a.re ?? `^${a.id}$`), count: a.count ?? 1 }));
+  spec.accessories = (body.accessories || []).map(a => ({ ...a, material: a.material ?? (a.rigid ? 'rigid' : undefined), re: new RegExp(a.re ?? `^${a.id}$`), count: a.count ?? 1 }));
   spec.head ||= 'head';
   traitName ??= character.temperament?.trait;
 } else if (option('--species')) {
@@ -386,6 +393,35 @@ if (!head || !filled(head.polys).length) {
   // required face parts
   const need = [['eye-left', 'left eye'], ['eye-right', 'right eye'], ['pupil-left', 'left pupil'], ['pupil-right', 'right pupil'], ['smile', 'mouth'], ...(spec.face || []).map(n => [n, n])].filter(([nm]) => !omit.has(nm));
   for (const [nm, label] of need) if (!rest.has(nm) || !rest.get(nm).polys.length) report('S1', 'error', nm, `the ${label} is missing`, `add a part named "${nm}"${nm === 'smile' ? ' (a beak or other mouth may use it too)' : ''}`);
+  // A part named -left or -right comes in a pair: a lone brow, plate, spike or lid reads as a missing one. One of a pair may
+  // move differently (a raised brow, a wink), but it still has a partner at rest.
+  const allNames = new Set(names.keys());
+  for (const nm of allNames) {
+    const m = nm.match(/^(.*?-)(left|right)(-.*)?$/);
+    if (!m) continue;
+    const partner = `${m[1]}${m[2] === 'left' ? 'right' : 'left'}${m[3] ?? ''}`;
+    if (allNames.has(partner) || omit.has(partner) || (spec.face || []).includes(partner) || (spec.pairs || []).some(pr => pr.includes(nm)) || !(names.get(nm).geoms.length + names.get(nm).kids.length)) continue;
+    report('S6', 'error', partner, `the design has ${nm} but no ${partner}, so it looks like one is missing`, `draw ${partner} too (a raised brow reads as curious or mischievous only against a resting one), or list "${partner}" in body.omit`);
+  }
+  // The face sits on one centre line, in order: eyes above nostrils above mouth, the nostrils and the mouth under the eyes.
+  {
+    const box = parts => { const polys = parts.flatMap(nm => { const st = rest.get(nm); return st ? (filled(st.polys).length ? filled(st.polys) : st.polys.filter(p => p.length > 1)) : []; }); return bbox(polys); };
+    const eyes = box(['eye-left', 'eye-right']), nose = box(names.has('nostrils') ? ['nostrils'] : ['nostril-left', 'nostril-right']), mouth = box(['smile']);
+    if (eyes && nose && mouth) {
+      const mid = b => (b.x0 + b.x1) / 2, low = b => (b.y0 + b.y1) / 2;
+      if (Math.abs(mid(nose) - mid(mouth)) > 14) report('S11', 'error', 'smile', `the mouth is ${Math.abs(mid(nose) - mid(mouth)).toFixed(0)} px to the side of the nostrils, so the face is not on one centre line`, 'put the mouth under the nostrils; the nostrils and the mouth sit on the line between the eyes');
+      if (Math.abs(mid(eyes) - mid(nose)) > 14) report('S11', 'error', 'nostrils', `the nostrils are ${Math.abs(mid(eyes) - mid(nose)).toFixed(0)} px to the side of the middle of the eyes`, 'centre the nostrils between the eyes');
+      if (!(low(eyes) + 6 < low(nose) && low(nose) + 6 < low(mouth))) report('S11', 'error', 'face', 'the eyes, nostrils and mouth are not in order from top to bottom', 'draw the eyes above the nostrils and the nostrils above the mouth');
+    }
+  }
+  // Face parts move as one: eyes, brows, nostrils, mouth, cheeks and lids all live inside the face group, so none of them
+  // slides over the head on its own.
+  if (names.has('face')) {
+    const inside = new Set(); (function mark(n, on) { if (on) inside.add(n.nm); n.kids.forEach(k => mark(k, on || n.nm === 'face')); })(root, false);
+    for (const nm of names.keys()) {
+      if (/^(eye|pupil|brow|nostril|smile|mouth|blush|lid|lash)/.test(nm) && !inside.has(nm)) report('S10', 'error', nm, 'is a face part outside the face group, so it will not move with the other face parts', 'move it inside the face group');
+    }
+  }
   if (!omit.has('nostrils') && ![...names.keys()].some(k => /^nostril/.test(k))) report('S1', 'error', 'nostrils', 'no nostrils', 'add nostril-left / nostril-right or a nostrils group, or list "nostrils" in body.omit');
 
   const aspect = hw / hh;
@@ -458,6 +494,124 @@ if (!head || !filled(head.polys).length) {
   const headBad = framesWhere((f, k) => Math.abs(filled(headStates[k].polys).reduce((s, p) => s + area(p), 0) / headArea0 - 1) > 0.15);
   if (headBad.length) report('D4', 'error', spec.head, 'changes size by more than 15%, so it is not keeping its volume', 'keep sx x sy near 100% x 100% (squash one axis, stretch the other)', headBad);
 
+  // Every accessory has a material, and the material decides how it may move against what it is attached to.
+  // rigid (bone, horn, plate, beak, hood crest): no motion of its own. soft (ear, tuft, ruff, fleshy lobe): a limited swing.
+  // It is measured in the frame it rides: the face for a part that sits on the face (a nose horn, brow horns), else the head.
+  const layerOrder = []; (function z(n) { layerOrder.push(n.nm); n.kids.forEach(z); })(root);
+  const spin = m => (Math.atan2(m[1], m[0]) * 180) / Math.PI;
+  const turn = (a, b) => { let d = a - b; while (d > 180) d -= 360; while (d < -180) d += 360; return d; };
+  // Largest stretch or squash a 2x2 matrix applies, as the distance of its singular values from 1.
+  const stretch = m => {
+    const e = m[0] * m[0] + m[1] * m[1], g = m[2] * m[2] + m[3] * m[3], f = m[0] * m[2] + m[1] * m[3];
+    const t = e + g, root2 = Math.sqrt(Math.max(0, (e - g) ** 2 + 4 * f * f));
+    return Math.max(Math.abs(Math.sqrt(Math.max(0, (t + root2) / 2)) - 1), Math.abs(Math.sqrt(Math.max(0, (t - root2) / 2)) - 1));
+  };
+  for (const nm of known) {
+    const def = spec.accessories.find(a => a.re.test(nm));
+    const b = bbox(filled(rest.get(nm)?.polys ?? [])), inv0 = rest.get(nm)?.M && invert(rest.get(nm).M);
+    if (!b || !inv0) continue;
+    if (!['rigid', 'soft'].includes(def?.material)) {
+      report('S9', 'error', nm, 'its material is not declared, so nothing says how it may move', 'declare "material" in the character file: "rigid" (horn, hood crest, plate, spike, dome, beak: it rides what it grows from) or "soft" (ear, tuft, ruff, fleshy lobe: it may swing up to 16 degrees)');
+      continue;
+    }
+    const front = layerOrder.indexOf(nm) < layerOrder.indexOf(spec.head);
+    const c = centre(filled(rest.get(nm).polys));
+    const headTop = bbox(filled(headStates[0].polys));
+    // On the face: drawn over the head with its centre inside the head and below the top third (a crest, plate or dome is on the skull).
+    const sitsOnFace = front && c && headTop && c[1] > headTop.y0 + 0.3 * (headTop.y1 - headTop.y0) && filled(headStates[0].polys).some(q => inPoly(c, q));
+    const ridesFace = rest.has('face') && (def.rides ? def.rides === 'face' : sitsOnFace);
+    const frameInv = ridesFace ? frames.map(f => (f.get('face')?.M ? invert(f.get('face').M) : null)) : headInv;
+    const rel = k => (frameInv[k] && frames[k].get(nm)?.M ? mul(frameInv[k], frames[k].get(nm).M) : null);
+    const R0 = rel(0), inv0R = R0 && invert(R0);
+    if (!R0 || !inv0R) continue;
+    const probes = [[b.x0, b.y0], [b.x1, b.y0], [b.x0, b.y1], [b.x1, b.y1], [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2]].map(pt => apply(inv0, pt));
+    const home = probes.map(pt => apply(R0, pt));
+    const moved = [], grown = [], swung = [];
+    times.forEach((_, k) => {
+      const R = rel(k);
+      if (!R) { moved.push(0); grown.push(0); swung.push(0); return; }
+      moved.push(Math.max(...probes.map((pt, n) => Math.hypot(...apply(R, pt).map((v, c) => v - home[n][c])))));
+      grown.push(stretch(mul(inv0R, R)));
+      swung.push(Math.abs(turn(spin(R), spin(R0))));
+    });
+    const against = ridesFace ? 'face' : 'head';
+    if (def.material === 'rigid') {
+      const drift = Math.max(...moved), pulse = Math.max(...grown);
+      if (drift > 3 || pulse > 0.03) report('D10', 'error', nm, `moves against the ${against} (up to ${drift.toFixed(1)} px, size change ${Math.round(pulse * 100)}%), but it is rigid`, ridesFace ? 'an accessory that sits on the face lives inside the face group, so it slides with the eyes, nostrils and mouth, and has no motion of its own' : 'a rigid accessory rides the head: remove its own rotation, slide and scale, and put the follow-through on soft parts such as ears, tufts or a ruff', framesWhere((f, k) => moved[k] > 3 || grown[k] > 0.03));
+    } else {
+      const angle = Math.max(...swung), pulse = Math.max(...grown);
+      if (angle > 18 || pulse > 0.2) report('D11', 'error', nm, `swings ${angle.toFixed(1)} degrees and changes size by ${Math.round(pulse * 100)}% against the ${against}, more than a soft part can`, 'keep a soft accessory within 16 degrees and about 15% squash', framesWhere((f, k) => swung[k] > 18 || grown[k] > 0.2));
+      else if (angle > 16) report('D11', 'warn', nm, `swings ${angle.toFixed(1)} degrees against the ${against}`, 'keep a soft accessory within 16 degrees');
+    }
+  }
+  // A front accessory never covers an eye, the mouth or the nostrils: only parts it is drawn above count.
+  for (const nm of known) {
+    if (layerOrder.indexOf(nm) > layerOrder.indexOf(spec.head)) continue;
+    const bad = framesWhere((f, k) => {
+      if (k % 4) return false;
+      const acc = filled(f.get(nm)?.polys ?? []);
+      return acc.length > 0 && ['eye-left', 'eye-right', 'smile', 'nostrils'].some(part => {
+        if (layerOrder.indexOf(nm) > layerOrder.indexOf(part)) return false;
+        const pts = filled(f.get(part)?.polys ?? []).flat();
+        return pts.length > 0 && pts.filter(pt => acc.some(q => inPoly(pt, q))).length / pts.length > 0.05;
+      });
+    });
+    if (bad.length) report('D12', 'error', nm, 'covers an eye, the mouth or the nostrils', 'keep a front accessory off the face parts, or draw it below them', bad);
+  }
+  // An accessory must grow from the head, not rest on it: a big shape with little of it inside the head, or a big
+  // shape drawn over the head, reads as a hat laid on top and looks detached. Shares are of the accessory's own area.
+  const inHead = (nm, k) => {
+    const acc = filled(frames[k].get(nm)?.polys ?? []), head = filled(headStates[k].polys), b = bbox(acc);
+    if (!b || !head.length) return null;
+    let all = 0, inside = 0;
+    for (let x = b.x0; x <= b.x1; x += 3) for (let y = b.y0; y <= b.y1; y += 3) {
+      if (acc.some(q => inPoly([x, y], q))) { all++; if (head.some(q => inPoly([x, y], q))) inside++; }
+    }
+    return all ? inside / all : null;
+  };
+  // Background pixels that a 2 px closing of head + accessory fills are thin channels between them: a hairline gap.
+  const channel = (acc, head) => {
+    const pad = 4, b = bbox([...acc, ...head]);
+    const x0 = Math.floor(b.x0) - pad, y0 = Math.floor(b.y0) - pad, w = Math.ceil(b.x1) - x0 + pad, h = Math.ceil(b.y1) - y0 + pad;
+    const mask = new Uint8Array(w * h);
+    for (const q of [...acc, ...head]) {
+      const qb = bbox([q]);
+      for (let y = Math.max(0, Math.floor(qb.y0) - y0); y <= Math.min(h - 1, Math.ceil(qb.y1) - y0); y++)
+        for (let x = Math.max(0, Math.floor(qb.x0) - x0); x <= Math.min(w - 1, Math.ceil(qb.x1) - x0); x++)
+          if (inPoly([x + x0 + 0.5, y + y0 + 0.5], q)) mask[y * w + x] = 1;
+    }
+    const disc = []; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (dx * dx + dy * dy <= 4) disc.push([dx, dy]);
+    const sweep = (src, grow) => {
+      const out = new Uint8Array(w * h);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        let v = grow ? 0 : 1;
+        for (const [dx, dy] of disc) {
+          const xx = x + dx, yy = y + dy, c = xx < 0 || yy < 0 || xx >= w || yy >= h ? 0 : src[yy * w + xx];
+          if (grow ? c : !c) { v = grow ? 1 : 0; break; }
+        }
+        out[y * w + x] = v;
+      }
+      return out;
+    };
+    const closed = sweep(sweep(mask, true), false);
+    let filled = 0; for (let i = 0; i < mask.length; i++) if (closed[i] && !mask[i]) filled++;
+    return filled;
+  };
+  for (const nm of known) {
+    const acc0 = filled(rest.get(nm)?.polys ?? []);
+    if (!acc0.length) continue;
+    const share = acc0.reduce((t, p) => t + area(p), 0) / headArea0;
+    const buried = Math.min(...times.map((_, k) => k % 8 === 0 ? inHead(nm, k) : null).filter(v => v != null));
+    const over = layerOrder.indexOf(nm) < layerOrder.indexOf(spec.head);
+    const hairline = Math.max(...times.map((_, k) => k % 80 === 0 ? channel(filled(frames[k].get(nm)?.polys ?? []), filled(headStates[k].polys)) : 0));
+    if (hairline >= 24) report('S8', 'error', nm, `a hairline channel of background (about ${hairline} px2) runs between it and the head, so it looks detached`, 'overlap its base with the head by at least 4 px along the whole base, or move it off the head by more than 4 px');
+    const pct = v => `${Math.round(v * 100)}%`;
+    if (share >= 0.15 && buried < 0.25) report('S8', 'error', nm, `rests on the head instead of growing from it: it is ${pct(share)} of the head's area but only ${pct(buried)} of it is inside the head`, 'draw it behind the head and bury its base well inside the head outline (at least a quarter of its area) so it looks grown from it');
+    else {
+      if (over && share >= 0.15 && spec.accessories.find(a => a.re.test(nm))?.layer !== 'front') report('S8', 'warn', nm, `is drawn over the head and covers ${pct(share)} of its area, so it reads as a hat`, 'put it behind the head and let only its tip show, or make it small');
+      if (buried < 0.1) report('S8', 'warn', nm, `only ${pct(buried)} of it is inside the head at its worst frame, so a swing can open a gap`, 'extend its base deeper into the head');
+    }
+  }
   for (const nm of known) {
     const cache = frames.map((f, k) => f.get(nm)?.polys ?? []);
     const detached = framesWhere((f, k) => {
@@ -502,7 +656,7 @@ if (!head || !filled(head.polys).length) {
     });
     if (bad.length) report(code, 'error', nm, `leaves ${what} while moving`, 'limit its travel so it stays inside', bad);
   };
-  const eyeWhite = (s, f) => { const eye = f.get(`eye-${s}`); return filled(eye.node.kids.filter(k => k.nm !== `pupil-${s}`).flatMap(k => f.get(k.nm)?.polys ?? []).concat(eye.own)); };
+  const eyeWhite = (s, f) => { const eye = f.get(`eye-${s}`); if (!eye) return []; return filled(eye.node.kids.filter(k => k.nm !== `pupil-${s}`).flatMap(k => f.get(k.nm)?.polys ?? []).concat(eye.own)); };
   for (const s of ['left', 'right']) {
     if (!rest.has(`eye-${s}`)) continue;
     inside(`pupil-${s}`, f => eyeWhite(s, f), 0.9, 1.5, 'D2', 'the eye white');
@@ -705,12 +859,15 @@ if (dialsMeasured) {
 if (flag('--metrics')) { console.log(JSON.stringify(measure(option('--head') ?? 'head') ?? measure('frill-head'), null, 1)); process.exit(0); }
 
 // ---------- output ----------
-const errors = issues.filter(i => i.severity === 'error'), warnings = issues.filter(i => i.severity === 'warn');
-const result = { file, species: speciesName, passed: errors.length === 0, errors: errors.length, warnings: warnings.length, issues };
-if (flag('--json')) console.log(JSON.stringify(result, null, 2));
-else {
-  console.log(`avatar anatomy: ${file} (species ${speciesName})`);
-  for (const i of issues) console.log(`${i.severity === 'error' ? 'FAIL' : 'warn'} ${i.id} ${i.part}: ${i.message}${i.frames ? ` [frames ${i.frames}]` : ''}\n     fix: ${i.fix}`);
-  console.log(errors.length ? `RESULT: ${errors.length} error(s), ${warnings.length} warning(s)` : `RESULT: pass${warnings.length ? ` with ${warnings.length} warning(s)` : ''}`);
+function printResult() {
+  const errors = issues.filter(i => i.severity === 'error'), warnings = issues.filter(i => i.severity === 'warn');
+  const result = { file, species: speciesName, passed: errors.length === 0, errors: errors.length, warnings: warnings.length, issues };
+  if (flag('--json')) console.log(JSON.stringify(result, null, 2));
+  else {
+    console.log(`avatar anatomy: ${file} (species ${speciesName ?? 'not resolved'})`);
+    for (const i of issues) console.log(`${i.severity === 'error' ? 'FAIL' : 'warn'} ${i.id} ${i.part}: ${i.message}${i.frames ? ` [frames ${i.frames}]` : ''}\n     fix: ${i.fix}`);
+    console.log(errors.length ? `RESULT: ${errors.length} error(s), ${warnings.length} warning(s)` : `RESULT: pass${warnings.length ? ` with ${warnings.length} warning(s)` : ''}`);
+  }
+  return errors.length;
 }
-process.exit(errors.length ? 1 : 0);
+process.exit(printResult() ? 1 : 0);

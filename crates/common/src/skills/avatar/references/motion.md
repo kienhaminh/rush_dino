@@ -37,6 +37,12 @@ One group and one animated property:
 - **Stagger.** Offset every beat by 3-9 frames from teammates' beats, and never reuse a teammate's signature beat.
 - **Small sizes:** each beat's main move must still read at 44 px. Frame 0 is the reduced-motion still.
 
+## Materials and frames
+
+A bony accessory (a hood crest, a horn, a dome, a beak) is rigid: it rides the head and has no motion of its own, so leave its rotation, position and scale static and let the `pose` tilt and the head's own moves carry it. A crest that wags or a horn that wiggles or pulses against the head reads as a loose sticker, not a horn; a charge reads through the head lowering and thrusting, with the horns going along.
+
+A horn on the snout or the brow sits on the face. Declare it `"rides": "face"` (the check also infers this for any front accessory whose centre lies inside the head) and put it inside the `face` group, at the bottom under the eyes, so it slides with the nostrils and the mouth. A nose horn left on the head while the face slides shows a gap against the nostrils. Put the follow-through and the beats on the soft parts instead (ears, feather tufts, a neck ruff, cheek spikes of soft hide). Declare every accessory with `"material": "rigid"` or `"material": "soft"` in the character file. The check then fails (`D10`) any rigid accessory that moves against the head beyond 3 px at the corners and centre of the accessory, or stretches more than 3%, and fails (`D11`) a soft one that swings more than 18 degrees (16 is the aim) or squashes more than 20%.
+
 ## Beat library
 
 A beat is a short sequence of moves. Frames are at 24 fps; cost is what it spends of the 16 px margin.
@@ -52,7 +58,7 @@ A beat is a short sequence of moves. Frames are at 24 fps; cost is what it spend
 | stare | 20 | hold still, suppress blinks | none |
 | lean-in or peek | 12 | head rises or drops 4 px, scale 102% | 4 px |
 | flinch or recoil | 6 out, 14 back | quick 8 px and 4 degree pull-back | 8 px |
-| perk | 8 | accessory rotates up to 12 degrees, springs back | none |
+| perk | 8 | a soft accessory (ear, tuft, ruff) rotates up to 12 degrees, springs back | none |
 | droop | 14 | lids to 40%, head drops 6 px | 6 px |
 | yawn | 28 | mouth opens wide, eyes shut, body stretches [96,107] | 7% |
 | stretch | 18 | body scale [96,107], slow return | 7% |
