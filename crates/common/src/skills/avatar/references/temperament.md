@@ -87,7 +87,7 @@ Each entry: feel; rest face; idle and gaze; beats; emotes; motion numbers. "Chec
 - Checked: meanSpeed 0.45-1.5, beats 6-14, saccades 5-16, stillFraction 0-0.55, mouthCurve 0.1-1.
 
 **tò mò - curious.** Looks at everything.
-- Rest: one brow raised, pupils large, head tilted 3 degrees toward the interest.
+- Rest: one brow raised and the other resting (never a single brow: it looks like one is missing), pupils large, head tilted 3 degrees toward the interest.
 - Idle and gaze: frequent scanning glances, sniffing, two blinks.
 - Beats: tilt-look, accessory perk, sniff, lean-in, scan low to high.
 - Emotes: "?" then "!".

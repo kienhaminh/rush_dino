@@ -24,22 +24,26 @@ Width divided by height is the aspect. Draw with 6-10 bezier points, symmetric u
 
 ## Accessory families
 
-Pick one or two. Each accessory is a filled shape drawn on the head outline with its base overlapping the head. Name it `<family>-<position>` and declare it in the character file.
+Pick one or two. Each accessory has a material and rides the head or the face (the last two columns), and says so in the character file. Each accessory is a filled shape drawn on the head outline with its base overlapping the head. Name it `<family>-<position>` and declare it in the character file.
 
-| Family | Shapes | Zone | Layer | Pivot | Inspired by |
-|---|---|---|---|---|---|
-| lobed crest | 3 lobes | top | behind | each lobe's base | Rex-like, Cryolophosaurus |
-| hood crest | one swept shape | top | behind | where it meets the head | Parasaurolophus |
-| horns | 2-3 | side, front | front | horn base | Triceratops, Carnotaurus, Ceratosaurus |
-| frill | the head outline itself | top | is the head | none | Triceratops, Styracosaurus |
-| plates | 3-5 | top | behind | plate base | Stegosaurus |
-| cheek spikes | 2 | side | behind | joint at the head | Ankylosaurus, Kentrosaurus |
-| sail or fin | 1-3 | top | behind | base line | Spinosaurus, Ouranosaurus |
-| dome | 1 | top | front | base | Pachycephalosaurus |
-| feather tuft | 2-3 | top or side | behind | quill base | Yutyrannus, Utahraptor |
-| ear bumps | 2 | top | part of the head | none | Sauropod |
-| neck ruff | 1 | side, bottom | behind | head joint | Dilophosaurus |
-| beak or snout | part of the head | front | is the head | none | Oviraptor, Psittacosaurus |
+| Family | Shapes | Zone | Layer | Pivot | Material | Rides | Inspired by |
+|---|---|---|---|---|---|---|---|
+| lobed crest | 3 lobes | top | behind | each lobe's base | soft | head | Rex-like, Cryolophosaurus |
+| hood crest | one swept shape | top | behind | where it meets the head | rigid | head | Parasaurolophus |
+| horns | 2-3 | side, front | front | horn base | rigid | face (on the snout or brow), else head | Triceratops, Carnotaurus, Ceratosaurus |
+| frill | the head outline itself | top | is the head | none | rigid | head | Triceratops, Styracosaurus |
+| plates | 3-5 | top | behind | plate base | rigid | head | Stegosaurus |
+| cheek spikes | 2 | side | behind | joint at the head | rigid (soft if drawn as hide) | head | Ankylosaurus, Kentrosaurus |
+| sail or fin | 1-3 | top | behind | base line | soft | head | Spinosaurus, Ouranosaurus |
+| dome | 1 | top | front | base | rigid | head | Pachycephalosaurus |
+| feather tuft | 2-3 | top or side | behind | quill base | soft | head | Yutyrannus, Utahraptor |
+| ear bumps | 2 | top | part of the head | none | part of the head | head | Sauropod |
+| neck ruff | 1 | side, bottom | behind | head joint | soft | head | Dilophosaurus |
+| beak or snout | part of the head | front | is the head | none | part of the head | face | Oviraptor, Psittacosaurus |
+
+Draw every crest, plate, spike or fin behind the head and bury its base well inside the head outline. A crest drawn over the head reads as a hat laid on top of it, and a swing then shows a gap at its edge; behind the head the outline stays clean and the accessory looks grown from it.
+
+The check measures this as `S8`, the share of the accessory's area that is inside the head at its worst frame. The reference designs sit at 13-100% (Stego's centre plate is the lowest) and the first Parasaur crest, which read as detached, sat at 11%. A big accessory (15% of the head's area or more) needs at least 25% inside the head; any accessory under 10% inside warns. A thin channel of background between an accessory and the head (about 24 px2 or more, found by closing the head and accessory by 2 px) is an error: overlap the base by at least 4 px along its whole length. The reference designs leave 2-9 px2. Plan the base for the swing: pivot at the base, and bury it deeper than the swing can uncover.
 
 A body with no separate accessory (the silhouette itself carries the species, as with ear bumps or a beak) is allowed, but the check warns; make sure the outline alone still reads as a dinosaur.
 
@@ -51,7 +55,7 @@ Spots, stripes, freckles or a belly patch: up to six filled shapes named `mark-*
 
 - Style: round, tall oval, sleepy (a lid at 40% at rest), beady (small and close), wide-set, big and shiny. Pupils are about half the eye width and 55-60% of its height, offset up and toward the gaze; the glint sits up-left of the pupil.
 - The check accepts eye spacing 28-100 px, radii 8-36 by 10-46, and an eye row 28-72% of the way down the head. A design outside these declares its own ranges in `body.eyes`.
-- Brows: none, two, or one. Their slope is part of the rest face: inner ends lowered reads angry or stern, inner ends raised reads worried or shy, one up reads curious or mischievous.
+- Brows: none or two, never one. Their slope is part of the rest face: inner ends lowered reads angry or stern, inner ends raised reads worried or shy, one up reads curious or mischievous, and that only works against a second brow at rest. A lone brow looks like a missing one (`S6`).
 
 ## Palette
 
@@ -108,7 +112,7 @@ The checks find parts by name; in the Lottie each group's `nm` is the id.
 }
 ```
 
-- Accessory fields: `id` or `re` with `count`, `zone` (`top`: centre in the top 30% of the head; `side`: off-centre by more than 15% of the head width; `front`: near the middle and in the lower part), `layer` (`behind` or `front` of the head), `shade` (`darker` warns if the accessory is not darker than the head).
+- Accessory fields: `id` or `re` with `count`, `material` (required: `rigid` for bone, horn, plate, spike, hood crest, dome or beak, which may not swing, slide or pulse against what they ride; `soft` for ear, tuft, ruff or fleshy lobe, which may swing up to 16 degrees and squash about 15%; the old `rigid: true` still counts), `rides` (`"face"` for a part that sits on the face, such as a nose horn: it lives inside the `face` group and is held to the face instead of the head), `zone` (`top`: centre in the top 30% of the head; `side`: off-centre by more than 15% of the head width; `front`: near the middle and in the lower part), `layer` (`behind` or `front` of the head), `shade` (`darker` warns if the accessory is not darker than the head).
 - `pairs` are mirrored about the head. `face` lists extra required parts, `omit` lists required parts this design lacks (`nostrils`, `smile`).
 - `temperament.bands` overrides the checked bands for the trait; see `temperament.md`.
 - `aspect` is width over height and only warns.
@@ -125,7 +129,7 @@ Passed to the checker with `--species NAME`; they need no character file.
 |---|---|---|---|
 | rex | 239 | `head` | `crest-left`, `crest-center`, `crest-right` |
 | triceratops | 5 | `frill-head` | `horn-left`, `horn-right`, `horn-center`, brows |
-| stego | 173 | `head` | `plate-left`, `plate-center`, `plate-right`, `brow-right` |
+| stego | 173 | `head` | `plate-left`, `plate-center`, `plate-right`, `brow-left`, `brow-right` |
 | sauropod | 43 | `head` | none; large low pupils |
 | parasaur | 262 | `head` | `crest`, `side-plate-upper`, `side-plate-middle` |
 | ankylo | 210 | `head` | `cheek-spike-left`, `cheek-spike-right`, brows |

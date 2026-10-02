@@ -19,6 +19,8 @@
 //! - the declared temperament is ignored: a calm character that moves like an eager
 //!   one, a personality sheet with missing or unrelated lines, a teammate with a
 //!   hue or silhouette too close to another;
+//! - the check itself crashes (a missing eye, malformed keyframes) and the stack trace
+//!   replaces the findings it had already collected;
 //! - the embedded script is missing from the skill, or the design is not declared.
 use std::{
     fs,
@@ -168,6 +170,68 @@ fn remove_child(root: &mut Value, parent: &str, child: &str) {
         .as_array_mut()
         .unwrap();
     items.retain(|i| i["nm"] != child);
+}
+
+/// Moves `child` inside `parent` so it is drawn above `anchor` (Lottie draws the first item on top).
+fn move_above(root: &mut Value, parent: &str, child: &str, anchor: &str) {
+    let items = find_mut(root, parent).unwrap()["it"]
+        .as_array_mut()
+        .unwrap();
+    let from = items.iter().position(|i| i["nm"] == child).unwrap();
+    let moved = items.remove(from);
+    let at = items.iter().position(|i| i["nm"] == anchor).unwrap();
+    items.insert(at, moved);
+}
+
+/// The first Parasaur crest: drawn over the head, with only a thin wedge of it inside the head.
+fn perch_crest(root: &mut Value) {
+    let crest = find_mut(root, "crest").unwrap();
+    let items = crest["it"].as_array_mut().unwrap();
+    let path = items.iter_mut().find(|i| i["ty"] == "sh").unwrap();
+    path["ks"]["k"] = json!({
+        "c": true,
+        "v": [[90,91],[62,61],[28,55],[15,40],[44,21],[106,22],[168,50],[186,70],[180,75],[125,79],[88,104]],
+        "i": [[-2,4],[12,6],[11,1],[-2,8],[-15,4],[-21,-4],[-17,-13],[-4,-6],[5,1],[18,-5],[9,-12]],
+        "o": [[-7,-13],[-11,-5],[-11,-1],[2,-9],[19,-5],[25,5],[7,6],[2,3],[-19,-3],[-16,5],[-2,-4]]
+    });
+    move_above(root, "pose", "crest", "head");
+}
+
+/// Takes `child` out of `parent` and puts it in `pose`, drawn just above `anchor`.
+fn lift_out(root: &mut Value, parent: &str, child: &str, anchor: &str) {
+    let items = find_mut(root, parent).unwrap()["it"]
+        .as_array_mut()
+        .unwrap();
+    let from = items.iter().position(|i| i["nm"] == child).unwrap();
+    let moved = items.remove(from);
+    let items = find_mut(root, "pose").unwrap()["it"]
+        .as_array_mut()
+        .unwrap();
+    let at = items.iter().position(|i| i["nm"] == anchor).unwrap();
+    items.insert(at, moved);
+}
+
+/// Takes `child` out of its parent and puts it first in `pose`, so it is drawn above everything else.
+fn bring_to_top(root: &mut Value, parent: &str, child: &str) {
+    let items = find_mut(root, parent).unwrap()["it"]
+        .as_array_mut()
+        .unwrap();
+    let from = items.iter().position(|i| i["nm"] == child).unwrap();
+    let moved = items.remove(from);
+    find_mut(root, "pose").unwrap()["it"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, moved);
+}
+
+/// Moves a face part by `dx` in its own path, the way a careless redraw would.
+fn nudge_path(root: &mut Value, group: &str, dx: f64) {
+    let items = find_mut(root, group).unwrap()["it"].as_array_mut().unwrap();
+    for item in items.iter_mut().filter(|i| i["ty"] == "sh") {
+        for vertex in item["ks"]["k"]["v"].as_array_mut().unwrap() {
+            vertex[0] = json!(vertex[0].as_f64().unwrap() + dx);
+        }
+    }
 }
 
 type Mutation = fn(&mut Value);
@@ -336,6 +400,200 @@ const CASES: &[Case] = &[
                 json!([0.1, 0.8, 0.3, 1]);
         },
         expect: &[("S2", "head")],
+    },
+    Case {
+        name: "parasaur crest laid over the head like a hat",
+        id: "05-parasaur-violet",
+        species: "parasaur",
+        mutate: |d| move_above(d, "pose", "crest", "head"),
+        expect: &[("S4", "crest")],
+    },
+    Case {
+        name: "parasaur crest perched on the head, the first drawing",
+        id: "05-parasaur-violet",
+        species: "parasaur",
+        mutate: perch_crest,
+        expect: &[("S4", "crest"), ("S8", "crest")],
+    },
+    Case {
+        name: "parasaur crest wags against the head",
+        id: "05-parasaur-violet",
+        species: "parasaur",
+        mutate: |d| {
+            let tr = transform(d, "crest");
+            animate(
+                tr,
+                "r",
+                vec![
+                    key(0.0, json!([0])),
+                    key(30.0, json!([9])),
+                    key(60.0, json!([-9])),
+                    key(120.0, json!([0])),
+                ],
+            );
+        },
+        expect: &[("D10", "crest")],
+    },
+    Case {
+        name: "triceratops horn wiggles on the head",
+        id: "02-triceratops-coral",
+        species: "triceratops",
+        mutate: |d| {
+            let tr = transform(d, "horn-left");
+            animate(
+                tr,
+                "r",
+                vec![
+                    key(0.0, json!([0])),
+                    key(40.0, json!([10])),
+                    key(80.0, json!([-10])),
+                    key(120.0, json!([0])),
+                ],
+            );
+        },
+        expect: &[("D10", "horn-left")],
+    },
+    Case {
+        name: "triceratops nose horn pulses without changing its area",
+        id: "02-triceratops-coral",
+        species: "triceratops",
+        mutate: |d| {
+            let tr = transform(d, "horn-center");
+            animate(
+                tr,
+                "s",
+                vec![
+                    key(0.0, json!([100, 100])),
+                    key(40.0, json!([108, 92])),
+                    key(80.0, json!([92, 108])),
+                    key(120.0, json!([100, 100])),
+                ],
+            );
+        },
+        expect: &[("D10", "horn-center")],
+    },
+    Case {
+        name: "stego with only its raised brow",
+        id: "03-stego-teal",
+        species: "stego",
+        mutate: |d| remove_child(d, "face", "brow-left"),
+        expect: &[("S1", "brow-left")],
+    },
+    Case {
+        name: "triceratops nose horn stays on the head while the face slides",
+        id: "02-triceratops-coral",
+        species: "triceratops",
+        mutate: |d| lift_out(d, "face", "horn-center", "frill-head"),
+        expect: &[("D10", "horn-center")],
+    },
+    Case {
+        name: "triceratops brow horn stays on the head while the face slides",
+        id: "02-triceratops-coral",
+        species: "triceratops",
+        mutate: |d| lift_out(d, "face", "horn-left", "frill-head"),
+        expect: &[("D10", "horn-left")],
+    },
+    Case {
+        name: "stego plates ripple like jelly",
+        id: "03-stego-teal",
+        species: "stego",
+        mutate: |d| {
+            let tr = transform(d, "plate-left");
+            animate(
+                tr,
+                "r",
+                vec![
+                    key(0.0, json!([0])),
+                    key(40.0, json!([8])),
+                    key(80.0, json!([-8])),
+                    key(120.0, json!([0])),
+                ],
+            );
+        },
+        expect: &[("D10", "plate-left")],
+    },
+    Case {
+        name: "ankylosaurus bone spike swings",
+        id: "06-ankylo-sky",
+        species: "ankylo",
+        mutate: |d| {
+            let tr = transform(d, "cheek-spike-right");
+            animate(
+                tr,
+                "r",
+                vec![
+                    key(0.0, json!([0])),
+                    key(40.0, json!([12])),
+                    key(80.0, json!([-12])),
+                    key(120.0, json!([0])),
+                ],
+            );
+        },
+        expect: &[("D10", "cheek-spike-right")],
+    },
+    Case {
+        name: "rex lobe swings further than soft tissue can",
+        id: "01-rex-indigo",
+        species: "rex",
+        mutate: |d| {
+            let tr = transform(d, "crest-left");
+            animate(
+                tr,
+                "r",
+                vec![
+                    key(0.0, json!([0])),
+                    key(30.0, json!([28])),
+                    key(60.0, json!([-28])),
+                    key(120.0, json!([0])),
+                ],
+            );
+        },
+        expect: &[("D11", "crest-left")],
+    },
+    Case {
+        name: "sauropod mouth drifts to the side of its nostrils",
+        id: "04-sauropod-gold",
+        species: "sauropod",
+        mutate: |d| nudge_path(d, "smile", 30.0),
+        expect: &[("S11", "smile")],
+    },
+    Case {
+        name: "stego smile outside the face group",
+        id: "03-stego-teal",
+        species: "stego",
+        mutate: |d| lift_out(d, "face", "smile", "head"),
+        expect: &[("S10", "smile")],
+    },
+    Case {
+        name: "parasaur crest over the eyes",
+        id: "05-parasaur-violet",
+        species: "parasaur",
+        mutate: |d| {
+            bring_to_top(d, "pose", "crest");
+            shift(d, "crest", 0.0, 70.0);
+        },
+        expect: &[("D12", "crest")],
+    },
+    Case {
+        name: "rex without its left cheek",
+        id: "01-rex-indigo",
+        species: "rex",
+        mutate: |d| remove_child(d, "face", "blush-left"),
+        expect: &[("S6", "blush-left")],
+    },
+    Case {
+        name: "rex without its left eye",
+        id: "01-rex-indigo",
+        species: "rex",
+        mutate: |d| remove_child(d, "face", "eye-left"),
+        expect: &[("S1", "eye-left")],
+    },
+    Case {
+        name: "rex without its right eye",
+        id: "01-rex-indigo",
+        species: "rex",
+        mutate: |d| remove_child(d, "face", "eye-right"),
+        expect: &[("S1", "eye-right")],
     },
     Case {
         name: "rex without its centre lobe",
@@ -566,7 +824,7 @@ fn character(trait_name: &str, mutate: impl FnOnce(&mut Value)) -> Value {
         "species": "pip the fin-back",
         "body": {
             "head": "head", "headShape": "bell", "hue": 239, "hueTolerance": 20,
-            "accessories": [{"re": "^(fin-left|crest-center|crest-right)$", "count": 3, "zone": "top", "layer": "behind", "shade": "darker"}],
+            "accessories": [{"re": "^(fin-left|crest-center|crest-right)$", "count": 3, "zone": "top", "layer": "behind", "shade": "darker", "material": "soft"}],
             "pairs": [["fin-left", "crest-right"]]
         },
         "temperament": {"trait": trait_name, "signature": "hop-greet", "sheet": sheet},
@@ -620,9 +878,7 @@ fn an_unfamiliar_character_is_judged_by_its_own_character_file() {
     // An accessory the character file never declared is refused instead of silently skipped.
     let undeclared = character(
         "eager",
-        |c| {
-            c["body"]["accessories"] = json!([{"re": "^crest-(center|right)$", "count": 2, "zone": "top", "layer": "behind"}])
-        },
+        |c| c["body"]["accessories"] = json!([{"re": "^crest-(center|right)$", "count": 2, "zone": "top", "layer": "behind", "material": "soft"}]),
     );
     let (code, report) = run_spec(&bench, &finned_rex(), &undeclared, &[]);
     assert_eq!(code, 1, "{report}");
@@ -941,41 +1197,6 @@ fn the_documented_temperament_bands_are_the_ones_the_check_enforces() {
 }
 
 #[test]
-fn the_avatar_must_carry_the_trait_the_agent_was_assigned() {
-    let bench = bench("assigned");
-    let check = |trait_name: &str, secondary: Option<&str>, assigned: &str| {
-        let c = character(trait_name, |c| {
-            if let Some(second) = secondary {
-                c["temperament"]["secondary"] = json!(second);
-            }
-        });
-        let (_, report) = run_spec(&bench, &finned_rex(), &c, &["--assigned", assigned]);
-        report
-    };
-    let report = check("eager", None, "hăng hái");
-    assert!(
-        issues(&report).is_empty() && warnings(&report).is_empty(),
-        "spelling differs, trait does not: {report}"
-    );
-    let report = check("eager", Some("curious"), "hăng hái, tò mò");
-    assert!(
-        issues(&report).is_empty() && warnings(&report).is_empty(),
-        "{report}"
-    );
-
-    let report = check("eager", None, "grumpy");
-    assert!(
-        issues(&report).contains(&("P0".into(), "temperament".into())),
-        "a different personality than the agent's: {report}"
-    );
-    let report = check("eager", Some("shy"), "eager, curious");
-    assert!(
-        warnings(&report).contains(&("P0".into(), "temperament".into())),
-        "a different secondary trait: {report}"
-    );
-}
-
-#[test]
 fn the_vocabulary_agents_are_given_matches_the_one_the_avatar_checks() {
     let bench = bench("vocabulary");
     let output = Command::new("node")
@@ -1035,4 +1256,297 @@ fn the_vocabulary_agents_are_given_matches_the_one_the_avatar_checks() {
         listed, checked,
         "agent-generator describes every trait the checker knows"
     );
+}
+
+#[test]
+fn the_avatar_must_carry_the_trait_the_agent_was_assigned() {
+    let bench = bench("assigned");
+    let check = |trait_name: &str, secondary: Option<&str>, assigned: &str| {
+        let c = character(trait_name, |c| {
+            if let Some(second) = secondary {
+                c["temperament"]["secondary"] = json!(second);
+            }
+        });
+        let (_, report) = run_spec(&bench, &finned_rex(), &c, &["--assigned", assigned]);
+        report
+    };
+    let report = check("eager", None, "hăng hái");
+    assert!(
+        issues(&report).is_empty() && warnings(&report).is_empty(),
+        "spelling differs, trait does not: {report}"
+    );
+    let report = check("eager", Some("curious"), "hăng hái, tò mò");
+    assert!(
+        issues(&report).is_empty() && warnings(&report).is_empty(),
+        "{report}"
+    );
+
+    let report = check("eager", None, "grumpy");
+    assert!(
+        issues(&report).contains(&("P0".into(), "temperament".into())),
+        "a different personality than the agent's: {report}"
+    );
+    let report = check("eager", Some("shy"), "eager, curious");
+    assert!(
+        warnings(&report).contains(&("P0".into(), "temperament".into())),
+        "a different secondary trait: {report}"
+    );
+}
+
+#[test]
+fn a_crash_inside_the_check_still_reports_what_it_found() {
+    let bench = bench("crash");
+
+    // Frame evaluation fails on a keyframe list that is not a list.
+    let mut broken = fixture("01-rex-indigo");
+    let head = find_mut(&mut broken, "head").unwrap();
+    head["it"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|i| i["ty"] == "tr")
+        .unwrap()["p"] = json!({"a": 1, "k": null});
+    let (code, report) = run(
+        &bench,
+        &write_json(&bench, "malformed", &broken),
+        &["--species", "rex"],
+    );
+    assert_eq!(code, 1, "a crash is an error, not a pass: {report}");
+    assert!(
+        issues(&report).contains(&("X0".into(), "check".into())),
+        "the crash is reported as a finding, not a stack trace: {report}"
+    );
+
+    // Deleting any single named part must never crash the check.
+    let clean = fixture("01-rex-indigo");
+    let mut names = Vec::new();
+    collect_group_names(&clean["layers"][0]["shapes"], &mut names);
+    for name in names
+        .iter()
+        .filter(|n| !["canvas-fit", "idle", "body", "pose"].contains(&n.as_str()))
+    {
+        let mut data = clean.clone();
+        remove_group(&mut data["layers"][0]["shapes"], name);
+        let (_, report) = run(
+            &bench,
+            &write_json(&bench, "without-part", &data),
+            &["--species", "rex"],
+        );
+        assert!(
+            report.get("issues").is_some(),
+            "deleting '{name}' crashed the check: {report}"
+        );
+        assert!(
+            !issues(&report).iter().any(|(id, _)| id == "X0"),
+            "deleting '{name}' stopped the check early: {report}"
+        );
+    }
+}
+
+fn collect_group_names(items: &Value, out: &mut Vec<String>) {
+    for item in items.as_array().into_iter().flatten() {
+        if item["ty"] == "gr" {
+            out.push(item["nm"].as_str().unwrap_or_default().to_owned());
+            collect_group_names(&item["it"], out);
+        }
+    }
+}
+
+fn remove_group(items: &mut Value, name: &str) -> bool {
+    let Some(list) = items.as_array_mut() else {
+        return false;
+    };
+    if let Some(at) = list.iter().position(|i| i["ty"] == "gr" && i["nm"] == name) {
+        list.remove(at);
+        return true;
+    }
+    list.iter_mut().any(|i| remove_group(&mut i["it"], name))
+}
+
+/// A Parasaurolophus declared in its own character file, with no layer for the crest, so only the
+/// geometry can tell that the crest is not grown from the head.
+fn parasaur_character() -> Value {
+    json!({
+        "name": "Para",
+        "species": "Para the Parasaurolophus",
+        "temperament": {
+            "trait": "diligent",
+            "signature": "scan",
+            "sheet": {
+                "rest": "diligent: level brows", "idle": "diligent: even breath",
+                "gaze": "diligent: scans", "blink": "diligent: one blink",
+                "beat": "diligent: nods", "emote": "diligent: a question mark",
+                "followThrough": "diligent: the crest lags"
+            }
+        },
+        "body": {
+            "head": "head", "headShape": "round", "hue": 262, "hueTolerance": 20,
+            "accessories": [
+                {"id": "crest", "zone": "top", "material": "rigid"},
+                {"re": "^side-plate-(upper|middle)$", "count": 2, "zone": "side", "material": "soft"}
+            ],
+            "pairs": [], "face": [], "omit": [], "aspect": [0.85, 1.3]
+        },
+        "emotes": []
+    })
+}
+
+#[test]
+fn an_accessory_must_grow_from_the_head_not_rest_on_it() {
+    let bench = bench("attachment");
+    let spec = write_json(&bench, "para.character.json", &parasaur_character());
+    let check = |data: &Value| {
+        let file = write_json(&bench, "para.lottie.json", data);
+        run(&bench, &file, &["--spec", spec.to_str().unwrap()])
+    };
+
+    let (code, report) = check(&fixture("05-parasaur-violet"));
+    assert_eq!(code, 0, "a crest grown from the head is correct: {report}");
+    assert!(
+        warnings(&report).iter().all(|(id, _)| id != "S8"),
+        "{report}"
+    );
+
+    // Big, drawn over the head, little of it inside: a hat laid on top.
+    let mut perched = fixture("05-parasaur-violet");
+    perch_crest(&mut perched);
+    let (code, report) = check(&perched);
+    assert_eq!(code, 1, "a perched crest looks detached: {report}");
+    assert!(
+        issues(&report).contains(&("S8".into(), "crest".into())),
+        "{report}"
+    );
+
+    // Same size, drawn over the head but buried in it: allowed, but it reads as a hat.
+    let mut over = fixture("05-parasaur-violet");
+    move_above(&mut over, "pose", "crest", "head");
+    let (code, report) = check(&over);
+    assert_eq!(
+        code, 0,
+        "a buried crest drawn over the head is a warning only: {report}"
+    );
+    assert!(
+        warnings(&report).contains(&("S8".into(), "crest".into())),
+        "{report}"
+    );
+
+    // Lifted until it only just misses the head: close enough to pass the floating and
+    // separation checks, far enough to leave a thin channel of background along its base.
+    let mut hairline = fixture("01-rex-indigo");
+    shift(&mut hairline, "crest-center", 0.0, -29.0);
+    let file = write_json(&bench, "hairline.lottie.json", &hairline);
+    let (code, report) = run(&bench, &file, &["--species", "rex"]);
+    assert_eq!(code, 1, "{report}");
+    let found = issues(&report);
+    assert!(
+        found.contains(&("S8".into(), "crest-center".into())),
+        "a hairline gap is named: {report}"
+    );
+    assert!(
+        !found.iter().any(|(id, _)| id == "S3" || id == "D1"),
+        "the older checks let this one through, which is why S8 exists: {report}"
+    );
+
+    // A shape lifted off the head is a gap, whichever rule names it first.
+    let mut lifted = fixture("01-rex-indigo");
+    shift(&mut lifted, "crest-center", 0.0, -34.0);
+    let file = write_json(&bench, "lifted.lottie.json", &lifted);
+    let (code, report) = run(&bench, &file, &["--species", "rex"]);
+    assert_eq!(code, 1, "{report}");
+    assert!(
+        issues(&report)
+            .iter()
+            .any(|(_, part)| part == "crest-center"),
+        "{report}"
+    );
+}
+
+/// A Stegosaurus declared in its own character file, with no required face parts, so only the
+/// brows themselves can show that one is missing.
+fn stego_character() -> Value {
+    json!({
+        "name": "Steg",
+        "species": "Steg the Stegosaurus",
+        "temperament": {
+            "trait": "curious",
+            "signature": "tilt-look",
+            "sheet": {
+                "rest": "curious: one brow raised", "idle": "curious: scanning",
+                "gaze": "curious: scanning glances", "blink": "curious: two blinks",
+                "beat": "curious: tilt, sniff, lean", "emote": "curious: a question mark",
+                "followThrough": "curious: the plates lag"
+            }
+        },
+        "body": {
+            "head": "head", "headShape": "bell", "hue": 173, "hueTolerance": 20,
+            "accessories": [{"re": "^plate-(left|center|right)$", "count": 3, "zone": "top", "layer": "behind", "material": "rigid"}],
+            "pairs": [["plate-left", "plate-right"]], "face": [], "omit": [], "aspect": [1.0, 1.5]
+        },
+        "emotes": ["question"]
+    })
+}
+
+#[test]
+fn brows_come_in_pairs() {
+    let bench = bench("brows");
+    let spec = write_json(&bench, "steg.character.json", &stego_character());
+    let check = |data: &Value| {
+        let file = write_json(&bench, "steg.lottie.json", data);
+        run(&bench, &file, &["--spec", spec.to_str().unwrap()])
+    };
+
+    let (code, report) = check(&fixture("03-stego-teal"));
+    assert_eq!(
+        code, 0,
+        "a raised brow over a resting one is correct: {report}"
+    );
+
+    for (kept, dropped) in [("brow-right", "brow-left"), ("brow-left", "brow-right")] {
+        let mut data = fixture("03-stego-teal");
+        remove_child(&mut data, "face", dropped);
+        let (code, report) = check(&data);
+        assert_eq!(code, 1, "only {kept} looks like a missing brow: {report}");
+        assert!(
+            issues(&report).contains(&("S6".into(), dropped.into())),
+            "{dropped} is named: {report}"
+        );
+    }
+
+    // A design without brows at all is fine.
+    let mut bare = fixture("03-stego-teal");
+    remove_child(&mut bare, "face", "brow-left");
+    remove_child(&mut bare, "face", "brow-right");
+    let (code, report) = check(&bare);
+    assert_eq!(code, 0, "no brows is a choice, not a fault: {report}");
+}
+
+#[test]
+fn every_accessory_declares_what_it_is_made_of() {
+    let bench = bench("material");
+    let mut declared = parasaur_character();
+    let spec = write_json(&bench, "declared.character.json", &declared);
+    let file = write_json(&bench, "para.lottie.json", &fixture("05-parasaur-violet"));
+    let (code, report) = run(&bench, &file, &["--spec", spec.to_str().unwrap()]);
+    assert_eq!(code, 0, "declared materials pass: {report}");
+
+    declared["body"]["accessories"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("material");
+    let spec = write_json(&bench, "undeclared.character.json", &declared);
+    let (code, report) = run(&bench, &file, &["--spec", spec.to_str().unwrap()]);
+    assert_eq!(
+        code, 1,
+        "an undeclared material says nothing about motion: {report}"
+    );
+    assert!(
+        issues(&report).contains(&("S9".into(), "crest".into())),
+        "{report}"
+    );
+
+    // The old `rigid: true` still counts as a material.
+    declared["body"]["accessories"][0]["rigid"] = json!(true);
+    let spec = write_json(&bench, "rigid.character.json", &declared);
+    let (code, report) = run(&bench, &file, &["--spec", spec.to_str().unwrap()]);
+    assert_eq!(code, 0, "{report}");
 }
