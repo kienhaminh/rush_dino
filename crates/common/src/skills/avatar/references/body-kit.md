@@ -29,7 +29,7 @@ Pick one or two. Each accessory is a filled shape drawn on the head outline with
 | Family | Shapes | Zone | Layer | Pivot | Inspired by |
 |---|---|---|---|---|---|
 | lobed crest | 3 lobes | top | behind | each lobe's base | Rex-like, Cryolophosaurus |
-| hood crest | one swept shape | top | front | where it meets the head | Parasaurolophus |
+| hood crest | one swept shape | top | behind | where it meets the head | Parasaurolophus |
 | horns | 2-3 | side, front | front | horn base | Triceratops, Carnotaurus, Ceratosaurus |
 | frill | the head outline itself | top | is the head | none | Triceratops, Styracosaurus |
 | plates | 3-5 | top | behind | plate base | Stegosaurus |

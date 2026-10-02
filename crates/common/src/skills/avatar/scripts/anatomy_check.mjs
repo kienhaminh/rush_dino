@@ -40,7 +40,7 @@ const SPECIES = {
     { re: /^plate-(left|center|right)$/, count: 3, zone: 'top', layer: 'behind', shade: 'darker' }], face: ['brow-right'], pairs: [['plate-left', 'plate-right']] },
   sauropod: { hue: 43, head: 'head', aspect: [0.6, 1.0], accessories: [], eyesMin: { ry: 32 } },
   parasaur: { hue: 262, head: 'head', aspect: [0.85, 1.3], accessories: [
-    { re: /^crest$/, count: 1, zone: 'top', layer: 'front', shade: 'darker' },
+    { re: /^crest$/, count: 1, zone: 'top', layer: 'behind', shade: 'darker' },
     { re: /^side-plate-(upper|middle)$/, count: 2, zone: 'side', layer: 'behind', shade: 'darker' }] },
   ankylo: { hue: 210, head: 'head', aspect: [1.1, 1.8], accessories: [
     { re: /^cheek-spike-(left|right)$/, count: 2, zone: 'side', layer: 'behind', shade: 'darker' }], face: ['brow-left', 'brow-right'], pairs: [['cheek-spike-left', 'cheek-spike-right']] },
