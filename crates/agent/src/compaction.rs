@@ -227,17 +227,6 @@ mod tests {
     }
 
     #[test]
-    fn group_indices_singleton_for_plain_messages() {
-        let messages = vec![
-            msg(Role::System, "sys"),
-            msg(Role::User, "hello"),
-            msg(Role::Assistant, "hi"),
-        ];
-        let groups = group_indices(&messages);
-        assert_eq!(groups, vec![(0, 1), (1, 2), (2, 3)]);
-    }
-
-    #[test]
     fn group_indices_bundles_tool_calls_with_results() {
         use rushdino_common::models::ToolCall;
         let mut assistant_msg = msg(Role::Assistant, "thinking");

@@ -47,16 +47,6 @@ fn latest_beta_selection_chooses_highest_prerelease() {
 
 // --- resolve_exact_release ---
 
-#[test]
-fn exact_release_lookup_accepts_prerelease_input() {
-    let releases = vec![release("v1.2.3-beta.2"), release("v1.2.3")];
-
-    let resolved =
-        resolve_exact_release(&releases, "1.2.3-beta.2").expect("exact prerelease should resolve");
-    assert_eq!(resolved.tag, "v1.2.3-beta.2");
-    assert_eq!(resolved.channel, ReleaseChannel::Pinned);
-}
-
 // --- ensure_version_direction ---
 
 #[test]

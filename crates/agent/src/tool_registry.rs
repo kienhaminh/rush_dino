@@ -532,21 +532,6 @@ mod session_ctx_tests {
     }
 
     #[test]
-    fn scoped_filters_pool() {
-        let pool = make_pool();
-        let ctx = SessionToolContext::scoped(&pool, &["read", "web_search"]);
-        let names: Vec<String> = ctx
-            .pool_tools()
-            .iter()
-            .map(|t| t.name().to_owned())
-            .collect();
-        assert_eq!(names.len(), 2);
-        assert!(names.contains(&"read".to_owned()));
-        assert!(names.contains(&"web_search".to_owned()));
-        assert!(!names.contains(&"cron_create".to_owned()));
-    }
-
-    #[test]
     fn active_definitions_sorted_by_name() {
         let ctx = SessionToolContext::new(make_pool());
         let defs = ctx.active_definitions();

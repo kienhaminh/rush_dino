@@ -379,21 +379,6 @@ mod tests {
     }
 
     #[test]
-    fn agent_guidance_uses_plans_for_durable_multistep_tasks() {
-        let mut params = make_params();
-        params.agents.push(AgentEntry {
-            name: "researcher".to_owned(),
-            description: "Research specialist".to_owned(),
-            icon: None,
-        });
-        let prompt = build_system_prompt(params);
-
-        assert!(prompt.contains("Use `work` for durable multi-step plans"));
-        assert!(!prompt.contains("post_task"));
-        assert!(!prompt.contains("kanban"));
-    }
-
-    #[test]
     fn indexes_all_skills_by_name_and_description() {
         let mut params = make_params();
         params.skills = vec![

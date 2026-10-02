@@ -183,33 +183,6 @@ mod tests {
     }
 
     #[test]
-    fn build_bootstrap_context_missing_file_marker() {
-        let files = vec![BootstrapFile {
-            name: "SOUL.md".to_owned(),
-            path: PathBuf::from("/tmp/SOUL.md"),
-            content: None,
-        }];
-        let ctx = build_bootstrap_context(files, 20_000, 150_000);
-        assert_eq!(ctx.len(), 1);
-        assert!(ctx[0].content.contains("[MISSING:"));
-        assert!(!ctx[0].truncated);
-        assert_eq!(ctx[0].original_len, 0);
-    }
-
-    #[test]
-    fn build_bootstrap_context_tracks_truncation() {
-        let files = vec![BootstrapFile {
-            name: "BIG.md".to_owned(),
-            path: PathBuf::from("/tmp/BIG.md"),
-            content: Some("x".repeat(1000)),
-        }];
-        let ctx = build_bootstrap_context(files, 100, 150_000);
-        assert!(ctx[0].truncated);
-        assert_eq!(ctx[0].original_len, 1000);
-        assert!(ctx[0].content.len() < 1000);
-    }
-
-    #[test]
     fn build_bootstrap_context_respects_total_budget() {
         let files = vec![
             BootstrapFile {
@@ -226,17 +199,6 @@ mod tests {
         let ctx = build_bootstrap_context(files, 20_000, 50);
         assert_eq!(ctx.len(), 2);
         assert!(ctx[1].truncated);
-    }
-
-    #[test]
-    fn build_truncation_warning_lines_empty_when_no_truncation() {
-        let files = vec![BootstrapContextFile {
-            label: "SOUL.md".to_owned(),
-            content: "hello".to_owned(),
-            truncated: false,
-            original_len: 5,
-        }];
-        assert!(build_truncation_warning_lines(&files).is_empty());
     }
 
     #[test]

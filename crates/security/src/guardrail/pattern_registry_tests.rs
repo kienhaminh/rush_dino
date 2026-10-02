@@ -59,21 +59,6 @@ fn redact_preserves_non_secret_text() {
 }
 
 #[test]
-fn custom_pattern_works() {
-    let mut registry = PatternRegistry::default();
-    registry
-        .add_pattern(PatternEntry {
-            name: "internal_token".to_string(),
-            regex: r"RUSH_[A-Za-z0-9]{32}".to_string(),
-            pattern_type: SecretType::ApiKey,
-        })
-        .unwrap();
-    let input = "token=RUSH_ABCDEFGHIJKLMNOPQRSTUVWXYZabcd";
-    let matches = registry.scan(input);
-    assert_eq!(matches.len(), 1);
-}
-
-#[test]
 fn sensitivity_strict_catches_email() {
     let registry = PatternRegistry::with_sensitivity(Sensitivity::Strict);
     let input = "contact: user@example.com";

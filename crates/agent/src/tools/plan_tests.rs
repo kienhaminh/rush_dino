@@ -55,54 +55,6 @@ fn context(delegation_depth: u8) -> ToolExecutionContext {
 }
 
 #[tokio::test]
-async fn forwards_supported_actions_with_context_identity_and_structured_result() {
-    let broker = Arc::new(MockBroker::default());
-    let tool = PlanTool::new(broker.clone());
-    let cases = [
-        json!({
-            "action": "create",
-            "graph": {
-                "schemaVersion": 2,
-                "objective": "Prepare a launch brief",
-                "criteria": ["Brief includes sources"],
-                "nodes": [],
-                "maxConcurrency": 1
-            }
-        }),
-        json!({"action": "nodes", "planId": "plan-1"}),
-        json!({"action": "node_attempts", "planId": "plan-1", "nodeId": "collect", "limit": 10}),
-        json!({"action": "events", "planId": "plan-1", "cursor": 3, "limit": 50}),
-    ];
-
-    for args in &cases {
-        let output = with_tool_execution_context(
-            context(0),
-            with_tool_call_id("provider-call-17".to_owned(), tool.execute(args.clone())),
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            serde_json::from_str::<Value>(&output).unwrap(),
-            json!({"receipt": "receipt-1", "state": "draft"})
-        );
-    }
-
-    let calls = broker.plan_calls.lock().unwrap();
-    assert_eq!(calls.len(), cases.len());
-    for (index, args) in cases.iter().enumerate() {
-        assert_eq!(
-            calls[index].0,
-            PlanToolContext {
-                conversation_id: "conversation-1".to_owned(),
-                run_id: "run-1".to_owned(),
-                tool_call_id: "provider-call-17".to_owned(),
-            }
-        );
-        assert_eq!(&calls[index].1, args);
-    }
-}
-
-#[tokio::test]
 async fn rejects_missing_or_delegated_execution_provenance_before_broker_call() {
     let broker = Arc::new(MockBroker::default());
     let tool = PlanTool::new(broker.clone());

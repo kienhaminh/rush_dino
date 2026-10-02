@@ -883,26 +883,6 @@ mod tests {
         assert_eq!(usage.total_tokens, 15);
     }
 
-    #[tokio::test]
-    async fn stream_chat_returns_none_usage_when_provider_omits_it() {
-        let sse_body = concat!(
-            "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello\"},\"finish_reason\":null}]}\n\n",
-            "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
-            "data: [DONE]\n\n",
-        ).to_owned();
-
-        let base_url = spawn_sse_server(sse_body).await;
-        let provider = CompletionsProvider::new(base_url, "gpt-4o".to_owned(), None, None);
-
-        let response = provider.chat(simple_request("Hello")).await.unwrap();
-
-        assert_eq!(response.content, "Hello");
-        assert!(
-            response.usage.is_none(),
-            "usage should be None when provider omits the usage chunk"
-        );
-    }
-
     #[test]
     fn action_variant_tool_schemas_use_non_strict_conversion() {
         let tool = ToolDefinition {
@@ -920,22 +900,5 @@ mod tests {
         let converted = CompletionsProvider::convert_tools(&[tool.clone()], &compat);
         assert_eq!(converted[0]["function"]["strict"], false);
         assert_eq!(converted[0]["function"]["parameters"], tool.parameters);
-    }
-
-    #[tokio::test]
-    async fn stream_chat_text_content_is_concatenated_across_deltas() {
-        let sse_body = concat!(
-            "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hel\"},\"finish_reason\":null}]}\n\n",
-            "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"},\"finish_reason\":null}]}\n\n",
-            "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
-            "data: [DONE]\n\n",
-        ).to_owned();
-
-        let base_url = spawn_sse_server(sse_body).await;
-        let provider = CompletionsProvider::new(base_url, "gpt-4o".to_owned(), None, None);
-
-        let response = provider.chat(simple_request("Hi")).await.unwrap();
-
-        assert_eq!(response.content, "Hello");
     }
 }

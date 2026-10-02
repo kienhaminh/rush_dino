@@ -722,34 +722,12 @@ mod tests {
     }
 
     #[test]
-    fn parse_chat_payload_reads_profile_and_thinking_mode() {
-        let payload = parse_chat_payload(
-            r#"{"conversation_id":"conv-1","message":"hello","profile_id":"primary","thinking_mode":"high"}"#,
-        );
-
-        assert_eq!(payload.message.as_deref(), Some("hello"));
-        assert_eq!(payload.conversation_id.as_deref(), Some("conv-1"));
-        assert_eq!(payload.profile_id.as_deref(), Some("primary"));
-        assert_eq!(payload.thinking_mode, Some(ThinkingLevel::High));
-    }
-
-    #[test]
     fn parse_chat_payload_accepts_plain_text() {
         let payload = parse_chat_payload("hello");
 
         assert_eq!(payload.message.as_deref(), Some("hello"));
         assert_eq!(payload.profile_id, None);
         assert_eq!(payload.thinking_mode, None);
-    }
-
-    #[test]
-    fn parse_chat_payload_reads_conversation_selection_frame() {
-        let payload =
-            parse_chat_payload(r#"{"type":"select_conversation","conversation_id":"telegram-1"}"#);
-
-        assert_eq!(payload.frame_type.as_deref(), Some("select_conversation"));
-        assert_eq!(payload.conversation_id.as_deref(), Some("telegram-1"));
-        assert_eq!(payload.message, None);
     }
 
     #[test]

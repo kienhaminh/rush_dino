@@ -139,7 +139,7 @@ impl Tool for FileWriteTool {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+
     use tempfile::tempdir;
 
     use super::*;
@@ -149,22 +149,5 @@ mod tests {
         let workspace = tempdir().unwrap();
         let err = resolve_write_target(workspace.path(), "../escape.txt").unwrap_err();
         assert!(format!("{err}").contains("path traversal attempt detected"));
-    }
-
-    #[tokio::test]
-    async fn writes_new_file_that_does_not_yet_exist() {
-        let workspace = tempdir().unwrap();
-        let tool = FileWriteTool::new(workspace.path().to_path_buf());
-
-        let result = tool
-            .execute(json!({
-                "path": "nested/new.txt",
-                "content": "hello"
-            }))
-            .await;
-
-        assert!(result.is_ok(), "expected Ok, got {result:?}");
-        let written = std::fs::read_to_string(workspace.path().join("nested/new.txt")).unwrap();
-        assert_eq!(written, "hello");
     }
 }

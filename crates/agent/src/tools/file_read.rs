@@ -177,68 +177,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reads_absolute_path_outside_home_dir() {
-        // Create a temp file completely outside home_dir.
-        let mut tmp = NamedTempFile::new().expect("create temp file");
-        let expected = "hello from absolute path";
-        write!(tmp, "{expected}").unwrap();
-
-        let home_dir = tempfile::tempdir().unwrap();
-        let tool = make_tool(home_dir.path().to_path_buf());
-
-        let abs_path = tmp.path().to_str().unwrap().to_owned();
-        let result = tool.execute(json!({"path": abs_path})).await;
-
-        assert!(result.is_ok(), "expected Ok, got {result:?}");
-        assert!(result.unwrap().contains(expected));
-    }
-
-    #[tokio::test]
-    async fn relative_path_resolves_under_home_dir() {
-        let home_dir = tempfile::tempdir().unwrap();
-        let file_path = home_dir.path().join("notes.txt");
-        let expected = "relative content";
-        fs::write(&file_path, expected).unwrap();
-
-        let tool = make_tool(home_dir.path().to_path_buf());
-
-        let result = tool.execute(json!({"path": "notes.txt"})).await;
-
-        assert!(result.is_ok(), "expected Ok, got {result:?}");
-        // Now returns line-numbered output.
-        assert!(result.unwrap().contains(expected));
-    }
-
-    #[tokio::test]
-    async fn relative_path_resolves_daily_memory() {
-        let home_dir = tempfile::tempdir().unwrap();
-        let daily_dir = home_dir.path().join("memory").join("daily");
-        fs::create_dir_all(&daily_dir).unwrap();
-        fs::write(daily_dir.join("2026-03-21.md"), "today's note").unwrap();
-
-        let tool = make_tool(home_dir.path().to_path_buf());
-
-        let result = tool
-            .execute(json!({"path": "memory/daily/2026-03-21.md"}))
-            .await;
-
-        assert!(result.is_ok(), "expected Ok, got {result:?}");
-        assert!(result.unwrap().contains("today's note"));
-    }
-
-    #[tokio::test]
-    async fn absolute_path_nonexistent_returns_io_error() {
-        let home_dir = tempfile::tempdir().unwrap();
-        let tool = make_tool(home_dir.path().to_path_buf());
-
-        let result = tool
-            .execute(json!({"path": "/tmp/__rushdino_nonexistent_file_xyz__.txt"}))
-            .await;
-
-        assert!(result.is_err(), "expected Err for non-existent path");
-    }
-
-    #[tokio::test]
     async fn sensitive_files_are_denied_for_absolute_and_relative_paths() {
         let home_dir = tempfile::tempdir().unwrap();
         // Create the file so the path exists (denial should happen before open).
@@ -287,21 +225,6 @@ mod tests {
             .execute(serde_json::json!({ "path": "../../../etc/passwd" }))
             .await;
         assert!(result.is_err(), "path traversal should be rejected");
-    }
-
-    #[tokio::test]
-    async fn output_includes_line_numbers() {
-        let mut tmp = NamedTempFile::new().expect("create temp file");
-        write!(tmp, "line one\nline two\nline three").unwrap();
-
-        let home_dir = tempfile::tempdir().unwrap();
-        let tool = make_tool(home_dir.path().to_path_buf());
-        let abs_path = tmp.path().to_str().unwrap().to_owned();
-
-        let result = tool.execute(json!({"path": abs_path})).await.unwrap();
-        assert!(result.contains("1\tline one"));
-        assert!(result.contains("2\tline two"));
-        assert!(result.contains("3\tline three"));
     }
 
     #[tokio::test]

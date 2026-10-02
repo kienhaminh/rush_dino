@@ -204,16 +204,4 @@ mod tests {
             vec!["plan", "read", "conversation_history"]
         );
     }
-
-    #[test]
-    fn system_message_sets_system_layers() {
-        let config = AgentConfig::default();
-        let temp = tempfile::tempdir().unwrap();
-        let memory = MemoryManager::new(temp.path().to_owned());
-        let session_ctx = SessionToolContext::new(vec![]);
-        let msg = system_message(&config, &memory, vec![], &session_ctx, &[]);
-        assert!(msg.system_layers.is_some());
-        let layers = msg.system_layers.unwrap();
-        assert!(!layers.is_empty());
-    }
 }

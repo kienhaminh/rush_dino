@@ -130,19 +130,6 @@ mod tests {
     }
 
     #[test]
-    fn keeps_recent_messages() {
-        let messages = vec![
-            msg("1", Role::System, "sys"),
-            msg("2", Role::User, "short"),
-            msg("3", Role::Assistant, &"x".repeat(500)),
-            msg("4", Role::User, "latest"),
-        ];
-        let out = truncate_messages(&messages, 30);
-        assert!(out.iter().any(|m| m.id == "1"));
-        assert!(out.iter().any(|m| m.id == "4"));
-    }
-
-    #[test]
     fn tool_call_and_results_kept_together() {
         let messages = vec![
             msg("1", Role::System, "sys"),

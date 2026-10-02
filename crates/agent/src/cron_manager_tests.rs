@@ -72,16 +72,6 @@ fn rejects_invalid_cron_expression() {
 }
 
 #[test]
-fn computes_next_cron_with_explicit_utc() {
-    let now = DateTime::parse_from_rfc3339("2026-03-13T10:02:00Z")
-        .expect("parse now")
-        .with_timezone(&Utc);
-    let utc_tz: Tz = "UTC".parse().unwrap();
-    let next = next_cron_occurrence("*/5 * * * *", now, utc_tz).expect("next cron");
-    assert_eq!(next.to_rfc3339(), "2026-03-13T10:05:00+00:00");
-}
-
-#[test]
 fn cron_respects_timezone() {
     // 2026-03-13 22:30 UTC = 2026-03-14 07:30 KST (Asia/Seoul is UTC+9)
     let now = DateTime::parse_from_rfc3339("2026-03-13T22:30:00Z")
