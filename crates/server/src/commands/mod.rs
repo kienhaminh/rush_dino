@@ -159,13 +159,6 @@ impl Backends {
         Self::default()
     }
 
-    #[cfg(test)]
-    pub fn with_available(names: &[&str]) -> Self {
-        Self {
-            available: names.iter().map(|name| (*name).to_owned()).collect(),
-        }
-    }
-
     fn is_available(&self, name: &str) -> bool {
         self.available.contains(name)
     }

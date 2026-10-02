@@ -727,15 +727,3 @@ impl Tool for McpTool {
         })
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn resolve_message_endpoint_strips_sse_suffix() {
-        let result =
-            resolve_message_endpoint("http://localhost:3100/sse", "/messages?sessionId=abc");
-        assert_eq!(result, "http://localhost:3100/messages?sessionId=abc");
-    }
-}

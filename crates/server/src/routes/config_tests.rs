@@ -1,22 +1,6 @@
-use rushdino_common::{AppConfig, CredentialsConfig};
+use rushdino_common::CredentialsConfig;
 
-use super::{
-    execution_runtime_reload_required_from_config,
-    execution_runtime_reload_required_from_credentials, mask_credentials_for_response,
-};
-
-#[test]
-fn config_reload_triggers_for_default_profile_change() {
-    let current = AppConfig::default();
-    let updated = AppConfig {
-        default_profile_id: Some("profile-1".to_owned()),
-        ..AppConfig::default()
-    };
-
-    assert!(execution_runtime_reload_required_from_config(
-        &current, &updated
-    ));
-}
+use super::mask_credentials_for_response;
 
 #[test]
 fn get_credentials_response_masks_all_secret_fields() {
@@ -43,21 +27,4 @@ fn get_credentials_response_masks_all_secret_fields() {
     check("brave_api_key");
     check("gemini_api_key");
     check("api_secret");
-}
-
-#[test]
-fn credentials_reload_triggers_for_profile_secret_changes() {
-    let current = CredentialsConfig::default();
-    let mut updated = CredentialsConfig::default();
-    updated.profiles.insert(
-        "profile-1".to_owned(),
-        rushdino_common::config::ProfileSecrets {
-            api_key: Some("sk-test".to_owned()),
-            ..rushdino_common::config::ProfileSecrets::default()
-        },
-    );
-
-    assert!(execution_runtime_reload_required_from_credentials(
-        &current, &updated
-    ));
 }

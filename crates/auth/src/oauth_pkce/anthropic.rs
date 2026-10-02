@@ -140,30 +140,21 @@ mod tests {
     }
 
     #[test]
-    fn extract_anthropic_code_accepts_code_hash_state() {
-        let code = extract_anthropic_code("abc123#my-verifier", "my-verifier")
-            .expect("valid input should parse");
-        assert_eq!(code, "abc123");
+    fn extract_anthropic_code_accepts_bare_or_state_checked_codes() {
+        for input in ["abc123#my-verifier", "abc123"] {
+            let code = extract_anthropic_code(input, "my-verifier").expect(input);
+            assert_eq!(code, "abc123");
+        }
     }
 
     #[test]
-    fn extract_anthropic_code_rejects_state_mismatch() {
-        let error = extract_anthropic_code("abc123#wrong-state", "my-verifier")
-            .expect_err("state mismatch should fail");
-        assert!(error.to_string().contains("state mismatch"));
-    }
-
-    #[test]
-    fn extract_anthropic_code_accepts_bare_code() {
-        let code =
-            extract_anthropic_code("abc123", "my-verifier").expect("bare code should be accepted");
-        assert_eq!(code, "abc123");
-    }
-
-    #[test]
-    fn extract_anthropic_code_rejects_empty_input() {
-        let error =
-            extract_anthropic_code("   ", "my-verifier").expect_err("empty input should fail");
-        assert!(error.to_string().contains("No authorization code"));
+    fn extract_anthropic_code_rejects_bad_input() {
+        for (input, message) in [
+            ("abc123#wrong-state", "state mismatch"),
+            ("   ", "No authorization code"),
+        ] {
+            let error = extract_anthropic_code(input, "my-verifier").expect_err(input);
+            assert!(error.to_string().contains(message), "{input}: {error}");
+        }
     }
 }

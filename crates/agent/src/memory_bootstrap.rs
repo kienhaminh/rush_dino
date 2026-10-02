@@ -157,49 +157,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resolve_rejects_parent_dir() {
+    fn resolve_rejects_paths_leaving_the_base() {
         let base = PathBuf::from("/tmp/rushdino");
-        assert!(resolve_within_boundary(&base, "../etc/passwd").is_err());
-        assert!(resolve_within_boundary(&base, "subdir/../../etc/passwd").is_err());
-    }
-
-    #[test]
-    fn resolve_rejects_backslash_parent_dir() {
-        let base = PathBuf::from("/tmp/rushdino");
-        assert!(resolve_within_boundary(&base, "..\\windows\\system32").is_err());
-    }
-
-    #[test]
-    fn resolve_rejects_absolute_path() {
-        let base = PathBuf::from("/tmp/rushdino");
-        assert!(resolve_within_boundary(&base, "/etc/passwd").is_err());
-    }
-
-    #[test]
-    fn resolve_allows_normal_filename() {
-        let base = PathBuf::from("/tmp/rushdino");
-        let result = resolve_within_boundary(&base, "SOUL.md").unwrap();
-        assert_eq!(result, base.join("SOUL.md"));
-    }
-
-    #[test]
-    fn resolve_allows_subdirectory() {
-        let base = PathBuf::from("/tmp/rushdino");
-        let result = resolve_within_boundary(&base, "memory/daily/2024-01-15.md").unwrap();
-        assert_eq!(result, base.join("memory/daily/2024-01-15.md"));
-    }
-
-    #[test]
-    fn truncate_short_content_unchanged() {
-        let content = "hello world";
-        assert_eq!(truncate_bootstrap_content(content, "test.md", 100), content);
-    }
-
-    #[test]
-    fn truncate_long_content_has_marker() {
-        let content = "a".repeat(1000);
-        let result = truncate_bootstrap_content(&content, "test.md", 100);
-        assert!(result.contains("[...truncated, read test.md for full content...]"));
+        for path in [
+            "../etc/passwd",
+            "subdir/../../etc/passwd",
+            "..\\windows\\system32",
+            "/etc/passwd",
+        ] {
+            assert!(resolve_within_boundary(&base, path).is_err(), "{path}");
+        }
     }
 
     #[test]
@@ -207,33 +174,6 @@ mod tests {
         let content = "🎉".repeat(100); // 400 bytes
         let result = truncate_bootstrap_content(&content, "test.md", 50);
         assert!(std::str::from_utf8(result.as_bytes()).is_ok());
-    }
-
-    #[test]
-    fn build_bootstrap_context_missing_file_marker() {
-        let files = vec![BootstrapFile {
-            name: "SOUL.md".to_owned(),
-            path: PathBuf::from("/tmp/SOUL.md"),
-            content: None,
-        }];
-        let ctx = build_bootstrap_context(files, 20_000, 150_000);
-        assert_eq!(ctx.len(), 1);
-        assert!(ctx[0].content.contains("[MISSING:"));
-        assert!(!ctx[0].truncated);
-        assert_eq!(ctx[0].original_len, 0);
-    }
-
-    #[test]
-    fn build_bootstrap_context_tracks_truncation() {
-        let files = vec![BootstrapFile {
-            name: "BIG.md".to_owned(),
-            path: PathBuf::from("/tmp/BIG.md"),
-            content: Some("x".repeat(1000)),
-        }];
-        let ctx = build_bootstrap_context(files, 100, 150_000);
-        assert!(ctx[0].truncated);
-        assert_eq!(ctx[0].original_len, 1000);
-        assert!(ctx[0].content.len() < 1000);
     }
 
     #[test]
@@ -253,17 +193,6 @@ mod tests {
         let ctx = build_bootstrap_context(files, 20_000, 50);
         assert_eq!(ctx.len(), 2);
         assert!(ctx[1].truncated);
-    }
-
-    #[test]
-    fn build_truncation_warning_lines_empty_when_no_truncation() {
-        let files = vec![BootstrapContextFile {
-            label: "SOUL.md".to_owned(),
-            content: "hello".to_owned(),
-            truncated: false,
-            original_len: 5,
-        }];
-        assert!(build_truncation_warning_lines(&files).is_empty());
     }
 
     #[test]

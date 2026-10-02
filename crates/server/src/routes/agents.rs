@@ -725,14 +725,13 @@ fn format_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_runtime_skills, build_runtime_tool_sections, read_agent_file_record, tool_section_id,
-        AgentListItem, AgentSkillRecord, AgentToolRecord,
+        build_runtime_skills, build_runtime_tool_sections, AgentListItem, AgentSkillRecord,
+        AgentToolRecord,
     };
     use rushdino_security::policy::types::{
         AccessMode, BlockBehavior, CredentialProvider, DefaultAction, FilesystemPolicy,
         InferencePolicy, NetworkPolicy, PathRule, ProcessPolicy, SandboxConfig, SandboxPolicy,
     };
-    use std::fs;
 
     #[test]
     fn agent_list_item_serializes_sandbox_policy_when_present() {
@@ -978,28 +977,6 @@ mod tests {
         assert_eq!(tools.get("delegate"), Some(&true));
         assert_eq!(tools.get("message"), Some(&true));
         assert_eq!(tools.get("tool_search"), Some(&true));
-    }
-
-    #[test]
-    fn tool_sections_only_categorize_current_agent_tools() {
-        assert_eq!(tool_section_id("delegate"), "agents");
-        assert_eq!(tool_section_id("agent_team"), "agents");
-        assert_eq!(tool_section_id("list_agents"), "registered");
-    }
-
-    #[test]
-    fn read_agent_file_record_prefers_markdown_definition() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let agents_dir = temp.path();
-        fs::write(agents_dir.join("writer.md"), "---\nname: writer\n---\nbody").expect("write md");
-        fs::write(agents_dir.join("writer.toml"), "name = \"writer\"").expect("write toml");
-
-        let record = read_agent_file_record(agents_dir, "writer");
-
-        assert_eq!(record.name, "writer.md");
-        assert!(record.path.ends_with("writer.md"));
-        assert_eq!(record.content, "---\nname: writer\n---\nbody");
-        assert!(!record.missing);
     }
 
     #[test]

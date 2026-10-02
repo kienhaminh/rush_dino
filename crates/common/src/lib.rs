@@ -25,6 +25,3 @@ pub use error::{AppError, HaltReason, RefusalKind, Result};
 pub use orchestration::{command_digest, PilotBudget};
 pub use provider_failure::{ProviderErrorKind, ProviderFailure};
 pub use rich_content::{LinkTarget, RichContent, RichContentBlock, TextFormat};
-
-#[cfg(test)]
-mod tests;

@@ -1,4 +1,4 @@
-use rushdino_common::models::{Message, Role};
+use rushdino_common::models::Role;
 use rushdino_providers::types::ChatRequest;
 
 pub fn prepare_chat_request(req: &mut ChatRequest) {
@@ -16,15 +16,10 @@ pub fn prepare_chat_request(req: &mut ChatRequest) {
     }
 }
 
-pub fn mark_last_persisted_message(messages: &mut [Message]) {
-    if let Some(last) = messages.last_mut() {
-        last.cache_breakpoint = Some(true);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rushdino_common::models::Message;
 
     #[test]
     fn copies_system_layers_from_system_message() {
@@ -45,16 +40,5 @@ mod tests {
             req.system_layers,
             Some(vec!["layer1".into(), "layer2".into()])
         );
-    }
-
-    #[test]
-    fn marks_last_persisted_message() {
-        let mut msgs = vec![
-            Message::new("1", Role::User, "hi"),
-            Message::new("2", Role::Assistant, "hello"),
-        ];
-        mark_last_persisted_message(&mut msgs);
-        assert_eq!(msgs[0].cache_breakpoint, None);
-        assert_eq!(msgs[1].cache_breakpoint, Some(true));
     }
 }

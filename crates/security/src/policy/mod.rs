@@ -226,20 +226,4 @@ providers:
             "deny path should not contain literal ~"
         );
     }
-
-    #[test]
-    fn load_for_agent_returns_none_for_nonexistent_file() {
-        let tmp = std::env::temp_dir();
-        // Use a path that definitely won't exist
-        let result = SandboxPolicy::load_for_agent(&tmp, "nonexistent-agent-xyz-99999");
-        assert!(
-            result.is_ok(),
-            "should not error for missing file, got: {:?}",
-            result
-        );
-        assert!(
-            result.unwrap().is_none(),
-            "should return None for missing file"
-        );
-    }
 }

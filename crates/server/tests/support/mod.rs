@@ -8,7 +8,6 @@ pub mod spec_flow;
 pub mod tool_llm;
 pub mod two_part_plan;
 
-#[allow(dead_code)]
 pub fn is_runtime_context(message: &serde_json::Value) -> bool {
     let content = &message["content"];
     let text = content.as_str().or_else(|| {
@@ -21,8 +20,6 @@ pub fn is_runtime_context(message: &serde_json::Value) -> bool {
         && text.is_some_and(|text| text.starts_with("[runtime context — ephemeral]"))
 }
 
-// The CLI tests include this file and use only build_test_app.
-#[allow(dead_code)]
 pub async fn create_test_app(home: &Path, profiles: Vec<ProviderProfile>) -> axum::Router {
     init::ensure_rushdino_dir_at(home).expect("create rushdino home");
     let mut config =

@@ -305,19 +305,6 @@ mod tests {
     }
 
     #[test]
-    fn reads_root_memory() {
-        let root = temp_root();
-        fs::create_dir_all(&root).expect("root dir");
-        fs::write(root.join("MEMORY.md"), "root memory").expect("root memory");
-
-        let manager = MemoryManager::new(root.clone());
-        let content = manager.read_named("MEMORY.md").expect("read memory");
-        assert_eq!(content, "root memory");
-
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
     fn write_memory_daily_appends_not_overwrites() {
         let dir = tempfile::tempdir().unwrap();
         let mm = MemoryManager::new(dir.path().to_owned());

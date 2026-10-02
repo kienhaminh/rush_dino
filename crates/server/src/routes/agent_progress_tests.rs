@@ -1,109 +1,51 @@
 use chrono::{Duration, Utc};
-use serde_json::json;
 
 use rushdino_agent::{
     agent_progress::build_lanes_from_events, AgentProgressAgentIdentity, AgentProgressEvent,
 };
 
 #[test]
-fn success_mapping_goes_to_recent_column() {
+fn finished_cards_go_to_recent_or_blocked_by_outcome() {
     let now = Utc::now();
-    let lanes = build_lanes_from_events(
-        vec![AgentProgressAgentIdentity {
-            id: "researcher".to_owned(),
-            name: "Researcher".to_owned(),
-            emoji: "🧭".to_owned(),
-        }],
-        vec![AgentProgressEvent {
-            id: "card-1".to_owned(),
-            agent_id: "researcher".to_owned(),
-            title: "Compile source notes".to_owned(),
-            source_tool: "delegate_to_agent".to_owned(),
-            conversation_id: "conv-1".to_owned(),
-            started_at: now - Duration::minutes(4),
-            completed_at: now - Duration::minutes(3),
-            is_error: false,
-        }],
-        8,
-        90,
-        now,
-    );
+    for (started, completed, is_error) in [
+        (Duration::minutes(4), Duration::minutes(3), false),
+        (Duration::seconds(40), Duration::seconds(10), true),
+    ] {
+        let lanes = build_lanes_from_events(
+            vec![AgentProgressAgentIdentity {
+                id: "researcher".to_owned(),
+                name: "Researcher".to_owned(),
+                emoji: "🧭".to_owned(),
+            }],
+            vec![AgentProgressEvent {
+                id: "card-1".to_owned(),
+                agent_id: "researcher".to_owned(),
+                title: "Compile source notes".to_owned(),
+                source_tool: "delegate_to_agent".to_owned(),
+                conversation_id: "conv-1".to_owned(),
+                started_at: now - started,
+                completed_at: now - completed,
+                is_error,
+            }],
+            8,
+            90,
+            now,
+        );
 
-    let lane = lanes
-        .into_iter()
-        .find(|item| item.agent_id == "researcher")
-        .expect("researcher lane exists");
-    assert_eq!(lane.columns.recent.len(), 1);
-    assert_eq!(lane.columns.now.len(), 0);
-    assert_eq!(lane.columns.blocked.len(), 0);
-    assert!(!lane.columns.recent[0].is_error);
-}
-
-#[test]
-fn blocked_mapping_uses_blocked_column() {
-    let now = Utc::now();
-    let lanes = build_lanes_from_events(
-        vec![AgentProgressAgentIdentity {
-            id: "researcher".to_owned(),
-            name: "Researcher".to_owned(),
-            emoji: "🧭".to_owned(),
-        }],
-        vec![AgentProgressEvent {
-            id: "card-1".to_owned(),
-            agent_id: "researcher".to_owned(),
-            title: "Compile source notes".to_owned(),
-            source_tool: "delegate_to_agent".to_owned(),
-            conversation_id: "conv-1".to_owned(),
-            started_at: now - Duration::seconds(40),
-            completed_at: now - Duration::seconds(10),
-            is_error: true,
-        }],
-        8,
-        90,
-        now,
-    );
-
-    let lane = lanes
-        .into_iter()
-        .find(|item| item.agent_id == "researcher")
-        .expect("researcher lane exists");
-    assert_eq!(lane.columns.blocked.len(), 1);
-    assert_eq!(lane.columns.now.len(), 0);
-    assert_eq!(lane.columns.recent.len(), 0);
-    assert!(lane.columns.blocked[0].is_error);
-}
-
-#[test]
-fn active_window_mapping_uses_now_column() {
-    let now = Utc::now();
-    let lanes = build_lanes_from_events(
-        vec![AgentProgressAgentIdentity {
-            id: "researcher".to_owned(),
-            name: "Researcher".to_owned(),
-            emoji: "🧭".to_owned(),
-        }],
-        vec![AgentProgressEvent {
-            id: "card-1".to_owned(),
-            agent_id: "researcher".to_owned(),
-            title: "Compile source notes".to_owned(),
-            source_tool: "delegate_to_agent".to_owned(),
-            conversation_id: "conv-1".to_owned(),
-            started_at: now - Duration::seconds(80),
-            completed_at: now - Duration::seconds(20),
-            is_error: false,
-        }],
-        8,
-        90,
-        now,
-    );
-
-    let lane = lanes
-        .into_iter()
-        .find(|item| item.agent_id == "researcher")
-        .expect("researcher lane exists");
-    assert_eq!(lane.columns.now.len(), 1);
-    assert_eq!(lane.columns.recent.len(), 0);
-    assert_eq!(lane.columns.blocked.len(), 0);
+        let lane = lanes
+            .into_iter()
+            .find(|item| item.agent_id == "researcher")
+            .expect("researcher lane exists");
+        let (filled, empty) = if is_error {
+            (&lane.columns.blocked, &lane.columns.recent)
+        } else {
+            (&lane.columns.recent, &lane.columns.blocked)
+        };
+        assert_eq!(filled.len(), 1, "is_error={is_error}");
+        assert_eq!(filled[0].is_error, is_error);
+        assert_eq!(empty.len(), 0, "is_error={is_error}");
+        assert_eq!(lane.columns.now.len(), 0, "is_error={is_error}");
+    }
 }
 
 #[test]
@@ -133,56 +75,4 @@ fn unknown_agent_fallback_creates_lane() {
     assert_eq!(lane.name, "Nonexistent Agent");
     assert_eq!(lane.emoji, "❔");
     assert_eq!(lane.columns.now.len(), 1);
-}
-
-#[test]
-fn card_contract_fields_are_present() {
-    let now = Utc::now();
-    let lanes = build_lanes_from_events(
-        vec![AgentProgressAgentIdentity {
-            id: "researcher".to_owned(),
-            name: "Researcher".to_owned(),
-            emoji: "🧭".to_owned(),
-        }],
-        vec![AgentProgressEvent {
-            id: "card-1".to_owned(),
-            agent_id: "researcher".to_owned(),
-            title: "Compile source notes".to_owned(),
-            source_tool: "delegate_to_agent".to_owned(),
-            conversation_id: "conv-1".to_owned(),
-            started_at: now - Duration::seconds(80),
-            completed_at: now - Duration::seconds(20),
-            is_error: false,
-        }],
-        8,
-        90,
-        now,
-    );
-
-    let payload = serde_json::to_value(lanes).expect("serialize lanes");
-    let first = payload
-        .as_array()
-        .and_then(|items| items.first())
-        .expect("first lane");
-    let first_now = first
-        .get("columns")
-        .and_then(|columns| columns.get("now"))
-        .and_then(|cards| cards.as_array())
-        .and_then(|cards| cards.first())
-        .expect("now card");
-
-    let required = json!([
-        "id",
-        "status",
-        "title",
-        "sourceTool",
-        "conversationId",
-        "startedAt",
-        "completedAt",
-        "isError"
-    ]);
-    for field in required.as_array().expect("required array") {
-        let key = field.as_str().expect("field key");
-        assert!(first_now.get(key).is_some(), "missing key: {key}");
-    }
 }

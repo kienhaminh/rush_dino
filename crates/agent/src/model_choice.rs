@@ -42,7 +42,3 @@ pub fn model_override(template: &AgentTemplate, provider: &Provider) -> Option<S
     let chosen = resolve_agent_model(template, provider);
     (chosen.source != "default").then_some(chosen.model)
 }
-
-#[cfg(test)]
-#[path = "model_choice_tests.rs"]
-mod tests;

@@ -3,29 +3,30 @@ use super::pattern_registry::PatternRegistry;
 use std::sync::Arc;
 
 #[test]
-fn redacts_api_key_in_input() {
-    let registry = Arc::new(PatternRegistry::default());
-    let redactor = DataRedactor::new(registry);
-    let input =
-        "Run: curl -H 'Authorization: Bearer sk-abc123def456ghi789jkl012' https://api.openai.com";
-    let output = redactor.redact(input);
-    assert!(!output.contains("sk-abc123"));
-    assert!(output.contains("[REDACTED:api_key:sha256:"));
-    assert!(output.contains("https://api.openai.com"));
+fn redacts_secrets_and_keeps_surrounding_text() {
+    let redactor = DataRedactor::new(Arc::new(PatternRegistry::default()));
+    for (input, gone, placeholder, kept) in [
+        (
+            "Run: curl -H 'Authorization: Bearer sk-abc123def456ghi789jkl012' https://api.openai.com",
+            "sk-abc123",
+            "[REDACTED:api_key:sha256:",
+            &["https://api.openai.com"][..],
+        ),
+        (
+            "Config:\n-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIB...\n-----END RSA PRIVATE KEY-----\nDone",
+            "BEGIN RSA PRIVATE KEY",
+            "[REDACTED:private_key:sha256:",
+            &["Config:", "Done"][..],
+        ),
+    ] {
+        let output = redactor.redact(input);
+        assert!(!output.contains(gone), "{output}");
+        assert!(output.contains(placeholder), "{output}");
+        for text in kept {
+            assert!(output.contains(text), "{output}");
+        }
+    }
 }
-
-#[test]
-fn redacts_private_key_in_file_content() {
-    let registry = Arc::new(PatternRegistry::default());
-    let redactor = DataRedactor::new(registry);
-    let input = "Config:\n-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIB...\n-----END RSA PRIVATE KEY-----\nDone";
-    let output = redactor.redact(input);
-    assert!(!output.contains("BEGIN RSA PRIVATE KEY"));
-    assert!(output.contains("[REDACTED:private_key:sha256:"));
-    assert!(output.contains("Config:"));
-    assert!(output.contains("Done"));
-}
-
 #[test]
 fn preserves_text_without_secrets() {
     let registry = Arc::new(PatternRegistry::default());

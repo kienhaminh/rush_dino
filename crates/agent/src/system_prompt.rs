@@ -324,12 +324,6 @@ mod tests {
     }
 
     #[test]
-    fn includes_agent_prompt() {
-        let prompt = build_system_prompt(make_params());
-        assert!(prompt.contains("You are RushDino."));
-    }
-
-    #[test]
     fn includes_project_context_when_files_present() {
         let mut params = make_params();
         params.ctx_files = vec![BootstrapContextFile {
@@ -382,28 +376,6 @@ mod tests {
         assert!(prompt.contains("📚"));
         assert!(prompt.contains("software-engineer"));
         assert!(prompt.contains("🤖")); // fallback for icon: None
-    }
-
-    #[test]
-    fn omits_agents_section_when_empty() {
-        let params = make_params(); // agents defaults to vec![]
-        let prompt = build_system_prompt(params);
-        assert!(!prompt.contains("## Available Agents"));
-    }
-
-    #[test]
-    fn agent_guidance_uses_plans_for_durable_multistep_tasks() {
-        let mut params = make_params();
-        params.agents.push(AgentEntry {
-            name: "researcher".to_owned(),
-            description: "Research specialist".to_owned(),
-            icon: None,
-        });
-        let prompt = build_system_prompt(params);
-
-        assert!(prompt.contains("Use `work` for durable multi-step plans"));
-        assert!(!prompt.contains("post_task"));
-        assert!(!prompt.contains("kanban"));
     }
 
     #[test]

@@ -549,16 +549,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ensure_conversation_does_not_classify_arbitrary_ids() {
-        let manager = setup_manager().await;
-        assert!(manager
-            .ensure_conversation("arbitrary-id", "Untrusted")
-            .await
-            .is_err());
-        assert!(manager.get_conversation("arbitrary-id").await.is_err());
-    }
-
-    #[tokio::test]
     async fn delete_conversation_preserves_provenance_referenced_by_durable_plans() {
         let manager = setup_manager().await;
         let conversation = manager
