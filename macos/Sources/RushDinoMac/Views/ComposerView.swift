@@ -12,6 +12,8 @@ import UniformTypeIdentifiers
 struct ComposerView: View {
     @Bindable var store: AppStore
     var focused: FocusState<Bool>.Binding
+    /// The narrow side-panel chat: the model picker shrinks to its icon.
+    var compact = false
     @State private var showFileImporter = false
 
     private var canSend: Bool {
@@ -283,17 +285,19 @@ struct ComposerView: View {
                     if store.profileSwitchPending {
                         ProgressView().controlSize(.mini)
                     } else {
-                        Image(systemName: "sparkles")
+                        Image(systemName: compact ? "cpu" : "sparkles")
                     }
-                    Text(store.currentProfile?.providerTitle ?? "Model")
-                        .font(.system(size: Theme.secondary, weight: .medium))
-                        .lineLimit(1)
-                    Meta(text: store.currentProfile?.defaultModel ?? "")
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 9))
-                        .foregroundStyle(Theme.textMuted)
+                    if !compact {
+                        Text(store.currentProfile?.providerTitle ?? "Model")
+                            .font(.system(size: Theme.secondary, weight: .medium))
+                            .lineLimit(1)
+                        Meta(text: store.currentProfile?.defaultModel ?? "")
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 9))
+                            .foregroundStyle(Theme.textMuted)
+                    }
                 }
                 .foregroundStyle(Theme.text)
             }
@@ -302,7 +306,8 @@ struct ComposerView: View {
             .menuIndicator(.hidden)
             .controlSize(.small)
             .disabled(store.isSending || store.profileSwitchPending || !store.booted)
-            .help("Switch the chat model")
+            .help(compact ? "Model: \(store.currentProfile?.defaultModel ?? "none")" : "Switch the chat model")
+            .accessibilityLabel(compact ? "Model: \(store.currentProfile?.defaultModel ?? "none")" : "Switch the chat model")
         }
     }
 }

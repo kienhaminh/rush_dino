@@ -12,15 +12,12 @@ struct MainAgentChatPanel: View {
                 Spacer()
             }
             .padding(.horizontal, 16)
-            .frame(height: RootView.titleBarHeight)
-            .background(Theme.surface)
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
+            .frame(height: RootView.headerHeight)
             ChatView(store: store, compact: true)
                 .environment(\.accentYielded, true)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
         }
-        .background(Theme.surface)
     }
 }
 

@@ -61,7 +61,7 @@ struct ChatView: View {
                 .padding(.trailing, scrollerWidth)
                 .padding(.bottom, 8)
             }
-            ComposerView(store: store, focused: $composerFocused)
+            ComposerView(store: store, focused: $composerFocused, compact: compact)
                 .padding(.horizontal, gutter)
                 .padding(.trailing, scrollerWidth)
                 .padding(.bottom, 20)

@@ -29,7 +29,7 @@ struct SettingsSidebarView: View {
         }
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
-        .background(Theme.surface)
+        .background(Theme.chrome)
         .safeAreaInset(edge: .top, spacing: 0) {
             Color.clear.frame(height: RootView.titleBarHeight)
         }

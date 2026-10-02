@@ -21,9 +21,7 @@ struct DecisionsPanel: View {
                 Spacer()
             }
             .padding(.horizontal, 16)
-            .frame(height: RootView.titleBarHeight)
-            .background(Theme.surface)
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
+            .frame(height: RootView.headerHeight)
 
             if store.decisionCount == 0 {
                 VStack(spacing: 8) {
@@ -79,7 +77,6 @@ struct DecisionsPanel: View {
                 .clipped()
             }
         }
-        .background(Theme.surface)
     }
 
     /// The first card holds the panel's one accent; every later card yields it.
