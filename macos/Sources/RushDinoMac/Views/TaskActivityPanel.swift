@@ -16,9 +16,10 @@ struct TaskActivityPanel: View {
     private var timeline: CommandTimeline { inspector.timeline }
 
     var body: some View {
-        VStack(spacing: 0) {
+        PagePanel {
             toolbar
             Rectangle().fill(Theme.border).frame(height: 1)
+        } content: {
             HStack(spacing: 0) {
                 ExecutionTree(inspector: inspector)
                     .frame(width: 340)
@@ -62,10 +63,11 @@ struct TaskActivityPanel: View {
             Button {
                 Task { await inspector.refresh() }
             } label: {
-                Image(systemName: "arrow.clockwise")
+                AppIcon(.refresh, size: 16)
             }
             .buttonStyle(.icon)
             .hoverHint("Refresh")
+            .accessibilityLabel("Refresh executions")
             Button("Done") { store.taskActivityTarget = nil }
                 .keyboardShortcut(.cancelAction)
         }
@@ -127,8 +129,7 @@ private struct ExecutionRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                Image(systemName: node.kind == "script" ? "curlybraces" : "gearshape.2")
-                    .font(.system(size: 11))
+                AppIcon(node.kind == "script" ? .braces : .chip, size: 11)
                     .foregroundStyle(Theme.textMuted)
                 Text(executionTitle(node, check: check))
                     .font(.system(size: Theme.secondary, weight: .medium))
@@ -239,8 +240,7 @@ private struct VerificationList: View {
                 ForEach(runs.reversed()) { run in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
-                            Image(systemName: "checkmark.seal")
-                                .font(.system(size: 11))
+                            AppIcon(.checkCircle, size: 11)
                                 .foregroundStyle(Theme.textMuted)
                             Text(run.outcomeLabel).font(.system(size: Theme.secondary, weight: .medium))
                             Meta(text: String(run.id.suffix(8)))
@@ -311,10 +311,11 @@ private struct ExecutionDetail: View {
             VStack(alignment: .leading, spacing: 16) {
                 header
                 if [.unknown, .cleanupUnconfirmed].contains(node.lifecycle) {
-                    Label(
-                        "Owned processes may still be acting. Nothing is replayed automatically; an operator reconciles this outcome.",
-                        systemImage: "exclamationmark.triangle.fill"
-                    )
+                    Label {
+                        Text("Owned processes may still be acting. Nothing is replayed automatically; an operator reconciles this outcome.")
+                    } icon: {
+                        AppIcon(.warning, size: Theme.secondary)
+                    }
                     .font(.system(size: Theme.secondary))
                     .foregroundStyle(Theme.attention)
                 }
@@ -352,7 +353,7 @@ private struct ExecutionDetail: View {
                     spanID: inspector.inspection?.trace?.spanId ?? node.spanId
                 )
             } label: {
-                Label("Open trace", systemImage: "point.3.connected.trianglepath.dotted")
+                Label { Text("Open trace") } icon: { AppIcon(.plans, size: Theme.secondary) }
             }
             .controlSize(.small)
             .disabled((inspector.inspection?.trace?.traceId ?? node.traceId) == nil)
@@ -430,7 +431,7 @@ private struct ExecutionDetail: View {
                 ForEach(listed, id: \.self) { artifact in
                     let id = artifact["artifactId"]?.stringValue ?? ""
                     HStack(spacing: 8) {
-                        Image(systemName: "doc.text").foregroundStyle(Theme.textMuted)
+                        AppIcon(.doc, size: 16).foregroundStyle(Theme.textMuted)
                         Text(artifact["displayName"]?.stringValue ?? id)
                             .font(.system(size: Theme.secondary))
                         Meta(text: [

@@ -6,7 +6,7 @@ struct SegmentedControl<Value: Hashable>: View {
     @Binding var selection: Value
     let options: [Value]
     let title: (Value) -> String
-    var symbol: ((Value) -> String)?
+    var symbol: ((Value) -> AppIcon.Name)?
 
     @Environment(\.controlSize) private var controlSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -23,7 +23,7 @@ struct SegmentedControl<Value: Hashable>: View {
                     selection = option
                 } label: {
                     if let symbol {
-                        Label(title(option), systemImage: symbol(option))
+                        Label(title(option), icon: symbol(option))
                     } else {
                         Text(title(option))
                     }
@@ -36,11 +36,8 @@ struct SegmentedControl<Value: Hashable>: View {
         .background {
             KeyCap(
                 face: Theme.key,
-                highlight: Theme.keyHighlight,
-                lip: Theme.keyLip,
                 outline: Theme.borderStrong,
                 radius: metrics.radius,
-                depth: metrics.depth,
                 pressed: pressed || preview == .pressed
             )
             .matchedGeometryEffect(id: selection, in: puck, isSource: false)
@@ -55,7 +52,7 @@ struct SegmentedControl<Value: Hashable>: View {
 }
 
 extension SegmentedControl where Value: CaseIterable, Value.AllCases == [Value] {
-    init(_ label: String, selection: Binding<Value>, title: @escaping (Value) -> String, symbol: ((Value) -> String)? = nil) {
+    init(_ label: String, selection: Binding<Value>, title: @escaping (Value) -> String, symbol: ((Value) -> AppIcon.Name)? = nil) {
         self.init(label: label, selection: selection, options: Value.allCases, title: title, symbol: symbol)
     }
 }
@@ -81,8 +78,6 @@ private struct SegmentBody: View {
     @State private var hovering = false
 
     var body: some View {
-        let depth = metrics.depth
-        let pressed = configuration.isPressed || (selected && preview == .pressed)
         configuration.label
             .font(.system(size: metrics.font, weight: selected ? .semibold : .medium))
             .labelStyle(.titleAndIcon)
@@ -90,8 +85,6 @@ private struct SegmentBody: View {
             .foregroundStyle(selected || hovering ? Theme.text : Theme.textMuted)
             .padding(.horizontal, metrics.padding)
             .frame(maxWidth: .infinity, minHeight: metrics.height - 2)
-            .offset(y: selected && pressed ? depth : 0)
-            .padding(.bottom, depth)
             .opacity(isEnabled ? 1 : 0.45)
             .contentShape(Rectangle())
             .onHover { hovering = $0 }

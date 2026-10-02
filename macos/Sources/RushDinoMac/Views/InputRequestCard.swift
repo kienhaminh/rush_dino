@@ -5,6 +5,7 @@ import SwiftUI
 /// Submits values to `POST /api/input-requests/:id`.
 struct InputRequestCard: View {
     let request: InputRequest
+    let source: String
     /// `nil` cancels the request.
     let resolve: ([String: JSONValue]?) -> Void
 
@@ -14,24 +15,43 @@ struct InputRequestCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Eyebrow(text: "Input requested")
-            Text(request.spec.title).font(.system(size: Theme.secondary, weight: .semibold))
+            HStack(spacing: 8) {
+                AppIcon(.chat, size: 14).foregroundStyle(Theme.attentionFill)
+                Text("Input requested")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(Theme.textMuted)
+                Spacer(minLength: 8)
+                if source != "This chat" {
+                    Text(source)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.textSubtle)
+                        .lineLimit(1)
+                }
+            }
+            Text(request.spec.title)
+                .font(.system(size: 13, weight: .semibold))
             if let description = request.spec.description {
-                Text(description).font(.system(size: Theme.secondary))
+                Text(description)
+                    .lineSpacing(4)
+                    .font(.system(size: Theme.secondary))
+                    .foregroundStyle(Theme.textMuted)
             }
             ForEach(request.spec.fields) { field in
                 fieldView(field)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Spacer()
-                Button(request.spec.cancelLabel ?? "Cancel") { resolve(nil) }
+                Button(request.spec.cancelLabel ?? "Skip") { resolve(nil) }
+                    .buttonStyle(.ghost)
                 Button(request.spec.submitLabel ?? "Submit") { resolve(values) }
                     .buttonStyle(.primary)
                     .disabled(!isComplete)
             }
+            .controlSize(.regular)
+            .padding(.top, 2)
         }
-        .padding(16)
-        .card(fill: Theme.fill)
+        .padding(14)
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 14))
         .onAppear(perform: seedDefaults)
     }
 
@@ -39,18 +59,21 @@ struct InputRequestCard: View {
         VStack(alignment: .leading, spacing: 4) {
             if field.type != .boolean {
                 Text(field.label + (field.required ? " *" : ""))
-                    .font(.system(size: Theme.secondary, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Theme.textMuted)
             }
             switch field.type {
             case .text, .number:
                 if field.secret {
-                    SecureField(field.placeholder ?? "", text: textBinding(field.name))
+                    inputWell(SecureField(field.placeholder ?? "", text: textBinding(field.name)))
                 } else {
-                    TextField(field.placeholder ?? "", text: textBinding(field.name))
+                    inputWell(TextField(field.placeholder ?? "", text: textBinding(field.name)))
                 }
             case .textarea:
-                TextField(field.placeholder ?? "", text: textBinding(field.name), axis: .vertical)
-                    .lineLimit(3...8)
+                inputWell(
+                    TextField(field.placeholder ?? "", text: textBinding(field.name), axis: .vertical)
+                        .lineLimit(3...8)
+                )
             case .select:
                 MenuPicker(field.label, selection: textBinding(field.name), options: [""] + field.options.map(\.value)) { value in
                     value.isEmpty ? "Choose…" : field.options.first { $0.value == value }?.label ?? value
@@ -71,7 +94,18 @@ struct InputRequestCard: View {
                 Meta(text: description)
             }
         }
-        .textFieldStyle(.well)
+    }
+
+    private func inputWell<Field: View>(_ field: Field) -> some View {
+        field
+            .textFieldStyle(.plain)
+            .font(.system(size: 12.5))
+            .foregroundStyle(Theme.text, Theme.textSubtle)
+            .tint(Theme.accent)
+            .padding(.horizontal, 9)
+            .frame(minHeight: 32)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.borderStrong, lineWidth: 1))
     }
 
     private func textBinding(_ name: String) -> Binding<String> {

@@ -167,6 +167,7 @@ impl TelegramGateway {
                 return Ok(());
             }
         };
+        let feedback = self.start_feedback(&update, &run.id, true).await;
         self.mark_active(&update);
         if let Err(error) = storage::set_update_running(
             self.pool.as_ref(),
@@ -182,6 +183,7 @@ impl TelegramGateway {
         let run_id = run.id.clone();
         let run_token = self.current_token();
         tokio::spawn(async move {
+            let _feedback = feedback;
             gateway
                 .wait_new_run(
                     update,
@@ -298,6 +300,7 @@ impl TelegramGateway {
                 return Ok(());
             }
         };
+        let feedback = self.start_feedback(&update, &run.id, true).await;
         self.mark_active(&update);
         if let Err(error) = storage::set_update_running(
             self.pool.as_ref(),
@@ -313,6 +316,7 @@ impl TelegramGateway {
         let run_id = run.id.clone();
         let run_token = self.current_token();
         tokio::spawn(async move {
+            let _feedback = feedback;
             gateway
                 .wait_new_run(
                     update,
@@ -656,6 +660,11 @@ impl TelegramGateway {
                 return;
             }
         };
+        let _feedback = if initial.state.is_terminal() {
+            None
+        } else {
+            self.start_feedback(&update, &run_id, false).await
+        };
         if initial.state == rushdino_agent::RunState::AwaitingApproval {
             let token = self.current_token();
             self.enqueue_if_allowed(
@@ -788,7 +797,7 @@ impl TelegramGateway {
         .await
     }
 
-    async fn dispatch_admission(&self, update: &InboxRecord) -> Admission {
+    pub(super) async fn dispatch_admission(&self, update: &InboxRecord) -> Admission {
         let Ok((config, credentials)) = self.load_settings() else {
             return Admission::Paused;
         };

@@ -93,12 +93,14 @@ struct BreakdownPane: View {
 /// Cohort A and B side by side with B − A.
 struct ComparePane: View {
     @Bindable var store: AppStore
+    @Environment(\.workspaceContentWidth) private var contentWidth
+    private var narrow: Bool { contentWidth < 684 }
 
     private var analytics: TokenAnalytics { store.tokenAnalytics }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .top, spacing: 16) {
+            (narrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16)) : AnyLayout(HStackLayout(alignment: .top, spacing: 16))) {
                 CohortPicker(title: "Cohort A", store: store, filter: Binding(
                     get: { analytics.cohortA }, set: { analytics.cohortA = $0 }
                 ))
@@ -108,7 +110,10 @@ struct ComparePane: View {
             }
             if let comparison = analytics.comparison, let a = comparison.a?.figures,
                let b = comparison.b?.figures, let delta = comparison.delta {
-                CompareTable(a: a, b: b, delta: delta)
+                ScrollView(.horizontal) {
+                    CompareTable(a: a, b: b, delta: delta)
+                        .frame(minWidth: 520)
+                }
                 if let through = comparison.rolledUpThrough {
                     Meta(text: "Days through \(through) come from daily rollups; latency there is approximate.")
                 }

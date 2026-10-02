@@ -10,32 +10,39 @@ struct TelegramConversationView: View {
     @State private var loadError: String?
     @State private var loading = true
     @State private var historyRequestID = UUID()
+    @Environment(\.workspaceContentWidth) private var contentWidth
+    private var narrow: Bool { contentWidth < 580 }
 
     private var conversation: ConversationSummary? {
         store.conversations.first { $0.id == conversationID }
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: "paperplane.fill")
-                    .foregroundStyle(Theme.accent)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(conversation?.displayTitle ?? "Telegram")
-                        .font(.system(size: Theme.body, weight: .semibold))
-                    Meta(text: "Telegram · read-only history")
+        PagePanel {
+            (narrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))) {
+                HStack(spacing: 10) {
+                    AppIcon(.telegram)
+                        .foregroundStyle(Theme.accent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(conversation?.displayTitle ?? "Telegram")
+                            .font(.system(size: Theme.body, weight: .semibold))
+                            .lineLimit(1)
+                        Meta(text: "Telegram · read-only history")
+                    }
                 }
-                Spacer()
-                Button {
-                    store.openTelegramChannel()
-                } label: {
-                    Label("Manage connection", systemImage: "gearshape")
-                }
-                .controlSize(.small)
-                if store.decisionCount > 0 {
-                    Label("\(store.decisionCount) pending", systemImage: "hand.raised.fill")
-                        .font(.system(size: Theme.micro, weight: .medium))
-                        .foregroundStyle(Theme.attentionFill)
+                HStack(spacing: 10) {
+                    Spacer(minLength: 0)
+                    Button {
+                        store.openTelegramChannel()
+                    } label: {
+                        Label("Manage connection", icon: .settings)
+                    }
+                    .controlSize(.small)
+                    if store.decisionCount > 0 {
+                        Label("\(store.decisionCount) pending", icon: .hand)
+                            .font(.system(size: Theme.micro, weight: .medium))
+                            .foregroundStyle(Theme.attentionFill)
+                    }
                 }
             }
             .padding(.horizontal, 24)
@@ -43,9 +50,10 @@ struct TelegramConversationView: View {
 
             Rectangle().fill(Theme.border).frame(height: 1)
 
+        } content: {
             if let loadError, messages.isEmpty {
                 ContentUnavailableView {
-                    Label("Telegram history unavailable", systemImage: "exclamationmark.triangle")
+                    Label { Text("Telegram history unavailable") } icon: { AppIcon(.warning, size: 40) }
                 } description: {
                     Text(loadError)
                 } actions: {
@@ -56,9 +64,9 @@ struct TelegramConversationView: View {
             } else if loading && messages.isEmpty {
                 DinoLoader(label: "Loading conversation…")
             } else if messages.isEmpty {
-                ContentUnavailableView(
+                AppUnavailableView(
                     "No Telegram messages",
-                    systemImage: "bubble.left.and.bubble.right",
+                    icon: .chat,
                     description: Text("Messages from this conversation will appear here. Replies are sent by your Telegram bot.")
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -66,7 +74,7 @@ struct TelegramConversationView: View {
                 VStack(spacing: 0) {
                     if loadError != nil {
                         HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
+                            AppIcon(.warning)
                                 .foregroundStyle(Theme.attentionFill)
                             Text("History refresh failed. Showing the last loaded messages.")
                                 .font(.system(size: Theme.micro))

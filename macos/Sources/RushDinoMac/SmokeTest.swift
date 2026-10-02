@@ -8,7 +8,9 @@ enum SmokeTest {
     static func runAndExit() -> Never {
         let environment = ProcessInfo.processInfo.environment
         if environment["RUSHDINO_HERD_ARTIFACT_DIR"] == nil && environment["RUSHDINO_PAGES_ARTIFACT_DIR"] == nil
-            && environment["RUSHDINO_PROMPT_CACHE_ARTIFACT"] == nil {
+            && environment["RUSHDINO_PROMPT_CACHE_ARTIFACT"] == nil && environment["RUSHDINO_CHAT_ARTIFACT_DIR"] == nil
+            && environment["RUSHDINO_SETTINGS_ARTIFACT_DIR"] == nil
+            && environment["RUSHDINO_METRICS_CHARTS_ARTIFACT_DIR"] == nil {
             Task.detached { exit(await run()) }
             dispatchMain()
         }
@@ -23,10 +25,27 @@ enum SmokeTest {
         var backend: BackendProcess?
         defer { backend?.stop() }
         do {
+            if let directory = ProcessInfo.processInfo.environment["RUSHDINO_METRICS_CHARTS_ARTIFACT_DIR"] {
+                try await metricsChartsReview(directory)
+                return 0
+            }
+            if let directory = ProcessInfo.processInfo.environment["RUSHDINO_SETTINGS_ARTIFACT_DIR"] {
+                try await settingsReview(directory)
+                return 0
+            }
+            if ProcessInfo.processInfo.environment["RUSHDINO_CHAT_FLOW_ONLY"] == "1" {
+                try await launchRoundTrip()
+                return 0
+            }
+            if let directory = ProcessInfo.processInfo.environment["RUSHDINO_CHAT_ARTIFACT_DIR"] {
+                try await renderChatFidelity(directory)
+                return 0
+            }
             if ProcessInfo.processInfo.environment["RUSHDINO_PROMPT_CACHE_ARTIFACT"] != nil {
                 try await renderPromptCacheArtifact()
                 return 0
             }
+            try await renderPages()
             backend = try await BackendProcess.start()
             guard let backend else { return 1 }
             print("smoke: server healthy at \(backend.baseURL)")
@@ -63,7 +82,6 @@ enum SmokeTest {
             try await experimentsRoundTrip(api)
             try await machineRoundTrip(api)
             try await launchRoundTrip()
-            try await renderPages()
             return 0
         } catch {
             print("smoke: FAILED: \(error.localizedDescription)")
@@ -105,6 +123,11 @@ private func chatControlsRoundTrip(_ api: APIClient) async throws {
     let state = finished["state"]?.stringValue ?? "?"
     guard ["aborted", "failed", "completed"].contains(state) else {
         throw APIError(message: "chat: run not terminal after abort (\(state))")
+    }
+    let runs: ChatRunList = try await api.get("/api/sessions/\(APIClient.pathSegment(desktop))/runs?limit=100")
+    guard let saved = runs.items.first(where: { $0.id == runID }), saved.isTerminal,
+          saved.state == state, saved.traceId != nil else {
+        throw APIError(message: "chat: terminal run is missing its durable trace association")
     }
     print("smoke: chat stop ok (run \(runID) \(state))")
     try await traceRoundTrip(api, conversationID: desktop)
@@ -186,7 +209,7 @@ private func commandApprovalRoundTrip(_ api: APIClient) async throws {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
     let project = try await api.createProject(CreateProjectRequest(name: "Smoke Approvals", path: folder.path))
-    let conversationID = AppStore.defaultDesktopConversationID
+    let conversationID = ConversationSelection.desktopDefaultID
     guard let workspace = try await api.getProject(project.id).folders.first?.id else {
         throw APIError(message: "approvals: project has no folder")
     }

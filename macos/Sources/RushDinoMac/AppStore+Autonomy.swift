@@ -1,7 +1,7 @@
 import Foundation
 import RushDinoCore
 
-/// Kill switch, spend, auto-pause, and Epoch controls. One poll feeds every
+/// Kill switch, spend, auto-pause, and configuration notifications. One poll feeds every
 /// surface and the notification diff; the server has no event feed for these.
 extension AppStore {
     var killSwitchEngaged: Bool { killSwitch?.engaged == true }
@@ -38,6 +38,12 @@ extension AppStore {
             notifier.post(alert)
         }
         autonomySnapshot = snapshot
+        let conversationID = selectedConversationID
+        if conversationEpochID != nil,
+           let diff = try? await api.getPendingEpochDiff(conversationID: conversationID),
+           selectedConversationID == conversationID {
+            observeConversationChanges(conversationID, changed: !diff.empty)
+        }
     }
 
     func setKillSwitch(engaged: Bool) async {
@@ -118,23 +124,17 @@ extension AppStore {
         return true
     }
 
-    func applyPendingChanges() async {
-        guard let api, !epochRefreshPending else { return }
-        let conversationID = selectedConversationID
-        epochRefreshPending = true
-        defer { epochRefreshPending = false }
-        do {
-            let refresh = try await api.refreshEpoch(conversationID: conversationID)
-            guard selectedConversationID == conversationID else { return }
-            conversationEpochID = refresh.epochId
-            conversationPendingChanges = refresh.pendingChanges
-        } catch {
-            self.error = "Pending changes could not be applied: \(error.localizedDescription)"
-        }
+    func observeConversationChanges(_ detail: ConversationDetail) {
+        conversationEpochID = detail.epochId
+        let changed = detail.epochId != nil && detail.pendingChanges == true
+        observeConversationChanges(detail.id, changed: changed)
     }
 
-    func applyEpoch(_ detail: ConversationDetail) {
-        conversationEpochID = detail.epochId
-        conversationPendingChanges = detail.epochId != nil && detail.pendingChanges == true
+    private func observeConversationChanges(_ conversationID: String, changed: Bool) {
+        let previous = conversationChangesObserved.updateValue(changed, forKey: conversationID)
+        if previous == false && changed {
+            let title = conversations.first { $0.id == conversationID }?.title ?? "Conversation"
+            notifier.post(.configurationChanged(conversation: title))
+        }
     }
 }

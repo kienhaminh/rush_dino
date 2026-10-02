@@ -83,7 +83,7 @@ impl ProjectTeam {
             return Err(AppError::NotFound(format!("unknown Project: {project_id}")));
         }
         sqlx::query(
-            "INSERT INTO project_pm (project_id, agent_id, state) VALUES (?, ?, 'initializing') \
+            "INSERT INTO project_pm (project_id, agent_id, state) VALUES (?, ?, 'pending') \
              ON CONFLICT(project_id) DO NOTHING",
         )
         .bind(project_id)
@@ -114,7 +114,7 @@ impl ProjectTeam {
 
         if assignment.get::<String, _>("state") == "failed" {
             sqlx::query(
-                "UPDATE project_pm SET state = 'initializing', error = NULL, updated_at = CURRENT_TIMESTAMP WHERE project_id = ?",
+                "UPDATE project_pm SET state = 'pending', error = NULL, updated_at = CURRENT_TIMESTAMP WHERE project_id = ?",
             )
             .bind(project_id)
             .execute(&mut *tx)

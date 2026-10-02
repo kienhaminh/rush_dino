@@ -93,6 +93,27 @@ cannot approve those actions.
 When the assistant needs an answer or approval, it sends a notice to Telegram.
 Open Decisions in the app to respond; each request identifies its conversation.
 
+## Typing and reactions
+
+The bot acknowledges an accepted request with a 👍 reaction to its incoming
+message. This confirms receipt, not agreement or successful completion. While
+the agent is actively running, the bot sends Telegram's typing status and
+refreshes it every four seconds. Queued requests and requests waiting for
+approval or input do not keep displaying typing. Telegram clears the status
+when a reply arrives or after its short expiry.
+
+These effects apply to authorized private chats and directly addressed messages
+in allowed groups, with typing routed to the originating topic. Passive group
+observations and unsolicited selective turns stay quiet. Replayed updates do
+not start a new acknowledgement; recovery can resume typing for an active run.
+
+Effects are temporary and best effort. Unsupported reactions, missing chat
+permissions, network errors and rate limits do not fail the request or hold up
+its reply. Feedback requests have a two-second timeout, and feedback respects
+Telegram's rate-limit delay. Disabling the gateway, revoking access or changing
+the bot connection prevents further effects from that connection. Effects are
+not stored as chat messages or counted as replies in channel metrics.
+
 ## Channel metrics
 
 **Channels → Telegram → Overview** shows activity for the last 24 hours, 7 days
@@ -150,6 +171,7 @@ cargo test -p rushdino-server --test it telegram_gateway:: -- --nocapture
 cargo test -p rushdino-server --test it telegram_groups:: -- --nocapture
 cargo test -p rushdino-server --test it telegram_pairing:: -- --nocapture
 cargo test -p rushdino-server --test it channel_metrics:: -- --nocapture
+cargo test -p rushdino-server --test it telegram_feedback:: -- --nocapture
 ```
 
 The scenario uses local Telegram and model fixtures, real server composition
@@ -166,3 +188,6 @@ are excluded from transcripts and model requests.
 The metrics scenario writes `target/tmp/channel_metrics.json`, covering channel
 and topic scope, date ranges, logical reply delivery, policy silence, current
 backlogs, cache pricing, unpriced usage and legacy timing coverage.
+The feedback scenario writes `target/tmp/telegram_feedback.json`, covering
+typing and acknowledgement routing, lifecycle, rate limits and reply delivery
+when optional feedback is unavailable.

@@ -6,6 +6,8 @@ import SwiftUI
 struct ProjectSpecsSection: View {
     @Bindable var store: AppStore
     let projectID: String
+    var limit: Int? = nil
+    var onShowAll: (() -> Void)? = nil
 
     @State private var error: String?
     @State private var reviewing: SpecSummary?
@@ -18,6 +20,11 @@ struct ProjectSpecsSection: View {
         specs.sorted { (rank($0), $0.slug) < (rank($1), $1.slug) }
     }
 
+    private var visibleSpecs: [SpecSummary] {
+        guard let limit else { return ordered }
+        return Array(ordered.prefix(limit))
+    }
+
     private func rank(_ spec: SpecSummary) -> Int {
         spec.awaitsApproval ? 0 : spec.retired ? 2 : 1
     }
@@ -27,6 +34,11 @@ struct ProjectSpecsSection: View {
             HStack {
                 SectionTitle(text: "Specs", count: specs.isEmpty ? nil : specs.count)
                 Spacer()
+                if let onShowAll, visibleSpecs.count < specs.count {
+                    Button("View all", action: onShowAll)
+                        .buttonStyle(.ghost)
+                        .controlSize(.small)
+                }
                 Button("Generate Specs", action: generate)
                     .controlSize(.small)
                     .disabled(project == nil || store.projectCommandPending)
@@ -43,7 +55,7 @@ struct ProjectSpecsSection: View {
                     .foregroundStyle(Theme.textMuted)
             } else {
                 VStack(spacing: 0) {
-                    ForEach(Array(ordered.enumerated()), id: \.element.id) { index, spec in
+                    ForEach(Array(visibleSpecs.enumerated()), id: \.element.id) { index, spec in
                         if index > 0 { Rectangle().fill(Theme.border).frame(height: 1) }
                         SpecRow(spec: spec) { reviewing = spec }
                     }
@@ -100,8 +112,7 @@ private struct SpecRow: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: 10) {
-                Image(systemName: "doc.text")
-                    .font(.system(size: Theme.secondary))
+                AppIcon(.doc, size: Theme.secondary)
                     .foregroundStyle(Theme.textMuted)
                 Text(spec.title)
                     .font(.system(size: Theme.secondary, weight: .medium))
@@ -159,10 +170,10 @@ private struct SpecReviewSheet: View {
                     .font(.system(size: 16, weight: .semibold))
                 Spacer()
                 Button(action: close) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .semibold))
+                    AppIcon(.x, size: 12)
                 }
                 .buttonStyle(.icon)
+                .accessibilityLabel("Close")
                 .hoverHint("Close")
             }
             .padding(.horizontal, 20)

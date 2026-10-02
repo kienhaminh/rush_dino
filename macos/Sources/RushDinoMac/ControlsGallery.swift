@@ -14,8 +14,8 @@ struct ControlsGallery: View {
                 stateRow("Primary") { Button("Save changes") {}.buttonStyle(.primary) }
                 stateRow("Secondary") { Button("Cancel") {} }
                 stateRow("Destructive") { Button("Delete…", role: .destructive) {} }
-                stateRow("Ghost") { Button("Refresh", systemImage: "arrow.clockwise") {}.buttonStyle(.ghost) }
-                stateRow("Icon") { Button("Settings", systemImage: "gearshape") {}.labelStyle(.iconOnly).buttonStyle(.icon) }
+                stateRow("Ghost") { Button("Refresh", icon: .refresh) {}.buttonStyle(.ghost) }
+                stateRow("Icon") { Button("Settings", icon: .settings) {}.labelStyle(.iconOnly).buttonStyle(.icon) }
                 stateRow("Link") { Button("Show all") {}.buttonStyle(.textLink) }
                 sizeRow("Sizes") { size in
                     HStack(spacing: 8) {
@@ -30,15 +30,15 @@ struct ControlsGallery: View {
                             $0 == "all" ? "All sources" : $0.capitalized
                         }
                         .fixedSize()
-                        Button {} label: { Image(systemName: "plus") }.buttonStyle(.secondarySquare)
-                        Button {} label: { Image(systemName: "arrow.up").fontWeight(.bold) }.buttonStyle(.primarySquare)
+                        Button {} label: { AppIcon(.plus) }.buttonStyle(.secondarySquare)
+                        Button {} label: { AppIcon(.up) }.buttonStyle(.primarySquare)
                     }
                 }
                 row("On a card") {
                     HStack(spacing: 8) {
-                        Button("Add member", systemImage: "plus") {}.buttonStyle(.primary)
+                        Button("Add member", icon: .plus) {}.buttonStyle(.primary)
                         Button("Browse…") {}
-                        Button("Refresh", systemImage: "arrow.clockwise") {}.labelStyle(.iconOnly).buttonStyle(.icon)
+                        Button("Refresh", icon: .refresh) {}.labelStyle(.iconOnly).buttonStyle(.icon)
                     }
                     .padding(16)
                     .card(fill: Theme.surface)
@@ -67,7 +67,7 @@ struct ControlsGallery: View {
                 stateRow("On") { Toggle("web_search", isOn: .constant(true)).toggleStyle(.tickBox) }
             }
             section("Segmented") {
-                row("Text") { Segmented(options: ["Overview", "Breakdown", "Compare", "Epochs"], selected: "Compare") }
+                row("Text") { Segmented(options: ["Overview", "Breakdown", "Compare", "Changes"], selected: "Compare") }
                 row("Symbols") {
                     SegmentedControl("View mode", selection: .constant(HerdViewMode.grid), title: \.title, symbol: \.symbol)
                         .controlSize(.small)
@@ -97,7 +97,7 @@ struct ControlsGallery: View {
                         .frame(width: 360)
                         VStack(alignment: .leading, spacing: 12) {
                             DinoAvatar(size: 56)
-                            Button("Add member", systemImage: "plus") {}.buttonStyle(.primary)
+                            Button("Add member", icon: .plus) {}.buttonStyle(.primary)
                             Text("A link to the trace").foregroundStyle(Theme.accentText)
                         }
                     }

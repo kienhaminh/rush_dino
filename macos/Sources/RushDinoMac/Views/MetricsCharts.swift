@@ -14,7 +14,7 @@ enum MetricsPalette {
     }
 }
 
-/// Chart cards for one metrics report; laid out by the parent grid.
+/// Charts for one metrics report; laid out by the parent grid.
 struct MetricsCharts: View {
     let report: MetricsResponse
 
@@ -39,34 +39,6 @@ struct MetricsCharts: View {
                 "Cached input": Theme.sky,
                 "Input": Theme.accent,
                 "Output": Theme.amber,
-            ])
-            .timeAxis(hourly: hourly)
-        }
-
-        ChartCard(title: "Activity", empty: points.allSatisfy { $0.activityTotal == 0 }) {
-            Chart {
-                ForEach(points) { point in
-                    ForEach(point.activitySeries, id: \.name) { series in
-                        LineMark(
-                            x: .value("Time", point.date, unit: unit),
-                            y: .value("Count", series.value)
-                        )
-                        .foregroundStyle(by: .value("Series", series.name))
-                        .interpolationMethod(.monotone)
-                        PointMark(
-                            x: .value("Time", point.date, unit: unit),
-                            y: .value("Count", series.value)
-                        )
-                        .foregroundStyle(by: .value("Series", series.name))
-                        .symbolSize(series.value > 0 ? 18 : 0)
-                    }
-                }
-            }
-            .chartForegroundStyleScale([
-                "LLM calls": Theme.sky,
-                "Runs": Theme.accent,
-                "Tool calls": Theme.amber,
-                "Failures": Theme.danger,
             ])
             .timeAxis(hourly: hourly)
         }
@@ -102,6 +74,34 @@ struct MetricsCharts: View {
                     }
                 }
             }
+            .timeAxis(hourly: hourly)
+        }
+
+        ChartCard(title: "Activity", empty: points.allSatisfy { $0.activityTotal == 0 }) {
+            Chart {
+                ForEach(points) { point in
+                    ForEach(point.activitySeries, id: \.name) { series in
+                        LineMark(
+                            x: .value("Time", point.date, unit: unit),
+                            y: .value("Count", series.value)
+                        )
+                        .foregroundStyle(by: .value("Series", series.name))
+                        .interpolationMethod(.monotone)
+                        PointMark(
+                            x: .value("Time", point.date, unit: unit),
+                            y: .value("Count", series.value)
+                        )
+                        .foregroundStyle(by: .value("Series", series.name))
+                        .symbolSize(series.value > 0 ? 18 : 0)
+                    }
+                }
+            }
+            .chartForegroundStyleScale([
+                "LLM calls": Theme.sky,
+                "Runs": Theme.accent,
+                "Tool calls": Theme.amber,
+                "Failures": Theme.danger,
+            ])
             .timeAxis(hourly: hourly)
         }
 
@@ -141,33 +141,109 @@ struct MetricsCharts: View {
             colors: MetricsPalette.status
         )
 
-        ChartCard(title: "Top tools", empty: report.tools.isEmpty) {
-            Chart {
-                ForEach(report.tools) { tool in
-                    BarMark(
-                        x: .value("Calls", tool.calls - tool.errors),
-                        y: .value("Tool", tool.name),
-                        height: .fixed(10)
-                    )
-                    .foregroundStyle(by: .value("Result", "OK"))
-                    BarMark(
-                        x: .value("Calls", tool.errors),
-                        y: .value("Tool", tool.name),
-                        height: .fixed(10)
-                    )
-                    .foregroundStyle(by: .value("Result", "Error"))
-                    .annotation(position: .trailing) {
-                        Meta(text: tool.avgDurationMs.map { MetricsFormat.duration($0) } ?? "")
+        MetricsBreakdownCharts(report: report)
+    }
+}
+
+struct MetricsBreakdownCharts: View {
+    let report: MetricsResponse
+
+    var body: some View {
+        MetricsBarList(title: "Top tools", rows: report.tools.map {
+            MetricsBarList.Row(label: $0.name, count: $0.calls, errors: $0.errors,
+                              duration: $0.avgDurationMs, color: Theme.success)
+        }, toolMetrics: true)
+        breakdown("Plans by state", report.planStates)
+        breakdown("Automation runs", report.cronStatuses)
+        breakdown("Server log levels", report.logLevels)
+    }
+
+    private func breakdown(_ title: String, _ items: [LabelCount]) -> some View {
+        MetricsBarList(title: title, rows: items.map {
+            MetricsBarList.Row(label: $0.label, count: $0.count, color: MetricsPalette.status($0.label))
+        })
+    }
+}
+
+private struct MetricsBarList: View {
+    struct Row: Identifiable {
+        let label: String
+        let count: Int
+        var errors: Int = 0
+        var duration: Double?
+        let color: Color
+        var id: String { label }
+    }
+
+    let title: String
+    let rows: [Row]
+    var toolMetrics = false
+
+    private var maximum: Double { Double(max(1, rows.map(\.count).max() ?? 0)) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionTitle(text: title)
+            if rows.isEmpty {
+                Meta(text: "No activity in this range.")
+                    .padding(.vertical, 16)
+            } else {
+                if toolMetrics {
+                    HStack(spacing: 10) {
+                        legend("OK", Theme.success)
+                        legend("Error", Theme.danger)
                     }
                 }
+                ForEach(rows) { row in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(row.label)
+                                .font(.system(size: Theme.secondary))
+                                .foregroundStyle(Theme.text)
+                                .lineLimit(2)
+                                .truncationMode(.middle)
+                                .help(row.label)
+                            Spacer(minLength: 4)
+                            Meta(text: toolMetrics ? "\(row.count.formatted()) \(row.count == 1 ? "call" : "calls")" : row.count.formatted())
+                                .fixedSize()
+                        }
+                        HStack(spacing: 8) {
+                            GeometryReader { geometry in
+                                HStack(spacing: 0) {
+                                    Rectangle().fill(row.color)
+                                        .frame(width: geometry.size.width * Double(max(0, row.count - row.errors)) / maximum)
+                                    Rectangle().fill(Theme.danger)
+                                        .frame(width: geometry.size.width * Double(min(row.count, row.errors)) / maximum)
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: 2))
+                            }
+                            .frame(height: 8)
+                            if toolMetrics {
+                                Meta(text: row.duration.map { "avg \(MetricsFormat.duration($0))" } ?? "avg —")
+                                    .frame(width: 82, alignment: .trailing)
+                            }
+                        }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(row.label)
+                    .accessibilityValue(accessibilityValue(row))
+                }
             }
-            .chartForegroundStyleScale(["OK": Theme.success, "Error": Theme.danger])
-            .darkAxes()
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 
-        BreakdownCard(title: "Plans by state", items: report.planStates)
-        BreakdownCard(title: "Automation runs", items: report.cronStatuses)
-        BreakdownCard(title: "Server log levels", items: report.logLevels)
+    private func legend(_ label: String, _ color: Color) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(label).font(.system(size: Theme.micro)).foregroundStyle(Theme.textMuted)
+        }
+    }
+
+    private func accessibilityValue(_ row: Row) -> String {
+        guard toolMetrics else { return row.count.formatted() }
+        let duration = row.duration.map { ", average \(MetricsFormat.duration($0))" } ?? ""
+        return "\(row.count) \(row.count == 1 ? "call" : "calls"), \(row.errors) \(row.errors == 1 ? "error" : "errors")\(duration)"
     }
 }
 
@@ -235,9 +311,7 @@ private struct ChartCard<Content: View>: View {
                 content
             }
         }
-        .frame(height: 240, alignment: .top)
-        .padding(16)
-        .card(fill: Theme.surface)
+        .frame(height: 260, alignment: .top)
     }
 }
 
@@ -291,44 +365,7 @@ private struct DonutCard: View {
     }
 }
 
-private struct BreakdownCard: View {
-    let title: String
-    let items: [LabelCount]
-
-    var body: some View {
-        ChartCard(title: title, empty: items.isEmpty) {
-            Chart(items) { item in
-                BarMark(
-                    x: .value("Count", item.count),
-                    y: .value("Label", item.label),
-                    height: .fixed(14)
-                )
-                .foregroundStyle(MetricsPalette.status(item.label))
-                .cornerRadius(3)
-                .annotation(position: .trailing) { Meta(text: "\(item.count)") }
-            }
-            .darkAxes()
-        }
-    }
-}
-
 private extension View {
-    func darkAxes() -> some View {
-        self
-            .chartXAxis {
-                AxisMarks { _ in
-                    AxisGridLine().foregroundStyle(Theme.border)
-                    AxisValueLabel().foregroundStyle(Theme.textMuted)
-                }
-            }
-            .chartYAxis {
-                AxisMarks { _ in
-                    AxisValueLabel().foregroundStyle(Theme.text)
-                }
-            }
-            .chartLegend(position: .top, alignment: .leading)
-    }
-
     func timeAxis(hourly: Bool) -> some View {
         self
             .chartXAxis {

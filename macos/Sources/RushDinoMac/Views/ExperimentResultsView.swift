@@ -12,7 +12,11 @@ struct ExperimentResultsView: View {
         VStack(alignment: .leading, spacing: 20) {
             SectionTitle(text: "Results")
             ForEach(results.inputs.reversed()) { input in
-                InputResultsCard(store: store, input: input)
+                InputResultsCard(
+                    store: store,
+                    input: input,
+                    initiallyExpanded: input.id == results.inputs.last?.id
+                )
             }
         }
     }
@@ -21,37 +25,86 @@ struct ExperimentResultsView: View {
 private struct InputResultsCard: View {
     let store: AppStore
     let input: InputResults
+    let initiallyExpanded: Bool
+    @Environment(\.workspaceContentWidth) private var contentWidth
+    @State private var expanded = false
+    private var narrow: Bool { contentWidth < 1050 }
 
     private var model: Experiments { store.experiments }
     private var verdict: VerdictState { model.verdict(for: input) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(input.input.input)
-                .font(.system(size: Theme.body, weight: .semibold))
-                .lineLimit(3)
-                .textSelection(.enabled)
-            ScrollView(.horizontal) {
-                HStack(alignment: .top, spacing: 12) {
-                    ForEach(input.variants) { variant in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(variant.name).font(.system(size: Theme.secondary, weight: .semibold))
-                            ForEach(variant.trials) { TrialColumn(store: store, input: input, result: $0) }
+        DisclosureGroup(isExpanded: $expanded) {
+            VStack(alignment: .leading, spacing: 12) {
+                ScrollView(.horizontal) {
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(input.variants) { variant in
+                            VStack(alignment: .leading, spacing: 8) {
+                                variantHeading(variant)
+                                ForEach(variant.trials) { TrialColumn(store: store, input: input, result: $0) }
+                            }
+                            .frame(width: 320, alignment: .topLeading)
                         }
-                        .frame(width: 320, alignment: .topLeading)
                     }
                 }
+                verdictControls
+                judgements
+                outcome
             }
-            verdictControls
-            judgements
-            outcome
+            .padding(.top, 10)
+        } label: {
+            HStack(spacing: 8) {
+                Text(input.input.input)
+                    .font(.system(size: Theme.secondary, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .foregroundStyle(Theme.text)
+                Spacer(minLength: 8)
+                StatusBadge(text: verdictLabel, tone: verdictTone)
+                if let projectID = input.input.projectId {
+                    Meta(text: projectID).lineLimit(1)
+                }
+                Meta(text: input.input.createdAt)
+                    .lineLimit(1)
+            }
         }
         .padding(16)
         .card(fill: Theme.surface)
+        .onAppear { if initiallyExpanded { expanded = true } }
+    }
+
+    private func variantHeading(_ variant: InputVariantResults) -> some View {
+        let completed = variant.trials.filter { $0.trial.status == .completed }
+        let meanCost = completed.isEmpty ? nil : Double(completed.reduce(0) { $0 + $1.figures.costMicroUsd })
+            / Double(completed.count) / 1_000_000
+        return HStack(alignment: .firstTextBaseline, spacing: 7) {
+            Text(variant.name)
+                .font(.system(size: Theme.secondary, weight: .semibold))
+                .lineLimit(1)
+            Spacer(minLength: 2)
+            if !variant.trials.isEmpty {
+                Meta(text: "\(completed.count) of \(variant.trials.count) · "
+                     + (meanCost.map(MetricsFormat.cost) ?? "no completed cost"))
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private var verdictLabel: String {
+        guard let verdict = input.verdict else { return "No verdict yet" }
+        if verdict.tie { return "Tie" }
+        if let winner = verdict.winnerVariantId,
+           let variant = input.variants.first(where: { $0.variantId == winner }) { return "Winner · \(variant.name)" }
+        return "Verdict recorded"
+    }
+
+    private var verdictTone: Tone {
+        guard let verdict = input.verdict else { return .neutral }
+        return verdict.winnerTrialId != nil ? .success : .neutral
     }
 
     private var verdictControls: some View {
-        HStack(spacing: 12) {
+        (narrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))) {
             Toggle("Tie", isOn: Binding(
                 get: { verdict.tie },
                 set: { _ in model.updateVerdict(input.id) { $0.toggleTie() } }
@@ -66,7 +119,7 @@ private struct InputResultsCard: View {
                 Task { if let api = store.api { _ = await model.saveVerdict(input.id, api: api) } }
             }
             .disabled(!verdict.canSave || verdict.matches(input.verdict) || model.busy.contains(input.id))
-            Spacer()
+            if !narrow { Spacer() }
             Button("Blind judge") {
                 Task { if let api = store.api { await model.judge(input.id, api: api) } }
             }
@@ -89,9 +142,10 @@ private struct InputResultsCard: View {
                             .font(.system(size: Theme.secondary))
                         if let reason = judgement.reason { Meta(text: reason).lineLimit(1) }
                         if judgement.flag != nil { Meta(text: "shares a Variant's model").foregroundStyle(Theme.attention) }
-                        Button { store.openMetricsTrace(judgement.traceId) } label: { Image(systemName: "point.3.connected.trianglepath.dotted") }
+                        Button { store.openMetricsTrace(judgement.traceId) } label: { AppIcon(.trace) }
                             .buttonStyle(.icon)
                             .hoverHint("Open the judge's trace")
+                            .accessibilityLabel("Open the judge's trace")
                     }
                 }
             }
@@ -181,26 +235,41 @@ private struct TrialColumn: View {
                     .font(.system(size: Theme.micro, weight: .semibold))
                     .foregroundStyle(trial.status == .completed ? Theme.success : Theme.textMuted)
                 Spacer()
-                Button { model.updateVerdict(input.id) { $0.pickWinner(trial) } } label: {
-                    Image(systemName: verdict.winnerTrialId == trial.id ? "trophy.fill" : "trophy")
-                }
+                Button { model.updateVerdict(input.id) { $0.pickWinner(trial) } } label: { AppIcon(.trophy) }
                 .disabled(!VerdictState.canWin(trial))
                 .hoverHint("Winner")
+                .accessibilityLabel(verdict.winnerTrialId == trial.id ? "Selected winner" : "Select as winner")
+                .foregroundStyle(verdict.winnerTrialId == trial.id ? Theme.success : Theme.textMuted)
+                .overlay {
+                    if verdict.winnerTrialId == trial.id {
+                        RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.borderStrong, lineWidth: 1)
+                    }
+                }
+                .accessibilityValue(verdict.winnerTrialId == trial.id ? "Selected" : "Not selected")
                 Button { model.updateVerdict(input.id) { $0.toggleRejected(trial.id) } } label: {
-                    Image(systemName: verdict.rejected.contains(trial.id) ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                    AppIcon(.thumbsDown)
                 }
                 .hoverHint("Unwanted output")
+                .accessibilityLabel(verdict.rejected.contains(trial.id) ? "Remove unwanted output mark" : "Mark as unwanted output")
+                .foregroundStyle(verdict.rejected.contains(trial.id) ? Theme.danger : Theme.textMuted)
+                .overlay {
+                    if verdict.rejected.contains(trial.id) {
+                        RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.borderStrong, lineWidth: 1)
+                    }
+                }
+                .accessibilityValue(verdict.rejected.contains(trial.id) ? "Selected" : "Not selected")
                 Button { store.openMetricsTrace(trial.traceId) } label: {
-                    Image(systemName: "point.3.connected.trianglepath.dotted")
+                    AppIcon(.trace)
                 }
                 .hoverHint("Open the Trial's trace")
+                .accessibilityLabel("Open the Trial's trace")
             }
             .buttonStyle(.icon)
             if let output = trial.output {
                 Text(output)
                     .font(.system(size: Theme.secondary))
                     .textSelection(.enabled)
-                    .lineLimit(12)
+                    .lineLimit(4)
             } else if let refusal = trial.workspaceRefusal {
                 Meta(text: refusal.summary).foregroundStyle(Theme.danger)
             } else if let error = trial.error {

@@ -11,14 +11,14 @@ struct ToolQualityMetricsCard: View {
             Text("Execution outcomes and purpose estimates are separate. Jev estimates use redacted excerpts and do not prove task correctness.")
                 .font(.system(size: Theme.secondary))
                 .foregroundStyle(Theme.textMuted)
-            HStack(spacing: 24) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), alignment: .leading)], alignment: .leading, spacing: 12) {
                 summary("Observed calls", quality.recordedCalls)
                 summary("Completed", quality.completedCalls)
                 summary("Jev assessed", quality.judgedCalls)
                 summary("Repeated arguments", quality.repeatedCalls)
             }
             if quality.judgedCalls > 0 {
-                HStack(spacing: 24) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), alignment: .leading)], alignment: .leading, spacing: 12) {
                     summary("Likely unrelated tool", quality.likelyIrrelevant)
                     summary("Likely mismatched arguments", quality.likelyArgumentMismatch)
                     summary("Likely unhelpful result", quality.likelyUnhelpful)
@@ -34,7 +34,7 @@ struct ToolQualityMetricsCard: View {
                 Text(quality.judgeStatuses.map { "\(judgeLabel($0.label)): \($0.count)" }.joined(separator: " · "))
                     .font(.system(size: Theme.micro)).foregroundStyle(Theme.textMuted)
             }
-            HStack(alignment: .top, spacing: 24) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 24, alignment: .topLeading)], alignment: .leading, spacing: 16) {
                 groups("By tool", quality.byTool)
                 groups("By agent", quality.byAgent)
                 groups("By selection source", quality.bySource)

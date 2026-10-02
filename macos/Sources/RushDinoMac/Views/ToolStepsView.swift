@@ -32,8 +32,7 @@ struct ToolStepsView: View {
                 withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() }
             } label: {
                 HStack(spacing: 7) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
+                    AppIcon(.chevR, size: 9)
                         .foregroundStyle(Theme.textMuted)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                         .frame(width: 10)
@@ -133,11 +132,11 @@ private struct StepRow: View {
         case .running where live:
             ProgressView().controlSize(.mini)
         case .running:
-            Mark(text: "–", color: Theme.textMuted)
+            AppIcon(.minus, size: 11).foregroundStyle(Theme.textMuted)
         case .done:
-            Mark(text: "✓", color: Theme.success)
+            AppIcon(.check, size: 11).foregroundStyle(Theme.success)
         case .failed:
-            Mark(text: "✕", color: Theme.danger)
+            AppIcon(.x, size: 11).foregroundStyle(Theme.danger)
         }
     }
 
@@ -153,17 +152,6 @@ private struct StepRow: View {
         .padding(10)
         .card(fill: Theme.fill)
         .padding(.leading, 26)
-    }
-}
-
-private struct Mark: View {
-    let text: String
-    let color: Color
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: Theme.micro, weight: .semibold, design: .monospaced))
-            .foregroundStyle(color)
     }
 }
 

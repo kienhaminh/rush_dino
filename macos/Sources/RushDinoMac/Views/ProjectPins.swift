@@ -17,9 +17,10 @@ struct ProjectPinsSection: View {
                 SectionTitle(text: "Pinned")
                 if let pins { Meta(text: "~\(pins.estimatedTokens) of \(pins.capTokens) tokens") }
                 Spacer()
-                Button { choose() } label: { Image(systemName: "pin") }
+                Button { choose() } label: { AppIcon(.pin, size: 16) }
                     .buttonStyle(.icon)
                     .hoverHint("Pin a Library file")
+                    .accessibilityLabel("Pin a Library file")
             }
             if let error {
                 Text(error)
@@ -31,8 +32,7 @@ struct ProjectPinsSection: View {
                     ForEach(Array(items.enumerated()), id: \.element) { index, path in
                         if index > 0 { Rectangle().fill(Theme.border).frame(height: 1) }
                         HStack(spacing: 10) {
-                            Image(systemName: "pin.fill")
-                                .font(.system(size: Theme.micro))
+                            AppIcon(.pin, size: 12)
                                 .foregroundStyle(Theme.accentText)
                             Text(path)
                                 .font(.system(size: Theme.micro, design: .monospaced))
@@ -41,10 +41,11 @@ struct ProjectPinsSection: View {
                                 .truncationMode(.middle)
                             Spacer(minLength: 8)
                             Button { unpin(path) } label: {
-                                Image(systemName: "xmark").font(.system(size: Theme.micro))
+                                AppIcon(.x, size: 12)
                             }
                             .buttonStyle(.icon)
                             .controlSize(.mini)
+                            .accessibilityLabel("Unpin \(path)")
                             .hoverHint("Unpin")
                         }
                         .padding(.horizontal, 14)

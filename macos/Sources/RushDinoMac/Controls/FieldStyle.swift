@@ -21,7 +21,7 @@ private struct WellField<Content: View>: View {
             .foregroundStyle(Theme.text, Theme.textSubtle)
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
-            .frame(minHeight: metrics.height + metrics.depth)
+            .frame(minHeight: metrics.height)
             .fieldWell(focused: focused, radius: metrics.radius)
     }
 }

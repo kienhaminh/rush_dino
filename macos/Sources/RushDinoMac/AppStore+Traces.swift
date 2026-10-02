@@ -46,14 +46,6 @@ extension AppStore {
         }
     }
 
-    /// Polls until the stopped turn's trace id is persisted, for up to 3 s.
-    func adoptStoppedTurnTraceID() async {
-        for _ in 0..<10 {
-            guard let last = messages.last, last.role != .user, last.traceId == nil else { return }
-            await reloadMetrics()
-            try? await Task.sleep(for: .milliseconds(300))
-        }
-    }
 }
 
 /// State of one open trace panel: the recent-traces list, the selected

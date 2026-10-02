@@ -18,11 +18,11 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     guard store.selectedConversationID == main else { throw APIError(message: "main chat: launch selected another session") }
     try await waitForHandoff(store) { store.socket != nil && !store.historyLoading }
 
+    let navigationSocket = store.socket
     let selections: [Selection] = Destination.sections.map { .workspace($0) } + [.settings, .telegramChannel, .workspace(.chat)]
     var screens: [JSONValue] = []
     for (index, selection) in selections.enumerated() {
         store.selection = selection
-        store.agentChatVisible = false
         let prompt = selection == .workspace(.machine) ? AppStore.machineReviewPrompt : "Main chat request \(index)"
         store.askInMainChat(prompt)
         try await waitForHandoff(store) {
@@ -30,8 +30,9 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
         }
         let history = try await api.getConversation(main)
         guard store.selection == selection, store.selectedConversationID == main,
-              store.showsChat || store.agentChatVisible,
-              history.messages.filter({ $0.role == .user && $0.content == prompt }).count == 1 else {
+              history.messages.filter({ $0.role == .user && $0.content == prompt }).count == 1,
+              store.socket === navigationSocket,
+              !store.hasWorkspaceSelection || (store.floatingChatExpanded && store.sidebarVisible) else {
             throw APIError(message: "main chat: request left \(selection) or its single Main session")
         }
         screens.append(.string("\(selection)"))
@@ -44,7 +45,7 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     store.openProject(project.id)
     try await waitForHandoff(store) { store.projectDetail?.id == project.id && !store.projectDetailLoading }
     try captureHandoff(store, name: "assigned-pm-setup")
-    store.agentChatVisible = false
+    store.workspaceSidebarVisible = false
     await store.askMainAboutProject(project, prompt: "Generate Specs with the spec-bootstrap skill.")
     try await waitForHandoff(store) {
         store.messages.contains { $0.role == .assistant && $0.content.contains("rushdino://projects/\(project.id)") && $0.content.contains("Spec draft created.") } && !store.isSending
@@ -52,7 +53,7 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     }
     let specs = try await api.getSpecs(projectID: project.id)
     let projectDetail = try await api.getProject(project.id)
-    guard store.selection == .project(project.id), store.selectedConversationID == main, store.agentChatVisible,
+    guard store.selection == .project(project.id), store.selectedConversationID == main,
           specs.contains(where: { $0.slug == "main-handoff" }),
           projectDetail.project.pmState == "ready", projectDetail.conversations.isEmpty,
           projectDetail.activity.allSatisfy({ $0.conversationId == main }),
@@ -109,11 +110,22 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
           try await api.getProject(project.id).project.pmAgentId == pmID else {
         throw APIError(message: "main chat: sending after source inspection wrote to the source conversation")
     }
-    store.composerText = ""
-    let freshProject = try await api.createProject(CreateProjectRequest(name: "Another Main Project"))
-    await store.loadProjects()
-    store.openProject(freshProject.id)
+    _ = try await api.refreshEpoch(conversationID: main)
+    let beforeCreation = try await api.getConversation(main)
+    store.workspaceSidebarVisible = false
+    store.composerText = "Keep this Project creation draft"
+    guard let freshProject = await store.createProject(name: "Another Main Project", description: nil, path: nil) else {
+        throw APIError(message: "main chat: Project creation failed")
+    }
     try await waitForHandoff(store) { store.projectDetail?.id == freshProject.id && !store.projectDetailLoading }
+    let afterCreation = try await api.getConversation(main)
+    guard afterCreation.messages == beforeCreation.messages,
+          freshProject.pmAgentId != nil, freshProject.pmState == "pending",
+          afterCreation.epochId == beforeCreation.epochId, afterCreation.pendingChanges == false,
+          store.composerText == "Keep this Project creation draft", store.workspaceSidebarVisible, !store.isSending else {
+        throw APIError(message: "main chat: Project creation changed Main's transcript, draft, or prompt epoch")
+    }
+    store.composerText = ""
     await store.loadProjectDetail(project.id)
     guard store.selectedProjectID == freshProject.id, store.projectDetail?.id == freshProject.id else {
         throw APIError(message: "main chat: a delayed Project refresh replaced the current Project")
@@ -143,6 +155,7 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
         "projectSpecCreated": .bool(true), "firstProjectSpecCreated": .bool(true), "draftAndHistoryRetained": .bool(true),
         "sourceInspectionKeepsMain": .bool(true),
         "retryAndEditRetainProject": .bool(true),
+        "projectCreationKeepsMain": .bool(true),
         "staleProjectRefreshIgnored": .bool(true),
     ])
 }
@@ -193,5 +206,5 @@ private func captureHandoff(_ store: AppStore, name: String) throws {
 func waitForHandoff(_ store: AppStore, line: Int = #line, until ready: () -> Bool) async throws {
     let deadline = Date().addingTimeInterval(10)
     while !ready(), Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
-    guard ready() else { throw APIError(message: "main chat: timed out at line \(line) (\(store.error ?? "no error"), sending=\(store.isSending), run=\(store.localRunId ?? "none"), messages=\(store.messages.count))") }
+    guard ready() else { throw APIError(message: "main chat: timed out at line \(line) (\(store.chatFailure?.message ?? store.error ?? "no error"), sending=\(store.isSending), run=\(store.localRunId ?? "none"), messages=\(store.messages.count))") }
 }

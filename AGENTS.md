@@ -51,6 +51,10 @@ RushDino is a local AI workspace: a persistent agent team with one outward ident
 - macOS dev loop: `./scripts/dev-watch.sh` rebuilds and reloads the app when `macos/Sources` changes. Landing screenshots: `node scripts/landing-shots.mjs`.
 - Performance: `python3 scripts/benchmark.py` builds the release server, measures it on a disposable home against a mock LLM and writes `dist/benchmarks/<run>/`; run it before and after a change that can affect boot time, memory or per-turn latency, passing `--compare <earlier results.json>`.
 - macOS app: `./scripts/build-and-run.sh [smoke|release]`, unit tests `cd macos && swift test`. All shell scripts live in `scripts/` (`release.sh`, `install.sh`, `sign-and-notarize.sh`, `xcode-bundle-server.sh`, `prune-target.sh`).
+- Native animation benchmark: `swift build --package-path macos --product RushDinoMac`, then `RUSHDINO_ANIMATION_ARTIFACT="$PWD/dist/animation-review/results.json" macos/.build/debug/RushDinoMac`. Uses a synthetic 200-message chat and records main-actor wake-up gaps during panel toggles and streaming; run without concurrent builds. The JSON measures responsiveness, not display FPS.
+- Metrics chart snapshots: `RUSHDINO_METRICS_CHARTS_ARTIFACT_DIR="$PWD/dist/metrics-charts-review" dist/RushDino.app/Contents/MacOS/RushDino --smoke` renders empty, single-row and dense categorical charts at narrow/wide sizes in both appearances, without starting a backend.
+- Page layout smoke: `RUSHDINO_HOME="$(mktemp -d)" RUSHDINO_PAGES_ARTIFACT_DIR="$PWD/dist/page-panels-review" dist/RushDino.app/Contents/MacOS/RushDino --smoke` renders all pages and seeded states in both appearances, verifies shared `PagePanel` header/bottom clipping at narrow and wide widths, then runs the app smoke flows.
+- Settings smoke: after bundling the app, run `RUSHDINO_HOME="$(mktemp -d)" RUSHDINO_SETTINGS_ARTIFACT_DIR="$PWD/dist/settings-review" dist/RushDino.app/Contents/MacOS/RushDino --smoke`. Checks preference persistence, dock visibility, Settings navigation and real server recovery, and writes screenshots plus `results.json`; it does not change macOS login registration.
 
 ## Local runtime
 

@@ -1,7 +1,10 @@
 //! Epoch boundaries for conversations and Plan runs.
+use std::collections::HashSet;
+
 use rushdino_common::Result;
 
 use crate::epoch::{
+    diff::{self, EpochDiff},
     prompt_snapshot, Epoch, EpochRefresh, EpochSnapshot, EpochStatus, PromptVariant,
 };
 
@@ -24,8 +27,27 @@ impl crate::engine::AgentEngine {
         &self,
         conversation_id: &str,
         variant: PromptVariant,
-    ) -> EpochSnapshot {
-        let mut snapshot = self.current_epoch_snapshot(variant).await;
+    ) -> Result<EpochSnapshot> {
+        let mut agents = self.agent_manager.list();
+        if variant == PromptVariant::Operator {
+            let project_agents: HashSet<String> = sqlx::query_scalar(
+                "SELECT agent_id FROM project_team_members UNION SELECT agent_id FROM project_pm",
+            )
+            .fetch_all(self.pool.as_ref())
+            .await?
+            .into_iter()
+            .collect();
+            agents.retain(|agent| !project_agents.contains(&agent.name));
+        }
+        let mut snapshot = prompt_snapshot(
+            &self.config,
+            self.memory.as_ref(),
+            self.skill_manager.as_ref(),
+            self.session_ctx.as_ref(),
+            agents,
+            variant,
+        )
+        .await;
         let project = self
             .conversation
             .get_conversation(conversation_id)
@@ -38,13 +60,13 @@ impl crate::engine::AgentEngine {
                 Err(error) => tracing::warn!(project, "pinned documents: {error}"),
             }
         }
-        snapshot
+        Ok(snapshot)
     }
 
     pub(crate) async fn conversation_epoch(&self, conversation_id: &str) -> Result<Epoch> {
         let fresh = self
             .conversation_snapshot(conversation_id, PromptVariant::Operator)
-            .await;
+            .await?;
         self.epochs
             .conversation_epoch(conversation_id, PromptVariant::Operator, fresh)
             .await
@@ -57,7 +79,7 @@ impl crate::engine::AgentEngine {
         let variant = binding
             .as_ref()
             .map_or(PromptVariant::Operator, |binding| binding.variant);
-        let fresh = self.conversation_snapshot(conversation_id, variant).await;
+        let fresh = self.conversation_snapshot(conversation_id, variant).await?;
         let epoch = self
             .epochs
             .rebind_conversation(conversation_id, variant, fresh)
@@ -84,11 +106,30 @@ impl crate::engine::AgentEngine {
         };
         let fresh = self
             .conversation_snapshot(conversation_id, binding.variant)
-            .await;
+            .await?;
         Ok(EpochStatus {
             pending_changes: fresh.digest() != binding.epoch.digest,
             epoch_id: Some(binding.epoch.id),
         })
+    }
+
+    /// Compares a conversation's bound Epoch with the prompt snapshot that
+    /// would be used at its next boundary, without binding or storing it.
+    pub async fn conversation_epoch_diff(&self, conversation_id: &str) -> Result<EpochDiff> {
+        let binding = self
+            .epochs
+            .conversation_binding(conversation_id)
+            .await?
+            .ok_or_else(|| rushdino_common::AppError::NotFound("conversation epoch".into()))?;
+        let fresh = self
+            .conversation_snapshot(conversation_id, binding.variant)
+            .await?;
+        let pending = Epoch {
+            id: "pending".into(),
+            digest: fresh.digest(),
+            snapshot: fresh,
+        };
+        Ok(diff::diff(&binding.epoch, &pending))
     }
 
     /// The Plan run's Epoch, kept until the run ends. Runs admitted without

@@ -10,11 +10,11 @@ OUT = ROOT / "docs/brand/preview.html"
 MODES = ("dark", "light")
 
 PAIRS = [
-    ("text", "canvas", 15.0),
-    ("text", "surface", 15.0),
-    ("text", "surfaceSunken", 15.0),
-    ("textMuted", "canvas", 7.0),
-    ("textMuted", "surface", 7.0),
+    ("text", "canvas", 13.0),
+    ("text", "surface", 13.0),
+    ("text", "surfaceSunken", 13.0),
+    ("textMuted", "canvas", 6.0),
+    ("textMuted", "surface", 6.0),
     ("textSubtle", "canvas", 4.5),
     ("textSubtle", "surface", 4.5),
     ("accentText", "surface", 5.5),

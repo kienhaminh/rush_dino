@@ -15,7 +15,7 @@ struct SourceConversationView: View {
     @State private var loadError: String?
 
     var body: some View {
-        VStack(spacing: 0) {
+        PagePanel {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.system(size: Theme.body, weight: .semibold))
@@ -29,18 +29,19 @@ struct SourceConversationView: View {
             }
             .padding(20)
             Rectangle().fill(Theme.border).frame(height: 1)
+        } content: {
             if loading && messages.isEmpty {
                 DinoLoader(label: "Loading conversation…")
             } else if let loadError {
                 ContentUnavailableView {
-                    Label("History unavailable", systemImage: "exclamationmark.triangle")
+                    Label("History unavailable", icon: .warning)
                 } description: {
                     Text(loadError)
                 } actions: {
                     Button("Retry") { Task { await load() } }
                 }
             } else if messages.isEmpty {
-                ContentUnavailableView("No messages", systemImage: "bubble.left.and.bubble.right")
+                AppUnavailableView("No messages", icon: .chat)
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 28) {

@@ -15,8 +15,7 @@ struct HerdMemberCard: View {
                     HStack {
                         DinoAvatar(size: 52)
                         Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: Theme.micro, weight: .semibold))
+                        AppIcon(.chevR, size: Theme.micro)
                             .foregroundStyle(Theme.textMuted)
                             .accessibilityHidden(true)
                     }

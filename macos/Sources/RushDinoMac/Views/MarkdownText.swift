@@ -5,6 +5,7 @@ import SwiftUI
 /// tables, and rules as blocks; inline markdown (bold, italics, code, links) inside each.
 struct MarkdownText: View {
     let source: String
+    var lineSpacing: CGFloat = 3
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -45,7 +46,7 @@ struct MarkdownText: View {
     private func prose(_ text: AttributedString) -> some View {
         Text(text)
             .font(.system(size: Theme.body))
-            .lineSpacing(3)
+            .lineSpacing(lineSpacing)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
     }

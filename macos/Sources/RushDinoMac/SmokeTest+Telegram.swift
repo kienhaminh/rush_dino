@@ -87,7 +87,7 @@ private func telegramSelectionIsolation(_ api: APIClient) async throws {
     store.messages = desktopMessages
     store.openTelegramChannel()
     guard store.selection == .telegramChannel,
-          !store.showsChat,
+          store.hasWorkspaceSelection,
           store.selectedConversationID == desktopID,
           store.messages == desktopMessages,
           store.conversationActivityCount["telegram-smoke"] == 1,
@@ -105,17 +105,17 @@ private func telegramSelectionIsolation(_ api: APIClient) async throws {
           store.selectedConversationID == desktopID,
           store.messages == desktopMessages,
           store.conversationActivityCount["telegram-smoke"] == nil,
-          store.showsChat,
-          !store.canStartNewChat,
-          store.decisionSource("telegram-smoke") == "This chat",
-          store.decisionSource("desktop") == "Desktop chat",
+          store.hasWorkspaceSelection,
+          store.canStartNewChat,
+          store.decisionSource("telegram-smoke") == "Telegram",
+          store.decisionSource("desktop") == "This chat",
           store.decisionSource(nil) == "Unknown conversation",
           store.inputRequestQueue.map(\.requestId) == ["telegram-input", "desktop-input"],
           store.pendingInputRequests == [desktopInput],
           store.decisionInputRequests.map(\.requestId) == ["desktop-input", "telegram-input"],
           store.decisionCount == 2,
           store.decisionInputRequests.first(where: { $0.requestId == "telegram-input" })
-            .map({ store.decisionSource($0.conversationId) }) == "This chat" else {
+            .map({ store.decisionSource($0.conversationId) }) == "Telegram" else {
         throw APIError(message: "telegram: selecting a channel changed desktop chat state or hid Decisions")
     }
 

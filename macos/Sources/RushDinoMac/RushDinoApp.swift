@@ -8,6 +8,14 @@ struct RushDinoApp: App {
 
     init() {
         UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 400])
+        #if DEBUG
+        if let output = ProcessInfo.processInfo.environment["RUSHDINO_ANIMATION_ARTIFACT"] {
+            runAnimationBenchmark(output: output)
+        }
+        if CommandLine.arguments.contains("--chat-preview") || ProcessInfo.processInfo.environment["RUSHDINO_CHAT_PREVIEW"] == "1" {
+            runChatFidelityPreview()
+        }
+        #endif
         if CommandLine.arguments.contains("--smoke") {
             SmokeTest.runAndExit()
         }
@@ -28,18 +36,16 @@ struct RushDinoApp: App {
                     .keyboardShortcut("k")
                 Button("Toggle Sidebar") { appDelegate.store.sidebarVisible.toggle() }
                     .keyboardShortcut("s", modifiers: [.command, .control])
-                // One shortcut for the current screen's right-hand panel.
-                Button(appDelegate.store.showsChat ? "Toggle Decisions" : "Toggle Main Agent Chat") {
-                    let store = appDelegate.store
-                    if store.showsChat { store.decisionsVisible.toggle() } else { store.agentChatVisible.toggle() }
-                }
-                .keyboardShortcut("0", modifiers: [.command, .option])
+                Button("Toggle Right Sidebar") { appDelegate.store.toggleRightSidebar() }
+                    .keyboardShortcut("0", modifiers: [.command, .option])
+                    .disabled(appDelegate.store.isShowingSettings)
             }
             // One operator window with one chat; "new" clears that chat.
             CommandGroup(replacing: .newItem) {
                 Button("New Chat") {
                     let store = appDelegate.store
-                    if !store.showsChat { store.openMainChat() }
+                    if store.isShowingSettings { store.closeSettings() }
+                    store.revealMainChat()
                     if store.canStartNewChat { store.confirmingNewChat = true }
                 }
                 .keyboardShortcut("n")
@@ -53,8 +59,8 @@ struct RushDinoApp: App {
             MenuBarContent(store: appDelegate.store)
         } label: {
             if appDelegate.store.killSwitchEngaged {
-                Image(systemName: "poweroff")
-                    .accessibilityLabel("RushDino, kill switch enabled")
+                Label("RushDino, kill switch enabled", icon: .power)
+                    .labelStyle(.iconOnly)
             } else {
                 Image(nsImage: MenuBarIcon.image)
                     .accessibilityLabel("RushDino")

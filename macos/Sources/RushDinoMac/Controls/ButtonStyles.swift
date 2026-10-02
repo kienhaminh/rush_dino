@@ -1,8 +1,6 @@
 import SwiftUI
 
-/// Raised key button. `primary` is the one indigo action on a view; `secondary` is every other.
-/// A primary under `accentYielded` renders as secondary.
-/// A `square` key holds a single symbol.
+/// Rounded primary, secondary and icon actions.
 struct KeyButtonStyle: ButtonStyle {
     enum Kind { case primary, secondary }
 
@@ -37,16 +35,11 @@ private struct KeyButton: View {
             .foregroundStyle(labelColor)
             .padding(.horizontal, square ? 0 : metrics.padding)
             .frame(minWidth: square ? metrics.height : metrics.height * 2.2, minHeight: metrics.height)
-            .offset(y: pressed ? metrics.depth : 0)
-            .padding(.bottom, metrics.depth)
             .background {
                 KeyCap(
                     face: face(hovered: hovered),
-                    highlight: raisedAccent ? Theme.accentHighlight : Theme.keyHighlight,
-                    lip: raisedAccent ? Theme.accentLip : Theme.keyLip,
-                    outline: raisedAccent ? nil : Theme.borderStrong,
+                    outline: prominent ? nil : Theme.borderStrong,
                     radius: metrics.radius,
-                    depth: metrics.depth,
                     pressed: pressed
                 )
             }
@@ -58,16 +51,16 @@ private struct KeyButton: View {
             .animation(controlMotion(reduceMotion), value: hovered)
     }
 
-    /// A disabled primary drops to a neutral key, so faded indigo never shows.
-    private var raisedAccent: Bool { kind == .primary && isEnabled && !accentYielded }
+
+    private var prominent: Bool { kind == .primary && isEnabled && !accentYielded }
 
     private var labelColor: Color {
-        if raisedAccent { return Theme.onAccent }
+        if prominent { return Theme.controlText }
         return configuration.role == .destructive ? Theme.danger : Theme.text
     }
 
     private func face(hovered: Bool) -> Color {
-        if raisedAccent { return hovered ? Theme.accentHover : Theme.accent }
+        if prominent { return hovered ? Theme.controlFill.opacity(0.88) : Theme.controlFill }
         return hovered ? Theme.keyHover : Theme.key
     }
 }
@@ -101,7 +94,7 @@ private struct GhostButton: View {
             .lineLimit(1)
             .foregroundStyle(labelColor(hovered: hovered || pressed))
             .padding(.horizontal, square ? 0 : metrics.padding * 0.6)
-            .frame(minWidth: square ? metrics.height + metrics.depth : nil, minHeight: metrics.height + metrics.depth)
+            .frame(minWidth: square ? metrics.height : nil, minHeight: metrics.height)
             .background {
                 if pressed {
                     Well(radius: metrics.radius, fill: Theme.fill)

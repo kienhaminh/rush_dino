@@ -23,7 +23,7 @@ RushDino is a local AI workspace: an agent team with one outward identity that d
 
 | Ramp | Role | Key steps |
 | --- | --- | --- |
-| `neutral` | Canvas, surfaces, lines, text | `950 #0F1014` dark canvas · `0 #FFFFFF` light canvas |
+| `neutral` | Canvas, surfaces, lines, text | `#141516` dark chrome · `#1B1C1E` dark canvas · `#FCFCFC` light canvas |
 | `indigo` | Brand and accent | `400 #929EFE` on dark · ink `#4749B7` on light |
 | `amber` | Attention | `300 #F2B361` on dark · `800 #674103` on light |
 | `green` | Success | `300 #86D797` on dark · `800 #025A26` on light |
@@ -40,23 +40,24 @@ Components use semantic tokens only. Each token has a dark and a light value:
 
 | Token | Use |
 | --- | --- |
-| `canvas` | Window or page background |
+| `chrome` | Window background and sidebar |
+| `canvas` | Content panel background |
+| `controlFill`, `controlText` | Neutral primary action background and label |
 | `surface` | Cards, sidebars, panels |
 | `surfaceRaised` | Buttons, popovers, menus |
 | `surfaceSunken` | Code blocks, trace canvases, logs |
-| `fill`, `selection` | Hover fills; selected rows |
+| `fill`, `selection`, `sidebarSelection` | Neutral fills; selected controls; selected navigation rows |
 | `border`, `borderStrong` | Hairlines; control outlines |
 | `text`, `textMuted`, `textSubtle` | Primary copy; secondary copy; low-emphasis meta (captions, footers) |
 | `accent`, `onAccent` | Primary action fill and its label |
 | `accentText`, `accentSurface` | Links and inline code; tinted badges |
 | `attention`, `onAttention`, `attentionSurface` | Approval gates, warnings, spend |
 | `attentionFill` | Non-text amber marks: status dots and meters. Never text |
-| `success` | Completed, connected, passing |
+| `success`, `statusDot` | Success text; connected and active status marks |
 | `danger`, `dangerSurface` | Failures, destructive actions |
-| `key`, `keyHover`, `keyHighlight`, `keyLip` | Secondary key face, its hover face, the catch-light along its top edge, and the lip it rests on (at least 1.5:1 against the face) |
-| `accentHover`, `accentHighlight`, `accentLip` | The same parts of the primary (indigo) key |
-| `wellShade`, `wellLight` | Inner top shade and bottom light of a recessed well (fields, tracks, meters) |
-| `thumb`, `thumbHover`, `thumbLip`, `thumbMark` | Switch thumb face, its hover face, its lip, and the glyph engraved on it |
+| `key`, `keyHover` | Secondary action background and hover fill |
+| `accentHover` | Hover state for accent controls |
+| `thumb`, `thumbHover`, `thumbMark` | Switch thumb fill, hover fill and glyph |
 | `syntaxKeyword`, `syntaxString`, `syntaxNumber` | Code highlighting |
 
 ### 2.3 Contrast targets
@@ -65,14 +66,14 @@ These targets sit above WCAG AA on purpose: the app is read for hours.
 
 | Pair | Target |
 | --- | --- |
-| `text` on any surface | ≥ 15:1 |
-| `textMuted` on any surface | ≥ 7:1 (AAA) |
+| `text` on any surface | ≥ 13:1 |
+| `textMuted` on canvas and surface | ≥ 6:1 |
 | `textSubtle` on any surface | ≥ 4.5:1 |
 | Status text, links, syntax | ≥ 5.5:1 |
 | Button labels | ≥ 4.5:1 |
 | Accent fill and chart marks against their background | ≥ 3:1 |
 
-Dark mode uses `#0F1014`, not pure black, to avoid halation around text. Light mode uses pure white `#FFFFFF`, so content areas stay neutral.
+The workspace uses `#141516` chrome, `#1B1C1E` canvas and `#222326` panels in dark mode; light mode uses `#F5F5F5`, `#FCFCFC` and `#FFFFFF`. Primary text is `#F0F0F0` / `#27272A`, and secondary text is `#B0B1B5` / `#606064`. The light secondary-text contrast on canvas is 6.10:1.
 
 ### 2.4 Rules
 
@@ -121,7 +122,7 @@ The logo follows these rules:
 | Display | SF Pro Display | Inter | 28 / bold, tracking −1% |
 | Title | SF Pro | Inter | 20 / semibold |
 | Headline | SF Pro | Inter | 17 / semibold |
-| Body | SF Pro | Inter | 15 / regular |
+| Body | SF Pro | Inter | 14 / regular |
 | Section title | SF Pro | Inter | 15 / semibold, `text` (a page section); 13 / semibold, `textMuted` (a label inside a dense panel). Sentence case; a count follows in `textSubtle` digits, never after a middle dot. A group of failures takes `danger` |
 | Secondary | SF Pro | Inter | 13 / regular |
 | Micro, meta | SF Mono | JetBrains Mono | 11 / regular |
@@ -137,24 +138,24 @@ Mono is for machine-authored text only: ids, timestamps, token counts, paths, co
 | --- | --- |
 | Spacing | 4-pt base: 2, 4, 8, 12, 16, 24, 32, 48, 64 |
 | Radius | `xs 4` tags and inline marks · `sm 6` rows and chips · `md 8` cards, inputs and buttons · `lg 12` sheets, popovers and the composer · `pill` badges |
-| Reading column | 768 pt transcript and composer; agent replies span the full column, user bubbles at most 672 pt |
+| Reading column | 768 pt transcript and composer; user bubbles at most 74% / 480 pt, agent bubbles at most 80% / 540 pt |
 | Elevation | Dark mode: step up the surface token; no shadows. Light mode: a white surface, a `border` hairline and at most a soft shadow (`0 4px 16px` at 6–8% `text`) on floating layers |
 
 ### 5.2 Components
 
-Controls are physical parts: keys rise on a hard lip, fields and tracks sink into wells, a switch thumb throws across its track. Depth comes only from hard edges (a 1 pt catch-light, a 1.5–2.5 pt lip, a 1 pt inner shade), never from blur, glow or gradient. The face is stroked; the lip is a plain fill, never stroked, so a key reads as a face over its side rather than as stacked hairlines. The kit lives in `macos/Sources/RushDinoMac/Controls/`; the pages smoke renders every control in every state to `controls-dark.png` and `controls-light.png`.
+The macOS workspace uses compact, flat controls with neutral surfaces, fine borders and rounded corners. The kit lives in `macos/Sources/RushDinoMac/Controls/`; the pages smoke renders every control in both appearances.
 
-- **Primary key:** `accent` face on an `accentLip` lip, `onAccent` label. One per view. Disabled, or yielding the view's accent to a pending decision, it renders as a secondary key.
-- **Secondary key:** `key` face with a `borderStrong` outline on a `keyLip` lip; the default for every button. A destructive role turns only the label `danger`.
-- **Pressing a key** sinks its face onto the lip; hover brightens the face (`keyHover`, `accentHover`).
-- **Ghost button:** `textMuted` label, no face until hovered; sinks into a well while pressed. Icon buttons are square ghosts.
+- **Primary button:** `controlFill` background and `controlText` label.
+- **Secondary button:** neutral surface and fine border; destructive actions use `danger` text.
+- **Pressed and hover states:** opacity and surface changes, with a visible keyboard focus ring.
+- **Ghost button:** `textMuted` label and a neutral hover fill. Icon buttons use the same treatment.
 - **Text link:** `accentText`, underlined while hovered.
-- **Slide switch:** a keyed thumb on a recessed track engraved **I** (on, `accent` track) and **O** (off, well track), so state never rests on colour alone. The Master Switch is the large switch: an `accent` track while autonomy runs (live state), a `dangerSurface` track with a `danger` edge when it is off, a power glyph on the thumb.
-- **Tick box:** an empty well, or a small indigo key with a drawn check. Use it for multi-choice lists; use the switch for a single on/off setting.
-- **Segmented control:** a well with a neutral key that slides to the selected segment. It is never indigo, so the view's primary key stays its only accent.
-- **Field:** a well with a `borderStrong` outline and a `textSubtle` placeholder; focus draws a 2 pt `canvas` gap and then a 2 pt `accent` ring outside the well. Keyboard focus draws the same ring on keys, switches and tick boxes, so it stays visible on an indigo key.
-- **Menu:** a secondary key showing the current value and an up-down chevron.
-- **Meter:** a 6 pt well filled with the tone's mark colour.
+- **Slide switch:** an accent track with explicit on/off marks; the Master Switch uses a danger treatment when off.
+- **Tick box:** a neutral box or an accent fill with a check.
+- **Segmented control:** a neutral rounded track with a filled selected segment.
+- **Field:** neutral fill, fine outline and an accent keyboard focus ring.
+- **Menu:** a compact secondary button showing the current value and a chevron.
+- **Meter:** a thin neutral track filled with the status colour.
 - **Loading:** the menu bar head is the progress bar: an `accent` silhouette at 16% that inks in with `accent` from the leading edge. The launch splash fills it step by step while the server boots; a full-pane load shows it after a 300 ms grace, easing toward 90% until the content arrives. Inline and in-button spinners stay native.
 - **Badge:**
   - Pill shape.
@@ -166,7 +167,8 @@ Controls are physical parts: keys rise on a hard lip, fields and tracks sink int
   - The exact command in mono.
   - Buttons ordered primary first ("Approve once"), then "Deny".
 - **Plan step:** an 8–10 pt status dot (green done, indigo live with a ring, `borderStrong` pending), then the label.
-- **User message bubble:** `accent` fill, `onAccent` text, `lg` radius, no border. Agent replies sit directly on `canvas`.
+- **Chat bubbles:** `accentSurface` for user messages and `fill` for assistant replies, with 12 pt corners and a 4 pt tail corner. Actions and timestamps appear beside the bubble on hover or keyboard focus, without changing the row height. Requests awaiting a decision each have an amber notice and a Review action. The composer uses a 12 pt rounded surface; the floating chat dock uses 26 pt corners.
+- **Chat progress:** one neutral bubble shows the current work, elapsed time and expandable observed steps. Completed work leaves only the final reply; step details remain available through Trace. Tool-only completions keep a Done summary, stopped turns keep partial output and a Stopped summary, and failures keep a neutral recovery card. Stopping waits for the active step to finish. VoiceOver announces state transitions without repeating the elapsed timer; Reduce Motion uses a static progress icon.
 - **Error banner or card:** `dangerSurface` fill; says what failed and what happens next.
 
 ### 5.3 Motion
@@ -184,6 +186,8 @@ Controls are physical parts: keys rise on a hard lip, fields and tracks sink int
 
 - The app follows the system appearance by default.
 - **Settings → General → Appearance** overrides it with System, Light or Dark. It is stored as the `appearance` user default, so `-appearance light` on the command line forces a mode for testing.
+- General also controls notifications, floating chat, and Open at login. Hiding floating chat preserves the conversation and draft. Login status comes from macOS; pending approval is shown with a link to Login Items.
+- Metrics lives under Settings → Workspace, alongside General, without a floating chat or Master switch header.
 - The landing page follows `prefers-color-scheme`.
 
 ## 6. Marketing surfaces
@@ -240,3 +244,9 @@ The product voice follows the agent's `SOUL.md`: genuinely helpful, not performa
 | Empty state | "Nothing needs your decision." | "All clear, captain! Time for a coffee ☕" |
 | Success | "Plan finished · 5 steps · 2m 14s" | "Woohoo! Mission accomplished!" |
 | Button labels | Verb first: "Approve once", "Open trace" | "OK", "Yes", "Submit" |
+
+### Interface icons
+
+The macOS interface uses the mockup's outline SVG icon set through `AppIcon.Name`. The catalog lives in `macos/Sources/RushDinoMac/Controls/AppIcon+Paths.swift`: a 16 × 16 coordinate grid, 1.4-point strokes, and round line caps and joins. Additional actions use the same geometry and stroke treatment. Choose sizes explicitly for compact controls and empty states; tint comes from the surrounding semantic colour.
+
+Use `Label(title, icon:)` for labelled actions and give standalone icon buttons an accessibility label. The Pocket Rex brand mark and macOS-owned window controls retain their own assets.

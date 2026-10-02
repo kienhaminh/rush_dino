@@ -114,10 +114,11 @@ private struct RankedRow: View {
                 Button {
                     open(traceID)
                 } label: {
-                    Image(systemName: "point.3.connected.trianglepath.dotted")
+                    AppIcon(.trace)
                 }
                 .buttonStyle(.icon)
                 .hoverHint("Open trace")
+                .accessibilityLabel("Open trace")
             }
         }
     }
@@ -126,12 +127,14 @@ private struct RankedRow: View {
 /// A conversation's Epoch history and the diff of two of its Epochs.
 struct EpochsPane: View {
     @Bindable var store: AppStore
+    @Environment(\.workspaceContentWidth) private var contentWidth
+    private var narrow: Bool { contentWidth < 684 }
 
     private var analytics: TokenAnalytics { store.tokenAnalytics }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 12) {
+            (narrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))) {
                 HStack(spacing: 8) {
                     Text("Conversation").foregroundStyle(Theme.textMuted)
                     MenuPicker("Conversation", selection: Binding(
@@ -152,17 +155,32 @@ struct EpochsPane: View {
                 epochPicker("A", selection: Binding(get: { analytics.epochA }, set: { analytics.epochA = $0 }))
                 epochPicker("B", selection: Binding(get: { analytics.epochB }, set: { analytics.epochB = $0 }))
             }
-            RankedSection(title: "Epoch history", empty: analytics.epochs.isEmpty) {
-                ForEach(analytics.epochs) { epoch in
+            if let latest = analytics.latestEpochDiff {
+                Meta(text: "Conversations pick up saved changes automatically.")
+                EpochDiffCard(diff: latest, title: "Latest saved changes")
+            }
+            RankedSection(title: "Change history", empty: analytics.epochs.isEmpty) {
+                ForEach(Array(analytics.epochs.enumerated().reversed()), id: \.offset) { index, epoch in
                     HStack {
-                        Text(epoch.epochId).font(.system(size: Theme.secondary, design: .monospaced))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(index == 0 ? "Initial snapshot" : "Updated snapshot")
+                                .font(.system(size: Theme.secondary, weight: .medium))
+                            Meta(text: "\(MetricsFormat.compact(epoch.staticTokens)) prompt tokens · \(epoch.skills) skills · \(epoch.agents) agents · \(epoch.boundAt)")
+                        }
                         Spacer()
-                        Meta(text: "\(MetricsFormat.compact(epoch.staticTokens)) static tokens · \(epoch.skills) skills · \(epoch.agents) agents · bound \(epoch.boundAt)")
+                        if index > 0 {
+                            Button("View changes") {
+                                analytics.epochA = analytics.epochs[index - 1].epochId
+                                analytics.epochB = epoch.epochId
+                                Task { await store.loadTokenAnalytics() }
+                            }
+                            .controlSize(.small)
+                        }
                     }
                 }
             }
             if let diff = analytics.epochDiff {
-                EpochDiffCard(diff: diff)
+                EpochDiffCard(diff: diff, title: "Selected change")
             }
         }
     }
@@ -184,10 +202,14 @@ struct EpochsPane: View {
 
 private struct EpochDiffCard: View {
     let diff: EpochDiffResponse
+    let title: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionTitle(text: diff.empty ? "No changes" : "Changes")
+            SectionTitle(text: title)
+            if diff.empty {
+                Meta(text: "No changes between these snapshots.")
+            }
             Meta(text: "Static prompt \(diff.staticTokens.a) → \(diff.staticTokens.b) tokens (\(DeltaFormat.tokens(Double(diff.staticTokens.delta)))) · "
                 + (diff.toolDigestChanged ? "tool set changed" : "tool set unchanged"))
             if let measured = diff.measured {
@@ -214,6 +236,7 @@ private struct EpochDiffCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .card(fill: Theme.surface)
+        .textSelection(.enabled)
     }
 
     @ViewBuilder

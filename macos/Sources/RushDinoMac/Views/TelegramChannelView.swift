@@ -23,6 +23,8 @@ struct TelegramChannelView: View {
     @State private var activeRequestID: UUID?
     @State private var didApplyPreviewSection = false
     @State private var metricColumnCount = 3
+    @Environment(\.workspaceContentWidth) private var contentWidth
+    private var narrow: Bool { contentWidth < 684 }
 
     private var timezoneOffsetMinutes: Int { TimeZone.current.secondsFromGMT() / 60 }
     private var currentQuery: TelegramMetricsQuery {
@@ -97,29 +99,33 @@ struct TelegramChannelView: View {
 
     private func overview(query: TelegramMetricsQuery) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 10) {
+            (narrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 10))) {
                 SegmentedControl("Metrics range", selection: $range, title: \.rawValue)
                     .controlSize(.small)
-                Spacer(minLength: 8)
-                MenuPicker(
-                    "Conversation filter",
-                    selection: $selectedConversationID,
-                    options: conversationFilterOptions(report: displayedReport),
-                    title: { conversationTitle($0, report: displayedReport) }
-                )
-                .controlSize(.small)
-                Button {
-                    refreshGeneration &+= 1
-                } label: {
-                    if metricsLoading && metricsFixture == nil {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Image(systemName: "arrow.clockwise")
+                    .fixedSize()
+                HStack(spacing: 10) {
+                    Spacer(minLength: 0)
+                    MenuPicker(
+                        "Conversation filter",
+                        selection: $selectedConversationID,
+                        options: conversationFilterOptions(report: displayedReport),
+                        title: { conversationTitle($0, report: displayedReport) }
+                    )
+                    .controlSize(.small)
+                    Button {
+                        refreshGeneration &+= 1
+                    } label: {
+                        if metricsLoading && metricsFixture == nil {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            AppIcon(.refresh)
+                        }
                     }
+                    .buttonStyle(.icon)
+                    .disabled(metricsLoading && metricsFixture == nil)
+                    .help("Refresh Telegram metrics")
+                    .accessibilityLabel("Refresh Telegram metrics")
                 }
-                .buttonStyle(.icon)
-                .disabled(metricsLoading && metricsFixture == nil)
-                .help("Refresh Telegram metrics")
             }
 
             if let historyError {
@@ -154,13 +160,13 @@ struct TelegramChannelView: View {
                 emptyState(
                     title: "Metrics are unavailable",
                     detail: metricsError,
-                    symbol: "chart.xyaxis.line"
+                    icon: .graph
                 )
             } else {
                 emptyState(
                     title: "No Telegram metrics yet",
                     detail: "Metrics will appear after the bot receives accepted messages.",
-                    symbol: "chart.xyaxis.line"
+                    icon: .graph
                 )
             }
         }
@@ -184,42 +190,42 @@ struct TelegramChannelView: View {
                     title: "Connection",
                     value: connectionStateTitle(report.connection.state),
                     detail: report.connection.botUsername.map { "@\($0)" } ?? "Telegram bot status",
-                    symbol: "paperplane",
+                    icon: .telegram,
                     tint: connectionTone(report.connection.state)
                 )
                 TelegramMetricTile(
                     title: "Received",
                     value: MetricsFormat.compact(report.totals.receivedMessages),
                     detail: "accepted messages in range",
-                    symbol: "arrow.down.left.message",
+                    icon: .arrowNW,
                     tint: Theme.accent
                 )
                 TelegramMetricTile(
                     title: "Replies",
                     value: MetricsFormat.compact(report.totals.replies),
                     detail: "logical replies sent",
-                    symbol: "arrowshape.turn.up.left",
+                    icon: .arrowTurn,
                     tint: Theme.teal
                 )
                 TelegramMetricTile(
                     title: "Response latency · p95",
                     value: MetricsFormat.duration(report.totals.p95ResponseMs),
                     detail: "average \(MetricsFormat.duration(report.totals.avgResponseMs))",
-                    symbol: "timer",
+                    icon: .auto,
                     tint: Theme.sky
                 )
                 TelegramMetricTile(
                     title: "Estimated cost",
                     value: report.totals.estimatedCostUsd.map(MetricsFormat.cost) ?? "Unavailable",
                     detail: costDetail(report.totals),
-                    symbol: "dollarsign.circle",
+                    icon: .dollar,
                     tint: report.totals.unpricedCalls + report.totals.subscriptionCalls > 0 ? Theme.attention : Theme.textMuted
                 )
                 TelegramMetricTile(
                     title: "Needs attention",
                     value: MetricsFormat.compact(report.totals.awaitingApproval + report.totals.awaitingInput),
                     detail: "\(report.totals.awaitingApproval) approvals · \(report.totals.awaitingInput) inputs waiting",
-                    symbol: "exclamationmark.triangle",
+                    icon: .warning,
                     tint: report.totals.awaitingApproval + report.totals.awaitingInput > 0 ? Theme.attention : Theme.success
                 )
             }
@@ -237,7 +243,7 @@ struct TelegramChannelView: View {
                 emptyState(
                     title: "No Telegram activity in this range",
                     detail: "Accepted messages, replies and recorded model usage will appear here.",
-                    symbol: "bubble.left.and.bubble.right"
+                    icon: .chat
                 )
             }
 
@@ -262,7 +268,7 @@ struct TelegramChannelView: View {
 
     private func lastGoodNotice(query: TelegramMetricsQuery) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: metricsLoading ? "arrow.clockwise" : "clock.arrow.circlepath")
+            AppIcon(metricsLoading ? .refresh : .history)
             Text(metricsLoading
                  ? "Refreshing \(query.range.rawValue) metrics; the last successful report remains visible."
                  : "The latest request failed; showing \(queryDescription(reportQuery)).")
@@ -275,10 +281,9 @@ struct TelegramChannelView: View {
         .background(Theme.attentionSurface, in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
     }
 
-    private func emptyState(title: String, detail: String, symbol: String) -> some View {
+    private func emptyState(title: String, detail: String, icon: AppIcon.Name) -> some View {
         VStack(spacing: 8) {
-            Image(systemName: symbol)
-                .font(.system(size: 22))
+            AppIcon(icon, size: 22)
                 .foregroundStyle(Theme.textMuted)
             Text(title)
                 .font(.system(size: Theme.secondary, weight: .semibold))
@@ -420,14 +425,13 @@ private struct TelegramMetricTile: View {
     let title: String
     let value: String
     let detail: String
-    let symbol: String
+    let icon: AppIcon.Name
     let tint: Color
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Image(systemName: symbol)
-                    .font(.system(size: Theme.micro, weight: .semibold))
+                AppIcon(icon, size: Theme.micro)
                     .foregroundStyle(tint)
                 SectionTitle(text: title, size: .panel)
                     .lineLimit(1)

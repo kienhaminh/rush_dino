@@ -7,34 +7,39 @@ struct PlansView: View {
     @State private var selectedSource = "all"
     @State private var revisionTarget: RevisionTarget?
     @State private var actionToConfirm: String?
+    @State private var hubTab: PlanHubTab = .plans
+    @State private var hubOpen = true
 
     var body: some View {
-        VStack(spacing: 0) {
+        PagePanel {
             if let error = store.planError {
                 ErrorBanner(message: error) { store.dismissPlanError() }
             }
             pageHeader
-            HStack(spacing: 0) {
-                planList
-                    .frame(width: 300)
-                    .background(Theme.surface)
-                Rectangle().fill(Theme.border).frame(width: 1)
-                detail
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+        } content: {
+            detail
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .task {
             await store.loadPlans()
+            if store.selectedPlanID == nil, let first = store.plans.first {
+                store.openPlan(first.planId)
+            }
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
                 guard !Task.isCancelled else { return }
                 await store.loadPlans()
-                if let id = store.selectedPlanID { await store.loadPlan(id) }
+                if let id = store.selectedPlanID {
+                    await store.loadPlan(id)
+                } else if let first = store.plans.first {
+                    store.openPlan(first.planId)
+                }
             }
         }
         .task(id: store.selectedPlanID) {
             guard let id = store.selectedPlanID else { return }
             selectedNodeID = nil
+            hubTab = .plans
             await store.loadPlan(id)
         }
         .sheet(item: $revisionTarget) { target in
@@ -76,56 +81,30 @@ struct PlansView: View {
 
     private var pageHeader: some View {
         HStack(spacing: 12) {
-            PageTitle(text: Destination.plans.title, count: store.plans.isEmpty ? nil : store.plans.count)
+            AppIcon(.plans, size: 16)
+                .foregroundStyle(Theme.textMuted)
+            Text(Destination.plans.title)
+                .font(.system(size: Theme.secondary, weight: .medium))
+                .foregroundStyle(Theme.textMuted)
+            AppIcon(.chevR, size: 12)
+                .foregroundStyle(Theme.textMuted)
+            Text(currentTitle)
+                .font(.system(size: Theme.secondary, weight: .semibold))
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
+                .truncationMode(.middle)
             Spacer()
-            MenuPicker("Source", selection: $selectedSource, options: ["all"] + availableSources) {
-                $0 == "all" ? "All sources" : $0.capitalized
-            }
-            .controlSize(.small)
-            .fixedSize()
             Button {
                 Task { await store.loadPlans() }
             } label: {
-                Image(systemName: "arrow.clockwise")
+                AppIcon(.refresh, size: 16)
             }
             .buttonStyle(.icon)
             .hoverHint("Refresh plans")
+            .accessibilityLabel("Refresh plans")
         }
         .pagePadding()
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
-    }
-
-    private var planList: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if store.plans.isEmpty && store.planListLoading {
-                DinoLoader()
-            } else if store.plans.isEmpty {
-                Text("No plans yet.")
-                    .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.textMuted)
-                    .padding(16)
-                Spacer(minLength: 0)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 6) {
-                        ForEach(filteredPlans) { plan in
-                            Button { store.openPlan(plan.planId) } label: {
-                                PlanListRow(
-                                    plan: plan,
-                                    source: source(for: plan),
-                                    selected: store.selectedPlanID == plan.planId
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .overlay(alignment: .bottomTrailing) { resumeButton(plan).padding(8) }
-                        }
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 12)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder private var detail: some View {
@@ -135,21 +114,46 @@ struct PlansView: View {
                 plan: plan,
                 selectedNodeID: $selectedNodeID,
                 commandPending: store.planCommandPending,
+                plans: filteredPlans,
+                availableSources: availableSources,
+                selectedSource: $selectedSource,
+                sourceFor: { source(for: $0) },
                 sourceLabel: sourceLabel,
                 openSource: { id in store.openSourceConversation(id) },
                 openTrace: { attempt in store.openTrace(for: attempt, planID: plan.planId) },
-                action: requestAction
+                action: requestAction,
+                openPlan: { store.openPlan($0) },
+                resumePlan: { AnyView(resumeButton($0)) },
+                hubTab: $hubTab,
+                hubOpen: $hubOpen
             )
-        } else if store.planDetailLoading {
-            DinoLoader(label: "Loading plan…")
+        } else if !store.plans.isEmpty {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if store.planDetailLoading {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Loading plan…").font(.system(size: Theme.secondary))
+                        }
+                    }
+                    PlanSelectionList(plans: filteredPlans, selectedPlanID: store.selectedPlanID,
+                                      availableSources: availableSources, selectedSource: $selectedSource,
+                                      sourceFor: { source(for: $0) }, openPlan: { store.openPlan($0) },
+                                      resumePlan: { AnyView(resumeButton($0)) })
+                }
+                .frame(maxWidth: 680, alignment: .leading)
+                .pagePadding()
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } else if store.planDetailLoading || store.planListLoading {
+            DinoLoader(label: "Loading plans…")
         } else {
             VStack(spacing: 10) {
-                Image(systemName: "arrow.triangle.branch")
-                    .font(.system(size: 25))
+                AppIcon(.plans, size: 25)
                     .foregroundStyle(Theme.textMuted)
-                Text("Select a plan")
+                Text(store.plans.isEmpty ? "No plans yet" : "Select a plan")
                     .font(.system(size: Theme.body, weight: .medium))
-                Text("Review its graph, progress, and results here.")
+                Text(store.plans.isEmpty ? "Plans created by the team will appear here." : "Choose a plan to view its dependency graph.")
                     .font(.system(size: Theme.secondary))
                     .foregroundStyle(Theme.textMuted)
             }
@@ -192,6 +196,12 @@ struct PlansView: View {
 
     private var availableSources: [String] {
         Array(Set(store.plans.map { source(for: $0) })).sorted()
+    }
+
+    private var currentTitle: String {
+        store.planDetail?.objective
+            ?? store.plans.first(where: { $0.planId == store.selectedPlanID })?.objective
+            ?? "Plan graph"
     }
 
     private var confirmationTitle: String {
@@ -239,334 +249,6 @@ struct PlansView: View {
         let planID: String
         let expectedVersion: Int
         let graph: PlanGraph
-    }
-}
-
-private struct PlanListRow: View {
-    let plan: PlanSummary
-    let source: String
-    let selected: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(plan.objective)
-                .font(.system(size: Theme.secondary, weight: .medium))
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 6) {
-                PlanStatus(state: plan.state)
-                if let label = PauseReason.label(plan.reason) {
-                    StatusBadge(text: label, tone: plan.reason == PauseReason.paused ? .neutral : .danger)
-                }
-                Meta(text: "· \(source.capitalized)").lineLimit(1)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card(fill: selected ? Theme.fill : .clear)
-        .contentShape(Rectangle())
-    }
-}
-
-private struct PlanDetailView: View {
-    let plan: PlanDetail
-    @Binding var selectedNodeID: String?
-    let commandPending: Bool
-    let sourceLabel: String
-    let openSource: (String) -> Void
-    let openTrace: (PlanAttempt) -> Void
-    let action: (String) -> Void
-
-    private var selectedNode: PlanNode? {
-        if let selectedNodeID, let node = plan.graph.nodes.first(where: { $0.id == selectedNodeID }) {
-            return node
-        }
-        return plan.graph.nodes.first
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            header
-            if let reason = plan.reason, !reason.isEmpty {
-                Label(PauseReason.explanation(reason) ?? reason, systemImage: "info.circle")
-                    .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.attention)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-            }
-            if let verificationMethod = plan.verificationMethod {
-                Label(verificationLabel(verificationMethod), systemImage: "quote.bubble")
-                    .font(.system(size: Theme.micro))
-                    .foregroundStyle(Theme.textMuted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 10)
-            }
-            HStack(spacing: 0) {
-                graph
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                Rectangle().fill(Theme.border).frame(width: 1)
-                if let selectedNode {
-                    PlanNodeInspector(
-                        node: selectedNode,
-                        attempts: plan.currentRevisionAttempts,
-                        openTrace: openTrace
-                    )
-                        .frame(width: 330)
-                }
-            }
-        }
-    }
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(plan.objective)
-                        .font(.system(size: Theme.headline, weight: .semibold))
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 8) {
-                        PlanStatus(state: plan.state)
-                        Meta(text: "version \(plan.planVersion)")
-                        if let revisionID = plan.revisionId { Meta(text: "revision \(revisionID)") }
-                    }
-                }
-                Spacer(minLength: 8)
-                actionButtons
-            }
-            if let conversationID = plan.conversationId {
-                Button { openSource(conversationID) } label: {
-                    Label(sourceLabel, systemImage: "bubble.left")
-                        .font(.system(size: Theme.micro, design: .monospaced))
-                }
-                .buttonStyle(.ghost)
-                .foregroundStyle(Theme.textMuted)
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
-    }
-
-    private func verificationLabel(_ method: String) -> String {
-        if method == "model_assessed_with_source_quotes" {
-            return "Completion verification: model assessment with source quotes"
-        }
-        return "Completion verification: \(method.replacingOccurrences(of: "_", with: " "))"
-    }
-
-    private var actionButtons: some View {
-        HStack(spacing: 6) {
-            ForEach(plan.availableActions.filter(Self.supportedActions.contains), id: \.self) { actionName in
-                Button { action(actionName) } label: {
-                    if commandPending {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Label(Self.title(for: actionName), systemImage: Self.symbol(for: actionName))
-                    }
-                }
-                .controlSize(.small)
-                .disabled(commandPending)
-            }
-        }
-    }
-
-    private var graph: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                SectionTitle(text: "Graph", size: .panel)
-                    .padding(.bottom, 10)
-                Text(plan.graph.objective)
-                    .font(.system(size: Theme.secondary, weight: .medium))
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .card(fill: Theme.surface)
-                if !plan.graph.criteria.isEmpty {
-                    VStack(alignment: .leading, spacing: 5) {
-                        ForEach(Array(plan.graph.criteria.enumerated()), id: \.offset) { _, criterion in
-                            Label(criterion, systemImage: "checkmark.circle")
-                                .font(.system(size: Theme.micro))
-                                .foregroundStyle(Theme.textMuted)
-                        }
-                    }
-                    .padding(.vertical, 10)
-                }
-                if plan.graph.nodes.isEmpty {
-                    Meta(text: "No nodes in this revision.")
-                        .padding(.top, 16)
-                } else {
-                    ForEach(Array(plan.graph.nodes.enumerated()), id: \.element.id) { index, node in
-                        if index > 0 {
-                            Image(systemName: "arrow.down")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(Theme.textMuted)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 5)
-                        }
-                        Button { selectedNodeID = node.id } label: {
-                            PlanNodeRow(
-                                node: node,
-                                attempt: plan.currentRevisionAttempts.last(where: { $0.nodeId == node.id }),
-                                selected: selectedNode?.id == node.id
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                HStack {
-                    Meta(text: "MAX CONCURRENCY")
-                    Spacer()
-                    Meta(text: "\(plan.graph.maxConcurrency)")
-                }
-                .padding(.top, 14)
-            }
-            .padding(18)
-        }
-    }
-
-    private static let supportedActions: Set<String> = ["start", "pause", "resume", "cancel", "retry", "revise", "reconcile"]
-
-    private static func title(for action: String) -> String {
-        switch action {
-        case "start": "Start"
-        case "pause": "Pause"
-        case "resume": "Resume"
-        case "cancel": "Cancel"
-        case "retry": "Retry"
-        case "revise": "Revise"
-        case "reconcile": "Discard lost result"
-        default: action.capitalized
-        }
-    }
-
-    private static func symbol(for action: String) -> String {
-        switch action {
-        case "start": "play.fill"
-        case "pause": "pause.fill"
-        case "resume": "play.fill"
-        case "cancel": "stop.fill"
-        case "retry": "arrow.clockwise"
-        case "revise": "pencil"
-        case "reconcile": "trash"
-        default: "circle"
-        }
-    }
-}
-
-private struct PlanNodeRow: View {
-    let node: PlanNode
-    let attempt: PlanAttempt?
-    let selected: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(node.id).font(.system(size: Theme.secondary, weight: .semibold))
-                Spacer()
-                PlanStatus(state: attempt?.status ?? "pending")
-            }
-            Text(node.instructions)
-                .font(.system(size: Theme.micro))
-                .foregroundStyle(Theme.textMuted)
-                .lineLimit(3)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if !node.dependsOn.isEmpty {
-                HStack(spacing: 5) {
-                    Image(systemName: "arrow.turn.down.right")
-                    Text("Depends on \(node.dependsOn.joined(separator: ", "))")
-                }
-                .font(.system(size: Theme.micro, design: .monospaced))
-                .foregroundStyle(Theme.textMuted)
-            }
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card(fill: selected ? Theme.fill : Theme.surface)
-    }
-}
-
-private struct PlanNodeInspector: View {
-    let node: PlanNode
-    let attempts: [PlanAttempt]
-    let openTrace: (PlanAttempt) -> Void
-
-    private var nodeAttempts: [PlanAttempt] { attempts.filter { $0.nodeId == node.id } }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                SectionTitle(text: "Node inspector", size: .panel)
-                Text(node.id).font(.system(size: Theme.title, weight: .semibold))
-                Text(node.instructions)
-                    .font(.system(size: Theme.secondary))
-                    .fixedSize(horizontal: false, vertical: true)
-                labeled("Capability", node.capability)
-                labeled("Agent", node.agentId ?? "default")
-                labeled("Dependencies", node.dependsOn.isEmpty ? "None" : node.dependsOn.joined(separator: ", "))
-                labeled("Inputs", node.inputs.isEmpty ? "None" : node.inputs.joined(separator: ", "))
-                labeled("Outputs", node.outputs.isEmpty ? "None" : node.outputs.joined(separator: ", "))
-                labeled("Time limit", "\(node.timeoutSeconds)s · \(node.maxAttempts) attempts")
-
-                Rectangle().fill(Theme.border).frame(height: 1).padding(.vertical, 2)
-                SectionTitle(text: "Attempts", size: .panel, count: nodeAttempts.count)
-                if nodeAttempts.isEmpty {
-                    Meta(text: "No attempts yet.")
-                } else {
-                    ForEach(nodeAttempts) { attempt in
-                        attemptCard(attempt)
-                    }
-                }
-
-            }
-            .padding(18)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .background(Theme.surface)
-    }
-
-    private func labeled(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.system(size: Theme.micro, weight: .medium)).foregroundStyle(Theme.textMuted)
-            Text(value).font(.system(size: Theme.secondary)).textSelection(.enabled)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func attemptCard(_ attempt: PlanAttempt) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                PlanStatus(state: attempt.status)
-                Spacer()
-                if let startedAt = attempt.startedAt { Meta(text: shortTime(startedAt)) }
-                if attempt.traceId != nil {
-                    Button { openTrace(attempt) } label: {
-                        Image(systemName: "point.3.connected.trianglepath.dotted")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Theme.textMuted)
-                    }
-                    .buttonStyle(.plain)
-                    .hoverHint("Open trace")
-                }
-            }
-            if let error = attempt.error, !error.isEmpty {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.system(size: Theme.micro))
-                    .foregroundStyle(Theme.danger)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let output = attempt.output, !output.isEmpty {
-                Text(output)
-                    .font(.system(size: Theme.micro))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card(fill: Theme.sunken)
     }
 
 }
@@ -647,10 +329,11 @@ private struct PlanRevisionEditor: View {
                                         graph.nodes[index].dependsOn.removeAll { $0 == removedID }
                                     }
                                 } label: {
-                                    Image(systemName: "trash")
+                                    AppIcon(.trash, size: 16)
                                 }
                                 .buttonStyle(.icon)
                                 .hoverHint("Remove node")
+                                .accessibilityLabel("Remove node")
                             }
                             TextField("Instructions", text: $node.instructions, axis: .vertical)
                                 .lineLimit(2...6)
@@ -685,7 +368,7 @@ private struct PlanRevisionEditor: View {
                             maxAttempts: 1
                         ))
                     } label: {
-                        Label("Add node", systemImage: "plus")
+                        Label("Add node", icon: .plus)
                     }
                 }
             }

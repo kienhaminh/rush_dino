@@ -62,16 +62,23 @@ struct MasterSwitchButton: View {
     @Bindable var store: AppStore
 
     var body: some View {
-        Toggle(isOn: Binding(
-            get: { !store.killSwitchEngaged },
-            set: { on in Task { await store.setKillSwitch(engaged: !on) } }
-        )) {
-            Text("Master Switch")
-                .font(.system(size: Theme.secondary, weight: .semibold))
-                .foregroundStyle(store.killSwitchEngaged ? Theme.danger : Theme.text)
+        Button {
+            Task { await store.setKillSwitch(engaged: !store.killSwitchEngaged) }
+        } label: {
+            HStack(spacing: 7) {
+                Circle().fill(store.killSwitchEngaged ? Theme.danger : Theme.statusDot)
+                    .frame(width: 6, height: 6)
+                Text(store.killSwitchEngaged ? "Master switch · Off" : "Master switch · On")
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .foregroundStyle(store.killSwitchEngaged ? Theme.danger : Theme.textMuted)
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .overlay { Capsule().strokeBorder(Theme.border, lineWidth: 0.5) }
         }
-        .toggleStyle(.masterSwitch)
-        .controlSize(.large)
+        .buttonStyle(.plain)
+        .accessibilityLabel("Master Switch")
+        .accessibilityValue(store.killSwitchEngaged ? "Off" : "On")
         .disabled(store.killSwitch == nil || store.killSwitchPending)
         .help(store.killSwitchEngaged
             ? "Turn autonomous work back on. Plans the switch paused resume."
@@ -111,7 +118,7 @@ struct SpendIndicator: View {
     var body: some View {
         Button { showing.toggle() } label: {
             HStack(spacing: 5) {
-                Image(systemName: "dollarsign.gauge.chart.lefthalf.righthalf")
+                AppIcon(.dollar)
                 Text(store.limitsToday?.global.map(SpendFormat.headerLine) ?? "—")
                     .monospacedDigit()
             }

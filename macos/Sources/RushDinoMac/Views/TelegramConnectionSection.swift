@@ -47,10 +47,11 @@ struct TelegramConnectionSection: View {
                     Button {
                         Task { await refreshTelegram() }
                     } label: {
-                        Image(systemName: "arrow.clockwise")
+                        AppIcon(.refresh)
                     }
                     .buttonStyle(.icon)
                     .help("Refresh Telegram status")
+                    .accessibilityLabel("Refresh Telegram status")
                     .disabled(statusLoading)
                 }
             }

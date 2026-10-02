@@ -14,6 +14,7 @@
 //! - an edited skill reported as removed and added instead of changed;
 //! - measured figures shown when one side served no calls;
 //! - an unknown Epoch answering with an empty diff instead of 404.
+//! - viewing saved changes applies them or creates extra history entries.
 //!
 //! Writes `epoch_diff.json` to `$CARGO_TARGET_TMPDIR`.
 use crate::support;
@@ -114,6 +115,22 @@ async fn editing_a_skill_and_applying_changes_diffs_that_skill_with_its_token_de
     assert_eq!(unchanged["epochId"], first.as_str(), "{unchanged}");
 
     upsert_skill(&api, LONG).await;
+    let saved_changes = api.get("/api/conversations/desktop/epoch/diff").await;
+    assert_eq!(saved_changes["empty"], false, "{saved_changes}");
+    assert_eq!(saved_changes["skills"]["changed"][0]["name"], SKILL);
+    let still_bound = api.get("/api/conversations/desktop").await;
+    assert_eq!(still_bound["epochId"], first.as_str(), "{still_bound}");
+    assert_eq!(still_bound["pendingChanges"], true, "{still_bound}");
+    let before_history = api.get("/api/epochs?conversationId=desktop").await;
+    assert_eq!(before_history["items"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        api.get("/api/conversations/desktop/epoch/diff").await,
+        saved_changes,
+    );
+    assert_eq!(
+        api.get("/api/epochs?conversationId=desktop").await,
+        before_history,
+    );
     let refresh = api
         .post("/api/conversations/desktop/epoch/refresh", json!({}))
         .await;
@@ -122,6 +139,10 @@ async fn editing_a_skill_and_applying_changes_diffs_that_skill_with_its_token_de
         .expect("second epoch")
         .to_owned();
     assert_ne!(first, second);
+    assert_eq!(
+        api.get("/api/conversations/desktop/epoch/diff").await["empty"],
+        true,
+    );
     api.turn("desktop", "Say hello again.").await;
     for epoch in [&first, &second] {
         wait_until("a chat call in each epoch", || async {
@@ -201,6 +222,6 @@ async fn editing_a_skill_and_applying_changes_diffs_that_skill_with_its_token_de
 
     write_artifact(
         "epoch_diff.json",
-        &json!({"history": history, "diff": diff, "self": same}),
+        &json!({"savedChanges": saved_changes, "beforeHistory": before_history, "history": history, "diff": diff, "self": same}),
     );
 }

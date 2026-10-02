@@ -8,8 +8,10 @@ import SwiftUI
 struct DiskUsageView: View {
     @Bindable var store: AppStore
     @State private var pendingTrash: String?
+    @Environment(\.workspaceContentWidth) private var contentWidth
 
     private var home: String { FileManager.default.homeDirectoryForCurrentUser.path }
+    private var compact: Bool { contentWidth < 620 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -21,7 +23,23 @@ struct DiskUsageView: View {
                 breadcrumb(listing)
                 summary(listing)
                 VStack(spacing: 0) {
-                    ForEach(visibleChildren(listing)) { entry in
+                    HStack(spacing: 10) {
+                        Text("Item")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if !compact {
+                            Text("Relative size").frame(width: 120, alignment: .leading)
+                        }
+                        Text("Size").frame(width: 80, alignment: .trailing)
+                        Color.clear.frame(width: compact ? 0 : 92, height: 1)
+                    }
+                    .font(.system(size: Theme.micro, weight: .medium))
+                    .foregroundStyle(Theme.textMuted)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    Rectangle().fill(Theme.border).frame(height: 1)
+
+                    ForEach(Array(visibleChildren(listing).enumerated()), id: \.element.id) { index, entry in
+                        if index > 0 { Rectangle().fill(Theme.border).frame(height: 1) }
                         DiskUsageRow(
                             entry: entry,
                             total: listing.sizeBytes,
@@ -79,7 +97,7 @@ struct DiskUsageView: View {
         return HStack(spacing: 4) {
             crumb("Disk", path: root, current: names.isEmpty)
             ForEach(Array(names.enumerated()), id: \.offset) { index, name in
-                Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(Theme.textMuted)
+                AppIcon(.chevR, size: 9).foregroundStyle(Theme.textMuted)
                 crumb(name, path: join(root, names[...index].joined(separator: "/")), current: index == names.count - 1)
             }
         }
@@ -126,38 +144,46 @@ private struct DiskUsageRow: View {
     let ask: () -> Void
     let trash: () -> Void
     @State private var hovering = false
+    @Environment(\.workspaceContentWidth) private var contentWidth
+
+    private var compact: Bool { contentWidth < 620 }
 
     private var fraction: Double { total > 0 ? Double(entry.sizeBytes) / Double(total) : 0 }
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: entry.isFolder ? "folder.fill" : entry.kind == "group" ? "ellipsis.circle" : "doc")
-                .font(.system(size: Theme.secondary))
-                .foregroundStyle(entry.isFolder ? Theme.accentText : Theme.textMuted)
-                .frame(width: 16)
-            Text(entry.kind == "group" ? "\(entry.items.formatted()) smaller items" : entry.name)
-                .font(.system(size: Theme.secondary))
-                .foregroundStyle(entry.kind == "group" ? Theme.textMuted : Theme.text)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Meter(value: fraction, tone: fraction > 0.25 ? .attention : .success)
-                .frame(width: 120)
-            Text(Bytes.format(entry.sizeBytes))
-                .font(.system(size: Theme.secondary, design: .monospaced))
-                .foregroundStyle(Theme.textMuted)
-                .frame(width: 80, alignment: .trailing)
-            Image(systemName: "chevron.right")
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(Theme.textMuted)
-                .opacity(entry.isFolder ? 1 : 0)
+            if entry.isFolder {
+                Button(action: open) { entrySummary }
+                    .buttonStyle(.plain)
+            } else {
+                entrySummary
+            }
+            if entry.kind != "group" {
+                HStack(spacing: 1) {
+                    Button(action: ask) { AppIcon(.sparkle) }
+                        .buttonStyle(.icon).hoverHint("Ask Agent about this item")
+                        .accessibilityLabel("Ask Agent about this item")
+                    Button {
+                        NSWorkspace.shared.selectFile(path, inFileViewerRootedAtPath: "")
+                    } label: { AppIcon(.arrowNE) }
+                        .buttonStyle(.icon).hoverHint("Reveal in Finder")
+                        .accessibilityLabel("Reveal in Finder")
+                    Button(role: .destructive, action: trash) { AppIcon(.trash) }
+                        .buttonStyle(.icon).hoverHint("Move to Trash")
+                        .accessibilityLabel("Move to Trash")
+                        .disabled(!canTrash)
+                }
+                .fixedSize()
+                .opacity(hovering ? 1 : 0)
+                .allowsHitTesting(hovering)
+                .accessibilityHidden(!hovering)
+            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(hovering && entry.isFolder ? Theme.fill : .clear)
+        .padding(.horizontal, 14)
+        .padding(.vertical, compact ? 9 : 5)
+        .background(hovering ? Theme.fill : .clear)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .onTapGesture { if entry.isFolder { open() } }
         .help(entry.kind == "group" ? "Entries under 1 MB, or beyond the 50 largest" : path)
         .contextMenu {
             if entry.kind != "group" {
@@ -172,4 +198,38 @@ private struct DiskUsageRow: View {
             }
         }
     }
+
+    private var entrySummary: some View {
+        HStack(spacing: 10) {
+            AppIcon(entry.isFolder ? .folder : entry.kind == "group" ? .dots : .doc, size: Theme.secondary)
+                .foregroundStyle(entry.isFolder ? Theme.accentText : Theme.icon)
+                .frame(width: 16)
+            VStack(alignment: .leading, spacing: compact ? 5 : 0) {
+                Text(entry.kind == "group" ? "\(entry.items.formatted()) smaller items" : entry.name)
+                    .font(.system(size: Theme.secondary))
+                    .foregroundStyle(entry.kind == "group" ? Theme.textMuted : Theme.text)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if compact {
+                    Meter(value: fraction, tone: fraction > 0.25 ? .attention : .success)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            if !compact {
+                Meter(value: fraction, tone: fraction > 0.25 ? .attention : .success)
+                    .frame(width: 120)
+            }
+            Text(Bytes.format(entry.sizeBytes))
+                .font(.system(size: Theme.secondary, design: .monospaced))
+                .foregroundStyle(Theme.textMuted)
+                .frame(width: 80, alignment: .trailing)
+            AppIcon(.chevR, size: 9)
+                .foregroundStyle(Theme.icon)
+                .opacity(entry.isFolder && !compact ? 1 : 0)
+                .frame(width: compact ? 0 : 12)
+        }
+        .contentShape(Rectangle())
+    }
+
 }

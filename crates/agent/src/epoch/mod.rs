@@ -47,8 +47,8 @@ impl PromptVariant {
     }
 }
 
-/// The prompt a new Epoch would freeze now. Every variant keeps the agents'
-/// prompts; only the operator variant lists them in the agent index.
+/// The prompt a new Epoch freezes from the supplied agents. Only the operator
+/// variant lists them in the agent index.
 pub(crate) async fn prompt_snapshot(
     config: &AgentConfig,
     memory: &MemoryManager,

@@ -14,6 +14,7 @@ struct AgentDetailView: View {
 
     @State private var draft = AgentDraft()
     @State private var instructionsExpanded = false
+    @Environment(\.workspaceContentWidth) private var contentWidth
 
     private var runtime: AgentRuntime? { store.agentRuntime }
     private var runtimeReady: Bool { runtime != nil && !store.agentDetailLoading }
@@ -22,7 +23,7 @@ struct AgentDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
+            VStack(alignment: .leading, spacing: 22) {
                 header
                 if editing || runtimeReady {
                     instructions
@@ -34,7 +35,8 @@ struct AgentDetailView: View {
                 teamwork
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .pagePadding()
+            .padding(.horizontal, contentWidth < 620 ? 16 : 24)
+            .padding(.vertical, 18)
         }
         .onAppear {
             if editing {
@@ -48,9 +50,22 @@ struct AgentDetailView: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 14) {
-            DinoAvatar(size: 48)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 14) {
+                identity
+                Spacer(minLength: 12)
+                actions
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                identity
+                HStack { Spacer(minLength: 0); actions }
+            }
+        }
+    }
 
+    private var identity: some View {
+        HStack(alignment: .top, spacing: 14) {
+            if let agent { AgentAvatar(agent: agent, size: 48) } else { DinoAvatar(size: 48) }
             VStack(alignment: .leading, spacing: 4) {
                 if isNew {
                     TextField("Member name", text: $draft.name)
@@ -70,15 +85,14 @@ struct AgentDetailView: View {
                         .foregroundStyle(Theme.textMuted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if isNew {
-                    idLine
-                } else {
-                    Meta(text: agent?.id ?? "").textSelection(.enabled)
-                }
+                if isNew { idLine } else { Meta(text: agent?.id ?? "").textSelection(.enabled) }
             }
-            Spacer(minLength: 12)
-            if editing { editActions } else { viewActions }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var actions: some View {
+        if editing { editActions } else { viewActions }
     }
 
     /// Live preview of the id a new agent gets, or why it can't be used.
@@ -108,13 +122,14 @@ struct AgentDetailView: View {
                 Button("Delete Member…", role: .destructive, action: onDelete)
                     .disabled(agent?.teamRole == "pm")
             } label: {
-                Image(systemName: "ellipsis")
+                AppIcon(.dots)
             }
             .menuStyle(.button)
             .buttonStyle(.icon)
             .menuIndicator(.hidden)
             .fixedSize()
             .hoverHint("More actions")
+            .accessibilityLabel("More actions")
             .disabled(saving)
         }
     }

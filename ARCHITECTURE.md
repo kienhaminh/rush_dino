@@ -46,12 +46,16 @@ The desktop has one writable Main conversation, `desktop`. Requests from other
 screens open its side panel and preserve the current screen. Project actions
 carry an explicit Project ID; their user message and final result stay in Main.
 
-Creating a Project assigns a persistent PM immediately. Main can ensure this
-assignment again without creating another agent. The PM uses common baseline
-instructions and keeps its own private execution transcript. It initializes the
-Project Library before managing specialists. Persisted team ownership grants a
-ready PM authority over its own specialists; delegated specialists cannot manage
-the team or control Plans.
+Creating a Project assigns a persistent PM immediately and leaves Main's
+transcript and draft intact. Main discovers Projects and their PMs through the
+`project` tool's search or list actions, then dispatches questions or work to the
+assigned PM. Project team definitions are outside Main's conversation Epoch;
+PM execution and Plan Runs capture the definitions they need. Main can ensure
+the PM assignment again without creating another agent. The PM uses common
+baseline instructions and keeps its own private execution transcript. Its first
+request initializes the Project Library before managing specialists. Persisted
+team ownership grants a ready PM authority over its own specialists; delegated
+specialists cannot manage the team or control Plans.
 
 Project requests are durable inbox jobs. Each run stores its Project, PM, origin
 conversation and parent run independently of transcript ownership. PMs process

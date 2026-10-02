@@ -1,6 +1,14 @@
 import Foundation
 import RushDinoCore
 
+struct ChatFailure {
+    let message: String
+    let prompt: String
+    let projectID: String?
+    let partialReply: String
+    var runID: String?
+}
+
 /// Chat controls beyond sending: stop a live run and start over.
 extension AppStore {
     func openMainChat() {
@@ -13,8 +21,12 @@ extension AppStore {
     }
 
     func revealMainChat() {
+        if !preferences.floatingChatEnabled {
+            openMainChat()
+            return
+        }
         selectConversation(id: Self.defaultDesktopConversationID, navigate: false)
-        if !showsChat { agentChatVisible = true }
+        floatingChatExpanded = true
     }
 
     func askInMainChat(_ prompt: String, projectID: String? = nil) {
@@ -46,53 +58,70 @@ extension AppStore {
         Task { await loadProjectDetail(projectID) }
     }
 
-    /// The detail area shows the chat transcript.
-    var showsChat: Bool {
+    var hasWorkspaceSelection: Bool {
         switch selection {
-        case .conversation, .telegramConversation, .workspace(.chat), nil: true
-        case .workspace, .project, .settings, .telegramChannel: false
+        case .conversation, .workspace(.chat), .settings, nil: false
+        default: true
         }
+    }
+
+    var showsFloatingChat: Bool {
+        hasWorkspaceSelection && workspaceSidebarVisible && preferences.floatingChatEnabled && !isShowingSettings
+    }
+
+    func toggleRightSidebar() {
+        guard !isShowingSettings else { return }
+        if hasWorkspaceSelection {
+            workspaceSidebarVisible.toggle()
+        } else { decisionsVisible.toggle() }
+    }
+
+    func showDecisions() {
+        openMainChat()
+        decisionsVisible = true
     }
 
     /// Stop is only possible once the server has named the run.
     var canStopRun: Bool { isSending && localRunId != nil && !chatBusy }
 
     var canStartNewChat: Bool {
-        guard case .telegramConversation = selection else {
-            return booted && !isSending && !chatBusy
+        booted && !isSending && !chatBusy
             && !(messages.isEmpty && pendingApprovals.isEmpty && pendingInputRequests.isEmpty)
-        }
-        return false
     }
 
-    /// Aborts the local run and ends the turn here. A running run only stops
-    /// after its active step returns and sends no event when it does, so the
-    /// client cannot wait for one; late chunks are dropped as remote once
-    /// `localRunId` is cleared.
     func stopRun() {
         guard canStopRun, let runID = localRunId, let api else { return }
         chatBusy = true
+        stoppingRunID = runID
         Task {
-            defer { chatBusy = false }
-            do {
-                try await api.send("POST", "/api/runs/\(APIClient.pathSegment(runID))/abort")
-            } catch {
-                self.error = "Could not stop the run: \(error.localizedDescription)"
-                return
-            }
-            guard localRunId == runID else { return }
-            if let index = streamingIndex {
-                if messages[index].content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    messages.remove(at: index)
-                } else {
-                    stoppedMessageIDs.insert(messages[index].id)
+            defer {
+                if stoppingRunID == runID {
+                    stoppingRunID = nil
+                    chatBusy = false
                 }
             }
-            // The server resolves the run's gates; drop their cards now.
-            pendingApprovals = []
-            pendingInputRequests = []
-            finishStreaming()
-            Task { await adoptStoppedTurnTraceID() }
+            do {
+                let path = "/api/runs/\(APIClient.pathSegment(runID))"
+                let response = try await api.send("POST", "\(path)/abort")
+                var run = try JSONDecoder().decode(ChatRunSummary.self, from: JSONEncoder().encode(response))
+                while !run.isTerminal {
+                    guard localRunId == runID, !Task.isCancelled else { return }
+                    run = try await api.get("\(path)/wait?timeout_ms=1000&require_terminal=true", as: ChatRunSummary.self)
+                }
+                guard localRunId == runID else { return }
+                if let index = streamingIndex {
+                    if run.state == "aborted" { stoppedMessageIDs.insert(messages[index].id) }
+                    if let output = run.outputText, !output.isEmpty { messages[index].content = output }
+                    messages[index].traceId = run.traceId
+                }
+                if let traceID = run.traceId { chatRunsByTrace[traceID] = run }
+                pendingApprovals = []
+                pendingInputRequests = []
+                finishStreaming()
+                await loadDecisions()
+            } catch {
+                self.error = "Could not confirm the run has stopped: \(error.localizedDescription)"
+            }
         }
     }
 
@@ -118,6 +147,8 @@ extension AppStore {
             pendingApprovals = []
             pendingInputRequests = []
             stoppedMessageIDs = []
+            chatFailure = nil
+            chatRunsByTrace = [:]
             latestMetrics = nil
             error = nil
             await reloadHistory()

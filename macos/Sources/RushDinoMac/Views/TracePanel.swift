@@ -13,9 +13,10 @@ struct TracePanel: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        PagePanel {
             toolbar
             Rectangle().fill(Theme.border).frame(height: 1)
+        } content: {
             HStack(spacing: 0) {
                 TraceRecentList(browser: browser)
                     .frame(width: 280)
@@ -57,10 +58,11 @@ struct TracePanel: View {
                     await browser.loadDetail()
                 }
             } label: {
-                Image(systemName: "arrow.clockwise")
+                AppIcon(.refresh, size: 16)
             }
             .buttonStyle(.icon)
             .hoverHint("Refresh")
+            .accessibilityLabel("Refresh trace")
             Button("Done", action: close)
                 .keyboardShortcut(.cancelAction)
         }
@@ -73,7 +75,7 @@ private struct TraceRecentList: View {
     @Bindable var browser: TraceBrowser
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        PagePanel(alignment: .leading) {
             VStack(alignment: .leading, spacing: 8) {
                 SectionTitle(text: "Recent traces", size: .panel, count: browser.total)
                 if browser.hasScope {
@@ -104,6 +106,7 @@ private struct TraceRecentList: View {
                     .foregroundStyle(Theme.danger)
                     .padding(12)
             }
+        } content: {
             ScrollView {
                 LazyVStack(spacing: 6) {
                     ForEach(browser.recent) { root in
@@ -159,17 +162,18 @@ private struct TraceTreeView: View {
     var body: some View {
         if let error = browser.detailError {
             VStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.attention)
+                AppIcon(.warning, size: 16).foregroundStyle(Theme.attention)
                 Text(error).font(.system(size: Theme.secondary)).multilineTextAlignment(.center)
             }
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let detail = browser.detail, let root = detail.root {
-            VStack(alignment: .leading, spacing: 0) {
+            PagePanel(alignment: .leading) {
                 TraceSummary(root: root, detail: detail) { spanID in
                     browser.selectedSpanID = spanID
                 }
                 Rectangle().fill(Theme.border).frame(height: 1)
+            } content: {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 1) {
                         ForEach(browser.rows, id: \.node.id) { row in
@@ -226,7 +230,7 @@ private struct TraceSummary: View {
                         Text("Failed at \(cause.kind.label.lowercased()) “\(cause.name)”"
                             + (cause.failureClass.map { " · \($0.label)" } ?? ""))
                     } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill")
+                        AppIcon(.warning, size: Theme.secondary)
                     }
                     .font(.system(size: Theme.secondary))
                     .foregroundStyle(Theme.danger)
@@ -260,19 +264,18 @@ private struct TraceSpanRow: View {
                     Color.clear
                 } else {
                     Button(action: toggle) {
-                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
+                        AppIcon(expanded ? .chevD : .chevR, size: 10)
                             .foregroundStyle(Theme.textMuted)
                             .frame(width: 14, height: 14)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .hoverHint(expanded ? "Collapse" : "Expand")
+                    .accessibilityLabel(expanded ? "Collapse span" : "Expand span")
                 }
             }
             .frame(width: 14)
-            Image(systemName: kindSymbol(span.kind))
-                .font(.system(size: 11))
+            AppIcon(kindIcon(span.kind), size: 11)
                 .foregroundStyle(onFailurePath ? Theme.danger : Theme.textMuted)
                 .frame(width: 16)
             Text(span.name)
@@ -429,21 +432,21 @@ struct TraceStatusBadge: View {
     }
 }
 
-private func kindSymbol(_ kind: TraceSpanKind) -> String {
+private func kindIcon(_ kind: TraceSpanKind) -> AppIcon.Name {
     switch kind {
-    case .request: "person.crop.circle"
-    case .planRun: "point.3.connected.trianglepath.dotted"
-    case .nodeAttempt: "circle.hexagongrid"
-    case .delegation: "arrow.triangle.branch"
-    case .codingAgentRun: "chevron.left.forwardslash.chevron.right"
-    case .llmCall: "sparkles"
-    case .toolCall: "wrench.and.screwdriver"
-    case .control: "hand.raised"
-    case .command: "terminal"
-    case .script: "curlybraces"
-    case .process: "gearshape.2"
-    case .verification: "checkmark.seal"
-    case .unknown: "circle.dotted"
+    case .request: .user
+    case .planRun: .plans
+    case .nodeAttempt: .chip
+    case .delegation: .arrowTurn
+    case .codingAgentRun: .braces
+    case .llmCall: .sparkle
+    case .toolCall: .wrench
+    case .control: .hand
+    case .command: .term
+    case .script: .braces
+    case .process: .chip
+    case .verification: .checkCircle
+    case .unknown: .dots
     }
 }
 

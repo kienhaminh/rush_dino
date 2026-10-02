@@ -3,12 +3,15 @@ import SwiftUI
 
 struct AgentsView: View {
     @Bindable var store: AppStore
-    @AppStorage(HerdViewMode.storageKey) private var viewMode: HerdViewMode = .list
+    @AppStorage(HerdViewMode.storageKey) private var viewMode: HerdViewMode = .grid
     @State private var editorTarget: AgentEditorTarget?
     @State private var pendingDelete: AgentSummary?
     @State private var filter = ""
     @FocusState private var searchFocused: Bool
     @State private var showingMember = false
+    @Environment(\.workspaceContentWidth) private var contentWidth
+
+    private var compact: Bool { contentWidth < 620 }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -49,16 +52,16 @@ struct AgentsView: View {
     }
 
     private var herd: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            header
-            searchControls
+        PagePanel(alignment: .leading, spacing: 12) {
+            toolbar
 
+        } content: {
             if store.agents.isEmpty && store.agentListLoading {
                 DinoLoader()
             } else if store.agents.isEmpty {
                 emptyHerd
             } else if filteredAgents.isEmpty {
-                ContentUnavailableView.search(text: filter)
+                AppUnavailableView("No members found", icon: .search, description: Text("No members match “\(filter)”."))
             } else {
                 ScrollView {
                     if viewMode == .grid {
@@ -83,30 +86,22 @@ struct AgentsView: View {
     }
 
     private var searchControls: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                searchField.frame(minWidth: 200)
-                HerdViewModePicker(selection: $viewMode)
-            }
-            VStack(alignment: .trailing, spacing: 12) {
-                searchField
-                HerdViewModePicker(selection: $viewMode)
-            }
-        }
+        searchField.frame(maxWidth: compact ? .infinity : 240)
     }
 
     private var searchField: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(Theme.textMuted)
+            AppIcon(.search).foregroundStyle(Theme.textMuted)
             TextField("Find a member", text: $filter)
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
                 .foregroundStyle(Theme.text, Theme.textSubtle)
                 .accessibilityLabel("Find a herd member")
             if !filter.isEmpty {
-                Button { filter = "" } label: { Image(systemName: "xmark.circle.fill") }
+                Button { filter = "" } label: { AppIcon(.xCircle) }
                     .buttonStyle(.plain)
                     .help("Clear search")
+                    .accessibilityLabel("Clear member search")
             }
         }
         .font(.system(size: Theme.secondary))
@@ -118,7 +113,7 @@ struct AgentsView: View {
     private func member(_ agent: AgentSummary) -> some View {
         Group {
             if viewMode == .grid {
-                HerdMemberCard(
+                AgentGridCard(
                     agent: agent,
                     resuming: store.resumingItemID != nil,
                     open: { openMember(agent) },
@@ -145,46 +140,46 @@ struct AgentsView: View {
         showingMember = true
     }
 
-    private var header: some View {
+    private var toolbar: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 16) {
-                herdTitle
-                Spacer(minLength: 16)
-                herdActions
-            }
-            VStack(alignment: .leading, spacing: 16) {
-                herdTitle
-                herdActions
-            }
-        }
-    }
-
-    private var herdTitle: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            PageTitle(text: "The Herd", count: store.agents.isEmpty ? nil : store.agents.count)
-            Text("Your dinosaurs, working together.")
-                .font(.system(size: Theme.secondary))
-                .foregroundStyle(Theme.textMuted)
-            if !store.agents.isEmpty {
-                Text("\(store.agents.count) \(store.agents.count == 1 ? "member" : "members") · \(store.agents.filter { $0.health.autoPaused }.count) paused")
-                    .font(.system(size: Theme.micro))
+            HStack(spacing: 10) {
+                Text("\(store.agents.count) teammates")
+                    .font(.system(size: Theme.secondary, weight: .medium))
                     .foregroundStyle(Theme.textMuted)
+                Spacer(minLength: 8)
+                searchControls
+                herdActions
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Text("\(store.agents.count) teammates")
+                        .font(.system(size: Theme.secondary, weight: .medium))
+                        .foregroundStyle(Theme.textMuted)
+                    Spacer(minLength: 8)
+                    herdActions
+                }
+                HStack(spacing: 10) {
+                    searchControls
+                    Spacer(minLength: 0)
+                }
             }
         }
     }
 
     private var herdActions: some View {
         HStack(spacing: 12) {
+            HerdViewModePicker(selection: $viewMode)
             Button { Task { await store.loadAgents() } } label: {
-                Image(systemName: "arrow.clockwise")
+                AppIcon(.refresh)
             }
             .buttonStyle(.icon)
             .help("Reload herd")
+            .accessibilityLabel("Reload herd")
             .disabled(store.agentListLoading)
             Button {
                 editorTarget = AgentEditorTarget(agent: nil)
             } label: {
-                Label("Add Member", systemImage: "plus")
+                Label("Add Member", icon: .plus)
             }
             .buttonStyle(.primary)
         }
@@ -213,9 +208,9 @@ struct AgentsView: View {
     }
 
     private var memberPage: some View {
-        VStack(spacing: 0) {
+        PagePanel {
             HStack {
-                Button("Back to Herd", systemImage: "chevron.left") {
+                Button("Back to Herd", icon: .chevL) {
                     showingMember = false
                     store.dismissAgentError()
                 }
@@ -224,6 +219,7 @@ struct AgentsView: View {
                 Spacer()
             }
             .pagePadding([.horizontal, .top])
+        } content: {
             if let target = editorTarget {
                 page(for: target.agent, editing: true).id("edit-\(target.id)")
             } else if let agent = selectedAgent {

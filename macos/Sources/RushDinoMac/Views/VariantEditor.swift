@@ -9,6 +9,8 @@ struct VariantEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var agentPrompt = ""
     @State private var userPreferences = ""
+    @State private var editingAgentPrompt = false
+    @State private var editingUserPreferences = false
     @State private var lastSaved: VariantSaved?
     @State private var saving = false
 
@@ -31,10 +33,12 @@ struct VariantEditor: View {
                     }
                 }
                 Section("Prompt layers") {
-                    promptEditor("Main prompt (AGENTS.md)", text: $agentPrompt) {
+                    promptEditor("Main prompt (AGENTS.md)", text: $agentPrompt, live: options.agentPrompt,
+                                 expanded: $editingAgentPrompt) {
                         draft.setAgentPrompt($0, live: options.agentPrompt)
                     }
-                    promptEditor("User preferences (USER.md)", text: $userPreferences) {
+                    promptEditor("User preferences (USER.md)", text: $userPreferences, live: options.userPreferences,
+                                 expanded: $editingUserPreferences) {
                         draft.setUserPreferences($0, live: options.userPreferences)
                     }
                 }
@@ -84,13 +88,32 @@ struct VariantEditor: View {
 
     private var validation: String? { draft.validationError(live: options.compaction) }
 
-    private func promptEditor(_ title: String, text: Binding<String>, apply: @escaping (String) -> Void) -> some View {
+    private func promptEditor(
+        _ title: String,
+        text: Binding<String>,
+        live: String?,
+        expanded: Binding<Bool>,
+        apply: @escaping (String) -> Void
+    ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-            TextEditor(text: text)
-                .font(.system(size: Theme.micro, design: .monospaced))
-                .frame(height: 90)
-                .onChange(of: text.wrappedValue) { _, value in apply(value) }
+            HStack(spacing: 8) {
+                Text(title).font(.system(size: Theme.secondary, weight: .medium))
+                StatusBadge(text: text.wrappedValue == (live ?? "") ? "Live" : "Edited",
+                            tone: text.wrappedValue == (live ?? "") ? .neutral : .live)
+                Spacer()
+                Button(expanded.wrappedValue ? "Hide" : "Edit") { expanded.wrappedValue.toggle() }
+                    .buttonStyle(.textLink)
+                    .controlSize(.small)
+            }
+            if expanded.wrappedValue {
+                TextEditor(text: text)
+                    .font(.system(size: Theme.micro, design: .monospaced))
+                    .frame(height: 90)
+                    .scrollContentBackground(.hidden)
+                    .padding(6)
+                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
+                    .onChange(of: text.wrappedValue) { _, value in apply(value) }
+            }
         }
     }
 

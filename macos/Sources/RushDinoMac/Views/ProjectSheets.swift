@@ -22,11 +22,11 @@ struct NewProjectSheet: View {
                 Button {
                     isPresented = false
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .semibold))
+                    AppIcon(.x, size: 12)
                         .foregroundStyle(Theme.textMuted)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Close")
                 .hoverHint("Close")
             }
             .padding(.horizontal, 20)
@@ -176,11 +176,11 @@ struct EditProjectSheet: View {
                 Button {
                     isPresented = false
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .semibold))
+                    AppIcon(.x, size: 12)
                         .foregroundStyle(Theme.textMuted)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Close")
                 .hoverHint("Close")
             }
             .padding(.horizontal, 20)
@@ -371,11 +371,11 @@ struct LinkPlanSheet: View {
                 Button {
                     isPresented = false
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .semibold))
+                    AppIcon(.x, size: 12)
                         .foregroundStyle(Theme.textMuted)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Close")
                 .hoverHint("Close")
             }
             .padding(.horizontal, 20)
@@ -384,16 +384,17 @@ struct LinkPlanSheet: View {
             Rectangle().fill(Theme.border).frame(height: 1)
 
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
+                AppIcon(.search, size: 16)
                     .foregroundStyle(Theme.textMuted)
                 TextField("Search plans…", text: $query)
                     .textFieldStyle(.plain)
                 if !query.isEmpty {
                     Button { query = "" } label: {
-                        Image(systemName: "xmark.circle.fill")
+                        AppIcon(.xCircle, size: 16)
                             .foregroundStyle(Theme.textMuted)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
                     .hoverHint("Clear")
                 }
             }
@@ -406,8 +407,7 @@ struct LinkPlanSheet: View {
 
             if availablePlans.isEmpty {
                 VStack(spacing: 8) {
-                    Image(systemName: "arrow.triangle.branch")
-                        .font(.system(size: 24))
+                    AppIcon(.plans, size: 24)
                         .foregroundStyle(Theme.textMuted)
                     Text("No plans available to link")
                         .font(.system(size: Theme.secondary))

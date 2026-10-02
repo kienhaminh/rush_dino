@@ -38,8 +38,7 @@ struct MenuKeyLabel: View {
     var body: some View {
         HStack(spacing: 6) {
             Text(text).lineLimit(1).truncationMode(.tail)
-            Image(systemName: "chevron.up.chevron.down")
-                .font(.system(size: 9, weight: .semibold))
+            AppIcon(.select, size: 9)
                 .foregroundStyle(Theme.textMuted)
         }
     }

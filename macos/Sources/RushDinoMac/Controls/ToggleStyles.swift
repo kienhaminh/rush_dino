@@ -3,19 +3,19 @@ import SwiftUI
 /// Colours of a slide switch; `master` is the Master Switch: indigo while autonomy runs, red when it is off.
 struct SwitchPalette {
     var onFill = Theme.accent
-    var onEdge = Theme.accentLip
+    var onEdge = Theme.accent
     var onMark = Theme.onAccent
     var offFill = Theme.sunken
     var offEdge = Theme.borderStrong
     var offMark = Theme.textMuted
-    var glyph: String?
+    var glyph: AppIcon.Name?
 
     static let standard = SwitchPalette()
     static let master = SwitchPalette(
         offFill: Theme.dangerSurface,
         offEdge: Theme.danger,
         offMark: Theme.danger,
-        glyph: "power"
+        glyph: .power
     )
 }
 
@@ -83,15 +83,15 @@ struct SwitchGeometry {
 
     init(_ size: ControlSize) {
         switch size {
-        case .mini: (width, height, depth) = (26, 15, 1.5)
-        case .small: (width, height, depth) = (30, 17, 1.5)
-        case .large, .extraLarge: (width, height, depth) = (46, 26, 2)
-        default: (width, height, depth) = (36, 20, 2)
+        case .mini: (width, height, depth) = (26, 15, 0)
+        case .small: (width, height, depth) = (30, 17, 0)
+        case .large, .extraLarge: (width, height, depth) = (40, 24, 0)
+        default: (width, height, depth) = (34, 20, 0)
         }
     }
 
-    var radius: CGFloat { (height * 0.32).rounded() }
-    var thumbWidth: CGFloat { (width * 0.52).rounded() }
+    var radius: CGFloat { height / 2 }
+    var thumbWidth: CGFloat { height - inset * 2 }
     var thumbHeight: CGFloat { height - inset * 2 }
     /// Width of the track left uncovered by the thumb, where the I or O mark shows.
     var exposed: CGFloat { width - inset * 2 - thumbWidth }
@@ -114,7 +114,6 @@ struct SwitchTrack: View {
             if isOn {
                 shape.fill(palette.onFill)
                     .overlay { shape.strokeBorder(palette.onEdge) }
-                    .overlay { InnerEdge(color: palette.onEdge, radius: geometry.radius - 1, edge: .top).padding(1) }
             } else {
                 Well(radius: geometry.radius, fill: palette.offFill, outline: palette.offEdge)
             }
@@ -140,8 +139,7 @@ struct SwitchTrack: View {
         let radius = max(geometry.radius - 2, 2)
         return ZStack {
             if let glyph = palette.glyph {
-                Image(systemName: glyph)
-                    .font(.system(size: geometry.thumbHeight * 0.42, weight: .bold))
+                AppIcon(glyph, size: geometry.thumbHeight * 0.42)
                     .foregroundStyle(Theme.thumbMark)
             }
         }
@@ -151,11 +149,8 @@ struct SwitchTrack: View {
         .background {
             KeyCap(
                 face: hovered ? Theme.thumbHover : Theme.thumb,
-                highlight: Theme.thumb,
-                lip: Theme.thumbLip,
-                outline: Theme.thumbLip,
+                outline: Theme.borderStrong,
                 radius: radius,
-                depth: geometry.depth,
                 pressed: pressed
             )
         }
@@ -217,11 +212,8 @@ private struct TickBody: View {
             if isOn {
                 KeyCap(
                     face: hovered ? Theme.accentHover : Theme.accent,
-                    highlight: Theme.accentHighlight,
-                    lip: Theme.accentLip,
                     outline: nil,
                     radius: Theme.Radius.xs,
-                    depth: 1.5,
                     pressed: pressed
                 )
             } else {
@@ -231,24 +223,13 @@ private struct TickBody: View {
                     outline: hovered ? Theme.textMuted : Theme.borderStrong
                 )
             }
-            TickMark()
-                .trim(from: 0, to: isOn ? 1 : 0)
-                .stroke(Theme.onAccent, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
-                .frame(width: side, height: side - 1.5)
+            AppIcon(.check, size: side)
+                .foregroundStyle(Theme.onAccent)
+                .opacity(isOn ? 1 : 0)
                 .offset(y: pressed ? 1.5 : 0)
         }
         .frame(width: side, height: side)
         .focusRing(isFocused || preview == .focused, radius: Theme.Radius.xs)
-    }
-}
-
-private struct TickMark: Shape {
-    func path(in rect: CGRect) -> Path {
-        Path { path in
-            path.move(to: CGPoint(x: rect.width * 0.26, y: rect.height * 0.52))
-            path.addLine(to: CGPoint(x: rect.width * 0.44, y: rect.height * 0.7))
-            path.addLine(to: CGPoint(x: rect.width * 0.76, y: rect.height * 0.32))
-        }
     }
 }
 

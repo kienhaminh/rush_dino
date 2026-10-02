@@ -7,7 +7,7 @@ enum HerdViewMode: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
     var title: String { self == .list ? "List" : "Grid" }
-    var symbol: String { self == .list ? "list.bullet" : "square.grid.2x2" }
+    var symbol: AppIcon.Name { self == .list ? .list : .grid }
 }
 
 struct HerdViewModePicker: View {

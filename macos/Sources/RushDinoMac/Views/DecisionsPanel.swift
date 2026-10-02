@@ -7,28 +7,27 @@ struct DecisionsPanel: View {
     @Bindable var store: AppStore
 
     var body: some View {
-        VStack(spacing: 0) {
+        PagePanel {
             HStack(spacing: 8) {
                 Text("Decisions").font(.system(size: 13, weight: .semibold))
                 if store.decisionCount > 0 {
                     Text("\(store.decisionCount)")
                         .font(.system(size: Theme.micro, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Theme.onAttention)
+                        .foregroundStyle(Theme.textSubtle)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1)
-                        .background(Theme.attention, in: Capsule())
+                        .background(Theme.fill, in: Capsule())
                 }
                 Spacer()
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 18)
             .frame(height: RootView.titleBarHeight)
-            .background(Theme.surface)
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
+            .background(Theme.canvas)
 
+        } content: {
             if store.decisionCount == 0 {
                 VStack(spacing: 8) {
-                    Image(systemName: "checkmark.seal")
-                        .font(.system(size: 22))
+                    AppIcon(.checkCircle, size: 22)
                         .foregroundStyle(Theme.success)
                     Text("Nothing needs your decision")
                         .font(.system(size: Theme.secondary, weight: .medium))
@@ -41,7 +40,7 @@ struct DecisionsPanel: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 10) {
                         ForEach(store.commandApprovals) { approval in
                             CommandApprovalCard(
                                 approval: approval,
@@ -49,7 +48,6 @@ struct DecisionsPanel: View {
                             ) { approved in
                                 store.decide(approval, approved: approved)
                             }
-                            .environment(\.accentYielded, approval.id != leadID)
                         }
                         ForEach(store.decisionApprovals) { approval in
                             ApprovalCard(
@@ -59,48 +57,22 @@ struct DecisionsPanel: View {
                             ) { approved in
                                 store.decide(approval, approved: approved)
                             }
-                            .environment(\.accentYielded, approval.id != leadID)
                         }
                         ForEach(store.decisionInputRequests) { request in
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("From \(store.decisionSource(request.conversationId))")
-                                    .font(.system(size: Theme.micro, weight: .medium))
-                                    .foregroundStyle(Theme.textMuted)
-                                    .padding(.leading, 4)
-                                InputRequestCard(request: request) { values in
-                                    store.resolveInputRequest(request.requestId, values: values)
-                                }
+                            InputRequestCard(
+                                request: request,
+                                source: store.decisionSource(request.conversationId)
+                            ) { values in
+                                store.resolveInputRequest(request.requestId, values: values)
                             }
-                            .environment(\.accentYielded, request.id != leadID)
                         }
                     }
-                    .padding(14)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 16)
+                    .padding(.top, 4)
                 }
-                .clipped()
             }
         }
-        .background(Theme.surface)
-    }
-
-    /// The first card holds the panel's one accent; every later card yields it.
-    private var leadID: String? {
-        store.commandApprovals.first?.id ?? store.decisionApprovals.first?.id ?? store.decisionInputRequests.first?.id
-    }
-}
-
-/// Title-bar toggle for the Decisions panel; shows the pending count.
-struct DecisionsToggle: View {
-    @Bindable var store: AppStore
-
-    var body: some View {
-        Button {
-            store.decisionsVisible.toggle()
-        } label: {
-            Image(systemName: "sidebar.right")
-                .font(.system(size: 14))
-                .foregroundStyle(store.decisionCount > 0 ? Theme.attention : Theme.textMuted)
-        }
-        .buttonStyle(.icon)
-        .help("Toggle Decisions (⌥⌘0)")
+        .background(Theme.canvas)
     }
 }

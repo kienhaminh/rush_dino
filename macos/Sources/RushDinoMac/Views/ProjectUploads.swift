@@ -18,10 +18,11 @@ struct ProjectUploadsSection: View {
                 SectionTitle(text: "Uploads", count: uploads.isEmpty ? nil : uploads.count)
                 Spacer()
                 if uploading { ProgressView().controlSize(.mini) }
-                Button { choose() } label: { Image(systemName: "square.and.arrow.up") }
+                Button { choose() } label: { AppIcon(.up, size: 16) }
                     .buttonStyle(.icon)
                     .disabled(uploading)
                     .hoverHint("Upload a PDF, Word, OpenDocument, RTF or HTML file")
+                    .accessibilityLabel("Upload file")
             }
             if let error {
                 Text(error)
@@ -37,8 +38,7 @@ struct ProjectUploadsSection: View {
                     ForEach(Array(uploads.enumerated()), id: \.element.id) { index, upload in
                         if index > 0 { Rectangle().fill(Theme.border).frame(height: 1) }
                         HStack(spacing: 10) {
-                            Image(systemName: "doc.richtext")
-                                .font(.system(size: Theme.micro))
+                            AppIcon(.doc, size: 12)
                                 .foregroundStyle(Theme.textMuted)
                             Text(upload.name)
                                 .font(.system(size: Theme.secondary))

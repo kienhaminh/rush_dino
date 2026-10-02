@@ -47,8 +47,7 @@ struct HerdMemberRow: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: Theme.micro, weight: .semibold))
+                    AppIcon(.chevR, size: Theme.micro)
                         .foregroundStyle(Theme.textMuted)
                         .accessibilityHidden(true)
                 }
@@ -74,7 +73,7 @@ struct HerdMemberStatus: View {
     let paused: Bool
 
     var body: some View {
-        Label(paused ? "Paused" : "Available", systemImage: paused ? "pause.circle" : "circle")
+        Label(paused ? "Paused" : "Available", icon: paused ? .pauseCircle : .circle)
             .font(.system(size: Theme.micro))
             .foregroundStyle(paused ? Theme.danger : Theme.textMuted)
     }

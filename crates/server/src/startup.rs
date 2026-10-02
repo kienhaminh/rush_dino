@@ -276,6 +276,7 @@ impl ServerServices {
             state.credentials_path.clone(),
         );
         crate::suite_schedules::spawn_suite_scheduler(state.clone());
+        crate::routes::metrics_subscriptions::spawn_refresh(state.clone());
         Ok(state)
     }
 }

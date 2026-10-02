@@ -135,7 +135,7 @@ struct TelegramMetricsConversationsCard: View {
                             selectedID = selectedID == conversation.id ? nil : conversation.id
                         } label: {
                             HStack(spacing: 10) {
-                                Image(systemName: selectedID == conversation.id ? "line.3.horizontal.decrease.circle.fill" : "bubble.left.and.bubble.right")
+                                AppIcon(selectedID == conversation.id ? .filter : .chat)
                                     .foregroundStyle(selectedID == conversation.id ? Theme.accent : Theme.textMuted)
                                     .frame(width: 18)
                                 VStack(alignment: .leading, spacing: 3) {
@@ -156,7 +156,7 @@ struct TelegramMetricsConversationsCard: View {
                         .help("Filter metrics to this conversation")
 
                         if conversation.totals.failedRuns > 0 || conversation.lastError?.isEmpty == false {
-                            Image(systemName: "exclamationmark.triangle.fill")
+                            AppIcon(.warning)
                                 .foregroundStyle(Theme.danger)
                                 .help(conversation.lastError.flatMap { $0.isEmpty ? nil : $0 }
                                     ?? "\(conversation.totals.failedRuns) failed requests in this range")
@@ -164,10 +164,11 @@ struct TelegramMetricsConversationsCard: View {
                         Button {
                             openHistory(conversation.id)
                         } label: {
-                            Image(systemName: "arrow.up.right")
+                            AppIcon(.arrowNE)
                         }
                         .buttonStyle(.icon)
                         .help("Open conversation history")
+                        .accessibilityLabel("Open conversation history")
                     }
                     .padding(.vertical, 5)
                     if conversation.id != conversations.last?.id {

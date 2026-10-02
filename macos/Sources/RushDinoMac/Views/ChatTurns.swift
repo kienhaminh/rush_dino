@@ -2,12 +2,11 @@ import AppKit
 import RushDinoCore
 import SwiftUI
 
-/// Operator turn: a muted card aligned right. Actions sit on the meta line
-/// and fade in on hover, so they never shift the transcript.
+/// Operator turn: an accent bubble aligned right with actions beside it.
 struct UserTurn: View {
     let message: ChatMessage
+    var maxBubbleWidth = Theme.turnWidth
     var speaker = "you"
-    /// Set on the latest user turn while the composer is free.
     var edit: (() -> Void)?
     /// Set when this turn got no reply; opens the trace of the failed run.
     var openTrace: (() -> Void)?
@@ -15,37 +14,48 @@ struct UserTurn: View {
     @State private var hover = TurnHover()
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 6) {
-            HStack(spacing: 6) {
-                TurnActions(hover: hover, pinned: openTrace != nil) {
-                    CopyButton(text: message.content)
-                    if let edit {
-                        TurnActionButton(symbol: "pencil", help: "Edit", action: edit)
-                    }
-                    if let openTrace {
-                        TurnActionButton(
-                            symbol: "point.3.connected.trianglepath.dotted",
-                            help: "No reply. Open trace",
-                            action: openTrace
-                        )
-                    }
+        HStack(alignment: .bottom, spacing: 6) {
+            TurnActions(hover: hover) {
+                if speaker != "you" { Meta(text: speaker) }
+                if let createdAt = message.createdAt { Meta(text: shortTime(createdAt)) }
+                CopyButton(text: message.content, hover: hover)
+                if let edit {
+                    TurnActionButton(icon: .pen, hover: hover, help: "Edit", action: edit)
                 }
-                Meta(text: message.createdAt.map { "\(speaker) · \(shortTime($0))" } ?? speaker)
+                if let openTrace {
+                    TurnActionButton(
+                        icon: .trace,
+                        hover: hover,
+                        help: "No reply. Open trace",
+                        action: openTrace
+                    )
+                }
             }
             Text(displayContent)
                 .font(.system(size: Theme.body))
-                .lineSpacing(3)
-                .foregroundStyle(Theme.onAccent)
-                .tint(Theme.onAccent)
+                .lineSpacing(5)
+                .foregroundStyle(Theme.text)
+                .tint(Theme.accentText)
                 .textSelection(.enabled)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(Theme.accent, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
-                .frame(maxWidth: Theme.turnWidth, alignment: .trailing)
+                .accessibilityLabel("\(speaker == "you" ? "You" : speaker): \(message.content)")
+                .frame(width: needsFullWidth ? max(0, maxBubbleWidth - 30) : nil, alignment: .leading)
+                .padding(.horizontal, 15)
+                .padding(.vertical, 12.5)
+                .background(Theme.accentSurface, in: UnevenRoundedRectangle(cornerRadii: .init(
+                    topLeading: 12, bottomLeading: 12, bottomTrailing: 4, topTrailing: 12
+                )))
+                .frame(maxWidth: maxBubbleWidth, alignment: .trailing)
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .contentShape(Rectangle())
         .onHover { hover.inside = $0 }
+    }
+
+    private var needsFullWidth: Bool {
+        let font = NSFont.systemFont(ofSize: Theme.body)
+        return message.content.components(separatedBy: .newlines).contains {
+            ($0 as NSString).size(withAttributes: [.font: font]).width > maxBubbleWidth - 30
+        }
     }
 
     private var displayContent: AttributedString {
@@ -58,8 +68,7 @@ struct UserTurn: View {
     }
 }
 
-/// Agent reply to one operator message: prose and folded tool steps in the
-/// order they happened, with hover actions underneath.
+/// Agent reply to one operator message: prose and folded tool steps in order.
 struct AgentTurnView: View {
     let turn: AgentTurn
     /// Non-nil while this turn is the live run.
@@ -69,6 +78,8 @@ struct AgentTurnView: View {
     var askAgain: (() -> Void)?
     var openTrace: (() -> Void)?
     var inspectTask: ((String, String?) -> Void)?
+    var finalOnly = false
+    var maxBubbleWidth = Theme.turnWidth
 
     @State private var hover = TurnHover()
 
@@ -78,49 +89,129 @@ struct AgentTurnView: View {
         live && !turn.endsWithText && !turn.steps.contains { $0.state == .running }
     }
 
+    private var visibleSegments: [AgentTurn.Segment] {
+        guard finalOnly else { return turn.segments }
+        guard stopped || turn.endsWithText else { return [] }
+        return turn.segments.last(where: {
+            if case .text = $0 { return true }
+            return false
+        }).map { [$0] } ?? []
+    }
+
+    private var visibleText: String {
+        visibleSegments.compactMap {
+            if case .text(let message) = $0 { return message.content }
+            return nil
+        }.joined(separator: "\n\n")
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(turn.segments) { segment in
+        Group {
+            if finalOnly { finalReply }
+            else { detailedReply }
+        }
+        .contentShape(Rectangle())
+        .onHover { hover.inside = $0 }
+    }
+
+    private var finalReply: some View {
+        HStack(alignment: .bottom, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
+                if !visibleText.isEmpty {
+                    MarkdownText(source: visibleText, lineSpacing: 5)
+                        .accessibilityLabel("RushDino: \(visibleText)")
+                }
+                if stopped || visibleText.isEmpty {
+                    HStack(spacing: 8) {
+                        Circle().fill(Theme.textSubtle).frame(width: 6, height: 6)
+                        Text(terminalLabel)
+                            .font(.system(size: Theme.secondary))
+                            .foregroundStyle(Theme.textMuted)
+                        if let openTrace {
+                            Button("Open trace", action: openTrace)
+                                .buttonStyle(.textLink).controlSize(.small)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 15)
+            .padding(.vertical, 12.5)
+            .background(Theme.fill, in: UnevenRoundedRectangle(cornerRadii: .init(
+                topLeading: 12, bottomLeading: 4, bottomTrailing: 12, topTrailing: 12
+            )))
+            .frame(maxWidth: maxBubbleWidth, alignment: .leading)
+            turnActions
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var terminalLabel: String {
+        let state = stopped ? "Stopped" : turn.steps.isEmpty ? "No reply" : "Done"
+        guard !turn.steps.isEmpty else { return state }
+        return "\(state) · \(turn.steps.count) \(turn.steps.count == 1 ? "step" : "steps")"
+    }
+
+    private var detailedReply: some View {
+        let actionAnchor = turn.segments.last { segment in
+            if case .text = segment { return true }
+            return false
+        }?.id
+
+        return VStack(alignment: .leading, spacing: 8) {
+            ForEach(visibleSegments) { segment in
                 switch segment {
                 case .text(let message):
-                    MarkdownText(source: message.content)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(alignment: .bottom, spacing: 6) {
+                        MarkdownText(source: message.content, lineSpacing: 5)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 15)
+                            .padding(.vertical, 12.5)
+                            .background(Theme.fill, in: UnevenRoundedRectangle(cornerRadii: .init(
+                                topLeading: 12, bottomLeading: 4, bottomTrailing: 12, topTrailing: 12
+                            )))
+                            .frame(maxWidth: maxBubbleWidth, alignment: .leading)
+                        if !live, segment.id == actionAnchor {
+                            turnActions
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 case .steps(let steps):
                     ToolStepsView(steps: steps, live: live, inspectTask: inspectTask)
                 }
             }
             if thinking { ThinkingIndicator() }
-            if !live {
+            if !live && (visibleSegments.isEmpty || stopped || actionAnchor == nil) {
                 HStack(spacing: 6) {
-                    if let repliedAt = turn.repliedAt { Meta(text: shortTime(repliedAt)) }
-                    if turn.segments.isEmpty {
+                    if visibleSegments.isEmpty {
                         Meta(text: stopped ? "Stopped before replying." : "No reply.")
                     } else if stopped {
-                        Meta(text: "· stopped")
+                        Meta(text: "Stopped")
                     }
-                    TurnActions(hover: hover) {
-                        if !turn.text.isEmpty { CopyButton(text: turn.text) }
-                        if let openTrace {
-                            TurnActionButton(
-                                symbol: "point.3.connected.trianglepath.dotted",
-                                help: "Open trace",
-                                action: openTrace
-                            )
-                        }
-                        if let askAgain {
-                            TurnActionButton(
-                                symbol: "arrow.clockwise",
-                                help: "Ask again",
-                                action: askAgain
-                            )
-                        }
-                    }
+                    if visibleSegments.isEmpty || actionAnchor == nil { turnActions }
                 }
-                .padding(.top, -6)
             }
         }
         .contentShape(Rectangle())
         .onHover { hover.inside = $0 }
+    }
+
+    @ViewBuilder private var turnActions: some View {
+        TurnActions(hover: hover) {
+            if !visibleText.isEmpty { CopyButton(text: visibleText, hover: hover) }
+            if let askAgain {
+                TurnActionButton(
+                    icon: .refresh,
+                    hover: hover,
+                    help: "Ask again",
+                    action: askAgain
+                )
+            }
+            if let openTrace {
+                TurnActionButton(icon: .trace, hover: hover, help: "Trace", action: openTrace)
+            }
+            if let repliedAt = turn.repliedAt { Meta(text: shortTime(repliedAt)) }
+        }
     }
 }
 
@@ -135,23 +226,21 @@ private struct ThinkingIndicator: View {
     }
 }
 
-/// Pointer-inside flag of a turn; only its action strip reads it.
+/// Pointer and keyboard state shared by one turn's action strip.
 @Observable
 private final class TurnHover {
     var inside = false
+    var focusedActions = Set<String>()
 }
 
-/// Hover-revealed action strip. Hidden actions stay in layout (and out of
-/// hit testing) so hovering never moves the text.
+/// Hidden actions reserve only horizontal layout and reveal on hover or focus.
 private struct TurnActions<Content: View>: View {
     let hover: TurnHover
-    var pinned = false
     @ViewBuilder let content: Content
 
     var body: some View {
-        let visible = pinned || hover.inside
+        let visible = hover.inside || !hover.focusedActions.isEmpty
         HStack(spacing: 2) { content }
-            .id(visible)
             .opacity(visible ? 1 : 0)
             .allowsHitTesting(visible)
             .animation(.easeOut(duration: 0.12), value: visible)
@@ -159,33 +248,60 @@ private struct TurnActions<Content: View>: View {
 }
 
 private struct TurnActionButton: View {
-    let symbol: String
+    let icon: AppIcon.Name
+    let hover: TurnHover
     let help: String
     let action: () -> Void
+    @FocusState private var focused: Bool
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 11, weight: .medium))
+            AppIcon(icon, size: 13)
         }
         .buttonStyle(.icon)
         .controlSize(.mini)
         .hoverHint(help)
+        .accessibilityLabel(help)
+        .focused($focused)
+        .onChange(of: focused) { _, focused in
+            if focused { hover.focusedActions.insert(icon.rawValue) }
+            else { hover.focusedActions.remove(icon.rawValue) }
+        }
     }
 }
 
 private struct CopyButton: View {
     let text: String
+    let hover: TurnHover
     @State private var copied = false
+    @FocusState private var focused: Bool
 
     var body: some View {
-        TurnActionButton(symbol: copied ? "checkmark" : "doc.on.doc", help: "Copy") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-            copied = true
-            Task {
-                try? await Task.sleep(for: .seconds(1.5))
-                copied = false
+        Button(action: copy) {
+            if copied {
+                AppIcon(.check, size: 11)
+            } else {
+                AppIcon(.copy, size: 13)
             }
+        }
+        .buttonStyle(.icon)
+        .controlSize(.mini)
+        .hoverHint("Copy")
+        .accessibilityLabel(copied ? "Copied" : "Copy")
+        .focused($focused)
+        .onChange(of: focused) { _, focused in
+            if focused { hover.focusedActions.insert("copy") }
+            else { hover.focusedActions.remove("copy") }
+        }
+    }
+
+    private func copy() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        copied = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            copied = false
         }
     }
 }

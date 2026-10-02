@@ -12,9 +12,10 @@ struct ProjectCapsSection: View {
             HStack {
                 SectionTitle(text: "Daily caps")
                 Spacer()
-                Button { editing = true } label: { Image(systemName: "pencil") }
+                Button { editing = true } label: { AppIcon(.pen, size: 16) }
                     .buttonStyle(.icon)
                     .hoverHint("Edit daily caps")
+                    .accessibilityLabel("Edit daily caps")
             }
             VStack(alignment: .leading, spacing: 6) {
                 if let entry = store.limitsToday?.project(project.id) {

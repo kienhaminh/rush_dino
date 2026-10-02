@@ -1,33 +1,122 @@
 import RushDinoCore
 import SwiftUI
 
+enum SettingsPage: String, CaseIterable, Identifiable {
+    case general, metrics, providers, agents, keys, security
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .metrics: "Metrics"
+        case .providers: "Providers"
+        case .agents: "Coding Agents"
+        case .keys: "API Keys"
+        case .security: "Security"
+        }
+    }
+
+    var symbol: AppIcon.Name {
+        switch self {
+        case .general: .settings
+        case .metrics: .metrics
+        case .providers: .chip
+        case .agents: .term
+        case .keys: .key
+        case .security: .shield
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .general: "Appearance, behavior and your local server connection."
+        case .metrics: "Usage, cost and latency across your workspace."
+        case .providers: "Manage the AI providers available to your workspace."
+        case .agents: "Availability and sign-in status of supported coding agents."
+        case .keys: "Credentials for search and connected tools."
+        case .security: "Authentication and network access for your local server."
+        }
+    }
+}
+
 struct SettingsView: View {
     @Bindable var store: AppStore
+    private var page: SettingsPage { store.settingsPage }
     @State private var secret: SecretTarget?
     @State private var pendingClear: CredentialKey?
-    @AppStorage(Appearance.storageKey) private var appearance: Appearance = .system
 
     var body: some View {
         let settings = store.settings
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                PageTitle(text: "Settings")
-                VStack(alignment: .leading, spacing: 32) {
-                    if let error = store.settingsError, secret == nil {
-                        errorBanner(error)
+        HStack(spacing: 0) {
+            sidebar
+                .frame(width: 236)
+                .background(Theme.chrome)
+
+            PagePanel {
+                HStack(spacing: 8) {
+                    AppIcon(.settings)
+                        .foregroundStyle(Theme.icon)
+                    Text("Settings")
+                        .foregroundStyle(Theme.textMuted)
+                    Text("/").foregroundStyle(Theme.textSubtle)
+                    Text(page.title)
+                        .fontWeight(.semibold)
+                    Spacer()
+                }
+                .font(.system(size: Theme.secondary))
+                .padding(.horizontal, 20)
+                .frame(height: 44)
+                .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
+
+            } content: {
+                if page == .metrics {
+                    MetricsView(store: store)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 24) {
+                            HStack(alignment: .center, spacing: 16) {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(page.title)
+                                        .font(.system(size: 22, weight: .semibold))
+                                    Text(page.detail)
+                                        .font(.system(size: Theme.secondary))
+                                        .foregroundStyle(Theme.textSubtle)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer(minLength: 0)
+                                if page == .agents {
+                                    Button {
+                                        Task { await store.refreshCodingAgents() }
+                                    } label: {
+                                        Label("Refresh", icon: .refresh)
+                                    }
+                                    .buttonStyle(.ghost)
+                                }
+                            }
+
+                            if let error = store.settingsError, secret == nil {
+                                errorBanner(error)
+                            }
+
+                            pageContent(settings)
+                        }
+                        .frame(maxWidth: Self.columnWidth, alignment: .leading)
+                        .padding(.horizontal, 32)
+                        .padding(.vertical, 28)
+                        .frame(maxWidth: .infinity, alignment: .top)
                     }
-                    general
-                    aiProviders(settings)
-                    codingAgents
-                    apiKeys(settings)
-                    security(settings)
                 }
             }
-            .frame(maxWidth: Self.columnWidth, alignment: .leading)
-            .pagePadding()
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border))
+            .padding(.top, 8)
+            .padding(.bottom, 8)
+            .padding(.trailing, 8)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.chrome)
         .disabled(store.settingsBusy)
         .sheet(item: $secret) { SecretEntrySheet(store: store, key: $0.key, context: $0.context).hintHost() }
         .confirmationDialog(
@@ -43,31 +132,82 @@ struct SettingsView: View {
 
     // MARK: Sections
 
-    private var general: some View {
-        let live = store.booted && store.error == nil
-        return SettingsGroup(title: "General") {
-            SettingsRow(label: "Server") {
-                StatusText(text: live ? "Connected" : "Starting", color: live ? Theme.success : Theme.textMuted)
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Button(action: store.closeSettings) {
+                Label("Back to workspace", icon: .chevL)
+                    .font(.system(size: Theme.secondary))
+                    .foregroundStyle(Theme.textMuted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .contentShape(RoundedRectangle(cornerRadius: 8))
             }
-            SettingsRow(label: "Appearance") {
-                SegmentedControl("Appearance", selection: $appearance, title: \.title)
-                    .fixedSize()
+            .buttonStyle(.plain)
+            .padding(.bottom, -14)
+
+            navGroup("Workspace", pages: [.general, .metrics])
+            navGroup("AI", pages: [.providers, .agents])
+            navGroup("Access", pages: [.keys, .security])
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 56)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func navGroup(_ title: String, pages: [SettingsPage]) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.system(size: Theme.micro, weight: .semibold))
+                .foregroundStyle(Theme.textSubtle)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 3)
+            ForEach(pages) { destination in
+                Button {
+                    store.settingsPage = destination
+                } label: {
+                    Label(destination.title, icon: destination.symbol)
+                        .font(.system(size: Theme.secondary))
+                        .foregroundStyle(page == destination ? Theme.text : Theme.textMuted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .background(
+                            page == destination ? Theme.selection : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 8)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(page == destination ? .isSelected : [])
             }
         }
     }
 
+    @ViewBuilder private func pageContent(_ settings: SettingsData?) -> some View {
+        switch page {
+        case .general: SettingsGeneralView(store: store)
+        case .metrics: EmptyView()
+        case .providers: aiProviders(settings)
+        case .agents: codingAgents
+        case .keys: apiKeys(settings)
+        case .security: security(settings)
+        }
+    }
+
     @ViewBuilder private func aiProviders(_ settings: SettingsData?) -> some View {
-        SettingsGroup(title: "AI providers", loading: settings == nil) {
+        SettingsGroup(title: "AI providers", loading: settings == nil, flat: true, titleVisible: false) {
             let openAISet = Self.isSet(settings?.credentials, .openaiAPIKey)
             SettingsRow(label: "OpenAI") {
                 HStack(spacing: 8) {
                     StatusText(text: openAISet ? "Configured" : "Not set", color: openAISet ? Theme.success : Theme.textMuted)
-                    Button(openAISet ? "Replace…" : "Set Key…") {
+                    Button(openAISet ? "Replace key…" : "Set API key…") {
                         secret = SecretTarget(key: .openaiAPIKey, context: "Enter your OpenAI API key (sk-...). Saved in credentials.toml.")
                     }
                     .controlSize(.small)
                     if openAISet {
-                        Button("Clear") { pendingClear = .openaiAPIKey }
+                        Button("Clear key") { pendingClear = .openaiAPIKey }
                             .controlSize(.small)
                     }
                 }
@@ -77,12 +217,12 @@ struct SettingsView: View {
             SettingsRow(label: "Anthropic") {
                 HStack(spacing: 8) {
                     StatusText(text: anthropicSet ? "Configured" : "Not set", color: anthropicSet ? Theme.success : Theme.textMuted)
-                    Button(anthropicSet ? "Replace…" : "Set Key…") {
+                    Button(anthropicSet ? "Replace key…" : "Set API key…") {
                         secret = SecretTarget(key: .anthropicAPIKey, context: "Enter your Anthropic API key (sk-ant-...). Saved in credentials.toml.")
                     }
                     .controlSize(.small)
                     if anthropicSet {
-                        Button("Clear") { pendingClear = .anthropicAPIKey }
+                        Button("Clear key") { pendingClear = .anthropicAPIKey }
                             .controlSize(.small)
                     }
                 }
@@ -92,15 +232,16 @@ struct SettingsView: View {
                 StatusText(text: "No key required", color: Theme.textMuted)
             }
         }
+        Text("Keys are stored in credentials.toml and never shown again. Models are picked in the chat window.")
+            .font(.system(size: Theme.micro))
+            .foregroundStyle(Theme.textSubtle)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder private var codingAgents: some View {
         let agents = store.codingAgents ?? []
-        let refresh = GroupAction(title: "Refresh", symbol: "arrow.clockwise") {
-            Task { await store.refreshCodingAgents() }
-        }
         SettingsGroup(title: "Coding agents", loading: store.codingAgents == nil, empty: agents.isEmpty,
-                      emptyText: "Coding agent detection unavailable.", action: refresh) {
+                      emptyText: "Coding agent detection unavailable.", flat: true, titleVisible: false) {
             ForEach(agents) { agent in
                 SettingsRow(label: agent.name, detail: Self.agentDetail(agent)) {
                     StatusText(text: Self.agentStatusText(agent.status), color: Self.agentStatusColor(agent.status))
@@ -110,7 +251,7 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private func apiKeys(_ settings: SettingsData?) -> some View {
-        SettingsGroup(title: "Search and tools", loading: settings == nil) {
+        SettingsGroup(title: "Search and tools", loading: settings == nil, flat: true) {
             SettingsRow(label: "Tool selection", detail: "Jev picks tools before each turn. Without a TypeSafe key or if selection fails, the agent finds tools itself.") {
                 SegmentedControl("Tool selection", selection: Binding(
                     get: { ToolSelection(rawValue: settings?.config?["agent"]?["tool_selection"]?.stringValue ?? "jev") ?? .jev },
@@ -135,43 +276,50 @@ struct SettingsView: View {
                 SettingsRow(label: key.title) {
                     HStack(spacing: 8) {
                         StatusText(text: isSet ? "Set" : "Not set", color: isSet ? Theme.success : Theme.textMuted)
-                        Button(isSet ? "Replace…" : "Set…") {
+                        Button(isSet ? "Replace key…" : "Set API key…") {
                             secret = SecretTarget(key: key, context: key.settingsContext)
                         }
                         .controlSize(.small)
                         if isSet {
-                            Button("Clear") { pendingClear = key }
+                            Button("Clear key") { pendingClear = key }
                                 .controlSize(.small)
                         }
                     }
                 }
             }
         }
+        Text("Keys are stored in credentials.toml and never shown again.")
+            .font(.system(size: Theme.micro))
+            .foregroundStyle(Theme.textSubtle)
     }
 
     @ViewBuilder private func security(_ settings: SettingsData?) -> some View {
         let security = settings?.config?["security"]
-        SettingsGroup(title: "Security", loading: settings == nil, empty: security == nil,
-                      emptyText: "Security config unavailable.") {
+        SettingsGroup(title: "Server access", loading: settings == nil, empty: security == nil,
+                      emptyText: "Security config unavailable.", flat: true) {
             SettingsRow(label: "Request signing (HMAC)", value: Self.onOff(security?["hmac_auth_enabled"]))
             SettingsRow(label: "TLS", value: security?["tls_mode"]?.stringValue?.capitalized ?? "—")
             SettingsRow(label: "Allowed origins", value: Self.list(security?["allowed_origins"], empty: "Localhost only"))
             SettingsRow(label: "Allowed external hosts", value: Self.list(security?["allowed_external_hosts"], empty: "None"))
         }
+        Text("These values come from the server config and cannot be changed here.")
+            .font(.system(size: Theme.micro))
+            .foregroundStyle(Theme.textSubtle)
     }
 
     private func errorBanner(_ message: String) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.danger)
+            AppIcon(.warning).foregroundStyle(Theme.danger)
             Text(message).font(.system(size: Theme.secondary))
             Spacer()
             Button {
                 store.dismissSettingsError()
             } label: {
-                Image(systemName: "xmark")
+                AppIcon(.x)
             }
             .buttonStyle(.icon)
             .hoverHint("Dismiss")
+            .accessibilityLabel("Dismiss settings error")
         }
         .padding(12)
         .card(fill: Theme.dangerSurface)
@@ -179,7 +327,7 @@ struct SettingsView: View {
 
     // MARK: Formatting
 
-    private static let columnWidth: CGFloat = 880
+    private static let columnWidth: CGFloat = 680
 
     /// Masked credentials read `"***"` when set and null when not.
     private static func isSet(_ credentials: JSONValue?, _ key: CredentialKey) -> Bool {
@@ -233,51 +381,58 @@ private struct SecretTarget: Identifiable {
 /// Header button on a settings group.
 struct GroupAction {
     let title: String
-    let symbol: String
+    let symbol: AppIcon.Name
     let perform: () -> Void
 }
 
-/// Titled card whose rows are separated by hairlines.
+/// Rows separated by hairlines, optionally wrapped in a card surface.
 struct SettingsGroup<Content: View>: View {
     let title: String
     var loading = false
     var empty = false
     var emptyText = ""
     var action: GroupAction?
+    var flat = false
+    var titleVisible = true
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                SectionTitle(text: title)
-                Spacer()
-                if let action {
-                    Button(action: action.perform) {
-                        Label(action.title, systemImage: action.symbol)
-                            .font(.system(size: Theme.secondary))
-                    }
-                    .buttonStyle(.ghost)
-                }
-            }
-            VStack(spacing: 0) {
-                if loading {
-                    ProgressView().controlSize(.small).padding(16)
-                } else if empty {
-                    Meta(text: emptyText)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
-                } else {
-                    Group(subviews: content) { rows in
-                        ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                            if index > 0 {
-                                Rectangle().fill(Theme.border).frame(height: 1)
-                            }
-                            row
+        VStack(alignment: .leading, spacing: titleVisible ? 10 : 0) {
+            if titleVisible {
+                HStack {
+                    SectionTitle(text: title)
+                    Spacer()
+                    if let action {
+                        Button(action: action.perform) {
+                            Label(action.title, icon: action.symbol)
+                                .font(.system(size: Theme.secondary))
                         }
+                        .buttonStyle(.ghost)
                     }
                 }
             }
-            .card()
+            if flat { rows } else { rows.card() }
+        }
+    }
+
+    private var rows: some View {
+        VStack(spacing: 0) {
+            if loading {
+                ProgressView().controlSize(.small).padding(16)
+            } else if empty {
+                Meta(text: emptyText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+            } else {
+                Group(subviews: content) { rows in
+                    ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                        if index > 0 {
+                            Rectangle().fill(Theme.border).frame(height: 1)
+                        }
+                        row.frame(minHeight: flat ? 68 : 52)
+                    }
+                }
+            }
         }
     }
 }
@@ -297,7 +452,7 @@ struct SettingsRow<Trailing: View>: View {
                     Text(detail)
                         .font(.system(size: Theme.micro))
                         .foregroundStyle(detailColor)
-                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 12)

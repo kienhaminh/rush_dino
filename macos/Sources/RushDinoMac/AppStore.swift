@@ -35,10 +35,18 @@ final class AppStore {
     /// The launch splash covers the window until boot finishes.
     var launching = true
     var dictationController = DictationController()
+    var preferences = AppPreferences()
+    var settingsPage: SettingsPage = .general
+    var settingsConnection: SettingsConnection = .checking
+    var settingsConnectionBusy = false
 
     var selection: Selection? = .workspace(.chat) {
         didSet {
-            if oldValue != selection { dictationController.cancel() }
+            if selection == .settings, oldValue != .settings {
+                settingsReturnSelection = oldValue
+                cancelDictation()
+            }
+            if hasWorkspaceSelection { workspaceSidebarVisible = true }
             if case .project(let id) = selection {
                 if selectedProjectID != id {
                     selectedProjectID = id
@@ -50,6 +58,7 @@ final class AppStore {
             }
         }
     }
+    private(set) var settingsReturnSelection: Selection? = .workspace(.chat)
     var sidebarVisible = true
     var searchVisible = false
     static let defaultDesktopConversationID = ConversationSelection.desktopDefaultID
@@ -93,6 +102,9 @@ final class AppStore {
     var streamingStartedAt: Date?
     /// Assistant turns the operator stopped mid-run, labeled in the transcript.
     var stoppedMessageIDs: Set<String> = []
+    var chatFailure: ChatFailure?
+    var chatRunsByTrace: [String: ChatRunSummary] = [:]
+    var stoppingRunID: String?
     /// Drives the "New Chat" confirmation, from the toolbar or ⌘N.
     var confirmingNewChat = false
     var chatBusy = false
@@ -145,8 +157,8 @@ final class AppStore {
     var agentDetailLoading = false
     var agentCommandPending = false
     var agentError: String?
-    /// Right-side main-agent chat panel on every screen but Chat.
-    var agentChatVisible = true
+    var workspaceSidebarVisible = true
+    var floatingChatExpanded = false
 
     /// Open trace panel; `nil` when closed.
     var traceTarget: TraceTarget?
@@ -194,8 +206,7 @@ final class AppStore {
     /// Cron job or Agent id with a resume in flight.
     var resumingItemID: String?
     var conversationEpochID: String?
-    var conversationPendingChanges = false
-    var epochRefreshPending = false
+    @ObservationIgnored var conversationChangesObserved: [String: Bool] = [:]
     @ObservationIgnored var autonomySnapshot: AutonomySnapshot?
     @ObservationIgnored var autonomyPollingTask: Task<Void, Never>?
     @ObservationIgnored let notifier = AutonomyNotifier()
@@ -265,6 +276,19 @@ final class AppStore {
         Task { await boot() }
     }
 
+    func restartStoppedSettingsServer() async {
+        if let backend, !backend.isRunning {
+            shutdown()
+            self.backend = nil
+            api = nil
+            socket = nil
+            booted = false
+        }
+        guard backend == nil, api == nil else { return }
+        bootFailure = nil
+        await boot()
+    }
+
     func shutdown() {
         dictationController.cancel()
         conversationListPollingTask?.cancel()
@@ -307,6 +331,7 @@ final class AppStore {
             editedComposerProjectID = nil
         }
         error = nil
+        chatFailure = nil
         messages.append(ChatMessage(
             role: .user,
             content: text,
@@ -331,6 +356,10 @@ final class AppStore {
     }
 
     func loadDestination(_ destination: Destination) {
+        if destination == .metrics {
+            openSettings(page: .metrics)
+            return
+        }
         if destination == .search {
             searchVisible = true
             return
@@ -342,10 +371,6 @@ final class AppStore {
         }
         if destination == .agents {
             Task { await loadAgents() }
-            return
-        }
-        if destination == .metrics {
-            Task { await loadMetricsReport() }
             return
         }
         if destination == .machine {
@@ -400,11 +425,14 @@ final class AppStore {
         pendingApprovals = []
         pendingInputRequests = []
         stoppedMessageIDs = []
+        chatFailure = nil
+        chatRunsByTrace = [:]
+        stoppingRunID = nil
+        chatBusy = false
         messages = []
         historyLoading = true
         latestMetrics = nil
         conversationEpochID = nil
-        conversationPendingChanges = false
         Task {
             await reloadHistory(conversationID: id, requestID: requestID)
             guard selectedConversationID == id, conversationSocketRequestID == requestID else { return }
@@ -626,11 +654,12 @@ final class AppStore {
                   conversationSocketRequestID == requestID else { return }
             messages = detail.messages
             latestMetrics = detail.latestMetrics
-            applyEpoch(detail)
+            observeConversationChanges(detail)
             for request in detail.pendingInputRequests ?? []
             where !pendingInputRequests.contains(where: { $0.requestId == request.requestId }) {
                 pendingInputRequests.append(request)
             }
+            await loadChatRunSummaries()
         } catch {
             let executionOffline = (try? await api.get("/healthz", as: HealthResponse.self))?.status == "degraded"
             guard !Task.isCancelled,
@@ -646,8 +675,9 @@ final class AppStore {
         guard let detail = try? await api.getConversation(conversationID),
               selectedConversationID == conversationID else { return }
         latestMetrics = detail.latestMetrics
-        applyEpoch(detail)
+        observeConversationChanges(detail)
         adoptLatestTraceID(from: detail.messages)
+        await loadChatRunSummaries()
     }
 
     /// True when a run-scoped event belongs to another channel's turn.
@@ -672,6 +702,7 @@ final class AppStore {
             if let content, !content.isEmpty, let index = streamingIndex {
                 messages[index].content = content
             }
+            if stoppingRunID != nil { return }
             finishStreaming()
             refreshSelectedProjectAfterChatResult()
             if historyStale {
@@ -722,7 +753,15 @@ final class AppStore {
                 }
             }
         case .failure(let message):
-            error = message
+            if stoppingRunID != nil { return }
+            if isSending, let prompt = messages.last(where: { $0.role == .user }) {
+                chatFailure = ChatFailure(
+                    message: message, prompt: prompt.content, projectID: prompt.projectId,
+                    partialReply: streamingIndex.map { messages[$0].content } ?? "", runID: localRunId
+                )
+            } else {
+                error = message
+            }
             removeStreaming()
             Task { await reloadHistory() }
         }

@@ -14,6 +14,8 @@ struct BrainView: View {
     @State private var facts: [BrainFact] = []
     @State private var selectedFactID: String?
     @State private var factQuery = ""
+    @State private var graphPanelOpen = true
+    @State private var showingFactDetails = false
     @State private var loadingMemory = false
     @State private var loadingFacts = false
     @State private var graphEnabled = true
@@ -36,12 +38,9 @@ struct BrainView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PageTitle(text: Destination.brain.title)
-                .padding(.bottom, 12)
-
             if let error {
                 HStack(spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle")
+                    AppIcon(.warning, size: 16)
                         .foregroundStyle(Theme.danger)
                     Text(error)
                         .font(.system(size: Theme.secondary))
@@ -93,23 +92,34 @@ struct BrainView: View {
 
     private var memoryWorkspace: some View {
         GeometryReader { geometry in
-            HStack(spacing: 0) {
-                fileRail
-                    .frame(width: geometry.size.width < 720 ? 190 : 250)
-                Rectangle().fill(Theme.border).frame(width: 1)
-                memoryEditor
-                    .frame(maxWidth: .infinity)
-                if geometry.size.width >= 920 {
+            if geometry.size.width < 750 {
+                VStack(spacing: 0) {
+                    fileRail
+                        .frame(maxWidth: .infinity)
+                        .frame(height: min(220, max(150, geometry.size.height * 0.32)))
+                    Rectangle().fill(Theme.border).frame(height: 1)
+                    memoryEditor
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else {
+                HStack(spacing: 0) {
+                    fileRail
+                        .frame(width: geometry.size.width < 920 ? 250 : 280)
                     Rectangle().fill(Theme.border).frame(width: 1)
-                    fileDetails
-                        .frame(width: 220)
+                    memoryEditor
+                        .frame(maxWidth: .infinity)
+                    if geometry.size.width >= 920 {
+                        Rectangle().fill(Theme.border).frame(width: 1)
+                        fileDetails
+                            .frame(width: 220)
+                    }
                 }
             }
         }
     }
 
     private var fileRail: some View {
-        VStack(spacing: 0) {
+        PagePanel {
             HStack {
                 Text("Memory Files")
                     .font(.system(size: Theme.secondary, weight: .semibold))
@@ -117,16 +127,18 @@ struct BrainView: View {
                 Button {
                     Task { await createTodayNote() }
                 } label: {
-                    Image(systemName: "plus")
+                    AppIcon(.plus, size: 16)
                 }
                 .buttonStyle(.icon)
                 .hoverHint("New note for today")
+                .accessibilityLabel("New note for today")
                 .disabled(saving || loadingMemory)
             }
             .padding(.horizontal, 14)
             .frame(height: 46)
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
 
+        } content: {
             if loadingMemory && memory == nil {
                 DinoLoader()
             } else {
@@ -137,8 +149,7 @@ struct BrainView: View {
                                 selectedPath = file.path
                             } label: {
                                 HStack(alignment: .top, spacing: 10) {
-                                    Image(systemName: file.isDaily ? "note.text" : "doc.text")
-                                        .font(.system(size: 14))
+                                    AppIcon(file.isDaily ? .memory : .doc, size: 14)
                                         .foregroundStyle(file.path == selectedFile?.path ? Theme.accent : Theme.textMuted)
                                         .frame(width: 18)
                                     VStack(alignment: .leading, spacing: 3) {
@@ -173,29 +184,28 @@ struct BrainView: View {
     }
 
     private var memoryEditor: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Text(selectedFile?.name ?? "Memory")
-                    .font(.system(size: Theme.secondary, weight: .semibold, design: .monospaced))
-                    .lineLimit(1)
-                Spacer()
-                if let file = selectedFile, store.brainDrafts[file.path] != nil {
-                    Circle().fill(Theme.attentionFill).frame(width: 6, height: 6)
-                    Text("Unsaved changes")
-                        .font(.system(size: Theme.micro))
-                        .foregroundStyle(Theme.textMuted)
+        PagePanel {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    editorFileTitle
+                    Spacer(minLength: 4)
+                    unsavedStatus
+                    saveChangesButton
                 }
-                Button("Save Changes") {
-                    Task { await saveSelectedFile() }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        editorFileTitle
+                        Spacer(minLength: 4)
+                        saveChangesButton
+                    }
+                    unsavedStatus
                 }
-                .font(.system(size: Theme.secondary, weight: .semibold))
-                .buttonStyle(.primary)
-                .disabled(selectedFile == nil || saving || selectedFile.map { store.brainDrafts[$0.path] == nil } == true)
             }
-            .padding(.horizontal, 18)
-            .frame(height: 46)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
 
+        } content: {
             if let file = selectedFile {
                 TextEditor(text: Binding(
                     get: { store.brainDrafts[file.path] ?? file.content },
@@ -211,10 +221,35 @@ struct BrainView: View {
                 .accessibilityLabel("Edit \(file.name)")
                 .disabled(saving)
             } else {
-                ContentUnavailableView("No memory file", systemImage: "doc.text",
-                                       description: Text("Memory files will appear here when the server is ready."))
+                AppUnavailableView("No memory file", icon: .doc,
+                                   description: Text("Memory files will appear here when the server is ready."))
             }
         }
+    }
+
+    private var editorFileTitle: some View {
+        Text(selectedFile?.name ?? "Memory")
+            .font(.system(size: Theme.secondary, weight: .semibold, design: .monospaced))
+            .lineLimit(1)
+            .truncationMode(.middle)
+    }
+
+    @ViewBuilder private var unsavedStatus: some View {
+        if let file = selectedFile, store.brainDrafts[file.path] != nil {
+            Label { Text("Unsaved changes") } icon: { AppIcon(.dot, size: Theme.micro) }
+                .labelStyle(.titleAndIcon)
+                .font(.system(size: Theme.micro))
+                .foregroundStyle(Theme.textMuted)
+        }
+    }
+
+    private var saveChangesButton: some View {
+        Button("Save Changes") {
+            Task { await saveSelectedFile() }
+        }
+        .font(.system(size: Theme.secondary, weight: .semibold))
+        .buttonStyle(.primary)
+        .disabled(selectedFile == nil || saving || selectedFile.map { store.brainDrafts[$0.path] == nil } == true)
     }
 
     private var fileDetails: some View {
@@ -240,62 +275,121 @@ struct BrainView: View {
 
     private var graphWorkspace: some View {
         GeometryReader { geometry in
-            HStack(spacing: 0) {
-                factRail
-                    .frame(width: geometry.size.width < 780 ? 280 : 350)
-                Rectangle().fill(Theme.border).frame(width: 1)
-                factDetails
-                    .frame(maxWidth: .infinity)
+            knowledgeGraphCanvas
+                .overlay(alignment: .topTrailing) {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 4) {
+                            graphPanelTab("Facts", details: false)
+                            graphPanelTab("Details", details: true)
+                            Spacer(minLength: 4)
+                            Button { graphPanelOpen.toggle() } label: {
+                                AppIcon(graphPanelOpen ? .chevU : .chevD, size: 16)
+                            }
+                            .buttonStyle(.icon)
+                            .accessibilityLabel(graphPanelOpen ? "Collapse facts panel" : "Expand facts panel")
+                        }
+                        .padding(8)
+                        if graphPanelOpen {
+                            Divider()
+                            Group {
+                                if showingFactDetails { factDetails } else { factRail }
+                            }
+                            .frame(maxHeight: .infinity, alignment: .top)
+                            .frame(height: max(180, min(420, geometry.size.height - 120)), alignment: .top)
+                        }
+                    }
+                    .frame(width: min(360, max(240, geometry.size.width - 28)))
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16))
+                    .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.border) }
+                    .padding(14)
+                }
+        }
+    }
+
+    private func graphPanelTab(_ title: String, details: Bool) -> some View {
+        Button {
+            showingFactDetails = details
+            graphPanelOpen = true
+        } label: {
+            Text(title)
+                .font(.system(size: Theme.secondary, weight: .medium))
+                .padding(.horizontal, 12)
+                .frame(height: 30)
+                .background(showingFactDetails == details ? Theme.fill : .clear, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var knowledgeGraphCanvas: some View {
+        ZStack {
+            KnowledgeGraphView(facts: facts, selectedFactID: selectedFact?.id) {
+                selectedFactID = $0
+                showingFactDetails = true
+                graphPanelOpen = true
             }
+            if !graphEnabled {
+                VStack(spacing: 8) {
+                    AppIcon(.plans, size: 26)
+                        .foregroundStyle(Theme.textMuted)
+                    Text("Knowledge Graph is off")
+                        .font(.system(size: Theme.secondary, weight: .semibold))
+                    Button("Enable Knowledge Graph") { Task { await enableGraph() } }
+                        .buttonStyle(.primary)
+                }
+                .padding(18)
+                .card(fill: Theme.surface)
+            } else if facts.isEmpty && !loadingFacts {
+                AppUnavailableView("No facts found", icon: .plans,
+                                   description: Text("Facts extracted from conversations will appear here."))
+            } else if loadingFacts && facts.isEmpty {
+                DinoLoader()
+            }
+        }
+        .background(Theme.canvas)
+        .overlay(alignment: .bottomTrailing) {
+            HStack(spacing: 12) {
+                Label { Text("Confident") } icon: { AppIcon(.dot, size: Theme.micro) }
+                Label { Text("Low confidence") } icon: { AppIcon(.dot, size: Theme.micro) }
+                    .foregroundStyle(Theme.attention)
+            }
+            .font(.system(size: Theme.micro))
+            .padding(10)
+            .background(Theme.surface.opacity(0.92), in: Capsule())
+            .padding(12)
         }
     }
 
     private var factRail: some View {
-        VStack(spacing: 0) {
+        PagePanel {
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Theme.textMuted)
+                AppIcon(.search, size: 16).foregroundStyle(Theme.textMuted)
                 TextField("Search facts", text: $factQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: Theme.secondary))
                 if !factQuery.isEmpty {
-                    Button { factQuery = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    Button { factQuery = "" } label: { AppIcon(.xCircle, size: 16) }
                         .buttonStyle(.plain)
                         .hoverHint("Clear")
                         .foregroundStyle(Theme.textMuted)
+                        .accessibilityLabel("Clear fact search")
                 }
             }
             .padding(.horizontal, 12)
             .frame(height: 46)
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
+        } content: {
             if loadingFacts && facts.isEmpty {
                 DinoLoader()
-            } else if !graphEnabled {
-                VStack(spacing: 12) {
-                    Image(systemName: "point.3.connected.trianglepath.dotted")
-                        .font(.system(size: 26))
-                        .foregroundStyle(Theme.textMuted)
-                    Text("Knowledge Graph is off")
-                        .font(.system(size: Theme.secondary, weight: .semibold))
-                    Text("Turn it on to capture facts from conversations.")
-                        .font(.system(size: Theme.secondary))
-                        .foregroundStyle(Theme.textMuted)
-                        .multilineTextAlignment(.center)
-                    Button("Enable Knowledge Graph") {
-                        Task { await enableGraph() }
-                    }
-                    .buttonStyle(.primary)
-                }
-                .padding(20)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if facts.isEmpty {
-                ContentUnavailableView("No facts found", systemImage: "point.3.connected.trianglepath.dotted",
-                                       description: Text("Facts extracted from conversations will appear here."))
+                AppUnavailableView("No facts found", icon: .plans,
+                                   description: Text("Facts extracted from conversations will appear here."))
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(facts) { fact in
                             Button {
                                 selectedFactID = fact.id
+                                showingFactDetails = true
                             } label: {
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text(fact.subject)
@@ -305,6 +399,13 @@ struct BrainView: View {
                                         .font(.system(size: Theme.secondary))
                                         .foregroundStyle(Theme.textMuted)
                                         .lineLimit(2)
+                                    HStack(spacing: 7) {
+                                        Text("\(Int((fact.confidence * 100).rounded()))% confidence")
+                                        Text("·")
+                                        Text("\(fact.supportCount) \(fact.supportCount == 1 ? "source" : "sources")")
+                                    }
+                                    .font(.system(size: Theme.micro))
+                                    .foregroundStyle(fact.confidence < 0.55 ? Theme.attention : Theme.textMuted)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 14)
@@ -322,7 +423,7 @@ struct BrainView: View {
     }
 
     private var factDetails: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        PagePanel(alignment: .leading, spacing: 20) {
             HStack {
                 Text("Fact Details")
                     .font(.system(size: Theme.secondary, weight: .semibold))
@@ -338,6 +439,7 @@ struct BrainView: View {
             .padding(.horizontal, 18)
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
 
+        } content: {
             if let fact = selectedFact {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
@@ -347,7 +449,7 @@ struct BrainView: View {
                             HStack(spacing: 8) {
                                 Text(fact.predicate.replacingOccurrences(of: "_", with: " "))
                                     .foregroundStyle(Theme.accentText)
-                                Image(systemName: "arrow.right")
+                                AppIcon(.arrowR, size: 16)
                                     .foregroundStyle(Theme.textMuted)
                                 Text(fact.object)
                             }
@@ -382,7 +484,7 @@ struct BrainView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
-                ContentUnavailableView("Select a fact", systemImage: "point.3.connected.trianglepath.dotted")
+                AppUnavailableView("Select a fact", icon: .plans)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }

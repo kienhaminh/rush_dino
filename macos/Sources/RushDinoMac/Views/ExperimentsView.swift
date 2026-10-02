@@ -7,6 +7,10 @@ struct ExperimentsView: View {
     @Bindable var store: AppStore
     @State private var creating = false
     @State private var editing: EditingDraft?
+    @State private var compactPane: CompactPane = .list
+    @State private var runInput = ""
+    @State private var runProjectID: String?
+    @State private var runRepeats = 3
 
     private var model: Experiments { store.experiments }
 
@@ -15,14 +19,19 @@ struct ExperimentsView: View {
             if let error = model.error {
                 ErrorBanner(message: error) { model.error = nil }
             }
-            pageHeader
-            HStack(spacing: 0) {
-                list
-                    .frame(width: 220)
-                    .background(Theme.surface)
-                Rectangle().fill(Theme.border).frame(width: 1)
-                detail
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            GeometryReader { geometry in
+                if geometry.size.width < 750 {
+                    compactContent
+                } else {
+                    HStack(spacing: 0) {
+                        list
+                            .frame(width: 220)
+                            .background(Theme.surface)
+                        Rectangle().fill(Theme.border).frame(width: 1)
+                        detail(compact: false)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    }
+                }
             }
         }
         .task {
@@ -30,6 +39,10 @@ struct ExperimentsView: View {
             async let list: Void = model.loadList(api: api)
             async let options: Void = model.loadOptions(api: api)
             _ = await (list, options)
+        }
+        .onChange(of: model.selectedID, initial: true) { _, selectedID in
+            if selectedID != nil { compactPane = .detail }
+            else { compactPane = .list }
         }
         .sheet(isPresented: $creating) {
             NewExperimentSheet(store: store)
@@ -39,28 +52,39 @@ struct ExperimentsView: View {
         }
     }
 
-    private var pageHeader: some View {
-        HStack(spacing: 12) {
-            PageTitle(
-                text: Destination.experiments.title,
-                count: model.activeExperiments.isEmpty ? nil : model.activeExperiments.count
-            )
-            Spacer()
-            Button { creating = true } label: { Image(systemName: "plus") }
-                .buttonStyle(.icon)
-                .hoverHint("New Experiment")
+    @ViewBuilder private var compactContent: some View {
+        if compactPane == .detail, model.selectedID != nil {
+            PagePanel {
+                HStack {
+                    Button("Back to Experiments") { compactPane = .list }
+                        .buttonStyle(.ghost)
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 42)
+                .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
+            } content: {
+                detail(compact: true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        } else {
+            list
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .pagePadding()
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
     }
 
-    @ViewBuilder private var detail: some View {
+    @ViewBuilder private func detail(compact: Bool) -> some View {
         if let view = model.view {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    header(view)
+                    header(view, compact: compact)
                     VariantsSection(store: store, view: view) { editing = EditingDraft(draft: $0) }
-                    RunPanel(store: store)
+                    RunPanel(
+                        store: store,
+                        input: $runInput,
+                        projectID: $runProjectID,
+                        repeats: $runRepeats
+                    )
                     if let results = model.results, !results.inputs.isEmpty {
                         ExperimentResultsView(store: store, results: results)
                     }
@@ -77,53 +101,111 @@ struct ExperimentsView: View {
     }
 
     private var list: some View {
-        List {
-            ForEach(model.activeExperiments) { experiment in
-                SidebarRow(
-                    selected: model.selectedID == experiment.id,
-                    height: experiment.description.isEmpty ? 28 : 40
-                ) {
-                    Task { if let api = store.api { await model.select(experiment.id, api: api) } }
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(experiment.name).lineLimit(1)
-                        if !experiment.description.isEmpty {
-                            Meta(text: experiment.description).lineLimit(1)
+        PagePanel {
+            HStack(spacing: 6) {
+                Text("Experiments")
+                    .font(.system(size: Theme.micro, weight: .semibold))
+                    .foregroundStyle(Theme.textMuted)
+                Text("\(model.activeExperiments.count)")
+                    .font(.system(size: Theme.micro, design: .monospaced))
+                    .foregroundStyle(Theme.textSubtle)
+                Spacer()
+                Button { creating = true } label: { AppIcon(.plus) }
+                    .accessibilityLabel("Create experiment")
+                    .buttonStyle(.icon)
+                    .hoverHint("New Experiment")
+            }
+            .padding(.leading, 18)
+            .padding(.trailing, 10)
+            .frame(height: 34)
+
+        } content: {
+            if model.activeExperiments.isEmpty {
+                AppUnavailableView("No Experiments", icon: .exp, description: Text("Create one to compare Variants."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(model.activeExperiments) { experiment in
+                        SidebarRow(
+                            selected: model.selectedID == experiment.id,
+                            height: experiment.description.isEmpty ? 28 : 40
+                        ) {
+                            compactPane = .detail
+                            Task { if let api = store.api { await model.select(experiment.id, api: api) } }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(experiment.name).lineLimit(1)
+                                if !experiment.description.isEmpty {
+                                    Meta(text: experiment.description).lineLimit(1)
+                                }
+                            }
                         }
                     }
                 }
+                .listStyle(.sidebar)
+                .scrollContentBackground(.hidden)
             }
         }
-        .listStyle(.sidebar)
-        .scrollContentBackground(.hidden)
     }
 
-    private func header(_ view: ExperimentView) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(view.name).font(.system(size: Theme.headline, weight: .semibold))
-                    Meta(text: "· \(view.activeVariants.count)")
+    private func header(_ view: ExperimentView, compact: Bool) -> some View {
+        Group {
+            if compact {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .top, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(view.name)
+                                .font(.system(size: Theme.headline, weight: .semibold))
+                                .fixedSize(horizontal: false, vertical: true)
+                            Meta(text: "\(view.activeVariants.count) active Variants")
+                            if !view.description.isEmpty { Meta(text: view.description) }
+                        }
+                        Spacer(minLength: 0)
+                        archiveMenu
+                    }
+                    Button("Add Variant") { addVariant(to: view) }
+                        .buttonStyle(.secondary)
                 }
-                if !view.description.isEmpty { Meta(text: view.description) }
-            }
-            Spacer()
-            Button("Add Variant") {
-                var draft = VariantDraft(name: "Variant \(view.variants.count + 1)")
-                draft.profileId = model.options.defaultProfileID
-                editing = EditingDraft(draft: draft)
-            }
-            Menu {
-                Button("Archive Experiment", role: .destructive) {
-                    Task { if let api = store.api { await model.archive(api: api) } }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(view.name).font(.system(size: Theme.headline, weight: .semibold))
+                            Meta(text: "· \(view.activeVariants.count)")
+                        }
+                        if !view.description.isEmpty { Meta(text: view.description) }
+                    }
+                    Spacer()
+                    Button("Add Variant") { addVariant(to: view) }
+                    archiveMenu
                 }
-            } label: { Image(systemName: "ellipsis") }
+            }
+        }
+    }
+
+    private var archiveMenu: some View {
+        Menu {
+            Button("Archive Experiment", role: .destructive) {
+                Task { if let api = store.api { await model.archive(api: api) } }
+            }
+        } label: { AppIcon(.dots) }
+            .accessibilityLabel("More experiment actions")
                 .menuStyle(.button)
                 .buttonStyle(.icon)
                 .menuIndicator(.hidden)
                 .fixedSize()
-        }
     }
+
+    private func addVariant(to view: ExperimentView) {
+        var draft = VariantDraft(name: "Variant \(view.variants.count + 1)")
+        draft.profileId = model.options.defaultProfileID
+        editing = EditingDraft(draft: draft)
+    }
+}
+
+private enum CompactPane: Equatable {
+    case list
+    case detail
 }
 
 private struct EditingDraft: Identifiable {
@@ -219,9 +301,9 @@ enum TokenDelta {
 /// against the experiment cap, and Stop.
 private struct RunPanel: View {
     let store: AppStore
-    @State private var input = ""
-    @State private var projectID: String?
-    @State private var repeats = 3
+    @Binding var input: String
+    @Binding var projectID: String?
+    @Binding var repeats: Int
     @State private var pastTurns: [String] = []
 
     private var model: Experiments { store.experiments }
@@ -235,46 +317,28 @@ private struct RunPanel: View {
                 .scrollContentBackground(.hidden)
                 .padding(6)
                 .fieldWell()
-            HStack(spacing: 12) {
-                Menu {
-                    ForEach(pastTurns, id: \.self) { turn in
-                        Button(String(turn.prefix(80))) { input = turn }
-                    }
-                } label: {
-                    MenuKeyLabel(text: "From a desktop turn")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    sourceMenu
+                    projectPicker
+                    repeatControl
+                    Spacer()
+                    runButton
                 }
-                .keyMenu()
-                .fixedSize()
-                .disabled(pastTurns.isEmpty)
-                HStack(spacing: 8) {
-                    Text("Project").foregroundStyle(Theme.textMuted)
-                    MenuPicker("Project", selection: $projectID, options: [nil] + store.projects.map { Optional($0.id) }) { id in
-                        id.flatMap { id in store.projects.first { $0.id == id }?.name } ?? "Empty folder"
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 12) {
+                        sourceMenu
+                        repeatControl
                     }
-                    .frame(maxWidth: 220)
-                }
-                Stepper("Repeats: \(repeats)", value: $repeats, in: 1...10)
-                    .fixedSize()
-                Spacer()
-                if model.isRunning {
-                    Button("Stop", role: .destructive) {
-                        Task { if let api = store.api { await model.stop(api: api) } }
+                    HStack(spacing: 12) {
+                        projectPicker
+                        Spacer(minLength: 0)
+                        runButton
                     }
-                } else {
-                    Button("Run") {
-                        Task {
-                            guard let api = store.api else { return }
-                            await model.run(input: input, projectID: projectID, repeats: repeats, api: api)
-                        }
-                    }
-                    .buttonStyle(.primary)
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        || (model.view?.activeVariants.isEmpty ?? true))
                 }
             }
             if let refusal = model.refusal {
-                Label(refusal.summary, systemImage: "externaldrive.badge.exclamationmark")
+                Label(refusal.summary, icon: .warning)
                     .font(.system(size: Theme.secondary))
                     .foregroundStyle(Theme.danger)
             }
@@ -284,6 +348,53 @@ private struct RunPanel: View {
             guard let api = store.api else { return }
             let messages = (try? await api.getConversation(AppStore.defaultDesktopConversationID).messages) ?? []
             pastTurns = messages.filter { $0.role == .user }.map(\.content).reversed().prefix(20).map { $0 }
+        }
+    }
+
+    private var sourceMenu: some View {
+        Menu {
+            ForEach(pastTurns, id: \.self) { turn in
+                Button(String(turn.prefix(80))) { input = turn }
+            }
+        } label: {
+            MenuKeyLabel(text: "From a desktop turn")
+        }
+        .keyMenu()
+        .fixedSize()
+        .disabled(pastTurns.isEmpty)
+    }
+
+    private var projectPicker: some View {
+        HStack(spacing: 8) {
+            Text("Project").foregroundStyle(Theme.textMuted)
+            MenuPicker("Project", selection: $projectID, options: [nil] + store.projects.map { Optional($0.id) }) { id in
+                id.flatMap { id in store.projects.first { $0.id == id }?.name } ?? "Empty folder"
+            }
+            .frame(maxWidth: 220)
+        }
+    }
+
+    private var repeatControl: some View {
+        Stepper("Repeats: \(repeats)", value: $repeats, in: 1...10)
+            .fixedSize()
+    }
+
+    @ViewBuilder private var runButton: some View {
+        if model.isRunning {
+            Button("Stop", role: .destructive) {
+                Task { if let api = store.api { await model.stop(api: api) } }
+            }
+        } else {
+            Button("Run") {
+                Task {
+                    guard let api = store.api else { return }
+                    await model.run(input: input, projectID: projectID, repeats: repeats, api: api)
+                }
+            }
+            .buttonStyle(.primary)
+            .keyboardShortcut(.return, modifiers: .command)
+            .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || (model.view?.activeVariants.isEmpty ?? true))
         }
     }
 

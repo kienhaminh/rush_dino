@@ -27,6 +27,17 @@ pub struct SubscriptionMetrics {
     windows: Vec<QuotaWindow>,
 }
 
+pub(crate) fn spawn_refresh(state: AppState) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            if let Err(error) = collect(&state).await {
+                tracing::warn!(%error, "subscription quota refresh failed");
+            }
+        }
+    });
+}
+
 pub async fn collect(state: &AppState) -> Result<Vec<SubscriptionMetrics>> {
     let config = state.config();
     let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;

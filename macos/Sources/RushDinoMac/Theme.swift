@@ -3,21 +3,27 @@ import SwiftUI
 
 /// RushDino semantic tokens; values mirror docs/brand/tokens.json.
 enum Theme {
-    static let canvas = Color(dark: 0x0F1014, light: 0xFFFFFF)
-    static let surface = Color(dark: 0x17181C, light: 0xFFFFFF)
-    static let raised = Color(dark: 0x1F2024, light: 0xFFFFFF)
+    static let chrome = Color(dark: 0x141516, light: 0xF5F5F5)
+    static let controlFill = Color(dark: 0xF3F3F3, light: 0x17181C)
+    static let controlText = Color(dark: 0x0F1014, light: 0xFFFFFF)
+    static let icon = Color(dark: 0x8B8D93, light: 0x7E8085)
+    static let canvas = Color(dark: 0x1B1C1E, light: 0xFCFCFC)
+    static let surface = Color(dark: 0x222326, light: 0xFFFFFF)
+    static let raised = Color(dark: 0x222326, light: 0xFFFFFF)
     static let sunken = Color(dark: 0x090A0E, light: 0xF3F3F3)
-    static let fill = Color(dark: 0x1F2024, light: 0xF3F3F3)
-    static let selection = Color(dark: 0x2A2B2F, light: 0xE6E6E6)
-    static let border = Color(dark: 0x2A2B2F, light: 0xE6E6E6)
-    static let borderStrong = Color(dark: 0x3C3D41, light: 0xC6C6C6)
-    static let text = Color(dark: 0xFAFAFA, light: 0x0F1014)
-    static let textMuted = Color(dark: 0xAFB1B6, light: 0x515257)
-    static let textSubtle = Color(dark: 0x85868B, light: 0x65666B)
+    static let fill = Color(dark: 0x252629, light: 0xF1F1F2)
+    static let sidebarSelection = Color(dark: 0x28292C, light: 0xE8E8EA)
+    static let statusDot = Color(dark: 0x59C174, light: 0x068E41)
+    static let selection = Color(dark: 0x303134, light: 0xE8E8EA)
+    static let border = Color(dark: 0x303134, light: 0xE3E3E5)
+    static let borderStrong = Color(dark: 0x3A3B3F, light: 0xD6D6DA)
+    static let text = Color(dark: 0xF0F0F0, light: 0x27272A)
+    static let textMuted = Color(dark: 0xB0B1B5, light: 0x606064)
+    static let textSubtle = Color(dark: 0x98999F, light: 0x67686D)
     static let accent = Color(dark: 0x929EFE, light: 0x4749B7)
     static let onAccent = Color(dark: 0x090A0E, light: 0xFFFFFF)
     static let accentText = Color(dark: 0xB1BCFF, light: 0x3A3B99)
-    static let accentSurface = Color(dark: 0x1E2248, light: 0xECEFFF)
+    static let accentSurface = Color(dark: 0x23295A, light: 0xE6EAFF)
     static let attention = Color(dark: 0xF2B361, light: 0x674103)
     static let onAttention = Color(dark: 0x090A0E, light: 0xFFFFFF)
     static let attentionSurface = Color(dark: 0x312008, light: 0xFFF5EA)
@@ -34,17 +40,10 @@ enum Theme {
 
     static let key = Color(dark: 0x313236, light: 0xFFFFFF)
     static let keyHover = Color(dark: 0x3C3D41, light: 0xF3F3F3)
-    static let keyHighlight = Color(dark: 0x5C5D62, light: 0xFFFFFF)
-    static let keyLip = Color(dark: 0x0B0C10, light: 0xAFB1B6)
     static let accentHover = Color(dark: 0xB1BCFF, light: 0x3C3CA1)
-    static let accentHighlight = Color(dark: 0xB1BCFF, light: 0x656DD7)
-    static let accentLip = Color(dark: 0x4C4CC5, light: 0x2B2B79)
-    static let wellShade = Color(dark: 0x090A0E, light: 0xC6C6C6)
-    static let wellLight = Color(dark: 0x2A2B2F, light: 0xFFFFFF)
     static let thumb = Color(dark: 0xC6C6C6, light: 0xFFFFFF)
     static let thumbHover = Color(dark: 0xE6E6E6, light: 0xFAFAFA)
-    static let thumbLip = Color(dark: 0x85868B, light: 0xAFB1B6)
-    static let thumbMark = Color(dark: 0x3C3D41, light: 0x515257)
+    static let thumbMark = Color(dark: 0x3C3D41, light: 0x4A4B50)
 
     static let syntaxKeyword = Color(dark: 0xB1BCFF, light: 0x3A3B99)
     static let syntaxString = Color(dark: 0x86D797, light: 0x025A26)
@@ -60,7 +59,7 @@ enum Theme {
     /// Type scale (pt).
     static let title: CGFloat = 20
     static let headline: CGFloat = 17
-    static let body: CGFloat = 15
+    static let body: CGFloat = 14
     static let secondary: CGFloat = 13
     static let micro: CGFloat = 11
 
@@ -178,7 +177,7 @@ struct PageTitle: View {
 extension View {
     /// Standard gutter around a detail page.
     func pagePadding(_ edges: Edge.Set = .all) -> some View {
-        padding(edges.intersection(.horizontal), 32).padding(edges.intersection(.vertical), 16)
+        padding(edges.intersection(.horizontal), 24).padding(edges.intersection(.vertical), 16)
     }
 }
 
@@ -224,9 +223,8 @@ struct StatusBadge: View {
     let tone: Tone
 
     var body: some View {
-        Text(text.uppercased())
-            .font(.system(size: 10, weight: .semibold, design: .monospaced))
-            .tracking(0.4)
+        Text(text.replacingOccurrences(of: "_", with: " ").capitalized)
+            .font(.system(size: 11.5, weight: .medium))
             .foregroundStyle(tone.text)
             .padding(.horizontal, 7)
             .padding(.vertical, 3)

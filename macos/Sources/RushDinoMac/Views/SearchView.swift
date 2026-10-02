@@ -22,8 +22,7 @@ struct SearchView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 18))
+                AppIcon(.search, size: 18)
                     .foregroundStyle(Theme.textMuted)
                 TextField("Search current chat…", text: $query)
                     .textFieldStyle(.plain)
@@ -39,8 +38,7 @@ struct SearchView: View {
                         return .handled
                     }
                 Button { store.searchVisible = false } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .semibold))
+                    AppIcon(.x, size: 12)
                         .foregroundStyle(Theme.textMuted)
                         .frame(width: 24, height: 24)
                 }

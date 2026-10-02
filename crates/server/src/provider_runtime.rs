@@ -26,8 +26,7 @@ use crate::{
     runtime_state::{RuntimeState, RuntimeStatus},
 };
 
-pub(crate) static OPENAI_OAUTH_REFRESH_LOCK: tokio::sync::Mutex<()> =
-    tokio::sync::Mutex::const_new(());
+pub(crate) static OAUTH_REFRESH_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[derive(Debug)]
 pub struct ResolvedRuntimeProvider {
@@ -680,14 +679,10 @@ async fn resolve_openai_oauth_api_key(
     credentials_path: &Path,
     profile: &ProviderProfile,
 ) -> Result<String> {
-    let _lock = OPENAI_OAUTH_REFRESH_LOCK.lock().await;
+    let _lock = OAUTH_REFRESH_LOCK.lock().await;
     if credentials_path.exists() {
         let latest = CredentialsConfig::load_from_path(credentials_path)?;
-        if let Some(secret) = latest.profiles.get(&profile.id) {
-            credentials
-                .profiles
-                .insert(profile.id.clone(), secret.clone());
-        }
+        *credentials = latest;
     }
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -727,7 +722,16 @@ async fn resolve_openai_oauth_api_key(
                     } else {
                         credentials.clone()
                     };
-                    let entry = latest.profiles.entry(profile.id.clone()).or_default();
+                    let entry = latest.profiles.get_mut(&profile.id).ok_or_else(|| {
+                        AppError::Provider("OAuth credentials changed during refresh".into())
+                    })?;
+                    if entry.refresh_token.as_deref() != Some(ref_token.as_str()) {
+                        let token = entry.access_token.clone().ok_or_else(|| {
+                            AppError::Provider("OAuth credentials changed during refresh".into())
+                        })?;
+                        *credentials = latest;
+                        return Ok(token);
+                    }
                     entry.access_token = Some(new_tokens.access_token.clone());
                     entry.refresh_token = Some(new_tokens.refresh_token);
                     entry.token_expires_at = Some(new_tokens.expires_at);
@@ -757,6 +761,11 @@ async fn resolve_anthropic_oauth_api_key(
     credentials_path: &Path,
     profile: &ProviderProfile,
 ) -> Result<String> {
+    let _lock = OAUTH_REFRESH_LOCK.lock().await;
+    if credentials_path.exists() {
+        let latest = CredentialsConfig::load_from_path(credentials_path)?;
+        *credentials = latest;
+    }
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -784,10 +793,23 @@ async fn resolve_anthropic_oauth_api_key(
             .map(str::to_owned);
 
         if let Some(ref_token) = refresh_token {
-            let client = reqwest::Client::new();
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(15))
+                .build()
+                .map_err(|_| AppError::Provider("OAuth refresh is unavailable".to_owned()))?;
             match refresh_anthropic_token(&client, &ref_token).await {
                 Ok(new_tokens) => {
-                    let entry = credentials.profiles.entry(profile.id.clone()).or_default();
+                    if credentials_path.exists() {
+                        *credentials = CredentialsConfig::load_from_path(credentials_path)?;
+                    }
+                    let entry = credentials.profiles.get_mut(&profile.id).ok_or_else(|| {
+                        AppError::Provider("OAuth credentials changed during refresh".into())
+                    })?;
+                    if entry.refresh_token.as_deref() != Some(ref_token.as_str()) {
+                        return entry.access_token.clone().ok_or_else(|| {
+                            AppError::Provider("OAuth credentials changed during refresh".into())
+                        });
+                    }
                     entry.access_token = Some(new_tokens.access_token.clone());
                     entry.refresh_token = Some(new_tokens.refresh_token);
                     entry.token_expires_at = Some(new_tokens.expires_at);

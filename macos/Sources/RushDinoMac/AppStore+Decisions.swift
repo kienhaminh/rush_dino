@@ -43,13 +43,7 @@ extension AppStore {
         return conversations.first { $0.id == conversationID }?.displayTitle ?? conversationID
     }
 
-    private var visibleDecisionConversationID: String? {
-        switch selection {
-        case .conversation(let id), .telegramConversation(let id): id
-        case .workspace(.chat), nil: selectedConversationID
-        default: nil
-        }
-    }
+    private var visibleDecisionConversationID: String? { selectedConversationID }
 
     func loadDecisions() async {
         guard let api else { return }

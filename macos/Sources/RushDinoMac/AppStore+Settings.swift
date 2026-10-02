@@ -1,14 +1,53 @@
+import Foundation
 import RushDinoCore
+
+enum SettingsConnection { case checking, connected, disconnected }
 
 /// Settings screen data and mutations. Every mutation reloads the screen in
 /// place so the groups keep their content instead of flashing a spinner.
 extension AppStore {
+    var isShowingSettings: Bool { selection == .settings }
+
+    func closeSettings() {
+        guard isShowingSettings else { return }
+        selection = settingsReturnSelection
+    }
+
     /// Open the settings screen and refresh its data from the server.
-    func openSettings() {
+    func openSettings() { openSettings(page: .general) }
+
+    func openSettings(page: SettingsPage) {
+        settingsPage = page
         selection = .settings
+        searchVisible = false
         settingsError = nil
         Task { await reloadSettings() }
         Task { await refreshCodingAgents() }
+        Task { await checkSettingsConnection() }
+    }
+
+    var settingsServerURL: String { api?.baseURL ?? "http://127.0.0.1:28847" }
+
+    func checkSettingsConnection() async {
+        guard !settingsConnectionBusy else { return }
+        settingsConnectionBusy = true
+        defer { settingsConnectionBusy = false }
+        guard let api, let url = URL(string: api.baseURL + "/healthz") else {
+            settingsConnection = .disconnected
+            return
+        }
+        let response = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 2))
+        settingsConnection = (response?.1 as? HTTPURLResponse)?.statusCode == 200 ? .connected : .disconnected
+    }
+
+    func retrySettingsConnection() async {
+        guard !settingsConnectionBusy else { return }
+        settingsConnectionBusy = true
+        settingsConnection = .checking
+        await restartStoppedSettingsServer()
+        settingsConnectionBusy = false
+        await checkSettingsConnection()
+        if settingsConnection == .connected { await reloadSettings() }
     }
 
     func reloadSettings() async {

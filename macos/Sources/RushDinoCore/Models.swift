@@ -276,7 +276,7 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
 
     /// Sections listed under the chat row, in sidebar order.
     public static let sections: [Destination] = [
-        .plans, .automations, .agents, .brain, .metrics, .experiments, .machine,
+        .plans, .automations, .agents, .brain, .experiments, .machine,
     ]
 
     public var title: String {
@@ -292,23 +292,6 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         case .metrics: "Metrics"
         case .experiments: "Experiments"
         case .machine: "Machine"
-        }
-    }
-
-    /// SF Symbol shown in the sidebar.
-    public var symbol: String {
-        switch self {
-        case .chat: "bubble.left.and.bubble.right"
-        case .search: "magnifyingglass"
-        case .automations: "calendar.badge.clock"
-        case .agents: "person.2"
-        case .sessions: "tray"
-        case .plans: "arrow.triangle.branch"
-        case .brain: "brain.head.profile"
-        case .approvals: "checkmark.shield"
-        case .metrics: "chart.bar.xaxis"
-        case .experiments: "flask"
-        case .machine: "desktopcomputer"
         }
     }
 

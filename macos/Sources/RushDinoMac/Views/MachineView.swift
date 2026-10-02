@@ -8,6 +8,7 @@ struct MachineView: View {
     @Bindable var store: AppStore
     @State private var pendingClean: CleanupTarget?
     @State private var section: Section = .overview
+    @Environment(\.workspaceContentWidth) private var contentWidth
 
     enum Section: String, CaseIterable, Identifiable {
         case overview = "Overview"
@@ -15,22 +16,18 @@ struct MachineView: View {
         var id: String { rawValue }
     }
 
-    private let tiles = [
-        GridItem(.flexible(minimum: 0), spacing: 12),
-        GridItem(.flexible(minimum: 0), spacing: 12),
-        GridItem(.flexible(minimum: 0), spacing: 12),
-    ]
+    private let tiles = [GridItem(.adaptive(minimum: 220), spacing: 12)]
+
+    private var compact: Bool { contentWidth < 560 }
 
     var body: some View {
         VStack(spacing: 0) {
             if let error = store.machineError {
                 ErrorBanner(message: error) { store.machineError = nil }
             }
+            toolbar
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    header
-                    SegmentedControl("Section", selection: $section, title: \.rawValue)
-                        .fixedSize()
+                VStack(alignment: .leading, spacing: 24) {
                     if section == .disk {
                         DiskUsageView(store: store)
                     } else if let status = store.machineStatus {
@@ -39,12 +36,13 @@ struct MachineView: View {
                             memoryTile(status.memory)
                             diskTile(status.disk)
                         }
-                        HStack(alignment: .top, spacing: 16) {
-                            ProcessList(title: "Top CPU", processes: status.processes.topCpu) {
-                                String(format: "%.1f%%", $0.cpuPercent)
+                        if compact {
+                            VStack(alignment: .leading, spacing: 12) {
+                                processLists(status)
                             }
-                            ProcessList(title: "Top memory", processes: status.processes.topMemory) {
-                                Bytes.format($0.memoryBytes)
+                        } else {
+                            HStack(alignment: .top, spacing: 16) {
+                                processLists(status)
                             }
                         }
                         cleanup(status)
@@ -53,7 +51,9 @@ struct MachineView: View {
                     }
                 }
                 .padding(.horizontal, 32)
-                .padding(.vertical, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 84)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -75,31 +75,69 @@ struct MachineView: View {
         }
     }
 
-    private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
-            PageTitle(text: Destination.machine.title)
-            if let collected = store.machineStatus?.collectedAt {
-                Meta(text: "measured \(collected.prefix(19).replacingOccurrences(of: "T", with: " "))")
-            }
-            Spacer()
-            Button {
-                store.askInMainChat(AppStore.machineReviewPrompt)
-            } label: {
-                Label("Ask Agent to Review", systemImage: "sparkles")
-            }
-            .disabled(store.machineStatus == nil)
-            Button {
-                Task { await store.loadMachineStatus() }
-            } label: {
-                if store.machineLoading {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    Image(systemName: "arrow.clockwise")
+    private var toolbar: some View {
+        Group {
+            if compact {
+                HStack(spacing: 8) {
+                    MenuPicker("Machine section", selection: $section, options: Section.allCases, title: \.rawValue)
+                        .controlSize(.small)
+                    Spacer()
+                    reviewButton.labelStyle(.iconOnly).help("Ask Agent to Review")
+                    refreshButton
+                }
+            } else {
+                HStack(spacing: 10) {
+                    SegmentedControl("Machine section", selection: $section, title: \.rawValue)
+                        .controlSize(.small)
+                        .fixedSize()
+                    Spacer()
+                    if let collectedMeta { collectedMeta }
+                    reviewButton
+                    refreshButton
                 }
             }
-            .buttonStyle(.icon)
-            .disabled(store.machineLoading)
-            .hoverHint("Measure again")
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 8)
+    }
+
+    private var collectedMeta: Meta? {
+        guard let collected = store.machineStatus?.collectedAt else { return nil }
+        return Meta(text: "measured \(collected.prefix(19).replacingOccurrences(of: "T", with: " "))")
+    }
+
+    private var reviewButton: some View {
+        Button {
+            store.askInMainChat(AppStore.machineReviewPrompt)
+        } label: {
+            Label("Ask Agent to Review", icon: .sparkle)
+        }
+        .disabled(store.machineStatus == nil)
+    }
+
+    private var refreshButton: some View {
+        Button {
+            Task { await store.loadMachineStatus() }
+        } label: {
+            if store.machineLoading {
+                ProgressView().controlSize(.mini)
+            } else {
+                AppIcon(.refresh)
+            }
+        }
+        .buttonStyle(.icon)
+        .disabled(store.machineLoading)
+        .hoverHint("Measure again")
+        .accessibilityLabel("Measure again")
+    }
+
+    @ViewBuilder
+    private func processLists(_ status: MachineStatus) -> some View {
+        ProcessList(title: "Top CPU", processes: status.processes.topCpu, amount: { $0.cpuPercent }) {
+            String(format: "%.1f%%", $0.cpuPercent)
+        }
+        ProcessList(title: "Top memory", processes: status.processes.topMemory, amount: { Double($0.memoryBytes) }) {
+            Bytes.format($0.memoryBytes)
         }
     }
 
@@ -107,7 +145,7 @@ struct MachineView: View {
         let load = host.loadPerCore
         return GaugeTile(
             title: "CPU load",
-            symbol: "cpu",
+            icon: .chip,
             value: load.map { "\(Int(($0 * 100).rounded()))%" } ?? "–",
             detail: host.loadAverage.map { String(format: "1m %.1f · 5m %.1f on %d cores", $0[0], $0[1], host.cores) }
                 ?? "\(host.cores) cores",
@@ -118,7 +156,7 @@ struct MachineView: View {
     private func memoryTile(_ memory: MachineMemory?) -> some View {
         GaugeTile(
             title: "Memory",
-            symbol: "memorychip",
+            icon: .memory,
             value: memory.map { Bytes.format($0.usedBytes) } ?? "–",
             detail: memory.map { "of \(Bytes.format($0.totalBytes)) in use" } ?? "unavailable",
             fraction: memory?.fraction
@@ -128,7 +166,7 @@ struct MachineView: View {
     private func diskTile(_ disk: MachineDisk?) -> some View {
         GaugeTile(
             title: "Disk",
-            symbol: "internaldrive",
+            icon: .disk,
             value: disk.map { "\(Bytes.format($0.availableBytes)) free" } ?? "–",
             detail: disk.map { "of \(Bytes.format($0.totalBytes))" } ?? "unavailable",
             fraction: disk?.usedFraction
@@ -144,14 +182,18 @@ struct MachineView: View {
             if let result = store.lastCleanup {
                 Meta(text: cleanupSummary(result))
             }
-            ForEach(status.cleanupTargets) { target in
-                CleanupRow(
-                    target: target,
-                    cleaning: store.cleaningTargetID == target.id,
-                    busy: store.cleaningTargetID != nil,
-                    clean: { pendingClean = target }
-                )
+            VStack(spacing: 0) {
+                ForEach(Array(status.cleanupTargets.enumerated()), id: \.element.id) { index, target in
+                    if index > 0 { Rectangle().fill(Theme.border).frame(height: 1) }
+                    CleanupRow(
+                        target: target,
+                        cleaning: store.cleaningTargetID == target.id,
+                        busy: store.cleaningTargetID != nil,
+                        clean: { pendingClean = target }
+                    )
+                }
             }
+            .card(fill: Theme.surface)
         }
     }
 
@@ -173,7 +215,7 @@ enum Bytes {
 
 private struct GaugeTile: View {
     let title: String
-    let symbol: String
+    let icon: AppIcon.Name
     let value: String
     let detail: String
     let fraction: Double?
@@ -189,13 +231,11 @@ private struct GaugeTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Image(systemName: symbol)
-                    .font(.system(size: Theme.micro, weight: .semibold))
-                    .foregroundStyle(tone.text)
+                AppIcon(icon).foregroundStyle(Theme.icon)
                 SectionTitle(text: title, size: .panel)
             }
             Text(value)
-                .font(.system(size: 24, weight: .semibold, design: .rounded))
+                .font(.system(size: 25, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
@@ -205,36 +245,54 @@ private struct GaugeTile: View {
             Meta(text: detail).lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .card(fill: Theme.surface)
+        .padding(.vertical, 4)
     }
 }
 
 private struct ProcessList: View {
     let title: String
     let processes: [MachineProcess]
+    let amount: (MachineProcess) -> Double
     let value: (MachineProcess) -> String
+
+    private var maxAmount: Double { max(processes.map(amount).max() ?? 0, 1) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             SectionTitle(text: title, size: .panel)
             ForEach(processes) { process in
-                HStack(spacing: 8) {
+                HStack(spacing: 12) {
                     Text(process.name)
                         .font(.system(size: Theme.secondary))
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .help("pid \(process.pid)")
-                    Spacer(minLength: 8)
+                    MiniTrack(value: amount(process) / maxAmount)
+                        .frame(width: 84, height: 4)
                     Text(value(process))
                         .font(.system(size: Theme.secondary, design: .monospaced))
                         .foregroundStyle(Theme.textMuted)
+                        .frame(width: 72, alignment: .trailing)
                 }
+                .frame(height: 28)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .card(fill: Theme.surface)
+        .padding(.vertical, 4)
+    }
+}
+
+private struct MiniTrack: View {
+    let value: Double
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.selection)
+                Capsule().fill(Theme.icon.opacity(0.75))
+                    .frame(width: geometry.size.width * min(max(value, 0), 1))
+            }
+        }
     }
 }
 
@@ -248,15 +306,21 @@ private struct CleanupRow: View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
-                    Text(target.label).font(.system(size: Theme.body))
-                    Text(Bytes.format(target.sizeBytes))
-                        .font(.system(size: Theme.secondary, design: .monospaced))
-                        .foregroundStyle(target.sizeBytes > 1 << 30 ? Theme.attention : Theme.textMuted)
-                    switch target.state {
-                    case "missing": StatusBadge(text: "Not present", tone: .neutral)
-                    case "unreadable": StatusBadge(text: "No access", tone: .danger)
-                    case "partial": StatusBadge(text: "At least", tone: .attention)
-                    default: EmptyView()
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            Text(target.label).font(.system(size: Theme.body))
+                            targetSize
+                            targetStatusBadge
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(target.label)
+                                .font(.system(size: Theme.body))
+                                .lineLimit(2)
+                            HStack(spacing: 8) {
+                                targetSize
+                                targetStatusBadge
+                            }
+                        }
                     }
                 }
                 Text(target.description)
@@ -281,8 +345,23 @@ private struct CleanupRow: View {
                     .disabled(busy || !target.cleanable)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .card()
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+    }
+
+    private var targetSize: some View {
+        Text(Bytes.format(target.sizeBytes))
+            .font(.system(size: Theme.secondary, design: .monospaced))
+            .foregroundStyle(target.sizeBytes > 1 << 30 ? Theme.attention : Theme.textMuted)
+    }
+
+    @ViewBuilder
+    private var targetStatusBadge: some View {
+        switch target.state {
+        case "missing": StatusBadge(text: "Not present", tone: .neutral)
+        case "unreadable": StatusBadge(text: "No access", tone: .danger)
+        case "partial": StatusBadge(text: "At least", tone: .attention)
+        default: EmptyView()
+        }
     }
 }
