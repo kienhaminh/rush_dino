@@ -49,6 +49,10 @@ A required, ordered step of a Playbook, inside which the PM plans freely.
 **Gate**:
 A quality check between Stages that must pass before the next Stage starts.
 
+**Function**:
+A named, server-registered step that a Plan node runs instead of an agent; it reads the Project's Library and writes only inside the managed folder (planned; ADR 0012).
+_Avoid_: Script, tool
+
 **Run**:
 One execution of a Plan, with or without a Playbook; a scheduled run admits a new Plan copied from its source Plan.
 
@@ -80,8 +84,12 @@ A Document recording a hard-to-reverse choice, its alternatives, and why; agents
 _Avoid_: ADR (inside a Project)
 
 **Library**:
-A Project's collection of Documents: a RushDino-managed folder agents write to, plus linked Project folders agents only read from.
+A Project's collection of Documents: a RushDino-managed folder agents write to, plus linked Project folders agents only read from; planned: the managed Documents are arranged in Parts.
 _Avoid_: Docs store, knowledge base
+
+**Part**:
+An ordered group of Documents in a Project's Library, numbered only when displayed (planned; ADR 0011).
+_Avoid_: Section, Chapter
 
 **Pinned Document**:
 A Document the Project's agents load into context at each Epoch boundary; the Glossary and the criteria and changed sections of every approved Spec are pinned automatically.
