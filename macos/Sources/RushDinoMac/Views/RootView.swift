@@ -25,7 +25,11 @@ struct RootView: View {
         HStack(spacing: 0) {
             if store.sidebarVisible {
                 ResizablePanel(widths: widths, width: \.sidebar, range: Self.widthRange, edge: .trailing) {
-                    SidebarView(store: store)
+                    if store.selection == .settings {
+                        SettingsSidebarView(store: store)
+                    } else {
+                        SidebarView(store: store)
+                    }
                 }
                 .background(Theme.surface)
                 .transition(.move(edge: .leading))
@@ -208,8 +212,6 @@ struct RootView: View {
             PlansView(store: store)
         case .workspace(.agents):
             AgentsView(store: store)
-        case .workspace(.metrics):
-            MetricsView(store: store)
         case .workspace(.learning):
             SystemLearningView(store: store)
         case .workspace(.experiments):

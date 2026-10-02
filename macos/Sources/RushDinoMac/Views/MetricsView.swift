@@ -23,7 +23,7 @@ struct MetricsView: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    PageTitle(text: Destination.metrics.title)
+                    SettingsPageHeader(section: .metrics)
                     header
                         .padding(.bottom, 8)
                     if store.tokenAnalytics.section != .overview {
