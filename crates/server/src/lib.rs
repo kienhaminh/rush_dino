@@ -667,71 +667,28 @@ async fn shutdown_signal() {
 #[cfg(test)]
 mod tests {
     use super::resolve_hmac_auth;
+    use rushdino_common::{AppConfig, CredentialsConfig};
 
     #[test]
-    fn hmac_auth_enabled_without_secret_returns_err() {
-        use rushdino_common::{AppConfig, CredentialsConfig};
-        let mut config = AppConfig::default();
-        config.security.hmac_auth_enabled = true;
-        let creds = CredentialsConfig {
-            api_secret: None,
-            ..CredentialsConfig::default()
-        };
-        let result = resolve_hmac_auth(&config, &creds);
-        assert!(
-            result.is_err(),
-            "must error when hmac_auth_enabled but no secret"
-        );
-    }
-
-    #[test]
-    fn hmac_auth_enabled_with_empty_string_secret_returns_err() {
-        use rushdino_common::{AppConfig, CredentialsConfig};
-        let mut config = AppConfig::default();
-        config.security.hmac_auth_enabled = true;
-        let creds = CredentialsConfig {
-            api_secret: Some("".to_owned()),
-            ..CredentialsConfig::default()
-        };
-        let result = resolve_hmac_auth(&config, &creds);
-        assert!(result.is_err(), "empty string secret must not be accepted");
-    }
-
-    #[test]
-    fn hmac_auth_enabled_with_whitespace_secret_returns_err() {
-        use rushdino_common::{AppConfig, CredentialsConfig};
-        let mut config = AppConfig::default();
-        config.security.hmac_auth_enabled = true;
-        let creds = CredentialsConfig {
-            api_secret: Some("   ".to_owned()),
-            ..CredentialsConfig::default()
-        };
-        let result = resolve_hmac_auth(&config, &creds);
-        assert!(
-            result.is_err(),
-            "whitespace-only secret must not be accepted"
-        );
-    }
-
-    #[test]
-    fn hmac_auth_enabled_with_secret_returns_some() {
-        use rushdino_common::{AppConfig, CredentialsConfig};
-        let mut config = AppConfig::default();
-        config.security.hmac_auth_enabled = true;
-        let creds = CredentialsConfig {
-            api_secret: Some("deadbeefdeadbeef".to_owned()),
-            ..CredentialsConfig::default()
-        };
-        let result = resolve_hmac_auth(&config, &creds);
-        assert!(result.unwrap().is_some());
-    }
-
-    #[test]
-    fn hmac_auth_disabled_returns_none() {
-        use rushdino_common::{AppConfig, CredentialsConfig};
-        let config = AppConfig::default(); // hmac_auth_enabled defaults to false
-        let creds = CredentialsConfig::default();
-        let result = resolve_hmac_auth(&config, &creds);
-        assert!(result.unwrap().is_none());
+    fn hmac_auth_needs_a_non_blank_secret_only_when_enabled() {
+        for (enabled, secret, expected) in [
+            (true, None, None),
+            (true, Some(""), None),
+            (true, Some("   "), None),
+            (true, Some("deadbeefdeadbeef"), Some(true)),
+            (false, None, Some(false)),
+        ] {
+            let mut config = AppConfig::default();
+            config.security.hmac_auth_enabled = enabled;
+            let creds = CredentialsConfig {
+                api_secret: secret.map(str::to_owned),
+                ..CredentialsConfig::default()
+            };
+            let result = resolve_hmac_auth(&config, &creds);
+            match expected {
+                None => assert!(result.is_err(), "{enabled} {secret:?} must be rejected"),
+                Some(some) => assert_eq!(result.unwrap().is_some(), some, "{enabled} {secret:?}"),
+            }
+        }
     }
 }

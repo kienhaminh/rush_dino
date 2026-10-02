@@ -50,26 +50,17 @@ fn latest_beta_selection_chooses_highest_prerelease() {
 // --- ensure_version_direction ---
 
 #[test]
-fn downgrade_rejects_same_version_target() {
-    let err = ensure_version_direction("1.2.3", "v1.2.3", ReleaseAction::Downgrade)
-        .expect_err("same version downgrade should fail");
-    assert!(err.to_string().contains("older"));
+fn version_direction_rejects_targets_on_the_wrong_side() {
+    for (target, action) in [
+        ("v1.2.3", ReleaseAction::Downgrade),
+        ("v1.2.4", ReleaseAction::Downgrade),
+        ("v1.2.2", ReleaseAction::Upgrade),
+    ] {
+        let err = ensure_version_direction("1.2.3", target, action)
+            .expect_err("wrong-direction target should fail");
+        assert!(err.to_string().contains("older"), "{target}: {err}");
+    }
 }
-
-#[test]
-fn downgrade_rejects_newer_version_target() {
-    let err = ensure_version_direction("1.2.3", "v1.2.4", ReleaseAction::Downgrade)
-        .expect_err("newer version downgrade should fail");
-    assert!(err.to_string().contains("older"));
-}
-
-#[test]
-fn upgrade_rejects_older_version_target() {
-    let err = ensure_version_direction("1.2.3", "v1.2.2", ReleaseAction::Upgrade)
-        .expect_err("older version upgrade should fail");
-    assert!(err.to_string().contains("older"));
-}
-
 // --- skip persistence ---
 
 #[test]

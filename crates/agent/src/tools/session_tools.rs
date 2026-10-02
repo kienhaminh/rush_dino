@@ -296,24 +296,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn session_manage_create_rejects_missing_title() {
+    async fn session_manage_rejects_bad_arguments() {
         let pool = make_migrated_pool().await;
-        let conversation = Arc::new(ConversationManager::new(pool));
-        let tool = SessionManageTool::new(conversation);
-
-        let result = tool.execute(serde_json::json!({"action": "create"})).await;
-        assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("title"));
-    }
-
-    #[tokio::test]
-    async fn session_manage_rejects_unknown_action() {
-        let pool = make_migrated_pool().await;
-        let conversation = Arc::new(ConversationManager::new(pool));
-        let tool = SessionManageTool::new(conversation);
-
-        let result = tool.execute(serde_json::json!({"action": "archive"})).await;
-        assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("unknown action"));
+        let tool = SessionManageTool::new(Arc::new(ConversationManager::new(pool)));
+        for (args, message) in [
+            (serde_json::json!({"action": "create"}), "title"),
+            (serde_json::json!({"action": "archive"}), "unknown action"),
+        ] {
+            let err = tool.execute(args.clone()).await.expect_err("rejected");
+            assert!(err.to_string().contains(message), "{args}: {err}");
+        }
     }
 }

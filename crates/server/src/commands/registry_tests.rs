@@ -93,67 +93,34 @@ fn build(catalog: Catalog, handlers: Vec<Arc<dyn CommandHandler>>, backends: Bac
 }
 
 #[test]
-fn executable_contract_without_handler_is_rejected() {
-    let mut handlers = shipped_handlers();
-    handlers.retain(|h| h.command_id() != "system.status");
-    let error = build(
-        Catalog::compiled().clone(),
-        handlers,
-        Backends::unqualified(),
-    );
-    assert!(error.contains("system.status"), "{error}");
-}
-
-#[test]
-fn handler_without_contract_is_rejected() {
-    let mut handlers = shipped_handlers();
-    handlers.push(Arc::new(Fake("files.teleport", 1)));
-    let error = build(
-        Catalog::compiled().clone(),
-        handlers,
-        Backends::unqualified(),
-    );
-    assert!(error.contains("files.teleport"), "{error}");
-}
-
-#[test]
-fn handler_for_another_contract_version_is_rejected() {
-    let mut handlers = shipped_handlers();
-    handlers.retain(|h| h.command_id() != "system.health");
-    handlers.push(Arc::new(Fake("system.health", 2)));
-    let error = build(
-        Catalog::compiled().clone(),
-        handlers,
-        Backends::unqualified(),
-    );
-    assert!(
-        error.contains("system.health") && error.contains('2'),
-        "{error}"
-    );
-}
-
-#[test]
-fn duplicate_handler_is_rejected() {
-    let mut handlers = shipped_handlers();
-    handlers.push(Arc::new(Fake("catalog.list", 1)));
-    let error = build(
-        Catalog::compiled().clone(),
-        handlers,
-        Backends::unqualified(),
-    );
-    assert!(error.contains("catalog.list"), "{error}");
-}
-
-#[test]
-fn reserved_contract_cannot_get_a_handler() {
-    let mut handlers = shipped_handlers();
-    handlers.push(Arc::new(Fake("system.stop", 1)));
-    let error = build(
-        Catalog::compiled().clone(),
-        handlers,
-        Backends::unqualified(),
-    );
-    assert!(error.contains("system.stop"), "{error}");
+fn handlers_must_match_the_catalog_one_to_one() {
+    for (remove, add, expected) in [
+        (Some("system.status"), None, &["system.status"][..]),
+        (None, Some(("files.teleport", 1)), &["files.teleport"][..]),
+        (
+            Some("system.health"),
+            Some(("system.health", 2)),
+            &["system.health", "2"][..],
+        ),
+        (None, Some(("catalog.list", 1)), &["catalog.list"][..]),
+        (None, Some(("system.stop", 1)), &["system.stop"][..]),
+    ] {
+        let mut handlers = shipped_handlers();
+        if let Some(id) = remove {
+            handlers.retain(|h| h.command_id() != id);
+        }
+        if let Some((id, version)) = add {
+            handlers.push(Arc::new(Fake(id, version)));
+        }
+        let error = build(
+            Catalog::compiled().clone(),
+            handlers,
+            Backends::unqualified(),
+        );
+        for text in expected {
+            assert!(error.contains(text), "{remove:?} {add:?}: {error}");
+        }
+    }
 }
 
 #[test]

@@ -157,22 +157,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resolve_rejects_parent_dir() {
+    fn resolve_rejects_paths_leaving_the_base() {
         let base = PathBuf::from("/tmp/rushdino");
-        assert!(resolve_within_boundary(&base, "../etc/passwd").is_err());
-        assert!(resolve_within_boundary(&base, "subdir/../../etc/passwd").is_err());
-    }
-
-    #[test]
-    fn resolve_rejects_backslash_parent_dir() {
-        let base = PathBuf::from("/tmp/rushdino");
-        assert!(resolve_within_boundary(&base, "..\\windows\\system32").is_err());
-    }
-
-    #[test]
-    fn resolve_rejects_absolute_path() {
-        let base = PathBuf::from("/tmp/rushdino");
-        assert!(resolve_within_boundary(&base, "/etc/passwd").is_err());
+        for path in [
+            "../etc/passwd",
+            "subdir/../../etc/passwd",
+            "..\\windows\\system32",
+            "/etc/passwd",
+        ] {
+            assert!(resolve_within_boundary(&base, path).is_err(), "{path}");
+        }
     }
 
     #[test]
