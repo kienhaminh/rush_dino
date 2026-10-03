@@ -82,9 +82,6 @@ pub struct ConversationSummaryView {
 pub struct SecuritySummaryView {
     pub hmac_auth_enabled: bool,
     pub allowed_origins_count: usize,
-    pub sandbox_enabled: bool,
-    pub sandbox_allow_network: bool,
-    pub sandbox_workspace_root: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -235,14 +232,6 @@ pub async fn get_system_summary(
         security: SecuritySummaryView {
             hmac_auth_enabled: config.security.hmac_auth_enabled,
             allowed_origins_count: config.security.allowed_origins.len(),
-            sandbox_enabled: config.execution.shell_exec_sandbox.enabled,
-            sandbox_allow_network: config.execution.shell_exec_sandbox.allow_network,
-            sandbox_workspace_root: config
-                .execution
-                .shell_exec_sandbox
-                .workspace_root
-                .display()
-                .to_string(),
         },
         incidents,
         agent_config: state.engine_opt().map(|engine| {
@@ -311,26 +300,6 @@ fn build_doctor_findings(
             title: "API auth is enabled without a secret".to_owned(),
             detail: "The server is configured to require HMAC authentication, but no api_secret is present in credentials.toml.".to_owned(),
             action: "Generate or set credentials.api_secret, or disable security.hmac_auth_enabled until the secret is available.".to_owned(),
-            fixable: true,
-        });
-    }
-
-    if !config.execution.shell_exec_sandbox.enabled {
-        findings.push(DoctorFindingView {
-            code: "shell_sandbox_disabled".to_owned(),
-            severity: "warn".to_owned(),
-            title: "Shell sandbox is disabled".to_owned(),
-            detail: "Dangerous shell operations can escape the mirrored workspace safeguards when the broker sandbox is off.".to_owned(),
-            action: "Re-enable execution.shell_exec_sandbox.enabled unless you intentionally need unrestricted recovery mode.".to_owned(),
-            fixable: true,
-        });
-    } else if config.execution.shell_exec_sandbox.allow_network {
-        findings.push(DoctorFindingView {
-            code: "shell_sandbox_network_enabled".to_owned(),
-            severity: "warn".to_owned(),
-            title: "Shell sandbox allows network egress".to_owned(),
-            detail: "Network-enabled shell execution increases risk for prompt-influenced tool runs.".to_owned(),
-            action: "Set execution.shell_exec_sandbox.allow_network = false for the default operator posture.".to_owned(),
             fixable: true,
         });
     }
