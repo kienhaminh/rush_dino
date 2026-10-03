@@ -17,7 +17,7 @@ struct PromptCacheChartCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                SectionTitle(text: "Prompt cache effectiveness", size: .panel)
+                SectionHeading(title: "Prompt cache effectiveness")
                 Spacer()
                 if loading { ProgressView().controlSize(.mini) }
                 if let report, !report.conversations.isEmpty {
@@ -42,8 +42,6 @@ struct PromptCacheChartCard: View {
                 Meta(text: "No measured calls available.")
             }
         }
-        .padding(14)
-        .card(fill: Theme.surface)
         .task(id: requestKey) {
             guard !store.metricsLoading else { return }
             await load()

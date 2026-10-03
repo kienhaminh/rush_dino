@@ -38,37 +38,30 @@ struct TelegramChannelView: View {
             section: section
         )
 
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 8) {
-                    PageTitle(text: "Telegram")
-                    Text("See how your Telegram bot is responding, then manage its connection and access.")
-                        .font(.system(size: Theme.secondary))
-                        .foregroundStyle(Theme.textMuted)
-                }
-
-                SegmentedControl("Telegram section", selection: $section, title: \.rawValue)
-                    .fixedSize()
-
-                if let error = store.settingsError {
-                    ErrorBanner(message: error) { store.dismissSettingsError() }
-                }
-                if let metricsError {
-                    ErrorBanner(message: metricsError) {
-                        self.metricsError = nil
-                        refreshGeneration &+= 1
+        VStack(spacing: 0) {
+            controlBar
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let error = store.settingsError {
+                        ErrorBanner(message: error) { store.dismissSettingsError() }
+                    }
+                    if let metricsError {
+                        ErrorBanner(message: metricsError) {
+                            self.metricsError = nil
+                            refreshGeneration &+= 1
+                        }
+                    }
+                    if section == .overview {
+                        overview(query: query)
+                    } else {
+                        connection
                     }
                 }
-
-                if section == .overview {
-                    overview(query: query)
-                } else {
-                    connection
-                }
+                .padding(.horizontal, 24)
+                .padding(.top, 12)
+                .padding(.bottom, 40)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: 960, alignment: .leading)
-            .pagePadding()
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: loadKey) {
@@ -95,33 +88,42 @@ struct TelegramChannelView: View {
         .enableHotReload()
     }
 
-    private func overview(query: TelegramMetricsQuery) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 10) {
-                SegmentedControl("Metrics range", selection: $range, title: \.rawValue)
+    /// Tabs on the left; the range, the conversation filter and refresh on the right of the Overview.
+    private var controlBar: some View {
+        HStack(spacing: 10) {
+            OpsTabs(label: "Telegram section", selection: $section, options: TelegramChannelSection.allCases, title: \.rawValue)
+            Spacer(minLength: 8)
+            if section == .overview {
+                SegmentedControl("Metrics range", selection: $range, title: \.label)
                     .controlSize(.small)
-                Spacer(minLength: 8)
-                MenuPicker(
-                    "Conversation filter",
+                    .fixedSize()
+                SelectField(
+                    label: "Conversation filter",
                     selection: $selectedConversationID,
                     options: conversationFilterOptions(report: displayedReport),
                     title: { conversationTitle($0, report: displayedReport) }
                 )
-                .controlSize(.small)
                 Button {
                     refreshGeneration &+= 1
                 } label: {
                     if metricsLoading && metricsFixture == nil {
-                        ProgressView().controlSize(.mini)
+                        ProgressView().controlSize(.small)
                     } else {
                         Image(systemName: "arrow.clockwise")
                     }
                 }
                 .buttonStyle(.icon)
                 .disabled(metricsLoading && metricsFixture == nil)
-                .help("Refresh Telegram metrics")
+                .hoverHint("Refresh Telegram metrics")
             }
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 2)
+        .padding(.bottom, 6)
+    }
 
+    private func overview(query: TelegramMetricsQuery) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
             if let historyError {
                 ErrorBanner(message: historyError) { self.historyError = nil }
             }
@@ -133,14 +135,17 @@ struct TelegramChannelView: View {
                 metricsOverview(report)
                     .opacity(metricsLoading && reportQuery != query && metricsFixture == nil ? 0.72 : 1)
                 HStack(spacing: 8) {
-                    Meta(text: "Updated \(TelegramMetricsDate.display(report.generatedAt))")
+                    Text("Updated \(TelegramMetricsDate.display(report.generatedAt))")
                     if metricsFixture == nil, reportQuery != query {
-                        Meta(text: "· Showing \(queryDescription(reportQuery))")
+                        Text("· Showing \(queryDescription(reportQuery))")
                     }
                     if metricsLoading && metricsFixture == nil {
                         ProgressView().controlSize(.mini)
                     }
                 }
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.textSubtle)
+                .padding(.top, 12)
             } else if metricsLoading && metricsFixture == nil {
                 VStack(spacing: 10) {
                     ProgressView()
@@ -149,7 +154,6 @@ struct TelegramChannelView: View {
                         .foregroundStyle(Theme.textMuted)
                 }
                 .frame(maxWidth: .infinity, minHeight: 180)
-                .card(fill: Theme.surface)
             } else if let metricsError {
                 emptyState(
                     title: "Metrics are unavailable",
@@ -170,70 +174,59 @@ struct TelegramChannelView: View {
     private var connection: some View {
         TelegramConnectionSection(store: store, settings: store.settings)
             .disabled(store.settingsBusy)
+            .frame(maxWidth: 680)
+            .frame(maxWidth: .infinity)
     }
 
     private var displayedReport: ChannelMetricsResponse? { metricsFixture ?? report }
 
     private func metricsOverview(_ report: ChannelMetricsResponse) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            LazyVGrid(
-                columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12, alignment: .topLeading), count: metricColumnCount),
-                spacing: 12
-            ) {
-                TelegramMetricTile(
-                    title: "Connection",
-                    value: connectionStateTitle(report.connection.state),
-                    detail: report.connection.botUsername.map { "@\($0)" } ?? "Telegram bot status",
-                    symbol: "paperplane",
-                    tint: connectionTone(report.connection.state)
+        let totals = report.totals
+        let waiting = totals.awaitingApproval + totals.awaitingInput
+        let costs = report.timeline.compactMap(\.estimatedCostUsd)
+        return VStack(alignment: .leading, spacing: 0) {
+            Columns(spacing: 36) {
+                HeadlineStat(
+                    label: "Received", value: MetricsFormat.compact(totals.receivedMessages), caption: "accepted messages",
+                    spark: report.timeline.map { Double($0.receivedMessages) }, sparkColor: Theme.Series.teal
                 )
-                TelegramMetricTile(
-                    title: "Received",
-                    value: MetricsFormat.compact(report.totals.receivedMessages),
-                    detail: "accepted messages in range",
-                    symbol: "arrow.down.left.message",
-                    tint: Theme.accent
+                HeadlineStat(
+                    label: "Replies", value: MetricsFormat.compact(totals.replies),
+                    caption: "\(MetricsFormat.percent(totals.replies, of: totals.receivedMessages)) of received",
+                    spark: report.timeline.map { Double($0.replies) }, sparkColor: Theme.Series.indigo
                 )
-                TelegramMetricTile(
-                    title: "Replies",
-                    value: MetricsFormat.compact(report.totals.replies),
-                    detail: "logical replies sent",
-                    symbol: "arrowshape.turn.up.left",
-                    tint: Theme.teal
+                HeadlineStat(
+                    label: "Response · p95", value: MetricsFormat.duration(totals.p95ResponseMs),
+                    caption: "average \(MetricsFormat.duration(totals.avgResponseMs))"
                 )
-                TelegramMetricTile(
-                    title: "Response latency · p95",
-                    value: MetricsFormat.duration(report.totals.p95ResponseMs),
-                    detail: "average \(MetricsFormat.duration(report.totals.avgResponseMs))",
-                    symbol: "timer",
-                    tint: Theme.sky
-                )
-                TelegramMetricTile(
-                    title: "Estimated cost",
-                    value: report.totals.estimatedCostUsd.map(MetricsFormat.cost) ?? "Unavailable",
-                    detail: costDetail(report.totals),
-                    symbol: "dollarsign.circle",
-                    tint: report.totals.unpricedCalls + report.totals.subscriptionCalls > 0 ? Theme.attention : Theme.textMuted
-                )
-                TelegramMetricTile(
-                    title: "Needs attention",
-                    value: MetricsFormat.compact(report.totals.awaitingApproval + report.totals.awaitingInput),
-                    detail: "\(report.totals.awaitingApproval) approvals · \(report.totals.awaitingInput) inputs waiting",
-                    symbol: "exclamationmark.triangle",
-                    tint: report.totals.awaitingApproval + report.totals.awaitingInput > 0 ? Theme.attention : Theme.success
+                HeadlineStat(
+                    label: "Est. cost", value: totals.estimatedCostUsd.map(MetricsFormat.cost) ?? "Unavailable",
+                    caption: costCaption(totals), spark: costs, sparkColor: Theme.Series.amber
                 )
             }
-            .onGeometryChange(for: Int.self) { geometry in
-                geometry.size.width >= 684 ? 3 : geometry.size.width >= 452 ? 2 : 1
-            } action: { metricColumnCount = $0 }
+            .padding(.bottom, 4)
 
-            TelegramConnectionMetricsCard(
-                connection: report.connection,
-                conversationFiltered: metricsFixture == nil
-                    ? reportQuery?.conversationID != nil : selectedConversationID != nil
-            )
+            Columns(spacing: 36) {
+                MinorStat(
+                    label: "Connection", value: connectionStateTitle(report.connection.state),
+                    note: report.connection.botUsername.map { "@\($0)" }, dot: connectionDot(report.connection.state), stacked: true
+                )
+                MinorStat(
+                    label: "Needs attention", value: waiting.formatted(),
+                    note: waiting > 0 ? "\(totals.awaitingApproval) approval\(totals.awaitingApproval == 1 ? "" : "s") · \(totals.awaitingInput) input\(totals.awaitingInput == 1 ? "" : "s")" : "nothing waiting",
+                    tone: waiting > 0 ? .attention : nil
+                )
+                MinorStat(label: "Conversations", value: totals.activeConversations.formatted(), note: "active")
+                MinorStat(label: "Participants", value: totals.activeParticipants.formatted(), note: "people who wrote")
+                MinorStat(
+                    label: "Failed runs", value: totals.failedRuns.formatted(), note: "in range",
+                    tone: totals.failedRuns > 0 ? .danger : nil
+                )
+            }
+            .padding(.top, 20)
+            .padding(.bottom, 28)
 
-            if report.totals.receivedMessages == 0 && report.totals.replies == 0 && report.totals.llmCalls == 0 {
+            if totals.receivedMessages == 0 && totals.replies == 0 && totals.llmCalls == 0 {
                 emptyState(
                     title: "No Telegram activity in this range",
                     detail: "Accepted messages, replies and recorded model usage will appear here.",
@@ -241,22 +234,27 @@ struct TelegramChannelView: View {
                 )
             }
 
-            TelegramMetricsBacklogCard(totals: report.totals)
-            TelegramMetricsTimelineCharts(report: report)
-
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 16, alignment: .topLeading)], spacing: 16) {
-                ChannelTimingCard(totals: report.totals)
-                ChannelUsageCard(totals: report.totals)
-                TelegramMetricsReliabilityCard(totals: report.totals)
-                TelegramMetricsParticipationCard(totals: report.totals)
-                TelegramMetricsModelsCard(models: report.models)
+            WeightedColumns(weights: [1.55, 1], spacing: 28) {
+                TelegramMessagesChart(report: report)
+                ChannelTimingSection(totals: totals)
             }
 
-            TelegramMetricsConversationsCard(
+            Columns(spacing: 40) {
+                ReplyOutcomesSection(totals: totals)
+                ChannelUsageSection(totals: totals, models: report.models)
+                ChannelStatusSection(
+                    connection: report.connection, totals: totals,
+                    conversationFiltered: metricsFixture == nil ? reportQuery?.conversationID != nil : selectedConversationID != nil
+                )
+            }
+            .padding(.top, 30)
+
+            TelegramConversationsTable(
                 conversations: report.conversations,
                 selectedID: $selectedConversationID,
                 openHistory: openTelegramHistory
             )
+            .padding(.top, 30)
         }
     }
 
@@ -289,7 +287,6 @@ struct TelegramChannelView: View {
         }
         .frame(maxWidth: .infinity, minHeight: 104)
         .padding(16)
-        .card(fill: Theme.surface)
     }
 
     @MainActor
@@ -353,17 +350,14 @@ struct TelegramChannelView: View {
         }
     }
 
-    private func costDetail(_ totals: ChannelMetricsTotals) -> String {
-        let unknown = [
-            totals.unpricedCalls > 0 ? "\(totals.unpricedCalls) unpriced" : nil,
-            totals.subscriptionCalls > 0 ? "\(totals.subscriptionCalls) subscription billed" : nil,
-        ].compactMap { $0 }.joined(separator: " · ")
+    private func costCaption(_ totals: ChannelMetricsTotals) -> String {
+        let unknown = totals.unpricedCalls + totals.subscriptionCalls
         if totals.estimatedCostUsd != nil {
-            if !unknown.isEmpty { return "Known priced usage · partial · \(unknown)" }
-            return totals.llmCalls == 0 ? "No recorded LLM usage" : "Priced recorded LLM usage"
+            if unknown > 0 { return "partial · \(unknown) unpriced \(unknown == 1 ? "call" : "calls")" }
+            return totals.llmCalls == 0 ? "no recorded LLM usage" : "priced model usage"
         }
-        if !unknown.isEmpty { return "No priced usage · \(unknown)" }
-        return "No recorded cost estimate"
+        if unknown > 0 { return "no priced usage · \(unknown) \(unknown == 1 ? "call" : "calls")" }
+        return "no recorded cost estimate"
     }
 
     private func queryDescription(_ query: TelegramMetricsQuery?) -> String {
@@ -382,13 +376,12 @@ struct TelegramChannelView: View {
         }
     }
 
-    private func connectionTone(_ state: String) -> Color {
+    private func connectionDot(_ state: String) -> Color {
         switch state.lowercased() {
-        case "connected", "running", "ready": Theme.success
-        case "disabled", "stopped": Theme.textMuted
+        case "connected", "running", "ready": Tone.success.mark
         case "error", "failed", "disconnected": Theme.danger
-        case "starting", "connecting", "reconnecting": Theme.attention
-        default: Theme.textMuted
+        case "starting", "connecting", "reconnecting": Tone.attention.mark
+        default: Theme.textSubtle
         }
     }
 
@@ -414,95 +407,6 @@ private struct TelegramMetricsLoadKey: Hashable {
     let refreshGeneration: Int
     let booted: Bool
     let section: TelegramChannelSection
-}
-
-private struct TelegramMetricTile: View {
-    let title: String
-    let value: String
-    let detail: String
-    let symbol: String
-    let tint: Color
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: symbol)
-                    .font(.system(size: Theme.micro, weight: .semibold))
-                    .foregroundStyle(tint)
-                SectionTitle(text: title, size: .panel)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            Text(value)
-                .font(.system(size: 22, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
-            Meta(text: detail)
-                .lineLimit(3)
-                .truncationMode(.tail)
-                .help(detail)
-        }
-        .frame(maxWidth: .infinity, minHeight: 100, maxHeight: 100, alignment: .topLeading)
-        .padding(13)
-        .card(fill: Theme.surface)
-    }
-}
-
-private struct TelegramConnectionMetricsCard: View {
-    let connection: ChannelConnectionMetrics
-    let conversationFiltered: Bool
-
-    private var tone: Color {
-        switch connection.state.lowercased() {
-        case "connected", "running", "ready": Theme.success
-        case "error", "failed", "disconnected": Theme.danger
-        case "starting", "connecting", "reconnecting": Theme.attention
-        default: Theme.textMuted
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionTitle(text: "Channel status")
-            HStack {
-                StatusText(text: connection.state.replacingOccurrences(of: "_", with: " ").capitalized, color: tone)
-                Spacer()
-                if let username = connection.botUsername, !username.isEmpty { Meta(text: "@\(username)") }
-            }
-            Rectangle().fill(Theme.border).frame(height: 1)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 20)], alignment: .leading, spacing: 12) {
-                connectionTime(label: "Last received", value: connection.lastReceivedAt)
-                connectionTime(label: "Last sent", value: connection.lastSentAt)
-                VStack(alignment: .leading, spacing: 4) {
-                    Meta(text: "Disconnects")
-                    Text(connection.disconnects, format: .number)
-                        .font(.system(size: Theme.secondary, weight: .medium))
-                        .monospacedDigit()
-                }
-            }
-            if conversationFiltered {
-                Meta(text: "Last message times are scoped to the selected conversation; connection state is channel-wide.")
-            }
-            if let lastError = connection.lastError, !lastError.isEmpty {
-                Text(lastError)
-                    .font(.system(size: Theme.micro))
-                    .foregroundStyle(Theme.danger)
-                    .textSelection(.enabled)
-            }
-        }
-        .padding(16)
-        .card(fill: Theme.surface)
-    }
-
-    private func connectionTime(label: String, value: String?) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Meta(text: label)
-            Text(TelegramMetricsDate.display(value))
-                .font(.system(size: Theme.secondary, weight: .medium))
-                .lineLimit(1)
-        }
-    }
 }
 
 private struct TelegramMetricsFixtureKey: EnvironmentKey {

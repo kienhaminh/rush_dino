@@ -6,7 +6,7 @@ struct SubscriptionMetricsCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionTitle(text: "Subscription quota", size: .panel)
+            SectionHeading(title: "Subscription quota")
             Meta(text: "Current account limits, including usage in other apps. Checked at most once per minute; independent of the selected date range.")
             if subscriptions.isEmpty {
                 Meta(text: "Add a ChatGPT/Codex or Claude OAuth profile to track subscription quota.")
@@ -55,8 +55,6 @@ struct SubscriptionMetricsCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .card(fill: Theme.surface)
     }
 
     private func date(_ value: String?) -> Date? {

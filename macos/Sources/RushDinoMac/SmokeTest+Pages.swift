@@ -46,6 +46,7 @@ func renderPages() throws {
     try renderSeededScenes(output)
     try renderLabScenes(output)
     try renderWorkspaceScenes(output)
+    try renderOpsScenes(output)
     try renderLaunch(output)
     print("smoke: page screenshots \(directory)")
 }
@@ -253,7 +254,7 @@ private func renderLaunch(_ output: URL) throws {
     }
 }
 
-private func channelMetricsScreenshotReport() throws -> ChannelMetricsResponse {
+func channelMetricsScreenshotReport() throws -> ChannelMetricsResponse {
     func totals(
         received: Int,
         replies: Int,

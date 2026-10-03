@@ -9,7 +9,7 @@ struct TokenAnalyticsPane: View {
     private var analytics: TokenAnalytics { store.tokenAnalytics }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 0) {
             if let error = analytics.error {
                 ErrorBanner(message: error) { analytics.error = nil }
             }
@@ -33,10 +33,18 @@ struct BreakdownPane: View {
 
     private var analytics: TokenAnalytics { store.tokenAnalytics }
 
-    static let partColors: [Color] = [
-        Theme.accent, Theme.accent.opacity(0.7), Theme.accent.opacity(0.45), Theme.teal,
-        Theme.sky, Theme.rose, Theme.amber, Theme.borderStrong,
-    ]
+    static func color(_ part: PromptPart) -> Color {
+        switch part {
+        case .l1Static: Theme.Series.green
+        case .l2Slow: Theme.Series.sky
+        case .l3Fast: Theme.Series.purple
+        case .toolDefinitions: Theme.Series.amber
+        case .history: Theme.Series.teal
+        case .ephemeralContext: Theme.Series.indigo
+        case .toolResults: Theme.Series.pink
+        case .unattributed: Theme.Series.grey
+        }
+    }
 
     private struct Segment: Identifiable {
         let group: String
@@ -50,15 +58,33 @@ struct BreakdownPane: View {
             let totals = group.figures.promptBreakdownTotals
             return PromptPart.allCases.compactMap { part -> Segment? in
                 guard let tokens = totals[part.rawValue], tokens > 0 else { return nil }
-                return Segment(group: group.key ?? "main", part: part, tokens: tokens)
+                return Segment(group: Self.groupLabel(group.key), part: part, tokens: tokens)
             }
         }
     }
 
+    private var groupTotals: [Double] {
+        Dictionary(grouping: segments, by: \.group).values.map { $0.reduce(0) { $0 + $1.tokens } }
+    }
+
+    private var partTotals: [(PromptPart, Double)] {
+        PromptPart.allCases.map { part in (part, segments.filter { $0.part == part }.reduce(0) { $0 + $1.tokens }) }
+    }
+
+    /// Day keys read "25 Sep"; agent and model keys stay as they are.
+    private static func groupLabel(_ key: String?) -> String {
+        guard let key else { return "main" }
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.dateFormat = "yyyy-MM-dd"
+        guard let date = parser.date(from: String(key.prefix(10))), key.count <= 10 else { return key }
+        return date.formatted(.dateTime.day().month(.abbreviated))
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack {
-                SectionTitle(text: "Prompt breakdown")
+                Text("Prompt breakdown").font(.system(size: Theme.secondary, weight: .semibold))
                 Spacer()
                 SegmentedControl(label: "By", selection: Binding(
                     get: { analytics.breakdownDimension },
@@ -70,23 +96,69 @@ struct BreakdownPane: View {
                 .controlSize(.small)
                 .fixedSize()
             }
+            .frame(minHeight: 28)
+            .padding(.bottom, 10)
             if segments.isEmpty {
-                Meta(text: "No LLM calls with a prompt breakdown in this range.")
+                Text("No LLM calls with a prompt breakdown in this range.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textSubtle)
             } else {
-                Chart(segments) { segment in
-                    BarMark(
-                        x: .value("Group", segment.group),
-                        y: .value("Tokens", segment.tokens)
-                    )
-                    .foregroundStyle(by: .value("Part", segment.part.label))
+                WeightedColumns(weights: [1.7, 1], spacing: 36) {
+                    chart
+                    totals
                 }
-                .chartForegroundStyleScale(domain: PromptPart.allCases.map(\.label), range: Self.partColors)
-                .frame(height: 280)
-                Meta(text: "Estimated tokens scaled to provider-reported prompt tokens; skill and agent indexes sit inside L2 slow.")
+                Text("Estimated tokens scaled to provider-reported prompt tokens; skill and agent indexes sit inside L2 slow.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textSubtle)
+                    .padding(.top, 14)
             }
         }
-        .padding(16)
-        .card(fill: Theme.surface)
+    }
+
+    private var chart: some View {
+        let parts = PromptPart.allCases
+        return VStack(alignment: .leading, spacing: 0) {
+            ChartLegend(items: parts.prefix(4).map { ($0.label, Self.color($0)) })
+            ChartLegend(items: parts.dropFirst(4).map { ($0.label, Self.color($0)) })
+            Chart(segments) { segment in
+                BarMark(x: .value("Group", segment.group), y: .value("Tokens", segment.tokens), width: .ratio(0.55))
+                    .foregroundStyle(by: .value("Part", segment.part.label))
+            }
+            .chartForegroundStyleScale(domain: parts.map(\.label), range: parts.map(Self.color))
+            .quietChartAxes(yMax: ChartScale.nice(groupTotals.max() ?? 1), valueFormat: { MetricsFormat.compact(Int($0)) })
+            .chartXAxis {
+                AxisMarks { _ in
+                    AxisValueLabel().font(.system(size: 10.5)).foregroundStyle(Theme.textSubtle)
+                }
+            }
+            .frame(height: 330)
+        }
+    }
+
+    private var totals: some View {
+        let all = max(partTotals.reduce(0) { $0 + $1.1 }, 1)
+        return VStack(alignment: .leading, spacing: 0) {
+            SectionHeading(title: "Totals")
+            ForEach(partTotals, id: \.0) { part, tokens in
+                HStack(spacing: 10) {
+                    RoundedRectangle(cornerRadius: 2).fill(Self.color(part)).frame(width: 9, height: 9)
+                    Text(part.label).lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text(MetricsFormat.compact(Int(tokens)))
+                        .fontWeight(.medium)
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.text)
+                    Text((tokens / all).formatted(.percent.precision(.fractionLength(1))))
+                        .font(.system(size: 12))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.textSubtle)
+                        .frame(minWidth: 48, alignment: .trailing)
+                }
+                .font(.system(size: Theme.secondary))
+                .foregroundStyle(Theme.textMuted)
+                .frame(minHeight: 28)
+            }
+        }
     }
 }
 
@@ -97,8 +169,8 @@ struct ComparePane: View {
     private var analytics: TokenAnalytics { store.tokenAnalytics }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .top, spacing: 16) {
+        VStack(alignment: .leading, spacing: 0) {
+            Columns(spacing: 44) {
                 CohortPicker(title: "Cohort A", store: store, filter: Binding(
                     get: { analytics.cohortA }, set: { analytics.cohortA = $0 }
                 ))
@@ -109,9 +181,18 @@ struct ComparePane: View {
             if let comparison = analytics.comparison, let a = comparison.a?.figures,
                let b = comparison.b?.figures, let delta = comparison.delta {
                 CompareTable(a: a, b: b, delta: delta)
+                    .padding(.top, 30)
                 if let through = comparison.rolledUpThrough {
-                    Meta(text: "Days through \(through) come from daily rollups; latency there is approximate.")
+                    Text("Days through \(through) come from daily rollups; latency there is approximate.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.textSubtle)
+                        .padding(.top, 14)
                 }
+            } else if analytics.cohortA == CohortFilter(), analytics.cohortB == CohortFilter() {
+                Text("Choose at least one filter for cohort A or B to compare them.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textSubtle)
+                    .padding(.top, 28)
             }
         }
     }
@@ -123,23 +204,25 @@ private struct CohortPicker: View {
     @Binding var filter: CohortFilter
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SectionTitle(text: title)
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeading(title: title)
             ForEach(TokenAnalytics.cohortDimensions) { dimension in
-                LabeledContent(dimension.rawValue.capitalized) {
-                    MenuPicker(dimension.rawValue.capitalized, selection: Binding(
+                HStack(spacing: 12) {
+                    Text(dimension.rawValue.capitalized)
+                        .font(.system(size: Theme.secondary))
+                        .foregroundStyle(Theme.textMuted)
+                    Spacer(minLength: 8)
+                    SelectField(label: dimension.rawValue.capitalized, selection: Binding(
                         get: { filter[dimension] ?? "" },
                         set: { value in
                             filter[dimension] = value.isEmpty ? nil : value
                             Task { await store.loadTokenAnalytics() }
                         }
-                    ), options: [""] + (store.tokenAnalytics.options[dimension] ?? [])) { $0.isEmpty ? "Any" : $0 }
+                    ), options: [""] + (store.tokenAnalytics.options[dimension] ?? []), title: { $0.isEmpty ? "Any" : $0 }, width: 200)
                 }
+                .frame(minHeight: 36)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .card(fill: Theme.surface)
     }
 }
 
@@ -215,28 +298,30 @@ private struct CompareTable: View {
     }
 
     var body: some View {
-        Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
+        Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 0) {
             GridRow {
-                SectionTitle(text: "Figure", size: .panel)
-                SectionTitle(text: "A", size: .panel)
-                SectionTitle(text: "B", size: .panel)
-                SectionTitle(text: "B − A", size: .panel)
+                Text("Figure").frame(maxWidth: .infinity, alignment: .leading)
+                Text("A").gridColumnAlignment(.trailing)
+                Text("B").gridColumnAlignment(.trailing)
+                Text("B − A").gridColumnAlignment(.trailing)
             }
-            Divider()
+            .font(.system(size: 11.5))
+            .foregroundStyle(Theme.textSubtle)
+            .frame(minHeight: 28)
             ForEach(rows) { row in
+                Rectangle().fill(Theme.border).frame(height: 1).gridCellUnsizedAxes(.horizontal)
                 GridRow {
                     Text(row.label).font(.system(size: Theme.secondary))
-                    Text(row.a).monospacedDigit()
-                    Text(row.b).monospacedDigit()
+                    Text(row.a)
+                    Text(row.b)
                     Text(row.delta)
-                        .monospacedDigit()
-                        .foregroundStyle(row.better.map { $0 ? Theme.success : Theme.danger } ?? Theme.text)
+                        .foregroundStyle(row.better.map { $0 ? Tone.success.text : Theme.danger } ?? Theme.text)
                 }
+                .font(.system(size: 12.5, design: .monospaced))
+                .monospacedDigit()
+                .frame(minHeight: 34)
             }
         }
-        .font(.system(size: Theme.secondary, design: .monospaced))
-        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(fill: Theme.surface)
     }
 }

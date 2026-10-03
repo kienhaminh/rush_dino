@@ -32,6 +32,8 @@ RushDino is a local AI workspace: an agent team with one outward identity that d
 
 The ramps are built in OKLCH, so each step has the same perceived lightness across hues.
 
+Charts draw from eight series colours (`series` in `tokens.json`), in this order: indigo, teal, amber, sky, pink, green, purple, grey. Each reaches 3:1 on `surface`.
+
 Light mode takes its accent from ink `#4749B7`, a deeper member of the indigo family that keeps Rex's chroma (with `#3A3B99` for links): full-chroma `indigo.600` glows on white. `neutral.0`–`300` are achromatic, so large light surfaces never read lilac.
 
 ### 2.2 Semantic tokens

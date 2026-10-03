@@ -2,172 +2,215 @@ import Charts
 import RushDinoCore
 import SwiftUI
 
-enum MetricsPalette {
-    static func status(_ label: String) -> Color {
-        switch label.lowercased() {
-        case "completed", "succeeded", "success", "ok", "info": Theme.success
-        case "failed", "error", "aborted", "cancelled": Theme.danger
-        case "running", "executing", "planning", "verifying": Theme.accent
-        case "awaiting_approval", "awaiting_input", "waiting_for_input", "warn", "warning": Theme.attentionFill
-        default: Theme.textMuted
-        }
-    }
-}
-
-/// Chart cards for one metrics report; laid out by the parent grid.
-struct MetricsCharts: View {
+/// Tokens per bucket, stacked as cached input, input and output.
+struct TokenUsageChart: View {
     let report: MetricsResponse
 
     private var points: [TimelinePoint] { TimelinePoint.parse(report) }
     private var hourly: Bool { report.bucketUnit == "hour" }
-    private var unit: Calendar.Component { hourly ? .hour : .day }
+    private static let cached = Theme.Series.sky.opacity(0.55)
 
     var body: some View {
-        ChartCard(title: "Token usage", empty: report.totals.totalTokens == 0) {
-            Chart {
-                ForEach(points) { point in
-                    ForEach(point.tokenSegments, id: \.name) { segment in
-                        BarMark(
-                            x: .value("Time", point.date, unit: unit),
-                            y: .value("Tokens", segment.value)
-                        )
-                        .foregroundStyle(by: .value("Kind", segment.name))
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeading(title: "Token usage")
+            ChartLegend(items: [("Cached input", Self.cached), ("Input", Theme.Series.teal), ("Output", Theme.Series.amber)])
+            if report.totals.totalTokens == 0 {
+                Text("No activity in this range.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textSubtle)
+                    .frame(maxWidth: .infinity, minHeight: 120)
+            } else {
+                Chart {
+                    ForEach(points) { point in
+                        ForEach(point.tokenSegments, id: \.name) { segment in
+                            BarMark(
+                                x: .value("Time", point.date, unit: hourly ? .hour : .day),
+                                y: .value("Tokens", segment.value),
+                                width: .ratio(0.55)
+                            )
+                            .foregroundStyle(by: .value("Kind", segment.name))
+                        }
                     }
                 }
-            }
-            .chartForegroundStyleScale([
-                "Cached input": Theme.sky,
-                "Input": Theme.accent,
-                "Output": Theme.amber,
-            ])
-            .timeAxis(hourly: hourly)
-        }
-
-        ChartCard(title: "Activity", empty: points.allSatisfy { $0.activityTotal == 0 }) {
-            Chart {
-                ForEach(points) { point in
-                    ForEach(point.activitySeries, id: \.name) { series in
-                        LineMark(
-                            x: .value("Time", point.date, unit: unit),
-                            y: .value("Count", series.value)
-                        )
-                        .foregroundStyle(by: .value("Series", series.name))
-                        .interpolationMethod(.monotone)
-                        PointMark(
-                            x: .value("Time", point.date, unit: unit),
-                            y: .value("Count", series.value)
-                        )
-                        .foregroundStyle(by: .value("Series", series.name))
-                        .symbolSize(series.value > 0 ? 18 : 0)
-                    }
-                }
-            }
-            .chartForegroundStyleScale([
-                "LLM calls": Theme.sky,
-                "Runs": Theme.accent,
-                "Tool calls": Theme.amber,
-                "Failures": Theme.danger,
-            ])
-            .timeAxis(hourly: hourly)
-        }
-
-        ChartCard(title: "Latency", empty: points.allSatisfy { $0.latency.isEmpty }) {
-            Chart {
-                ForEach(points) { point in
-                    ForEach(point.latency, id: \.name) { series in
-                        LineMark(
-                            x: .value("Time", point.date, unit: unit),
-                            y: .value("ms", series.value)
-                        )
-                        .foregroundStyle(by: .value("Series", series.name))
-                        .interpolationMethod(.monotone)
-                        PointMark(
-                            x: .value("Time", point.date, unit: unit),
-                            y: .value("ms", series.value)
-                        )
-                        .foregroundStyle(by: .value("Series", series.name))
-                        .symbolSize(18)
-                    }
-                }
-            }
-            .chartForegroundStyleScale([
-                "First token": Theme.teal,
-                "Full response": Theme.sky,
-            ])
-            .chartYAxis {
-                AxisMarks { value in
-                    AxisGridLine().foregroundStyle(Theme.border)
-                    AxisValueLabel {
-                        if let ms = value.as(Double.self) { Text(MetricsFormat.duration(ms)) }
-                    }
-                }
-            }
-            .timeAxis(hourly: hourly)
-        }
-
-        ChartCard(title: "Estimated cost", empty: report.totals.estimatedCostUsd == 0) {
-            Chart(points) { point in
-                AreaMark(
-                    x: .value("Time", point.date, unit: unit),
-                    y: .value("USD", point.cost)
+                .chartForegroundStyleScale(["Cached input": Self.cached, "Input": Theme.Series.teal, "Output": Theme.Series.amber])
+                .quietChartAxes(
+                    yMax: ChartScale.nice(points.map { $0.tokenSegments.reduce(0) { $0 + $1.value } }.max() ?? 1),
+                    timeFormat: MetricsTimeAxis.format(hourly: hourly), valueFormat: { MetricsFormat.compact(Int($0)) }
                 )
-                .foregroundStyle(
-                    LinearGradient(
-                        colors: [Theme.amber.opacity(0.4), Theme.amber.opacity(0.02)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .interpolationMethod(.monotone)
-                LineMark(
-                    x: .value("Time", point.date, unit: unit),
-                    y: .value("USD", point.cost)
-                )
-                .foregroundStyle(Theme.amber)
-                .interpolationMethod(.monotone)
+                .frame(height: 240)
             }
-            .timeAxis(hourly: hourly)
         }
+    }
+}
 
-        DonutCard(
-            title: "Tokens by model",
-            items: report.models.map { ($0.model, $0.totalTokens) },
-            colors: nil
-        )
+/// Average full-response and first-token latency per bucket.
+struct LatencyChart: View {
+    let report: MetricsResponse
 
-        DonutCard(
-            title: "Runs by state",
-            items: report.runStates.map { ($0.label, $0.count) },
-            colors: MetricsPalette.status
-        )
+    private var points: [TimelinePoint] { TimelinePoint.parse(report) }
+    private var hourly: Bool { report.bucketUnit == "hour" }
 
-        ChartCard(title: "Top tools", empty: report.tools.isEmpty) {
-            Chart {
-                ForEach(report.tools) { tool in
-                    BarMark(
-                        x: .value("Calls", tool.calls - tool.errors),
-                        y: .value("Tool", tool.name),
-                        height: .fixed(10)
-                    )
-                    .foregroundStyle(by: .value("Result", "OK"))
-                    BarMark(
-                        x: .value("Calls", tool.errors),
-                        y: .value("Tool", tool.name),
-                        height: .fixed(10)
-                    )
-                    .foregroundStyle(by: .value("Result", "Error"))
-                    .annotation(position: .trailing) {
-                        Meta(text: tool.avgDurationMs.map { MetricsFormat.duration($0) } ?? "")
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeading(title: "Latency")
+            ChartLegend(items: [("Full response", Theme.Series.indigo), ("First token", Theme.Series.teal)])
+            if points.allSatisfy({ $0.latency.isEmpty }) {
+                Text("No activity in this range.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textSubtle)
+                    .frame(maxWidth: .infinity, minHeight: 120)
+            } else {
+                Chart {
+                    ForEach(points) { point in
+                        ForEach(point.latency, id: \.name) { series in
+                            LineMark(x: .value("Time", point.date), y: .value("ms", series.value))
+                                .foregroundStyle(by: .value("Series", series.name))
+                                .interpolationMethod(.monotone)
+                                .lineStyle(StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
+                            if point.id == points.last?.id {
+                                PointMark(x: .value("Time", point.date), y: .value("ms", series.value))
+                                    .foregroundStyle(by: .value("Series", series.name))
+                                    .symbolSize(28)
+                            }
+                        }
                     }
                 }
+                .chartForegroundStyleScale(["Full response": Theme.Series.indigo, "First token": Theme.Series.teal])
+                .quietChartAxes(
+                    yMax: ChartScale.nice(points.flatMap { $0.latency.map(\.value) }.max() ?? 1000, steps: [1, 2, 3, 4, 5, 6, 8, 10]),
+                    timeFormat: MetricsTimeAxis.format(hourly: hourly), valueFormat: { MetricsFormat.duration($0) }
+                )
+                .frame(height: 240)
             }
-            .chartForegroundStyleScale(["OK": Theme.success, "Error": Theme.danger])
-            .darkAxes()
         }
+    }
+}
 
-        BreakdownCard(title: "Plans by state", items: report.planStates)
-        BreakdownCard(title: "Automation runs", items: report.cronStatuses)
-        BreakdownCard(title: "Server log levels", items: report.logLevels)
+enum MetricsTimeAxis {
+    static func format(hourly: Bool) -> Date.FormatStyle {
+        hourly ? .dateTime.hour(.twoDigits(amPM: .omitted)).minute() : .dateTime.day().month(.abbreviated)
+    }
+}
+
+/// The most-called tools, each a bar of successful calls and failed calls.
+struct TopToolsList: View {
+    let tools: [ToolMetrics]
+
+    var body: some View {
+        let largest = Double(max(tools.map(\.calls).max() ?? 1, 1))
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeading(title: "Top tools")
+            if tools.isEmpty {
+                RowNote(text: "No tool calls in this range.")
+            }
+            ForEach(tools) { tool in
+                HStack(spacing: 10) {
+                    Text(tool.name)
+                        .font(.system(size: 12, design: .monospaced))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .layoutPriority(1)
+                    GeometryReader { geometry in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Theme.selection)
+                            HStack(spacing: 0) {
+                                Rectangle().fill(Theme.Series.teal)
+                                    .frame(width: geometry.size.width * Double(tool.calls - tool.errors) / largest)
+                                Rectangle().fill(Theme.danger)
+                                    .frame(width: geometry.size.width * Double(tool.errors) / largest)
+                            }
+                            .clipShape(Capsule())
+                        }
+                    }
+                    .frame(height: 6)
+                    .frame(minWidth: 36)
+                    Text("\(tool.calls)")
+                        .font(.system(size: Theme.secondary, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.text)
+                }
+                .frame(minHeight: 28)
+                .help(tool.avgDurationMs.map { "Average \(MetricsFormat.duration($0))" } ?? "")
+            }
+            ChartLegend(items: [("OK", Theme.Series.teal), ("Error", Theme.danger)]).padding(.top, 8)
+        }
+    }
+}
+
+/// Tokens per model with each model's share of the total.
+struct TokensByModelList: View {
+    let models: [ModelMetrics]
+
+    private static let tints: [Color] = [Theme.Series.indigo, Theme.Series.teal, Theme.Series.sky, Theme.Series.amber, Theme.Series.pink]
+
+    var body: some View {
+        let total = max(models.reduce(0) { $0 + $1.totalTokens }, 1)
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeading(title: "Tokens by model")
+            if models.isEmpty {
+                RowNote(text: "No model calls in this range.")
+            }
+            ForEach(Array(models.enumerated()), id: \.element.id) { index, model in
+                HStack(spacing: 10) {
+                    Text(model.model)
+                        .font(.system(size: 12, design: .monospaced))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .layoutPriority(1)
+                    GeometryReader { geometry in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Theme.selection)
+                            Capsule()
+                                .fill(Self.tints[index % Self.tints.count])
+                                .frame(width: geometry.size.width * Double(model.totalTokens) / Double(total))
+                        }
+                    }
+                    .frame(height: 6)
+                    .frame(minWidth: 36)
+                    Text(MetricsFormat.compact(model.totalTokens))
+                        .font(.system(size: Theme.secondary, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.text)
+                    Text(MetricsFormat.percent(model.totalTokens, of: total))
+                        .font(.system(size: 12))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.textSubtle)
+                        .frame(minWidth: 38, alignment: .trailing)
+                }
+                .frame(minHeight: 28)
+            }
+        }
+    }
+}
+
+/// Counts per state or level, one block under another.
+struct StateCountsColumn: View {
+    let blocks: [(title: String, items: [LabelCount])]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+                SectionHeading(title: block.title, topPadding: index == 0 ? 0 : 22)
+                if block.items.isEmpty {
+                    RowNote(text: "None in this range.")
+                }
+                ForEach(block.items) { item in
+                    LabelValueRow(
+                        label: item.label.replacingOccurrences(of: "_", with: " ").capitalized,
+                        value: item.count.formatted(),
+                        tone: Self.tone(item.label)
+                    )
+                }
+            }
+        }
+    }
+
+    private static func tone(_ label: String) -> Tone? {
+        switch label.lowercased() {
+        case "failed", "error", "aborted": .danger
+        case "awaiting_approval", "awaiting_input", "waiting_for_input", "warn", "warning": .attention
+        default: nil
+        }
     }
 }
 
@@ -180,7 +223,6 @@ struct TimelinePoint: Identifiable {
     let date: Date
     let bucket: MetricsBucket
     var id: Date { date }
-    var cost: Double { bucket.costUsd }
 
     var tokenSegments: [Value] {
         let cached = min(bucket.cacheReadTokens, bucket.promptTokens)
@@ -191,21 +233,10 @@ struct TimelinePoint: Identifiable {
         ]
     }
 
-    var activitySeries: [Value] {
-        [
-            Value(name: "LLM calls", value: Double(bucket.llmCalls)),
-            Value(name: "Runs", value: Double(bucket.runs)),
-            Value(name: "Tool calls", value: Double(bucket.toolCalls)),
-            Value(name: "Failures", value: Double(bucket.failedRuns + bucket.toolErrors)),
-        ]
-    }
-
-    var activityTotal: Int { bucket.llmCalls + bucket.runs + bucket.toolCalls }
-
     var latency: [Value] {
         [
-            bucket.avgTtftMs.map { Value(name: "First token", value: $0) },
             bucket.avgLatencyMs.map { Value(name: "Full response", value: $0) },
+            bucket.avgTtftMs.map { Value(name: "First token", value: $0) },
         ].compactMap { $0 }
     }
 
@@ -217,131 +248,5 @@ struct TimelinePoint: Identifiable {
         return report.timeline.compactMap { bucket in
             formatter.date(from: bucket.bucket).map { TimelinePoint(date: $0, bucket: bucket) }
         }
-    }
-}
-
-private struct ChartCard<Content: View>: View {
-    let title: String
-    let empty: Bool
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionTitle(text: title)
-            if empty {
-                Meta(text: "No activity in this range.")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                content
-            }
-        }
-        .frame(height: 240, alignment: .top)
-        .padding(16)
-        .card(fill: Theme.surface)
-    }
-}
-
-private struct DonutCard: View {
-    let title: String
-    let items: [(String, Int)]
-    let colors: ((String) -> Color)?
-
-    private var total: Int { items.reduce(0) { $0 + $1.1 } }
-
-    private func color(_ index: Int, _ label: String) -> Color {
-        colors?(label) ?? Theme.series[index % Theme.series.count]
-    }
-
-    var body: some View {
-        ChartCard(title: title, empty: total == 0) {
-            HStack(spacing: 20) {
-                Chart(Array(items.enumerated()), id: \.offset) { index, item in
-                    SectorMark(
-                        angle: .value("Count", item.1),
-                        innerRadius: .ratio(0.62),
-                        angularInset: 1.5
-                    )
-                    .cornerRadius(3)
-                    .foregroundStyle(color(index, item.0))
-                }
-                .chartBackground { _ in
-                    VStack(spacing: 2) {
-                        Text(MetricsFormat.compact(total))
-                            .font(.system(size: Theme.headline, weight: .semibold, design: .rounded))
-                        Meta(text: "total")
-                    }
-                }
-                .frame(width: 170)
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                        HStack(spacing: 8) {
-                            Circle().fill(color(index, item.0)).frame(width: 8, height: 8)
-                            Text(item.0)
-                                .font(.system(size: Theme.secondary))
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Spacer(minLength: 8)
-                            Meta(text: MetricsFormat.percent(item.1, of: total))
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity)
-            }
-        }
-    }
-}
-
-private struct BreakdownCard: View {
-    let title: String
-    let items: [LabelCount]
-
-    var body: some View {
-        ChartCard(title: title, empty: items.isEmpty) {
-            Chart(items) { item in
-                BarMark(
-                    x: .value("Count", item.count),
-                    y: .value("Label", item.label),
-                    height: .fixed(14)
-                )
-                .foregroundStyle(MetricsPalette.status(item.label))
-                .cornerRadius(3)
-                .annotation(position: .trailing) { Meta(text: "\(item.count)") }
-            }
-            .darkAxes()
-        }
-    }
-}
-
-private extension View {
-    func darkAxes() -> some View {
-        self
-            .chartXAxis {
-                AxisMarks { _ in
-                    AxisGridLine().foregroundStyle(Theme.border)
-                    AxisValueLabel().foregroundStyle(Theme.textMuted)
-                }
-            }
-            .chartYAxis {
-                AxisMarks { _ in
-                    AxisValueLabel().foregroundStyle(Theme.text)
-                }
-            }
-            .chartLegend(position: .top, alignment: .leading)
-    }
-
-    func timeAxis(hourly: Bool) -> some View {
-        self
-            .chartXAxis {
-                AxisMarks(values: .automatic(desiredCount: hourly ? 6 : 7)) { _ in
-                    AxisGridLine().foregroundStyle(Theme.border)
-                    AxisValueLabel(
-                        format: hourly
-                            ? .dateTime.hour()
-                            : .dateTime.day().month(.abbreviated)
-                    )
-                    .foregroundStyle(Theme.textMuted)
-                }
-            }
-            .chartLegend(position: .top, alignment: .leading)
     }
 }
