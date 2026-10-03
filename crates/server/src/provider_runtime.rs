@@ -326,8 +326,6 @@ pub async fn refresh_runtime_from_disk(
                     system_broker: runtime.system_broker(),
                     knowledge_graph: knowledge_graph_bridge,
                     jev,
-                    // No per-agent sandbox policy at global engine build time.
-                    guardrail_pipeline: None,
                     broadcast_tx: runtime.broadcast_tx(),
                     tracing_config: config.tracing.clone(),
                     trace_secrets: collect_trace_secrets(&credentials),

@@ -1,12 +1,5 @@
-use std::{
-    collections::HashMap,
-    path::PathBuf,
-    sync::{Arc, Mutex},
-    time::Instant,
-};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Instant};
 
-use rushdino_security::guardrail::pipeline::GuardrailPipeline;
-use rushdino_security::guardrail::trust_state::TrustState;
 use rushdino_security::rate_limit::EndpointLimiters;
 use tokio::sync::RwLock;
 
@@ -21,22 +14,6 @@ use crate::secret_vault::SharedSecretVault;
 use rushdino_agent::AgentEngine;
 use rushdino_auth::oauth_pkce::PendingOAuthLogin;
 use rushdino_common::{AppConfig, Result};
-
-// ---------------------------------------------------------------------------
-// GuardrailRegistry
-// ---------------------------------------------------------------------------
-
-/// Per-session guardrail pipelines for isolated trust state tracking.
-///
-/// Stored in `AppState` and cloned cheaply via `Arc`. Routes use it to
-/// retrieve the per-session pipeline for trust and policy state queries.
-pub struct GuardrailRegistry {
-    /// Active session pipelines, keyed by session_id.
-    pub pipelines: RwLock<HashMap<String, Arc<GuardrailPipeline>>>,
-    /// Persisted per-agent trust state, keyed by agent_id.
-    /// Used by guardrail API routes when no active session exists for the agent.
-    agent_states: RwLock<HashMap<String, Arc<Mutex<TrustState>>>>,
-}
 
 #[derive(Clone, Debug)]
 pub struct PendingOAuthSession {
@@ -93,37 +70,6 @@ impl PendingOAuthStore {
     }
 }
 
-impl GuardrailRegistry {
-    /// Create a new, empty registry wrapped in an `Arc`.
-    pub fn new() -> Arc<Self> {
-        Arc::new(Self {
-            pipelines: RwLock::new(HashMap::new()),
-            agent_states: RwLock::new(HashMap::new()),
-        })
-    }
-
-    /// Return the trust state for an agent, preferring an active session pipeline.
-    /// Creates and stores a default state if none exists.
-    pub async fn get_or_init_agent_state(&self, agent_id: &str) -> Arc<Mutex<TrustState>> {
-        // Prefer the live trust state from an active session pipeline.
-        {
-            let pipelines = self.pipelines.read().await;
-            for pipeline in pipelines.values() {
-                let ts = pipeline.trust_state();
-                if ts.lock().unwrap().agent_id() == agent_id {
-                    return ts;
-                }
-            }
-        }
-        // Fall back to the persisted agent-level state.
-        let mut states = self.agent_states.write().await;
-        states
-            .entry(agent_id.to_owned())
-            .or_insert_with(|| Arc::new(Mutex::new(TrustState::new(agent_id))))
-            .clone()
-    }
-}
-
 #[derive(Clone)]
 pub struct AppState {
     pub(crate) dictation_slots: Arc<tokio::sync::Semaphore>,
@@ -147,8 +93,6 @@ pub struct AppState {
     pub runtime_logs: Arc<RuntimeLogStore>,
     /// Broadcast hub for server-originated chat and log events.
     pub chat_broadcast: Arc<ChatBroadcastHub>,
-    /// Guardrail registry: maps session IDs to their per-session guardrail pipelines.
-    pub guardrail_registry: Arc<GuardrailRegistry>,
     /// Temporary OAuth PKCE sessions for UI-driven headless login.
     pub pending_oauth: Arc<PendingOAuthStore>,
     /// MCP server manager — manages connections and discovered tools.
@@ -171,7 +115,6 @@ pub struct AppStateConfig {
     pub rate_limiters: Option<Arc<EndpointLimiters>>,
     pub runtime_logs: Arc<RuntimeLogStore>,
     pub chat_broadcast: Arc<ChatBroadcastHub>,
-    pub guardrail_registry: Arc<GuardrailRegistry>,
     pub pending_oauth: Arc<PendingOAuthStore>,
     pub mcp_manager: Arc<McpManager>,
     pub secret_vault: SharedSecretVault,
@@ -193,7 +136,6 @@ impl AppState {
             rate_limiters: cfg.rate_limiters,
             runtime_logs: cfg.runtime_logs,
             chat_broadcast: cfg.chat_broadcast,
-            guardrail_registry: cfg.guardrail_registry,
             pending_oauth: cfg.pending_oauth,
             mcp_manager: cfg.mcp_manager,
             secret_vault: cfg.secret_vault,

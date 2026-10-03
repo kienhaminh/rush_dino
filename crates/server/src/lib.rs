@@ -543,23 +543,6 @@ pub async fn build_app_with_state(
             "/api/providers/:profile_id/connect-oauth/complete",
             post(routes::providers::connect_profile_oauth_complete),
         )
-        // Guardrail management API routes
-        .route(
-            "/api/agents/:agent_id/guardrail/trust",
-            get(routes::guardrail::get_trust_levels).put(routes::guardrail::set_trust_level),
-        )
-        .route(
-            "/api/agents/:agent_id/guardrail/policy",
-            get(routes::guardrail::get_policy_rules),
-        )
-        .route(
-            "/api/agents/:agent_id/guardrail/policy/rule",
-            post(routes::guardrail::add_policy_rule),
-        )
-        .route(
-            "/api/sessions/:session_id/guardrail/approve",
-            post(routes::guardrail::approve_action),
-        )
         // Version update API
         .route("/api/version/check", get(routes::version::check_version))
         .route(

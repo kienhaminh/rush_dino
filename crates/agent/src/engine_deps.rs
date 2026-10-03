@@ -5,7 +5,6 @@ use std::{
 
 use rushdino_common::{jev::JevClient, service_usage::ServiceUsageStore, Result};
 use rushdino_providers::Provider;
-use rushdino_security::guardrail::pipeline::GuardrailPipeline;
 use sqlx::SqlitePool;
 
 use crate::{
@@ -70,8 +69,6 @@ pub struct EngineBuildInput {
     pub system_broker: SharedSystemBroker,
     pub knowledge_graph: Option<Arc<dyn KnowledgeGraphAccess>>,
     pub jev: Option<Arc<JevClient>>,
-    // TODO(Task 10): wire guardrail pipeline to web tools for network policy enforcement.
-    pub guardrail_pipeline: Option<Arc<GuardrailPipeline>>,
     pub broadcast_tx: tokio::sync::broadcast::Sender<serde_json::Value>,
     pub tracing_config: rushdino_common::config::TracingConfig,
     pub trace_secrets: Vec<String>,
@@ -121,7 +118,6 @@ pub fn build_engine_deps(
         system_broker,
         knowledge_graph,
         jev,
-        guardrail_pipeline: _guardrail_pipeline,
         broadcast_tx,
         tracing_config,
         trace_secrets,

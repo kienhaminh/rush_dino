@@ -39,7 +39,6 @@ pub(crate) struct ServerServices {
     gate: Arc<ApprovalGate>,
     input_gate: Arc<InputRequestGate>,
     secret_vault: SharedSecretVault,
-    guardrail_registry: Arc<state::GuardrailRegistry>,
     pending_oauth: Arc<state::PendingOAuthStore>,
     mcp_manager: Arc<McpManager>,
 }
@@ -132,7 +131,6 @@ impl ServerServices {
             orchestration.clone(),
         ));
 
-        let guardrail_registry = state::GuardrailRegistry::new();
         let pending_oauth = state::PendingOAuthStore::new();
         let mcp_manager = McpManager::new();
         Ok(Self {
@@ -148,7 +146,6 @@ impl ServerServices {
             gate,
             input_gate,
             secret_vault,
-            guardrail_registry,
             pending_oauth,
             mcp_manager,
         })
@@ -171,7 +168,6 @@ impl ServerServices {
             gate,
             input_gate,
             secret_vault,
-            guardrail_registry,
             pending_oauth,
             mcp_manager,
         } = self;
@@ -274,7 +270,6 @@ impl ServerServices {
             rate_limiters,
             runtime_logs: runtime_logs.clone(),
             chat_broadcast,
-            guardrail_registry,
             pending_oauth,
             mcp_manager: mcp_manager.clone(),
             secret_vault,
