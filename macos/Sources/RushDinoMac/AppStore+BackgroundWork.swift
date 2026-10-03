@@ -6,13 +6,18 @@ extension AppStore {
     func startBackgroundAction(
         prompt: String,
         title: String? = nil,
-        projectID: String? = nil
+        kind: BackgroundRunKind
     ) async -> BackgroundRun? {
+        await submitBackgroundRun(BackgroundRunRequest(message: prompt, title: title, kind: kind))
+    }
+
+    private func submitBackgroundRun(_ request: BackgroundRunRequest) async -> BackgroundRun? {
         guard let api else {
             backgroundActionError = "The server is not ready to start background work."
             showingBackgroundWork = true
             return nil
         }
+        let projectID = request.projectId
         let projectSubmission = projectID != nil
         guard !projectSubmission || !projectCommandPending else { return nil }
         if projectSubmission { projectCommandPending = true }
@@ -20,9 +25,7 @@ extension AppStore {
 
         backgroundActionError = nil
         do {
-            let run = try await api.startBackgroundRun(
-                BackgroundRunRequest(message: prompt, title: title, projectId: projectID)
-            )
+            let run = try await api.startBackgroundRun(request)
             upsertBackgroundRun(run)
             if let projectID, selectedProjectID == projectID {
                 Task { await self.loadProjectDetail(projectID) }
@@ -54,10 +57,12 @@ extension AppStore {
             .replacingOccurrences(of: "[", with: "\\[")
             .replacingOccurrences(of: "]", with: "\\]")
             .replacingOccurrences(of: "\n", with: " ")
-        return await startBackgroundAction(
-            prompt: "[\(name)](\(url.absoluteString))\n\n\(prompt)",
-            title: title,
-            projectID: project.id
+        return await submitBackgroundRun(
+            BackgroundRunRequest(
+                message: "[\(name)](\(url.absoluteString))\n\n\(prompt)",
+                title: title,
+                projectId: project.id
+            )
         )
     }
 

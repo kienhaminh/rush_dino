@@ -36,7 +36,8 @@ struct DiskUsageView: View {
                                 Task {
                                     await store.startBackgroundAction(
                                         prompt: AppStore.folderReviewPrompt(child(listing, entry)),
-                                        title: "Review \(entry.name)"
+                                        title: "Review \(entry.name)",
+                                        kind: .diskReview
                                     )
                                 }
                             },

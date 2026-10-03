@@ -37,7 +37,7 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     store.selection = .workspace(.plans)
     store.agentChatVisible = false
     let generalPrompt = "Review the local workspace in a background session."
-    guard let generalRun = await store.startBackgroundAction(prompt: generalPrompt, title: "Machine review") else {
+    guard let generalRun = await store.startBackgroundAction(prompt: generalPrompt, title: "Machine review", kind: .machineReview) else {
         throw APIError(message: "main chat: general background action was not accepted")
     }
     guard let generalSession = generalRun.sessionId else {

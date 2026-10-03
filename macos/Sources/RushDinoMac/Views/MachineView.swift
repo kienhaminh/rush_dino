@@ -104,7 +104,8 @@ struct MachineView: View {
                 Task {
                     await store.startBackgroundAction(
                         prompt: AppStore.machineReviewPrompt,
-                        title: "Review machine health"
+                        title: "Review machine health",
+                        kind: .machineReview
                     )
                 }
             } label: {

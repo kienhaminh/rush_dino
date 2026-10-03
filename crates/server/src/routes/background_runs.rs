@@ -12,6 +12,7 @@ pub struct BackgroundActionRequest {
     pub message: String,
     pub title: Option<String>,
     pub project_id: Option<String>,
+    pub kind: Option<String>,
 }
 
 pub async fn create_background_run(
@@ -25,6 +26,7 @@ pub async fn create_background_run(
                 &payload.message,
                 payload.title.as_deref(),
                 payload.project_id.as_deref(),
+                payload.kind.as_deref(),
             )
             .await?,
     ))

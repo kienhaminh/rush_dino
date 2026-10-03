@@ -51,7 +51,7 @@ async fn background_sessions_enter_learning_marked_and_typed_main_stays_unmarked
     let general = submit(
         &api,
         "/api/background-runs",
-        json!({"message": GENERAL_PROMPT, "title": "Machine review"}),
+        json!({"message": GENERAL_PROMPT, "title": "Machine review", "kind": "machine_review"}),
     )
     .await;
     assert_eq!(finished(&api, &general).await["state"], "completed");

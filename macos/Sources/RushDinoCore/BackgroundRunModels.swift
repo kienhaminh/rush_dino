@@ -1,14 +1,23 @@
 import Foundation
 
+/// The kind of a general UI action; the server fixes the tools of its session by it.
+public enum BackgroundRunKind: String, Encodable, Sendable {
+    case machineReview = "machine_review"
+    case diskReview = "disk_review"
+    case automationInvestigation = "automation_investigation"
+}
+
 public struct BackgroundRunRequest: Encodable, Sendable {
     public let message: String
     public let title: String?
     public let projectId: String?
+    public let kind: BackgroundRunKind?
 
-    public init(message: String, title: String? = nil, projectId: String? = nil) {
+    public init(message: String, title: String? = nil, projectId: String? = nil, kind: BackgroundRunKind? = nil) {
         self.message = message
         self.title = title
         self.projectId = projectId
+        self.kind = kind
     }
 }
 

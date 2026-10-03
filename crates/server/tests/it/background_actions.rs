@@ -9,7 +9,9 @@
 //! - generated Project artifacts land in the wrong Project;
 //! - central operator input cannot find or resume a paused background run;
 //! - a completed result is duplicated or lost after restart;
-//! - a failed Project run loses its failure receipt or publishes it to Main.
+//! - a failed Project run loses its failure receipt or publishes it to Main;
+//! - a general action starts without a known kind, so it has no fixed tool scope;
+//! - a Project action takes a kind and quietly ignores it.
 
 use crate::support::{server::write_artifact, tool_llm::ToolHarness};
 use reqwest::{Method, StatusCode};
@@ -129,8 +131,9 @@ async fn submit_background(
     project_id: Option<&str>,
 ) -> (StatusCode, Value) {
     let mut body = json!({"message": message, "title": title});
-    if let Some(project_id) = project_id {
-        body["projectId"] = json!(project_id);
+    match project_id {
+        Some(project_id) => body["projectId"] = json!(project_id),
+        None => body["kind"] = json!("machine_review"),
     }
     h.api
         .call(Method::POST, "/api/background-runs", Some(body))
@@ -586,5 +589,70 @@ async fn failed_project_action_publishes_one_background_failure_receipt() {
         "failure_receipt_stays_in_background_origin",
         json!({"backgroundHistory": history, "mainBefore": main_before["messages"], "mainAfter": main_after["messages"]}),
     );
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn general_actions_need_a_known_kind_and_project_actions_take_none() {
+    let mut evidence = Evidence::new("background_actions_kind.json");
+    let home = tempfile::tempdir().expect("disposable home");
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let project = h
+        .api
+        .post("/api/projects", json!({"name": "Kind check"}))
+        .await;
+    let project_id = string_field(&project, "id").to_owned();
+    let runs_before = h.api.get("/api/background-runs").await;
+    let conversations_before = h.api.get("/api/conversations").await;
+
+    let message = "Review the machine.";
+    let refused = [
+        ("missing_kind", json!({"message": message})),
+        (
+            "unknown_kind",
+            json!({"message": message, "kind": "format_disk"}),
+        ),
+        ("empty_kind", json!({"message": message, "kind": ""})),
+        (
+            "kind_with_project",
+            json!({"message": message, "kind": "machine_review", "projectId": project_id}),
+        ),
+    ];
+    for (case, body) in refused {
+        let (status, error) = h
+            .api
+            .call(Method::POST, "/api/background-runs", Some(body))
+            .await;
+        evidence.record(case, json!({"status": status.as_u16(), "body": error}));
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{case}: {error}");
+    }
+    assert_eq!(h.api.get("/api/background-runs").await, runs_before);
+    assert_eq!(
+        h.api.get("/api/conversations").await,
+        conversations_before,
+        "a refused action left a session behind"
+    );
+
+    let (status, run) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/background-runs",
+            Some(json!({"message": message, "kind": "disk_review"})),
+        )
+        .await;
+    assert!(status.is_success(), "{run}");
+    let session = string_field(&run, "sessionId").to_owned();
+    assert_eq!(
+        wait_for_run(&h, string_field(&run, "id")).await["state"],
+        "completed"
+    );
+    let kind: String = sqlx::query_scalar("SELECT background_kind FROM conversations WHERE id=?")
+        .bind(&session)
+        .fetch_one(h.state.pool().as_ref())
+        .await
+        .expect("the session keeps its kind");
+    assert_eq!(kind, "disk_review");
+    evidence.record("accepted", json!({"run": run, "kind": kind}));
     h.stop().await;
 }

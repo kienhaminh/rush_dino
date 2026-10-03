@@ -1,17 +1,27 @@
 //! Epoch boundaries for conversations and Plan runs.
 use rushdino_common::Result;
 
-use crate::epoch::{
-    prompt_snapshot, Epoch, EpochRefresh, EpochSnapshot, EpochStatus, PromptVariant,
+use crate::{
+    epoch::{prompt_snapshot, Epoch, EpochRefresh, EpochSnapshot, EpochStatus, PromptVariant},
+    tool_registry::SessionToolContext,
 };
 
 impl crate::engine::AgentEngine {
     pub(crate) async fn current_epoch_snapshot(&self, variant: PromptVariant) -> EpochSnapshot {
+        self.epoch_snapshot_with(variant, self.session_ctx.as_ref())
+            .await
+    }
+
+    async fn epoch_snapshot_with(
+        &self,
+        variant: PromptVariant,
+        tools: &SessionToolContext,
+    ) -> EpochSnapshot {
         let mut snapshot = prompt_snapshot(
             &self.config,
             self.memory.as_ref(),
             self.skill_manager.as_ref(),
-            self.session_ctx.as_ref(),
+            tools,
             self.agent_manager.list(),
             variant,
         )
@@ -23,13 +33,25 @@ impl crate::engine::AgentEngine {
     }
 
     /// The prompt a conversation's next Epoch would freeze, with its Project's
-    /// Pinned Documents.
+    /// Pinned Documents and, for a general background session, the tools of
+    /// its kind of action.
     async fn conversation_snapshot(
         &self,
         conversation_id: &str,
         variant: PromptVariant,
     ) -> EpochSnapshot {
-        let mut snapshot = self.current_epoch_snapshot(variant).await;
+        let tools = match self.background_kind(conversation_id).await {
+            Ok(None) => None,
+            Ok(Some(kind)) => Some(self.background_tooling(kind)),
+            Err(error) => {
+                tracing::warn!(conversation_id, "background session scope: {error}");
+                Some(SessionToolContext::new(Vec::new()))
+            }
+        };
+        let mut snapshot = match &tools {
+            Some(tools) => self.epoch_snapshot_with(variant, tools).await,
+            None => self.current_epoch_snapshot(variant).await,
+        };
         let conversation = self
             .conversation
             .get_conversation(conversation_id)
@@ -51,17 +73,7 @@ impl crate::engine::AgentEngine {
     }
 
     pub(crate) async fn conversation_epoch(&self, conversation_id: &str) -> Result<Epoch> {
-        let variant = if self
-            .conversation
-            .get_conversation(conversation_id)
-            .await?
-            .source
-            == "background"
-        {
-            PromptVariant::AgentTurn
-        } else {
-            PromptVariant::Operator
-        };
+        let variant = PromptVariant::Operator;
         let fresh = self.conversation_snapshot(conversation_id, variant).await;
         self.epochs
             .conversation_epoch(conversation_id, variant, fresh)
@@ -70,18 +82,11 @@ impl crate::engine::AgentEngine {
 
     /// Applies pending changes to a conversation now.
     pub async fn refresh_conversation_epoch(&self, conversation_id: &str) -> Result<EpochRefresh> {
-        let conversation = self.conversation.get_conversation(conversation_id).await?;
+        self.conversation.get_conversation(conversation_id).await?;
         let binding = self.epochs.conversation_binding(conversation_id).await?;
-        let variant = binding.as_ref().map_or_else(
-            || {
-                if conversation.source == "background" {
-                    PromptVariant::AgentTurn
-                } else {
-                    PromptVariant::Operator
-                }
-            },
-            |binding| binding.variant,
-        );
+        let variant = binding
+            .as_ref()
+            .map_or(PromptVariant::Operator, |binding| binding.variant);
         let fresh = self.conversation_snapshot(conversation_id, variant).await;
         let epoch = self
             .epochs

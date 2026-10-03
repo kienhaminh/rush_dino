@@ -26,6 +26,14 @@ use crate::{
     tools::bash::{with_tool_execution_context, ToolExecutionContext},
 };
 
+struct PreparedTurn {
+    messages: Vec<Message>,
+    user_msg_id: String,
+    epoch_id: Option<String>,
+    is_telegram_group: bool,
+    background: Option<crate::background_scope::BackgroundKind>,
+}
+
 impl crate::engine::AgentEngine {
     pub async fn submit_http_run(
         self: &Arc<Self>,
@@ -254,6 +262,13 @@ impl crate::engine::AgentEngine {
             let model = job.model.clone();
             let thinking_level_override = job.thinking_level_override.clone();
             let ws_event_tx = job.ws_event_tx.clone();
+            let conversation = match self.conversation.get_conversation(&conversation_id).await {
+                Ok(conversation) => Some(conversation),
+                Err(err) => {
+                    tracing::warn!(run_id = %run_id, "run conversation lookup failed: {err}");
+                    None
+                }
+            };
             let spend = match &job.task_id {
                 Some(task_id) => crate::spend::SpendScope::new(
                     self.spend.clone(),
@@ -262,19 +277,19 @@ impl crate::engine::AgentEngine {
                 ),
                 None => crate::spend::SpendScope::new(
                     self.spend.clone(),
-                    crate::spend::Origin::Interactive,
+                    if conversation
+                        .as_ref()
+                        .is_some_and(|conversation| conversation.source == "background")
+                    {
+                        crate::spend::Origin::Background
+                    } else {
+                        crate::spend::Origin::Interactive
+                    },
                     Some(conversation_id.clone()),
                 ),
             };
-            let scope = match self.conversation.get_conversation(&conversation_id).await {
-                Ok(conversation) => Some(crate::project_scope::of_conversation(
-                    conversation.project_id,
-                )),
-                Err(err) => {
-                    tracing::warn!(run_id = %run_id, "run conversation lookup failed: {err}");
-                    None
-                }
-            };
+            let scope = conversation
+                .map(|conversation| crate::project_scope::of_conversation(conversation.project_id));
             let result = crate::spend::scoped(
                 spend.clone(),
                 crate::project_scope::within(
@@ -436,7 +451,13 @@ impl crate::engine::AgentEngine {
             self.prepare_assistant_turn(conversation_id, user_input, provider_name, model),
         )
         .await;
-        let (messages, user_msg_id, epoch_id, is_telegram_group) = match prepared {
+        let PreparedTurn {
+            messages,
+            user_msg_id,
+            epoch_id,
+            is_telegram_group,
+            background,
+        } = match prepared {
             Ok(prepared) => prepared,
             Err(err) => {
                 trace.finish_error(Some(&err.to_string()));
@@ -492,6 +513,11 @@ impl crate::engine::AgentEngine {
         let provider = provider_override.unwrap_or_else(|| self.provider.clone());
         let (tool_registry, session_ctx) = if is_telegram_group {
             self.telegram_group_tooling()
+        } else if let Some(kind) = background {
+            (
+                self.tool_registry.clone(),
+                Arc::new(self.background_tooling(kind)),
+            )
         } else {
             (self.tool_registry.clone(), self.session_ctx.clone())
         };
@@ -564,7 +590,8 @@ impl crate::engine::AgentEngine {
         user_input: &str,
         provider_name: &str,
         model: &str,
-    ) -> Result<(Vec<Message>, String, Option<String>, bool)> {
+    ) -> Result<PreparedTurn> {
+        let background = self.background_kind(conversation_id).await?;
         let is_telegram_group = self.is_telegram_group_conversation(conversation_id).await?;
         let mut messages = self
             .conversation
@@ -627,7 +654,13 @@ impl crate::engine::AgentEngine {
             .await;
         let user_msg_id = user_msg.id.clone();
         messages.push(user_msg);
-        Ok((messages, user_msg_id, epoch_id, is_telegram_group))
+        Ok(PreparedTurn {
+            messages,
+            user_msg_id,
+            epoch_id,
+            is_telegram_group,
+            background,
+        })
     }
 
     async fn persist_compaction(

@@ -226,7 +226,8 @@ struct AutomationsView: View {
                     Task {
                         await store.startBackgroundAction(
                             prompt: "Why was the automation “\(job.name)” auto-paused? Look at its failing runs (\(job.health.failingRunIds.suffix(3).joined(separator: ", "))) and tell me what to fix.",
-                            title: "Investigate automation · \(job.name)"
+                            title: "Investigate automation · \(job.name)",
+                            kind: .automationInvestigation
                         )
                     }
                 },
