@@ -10,28 +10,27 @@ struct DecisionsPanel: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Text("Decisions").font(.system(size: 13, weight: .semibold))
-                if store.decisionCount > 0 {
-                    Text("\(store.decisionCount)")
-                        .font(.system(size: Theme.micro, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Theme.onAttention)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(Theme.attention, in: Capsule())
-                }
+                Text("\(store.decisionCount)")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.textMuted)
+                    .padding(.horizontal, 8)
+                    .frame(height: 20)
+                    .background(Theme.fill, in: Capsule())
                 Spacer()
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 18)
             .frame(height: RootView.headerHeight)
 
             if store.decisionCount == 0 {
                 VStack(spacing: 8) {
-                    Image(systemName: "checkmark.seal")
+                    Image(systemName: "checkmark.circle")
                         .font(.system(size: 22))
-                        .foregroundStyle(Theme.success)
+                        .foregroundStyle(Theme.icon)
                     Text("Nothing needs your decision")
-                        .font(.system(size: Theme.secondary, weight: .medium))
+                        .font(.system(size: Theme.secondary, weight: .semibold))
                     Text("Command and tool approvals and questions from the agent show up here.")
-                        .font(.system(size: Theme.micro))
+                        .font(.system(size: 12.5))
                         .foregroundStyle(Theme.textMuted)
                         .multilineTextAlignment(.center)
                 }
@@ -39,7 +38,7 @@ struct DecisionsPanel: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 10) {
                         ForEach(store.commandApprovals) { approval in
                             CommandApprovalCard(
                                 approval: approval,
@@ -58,19 +57,16 @@ struct DecisionsPanel: View {
                             }
                         }
                         ForEach(store.decisionInputRequests) { request in
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("From \(store.decisionSource(request.conversationId))")
-                                    .font(.system(size: Theme.micro, weight: .medium))
-                                    .foregroundStyle(Theme.textMuted)
-                                    .padding(.leading, 4)
-                                InputRequestCard(request: request) { values in
-                                    store.resolveInputRequest(request.requestId, values: values)
-                                }
+                            InputRequestCard(request: request) { values in
+                                store.resolveInputRequest(request.requestId, values: values)
                             }
                         }
                     }
-                    .padding(14)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 4)
+                    .padding(.bottom, 16)
                 }
+                .scrollIndicators(.never)
                 .clipped()
             }
         }

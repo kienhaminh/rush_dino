@@ -8,52 +8,54 @@ struct CommandApprovalCard: View {
     let source: String
     let decide: (Bool) -> Void
 
+    @State private var expanded = false
+
+    private var details: [String] { approval.effectLabels + approval.resourceLines }
+
     var body: some View {
-        HStack(spacing: 0) {
-            Rectangle().fill(Theme.attentionFill).frame(width: 3)
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Eyebrow(text: approval.kind == "scope" ? "Scope request" : "Command request", color: Theme.attention)
-                    Spacer()
-                    Meta(text: source).lineLimit(1)
-                }
-                Text(approval.title)
-                    .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                    .lineLimit(1)
-                if let command = approval.commandLine {
-                    Text(command)
-                        .font(.system(size: Theme.micro, design: .monospaced))
-                        .foregroundStyle(Theme.textMuted)
-                        .textSelection(.enabled)
-                        .lineLimit(4)
-                }
-                if let reason = approval.reason {
-                    Text(reason).font(.system(size: Theme.secondary))
-                }
-                ForEach(approval.effectLabels + approval.resourceLines, id: \.self) { line in
-                    Label(line, systemImage: "arrow.turn.down.right")
-                        .font(.system(size: Theme.micro))
-                        .foregroundStyle(Theme.textMuted)
-                        .lineLimit(2)
-                }
-                if let expires = approval.expiresAt {
-                    Text("Expires \(Text(expires, style: .relative))")
-                        .font(.system(size: Theme.micro, weight: .medium))
-                        .foregroundStyle(Theme.attention)
-                }
-                HStack(spacing: 8) {
-                    Spacer()
-                    Button("Deny", role: .destructive) { decide(false) }
-                    Button("Approve") { decide(true) }
-                        .buttonStyle(.primary)
-                }
-                .controlSize(.small)
-                .padding(.top, 4)
+        DecisionCard(
+            symbol: "hand.raised",
+            title: approval.kind == "scope" ? "Scope request" : "Command request",
+            source: source
+        ) {
+            Text(approval.title)
+                .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
+                .lineLimit(1)
+                .padding(.top, 10)
+            if let command = approval.commandLine {
+                DecisionCode(text: command, expanded: expanded)
             }
-            .padding(14)
+            if let reason = approval.reason {
+                Text(reason)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Theme.textMuted)
+                    .padding(.bottom, 8)
+            }
+            if expanded {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(details, id: \.self) { line in
+                        Label(line, systemImage: "arrow.turn.down.right")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Theme.textMuted)
+                            .lineLimit(2)
+                    }
+                    if let expires = approval.expiresAt {
+                        Text("Expires \(Text(expires, style: .relative))")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Theme.attention)
+                    }
+                }
+                .padding(.bottom, 8)
+            }
+            if !details.isEmpty || approval.expiresAt != nil {
+                DecisionDisclosure(expanded: $expanded)
+            }
+            DecisionActions {
+                Button("Deny", role: .destructive) { decide(false) }
+                    .buttonStyle(.ghost)
+                Button("Approve") { decide(true) }
+                    .buttonStyle(.primary)
+            }
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .card(fill: Theme.attentionSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 }

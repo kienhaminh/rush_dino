@@ -29,9 +29,9 @@ struct RushDinoApp: App {
                 Button("Toggle Sidebar") { appDelegate.store.sidebarVisible.toggle() }
                     .keyboardShortcut("s", modifiers: [.command, .control])
                 // One shortcut for the current screen's right-hand panel.
-                Button(appDelegate.store.showsChat ? "Toggle Decisions" : "Toggle Main Agent Chat") {
+                Button(appDelegate.store.showsChat ? "Toggle Decisions" : "Toggle Floating Chat") {
                     let store = appDelegate.store
-                    if store.showsChat { store.decisionsVisible.toggle() } else { store.agentChatVisible.toggle() }
+                    if store.showsChat { store.decisionsVisible.toggle() } else { store.toggleDock() }
                 }
                 .keyboardShortcut("0", modifiers: [.command, .option])
             }

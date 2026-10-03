@@ -160,8 +160,12 @@ final class AppStore {
     var agentDetailLoading = false
     var agentCommandPending = false
     var agentError: String?
-    /// Right-side main-agent chat panel on every screen but Chat.
-    var agentChatVisible = true
+    /// The floating chat dock is grown into a conversation (it is a pill otherwise).
+    var agentChatVisible = false
+    /// The floating chat dock is shrunk to its round button.
+    var dockCollapsed = false
+    var dockWidth: CGFloat = 440
+    var dockHeight: CGFloat = 400
 
     /// Open trace panel; `nil` when closed.
     var traceTarget: TraceTarget?

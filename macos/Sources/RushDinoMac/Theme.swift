@@ -209,28 +209,23 @@ enum Tone {
         case .attention: Theme.attentionSurface
         case .danger: Theme.dangerSurface
         case .neutral: Theme.fill
-        case .success: .clear
+        case .success: Theme.successFill.opacity(0.12)
         }
     }
 }
 
-/// Mono caps status pill; success is outlined, other tones sit on their surface token.
+/// Sentence-case status tag: the tone's text on its surface tint.
 struct StatusBadge: View {
     let text: String
     let tone: Tone
 
     var body: some View {
-        Text(text.uppercased())
-            .font(.system(size: 10, weight: .semibold, design: .monospaced))
-            .tracking(0.4)
+        Text(text)
+            .font(.system(size: 11.5, weight: .semibold))
             .foregroundStyle(tone.text)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
+            .padding(.horizontal, 8)
+            .frame(height: 20)
             .background(tone.surface, in: Capsule())
-            .overlay {
-                if tone == .success {
-                    Capsule().strokeBorder(Theme.success.opacity(0.5))
-                }
-            }
+            .fixedSize()
     }
 }

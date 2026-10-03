@@ -105,6 +105,54 @@ private struct GhostButton: View {
     }
 }
 
+/// Round button for composer rows: `control` is the filled send/stop button, `ghost` a quiet icon.
+struct CircleButtonStyle: ButtonStyle {
+    enum Kind { case control, ghost }
+
+    let kind: Kind
+    var diameter: CGFloat = 30
+
+    func makeBody(configuration: Configuration) -> some View {
+        CircleButton(configuration: configuration, kind: kind, diameter: diameter)
+    }
+}
+
+private struct CircleButton: View {
+    let configuration: ButtonStyleConfiguration
+    let kind: CircleButtonStyle.Kind
+    let diameter: CGFloat
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlPreview) private var preview
+    @Environment(\.isFocused) private var isFocused
+    @State private var hovering = false
+
+    var body: some View {
+        let hovered = isEnabled && (hovering || preview == .hover)
+        configuration.label
+            .foregroundStyle(glyph(hovered: hovered))
+            .frame(width: diameter, height: diameter)
+            .background(face(hovered: hovered, pressed: configuration.isPressed), in: Circle())
+            .focusRing(isFocused || preview == .focused, radius: diameter / 2)
+            .opacity(isEnabled ? 1 : (kind == .control ? 0.3 : 0.45))
+            .contentShape(Circle())
+            .onHover { hovering = $0 }
+            .animation(controlMotion(reduceMotion), value: hovered)
+    }
+
+    private func glyph(hovered: Bool) -> Color {
+        kind == .control ? Theme.onControl : hovered ? Theme.text : Theme.icon
+    }
+
+    private func face(hovered: Bool, pressed: Bool) -> Color {
+        switch kind {
+        case .control: Theme.control.opacity(pressed ? 0.7 : hovered ? 0.85 : 1)
+        case .ghost: pressed ? Theme.selection : hovered ? Theme.hover : .clear
+        }
+    }
+}
+
 /// Inline link: accent text, underlined while hovered.
 struct TextLinkButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -154,6 +202,13 @@ extension ButtonStyle where Self == FlatButtonStyle {
 extension ButtonStyle where Self == GhostButtonStyle {
     static var ghost: GhostButtonStyle { GhostButtonStyle() }
     static var icon: GhostButtonStyle { GhostButtonStyle(square: true) }
+}
+
+extension ButtonStyle where Self == CircleButtonStyle {
+    static var send: CircleButtonStyle { CircleButtonStyle(kind: .control) }
+    static var circleGhost: CircleButtonStyle { CircleButtonStyle(kind: .ghost) }
+    static func send(diameter: CGFloat) -> CircleButtonStyle { CircleButtonStyle(kind: .control, diameter: diameter) }
+    static func circleGhost(diameter: CGFloat) -> CircleButtonStyle { CircleButtonStyle(kind: .ghost, diameter: diameter) }
 }
 
 extension ButtonStyle where Self == TextLinkButtonStyle {

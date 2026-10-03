@@ -77,23 +77,27 @@ struct MasterSwitchBanner: View {
     @Bindable var store: AppStore
 
     var body: some View {
-        HStack(spacing: 12) {
-            Rectangle().fill(Theme.danger).frame(width: 3)
-            Eyebrow(text: "master switch off", color: Theme.danger)
+        HStack(spacing: 10) {
+            Circle().fill(Theme.attentionFill).frame(width: 6, height: 6)
             Text("Autonomous work is off. Chat still works.")
-                .font(.system(size: Theme.secondary))
+                .font(.system(size: 12.5))
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let changedBy = store.killSwitch?.changedBy {
-                Meta(text: changedBy)
+                Text(changedBy)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.textMuted)
             }
-            Button("Turn On") { Task { await store.setKillSwitch(engaged: false) } }
+            Button("Turn on") { Task { await store.setKillSwitch(engaged: false) } }
                 .controlSize(.small)
                 .disabled(store.killSwitchPending)
-                .padding(.trailing, 16)
         }
-        .fixedSize(horizontal: false, vertical: true)
         .padding(.vertical, 8)
-        .background(Theme.dangerSurface, ignoresSafeAreaEdges: [])
+        .padding(.leading, 14)
+        .padding(.trailing, 10)
+        .background(Theme.attentionSurface, in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 24)
+        .padding(.bottom, 10)
+        .accessibilityElement(children: .contain)
     }
 }
 

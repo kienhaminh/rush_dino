@@ -11,6 +11,7 @@ struct RootView: View {
     @Bindable var store: AppStore
     @State private var widths = PanelWidths()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("floatingChatEnabled") private var floatingChatEnabled = true
 
     private static let widthRange: ClosedRange<CGFloat> = 200...320
     private static let panelWidthRange: ClosedRange<CGFloat> = 260...640
@@ -107,7 +108,6 @@ struct RootView: View {
         })
         .animation(.easeInOut(duration: 0.2), value: store.sidebarVisible)
         .animation(.easeInOut(duration: 0.2), value: store.decisionsVisible)
-        .animation(.easeInOut(duration: 0.2), value: store.agentChatVisible)
         .animation(.easeInOut(duration: 0.16), value: store.searchVisible)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.32), value: store.launching)
         .sheet(isPresented: $store.showingNewProjectSheet) {
@@ -161,11 +161,12 @@ struct RootView: View {
                     DecisionsPanel(store: store)
                 }
                 .transition(.move(edge: .trailing))
-            } else if !store.showsChat && store.agentChatVisible {
-                ResizablePanel(widths: widths, width: \.agentChat, range: Self.panelWidthRange, edge: .leading) {
-                    MainAgentChatPanel(store: store)
-                }
-                .transition(.move(edge: .trailing))
+            }
+        }
+        .overlay {
+            if showsDock {
+                FloatingChatDock(store: store)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
         }
         .background(Theme.canvas)
@@ -215,6 +216,10 @@ struct RootView: View {
         }
     }
 
+    private var showsDock: Bool {
+        floatingChatEnabled && !store.launching && !store.showsChat && store.selection != .settings
+    }
+
     private var chat: some View {
         let title = store.selectedConversation?.title.flatMap { $0.isEmpty ? nil : $0 }
         return page(Destination.chat.symbol, Destination.chat.title, subtitle: title) { ChatView(store: store) }
@@ -232,7 +237,6 @@ struct RootView: View {
 private final class PanelWidths {
     var sidebar: CGFloat = 240
     var decisions: CGFloat = 300
-    var agentChat: CGFloat = 360
 }
 
 /// Fixed-width side panel with a resize handle on `edge`.
@@ -375,21 +379,30 @@ struct ErrorBanner: View {
     let dismiss: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            Rectangle().fill(Theme.danger).frame(width: 3)
-            Eyebrow(text: "error", color: Theme.danger)
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.circle")
+                .font(.system(size: 14))
+                .foregroundStyle(Theme.danger)
+            Text("Error").font(.system(size: Theme.secondary, weight: .medium))
             Text(message)
                 .font(.system(size: Theme.secondary))
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button(action: dismiss) { Image(systemName: "xmark") }
+            Button(action: dismiss) { Image(systemName: "xmark").font(.system(size: 11)) }
                 .buttonStyle(.icon)
+                .controlSize(.small)
                 .hoverHint("Dismiss")
-                .padding(.trailing, 16)
+                .accessibilityLabel("Dismiss error")
         }
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.vertical, 8)
-        // Stay out of the title-bar band; the default would paint over the header.
-        .background(Theme.dangerSurface, ignoresSafeAreaEdges: [])
+        .padding(.vertical, 6)
+        .padding(.leading, 14)
+        .padding(.trailing, 6)
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border))
+        .padding(.horizontal, 24)
+        .padding(.top, 2)
+        .padding(.bottom, 10)
+        .accessibilityElement(children: .contain)
     }
 }

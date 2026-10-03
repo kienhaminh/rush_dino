@@ -13,25 +13,31 @@ struct InputRequestCard: View {
     @State private var choices: [String: Set<String>] = [:]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Eyebrow(text: "Input requested")
-            Text(request.spec.title).font(.system(size: Theme.secondary, weight: .semibold))
+        DecisionCard(symbol: "bubble.left", title: "Input requested") {
+            Text(request.spec.title)
+                .font(.system(size: 13.5, weight: .semibold))
+                .padding(.top, 10)
+                .padding(.bottom, 2)
             if let description = request.spec.description {
-                Text(description).font(.system(size: Theme.secondary))
+                Text(description)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Theme.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            ForEach(request.spec.fields) { field in
-                fieldView(field)
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(request.spec.fields) { field in
+                    fieldView(field)
+                }
             }
-            HStack(spacing: 8) {
-                Spacer()
-                Button(request.spec.cancelLabel ?? "Cancel") { resolve(nil) }
+            .padding(.top, 12)
+            DecisionActions {
+                Button(request.spec.cancelLabel ?? "Skip") { resolve(nil) }
+                    .buttonStyle(.ghost)
                 Button(request.spec.submitLabel ?? "Submit") { resolve(values) }
                     .buttonStyle(.primary)
                     .disabled(!isComplete)
             }
         }
-        .padding(16)
-        .card(fill: Theme.fill)
         .onAppear(perform: seedDefaults)
     }
 
@@ -39,7 +45,8 @@ struct InputRequestCard: View {
         VStack(alignment: .leading, spacing: 4) {
             if field.type != .boolean {
                 Text(field.label + (field.required ? " *" : ""))
-                    .font(.system(size: Theme.secondary, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Theme.textMuted)
             }
             switch field.type {
             case .text, .number:
