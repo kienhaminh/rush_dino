@@ -755,6 +755,7 @@ fn warnings(report: &Value) -> Vec<(String, String)> {
 #[test]
 fn starter_teammates_are_animated_for_their_temperament() {
     let bench = bench("starter_team");
+    let files = tempfile::tempdir().expect("avatar files");
     let species = [
         "rex",
         "triceratops",
@@ -764,8 +765,8 @@ fn starter_teammates_are_animated_for_their_temperament() {
         "ankylo",
     ];
     for (starter, species) in STARTER_TEAM.iter().zip(species) {
-        let lottie = bench.dir.join(format!("{}.lottie.json", starter.name));
-        let svg = bench.dir.join(format!("{}.svg", starter.name));
+        let lottie = files.path().join(format!("{}.lottie.json", starter.name));
+        let svg = files.path().join(format!("{}.svg", starter.name));
         fs::write(&lottie, starter.lottie).unwrap();
         fs::write(&svg, starter.svg).unwrap();
         let (code, report) = run(
