@@ -200,9 +200,9 @@ struct RootView: View {
         case .workspace(.learning):
             page(Destination.learning.symbol, Destination.learning.title) { SystemLearningView(store: store) }
         case .workspace(.experiments):
-            page(Destination.experiments.symbol, Destination.experiments.title) { ExperimentsView(store: store) }
+            ExperimentsView(store: store)
         case .workspace(.brain):
-            page(Destination.brain.symbol, Destination.brain.title) { BrainView(store: store) }
+            BrainView(store: store)
         case .workspace(.automations):
             page(Destination.automations.symbol, Destination.automations.title) { AutomationsView(store: store) }
         case .workspace(.machine):
