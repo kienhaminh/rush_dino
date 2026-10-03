@@ -590,7 +590,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         let home = init::default_home_dir();
         Self {
-            host: "0.0.0.0".to_owned(),
+            host: "127.0.0.1".to_owned(),
             port: 28847,
             log_level: "info".to_owned(),
             active_provider: Provider::Ollama,
