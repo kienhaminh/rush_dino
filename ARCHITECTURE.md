@@ -43,7 +43,7 @@ The runtime should be the source of truth for what is happening now and what hap
 ### Main and Project PMs
 
 The desktop has one writable Main conversation, `desktop`. Requests from other
-screens open its side panel and preserve the current screen. Project actions
+screens open the floating chat and preserve the current screen. Project actions
 carry an explicit Project ID; their user message and final result stay in Main.
 
 Creating a Project assigns a persistent PM immediately. Main can ensure this
