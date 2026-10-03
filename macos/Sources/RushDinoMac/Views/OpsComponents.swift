@@ -103,3 +103,43 @@ struct RowBlock<Content: View>: View {
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg))
     }
 }
+
+/// Pop-up choice on a `fill` face with a down chevron, for pickers inside a page.
+struct SelectField<Value: Hashable>: View {
+    let label: String
+    @Binding var selection: Value
+    let options: [Value]
+    let title: (Value) -> String
+    var width: CGFloat?
+
+    var body: some View {
+        Menu {
+            Picker(label, selection: $selection) {
+                ForEach(options, id: \.self) { Text(title($0)).tag($0) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            HStack(spacing: 6) {
+                Text(title(selection)).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Theme.icon)
+            }
+            .font(.system(size: 12.5))
+            .foregroundStyle(Theme.text)
+            .padding(.leading, 9)
+            .padding(.trailing, 8)
+            .frame(width: width, height: 28)
+            .background(Theme.fill, in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(RoundedRectangle(cornerRadius: 7))
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .fixedSize(horizontal: width == nil, vertical: true)
+        .accessibilityLabel(label)
+        .accessibilityValue(title(selection))
+    }
+}

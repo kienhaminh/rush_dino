@@ -97,13 +97,12 @@ struct TelegramChannelView: View {
                 SegmentedControl("Metrics range", selection: $range, title: \.label)
                     .controlSize(.small)
                     .fixedSize()
-                MenuPicker(
-                    "Conversation filter",
+                SelectField(
+                    label: "Conversation filter",
                     selection: $selectedConversationID,
                     options: conversationFilterOptions(report: displayedReport),
                     title: { conversationTitle($0, report: displayedReport) }
                 )
-                .controlSize(.small)
                 Button {
                     refreshGeneration &+= 1
                 } label: {

@@ -36,12 +36,6 @@ enum Theme {
     static let danger = Color(dark: 0xFEA69E, light: 0xAE2228)
     static let dangerSurface = Color(dark: 0x391917, light: 0xFEF4F3)
 
-    static let teal = Color(dark: 0x10C1B2, light: 0x077067)
-    static let sky = Color(dark: 0x45B4ED, light: 0x046892)
-    static let rose = Color(dark: 0xEE7DAC, light: 0xBA457B)
-    static let amber = Color(dark: 0xE19516, light: 0xA16800)
-    static let series: [Color] = [accent, teal, amber, rose, sky]
-
     /// Chart series, in the order of the mock's `--s1`…`--s8`.
     enum Series {
         static let indigo = Color(dark: 0x929EFE, light: 0x5E60E8)

@@ -5,9 +5,9 @@ struct ServiceMetricsCard: View {
     let services: [ServiceMetrics]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
-                SectionTitle(text: "Tool API usage", size: .panel)
+                SectionHeading(title: "Tool API usage")
                 Spacer()
                 Text(MetricsFormat.cost(services.reduce(0) { $0 + $1.costUsd }))
                     .monospacedDigit()
@@ -38,8 +38,6 @@ struct ServiceMetricsCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .card(fill: Theme.surface)
     }
 
     private func operationLabel(_ operation: String) -> String {

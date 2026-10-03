@@ -38,7 +38,10 @@ struct TelegramMessagesChart: View {
                     }
                 }
                 .chartForegroundStyleScale(["Received": Theme.Series.teal, "Replies": Theme.Series.indigo])
-                .quietChartAxes(timeFormat: hourly ? .dateTime.hour(.twoDigits(amPM: .omitted)).minute() : .dateTime.day().month(.abbreviated))
+                .quietChartAxes(
+                    yMax: ChartScale.nice(Double(points.map { max($0.bucket.receivedMessages, $0.bucket.replies) }.max() ?? 1)),
+                    timeFormat: MetricsTimeAxis.format(hourly: hourly)
+                )
                 .frame(height: 226)
             }
         }

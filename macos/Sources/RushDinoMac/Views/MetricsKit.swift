@@ -67,6 +67,7 @@ struct HeadlineStat: View {
                 .font(.system(size: 11.5, design: .monospaced))
                 .foregroundStyle(Theme.textSubtle)
                 .lineLimit(1)
+                .help(caption ?? "")
             if let spark, spark.count > 1 {
                 Sparkline(values: spark, color: sparkColor).padding(.top, 8)
             }
@@ -189,14 +190,28 @@ struct ChartLegend: View {
     }
 }
 
+enum ChartScale {
+    /// The smallest "round" number (a step times a power of ten) that is at least `value`.
+    static func nice(_ value: Double, steps: [Double] = [1, 2, 4, 5, 10]) -> Double {
+        guard value > 0 else { return 1 }
+        let magnitude = pow(10, floor(log10(value)))
+        return steps.map { $0 * magnitude }.first { $0 >= value } ?? 10 * magnitude
+    }
+}
+
 extension View {
     /// Dashed horizontal grid with the value labels at the trailing edge, and a quiet time axis.
-    func quietChartAxes(timeFormat: Date.FormatStyle? = nil, valueFormat: @escaping (Double) -> String = { $0.formatted() }) -> some View {
+    /// The value axis runs from 0 to `yMax` with a line at the middle.
+    func quietChartAxes(
+        yMax: Double, timeFormat: Date.FormatStyle? = nil,
+        valueFormat: @escaping (Double) -> String = { $0.formatted() }
+    ) -> some View {
         self
+            .chartYScale(domain: 0...yMax)
             .chartYAxis {
-                AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
+                AxisMarks(position: .trailing, values: [0, yMax / 2, yMax]) { value in
                     AxisGridLine(stroke: StrokeStyle(lineWidth: 1, dash: [2, 4])).foregroundStyle(Theme.border)
-                    AxisValueLabel(anchor: .bottomTrailing, verticalSpacing: -16) {
+                    AxisValueLabel {
                         if let number = value.as(Double.self) {
                             Text(valueFormat(number)).font(.system(size: 10.5)).foregroundStyle(Theme.textSubtle)
                         }

@@ -21,6 +21,7 @@ func renderOpsScenes(_ output: URL) throws {
         }
     }
     try renderTelegramScenes(output, schemes: schemes)
+    try renderMetricsScenes(output, schemes: schemes)
 }
 
 @MainActor
