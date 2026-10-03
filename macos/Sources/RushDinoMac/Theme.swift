@@ -17,8 +17,14 @@ enum Theme {
     static let text = Color(dark: 0xFAFAFA, light: 0x1D1D20)
     static let textMuted = Color(dark: 0xB0B1B5, light: 0x57575B)
     static let textSubtle = Color(dark: 0x98999F, light: 0x67686D)
+    static let icon = Color(dark: 0x8B8D93, light: 0x7E8085)
     static let accent = Color(dark: 0x929EFE, light: 0x4749B7)
     static let onAccent = Color(dark: 0x090A0E, light: 0xFFFFFF)
+    /// Fill of the primary button, switch and send button: near-black on light, near-white on dark.
+    static let control = Color(dark: 0xF3F3F3, light: 0x17181C)
+    static let onControl = Color(dark: 0x0F1014, light: 0xFFFFFF)
+    /// Tint under a hovered row or button.
+    static let hover = text.opacity(0.045)
     static let accentText = Color(dark: 0xB1BCFF, light: 0x3A3B99)
     static let accentSurface = Color(dark: 0x23295A, light: 0xE6EAFF)
     static let attention = Color(dark: 0xF2B361, light: 0x674103)
@@ -26,6 +32,7 @@ enum Theme {
     static let attentionSurface = Color(dark: 0x312008, light: 0xFFF5EA)
     static let attentionFill = Color(dark: 0xE19516, light: 0xC07D05)
     static let success = Color(dark: 0x86D797, light: 0x025A26)
+    static let successFill = Color(dark: 0x59C174, light: 0x068E41)
     static let danger = Color(dark: 0xFEA69E, light: 0xAE2228)
     static let dangerSurface = Color(dark: 0x391917, light: 0xFEF4F3)
 
@@ -34,20 +41,6 @@ enum Theme {
     static let rose = Color(dark: 0xEE7DAC, light: 0xBA457B)
     static let amber = Color(dark: 0xE19516, light: 0xA16800)
     static let series: [Color] = [accent, teal, amber, rose, sky]
-
-    static let key = Color(dark: 0x313236, light: 0xFFFFFF)
-    static let keyHover = Color(dark: 0x3C3D41, light: 0xF3F3F3)
-    static let keyHighlight = Color(dark: 0x5C5D62, light: 0xFFFFFF)
-    static let keyLip = Color(dark: 0x0B0C10, light: 0xAFB1B6)
-    static let accentHover = Color(dark: 0xB1BCFF, light: 0x3C3CA1)
-    static let accentHighlight = Color(dark: 0xB1BCFF, light: 0x656DD7)
-    static let accentLip = Color(dark: 0x4C4CC5, light: 0x2B2B79)
-    static let wellShade = Color(dark: 0x090A0E, light: 0xC6C6C6)
-    static let wellLight = Color(dark: 0x2A2B2F, light: 0xFFFFFF)
-    static let thumb = Color(dark: 0xC6C6C6, light: 0xFFFFFF)
-    static let thumbHover = Color(dark: 0xE6E6E6, light: 0xFAFAFA)
-    static let thumbLip = Color(dark: 0x85868B, light: 0xAFB1B6)
-    static let thumbMark = Color(dark: 0x3C3D41, light: 0x515257)
 
     static let syntaxKeyword = Color(dark: 0xB1BCFF, light: 0x3A3B99)
     static let syntaxString = Color(dark: 0x86D797, light: 0x025A26)
@@ -204,7 +197,7 @@ enum Tone {
         switch self {
         case .live: Theme.accent
         case .attention: Theme.attentionFill
-        case .success: Theme.success
+        case .success: Theme.successFill
         case .danger: Theme.danger
         case .neutral: Theme.borderStrong
         }

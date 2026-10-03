@@ -234,16 +234,16 @@ private struct RunPanel: View {
                 .frame(minHeight: 60, maxHeight: 120)
                 .scrollContentBackground(.hidden)
                 .padding(6)
-                .fieldWell()
+                .fieldBox()
             HStack(spacing: 12) {
                 Menu {
                     ForEach(pastTurns, id: \.self) { turn in
                         Button(String(turn.prefix(80))) { input = turn }
                     }
                 } label: {
-                    MenuKeyLabel(text: "From a desktop turn")
+                    MenuButtonLabel(text: "From a desktop turn")
                 }
-                .keyMenu()
+                .menuButton()
                 .fixedSize()
                 .disabled(pastTurns.isEmpty)
                 HStack(spacing: 8) {

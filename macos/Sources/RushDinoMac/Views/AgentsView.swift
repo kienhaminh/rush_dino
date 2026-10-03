@@ -112,7 +112,7 @@ struct AgentsView: View {
         .font(.system(size: Theme.secondary))
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .fieldWell(focused: searchFocused)
+        .fieldBox(focused: searchFocused)
     }
 
     private func member(_ agent: AgentSummary) -> some View {

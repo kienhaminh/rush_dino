@@ -8,7 +8,7 @@ enum BrainSection: String, CaseIterable {
 
 struct BrainView: View {
     @Bindable var store: AppStore
-    @Binding var section: BrainSection
+    @State private var section: BrainSection = .memory
     @State private var memory: BrainMemoryState?
     @State private var selectedPath: String?
     @State private var facts: [BrainFact] = []

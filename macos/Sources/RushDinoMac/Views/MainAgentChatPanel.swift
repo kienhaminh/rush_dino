@@ -14,7 +14,6 @@ struct MainAgentChatPanel: View {
             .padding(.horizontal, 16)
             .frame(height: RootView.headerHeight)
             ChatView(store: store, compact: true)
-                .environment(\.accentYielded, true)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
         }

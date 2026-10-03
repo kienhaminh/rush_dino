@@ -16,7 +16,7 @@ struct SecretEntrySheet: View {
                 Meta(text: context)
             }
             SecureField("Paste the new value", text: $value)
-                .textFieldStyle(.well)
+                .textFieldStyle(.field)
             if let error = store.settingsError {
                 Text(error).font(.system(size: Theme.micro)).foregroundStyle(Theme.danger)
             }

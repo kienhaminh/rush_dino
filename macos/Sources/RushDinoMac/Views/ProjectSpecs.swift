@@ -218,7 +218,7 @@ private struct SpecReviewSheet: View {
             }
             if let submitted = detail.submitted {
                 TextField("Note (required to request changes or reject)", text: $note, axis: .vertical)
-                    .textFieldStyle(.well)
+                    .textFieldStyle(.field)
                     .lineLimit(2...4)
                 HStack {
                     Button("Reject", role: .destructive) { decide(submitted, .reject) }

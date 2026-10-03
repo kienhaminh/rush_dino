@@ -27,17 +27,6 @@ enum SpendFormat {
     }
 }
 
-struct AutonomyHeaderControls: View {
-    @Bindable var store: AppStore
-
-    var body: some View {
-        HStack(spacing: 14) {
-            SpendIndicator(store: store)
-            MasterSwitchButton(store: store)
-        }
-    }
-}
-
 /// Hosts controls drawn in the title-bar band, where a click would otherwise drag the window.
 struct TitleBarHosted<Content: View>: NSViewRepresentable {
     let content: Content
@@ -62,17 +51,22 @@ struct MasterSwitchButton: View {
     @Bindable var store: AppStore
 
     var body: some View {
-        Toggle(isOn: Binding(
-            get: { !store.killSwitchEngaged },
-            set: { on in Task { await store.setKillSwitch(engaged: !on) } }
-        )) {
-            Text("Master Switch")
-                .font(.system(size: Theme.secondary, weight: .semibold))
-                .foregroundStyle(store.killSwitchEngaged ? Theme.danger : Theme.text)
+        Button {
+            Task { await store.setKillSwitch(engaged: !store.killSwitchEngaged) }
+        } label: {
+            HeaderChip {
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(store.killSwitchEngaged ? Theme.danger : Tone.success.mark)
+                        .frame(width: 6, height: 6)
+                    Text("Master switch · \(store.killSwitchEngaged ? "Off" : "On")")
+                }
+            }
         }
-        .toggleStyle(.masterSwitch)
-        .controlSize(.large)
+        .buttonStyle(.plain)
         .disabled(store.killSwitch == nil || store.killSwitchPending)
+        .accessibilityLabel("Master switch")
+        .accessibilityValue(store.killSwitchEngaged ? "Off" : "On")
         .help(store.killSwitchEngaged
             ? "Turn autonomous work back on. Plans the switch paused resume."
             : "Turn off all autonomous work: Plans, automations, delegations, and background calls. Chat keeps working.")
@@ -110,15 +104,13 @@ struct SpendIndicator: View {
 
     var body: some View {
         Button { showing.toggle() } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "dollarsign.gauge.chart.lefthalf.righthalf")
-                Text(store.limitsToday?.global.map(SpendFormat.headerLine) ?? "—")
+            HeaderChip {
+                Text(store.limitsToday?.global.map(SpendFormat.headerLine) ?? "")
                     .monospacedDigit()
             }
-            .font(.system(size: Theme.secondary, weight: .medium))
             .foregroundStyle(tint)
         }
-        .buttonStyle(.ghost)
+        .buttonStyle(.plain)
         .help(store.limitsToday?.global?.capUsd == nil
             ? "Today's spend. No global daily cap is set in [limits] daily_usd_global."
             : "Today's spend against the daily caps")

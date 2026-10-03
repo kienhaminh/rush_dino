@@ -92,7 +92,7 @@ struct TelegramConnectionSection: View {
 
             SettingsRow(label: "Allowed user IDs (optional)", detail: "Advanced: manually allow specific accounts without pairing.") {
                 TextField("123456789, 987654321", text: $allowedUserIDs)
-                    .textFieldStyle(.well)
+                    .textFieldStyle(.field)
                     .font(.system(size: Theme.secondary, design: .monospaced))
                     .frame(width: 260)
                     .accessibilityLabel("Allowed Telegram user IDs")
@@ -104,7 +104,7 @@ struct TelegramConnectionSection: View {
 
             SettingsRow(label: "Allowed group IDs", detail: "Comma-separated negative group chat IDs. Everyone in an allowed group can message the bot, including in topics.") {
                 TextField("-1001234567890, -1009876543210", text: $allowedGroupIDs)
-                    .textFieldStyle(.well)
+                    .textFieldStyle(.field)
                     .font(.system(size: Theme.secondary, design: .monospaced))
                     .frame(width: 300)
                     .accessibilityLabel("Allowed Telegram group IDs")
@@ -190,7 +190,7 @@ struct TelegramConnectionSection: View {
 
     private var tokenField: some View {
         SecureField(tokenIsSet ? "Paste replacement token" : "Paste bot token", text: $token)
-            .textFieldStyle(.well)
+            .textFieldStyle(.field)
             .frame(width: 220)
             .accessibilityLabel(tokenIsSet ? "Replacement Telegram bot token" : "Telegram bot token")
     }

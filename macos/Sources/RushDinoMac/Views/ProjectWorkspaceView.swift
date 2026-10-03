@@ -369,7 +369,7 @@ struct ProjectWorkspaceView: View {
                     .fixedSize()
 
                     TextField("Search", text: $searchQuery)
-                        .textFieldStyle(.well)
+                        .textFieldStyle(.field)
                         .controlSize(.small)
                         .frame(width: 180)
                 }

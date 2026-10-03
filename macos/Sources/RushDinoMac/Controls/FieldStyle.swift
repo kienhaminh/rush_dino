@@ -1,13 +1,13 @@
 import SwiftUI
 
-/// Text field set into a recessed well, ringed in accent while it has focus.
-struct WellFieldStyle: TextFieldStyle {
+/// Text field on a surface with a hairline outline, ringed in accent while it has focus.
+struct FieldStyle: TextFieldStyle {
     func _body(configuration: TextField<Self._Label>) -> some View {
-        WellField { configuration.textFieldStyle(.plain) }
+        Field { configuration.textFieldStyle(.plain) }
     }
 }
 
-private struct WellField<Content: View>: View {
+private struct Field<Content: View>: View {
     @ViewBuilder let content: Content
 
     @Environment(\.controlSize) private var controlSize
@@ -19,21 +19,21 @@ private struct WellField<Content: View>: View {
             .focused($focused)
             .font(.system(size: metrics.font))
             .foregroundStyle(Theme.text, Theme.textSubtle)
-            .padding(.horizontal, 9)
+            .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .frame(minHeight: metrics.height + metrics.depth)
-            .fieldWell(focused: focused, radius: metrics.radius)
+            .frame(minHeight: metrics.height + 2)
+            .fieldBox(focused: focused, radius: metrics.radius)
     }
 }
 
 extension View {
-    /// Recessed field background for custom inputs (search bars, text editors).
-    func fieldWell(focused: Bool = false, radius: CGFloat = Theme.Radius.md) -> some View {
-        modifier(FieldWell(focused: focused, radius: radius))
+    /// Outlined field background for custom inputs (search bars, text editors).
+    func fieldBox(focused: Bool = false, radius: CGFloat = 7) -> some View {
+        modifier(FieldBox(focused: focused, radius: radius))
     }
 }
 
-private struct FieldWell: ViewModifier {
+private struct FieldBox: ViewModifier {
     let focused: Bool
     let radius: CGFloat
 
@@ -41,13 +41,17 @@ private struct FieldWell: ViewModifier {
     @Environment(\.isEnabled) private var isEnabled
 
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius)
+        let ringed = focused || preview == .focused
         content
-            .background { Well(radius: radius, outline: isEnabled ? Theme.borderStrong : Theme.border) }
-            .focusRing(focused || preview == .focused, radius: radius)
+            .background(Theme.surface, in: shape)
+            .overlay {
+                shape.strokeBorder(ringed ? Theme.accent.opacity(0.65) : Theme.borderStrong, lineWidth: ringed ? 1.5 : 1)
+            }
             .opacity(isEnabled ? 1 : 0.6)
     }
 }
 
-extension TextFieldStyle where Self == WellFieldStyle {
-    static var well: WellFieldStyle { WellFieldStyle() }
+extension TextFieldStyle where Self == FieldStyle {
+    static var field: FieldStyle { FieldStyle() }
 }

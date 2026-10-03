@@ -32,10 +32,9 @@ PAIRS = [
     ("syntaxString", "surfaceSunken", 5.5),
     ("syntaxNumber", "surfaceSunken", 5.5),
     ("borderStrong", "surface", 1.3),
-    ("text", "key", 4.5),
-    ("text", "keyHover", 4.5),
-    ("danger", "key", 4.5),
-    ("onAccent", "accentHover", 4.5),
+    ("onControl", "control", 4.5),
+    ("icon", "surface", 3.0),
+    ("successFill", "canvas", 3.0),
     ("textMuted", "surfaceSunken", 3.0),
 ]
 SERIES_MIN = 3.0
@@ -180,7 +179,7 @@ header{{padding:32px 40px 8px}} h1{{font:700 32px var(--display);margin:0}} h2{{
 .gate{{background:var(--attentionSurface);border-color:color-mix(in srgb,var(--attention) 45%,transparent)}}
 .err-card{{background:var(--dangerSurface);border-color:color-mix(in srgb,var(--danger) 40%,transparent);flex-direction:row}}
 .btn{{font:600 13px system-ui;border-radius:8px;padding:7px 14px;border:1px solid var(--borderStrong);background:var(--surfaceRaised);color:var(--text)}}
-.btn.primary{{background:var(--accent);color:var(--onAccent);border-color:transparent;}}
+.btn.primary{{background:var(--control);color:var(--onControl);border-color:transparent;}}
 .btn.ghost{{background:transparent;border-color:transparent;color:var(--accentText)}}
 .badge{{font:600 11px system-ui;border-radius:999px;padding:3px 10px}}
 .acc{{background:var(--accentSurface);color:var(--accentText)}} .ok{{color:var(--success);border:1px solid currentColor}}

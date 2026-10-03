@@ -71,7 +71,7 @@ struct InputRequestCard: View {
                 Meta(text: description)
             }
         }
-        .textFieldStyle(.well)
+        .textFieldStyle(.field)
     }
 
     private func textBinding(_ name: String) -> Binding<String> {

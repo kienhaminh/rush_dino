@@ -10,7 +10,6 @@ import SwiftUI
 struct RootView: View {
     @Bindable var store: AppStore
     @State private var widths = PanelWidths()
-    @State private var brainSection: BrainSection = .memory
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let widthRange: ClosedRange<CGFloat> = 200...320
@@ -24,7 +23,7 @@ struct RootView: View {
     static let headerHeight: CGFloat = titleBarHeight - 2 * panelInset
     /// Leading space the traffic lights and the toolbar navigation toggles occupy
     /// when the sidebar is hidden.
-    private static let collapsedTitleInset: CGFloat = 172 - panelInset
+    static let collapsedTitleInset: CGFloat = 172 - panelInset
 
     var body: some View {
         HStack(spacing: 0) {
@@ -80,17 +79,10 @@ struct RootView: View {
                 ToolbarItem(placement: .navigation) {
                     HStack(spacing: 14) {
                         SidebarToggle(store: store)
-                        SearchToggle(store: store)
+                        if !store.sidebarVisible { SearchToggle(store: store) }
                     }
                 }
                 .sharedBackgroundVisibility(.hidden)
-                if store.showsChat {
-                    ToolbarItem(placement: .primaryAction) { DecisionsToggle(store: store) }
-                        .sharedBackgroundVisibility(.hidden)
-                } else {
-                    ToolbarItem(placement: .primaryAction) { MainAgentChatToggle(store: store) }
-                        .sharedBackgroundVisibility(.hidden)
-                }
             }
         }
         .confirmationDialog("Start a new chat?", isPresented: $store.confirmingNewChat) {
@@ -158,29 +150,12 @@ struct RootView: View {
             .sharedBackgroundVisibility(.hidden)
     }
 
-    /// Trailing space the toolbar's panel toggle occupies when its panel is hidden.
-    private static let panelToggleInset: CGFloat = 64
-
-    private var collapsedPanelToggle: Bool {
-        store.showsChat ? !store.decisionsVisible : !store.agentChatVisible
-    }
-
     /// The rounded panel that floats on the window frame: header, page and the right-hand panel.
     private var contentPanel: some View {
         HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                header
-                if store.killSwitchEngaged {
-                    MasterSwitchBanner(store: store)
-                }
-                if let error = store.error {
-                    ErrorBanner(message: error) { store.dismissError() }
-                }
-                detail
-                    .environment(\.accentYielded, store.showsChat && store.decisionsVisible && store.decisionCount > 0)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
-            }
+            detail
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
             if store.showsChat && store.decisionsVisible {
                 ResizablePanel(widths: widths, width: \.decisions, range: Self.panelWidthRange, edge: .leading) {
                     DecisionsPanel(store: store)
@@ -198,53 +173,58 @@ struct RootView: View {
         .overlay(RoundedRectangle(cornerRadius: Theme.Radius.lg).strokeBorder(Theme.border))
     }
 
-    private var header: some View {
-        HStack(spacing: 10) {
-            if store.selection == .workspace(.brain) {
-                TitleBarHosted(content: SegmentedControl("Brain section", selection: $brainSection, title: \.rawValue).fixedSize())
-                    .fixedSize()
-            }
-            Spacer()
-            TitleBarHosted(content: AutonomyHeaderControls(store: store))
-                .fixedSize()
-                .padding(.trailing, collapsedPanelToggle ? Self.panelToggleInset : 16)
-        }
-        .padding(.leading, store.sidebarVisible ? 20 : Self.collapsedTitleInset)
-        .frame(height: Self.headerHeight)
-    }
-
     @ViewBuilder private var detail: some View {
         switch store.selection {
         case .settings:
-            SettingsView(store: store)
+            page("slider.horizontal.3", "Settings", subtitle: store.settingsSection.title, isName: true, showsStatus: false) {
+                SettingsView(store: store)
+            }
         case .telegramChannel:
-            TelegramChannelView(store: store)
+            page("paperplane", "Channels", subtitle: "Telegram", isName: true) { TelegramChannelView(store: store) }
         case .telegramConversation(let id):
-            TelegramConversationView(store: store, conversationID: id)
-                .id(id)
+            page("paperplane", "Telegram", subtitle: store.conversations.first { $0.id == id }?.displayTitle, isName: true) {
+                TelegramConversationView(store: store, conversationID: id)
+                    .id(id)
+            }
         case .conversation:
-            ChatView(store: store)
+            chat
         case .project(let id):
-            ProjectWorkspaceView(store: store, projectID: id)
+            page("folder", "Projects", subtitle: store.projects.first { $0.id == id }?.name, isName: true) {
+                ProjectWorkspaceView(store: store, projectID: id)
+            }
         case .workspace(.plans):
-            PlansView(store: store)
+            page(Destination.plans.symbol, Destination.plans.title) { PlansView(store: store) }
         case .workspace(.agents):
-            AgentsView(store: store)
+            page(Destination.agents.symbol, Destination.agents.title) { AgentsView(store: store) }
         case .workspace(.learning):
-            SystemLearningView(store: store)
+            page(Destination.learning.symbol, Destination.learning.title) { SystemLearningView(store: store) }
         case .workspace(.experiments):
-            ExperimentsView(store: store)
+            page(Destination.experiments.symbol, Destination.experiments.title) { ExperimentsView(store: store) }
         case .workspace(.brain):
-            BrainView(store: store, section: $brainSection)
+            page(Destination.brain.symbol, Destination.brain.title) { BrainView(store: store) }
         case .workspace(.automations):
-            AutomationsView(store: store)
+            page(Destination.automations.symbol, Destination.automations.title) { AutomationsView(store: store) }
         case .workspace(.machine):
-            MachineView(store: store)
+            page(Destination.machine.symbol, Destination.machine.title) { MachineView(store: store) }
         case .workspace(let destination) where destination.apiPath != nil:
-            ResourceListView(destination: destination, value: store.resources[destination])
+            page(destination.symbol, destination.title) {
+                ResourceListView(destination: destination, value: store.resources[destination])
+            }
         default:
-            ChatView(store: store)
+            chat
         }
+    }
+
+    private var chat: some View {
+        let title = store.selectedConversation?.title.flatMap { $0.isEmpty ? nil : $0 }
+        return page(Destination.chat.symbol, Destination.chat.title, subtitle: title) { ChatView(store: store) }
+    }
+
+    private func page<Content: View>(
+        _ symbol: String, _ title: String, subtitle: String? = nil, isName: Bool = false, showsStatus: Bool = true,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        PageScaffold(store: store, symbol: symbol, title: title, subtitle: subtitle, subtitleIsName: isName, showsStatus: showsStatus, content: content)
     }
 }
 

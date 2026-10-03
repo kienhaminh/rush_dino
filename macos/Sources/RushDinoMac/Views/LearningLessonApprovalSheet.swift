@@ -61,7 +61,7 @@ struct LearningLessonApprovalSheet: View {
                     .frame(minHeight: 90, maxHeight: 150)
                     .scrollContentBackground(.hidden)
                     .padding(7)
-                    .fieldWell()
+                    .fieldBox()
             }
 
             ScrollView {
