@@ -17,6 +17,8 @@ struct ControlsGallery: View {
                 stateRow("Ghost") { Button("Refresh", systemImage: "arrow.clockwise") {}.buttonStyle(.ghost) }
                 stateRow("Icon") { Button("Settings", systemImage: "gearshape") {}.labelStyle(.iconOnly).buttonStyle(.icon) }
                 stateRow("Link") { Button("Show all") {}.buttonStyle(.textLink) }
+                stateRow("Send") { Button {} label: { Image(systemName: "arrow.up").fontWeight(.semibold) }.buttonStyle(.send) }
+                stateRow("Round ghost") { Button {} label: { Image(systemName: "plus") }.buttonStyle(.circleGhost) }
                 sizeRow("Sizes") { size in
                     HStack(spacing: 8) {
                         Button("Approve once") {}.buttonStyle(.primary)
