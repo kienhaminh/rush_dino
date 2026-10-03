@@ -266,7 +266,7 @@ impl OrchestrationService {
             ));
         }
         // A persisted Project run takes precedence over conversation-based
-        // access, because PM runs use Main's conversation as their origin.
+        // access, because a PM run's origin is Main or a background session.
         let project_run = self.project_run_authority(&context).await?;
         let conversation = project_run
             .as_ref()
