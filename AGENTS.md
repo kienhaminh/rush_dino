@@ -1,6 +1,6 @@
 # AGENTS.md
 
-RushDino is a local AI workspace: a persistent agent team with one outward identity carries out the user's work across projects on the user's own machine. The goal is delegated work the user can trust, backed by approval gates, full tracing, quality control, and self-improvement from measured results. It ships as a native macOS app that launches a local Rust server (port `28847`), a Telegram private chat gateway for the local owner, and a recovery CLI; domain terms are in `CONTEXT.md`, decisions in `docs/adr/`.
+RushDino is a local AI workspace: a persistent agent team with one outward identity carries out the user's work across projects on the user's own machine. The goal is delegated work the user can trust, backed by approval gates, full tracing, quality control, and self-improvement from measured results. It ships as a native macOS app that launches a local Rust server on a free loopback port, a Telegram gateway for the local owner (a private chat, plus allowed groups), and a recovery CLI that can also run the server headless on port `28847`; domain terms are in `CONTEXT.md`, decisions in `docs/adr/`.
 
 ## Rules
 - NEVER write unit tests after you write code.
