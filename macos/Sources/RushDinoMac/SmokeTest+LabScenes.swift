@@ -8,7 +8,7 @@ private let labSchemes: [(name: String, scheme: ColorScheme, appearance: NSAppea
     ("dark", .dark, .darkAqua), ("light", .light, .aqua),
 ]
 
-/// Experiments with pinned records, dark and light, to `output`.
+/// Experiments and Brain with pinned records, dark and light, to `output`.
 @MainActor
 func renderLabScenes(_ output: URL) throws {
     let finished = try experimentsStore()
@@ -26,7 +26,30 @@ func renderLabScenes(_ output: URL) throws {
         .tint(Theme.accent)
         .controlKit()
 
+    let brain = try brainStore()
+    let memory = try LabFixtures.brainMemory()
+    let facts = try LabFixtures.brainFacts()
+    let brainScenes: [(String, BrainPreview)] = [
+        ("brain-memory", BrainPreview(memory: memory, selectedPath: memory.memory.path)),
+        ("brain-memory-draft", BrainPreview(memory: memory, selectedPath: memory.dailyFiles.first?.path)),
+        ("brain-graph", BrainPreview(memory: memory, facts: facts, section: .graph, selectedFactID: "f1")),
+        ("brain-graph-low", BrainPreview(memory: memory, facts: facts, section: .graph, selectedFactID: "f12", showsDetails: true)),
+        ("brain-graph-entity", BrainPreview(memory: memory, facts: facts, section: .graph, selectedEntity: "RushDino")),
+    ]
+
     for (name, scheme, appearance) in labSchemes {
+        for (scene, preview) in brainScenes {
+            let page = BrainView(store: brain, preview: preview)
+                .frame(width: labSize.width - 240, height: labSize.height)
+                .background(Theme.canvas)
+                .foregroundStyle(Theme.text)
+                .tint(Theme.accent)
+                .controlKit()
+            try snapshot(
+                page.environment(\.colorScheme, scheme), appearance: appearance, size: NSSize(width: labSize.width - 240, height: labSize.height),
+                to: output.appendingPathComponent("lab-\(scene)-\(name).png")
+            )
+        }
         for (scene, store) in [("experiments", finished), ("experiments-running", running)] {
             try snapshot(
                 RootView(store: store).environment(\.colorScheme, scheme), appearance: appearance, size: labSize,
@@ -38,6 +61,20 @@ func renderLabScenes(_ output: URL) throws {
             to: output.appendingPathComponent("lab-variant-editor-\(name).png")
         )
     }
+}
+
+@MainActor
+private func brainStore() throws -> AppStore {
+    let store = AppStore()
+    store.launching = false
+    store.booted = true
+    store.killSwitch = KillSwitchState(engaged: false, changedBy: nil, changedAt: nil)
+    store.selection = .workspace(.brain)
+    let memory = try LabFixtures.brainMemory()
+    if let note = memory.dailyFiles.first {
+        store.brainDrafts[note.path] = note.content + "\n- Ask to confirm the rollback scope."
+    }
+    return store
 }
 
 @MainActor
@@ -228,6 +265,77 @@ private enum LabFixtures {
         return try decode("""
         {"input": {"id": "input-run", "experimentId": "exp-tone", "input": "Explain how to roll back the failed migration and what to check afterwards.", "projectId": null, "createdAt": "2026-09-28T09:10:00Z"},
          "trials": [\(trials)]}
+        """)
+    }
+
+    static func brainMemory() throws -> BrainMemoryState {
+        func file(_ name: String, _ updated: String, _ content: String) -> String {
+            let escaped = content.replacingOccurrences(of: "\n", with: "\\n")
+            return """
+            {"name": "\(name)", "path": "/home/\(name)", "exists": true, "updatedAt": "\(updated)",
+             "sizeBytes": \(content.utf8.count), "lineCount": \(content.split(separator: "\n", omittingEmptySubsequences: false).count),
+             "content": "\(escaped)"}
+            """
+        }
+        let core = file("MEMORY.md", "2026-10-01T09:04:00Z", """
+        # What I know about you
+
+        ## Working style
+        Prefers concise updates with clear evidence and explicit open questions.
+        Writes in Vietnamese; product chrome stays in English.
+
+        ## Defaults
+        - Keep every command behind approval, with the exact command shown first.
+        - Review light and dark appearances before a release.
+
+        ## Projects
+        RushDino is the main project. GraphFlow is secondary.
+        """)
+        let today = file("memory/daily/2026-10-01.md", "2026-10-01T08:52:00Z", """
+        # 2026-10-01
+
+        ## What happened
+        - Asked for chat messages in bubbles, with agent work shown as one status bubble.
+        - Approved the release checklist; the appearance review stays the last gate.
+
+        ## Open questions
+        - Which environments may the rollback touch?
+        """)
+        let yesterday = file("memory/daily/2026-09-30.md", "2026-09-30T12:10:00Z", """
+        # 2026-09-30
+
+        ## What happened
+        - Reviewed the light and dark mockups together; nothing unreadable.
+        - Prefers release notes in short bullet points.
+        """)
+        return try decode("""
+        {"memory": \(core), "dailyFiles": [\(today), \(yesterday)], "injectedContext": [], "truncationWarnings": []}
+        """)
+    }
+
+    static func brainFacts() throws -> [BrainFact] {
+        func fact(_ id: String, _ subject: String, _ predicate: String, _ object: String, _ confidence: Double, _ support: Int, _ evidence: [String]) -> String {
+            let snippets = "[" + evidence.map { "\"\($0)\"" }.joined(separator: ",") + "]"
+            return """
+            {"id": "\(id)", "subject": "\(subject)", "predicate": "\(predicate)", "object": "\(object)", "confidence": \(confidence),
+             "support_count": \(support), "last_seen_at": "2026-10-01T08:52:00Z", "evidence": \(snippets)}
+            """
+        }
+        return try decode("""
+        [
+          \(fact("f1", "You", "prefers", "Concise updates", 0.97, 4, ["Release checklist review · 1 Oct 2026", "MEMORY.md · Working style"])),
+          \(fact("f2", "You", "writes_in", "Vietnamese", 0.95, 6, ["Every conversation since 12 Sep"])),
+          \(fact("f3", "You", "works_on", "RushDino", 0.96, 9, ["Release checklist review · 1 Oct 2026"])),
+          \(fact("f4", "You", "works_on", "GraphFlow", 0.84, 3, ["GraphFlow review · 29 Sep 2026"])),
+          \(fact("f5", "You", "uses", "macOS 26", 0.93, 5, ["Machine status · 1 Oct 2026"])),
+          \(fact("f6", "You", "uses", "Xcode", 0.91, 4, ["Release checklist review · 1 Oct 2026"])),
+          \(fact("f7", "You", "requires", "Approval first", 0.94, 5, ["Rollback review · 30 Sep 2026"])),
+          \(fact("f8", "You", "reviews", "Light and dark", 0.90, 3, ["2026-09-30.md · What happened"])),
+          \(fact("f9", "You", "works_in", "GMT+9", 0.88, 2, ["Timestamps in your messages"])),
+          \(fact("f10", "You", "dislikes", "Filler phrases", 0.74, 1, ["Release checklist review · 1 Oct 2026"])),
+          \(fact("f11", "RushDino", "built_with", "Xcode", 0.82, 2, ["Machine status · 1 Oct 2026"])),
+          \(fact("f12", "You", "prefers", "Dark appearance", 0.58, 1, ["One screenshot request · 28 Sep 2026"]))
+        ]
         """)
     }
 
