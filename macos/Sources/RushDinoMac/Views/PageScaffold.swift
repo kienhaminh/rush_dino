@@ -1,6 +1,11 @@
 import RushDinoCore
 import SwiftUI
 
+extension RootView {
+    /// Height of a chip, tab or icon button in a page header, which leaves a pixel above and below.
+    static let headerControlHeight: CGFloat = headerHeight - 2
+}
+
 /// A page of the workspace: the header (breadcrumb on the left, status controls on the right), the
 /// global banners, then the content.
 struct PageScaffold<Leading: View, Content: View>: View {
@@ -19,9 +24,11 @@ struct PageScaffold<Leading: View, Content: View>: View {
             header
             if store.killSwitchEngaged {
                 MasterSwitchBanner(store: store)
+                    .padding(.top, 4)
             }
             if let error = store.error {
                 ErrorBanner(message: error) { store.dismissError() }
+                    .padding(.top, 4)
             }
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -106,7 +113,7 @@ struct HeaderChip<Label: View>: View {
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(Theme.textMuted)
             .padding(.horizontal, 10)
-            .frame(height: 26)
+            .frame(height: RootView.headerControlHeight)
             .overlay(Capsule().strokeBorder(Theme.border))
             .contentShape(Capsule())
     }

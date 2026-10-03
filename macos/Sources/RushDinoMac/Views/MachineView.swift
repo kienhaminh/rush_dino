@@ -21,7 +21,7 @@ struct MachineView: View {
         PageScaffold(
             store: store, symbol: Destination.machine.symbol, title: Destination.machine.title,
             leading: {
-                OpsTabs(label: "Section", selection: $section, options: Section.allCases, title: \.rawValue)
+                OpsTabs(label: "Section", selection: $section, options: Section.allCases, title: \.rawValue, height: RootView.headerControlHeight)
                     .padding(.leading, 4)
             },
             content: {

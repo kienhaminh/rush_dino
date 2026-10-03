@@ -117,6 +117,10 @@ private func renderSeededScenes(_ output: URL) throws {
     stopped.messages.append(ChatMessage(role: .assistant, content: "Running `cargo test --workspace` next.", id: "a3"))
     stopped.messages.append(ChatMessage(role: .tool, content: "", id: "stop-1", liveStep: ToolStep(id: "stop-1", name: "grep", state: .done)))
 
+    let errored = try seededStore()
+    errored.selection = .workspace(.chat)
+    errored.error = AppStore.executionOfflineMessage
+
     let failed = try seededChat()
     failed.commandApprovals = []
     failed.messages.removeLast(2)
@@ -191,6 +195,7 @@ private func renderSeededScenes(_ output: URL) throws {
         ("chat-working", .light, AnyView(RootView(store: working)), pageSize),
         ("chat-stopped", .dark, AnyView(RootView(store: stopped)), pageSize),
         ("chat-failed", .light, AnyView(RootView(store: failed)), pageSize),
+        ("chat-error", .light, AnyView(RootView(store: errored)), pageSize),
         ("dock-open", .light, AnyView(RootView(store: dock)), pageSize),
         ("telegram-docked-chat", .light, AnyView(
             RootView(store: telegram).environment(\.telegramMetricsFixture, telegramMetricsFixture)

@@ -7,11 +7,12 @@ struct OpsTabs<Value: Hashable>: View {
     let options: [Value]
     let title: (Value) -> String
     var count: ((Value) -> Int?)?
+    var height: CGFloat = 28
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(options, id: \.self) { option in
-                OpsTab(title: title(option), count: count?(option), selected: option == selection) {
+                OpsTab(title: title(option), count: count?(option), selected: option == selection, height: height) {
                     selection = option
                 }
             }
@@ -25,6 +26,7 @@ private struct OpsTab: View {
     let title: String
     let count: Int?
     let selected: Bool
+    let height: CGFloat
     let action: () -> Void
     @State private var hovering = false
 
@@ -39,7 +41,7 @@ private struct OpsTab: View {
             .font(.system(size: 12.5, weight: .medium))
             .foregroundStyle(selected || hovering ? Theme.text : Theme.textSubtle)
             .padding(.horizontal, 10)
-            .frame(height: 28)
+            .frame(height: height)
             .background(selected ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 7))
             .contentShape(RoundedRectangle(cornerRadius: 7))
         }

@@ -131,7 +131,7 @@ struct BrainView: View {
             .font(.system(size: 12.5, weight: .medium))
             .foregroundStyle(section == value ? Theme.text : Theme.textSubtle)
             .padding(.horizontal, 10)
-            .frame(height: 28)
+            .frame(height: RootView.headerControlHeight)
             .background(section == value ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 7))
             .contentShape(RoundedRectangle(cornerRadius: 7))
         }

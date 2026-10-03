@@ -88,7 +88,7 @@ struct DecisionsToggle: View {
         } label: {
             Image(systemName: "sidebar.right")
                 .font(.system(size: 14))
-                .frame(width: 28, height: 28)
+                .frame(width: RootView.headerHeight, height: RootView.headerHeight)
                 .overlay(alignment: .topTrailing) {
                     if store.decisionCount > 0 {
                         Text("\(store.decisionCount)")
