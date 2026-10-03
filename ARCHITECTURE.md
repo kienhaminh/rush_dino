@@ -81,6 +81,24 @@ approval fails there. Plans, command tasks, Activity and spend use the
 stored Project binding. Background sessions and historical Project conversations
 remain readable.
 
+### Project Library and Specs
+
+Each Project has a Library: a RushDino-managed folder its agents write to, plus
+linked Project folders they only read. A per-Project SQLite FTS5 index (BM25,
+re-ranked by Jev, refreshed when a search runs) covers the text files of both
+(ADR 0009). A task sees its own Project's Library and Knowledge plus global
+Knowledge, never another Project's. Uploads (PDF, Word and similar) come from the
+desktop app only.
+
+A Spec describes one feature or area of a Project and changes only through
+revisions (ADR 0008): a draft is edited in place, the operator's approval makes it
+an immutable revision, and a later change is a new revision that needs approval
+again. The Markdown lives in the managed folder; status, revision number, approver
+and content hash live in the database, which refuses writes to an approved file. A
+Plan declares the revisions it implements and is admitted only if every acceptance
+criterion is covered by a node or marked out of scope. The criteria and changed
+sections of approved revisions are pinned into the Project's Epoch.
+
 ### Plans
 
 Main and Project PMs use the system `plan` tool and built-in
@@ -371,6 +389,21 @@ Operators should not need terminal-only knowledge for normal administration.
   Failing automations and Agents are paused automatically.
 - The app starts the server on a loopback port with HMAC authentication and a secret
   made for that launch; a server without a config file binds to loopback.
+- The security crate holds the HMAC authentication, endpoint rate limits, taint
+  tracking, input validation, the audit log, workspace path confinement and task
+  grants; known secrets are redacted from traces and command output.
+
+### Processes and local state
+
+The app launches `rushdino-server` and `rushdino-supervisor` from its bundle. The
+server listens on a loopback port the app picks, with HMAC authentication and a
+secret made for that launch. `rushdino start` runs the same server headless, on
+port `28847` by default, as a launchd or systemd service. State lives in
+`~/.rushdino` (or `RUSHDINO_HOME`): `config.toml`, `credentials.toml`, the SQLite
+database, the workspace files (`SOUL.md`, `IDENTITY.md`, `USER.md`, `TOOLS.md`,
+`AGENTS.md`, `MEMORY.md`, and daily notes under `memory/daily/`), `agents/`,
+`skills/`, `documents/`, `workspaces/`, `logs/` and `projects/<id>/library/`, the
+managed Library of each Project.
 
 ## Reference Architecture
 
