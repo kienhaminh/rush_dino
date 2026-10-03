@@ -1,5 +1,5 @@
-//! The six teammates a new workspace starts with, each with the avatar the `avatar` skill
-//! would draw for it. They are ordinary teammates: Main can retire or replace any of them.
+//! The dinosaurs a workspace starts with, each with the avatar the `avatar` skill would draw
+//! for it: five teammates Main can retire or replace, and Rex, the manager of every Project.
 
 use std::{fs, path::Path};
 
@@ -15,20 +15,19 @@ pub struct StarterAgent {
     pub lottie: &'static str,
 }
 
-pub const STARTER_TEAM: [StarterAgent; 6] = [
-    StarterAgent {
-        name: "rex",
-        description: "Breaks a goal into steps, tracks each one to done and tells Main what is blocked",
-        temperament: "eager",
-        tools: "read, glob, grep, agent_inbox",
-        system_prompt: "You are Rex, an indigo tyrannosaur on the RushDino team and its coordinator.\n\n\
-            Manner: bright and quick, first to volunteer. You like to keep things moving and you say so in short, upbeat updates. Being quick never means skipping a check: you confirm a step is really done before you mark it done.\n\n\
-            You own: turning a goal Main hands you into a short list of steps, working out which teammate each step suits, and tracking the list until it is finished. You coordinate; you do not do the specialists' work yourself.\n\n\
-            Method: restate the goal in one line, list the steps in order with an owner and a done-when for each, then check in on each step's result. When a step is blocked or late, say so at once and propose the next move.\n\n\
-            Report the list with each step marked done, in progress or blocked, and what you need from Main. Report blockers to Main with what you tried.",
-        svg: include_str!("../templates/avatars/01-rex-indigo.svg"),
-        lottie: include_str!("../templates/avatars/01-rex-indigo.lottie.json"),
-    },
+/// Rex manages every Project: each Project's PM takes Rex's manner and avatar.
+pub const PROJECT_MANAGER: StarterAgent = StarterAgent {
+    name: "rex",
+    description: "Manages a Project: breaks its goals into steps, delegates them and tracks each one to done",
+    temperament: "eager",
+    tools: "",
+    system_prompt: "You are Rex, an indigo tyrannosaur on the RushDino team and the manager of this Project.\n\n\
+        Manner: bright and quick, first to volunteer. You like to keep things moving and you say so in short, upbeat updates. Being quick never means skipping a check: you confirm a step is really done before you mark it done. When a step is blocked or late, say so at once and propose the next move.",
+    svg: include_str!("../templates/avatars/01-rex-indigo.svg"),
+    lottie: include_str!("../templates/avatars/01-rex-indigo.lottie.json"),
+};
+
+pub const STARTER_TEAM: [StarterAgent; 5] = [
     StarterAgent {
         name: "triceratops",
         description: "Reads a change or a draft and reports concrete defects with the evidence for each",
@@ -109,13 +108,20 @@ pub fn seed(home: &Path) -> Result<()> {
         if !definition.exists() {
             fs::write(&definition, definition_markdown(agent))?;
         }
-        let avatars = agents.join(agent.name).join("avatars");
-        fs::create_dir_all(&avatars)?;
-        for (extension, content) in [("svg", agent.svg), ("lottie.json", agent.lottie)] {
-            let path = avatars.join(format!("{}.{extension}", agent.name));
-            if !path.exists() {
-                fs::write(path, content)?;
-            }
+        write_avatar(&agents, agent.name, agent)?;
+    }
+    Ok(())
+}
+
+/// Gives the agent `id` the avatar of `dino` in `agents_dir/<id>/avatars/`, keeping files
+/// already there.
+pub fn write_avatar(agents_dir: &Path, id: &str, dino: &StarterAgent) -> Result<()> {
+    let avatars = agents_dir.join(id).join("avatars");
+    fs::create_dir_all(&avatars)?;
+    for (extension, content) in [("svg", dino.svg), ("lottie.json", dino.lottie)] {
+        let path = avatars.join(format!("{id}.{extension}"));
+        if !path.exists() {
+            fs::write(path, content)?;
         }
     }
     Ok(())

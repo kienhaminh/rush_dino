@@ -3,8 +3,8 @@ import Lottie
 import RushDinoCore
 import SwiftUI
 
-/// The teammates a new workspace starts with, in the order the server lists them.
-private let starterTeam = ["ankylo", "bronto", "parasaur", "rex", "stego", "triceratops"]
+/// The teammates a new workspace starts with, in the order the server lists them; Rex manages Projects.
+private let starterTeam = ["ankylo", "bronto", "parasaur", "stego", "triceratops"]
 
 func herdRoundTrip(_ api: APIClient) async throws {
     let profile = try await api.createProfile(ProfileDraft(
@@ -16,7 +16,7 @@ func herdRoundTrip(_ api: APIClient) async throws {
     try await api.setDefaultProfile(id: profileID)
     let initial = try await api.getAgents()
     guard initial.items.map(\.id).sorted() == starterTeam else {
-        throw APIError(message: "herd: a fresh runtime lists \(initial.items.map(\.id)), not the six starter teammates")
+        throw APIError(message: "herd: a fresh runtime lists \(initial.items.map(\.id)), not the five starter teammates")
     }
     var avatars: [String: Data] = [:]
     for id in starterTeam {

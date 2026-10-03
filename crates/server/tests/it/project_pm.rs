@@ -797,8 +797,8 @@ async fn project_pm_team_membership_stays_with_its_project() {
         std::fs::read_to_string(home.path().join("agents").join(format!("{pm_alpha}.md")))
             .expect("the PM template");
     assert!(
-        pm_file.contains("temperament: diligent\n"),
-        "a Project PM is given a personality: {pm_file}"
+        pm_file.contains("temperament: eager\n") && pm_file.contains("You are Rex"),
+        "a Project PM is Rex: {pm_file}"
     );
     let spec_writer = json!({
         "name": specialist_name,

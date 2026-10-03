@@ -199,7 +199,7 @@ The landing page may go further than the app, within these limits.
   - One colour per heading, never a text gradient, and no small caps labels above headings.
 - **Illustrations:**
   - Each feature slide is one large product scene built in HTML and SVG from the brand tokens, with its own physical metaphor: the plan graph, specimen cards for agents, a card catalogue for memory, an odometer for spend, a patch bay for providers, a ticket for approvals.
-  - A new workspace starts with six teammates, one per avatar: Rex (indigo, eager, coordination), Triceratops (coral, eager, review), Stego (teal, curious, research), Bronto (gold, calm and dreamy, planning), Parasaur (violet, diligent, writing) and Ankylo (sky, eager, code). Each keeps its colour and avatar everywhere. Main stays the outward identity; Rex coordinates steps but leads no one.
+  - A new workspace starts with five teammates, one per avatar: Triceratops (coral, eager, review), Stego (teal, curious, research), Bronto (gold, calm and dreamy, planning), Parasaur (violet, diligent, writing) and Ankylo (sky, eager, code). Rex (indigo, eager) manages every Project as its PM. Each keeps its colour and avatar everywhere. Main stays the outward identity.
   - Indigo means working. Amber means only one thing: waiting for the visitor. Green or red resolves a decision. `Soon` badges are neutral.
   - Mocks with sample data say so in plain words ("Sample job", "Sample memories").
   - Scenes leave the bottom-right corner clear for Rex.

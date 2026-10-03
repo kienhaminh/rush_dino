@@ -1,4 +1,8 @@
-use std::{collections::HashSet, fs, path::PathBuf};
+use std::{
+    collections::HashSet,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -141,6 +145,10 @@ pub struct AgentManager {
 impl AgentManager {
     pub fn new(agents_dir: PathBuf) -> Self {
         Self { agents_dir }
+    }
+
+    pub fn agents_dir(&self) -> &Path {
+        &self.agents_dir
     }
 
     /// Rejects names that could escape the agents directory via path traversal,
