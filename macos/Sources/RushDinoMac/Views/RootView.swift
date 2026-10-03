@@ -205,7 +205,7 @@ struct RootView: View {
         case .workspace(.automations):
             page(Destination.automations.symbol, Destination.automations.title) { AutomationsView(store: store) }
         case .workspace(.machine):
-            page(Destination.machine.symbol, Destination.machine.title) { MachineView(store: store) }
+            MachineView(store: store)
         case .workspace(let destination) where destination.apiPath != nil:
             page(destination.symbol, destination.title) {
                 ResourceListView(destination: destination, value: store.resources[destination])
