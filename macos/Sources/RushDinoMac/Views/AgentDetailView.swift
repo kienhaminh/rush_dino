@@ -49,7 +49,7 @@ struct AgentDetailView: View {
 
     private var header: some View {
         HStack(alignment: .top, spacing: 14) {
-            DinoAvatar(size: 48)
+            AgentAvatar(id: agent?.id ?? "", size: 48)
 
             VStack(alignment: .leading, spacing: 4) {
                 if isNew {

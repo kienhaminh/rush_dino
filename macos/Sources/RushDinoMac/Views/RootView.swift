@@ -139,6 +139,8 @@ struct RootView: View {
                 .frame(minWidth: 760, idealWidth: 920, minHeight: 560, idealHeight: 720)
             }
         }
+        .environment(\.agentAvatars, store.agentAvatars)
+        .environment(\.workingAgents, store.workingAgentIDs)
         .hintHost()
         .controlKit()
         .enableHotReload()

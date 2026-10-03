@@ -281,6 +281,24 @@ public final class APIClient: Sendable {
         _ = try await request("DELETE", "/api/cron/\(Self.pathSegment(id))", body: nil)
     }
 
+    /// The agent's Lottie avatar file, or `nil` when it has none.
+    public func getAgentAvatar(_ id: String) async throws -> Data? {
+        do {
+            return try await request("GET", "/api/agents/\(Self.pathSegment(id))/avatar.lottie.json", body: nil)
+        } catch let error as APIError where error.statusCode == 404 {
+            return nil
+        }
+    }
+
+    /// Ids of the agents with work running now.
+    public func getWorkingAgentIDs() async throws -> Set<String> {
+        let progress = try await getJSON("/api/agents/progress?lookback_minutes=10&per_column=1")
+        let lanes = progress["lanes"]?.arrayValue ?? []
+        return Set(lanes.compactMap { lane in
+            (lane["summary"]?["nowCount"]?.intValue ?? 0) > 0 ? lane["agentId"]?.stringValue : nil
+        })
+    }
+
     public func resumeAgent(_ id: String) async throws -> AgentSummary {
         let data = try await request("POST", "/api/agents/\(Self.pathSegment(id))/resume", body: nil)
         return try JSONDecoder().decode(AgentSummary.self, from: data)

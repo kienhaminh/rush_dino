@@ -11,13 +11,20 @@ let package = Package(
         // Linked by the Xcode app target (RushDino.xcodeproj).
         .library(name: "RushDinoCore", targets: ["RushDinoCore"]),
     ],
+    dependencies: [
+        // Plays the teammates' Lottie avatars. The precompiled mirror upstream recommends.
+        .package(url: "https://github.com/airbnb/lottie-spm.git", from: "4.6.1"),
+    ],
     targets: [
         // Transport, auth, and data models: no UI, fully unit-testable.
         .target(name: "RushDinoCore"),
         // SwiftUI shell.
         .executableTarget(
             name: "RushDinoMac",
-            dependencies: ["RushDinoCore"],
+            dependencies: [
+                "RushDinoCore",
+                .product(name: "Lottie", package: "lottie-spm"),
+            ],
             linkerSettings: [
                 .unsafeFlags(["-Xlinker", "-interposable"], .when(configuration: .debug)),
             ]

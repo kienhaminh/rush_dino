@@ -15,7 +15,7 @@ struct HerdMemberCard: View {
             Button(action: open) {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(alignment: .center, spacing: 12) {
-                        DinoAvatar(size: 44, mascot: isPM)
+                        AgentAvatar(id: agent.id, size: 44, mascot: isPM)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(isPM ? "PM · \(agent.projectName ?? "Project")" : agent.name)
                                 .font(.system(size: 14, weight: .semibold))

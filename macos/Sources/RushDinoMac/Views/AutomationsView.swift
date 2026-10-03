@@ -524,6 +524,11 @@ private struct AutomationDetail: View {
     let openPlan: (String) -> Void
     let openConversation: (String) -> Void
 
+    private var agentID: String {
+        guard case .agentTurn(_, let id) = job.action else { return "" }
+        return id ?? ""
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
@@ -704,7 +709,7 @@ private struct AutomationDetail: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Text("Asks")
-                    DinoAvatar(size: 18, mascot: false)
+                    AgentAvatar(id: agentID, size: 18)
                     Text(agentName(job)).fontWeight(.medium)
                 }
                 Quote(text: message)

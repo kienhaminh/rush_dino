@@ -183,7 +183,7 @@ struct PlanHub: View {
     private func assignment(_ item: PlanNodeItem) -> some View {
         let agent = store.agents.first { $0.id == item.node.agentId }
         return HStack(spacing: 11) {
-            DinoAvatar(size: 34, mascot: false)
+            AgentAvatar(id: item.node.agentId ?? "", size: 34)
             VStack(alignment: .leading, spacing: 0) {
                 Text(agentName(item.node)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 Text(agent?.description.isEmpty == false ? agent!.description : "Assigned to this step")

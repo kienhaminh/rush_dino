@@ -1,6 +1,10 @@
 import AppKit
+import Lottie
 import RushDinoCore
 import SwiftUI
+
+/// The teammates a new workspace starts with, in the order the server lists them.
+private let starterTeam = ["ankylo", "bronto", "parasaur", "rex", "stego", "triceratops"]
 
 func herdRoundTrip(_ api: APIClient) async throws {
     let profile = try await api.createProfile(ProfileDraft(
@@ -11,8 +15,19 @@ func herdRoundTrip(_ api: APIClient) async throws {
     }
     try await api.setDefaultProfile(id: profileID)
     let initial = try await api.getAgents()
-    guard initial.items.isEmpty else {
-        throw APIError(message: "herd: fresh runtime seeded unwanted members")
+    guard initial.items.map(\.id).sorted() == starterTeam else {
+        throw APIError(message: "herd: a fresh runtime lists \(initial.items.map(\.id)), not the six starter teammates")
+    }
+    var avatars: [String: Data] = [:]
+    for id in starterTeam {
+        guard let data = try await api.getAgentAvatar(id),
+              (try? LottieAnimation.from(data: data)) != nil else {
+            throw APIError(message: "herd: \(id) has no playable Lottie avatar")
+        }
+        avatars[id] = data
+    }
+    guard try await api.getAgentAvatar("no-such-agent") == nil else {
+        throw APIError(message: "herd: an unknown agent has an avatar")
     }
     let skills = try await api.getSkills()
     guard skills.items.contains(where: { $0.name == "agent-generator" }) else {
@@ -49,23 +64,24 @@ func herdRoundTrip(_ api: APIClient) async throws {
         throw APIError(message: "herd: created member missing from list")
     }
     if let path = ProcessInfo.processInfo.environment["RUSHDINO_HERD_ARTIFACT_DIR"] {
-        try await renderHerd(response.items, directory: path)
+        try await renderHerd(response.items, avatars: avatars, directory: path)
     }
     for id in memberIDs { try await api.deleteAgent(id) }
     let remaining = try await api.getAgents()
-    guard remaining.items.isEmpty else {
-        throw APIError(message: "herd: deleted member remains in list")
+    guard remaining.items.map(\.id).sorted() == starterTeam else {
+        throw APIError(message: "herd: deleting the new members changed the starter team to \(remaining.items.map(\.id))")
     }
     try await api.deleteProfile(id: profileID)
     print("smoke: herd create, detail, list, delete ok")
 }
 
 @MainActor
-private func renderHerd(_ agents: [AgentSummary], directory: String) throws {
+private func renderHerd(_ agents: [AgentSummary], avatars: [String: Data], directory: String) throws {
     let output = URL(fileURLWithPath: directory, isDirectory: true)
     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
     let store = AppStore()
     store.agents = agents
+    store.agentAvatars = avatars
     let suite = "herd-smoke-\(UUID().uuidString)"
     guard let defaults = UserDefaults(suiteName: suite) else {
         throw APIError(message: "herd: could not isolate view preferences")
@@ -80,6 +96,7 @@ private func renderHerd(_ agents: [AgentSummary], directory: String) throws {
                 .foregroundStyle(Theme.text)
                 .tint(Theme.accent)
                 .controlKit()
+                .environment(\.agentAvatars, avatars)
                 .environment(\.colorScheme, scheme))
             view.frame = NSRect(x: 0, y: 0, width: width, height: 680)
             view.layoutSubtreeIfNeeded()

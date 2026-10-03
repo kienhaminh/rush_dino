@@ -34,7 +34,7 @@ struct HerdMemberRow: View {
         HStack(spacing: 14) {
             Button(action: open) {
                 HStack(spacing: 14) {
-                    DinoAvatar(size: 36, mascot: isPM)
+                    AgentAvatar(id: agent.id, size: 36, mascot: isPM)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(isPM ? "PM · \(agent.projectName ?? "Project")" : agent.name)
                             .font(.system(size: 13.5, weight: .semibold))

@@ -10,6 +10,7 @@
 		D1A000000000000000000101 /* RushDinoCore in Frameworks */ = {isa = PBXBuildFile; productRef = D1A000000000000000000501 /* RushDinoCore */; };
 		D1A000000000000000000102 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D1A000000000000000000202 /* Assets.xcassets */; };
 		D1A000000000000000000103 /* RushDinoCore in Frameworks */ = {isa = PBXBuildFile; productRef = D1A000000000000000000503 /* RushDinoCore */; };
+		D1A000000000000000000104 /* Lottie in Frameworks */ = {isa = PBXBuildFile; productRef = D1A000000000000000000505 /* Lottie */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -39,6 +40,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				D1A000000000000000000101 /* RushDinoCore in Frameworks */,
+				D1A000000000000000000104 /* Lottie in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -120,6 +122,7 @@
 			name = RushDino;
 			packageProductDependencies = (
 				D1A000000000000000000501 /* RushDinoCore */,
+				D1A000000000000000000505 /* Lottie */,
 			);
 			productName = RushDino;
 			productReference = D1A000000000000000000201 /* RushDino.app */;
@@ -177,6 +180,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				D1A000000000000000000502 /* XCLocalSwiftPackageReference "." */,
+				D1A000000000000000000504 /* XCRemoteSwiftPackageReference "lottie-spm" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = D1A000000000000000000604 /* Products */;
@@ -416,6 +420,17 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		D1A000000000000000000504 /* XCRemoteSwiftPackageReference "lottie-spm" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/airbnb/lottie-spm.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 4.6.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		D1A000000000000000000501 /* RushDinoCore */ = {
 			isa = XCSwiftPackageProductDependency;
@@ -424,6 +439,11 @@
 		D1A000000000000000000503 /* RushDinoCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = RushDinoCore;
+		};
+		D1A000000000000000000505 /* Lottie */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D1A000000000000000000504 /* XCRemoteSwiftPackageReference "lottie-spm" */;
+			productName = Lottie;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

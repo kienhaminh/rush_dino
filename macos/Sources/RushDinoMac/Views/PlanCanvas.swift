@@ -259,7 +259,7 @@ private struct PlanNodeCard: View {
                         .multilineTextAlignment(.leading)
                 }
                 HStack(spacing: 6) {
-                    DinoAvatar(size: 16, mascot: false)
+                    AgentAvatar(id: item.node.agentId ?? "", size: 16)
                         .overlay {
                             if item.state == .running {
                                 RoundedRectangle(cornerRadius: 4.3).strokeBorder(Theme.accent, lineWidth: 1.5)
