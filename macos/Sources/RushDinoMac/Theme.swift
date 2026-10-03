@@ -20,9 +20,7 @@ enum Theme {
     static let icon = Color(dark: 0x8B8D93, light: 0x7E8085)
     static let accent = Color(dark: 0x929EFE, light: 0x4749B7)
     static let onAccent = Color(dark: 0x090A0E, light: 0xFFFFFF)
-    /// Fill of the primary button, switch and send button: near-black on light, near-white on dark.
-    static let control = Color(dark: 0xF3F3F3, light: 0x17181C)
-    static let onControl = Color(dark: 0x0F1014, light: 0xFFFFFF)
+    static let accentHover = Color(dark: 0xB1BCFF, light: 0x3C3CA1)
     /// Tint under a hovered row or button.
     static let hover = text.opacity(0.045)
     static let accentText = Color(dark: 0xB1BCFF, light: 0x3A3B99)

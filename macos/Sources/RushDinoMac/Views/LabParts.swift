@@ -54,7 +54,7 @@ struct LabLinkButtonStyle: ButtonStyle {
                 .lineLimit(1)
                 .padding(.horizontal, 8)
                 .frame(height: metrics.height)
-                .background(hovering ? Theme.hover : .clear, in: RoundedRectangle(cornerRadius: metrics.radius))
+                .background(hovering ? (destructive ? Theme.dangerSurface : Theme.accentSurface) : .clear, in: RoundedRectangle(cornerRadius: metrics.radius))
                 .opacity(isEnabled ? 1 : 0.45)
                 .contentShape(Rectangle())
                 .onHover { hovering = $0 }
@@ -67,29 +67,6 @@ struct LabLinkButtonStyle: ButtonStyle {
     }
 }
 
-/// The page's one filled action as a pill ("Run").
-struct LabPillButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        PillBody(configuration: configuration)
-    }
-
-    private struct PillBody: View {
-        let configuration: ButtonStyleConfiguration
-        @Environment(\.isEnabled) private var isEnabled
-
-        var body: some View {
-            configuration.label
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(Theme.onControl)
-                .padding(.horizontal, 14)
-                .frame(height: 30)
-                .background(Theme.control.opacity(configuration.isPressed ? 0.7 : 1), in: Capsule())
-                .opacity(isEnabled ? 1 : 0.4)
-                .contentShape(Capsule())
-        }
-    }
-}
-
 extension ButtonStyle where Self == LabSoftButtonStyle {
     static var labSoft: LabSoftButtonStyle { LabSoftButtonStyle() }
 }
@@ -97,10 +74,6 @@ extension ButtonStyle where Self == LabSoftButtonStyle {
 extension ButtonStyle where Self == LabLinkButtonStyle {
     static var labLink: LabLinkButtonStyle { LabLinkButtonStyle() }
     static var labLinkDestructive: LabLinkButtonStyle { LabLinkButtonStyle(destructive: true) }
-}
-
-extension ButtonStyle where Self == LabPillButtonStyle {
-    static var labPill: LabPillButtonStyle { LabPillButtonStyle() }
 }
 
 /// Pop-up choice on a grey face with a trailing chevron.

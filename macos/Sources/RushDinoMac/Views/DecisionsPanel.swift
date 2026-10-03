@@ -88,7 +88,7 @@ struct DecisionsToggle: View {
         } label: {
             Image(systemName: "sidebar.right")
                 .font(.system(size: 14))
-                .frame(width: RootView.headerHeight, height: RootView.headerHeight)
+                .frame(width: 28, height: 28)
                 .overlay(alignment: .topTrailing) {
                     if store.decisionCount > 0 {
                         Text("\(store.decisionCount)")
@@ -96,12 +96,13 @@ struct DecisionsToggle: View {
                             .foregroundStyle(Theme.attention)
                             .frame(minWidth: 14, minHeight: 14)
                             .background(Theme.attentionSurface, in: Capsule())
-                            .offset(x: 1, y: -1)
+                            .offset(x: 1)
                     }
                 }
         }
         .buttonStyle(.icon)
         .foregroundStyle(store.showsChat && store.decisionsVisible ? Theme.text : Theme.icon)
+        .frame(width: RootView.headerHeight, height: RootView.headerHeight)
         .help("Toggle Decisions (⌥⌘0)")
         .accessibilityLabel("Decisions")
         .accessibilityValue(store.decisionCount > 0 ? "\(store.decisionCount) waiting" : "None waiting")

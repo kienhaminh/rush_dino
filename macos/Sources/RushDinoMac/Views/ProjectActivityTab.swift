@@ -183,7 +183,7 @@ private struct ExecutionChip: View {
                 }
                 if executions.running > 0 {
                     Text("·")
-                    Text("\(executions.running) running").foregroundStyle(Theme.attention)
+                    Text("\(executions.running) running").foregroundStyle(Tone.live.text)
                 }
             }
             .padding(.horizontal, 8)

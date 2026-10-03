@@ -557,7 +557,8 @@ struct PlanStatePill: View {
         case .done: Theme.success
         case .pending: Theme.textMuted
         case .failed: Theme.danger
-        default: Theme.attention
+        case .running: Theme.accentText
+        case .waiting: Theme.attention
         }
     }
 
@@ -566,7 +567,8 @@ struct PlanStatePill: View {
         case .done: Tone.success.mark.opacity(0.1)
         case .pending: Theme.fill
         case .failed: Theme.dangerSurface
-        default: Theme.attentionSurface
+        case .running: Theme.accentSurface
+        case .waiting: Theme.attentionSurface
         }
     }
 }

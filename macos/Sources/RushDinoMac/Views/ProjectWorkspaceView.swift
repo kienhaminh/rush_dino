@@ -241,7 +241,8 @@ private struct ProjectManagerState {
     var tone: Tone {
         switch state {
         case "failed": .danger
-        case "initializing", "pending": .attention
+        case "initializing": .live
+        case "pending": .attention
         default: .neutral
         }
     }

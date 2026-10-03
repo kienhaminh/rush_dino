@@ -428,7 +428,7 @@ private struct RunPanel: View {
             } label: {
                 Label("Run", systemImage: "play")
             }
-            .buttonStyle(.labPill)
+            .buttonStyle(.primary)
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(!canRun)
             .hoverHint("Run (⌘↩)")
