@@ -92,6 +92,8 @@ Run `node scripts/export-brand-assets.mjs` from the repository root to export th
 
 Concept renders (`concepts/`) and the Pocket Rex motion library (`animations/`) are local working folders and are not tracked in git.
 
+In the app, Pocket Rex moves as a flat vector head drawn to the same rules as the teammates' avatars: `mascot/pocket-rex.svg` (rest), `mascot/pocket-rex.lottie.json` (5-second loop: a ready-to-rush lean, a hop with happy eyes, a brow flick, a wiggle, a double blink and a nod) and `mascot/pocket-rex.character.json`. `python3 scripts/mascot-avatar.py` writes all three and `macos/Sources/RushDinoMac/MascotLottie.swift`, which bundles the loop into the app; change the drawing there, never by hand. The app plays it above the Main chat greeting and in the empty team page.
+
 The logo follows these rules:
 
 - **Palette:**
@@ -199,7 +201,7 @@ The landing page may go further than the app, within these limits.
   - One colour per heading, never a text gradient, and no small caps labels above headings.
 - **Illustrations:**
   - Each feature slide is one large product scene built in HTML and SVG from the brand tokens, with its own physical metaphor: the plan graph, specimen cards for agents, a card catalogue for memory, an odometer for spend, a patch bay for providers, a ticket for approvals.
-  - A new workspace starts with five teammates, one per avatar: Triceratops (coral, eager, review), Stego (teal, curious, research), Bronto (gold, calm and dreamy, planning), Parasaur (violet, diligent, writing) and Ankylo (sky, eager, code). Rex (indigo, eager) manages every Project as its PM. Each keeps its colour and avatar everywhere. Main stays the outward identity.
+  - A new workspace starts with five teammates, one per avatar: Triceratops (coral, eager, review), Stego (teal, curious, research), Bronto (gold, calm and dreamy, planning), Parasaur (violet, diligent, writing) and Ankylo (sky, eager, code). Rex (indigo, eager) manages every Project as its PM. Each keeps its colour and avatar everywhere. Main stays the outward identity, shown as Pocket Rex.
   - Indigo means working. Amber means only one thing: waiting for the visitor. Green or red resolves a decision. `Soon` badges are neutral.
   - Mocks with sample data say so in plain words ("Sample job", "Sample memories").
   - Scenes leave the bottom-right corner clear for Rex.

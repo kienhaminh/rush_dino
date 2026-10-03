@@ -18,6 +18,9 @@ func herdRoundTrip(_ api: APIClient) async throws {
     guard initial.items.map(\.id).sorted() == starterTeam else {
         throw APIError(message: "herd: a fresh runtime lists \(initial.items.map(\.id)), not the five starter teammates")
     }
+    guard (try? LottieAnimation.from(data: Data(MascotLottie.json.utf8))) != nil else {
+        throw APIError(message: "herd: the bundled Pocket Rex mascot is not playable Lottie")
+    }
     var avatars: [String: Data] = [:]
     for id in starterTeam {
         guard let data = try await api.getAgentAvatar(id),

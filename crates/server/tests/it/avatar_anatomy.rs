@@ -25,7 +25,8 @@
 //!   hue or silhouette too close to another;
 //! - the check itself crashes (a missing eye, malformed keyframes) and the stack trace
 //!   replaces the findings it had already collected;
-//! - the embedded script is missing from the skill, or the design is not declared.
+//! - the embedded script is missing from the skill, or the design is not declared;
+//! - the app's mascot breaks the same rules, or the app bundles a stale copy of it.
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -869,6 +870,45 @@ fn starter_teammates_are_animated_for_their_temperament() {
             starter.temperament
         );
     }
+}
+
+/// Pocket Rex, the app's mascot, is drawn to the same rules as the teammates, and the app plays
+/// the same file the generator wrote.
+#[test]
+fn the_mascot_passes_the_avatar_check_and_ships_in_the_app() {
+    let bench = bench("mascot");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mascot = root.join("docs/brand/mascot");
+    let lottie = mascot.join("pocket-rex.lottie.json");
+    let spec = mascot.join("pocket-rex.character.json");
+    let svg = mascot.join("pocket-rex.svg");
+    let (code, report) = run(
+        &bench,
+        &lottie,
+        &[
+            "--spec",
+            spec.to_str().unwrap(),
+            "--svg",
+            svg.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(code, 0, "{report}");
+    assert!(
+        warnings(&report).is_empty() && issues(&report).is_empty(),
+        "{report}"
+    );
+    let swift =
+        fs::read_to_string(root.join("macos/Sources/RushDinoMac/MascotLottie.swift")).unwrap();
+    let source = fs::read_to_string(&lottie).unwrap();
+    assert!(
+        swift.contains(&format!("#\"{}\"#", source.trim())),
+        "MascotLottie.swift is stale; run python3 scripts/mascot-avatar.py"
+    );
+    fs::write(
+        bench.dir.join("report.json"),
+        serde_json::to_string_pretty(&report).unwrap(),
+    )
+    .unwrap();
 }
 
 #[test]

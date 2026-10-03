@@ -91,7 +91,7 @@ struct ControlsGallery: View {
                         )
                         .frame(width: 360)
                         VStack(alignment: .leading, spacing: 12) {
-                            DinoAvatar(size: 56)
+                            MascotAvatar(size: 56)
                             Button("Add member", systemImage: "plus") {}.buttonStyle(.primary)
                             Text("A link to the trace").foregroundStyle(Theme.accentText)
                         }

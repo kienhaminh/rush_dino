@@ -278,6 +278,7 @@ private struct EmptyChatState: View {
     var body: some View {
         VStack(spacing: compact ? 16 : 24) {
             VStack(spacing: compact ? 4 : 8) {
+                MascotAvatar(size: compact ? 56 : 88)
                 Text(greeting)
                     .font(.system(size: compact ? Theme.headline : Theme.title + 6, weight: .semibold))
                 Text("What can I help you with today?")

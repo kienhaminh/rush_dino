@@ -185,7 +185,7 @@ struct AgentsView: View {
 
     private var emptyHerd: some View {
         VStack(spacing: 12) {
-            DinoAvatar(size: 64)
+            MascotAvatar(size: 72)
             Text("Your team starts here")
                 .font(.system(size: Theme.headline, weight: .semibold))
             Text("Add a member with its own instructions, tools, and skills.")
