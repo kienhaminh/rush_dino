@@ -61,6 +61,8 @@ pub struct LearningEvidence {
     pub source_text: String,
     pub trace_id: Option<String>,
     pub source_truncated: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

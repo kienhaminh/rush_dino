@@ -10,6 +10,7 @@ mod agent_team;
 mod antigravity_images;
 mod avatar_anatomy;
 mod background_actions;
+mod background_learning;
 mod benchmark_suites;
 mod brain;
 mod bundled_skills;

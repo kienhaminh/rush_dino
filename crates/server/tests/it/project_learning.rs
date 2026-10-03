@@ -15,10 +15,19 @@ use crate::support::{self, server::write_artifact, signed, signed::Signed};
 
 use std::{
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
 };
 
-use axum::{extract::State, routing::post, Json, Router};
+use axum::{
+    extract::State,
+    http::StatusCode as HttpStatus,
+    response::{IntoResponse, Response},
+    routing::post,
+    Json, Router,
+};
 use reqwest::{Method, StatusCode};
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
@@ -41,6 +50,7 @@ type Requests = Arc<Mutex<Vec<Value>>>;
 pub(super) struct Mock {
     pub(super) requests: Requests,
     pub(super) content: Arc<Mutex<String>>,
+    pub(super) failing: Arc<AtomicBool>,
     entered: Option<Arc<Notify>>,
     release: Option<Arc<Notify>>,
 }
@@ -50,6 +60,7 @@ impl Mock {
         Self {
             requests: Arc::default(),
             content: Arc::new(Mutex::new(content)),
+            failing: Arc::default(),
             entered: None,
             release: None,
         }
@@ -105,8 +116,11 @@ fn fixture_findings() -> Value {
     ]})
 }
 
-async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> String {
+async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Response {
     mock.requests.lock().unwrap().push(body);
+    if mock.failing.load(Ordering::Relaxed) {
+        return (HttpStatus::TOO_MANY_REQUESTS, "slow down").into_response();
+    }
     let gate = mock.entered.clone().zip(mock.release.clone());
     if let Some((entered, release)) = gate {
         entered.notify_one();
@@ -116,7 +130,7 @@ async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Strin
     let chunk =
         json!({"choices": [{"index": 0, "delta": {"content": content}, "finish_reason": "stop"}]});
     let usage = json!({"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150}});
-    format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
+    format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n").into_response()
 }
 
 fn test_config(home: &Path, llm: &str) -> AppConfig {
