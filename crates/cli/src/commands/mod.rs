@@ -1,8 +1,5 @@
-pub mod agent;
 pub mod agents;
 pub mod approval;
-pub mod browser;
-pub mod config;
 pub mod configure;
 pub mod cron;
 pub mod doctor;
@@ -10,7 +7,6 @@ pub mod downgrade;
 pub mod health;
 pub mod init;
 pub mod kill_switch;
-pub mod memory;
 pub mod plan;
 pub mod release_updater;
 pub mod reset;
