@@ -31,7 +31,12 @@ _Avoid_: Persona, mood
 
 **Avatar**:
 The drawing (SVG) and 5-second looping animation (Lottie) of a dinosaur Agent, made by the `avatar` skill from the Agent's Temperament and checked by the skill's anatomy script.
+Its Lottie file is served at `GET /api/agents/:id/avatar.lottie.json` from `avatars/<name>.lottie.json` in the Agent's workspace, and the app plays it only while the Agent has work running.
 _Avoid_: Icon, profile picture
+
+**Starter team**:
+The six Agents a new workspace is created with, one for each reference Avatar: Rex (coordination), Triceratops (review), Stego (research), Bronto (planning), Parasaur (writing) and Ankylo (code). An existing workspace never receives them, and one the user removed stays removed.
+_Avoid_: Default agents, preset herd
 
 ### Planning
 

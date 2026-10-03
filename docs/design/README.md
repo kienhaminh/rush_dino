@@ -19,7 +19,7 @@ open docs/design/mock.html
 
 ## `dino-preview.html`
 
-The six avatar fixtures in `crates/server/tests/fixtures/avatar/` playing as Lottie: a card per dino with a Working / Idle switch, list rows at 44 px, size and speed controls, light and dark. It runs on lottie-web 5.13.0 in the browser only; the macOS app has no Lottie runtime yet.
+The six avatar fixtures in `crates/common/templates/avatars/` playing as Lottie: a card per dino with a Working / Idle switch, list rows at 44 px, size and speed controls, light and dark. It runs on lottie-web 5.13.0 in the browser; the macOS app plays the same files with lottie-ios.
 
 ```bash
 open docs/design/dino-preview.html

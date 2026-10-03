@@ -361,10 +361,10 @@ fn desktop_agents_surface_is_team_hq_not_raw_json_inspector() {
         .expect("ResourceListView.swift");
 
     let sections = models
-        .split_once("public static let sections: [Destination] = [")
+        .split_once("public static let workspaceSections: [Destination] = [")
         .and_then(|(_, rest)| rest.split_once(']'))
         .map(|(list, _)| list)
-        .expect("Destination.sections");
+        .expect("Destination.workspaceSections");
     assert!(
         sections.contains(".agents,"),
         "Agents must be a first-class sidebar destination"

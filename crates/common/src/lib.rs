@@ -15,6 +15,7 @@ pub mod rich_content;
 pub mod service_usage;
 pub mod skill_format;
 pub mod skills;
+pub mod starter_team;
 pub mod templates;
 
 pub use config::{

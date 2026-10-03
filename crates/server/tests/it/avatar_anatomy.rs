@@ -28,7 +28,7 @@ use std::{
     process::Command,
 };
 
-use rushdino_common::skills::EMBEDDED_SKILL_FILES;
+use rushdino_common::{skills::EMBEDDED_SKILL_FILES, starter_team::STARTER_TEAM};
 use serde_json::{json, Value};
 
 const SPECIES: [(&str, &str, Option<&str>); 6] = [
@@ -62,7 +62,7 @@ fn bench(name: &str) -> Bench {
 
 fn fixture_path(id: &str, extension: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/avatar")
+        .join("../common/templates/avatars")
         .join(format!("{id}.{extension}"))
 }
 
@@ -748,6 +748,46 @@ fn warnings(report: &Value) -> Vec<(String, String)> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Each starter teammate is given the temperament its avatar is animated for, so the personality
+/// in its prompt and the one on screen are the same.
+#[test]
+fn starter_teammates_are_animated_for_their_temperament() {
+    let bench = bench("starter_team");
+    let species = [
+        "rex",
+        "triceratops",
+        "stego",
+        "sauropod",
+        "parasaur",
+        "ankylo",
+    ];
+    for (starter, species) in STARTER_TEAM.iter().zip(species) {
+        let lottie = bench.dir.join(format!("{}.lottie.json", starter.name));
+        let svg = bench.dir.join(format!("{}.svg", starter.name));
+        fs::write(&lottie, starter.lottie).unwrap();
+        fs::write(&svg, starter.svg).unwrap();
+        let (code, report) = run(
+            &bench,
+            &lottie,
+            &[
+                "--species",
+                species,
+                "--svg",
+                svg.to_str().unwrap(),
+                "--trait",
+                starter.temperament,
+            ],
+        );
+        assert_eq!(code, 0, "{}: {report}", starter.name);
+        assert!(
+            warnings(&report).is_empty() && issues(&report).is_empty(),
+            "{} should match {}: {report}",
+            starter.name,
+            starter.temperament
+        );
+    }
 }
 
 #[test]

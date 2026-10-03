@@ -30,10 +30,23 @@ pub fn default_home_dir() -> PathBuf {
     canonical_home_dir()
 }
 
+/// Prepares the home directory the app and the CLI use.
 pub fn ensure_rushdino_dir() -> Result<PathBuf> {
     let home = canonical_home_dir();
-    ensure_rushdino_dir_at(&home)?;
+    ensure_app_home(&home)?;
     Ok(home)
+}
+
+/// Prepares `home` as [`ensure_rushdino_dir_at`] does, and gives a brand-new home the starter
+/// team. A home that already has a config file never receives it, so an existing workspace is
+/// unchanged and a teammate removed later stays removed.
+pub fn ensure_app_home(home: &Path) -> Result<()> {
+    let new_home = !home.join("config.toml").exists();
+    ensure_rushdino_dir_at(home)?;
+    if new_home {
+        crate::starter_team::seed(home)?;
+    }
+    Ok(())
 }
 
 pub fn ensure_rushdino_dir_at(home: &Path) -> Result<()> {

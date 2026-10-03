@@ -9,7 +9,7 @@ allowed-tools: read glob agent_team agent_delete spawn_agents delegate
 
 # Generate a dinosaur teammate
 
-Main is the outward identity and coordinates The Herd. Start with the current agent index: reuse a suitable member instead of creating a duplicate. An empty herd is valid. Generate only the members needed for the user's request; there is no fixed roster or role grouping.
+Main is the outward identity and coordinates The Herd. Start with the current agent index: reuse a suitable member instead of creating a duplicate. A new workspace starts with six members, Rex (coordination), Triceratops (review), Stego (research), Bronto (planning), Parasaur (writing) and Ankylo (code); older workspaces and members the user removed may have none, and an empty herd is valid. Generate only the members needed for the user's request.
 
 ## Shape the member
 

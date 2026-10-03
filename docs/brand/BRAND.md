@@ -60,7 +60,7 @@ Components use semantic tokens only. Each token has a dark and a light value:
 | `danger`, `dangerSurface` | Failures, destructive actions |
 | `syntaxKeyword`, `syntaxString`, `syntaxNumber` | Code highlighting |
 
-The macOS app overrides the neutral tokens with `nativeSemantic` in `tokens.json` and adds `chrome`. It draws the window in three layers: `chrome` (the window frame and the sidebar), `canvas` (the content panel, inset 4 pt from the window edge with 12 pt corners) and `surface` (cards on that panel). Every token that `nativeSemantic` leaves out keeps its `semantic` value. The web uses `semantic` only.
+The macOS app overrides the neutral tokens with `nativeSemantic` in `tokens.json` and adds `chrome`. It draws the window in three layers: `chrome` (the window frame and the sidebar), `canvas` (the content panel, inset 4 pt from the window edge with 16 pt corners inside a compact-toolbar window) and `surface` (cards on that panel). Every token that `nativeSemantic` leaves out keeps its `semantic` value. The web uses `semantic` only.
 
 ### 2.3 Contrast targets
 
@@ -199,7 +199,7 @@ The landing page may go further than the app, within these limits.
   - One colour per heading, never a text gradient, and no small caps labels above headings.
 - **Illustrations:**
   - Each feature slide is one large product scene built in HTML and SVG from the brand tokens, with its own physical metaphor: the plan graph, specimen cards for agents, a card catalogue for memory, an odometer for spend, a patch bay for providers, a ticket for approvals.
-  - Sample agents are a herd of dinosaurs led by Rex, named after their species and shown as "name, job" (Ptera, research; Para, writing; Bronto, planning; Anky, code; Tri, review). Each keeps one colour and monogram everywhere (teal, rose, sky, indigo, grey). Only Rex has mascot art; the others are cued by monogram, colour and footprints until their art exists.
+  - A new workspace starts with six teammates, one per avatar: Rex (indigo, eager, coordination), Triceratops (coral, eager, review), Stego (teal, curious, research), Bronto (gold, calm and dreamy, planning), Parasaur (violet, diligent, writing) and Ankylo (sky, eager, code). Each keeps its colour and avatar everywhere. Main stays the outward identity; Rex coordinates steps but leads no one.
   - Indigo means working. Amber means only one thing: waiting for the visitor. Green or red resolves a decision. `Soon` badges are neutral.
   - Mocks with sample data say so in plain words ("Sample job", "Sample memories").
   - Scenes leave the bottom-right corner clear for Rex.

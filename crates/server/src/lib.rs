@@ -250,6 +250,10 @@ pub async fn build_app_with_state(
         )
         .route("/api/agents/:id/resume", post(routes::agents::resume_agent))
         .route(
+            "/api/agents/:id/avatar.lottie.json",
+            get(routes::agents::get_agent_avatar),
+        )
+        .route(
             "/api/agents/:id/runtime",
             get(routes::agents::get_agent_runtime),
         )
