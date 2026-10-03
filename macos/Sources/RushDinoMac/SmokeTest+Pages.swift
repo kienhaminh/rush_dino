@@ -122,7 +122,17 @@ private func renderSeededScenes(_ output: URL) throws {
     telegramFull.agentChatVisible = false
     telegramFull.settings = telegram.settings
 
-    let scenes: [(String, PageScheme, AnyView, NSSize)] = [
+    let projectScenes: [(String, PageScheme, AnyView, NSSize)] = try ProjectTab.allCases.flatMap { tab in
+        try [PageScheme.light, .dark].map { scheme in
+            (
+                "project-\(tab.rawValue.lowercased())", scheme,
+                AnyView(RootView(store: try ProjectFixtures.store()).environment(\.projectPreviewTab, tab)),
+                pageSize
+            )
+        }
+    }
+
+    let scenes: [(String, PageScheme, AnyView, NSSize)] = projectScenes + [
         ("chat-approval", .light, AnyView(RootView(store: chat)), pageSize),
         ("plans-running", .light, AnyView(RootView(store: plans)), pageSize),
         ("herd-docked-chat", .dark, AnyView(RootView(store: herd).defaultAppStorage(defaults)), pageSize),
