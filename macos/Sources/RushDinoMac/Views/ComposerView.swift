@@ -69,6 +69,7 @@ struct ComposerView: View {
                     .scrollContentBackground(.hidden)
                     .scrollIndicators(.never)
                     .focused(focused)
+                    .focusEffectDisabled()
                     .disabled(store.dictationController.isActive)
                     .onKeyPress(.return, phases: .down) { press in
                         handleReturn(press)
@@ -77,6 +78,8 @@ struct ComposerView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .font(.system(size: 14))
+            .padding(.leading, 1)
+            .padding(.top, 6)
             .padding(.trailing, 8)
 
             if let status = store.dictationController.phase.statusMessage {
@@ -104,21 +107,15 @@ struct ComposerView: View {
                 dictationButton
                 sendButton
             }
-            .padding(.top, 12)
-            .padding(.leading, -8)
+            .padding(.top, 8)
+            .padding(.leading, -2)
         }
-        .padding(.top, 14)
-        .padding(.leading, 18)
-        .padding(.trailing, 10)
-        .padding(.bottom, 10)
+        .padding(8)
         .background(Theme.surface, in: shape)
         .overlay {
-            shape.strokeBorder(
-                focused.wrappedValue ? Theme.accent.opacity(0.65) : Theme.borderStrong,
-                lineWidth: focused.wrappedValue ? 1.5 : 1
-            )
+            shape.strokeBorder(focused.wrappedValue ? Theme.accent.opacity(0.7) : Theme.borderStrong, lineWidth: 1)
         }
-        .shadow(color: .black.opacity(0.06), radius: 12, y: 8)
+        .shadow(color: .black.opacity(0.05), radius: 10, y: 6)
     }
 
     /// + menu: attach context (skill trigger, file path) into the text.
