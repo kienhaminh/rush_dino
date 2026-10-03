@@ -110,7 +110,7 @@ impl ProviderService {
         }
     }
 
-    /// Subscription/OAuth auth: calls are metered in tokens, not USD.
+    /// Subscription/OAuth auth: calls cost nothing per call, so no spend cap applies.
     pub fn subscription_auth(&self) -> bool {
         match self {
             Self::Ollama(_) => false,

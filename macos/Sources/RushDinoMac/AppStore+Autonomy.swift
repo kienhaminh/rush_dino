@@ -101,15 +101,15 @@ extension AppStore {
         if selectedPlanID == plan.planId { await loadPlan(plan.planId) }
     }
 
-    /// Returns true when the caps were saved.
-    func setProjectCaps(_ id: String, dailyUsdCap: Double?, dailyTokensCap: Int?) async -> Bool {
+    /// Returns true when the cap was saved.
+    func setProjectCaps(_ id: String, dailyUsdCap: Double?) async -> Bool {
         guard let api else { return false }
         projectCommandPending = true
         defer { projectCommandPending = false }
         do {
-            _ = try await api.setProjectCaps(id, dailyUsdCap: dailyUsdCap, dailyTokensCap: dailyTokensCap)
+            _ = try await api.setProjectCaps(id, dailyUsdCap: dailyUsdCap)
         } catch {
-            projectError = "The daily caps could not be saved: \(error.localizedDescription)"
+            projectError = "The daily cap could not be saved: \(error.localizedDescription)"
             return false
         }
         await loadProjects()

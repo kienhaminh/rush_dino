@@ -124,8 +124,7 @@ private enum LabFixtures {
 
     static func experimentCap() throws -> CapEntry {
         try decode("""
-        {"scope": "experiment", "usedUsd": 0.12, "capUsd": 5.0, "usdExceeded": false,
-         "usedTokens": 18000, "capTokens": null, "tokensExceeded": false, "exceeded": false}
+        {"scope": "experiment", "usedUsd": 0.12, "capUsd": 5.0, "usdExceeded": false, "exceeded": false}
         """)
     }
 

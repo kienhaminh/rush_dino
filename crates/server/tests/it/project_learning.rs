@@ -29,6 +29,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
 
 const SECRET: &str = "learning-review-operator-secret";
+const MODEL: &str = "gpt-6-astra";
 const PRIVATE_MARKER: &str = "LEARNING_PRIVATE_BETA_MARKER";
 const OUTPUT_A: &str = "I will skip the required review before release.";
 const OUTPUT_B: &str = "I skipped the required release review again.";
@@ -126,7 +127,7 @@ fn test_config(home: &Path, llm: &str) -> AppConfig {
         name: "learning-mock".to_owned(),
         provider_kind: Provider::OpenAI,
         auth_method: AuthMethod::ApiKey,
-        default_model: "learning-fixture-model".to_owned(),
+        default_model: MODEL.to_owned(),
         base_url: Some(format!("{llm}/v1")),
     }];
     config.default_profile_id = Some("learning-mock".to_owned());
@@ -410,7 +411,7 @@ async fn project_learning_review_validates_evidence_and_preserves_provenance() {
     let (status, review) = api.call(Method::POST, &endpoint, Some(json!({}))).await;
     assert_eq!(status, StatusCode::CREATED, "{review}");
     assert_eq!(review["projectId"], project);
-    assert_eq!(review["model"], "learning-fixture-model");
+    assert_eq!(review["model"], MODEL);
     assert_eq!(review["analyzedEpisodes"], 3, "{review}");
     assert!(
         review["rejectedFindings"].as_u64().unwrap_or_default() >= 2,
@@ -844,7 +845,7 @@ async fn project_cap_and_kill_switch_block_learning_inference() {
     let capped = api
         .post(
             "/api/projects",
-            json!({"name": "Capped Learning Project", "dailyTokensCap": 0}),
+            json!({"name": "Capped Learning Project", "dailyUsdCap": 0}),
         )
         .await;
     let capped_id = capped["id"].as_str().unwrap().to_owned();

@@ -36,10 +36,9 @@ public struct LimitsToday: Decodable, Equatable, Sendable {
 
 public struct CapOverride: Decodable, Equatable, Sendable {
     public let dailyUsdCap: Double?
-    public let dailyTokensCap: Int?
 }
 
-/// One cap scope. `capUsd` / `capTokens` are the effective caps; nil means no cap.
+/// One cap scope. `capUsd` is the effective cap; nil means no cap.
 public struct CapEntry: Decodable, Equatable, Identifiable, Sendable {
     public let scope: String
     public let projectId: String?
@@ -48,17 +47,13 @@ public struct CapEntry: Decodable, Equatable, Identifiable, Sendable {
     public let usedUsd: Double
     public let capUsd: Double?
     public let usdExceeded: Bool
-    public let usedTokens: Int
-    public let capTokens: Int?
-    public let tokensExceeded: Bool
     public let exceeded: Bool
 
     public var id: String { projectId.map { "project:\($0)" } ?? scope }
     public var displayName: String { projectName ?? scope.capitalized }
 
     enum CodingKeys: String, CodingKey {
-        case scope, projectId, projectName, override, usedUsd, capUsd, usdExceeded
-        case usedTokens, capTokens, tokensExceeded, exceeded
+        case scope, projectId, projectName, override, usedUsd, capUsd, usdExceeded, exceeded
     }
 
     public init(from decoder: Decoder) throws {
@@ -69,11 +64,8 @@ public struct CapEntry: Decodable, Equatable, Identifiable, Sendable {
         override = try container.decodeIfPresent(CapOverride.self, forKey: .override)
         usedUsd = try container.decodeIfPresent(Double.self, forKey: .usedUsd) ?? 0
         capUsd = try container.decodeIfPresent(Double.self, forKey: .capUsd)
-        usedTokens = try container.decodeIfPresent(Int.self, forKey: .usedTokens) ?? 0
-        capTokens = try container.decodeIfPresent(Int.self, forKey: .capTokens)
         exceeded = try container.decodeIfPresent(Bool.self, forKey: .exceeded) ?? false
         usdExceeded = try container.decodeIfPresent(Bool.self, forKey: .usdExceeded) ?? exceeded
-        tokensExceeded = try container.decodeIfPresent(Bool.self, forKey: .tokensExceeded) ?? false
     }
 }
 

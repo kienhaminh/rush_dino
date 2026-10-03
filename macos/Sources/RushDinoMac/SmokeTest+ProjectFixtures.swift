@@ -38,7 +38,7 @@ enum ProjectFixtures {
            {"id": "f2", "projectId": "\(projectID)", "path": "\(NSHomeDirectory())/Code/RushDino/docs", "name": "Documentation", "createdAt": "2026-09-20T09:01:00Z"}
          ],
          "createdAt": "2026-09-20T09:00:00Z", "updatedAt": "2026-10-01T09:00:00Z",
-         "dailyUsdCap": 10, "dailyTokensCap": 250000, "pmAgentId": "pm-rushdino", "pmState": "ready"}
+         "dailyUsdCap": 10, "pmAgentId": "pm-rushdino", "pmState": "ready"}
         """)
         let plans: [PlanSummary] = try decode("""
         [
@@ -116,7 +116,7 @@ enum ProjectFixtures {
         try decode("""
         {"day": "2026-10-03", "spentUsd": 2.45, "heldUsd": 0, "usedUsd": 2.45,
          "caps": [{"scope": "project", "projectId": "\(projectID)", "projectName": "RushDino",
-                   "usedUsd": 2.45, "capUsd": 10, "usedTokens": 41000, "capTokens": 250000}]}
+                   "usedUsd": 2.45, "capUsd": 10}]}
         """)
     }
 

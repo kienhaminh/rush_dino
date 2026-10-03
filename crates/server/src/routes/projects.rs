@@ -25,7 +25,6 @@ pub struct ProjectSummary {
     pub pm_agent_id: Option<String>,
     pub pm_state: Option<String>,
     pub daily_usd_cap: Option<f64>,
-    pub daily_tokens_cap: Option<i64>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -77,7 +76,7 @@ pub async fn list_projects(State(state): State<AppState>) -> Result<Json<Value>>
     let pool = state.pool();
     let rows = sqlx::query(
         "SELECT p.id, p.name, p.description, p.path, p.created_at, p.updated_at,
-                COUNT(pw.work_id) as workflow_count, l.daily_usd, l.daily_tokens, m.agent_id AS pm_agent_id, m.state AS pm_state
+                COUNT(pw.work_id) as workflow_count, l.daily_usd, m.agent_id AS pm_agent_id, m.state AS pm_state
          FROM projects p
          LEFT JOIN project_workflows pw ON pw.project_id = p.id
          LEFT JOIN project_limits l ON l.project_id = p.id
@@ -99,7 +98,6 @@ pub async fn list_projects(State(state): State<AppState>) -> Result<Json<Value>>
             pm_agent_id: r.get("pm_agent_id"),
             pm_state: r.get("pm_state"),
             daily_usd_cap: r.get("daily_usd"),
-            daily_tokens_cap: r.get("daily_tokens"),
             created_at: r.get("created_at"),
             updated_at: r.get("updated_at"),
         })
@@ -162,8 +160,7 @@ pub async fn create_project(
         .await;
     }
 
-    let (daily_usd_cap, daily_tokens_cap) =
-        project_limits::store(pool.as_ref(), &id, &payload.caps).await?;
+    let daily_usd_cap = project_limits::store(pool.as_ref(), &id, &payload.caps).await?;
     let pm = project_team(&state).ensure_pm(&id).await?;
     let item = ProjectSummary {
         id,
@@ -174,7 +171,6 @@ pub async fn create_project(
         pm_agent_id: Some(pm.agent_id),
         pm_state: Some(pm.state),
         daily_usd_cap,
-        daily_tokens_cap,
         created_at: now.clone(),
         updated_at: now,
     };
@@ -221,7 +217,7 @@ pub async fn get_project(
         })
         .collect();
 
-    let (daily_usd_cap, daily_tokens_cap) = project_limits::load(pool.as_ref(), &id).await?;
+    let daily_usd_cap = project_limits::load(pool.as_ref(), &id).await?;
     let pm = project_team(&state).pm(&id).await?;
     let project = json!({
         "id": row.get::<String, _>("id"),
@@ -232,7 +228,6 @@ pub async fn get_project(
         "pmAgentId": pm.as_ref().map(|p| &p.agent_id),
         "pmState": pm.as_ref().map(|p| &p.state),
         "dailyUsdCap": daily_usd_cap,
-        "dailyTokensCap": daily_tokens_cap,
         "folders": folders,
         "createdAt": row.get::<String, _>("created_at"),
         "updatedAt": row.get::<String, _>("updated_at"),
@@ -455,8 +450,7 @@ pub async fn update_project(
         .await;
     }
 
-    let (daily_usd_cap, daily_tokens_cap) =
-        project_limits::store(pool.as_ref(), &id, &payload.caps).await?;
+    let daily_usd_cap = project_limits::store(pool.as_ref(), &id, &payload.caps).await?;
     let pm = project_team(&state).pm(&id).await?;
     Ok(Json(ProjectSummary {
         id,
@@ -467,7 +461,6 @@ pub async fn update_project(
         pm_agent_id: pm.as_ref().map(|p| p.agent_id.clone()),
         pm_state: pm.map(|p| p.state),
         daily_usd_cap,
-        daily_tokens_cap,
         created_at,
         updated_at: now,
     }))

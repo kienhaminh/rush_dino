@@ -189,8 +189,7 @@ enum WorkspaceFixtures {
     static func limits(spent: Double) throws -> LimitsToday {
         try decode("""
         {"day": "2026-10-03", "spentUsd": \(spent), "heldUsd": 0, "usedUsd": \(spent),
-         "caps": [{"scope": "global", "usedUsd": \(spent), "capUsd": 20, "usdExceeded": \(spent >= 20),
-                   "usedTokens": 0, "tokensExceeded": false, "exceeded": \(spent >= 20)}]}
+         "caps": [{"scope": "global", "usedUsd": \(spent), "capUsd": 20, "usdExceeded": \(spent >= 20), "exceeded": \(spent >= 20)}]}
         """)
     }
 

@@ -304,11 +304,10 @@ public final class APIClient: Sendable {
         return try JSONDecoder().decode(AgentSummary.self, from: data)
     }
 
-    /// Sets or clears (`nil`) both per-Project cap overrides.
-    public func setProjectCaps(_ id: String, dailyUsdCap: Double?, dailyTokensCap: Int?) async throws -> ProjectSummary {
+    /// Sets or clears (`nil`) the per-Project USD cap override.
+    public func setProjectCaps(_ id: String, dailyUsdCap: Double?) async throws -> ProjectSummary {
         let body: JSONValue = .object([
             "dailyUsdCap": dailyUsdCap.map { .number($0) } ?? .null,
-            "dailyTokensCap": dailyTokensCap.map { .number(Double($0)) } ?? .null,
         ])
         let data = try await request("PATCH", "/api/projects/\(Self.pathSegment(id))", body: try JSONEncoder().encode(body))
         return try JSONDecoder().decode(ProjectSummary.self, from: data)
