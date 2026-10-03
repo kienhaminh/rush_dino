@@ -1,0 +1,15 @@
+<!doctype html>
+<!-- Contact sheet of one avatar's frames: frames.html?id=05-parasaur-violet&f=0,92,93.5,94
+     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --allow-file-access-from-files --hide-scrollbars \
+       --window-size=1500,1450 --screenshot=sheet.png "file://$PWD/frames.html?id=01-rex-indigo&f=$(seq -s, 0 119)" -->
+<html><body style="margin:0;background:#fff">
+<div id="g" style="display:grid;grid-template-columns:repeat(12,120px);gap:4px;font:11px sans-serif"></div>
+<script src="lottie_svg.min.js"></script>
+<script src="dino-data.js"></script>
+<script>
+const q=new URLSearchParams(location.search);
+for(const f of q.get('f').split(',').filter(Boolean).map(Number)){
+  const c=document.createElement('div');c.innerHTML=`<div style="width:120px;height:120px"></div><div>f${f}</div>`;g.appendChild(c);
+  lottie.loadAnimation({container:c.firstChild,renderer:'svg',loop:false,autoplay:false,animationData:structuredClone(DINO_LOTTIE[q.get('id')])}).goToAndStop(f,true);
+}
+</script></body></html>

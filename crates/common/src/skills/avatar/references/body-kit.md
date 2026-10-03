@@ -55,7 +55,16 @@ Spots, stripes, freckles or a belly patch: up to six filled shapes named `mark-*
 
 - Style: round, tall oval, sleepy (a lid at 40% at rest), beady (small and close), wide-set, big and shiny. Pupils are about half the eye width and 55-60% of its height, offset up and toward the gaze; the glint sits up-left of the pupil.
 - The check accepts eye spacing 28-100 px, radii 8-36 by 10-46, and an eye row 28-72% of the way down the head. A design outside these declares its own ranges in `body.eyes`.
-- Brows: none or two, never one. Their slope is part of the rest face: inner ends lowered reads angry or stern, inner ends raised reads worried or shy, one up reads curious or mischievous, and that only works against a second brow at rest. A lone brow looks like a missing one (`S6`).
+- Brows: always two (`S1` fails a face without them; a design that truly has none lists `brow-left` and `brow-right` in `body.omit`). Their slope is part of the rest face, so pick it from the trait: inner ends lowered reads angry or stern, inner ends raised reads worried or shy, one up reads curious or mischievous, and that only works against a second brow at rest. A lone brow looks like a missing one (`S6`).
+
+## Face layout
+
+The face is judged twice: as a whole, and part by part at every half frame (the `L` checks).
+
+- **As a whole.** The eyes, brows, nostrils and mouth form one block centred on the head (within 6% of its width, `L9`). Each eye white keeps at least 4 px of head around it, at least 3 px of head separates the two eyes, and the rest mouth is no wider than the distance between the eye centres.
+- **Brows.** At least 2 px of head shows between the brow stroke (half its width counted) and either eye white at every frame, including when the brows lower for a glare or the eyes widen (`L1`). At least 40% of a brow lies over its own eye, the part over the eye sits above the top of the eye, and no higher than 80% of the eye's height above it (`L2`). The lid is drawn over the brows, so a brow that dips into the eye is cut by the lid when it closes (`L4`).
+- **Eyes.** Both pupils look the same way (`L7`, a warning); a glance moves both. The whole pupil stays inside its eye white: the lid covers only the white, so a pupil that pokes out shows as a dark sliver on a closed eye. Each glint sits inside its pupil, both on the same side.
+- **Nostrils, mouth, cheeks.** At least 1.5 px of head separates the nostrils and the mouth (`smile`, and `mouth` while open) from the eyes and from each other at every frame. A cheek (`blush-*`) may touch an eye but not overlap it by more than 1 px, and never sits on the mouth or the nostrils (`L8`).
 
 ## Palette
 
@@ -127,9 +136,9 @@ Passed to the checker with `--species NAME`; they need no character file.
 
 | Name | Hue | Head id | Accessories |
 |---|---|---|---|
-| rex | 239 | `head` | `crest-left`, `crest-center`, `crest-right` |
+| rex | 239 | `head` | `crest-left`, `crest-center`, `crest-right`, brows |
 | triceratops | 5 | `frill-head` | `horn-left`, `horn-right`, `horn-center`, brows |
 | stego | 173 | `head` | `plate-left`, `plate-center`, `plate-right`, `brow-left`, `brow-right` |
-| sauropod | 43 | `head` | none; large low pupils |
-| parasaur | 262 | `head` | `crest`, `side-plate-upper`, `side-plate-middle` |
+| sauropod | 43 | `head` | none; large low pupils, brows |
+| parasaur | 262 | `head` | `crest`, `side-plate-upper`, `side-plate-middle`, brows |
 | ankylo | 210 | `head` | `cheek-spike-left`, `cheek-spike-right`, brows |

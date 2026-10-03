@@ -11,6 +11,10 @@
 //!   wrong colour, or the wrong count for its species;
 //! - eyes drift off the head or level, a pupil leaves its eye, a face part
 //!   leaves the head, an eye is squashed to a slit instead of covered by a lid;
+//! - the face layout breaks: a brow touches an eye or sits over the wrong one, a
+//!   lid covers a brow, a sparsely keyed lid turns into a blob mid-blink, the
+//!   closed-eye line shows on an open eye, a pupil pokes out of its eye, nostrils,
+//!   mouth or cheeks run into the eyes or each other;
 //! - the head loses its volume, a colour animates, an emote covers an eye;
 //! - the loop does not close;
 //! - a character the skill has never seen (renamed accessories, its own emote
@@ -232,6 +236,27 @@ fn nudge_path(root: &mut Value, group: &str, dx: f64) {
             vertex[0] = json!(vertex[0].as_f64().unwrap() + dx);
         }
     }
+}
+
+/// Keeps only the rest and first fully closed keys of a lid, the sparse keying that turns a blink into a blob.
+fn sparse_blink(root: &mut Value, lid: &str) {
+    let items = find_mut(root, lid).unwrap()["it"].as_array_mut().unwrap();
+    let keys = items.iter_mut().find(|i| i["ty"] == "sh").unwrap()["ks"]["k"]
+        .as_array_mut()
+        .unwrap();
+    let closed = keys
+        .iter()
+        .position(|k| {
+            let v = k["s"][0]["v"].as_array().unwrap();
+            v[0] == v[6] && v[0] != v[3]
+        })
+        .expect("the lid closes at least once");
+    let (first, shut, last) = (
+        keys[0].clone(),
+        keys[closed].clone(),
+        keys.last().unwrap().clone(),
+    );
+    *keys = vec![first, shut, last];
 }
 
 type Mutation = fn(&mut Value);
@@ -713,6 +738,55 @@ const CASES: &[Case] = &[
             );
         },
         expect: &[("F4", "pose.r")],
+    },
+    Case {
+        name: "stego brow pressed onto the eye",
+        id: "03-stego-teal",
+        species: "stego",
+        mutate: |d| shift(d, "brow-left", 0.0, 10.0),
+        expect: &[("L1", "brow-left"), ("L4", "lid-left")],
+    },
+    Case {
+        name: "stego brow drawn over the other eye",
+        id: "03-stego-teal",
+        species: "stego",
+        mutate: |d| shift(d, "brow-left", 70.0, -4.0),
+        expect: &[("L2", "brow-left")],
+    },
+    Case {
+        name: "rex blink keyed only at rest and closed",
+        id: "01-rex-indigo",
+        species: "rex",
+        mutate: |d| sparse_blink(d, "lid-left"),
+        expect: &[("L3", "lid-left")],
+    },
+    Case {
+        name: "parasaur closed-eye line on an open eye",
+        id: "05-parasaur-violet",
+        species: "parasaur",
+        mutate: |d| transform(d, "lash-left")["o"] = json!({"a": 0, "k": 100}),
+        expect: &[("L5", "lash-left")],
+    },
+    Case {
+        name: "parasaur pupil pokes out of the eye",
+        id: "05-parasaur-violet",
+        species: "parasaur",
+        mutate: |d| shift(d, "pupil-right", 14.0, 0.0),
+        expect: &[("L7", "pupil-right")],
+    },
+    Case {
+        name: "stego nostrils pushed into the eyes",
+        id: "03-stego-teal",
+        species: "stego",
+        mutate: |d| shift(d, "nostrils", 0.0, -12.0),
+        expect: &[("L8", "nostrils")],
+    },
+    Case {
+        name: "ankylo cheek on the eye",
+        id: "06-ankylo-sky",
+        species: "ankylo",
+        mutate: |d| shift(d, "blush-left", 0.0, -12.0),
+        expect: &[("L8", "blush-left")],
     },
 ];
 
@@ -1553,12 +1627,24 @@ fn brows_come_in_pairs() {
         );
     }
 
-    // A design without brows at all is fine.
+    // A face without brows is missing them, unless the design says it has none.
     let mut bare = fixture("03-stego-teal");
     remove_child(&mut bare, "face", "brow-left");
     remove_child(&mut bare, "face", "brow-right");
     let (code, report) = check(&bare);
-    assert_eq!(code, 0, "no brows is a choice, not a fault: {report}");
+    assert_eq!(code, 1, "a face without brows is missing them: {report}");
+    for brow in ["brow-left", "brow-right"] {
+        assert!(
+            issues(&report).contains(&("S1".into(), brow.into())),
+            "{brow} is named: {report}"
+        );
+    }
+    let mut browless = stego_character();
+    browless["body"]["omit"] = json!(["brow-left", "brow-right"]);
+    let spec = write_json(&bench, "browless.character.json", &browless);
+    let file = write_json(&bench, "steg.lottie.json", &bare);
+    let (code, report) = run(&bench, &file, &["--spec", spec.to_str().unwrap()]);
+    assert_eq!(code, 0, "a design that omits its brows passes: {report}");
 }
 
 #[test]

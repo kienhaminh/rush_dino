@@ -31,7 +31,8 @@ One group and one animated property:
 - **Anticipate, act, overshoot, settle.** How much is the trait: eager overshoots 15-20%, calm and stern about 0. Bake hops, nods and tilts through the damped follower below, with the omega and zeta the trait gives. Cap accessory swing at 12-16 degrees.
 - **Squash and stretch** keep volume: `sx` is about `10000 / sy`, within 10%. Scale about the base anchor so the chin stays planted.
 - **Gaze:** a glance takes 3 frames with 1-2 px overshoot; pupils travel at most a third of the eye radius; add 1.3 px of slow drift. How often and where is the trait: steady, scanning, darting or averted.
-- **Blink with a lid, never by squashing the eye.** The lid is a head-coloured cap clipped to the eye ellipse, coverage 0-1 from the top. A blink is close 2 frames, hold 1, open 2, and a closed-eye line (a shallow smile arc in ink) shows while coverage is 1. Half-lids for sleepy or glaring hold coverage 0.3-0.45; tilt the chord for a glare. Happy eyes are lids at 1 plus a `^` arc of stroke 7, faded in one frame before the lid finishes. A wink closes one lid only.
+- **Blink with a lid, never by squashing the eye.** The lid is a head-coloured cap clipped to the eye ellipse, coverage 0-1 from the top. A blink is close 2 frames, hold 1, open 2, and a closed-eye line (a shallow smile arc in ink) shows, on hold keys, only while coverage is at least 0.95 (`L5`), and always while the eye is fully covered (`L6`). Half-lids for sleepy or glaring hold coverage 0.3-0.45; tilt the chord for a glare. Happy eyes are lids held at 1 for as long as a `^` arc of stroke 7 shows; switch the arc on hold keys, never fade it over an opening lid. A wink closes one lid only.
+- **Widening keeps the layout.** An eye that widens, a mouth that opens or a cheek that appears must keep the face layout of `body-kit.md` at its biggest frame, not only at rest. Scale an eye from a point low in the eye when a nostril sits under it, keep a looking pupil inside its eye white (`L7`), and open the mouth below the nostrils (`L8`).
 - **Mouth** grows from its top edge (scale `[100,0]` to `[104,108]` to `[100,100]` over 7 frames) while the smile stroke fades out; the tongue sits inside.
 - **Emotes** live outside the head, at most 20 px, fully inside the margin. They pop `0 -> 118% -> 100%` in 7 frames, hold, shrink in 4, and drift 4-16 px. Name them `emote-<name>` or list them in `emotes`.
 - **Stagger.** Offset every beat by 3-9 frames from teammates' beats, and never reuse a teammate's signature beat.
@@ -104,10 +105,10 @@ function follow(target, w, z, sub = 8) { // target(f) -> number; w rad/frame, z 
 
 Inertia for accessories: feed the same follower with `-gain * (head angular acceleration)` and, for vertical hops, `side * gain * (-body acceleration)`, where `side` is -1 for a left part and +1 for a right part. Fade the last 8 frames to rest so frame 120 equals frame 0.
 
-Lid cap (eye ellipse `cx, cy, rx, ry`; coverage `c` from 0 to 1; `m` tilts the chord). Every frame returns the same 7 vertices so keyframes interpolate:
+Lid cap (eye ellipse `cx, cy, rx, ry`; coverage `c` from 0 to 1; `m` tilts the chord). Every call returns 7 vertices, but Lottie interpolates the vertices, not `c`: between an open lid (a point), a partial cap and a closed lid (the whole ellipse) the in-between frames are blobs and lenses, not lids. Ease `c` and `m` yourself and key the lid every half frame while it moves; drop a key only when interpolating its neighbours stays within 0.4 px of it, and never across a key at `c` 0 or 1. A lid that holds open or closed and then moves does the move in the 2 frames next to the other key.
 
 ```js
-function lid({ cx, cy, rx, ry }, c, m = 0, pad = 0.6) {
+function lid({ cx, cy, rx, ry }, c, m = 0, pad = 1.2) {
   rx += pad; ry += pad;
   const top = cy - ry, N = 6;
   if (c <= 0.002) return { c: true, v: Array(7).fill([cx, top]), i: Array(7).fill([0, 0]), o: Array(7).fill([0, 0]) };
