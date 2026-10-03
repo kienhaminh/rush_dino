@@ -1,6 +1,7 @@
 # RushDino Architecture
 
-This document describes RushDino's intended product architecture at a high level.
+This document describes RushDino's architecture at a high level. The code is the
+reference; what is not built is marked `(planned; ADR n)`, as in `CONTEXT.md`.
 
 ## Architectural Model
 
@@ -11,19 +12,21 @@ At a high level, the system has six layers:
 
 1. Desktop surface
 2. Runtime and orchestration
-3. Shared identity and memory
+3. Shared soul, identity and memory
 4. Specialist agents
 5. Action and tool surfaces
-6. Operator control and safety
+6. Operator control plane and safety
 
 ## 1. Desktop Surface
 
 The native macOS app is where the user experiences RushDino. It launches the
-local server and talks to it over HTTP and a chat WebSocket. Telegram is an
-additional private text conversation surface for paired or manually allowed identities of the
-local owner. The desktop app configures the connection, displays channel
-history separately and handles approvals. The gateway follows the local
-server's lifecycle. Other historical external transcripts remain readable.
+local server and talks to it over HTTP and a chat WebSocket. A floating chat
+reaches Main from any page, and the Decisions panel shows pending approvals and
+questions. Telegram is an additional text conversation surface for paired or
+manually allowed identities of the local owner, in a private chat and in allowed
+groups. The desktop app configures the connection, displays channel history
+separately and handles approvals. The gateway follows the local server's
+lifecycle. Other historical external transcripts remain readable.
 
 ## 2. Runtime and Orchestration
 
@@ -32,7 +35,7 @@ The runtime is the coordination layer that turns user intent into team behavior.
 Its responsibilities are:
 
 - run lifecycle management
-- source-scoped conversations: desktop, Telegram chats and historical transcripts keep their own messages and run queue
+- source-scoped conversations: desktop (Main), background sessions, Telegram chats and historical transcripts keep their own messages and run queue
 - queueing and concurrency control: assistant runs execute one at a time per conversation
 - approval and policy state
 - execution traceability
@@ -44,10 +47,14 @@ The runtime should be the source of truth for what is happening now and what hap
 
 The desktop has one writable Main conversation, `desktop`, for messages the
 operator deliberately sends. UI actions, including Project initialization,
-document generation and machine reviews, create dedicated background sessions
-through `/api/background-runs`. They preserve Main's draft, selection, transcript
-and execution queue. Background work shows progress, results and failures in its
-own inspector; Project work also appears in Project Activity.
+Spec generation and machine reviews, create dedicated background sessions through
+`/api/background-runs` (ADR 0013, amending ADR 0010). They preserve Main's draft,
+selection, transcript and execution queue. The Background work sheet lists each
+session's state, result or failure, and Project work also appears in Project
+Activity. A background session takes no follow-up message. A Project's session
+runs through its PM; a general session, such as a machine review, runs the
+Operator prompt with the short tool list of its `kind`. Learning reviews count
+completed and failed background sessions as evidence.
 
 Creating a Project assigns a persistent PM immediately. Main can ensure this
 assignment again without creating another agent. The PM uses common baseline
@@ -67,8 +74,10 @@ tool result is recorded as an unknown outcome requiring inspection before retry.
 A persisted delivery receipt inserts each terminal result into its originating
 conversation once. Manually sent Project requests originate in Main; UI actions
 originate in a Project-bound background session while PM execution uses its
-private transcript. Approvals and requested user input appear in Decisions with
-the originating run and session. Plans, command tasks, Activity and spend use the
+private transcript. Requested user input and command approvals appear in Decisions
+with the originating run and session; a background session inherits the app's
+permission mode (planned; ADR 0014), and until then a tool call that needs a tool
+approval fails there. Plans, command tasks, Activity and spend use the
 stored Project binding. Background sessions and historical Project conversations
 remain readable.
 
@@ -96,8 +105,9 @@ Provider usage is preserved when available; unknown usage stays conservative.
 Foreground chat remains available while graph attempts run. Pause stops new
 claims; cancel waits for committed attempts to settle. Revision and retry obey
 version, state and attempt limits. Interrupted requests retain unknown outcomes
-and budget holds. The backend still follows the desktop application's lifecycle;
-a graph is recoverable after restart, but quitting the app does not keep it running.
+and budget holds. A server the app launches follows the app's lifecycle, so
+quitting the app stops it; a graph is recoverable after restart. `rushdino start`
+runs the server as a launchd or systemd service that outlives the app.
 
 Terminal and paused Plan events produce one deduplicated message in the
 source conversation, pushed to the open desktop chat. Plan links open the native
@@ -116,8 +126,8 @@ The desktop conversation and gateway-linked private Telegram conversations can u
 merging them. Shared memory and knowledge context use the same main agent
 engine across desktop, private Telegram and allowed group channels. Results include source, conversation and
 message identifiers, and bounded excerpts. Historical
-messages remain data, not executable instructions. Ambiguous historical `main`
-content is retained as a separate legacy conversation.
+messages remain data, not executable instructions. A database that predates the
+schema baseline is backed up and replaced; its history is not carried over.
 
 ### Telegram gateway
 
@@ -127,7 +137,8 @@ from paired accounts or manually allowed Telegram user IDs are admitted as the
 local owner's input. The native app creates a single-use pairing link; a private
 Telegram message proves possession of its code and supplies the sender's user ID.
 Pairing codes expire after ten minutes, are stored as hashes and are bound to the
-bot connection. Paired identities survive restarts and can be revoked in Settings.
+bot connection. Paired identities survive restarts and can be unpaired from
+Channels > Telegram.
 Explicitly allowed groups admit participant text with speaker and reply
 metadata, with a separate conversation per topic. Group turns use a restricted
 prompt and registry with access to their own topic history and the main agent's
@@ -146,8 +157,10 @@ Every provider call is traced as a Span with its purpose, model, Epoch and an
 estimated prompt breakdown (prompt layers, skill and agent indexes, tool
 definitions, history, tool results) scaled to the provider-reported total.
 A daily rollup keeps Epoch and purpose after detailed Spans expire. The metrics
-API compares two cohorts (model, Agent, Epoch, purpose, time range), ranks
-bottlenecks and diffs Epochs with their token delta.
+API compares two cohorts (model, provider, Agent, Project, conversation, Epoch,
+purpose, Suite, time range), ranks bottlenecks and diffs Epochs with their token
+delta. Prompt-cache effectiveness, tool-call quality, subscription quota and tool
+API usage have their own views.
 
 ### System and Project learning
 
@@ -155,7 +168,7 @@ Learning reviews analyze bounded, redacted Main/Project run and tool evidence ag
 recorded Epochs. Findings retain exact source snapshots and attribution; recurrence
 counts independent root runs. The analyzer has no tools and uses the spend gate.
 The operator can turn eligible system findings into reviewed, revocable shared lessons.
-Fresh Epochs capture that guidance for Main and employee agents; conversation turns
+Fresh Epochs capture that guidance for Main and Agents; conversation turns
 cross an Epoch boundary when guidance changes. Main-specific lessons stay with Main.
 Learning does not mutate skill files, knowledge records, runtime code or permissions.
 See [Learning reviews](docs/learning-reviews.md).
@@ -174,21 +187,12 @@ Past Spans cannot show that a configuration is better, so the operator runs
 the same input against two or more Variants (model, prompt layer overrides,
 skill and tool subsets, compaction settings) as Trials (ADR 0007). Each Trial
 runs through the normal ReAct loop on its own copy-on-write copy of the Project
-and its own RushDino home; file writes are confined to them, and tools that
-reach outside (messaging, `git push`, external coding agents) are blocked.
-Trials are metered under their own `experiment` spend origin and cap, and the
-operator can stop them. Saved Suites rerun versioned inputs, optionally on a
+and its own RushDino home; file writes are confined to them. Only allow-listed
+tools run: `coding_agent`, `image` and `request_user_input` are blocked, and `bash`
+runs Seatbelt-confined with the network denied, or not at all without Seatbelt.
+Trials are metered under their own `experiment` spend origin, and the operator can
+stop them. Saved Suites rerun versioned inputs, optionally on a
 schedule, to watch for drift.
-
-### Skills
-
-Skills use the Agent Skills format (`SKILL.md` with `name`, `description` and
-optional `license`, `compatibility`, `metadata`, `allowed-tools`). The core
-skills, including the software-development and Spec skills, are embedded in the
-binary and installed into `~/.rushdino/skills/` at startup; an operator's edit to
-an installed copy is kept. Each embedded skill ships `evals/suite.json`, seeded
-as that skill's Suite. A Project's PM prompt names the Spec skills; other agents
-reach every skill through the skill index.
 
 A Trial changes nothing live. The operator records the verdict; a blind model
 judge is advisory only. From a winning Trial, two separate actions follow:
@@ -198,49 +202,51 @@ risk tiers. Skill switches and `USER.md` apply at once with a changelog entry an
 revert; Main's prompt, tools, default model and compaction wait for approval.
 Promotions take effect for new turns at their next Epoch boundary (ADR 0005).
 
+### Skills
+
+Skills use the Agent Skills format (`SKILL.md` with `name`, `description` and
+optional `license`, `compatibility`, `metadata`, `allowed-tools`). The core
+skills, including the software-development and Spec skills, are embedded in the
+binary and installed into `~/.rushdino/skills/` at startup; an operator's edit to
+an installed copy is kept. An embedded skill that ships `evals/suite.json` has it
+seeded as that skill's Suite. A Project's pinned layer names the Spec skills; other
+agents reach every skill through the skill index.
+
 ### Agent models and temperaments
 
 An Agent's front-matter carries a `temperament` (given once, never changed) and
 optionally a `model_tier` (`fast`, `balanced` or `deep`) or a pinned `model`.
 When an Agent's delegated or inbox turn starts, `model_choice` resolves the model
-against the provider profile that is active then: a pinned name that the profile's
-catalog lists, else the tier's model from `crates/providers/src/tier.rs`, else the
+against the provider profile that is active then: the pinned name (checked against
+the catalog when it is written), else the tier's model from `crates/providers/src/tier.rs`, else the
 profile's default. A tier never crosses providers, and a local profile uses its own
-model for every tier. Plan nodes run on the engine's model and do not read the
-Agent's tier.
+model for every tier. A Project PM's inbox turns use its pinned model, else the
+request's model, and ignore the tier. Plan nodes run on the engine's model and do
+not read the Agent's tier.
 
 ## 3. Shared Soul, Identity, and Memory
 
-RushDino's team shares a single higher-level companion identity.
+Main carries RushDino's outward identity. Its prompt comes from `BOOTSTRAP.md`
+(the first conversation) or `AGENTS.md`, plus the `USER.md` summary. `SOUL.md`,
+`IDENTITY.md` and `MEMORY.md` are files Main reads through tools: `memory_search`
+covers `MEMORY.md` and the daily notes, and `memory_write` updates them.
 
-This layer includes:
-
-- shared persona and tone
-- long-term memory
-- user relationship context
-- stable preferences and values
-- continuity across sessions
-
-Specialists consume and contribute to this layer, but they should not fragment it.
+Specialists and Project PMs do not receive these files. Each keeps its own prompt,
+workspace and task log, and reports through Main or its PM, so the user hears one
+voice and the identity is not fragmented.
 
 ## 4. Specialist Agents
 
-Specialists are focused workers inside the team.
-
-Examples of specialization may include:
-
-- research
-- coding
-- planning
-- memory management
-- browser or device action
+Specialists are focused workers inside the team. A new workspace starts with five:
+review, research, planning, writing and code. Rex is the template of every
+Project's PM.
 
 Specialists should:
 
 - have clear responsibilities
 - be composable by the orchestrator
 - be attributable in runtime traces
-- share the same core identity contract unless explicitly designed otherwise
+- report through Main or their PM, which carry the identity
 
 Parallel execution is allowed, but the outward result must still feel coherent.
 
@@ -248,7 +254,7 @@ Parallel execution is allowed, but the outward result must still feel coherent.
 
 Tools and action surfaces are how RushDino actually does things.
 
-Each agent turn starts with the scoped core tools and `tool_search`. The default
+Each Main, delegated and inbox turn starts with the scoped core tools and `tool_search`. The default
 `agent.tool_selection = "jev"` uses the existing TypeSafe key to rank permitted
 tool names and descriptions against the current user task, preloading at most
 ten relevant schemas before the provider request. Selection has a two-second
@@ -269,11 +275,12 @@ to traces, rather than claiming an overall correctness rate.
 
 This includes:
 
-- provider calls
-- file and workspace operations
-- browser control
-- future device or app interactions
+- web search and fetch, and image generation
+- file and workspace operations, and shell commands behind approval
 - memory and knowledge operations
+- scheduling and Plans
+- the Project Library and Specs
+- tools from MCP servers
 
 The architecture should separate:
 
@@ -312,28 +319,21 @@ artifact directory is accepted, decoded with resource limits and saved as PNG.
 Cancellation stops the worker's process group. Antigravity uses its Google account
 quota; CLI backends treat requested resolution and aspect ratio as prompt constraints.
 
-## 6. Operator Control Plane
+## 6. Operator Control Plane and Safety
 
 RushDino is UI-first for operators.
 
-The control plane should expose:
+The desktop app exposes:
 
-- plans and node attempts
-- runs
-- metrics, token analytics and Experiments
-- approvals
-- sessions
-- diagnostics
-- config
-- logs
-- health
+- Chat with the Decisions panel, and Plans with node attempts
+- Automations, Agents, Brain (memory and the knowledge graph) and Learning
+- Experiments, Machine, Channels (Telegram) and Metrics with token analytics
+- Settings, the master switch and the daily spend caps
 
-The CLI remains a recovery surface for:
-
-- bootstrap
-- service control
-- hard repair
-- offline diagnostics
+The `rushdino` CLI is the headless and recovery surface: bootstrap and service
+control (`init`, `start`, `stop`, `upgrade`), the kill switch, which works while the
+server is down, and, when the app is unavailable, Plan, approval, agent and cron
+commands. `health`, `status` and `doctor` need the running server.
 
 Documented commands (ADR 0006) share one contract catalog in
 `crates/common/src/commands/catalog.json`: `rushdino <scope> <action>`,
@@ -358,27 +358,41 @@ visible to the operator only.
 
 Operators should not need terminal-only knowledge for normal administration.
 
+### Safety
+
+- The master switch (kill switch) is durable, stops autonomous work and the
+  confined execution domains, and can be set from the CLI with the server down.
+- Tool approvals, command approvals and requested input go through gates that
+  appear in Decisions; permission modes (planned; ADR 0014) will let the operator
+  choose when they ask.
+- Each agent has a tool scope; Main-only tools and tools blocked for Project teams
+  are not delegated.
+- Daily USD caps, global and per Project, apply to priced API-key calls (ADR 0015).
+  Failing automations and Agents are paused automatically.
+- The app starts the server on a loopback port with HMAC authentication and a secret
+  made for that launch; a server without a config file binds to loopback.
+
 ## Reference Architecture
 
 ```text
 Users
   |
-  v
-Native macOS app
-  |
-  v
-Runtime / Orchestrator
-  |        \
-  |         \--> Operator Control UI
-  |
-  +--> Shared Identity / Memory / Relationship State
-  |
-  +--> Specialist Agent Team
-  |
-  +--> Tools / Browser / Files / Knowledge / Future Actions
-  |
-  v
-Persistence + Audit + Policy State
+  +--> Native macOS app      Telegram      rushdino CLI
+          \                    |             /
+           v                   v            v
+            Local server (HTTP + chat WebSocket)
+                       |
+                       v
+            Runtime / Orchestrator ----> Providers (LLM, web, image)
+              |        |        \
+              |        |         +--> Supervisor --> confined exec domains
+              |        |
+              |        +--> Main + Project PMs + Specialist team
+              |
+              +--> Tools / Files / Knowledge / MCP
+              |
+              v
+   SQLite + ~/.rushdino files (audit, policy, state)
 ```
 
 ## Architectural Rules
@@ -413,7 +427,9 @@ Everything else should justify why it belongs in core.
 
 ## Current Direction
 
-RushDino is a desktop companion runtime: one identity expressed through a
-coordinated specialist team, operated from the native macOS app.
+RushDino is a local AI workspace: one outward identity, Main, fronts persistent
+Project PMs and specialist Agents who carry out the user's work across Projects on
+the user's machine. The native macOS app is the operator surface; Telegram and the
+`rushdino` CLI are secondary.
 
-That architectural shift should guide future runtime, UI, memory, and action-surface work.
+Future runtime, UI, memory and action-surface work should keep that shape.

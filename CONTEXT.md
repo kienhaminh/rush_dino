@@ -10,6 +10,10 @@ A local AI workspace where agents carry out the user's work across projects, wit
 The global main chat for messages the user deliberately sends; it routes those requests to projects and allocates budget across projects. UI actions run in separate background sessions.
 _Avoid_: Director, CEO, orchestrator
 
+**Background session**:
+A conversation of its own in which a UI action runs, so that Main's draft, selection, transcript and queue stay as they are; its result is delivered to it once and it takes no follow-up message. A Project's background session runs through its PM; a general one, such as a machine review, runs the Operator prompt with a tool scope fixed by its action.
+_Avoid_: Hidden chat, side chat
+
 **Project**:
 A unit of ongoing work with its own folders, Library, assigned PM, team, pinned Playbooks, and runs.
 
@@ -35,7 +39,7 @@ Its Lottie file is served at `GET /api/agents/:id/avatar.lottie.json` from `avat
 _Avoid_: Icon, profile picture
 
 **Starter team**:
-The six Agents a new workspace is created with, one for each reference Avatar: Rex (coordination), Triceratops (review), Stego (research), Bronto (planning), Parasaur (writing) and Ankylo (code). An existing workspace never receives them, and one the user removed stays removed.
+The five Agents a home with no teammates starts with, one for each reference Avatar but Rex: Triceratops (review), Stego (research), Bronto (planning), Parasaur (writing) and Ankylo (code). Rex is not a teammate: each Project's PM takes Rex's manner and Avatar. A home with any teammate keeps its team as it is, so one the user removed stays removed.
 _Avoid_: Default agents, preset herd
 
 ### Planning
@@ -45,24 +49,27 @@ A dependency graph of agent tasks that the PM builds and revises while working; 
 _Avoid_: Dynamic workflow, workflow
 
 **Playbook**:
-A versioned, reusable process of required Stages, Gates, criteria, and input slots that constrains a Plan.
+A versioned, reusable process of required Stages, Gates, criteria, and input slots that constrains a Plan (planned; ADR 0002).
 _Avoid_: Fixed workflow, template
 
 **Stage**:
-A required, ordered step of a Playbook, inside which the PM plans freely.
+A required, ordered step of a Playbook, inside which the PM plans freely (planned; ADR 0002).
 
 **Gate**:
-A quality check between Stages that must pass before the next Stage starts.
+A quality check between Stages that must pass before the next Stage starts (planned; ADR 0002).
 
 **Function**:
 A named, server-registered step that a Plan node runs instead of an agent; it reads the Project's Library and writes only inside the managed folder (planned; ADR 0012).
 _Avoid_: Script, tool
 
 **Run**:
+One execution the runtime tracks and traces: a request an agent answers, a delegation, or a Plan run. The runtime's runs, `/api/runs` and Project Activity use this meaning.
+
+**Plan run**:
 One execution of a Plan, with or without a Playbook; a scheduled run admits a new Plan copied from its source Plan.
 
 **Activity**:
-Any piece of work visible on a Project: a direct delegation or a Run.
+Any piece of work visible on a Project: a Run.
 
 ### Specs and documents
 
@@ -146,12 +153,12 @@ A Suite run a schedule starts against the current configuration; the operator cr
 ### Plugins
 
 **Plugin**:
-A locally installed, versioned package that RushDino authors for itself, made of one or more Contributions and a manifest of the permissions they need.
+A locally installed, versioned package that RushDino authors for itself, made of one or more Contributions and a manifest of the permissions they need (planned).
 _Avoid_: Extension, add-on, module
 
 **Extension point**:
-A slot RushDino defines for Plugins to fill (tool, hook, verifier, evaluator, trigger, Plan node type, ...), each with its own contract and risk tier.
+A slot RushDino defines for Plugins to fill (tool, hook, verifier, evaluator, trigger, Plan node type, ...), each with its own contract and risk tier (planned).
 _Avoid_: Hook point, slot
 
 **Contribution**:
-One thing a Plugin adds at exactly one Extension point.
+One thing a Plugin adds at exactly one Extension point (planned).
