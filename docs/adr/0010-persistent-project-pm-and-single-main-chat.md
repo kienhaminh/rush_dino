@@ -1,6 +1,6 @@
 # Persistent Project PMs and one desktop Main chat
 
-Status: accepted
+Status: accepted, amended by [0013](0013-ui-actions-run-in-background-sessions.md)
 
 ## Decision
 
