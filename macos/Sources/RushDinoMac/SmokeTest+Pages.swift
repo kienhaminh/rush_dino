@@ -45,6 +45,7 @@ func renderPages() throws {
     }
     try renderSeededScenes(output)
     try renderLabScenes(output)
+    try renderWorkspaceScenes(output)
     try renderLaunch(output)
     print("smoke: page screenshots \(directory)")
 }

@@ -194,9 +194,9 @@ struct RootView: View {
                 ProjectWorkspaceView(store: store, projectID: id)
             }
         case .workspace(.plans):
-            page(Destination.plans.symbol, Destination.plans.title) { PlansView(store: store) }
+            PlansView(store: store)
         case .workspace(.agents):
-            page(Destination.agents.symbol, Destination.agents.title) { AgentsView(store: store) }
+            AgentsView(store: store)
         case .workspace(.learning):
             page(Destination.learning.symbol, Destination.learning.title) { SystemLearningView(store: store) }
         case .workspace(.experiments):
@@ -204,7 +204,7 @@ struct RootView: View {
         case .workspace(.brain):
             BrainView(store: store)
         case .workspace(.automations):
-            page(Destination.automations.symbol, Destination.automations.title) { AutomationsView(store: store) }
+            AutomationsView(store: store)
         case .workspace(.machine):
             page(Destination.machine.symbol, Destination.machine.title) { MachineView(store: store) }
         case .workspace(let destination) where destination.apiPath != nil:
