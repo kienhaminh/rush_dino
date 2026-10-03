@@ -94,10 +94,18 @@ struct SettingsRow<Trailing: View>: View {
     var detail: String?
     var detailColor: Color = Theme.textSubtle
     var status: StatusLine?
+    var below: AnyView?
     @ViewBuilder let trailing: Trailing
 
+    /// Puts `view` under the row's text, for a field that needs the full width.
+    func below(_ view: some View) -> Self {
+        var copy = self
+        copy.below = AnyView(view)
+        return copy
+    }
+
     var body: some View {
-        HStack(alignment: .center, spacing: 14) {
+        HStack(alignment: below == nil ? .center : .top, spacing: 14) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(label).font(.system(size: 13.5, weight: .medium))
                 if let status { status.padding(.top, 3) }
@@ -110,6 +118,7 @@ struct SettingsRow<Trailing: View>: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 6)
                 }
+                if let below { below.padding(.top, 10) }
             }
             Spacer(minLength: 12)
             HStack(spacing: 6) { trailing }
@@ -200,13 +209,14 @@ struct SettingsPill: View {
     }
 }
 
-/// Mono chip for an origin, host or path.
+/// Chip for an origin, host or path; `mono` for code-like values.
 struct SettingsChip: View {
     let text: String
+    var mono = true
 
     var body: some View {
         Text(text)
-            .font(.system(size: 11.5, design: .monospaced))
+            .font(mono ? .system(size: 11.5, design: .monospaced) : .system(size: 11.5))
             .foregroundStyle(Theme.textMuted)
             .padding(.horizontal, 8)
             .frame(height: 20)

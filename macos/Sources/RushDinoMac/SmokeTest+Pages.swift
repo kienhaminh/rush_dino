@@ -192,7 +192,7 @@ private func renderLaunch(_ output: URL) throws {
     }
 }
 
-private func channelMetricsScreenshotReport() throws -> ChannelMetricsResponse {
+func channelMetricsScreenshotReport() throws -> ChannelMetricsResponse {
     func totals(
         received: Int,
         replies: Int,

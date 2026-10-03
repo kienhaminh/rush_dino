@@ -20,6 +20,41 @@ func renderOpsScenes(_ output: URL) throws {
             )
         }
     }
+    try renderTelegramScenes(output, schemes: schemes)
+}
+
+@MainActor
+private func renderTelegramScenes(_ output: URL, schemes: [(String, ColorScheme, NSAppearance.Name)]) throws {
+    let report = try channelMetricsScreenshotReport()
+    let overview = OpsFixtures.store()
+    overview.selection = .telegramChannel
+    let connection = OpsFixtures.store()
+    connection.selection = .telegramChannel
+    connection.settings = SettingsData(
+        config: try JSONDecoder().decode(JSONValue.self, from: Data(#"{"telegram":{"enabled":true,"allowed_user_ids":[482910337],"allowed_group_ids":[-1001234567890],"group_response_mode":"selective","group_cooldown_secs":60}}"#.utf8)),
+        credentials: .object([CredentialKey.telegramBotToken.rawValue: .string("***")])
+    )
+    let history = OpsFixtures.store()
+    history.conversations = try OpsFixtures.telegramConversations()
+    history.selection = .telegramConversation("telegram-releases")
+    for (name, scheme, appearance) in schemes {
+        let tall = NSSize(width: 1180, height: 1480)
+        try snapshot(
+            RootView(store: overview).environment(\.telegramMetricsFixture, report).environment(\.colorScheme, scheme),
+            appearance: appearance, size: tall, to: output.appendingPathComponent("ops-telegram-overview-\(name).png")
+        )
+        try snapshot(
+            RootView(store: connection).environment(\.telegramChannelPreviewSection, .connection).environment(\.colorScheme, scheme),
+            appearance: appearance, size: NSSize(width: 1180, height: 1100),
+            to: output.appendingPathComponent("ops-telegram-connection-\(name).png")
+        )
+        try snapshot(
+            RootView(store: history)
+                .environment(\.telegramConversationFixture, try OpsFixtures.telegramMessages())
+                .environment(\.colorScheme, scheme),
+            appearance: appearance, size: OpsFixtures.pageSize, to: output.appendingPathComponent("ops-telegram-history-\(name).png")
+        )
+    }
 }
 
 /// Records for the ops scenes, decoded from the wire format.
@@ -83,6 +118,38 @@ enum OpsFixtures {
            {"name": "System", "kind": "dir", "sizeBytes": 31200000000, "items": 45002},
            {"name": "", "kind": "group", "sizeBytes": 1200000000, "items": 2641}]}
         """)
+    }
+
+    static func telegramConversations() throws -> [ConversationSummary] {
+        try decode("""
+        [{"id": "telegram-releases", "title": "RushDino team · Releases", "source": "telegram", "kind": "group"},
+         {"id": "telegram-kien", "title": "Kien Ha", "source": "telegram", "kind": "private"}]
+        """)
+    }
+
+    static func telegramMessages() throws -> [ChatMessage] {
+        func user(_ id: String, _ time: String, _ sender: String, _ username: String, _ text: String, reply: Int? = nil) -> ChatMessage {
+            let replyJSON = reply.map { #","reply_to":{"message_id":\#($0)}"# } ?? ""
+            var message = ChatMessage(
+                role: .user,
+                content: #"{"chat":{"id":-1001234567890,"type":"supergroup","thread_id":7},"sender":{"id":482910337,"name":"\#(sender)","username":"\#(username)"}\#(replyJSON),"text":"\#(text)"}"#
+            )
+            message.id = id
+            message.createdAt = time
+            return message
+        }
+        func bot(_ id: String, _ time: String, _ text: String) -> ChatMessage {
+            var message = ChatMessage(role: .assistant, content: text)
+            message.id = id
+            message.createdAt = time
+            return message
+        }
+        return [
+            user("m1", "2026-10-01T08:41:00Z", "Lan Pham", "lan.qa", "@rushdino_bot did the release candidate include the migration fix?"),
+            bot("m2", "2026-10-01T08:41:20Z", "Yes. The migration note in the candidate matches the checklist."),
+            user("m3", "2026-10-01T08:46:00Z", "Minh Tran", "minh_dev", "Can you also check the rollback notes before we cut it?", reply: 219),
+            bot("m4", "2026-10-01T08:48:00Z", "The rollback notes still name the old schema version. I can compare them with the last rollback runbook if you want."),
+        ]
     }
 
     private static func decode<T: Decodable>(_ json: String) throws -> T {

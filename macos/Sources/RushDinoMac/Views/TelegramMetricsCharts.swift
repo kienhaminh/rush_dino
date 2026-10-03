@@ -2,130 +2,46 @@ import Charts
 import RushDinoCore
 import SwiftUI
 
-struct TelegramMetricsTimelineCharts: View {
+/// Received messages and replies per bucket, side by side.
+struct TelegramMessagesChart: View {
     let report: ChannelMetricsResponse
 
     private var points: [TelegramChannelTimelinePoint] {
         report.timeline.compactMap { bucket in
-            TelegramMetricsDate.parseBucket(bucket.bucket, hourly: report.bucketUnit == "hour")
+            TelegramMetricsDate.parseBucket(bucket.bucket, hourly: hourly)
                 .map { TelegramChannelTimelinePoint(bucket: bucket, date: $0) }
         }
     }
 
     private var hourly: Bool { report.bucketUnit == "hour" }
-    private var costTitle: String {
-        report.totals.estimatedCostUsd != nil && report.totals.unpricedCalls + report.totals.subscriptionCalls > 0
-            ? "Estimated cost · partial" : "Estimated cost"
-    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 16, alignment: .topLeading)], spacing: 16) {
-                timelineCard(
-                    "Activity",
-                    empty: points.allSatisfy { $0.bucket.receivedMessages + $0.bucket.replies == 0 },
-                    emptyText: "No activity in this range."
-                ) {
-                    Chart {
-                        ForEach(points) { point in
-                            LineMark(x: .value("Time", point.date), y: .value("Messages", point.bucket.receivedMessages))
-                                .foregroundStyle(by: .value("Activity", "Received"))
-                                .interpolationMethod(.monotone)
-                            PointMark(x: .value("Time", point.date), y: .value("Messages", point.bucket.receivedMessages))
-                                .foregroundStyle(by: .value("Activity", "Received"))
-                                .symbolSize(16)
-                            LineMark(x: .value("Time", point.date), y: .value("Replies", point.bucket.replies))
-                                .foregroundStyle(by: .value("Activity", "Replies"))
-                                .interpolationMethod(.monotone)
-                            PointMark(x: .value("Time", point.date), y: .value("Replies", point.bucket.replies))
-                                .foregroundStyle(by: .value("Activity", "Replies"))
-                                .symbolSize(16)
-                        }
-                    }
-                    .chartForegroundStyleScale(["Received": Theme.accent, "Replies": Theme.teal])
-                    .timeAxis(hourly: hourly)
-                }
-
-                timelineCard(
-                    "Tokens",
-                    empty: points.allSatisfy { $0.bucket.totalTokens == 0 },
-                    emptyText: "No recorded tokens in this range."
-                ) {
-                    Chart {
-                        ForEach(points) { point in
-                            BarMark(
-                                x: .value("Time", point.date, unit: hourly ? .hour : .day),
-                                y: .value("Tokens", point.bucket.totalTokens)
-                            )
-                            .foregroundStyle(Theme.sky)
-                        }
-                    }
-                    .timeAxis(hourly: hourly)
-                }
-
-                timelineCard(
-                    costTitle,
-                    empty: report.totals.estimatedCostUsd == nil,
-                    emptyText: report.totals.llmCalls == 0
-                        ? "No recorded LLM usage in this range."
-                        : "No priced calls in this range. Usage may be unpriced or subscription billed."
-                ) {
-                    Chart(points.filter { $0.bucket.estimatedCostUsd != nil }) { point in
-                        AreaMark(
-                            x: .value("Time", point.date, unit: hourly ? .hour : .day),
-                            y: .value("USD", point.bucket.estimatedCostUsd ?? 0)
-                        )
-                        .foregroundStyle(
-                            LinearGradient(
-                                colors: [Theme.amber.opacity(0.4), Theme.amber.opacity(0.02)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        .interpolationMethod(.monotone)
-                        LineMark(
-                            x: .value("Time", point.date, unit: hourly ? .hour : .day),
-                            y: .value("USD", point.bucket.estimatedCostUsd ?? 0)
-                        )
-                        .foregroundStyle(Theme.amber)
-                        .interpolationMethod(.monotone)
-                    }
-                    .chartYAxis {
-                        AxisMarks { value in
-                            AxisGridLine().foregroundStyle(Theme.border)
-                            AxisValueLabel {
-                                if let amount = value.as(Double.self) {
-                                    Text(amount, format: .currency(code: "USD").precision(.fractionLength(0...4)))
-                                }
-                            }
-                        }
-                    }
-                    .timeAxis(hourly: hourly)
-                }
-            }
-            Meta(text: "Estimated from recorded model calls. Additional model and tool usage may not be included.")
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private func timelineCard<Content: View>(
-        _ title: String,
-        empty: Bool,
-        emptyText: String,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionTitle(text: title)
-            if empty {
-                Meta(text: emptyText)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeading(title: "Messages and replies")
+            ChartLegend(items: [("Received", Theme.Series.teal), ("Replies", Theme.Series.indigo)])
+            if points.allSatisfy({ $0.bucket.receivedMessages + $0.bucket.replies == 0 }) {
+                Text("No activity in this range.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textSubtle)
+                    .frame(maxWidth: .infinity, minHeight: 120)
             } else {
-                content()
+                Chart {
+                    ForEach(points) { point in
+                        BarMark(x: .value("Time", point.date, unit: hourly ? .hour : .day), y: .value("Received", point.bucket.receivedMessages))
+                            .foregroundStyle(by: .value("Series", "Received"))
+                            .position(by: .value("Series", "Received"))
+                            .cornerRadius(2)
+                        BarMark(x: .value("Time", point.date, unit: hourly ? .hour : .day), y: .value("Replies", point.bucket.replies))
+                            .foregroundStyle(by: .value("Series", "Replies"))
+                            .position(by: .value("Series", "Replies"))
+                            .cornerRadius(2)
+                    }
+                }
+                .chartForegroundStyleScale(["Received": Theme.Series.teal, "Replies": Theme.Series.indigo])
+                .quietChartAxes(timeFormat: hourly ? .dateTime.hour(.twoDigits(amPM: .omitted)).minute() : .dateTime.day().month(.abbreviated))
+                .frame(height: 226)
             }
         }
-        .frame(height: 228, alignment: .top)
-        .padding(16)
-        .card(fill: Theme.surface)
     }
 }
 
@@ -171,23 +87,5 @@ enum TelegramMetricsDate {
         displayFormatter.dateStyle = .medium
         displayFormatter.timeStyle = .short
         return displayFormatter.string(from: date)
-    }
-}
-
-private extension View {
-    func timeAxis(hourly: Bool) -> some View {
-        self
-            .chartXAxis {
-                AxisMarks(values: .automatic(desiredCount: hourly ? 6 : 7)) { value in
-                    AxisGridLine().foregroundStyle(Theme.border)
-                    AxisValueLabel {
-                        if let date = value.as(Date.self) {
-                            Text(date, format: hourly ? .dateTime.hour() : .dateTime.day().month(.abbreviated))
-                        }
-                    }
-                    .foregroundStyle(Theme.textMuted)
-                }
-            }
-            .chartLegend(position: .top, alignment: .leading)
     }
 }
