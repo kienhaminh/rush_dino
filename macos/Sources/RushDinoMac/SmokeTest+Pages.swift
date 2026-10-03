@@ -44,6 +44,7 @@ func renderPages() throws {
                      to: output.appendingPathComponent("controls-\(scheme.name).png"))
     }
     try renderSeededScenes(output)
+    try renderLabScenes(output)
     try renderLaunch(output)
     print("smoke: page screenshots \(directory)")
 }
