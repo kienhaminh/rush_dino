@@ -134,7 +134,7 @@ function PlanCanvas({ running }: { running: boolean }) {
         <div className="grid-paper absolute inset-0 opacity-60 [mask-image:radial-gradient(ellipse_at_center,black_40%,transparent_85%)]" />
         <div className="relative flex items-center justify-between gap-3 border-b border-line px-4 py-2.5 text-[13px]">
           <span className="flex min-w-0 items-center gap-2">
-            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-fg text-[10px] font-semibold text-canvas">
+            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent-surface text-[10px] font-semibold text-accent-text">
               You
             </span>
             <span className="min-w-0 truncate">

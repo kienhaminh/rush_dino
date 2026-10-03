@@ -116,10 +116,10 @@ export function HeroWindow({ running }: { running: boolean }) {
 
         <div className="flex min-w-0 flex-col gap-3 p-3">
           <div className="flex flex-col justify-end gap-2 sm:h-[72px]">
-            <p className="ml-auto max-w-[85%] rounded-2xl rounded-br-md bg-fg px-3 py-1.5 text-[13.5px] leading-snug text-canvas">
+            <p className="ml-auto max-w-[85%] rounded-2xl rounded-br-md bg-accent-surface px-3 py-1.5 text-[13.5px] leading-snug text-fg">
               {text || <span className="opacity-50">Message RushDino</span>}
               {!reduced && phase === 0 && (
-                <span className="caret ml-0.5 inline-block h-[0.95em] w-[2px] translate-y-[0.12em] rounded-full bg-canvas" />
+                <span className="caret ml-0.5 inline-block h-[0.95em] w-[2px] translate-y-[0.12em] rounded-full bg-fg" />
               )}
             </p>
             <div className="hidden min-h-[30px] items-end gap-2 sm:flex">

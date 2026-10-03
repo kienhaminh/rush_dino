@@ -114,7 +114,7 @@ function MemoryScene({ running }: { running: boolean }) {
               role="tab"
               aria-selected={tab === i}
               onClick={() => setTab(i)}
-              className={`h-8 rounded-lg px-3 text-sm font-medium ${tab === i ? "bg-fg text-canvas" : "bg-fill text-fg-muted"}`}
+              className={`h-8 rounded-lg px-3 text-sm font-medium ${tab === i ? "bg-fill-strong text-fg" : "bg-fill text-fg-muted"}`}
             >
               {g.name}
             </button>
@@ -267,7 +267,7 @@ const Bubble = forwardRef<HTMLDivElement, { you?: boolean; delay?: number; child
       {!you && <Image src="/app-icon.png" alt="" width={20} height={20} className="size-5 shrink-0 rounded-md" />}
       <span
         className={`rounded-2xl px-3 py-2 ${
-          you ? "rounded-br-md bg-fg text-canvas" : "rounded-bl-md border border-line bg-surface text-fg"
+          you ? "rounded-br-md bg-accent-surface text-fg" : "rounded-bl-md border border-line bg-surface text-fg"
         }`}
       >
         {children}

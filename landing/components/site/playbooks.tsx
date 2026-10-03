@@ -118,7 +118,7 @@ function PlaybookRun({ running }: { running: boolean }) {
   return (
     <motion.div className="mt-6 max-w-[880px] short:mt-4" initial="off" animate={running ? "on" : "off"}>
       <motion.div variants={rise} className="flex items-start gap-3">
-        <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-fg text-[11px] font-semibold text-canvas">
+        <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent-surface text-[11px] font-semibold text-accent-text">
           You
         </span>
         <p className="mt-0.5 text-[16px] leading-snug font-medium tracking-[-0.01em] text-fg sm:text-[17px]">
