@@ -196,6 +196,8 @@ final class AppStore {
     var projectDetail: ProjectDetail?
     var projectPlans: [PlanSummary] = []
     var projectSpecs: [String: [SpecSummary]] = [:]
+    var projectPins: [String: PinnedDocuments] = [:]
+    var projectUploads: [String: [LibraryUpload]] = [:]
     var projectLoading = false
     var projectDetailLoading = false
     var projectCommandPending = false
