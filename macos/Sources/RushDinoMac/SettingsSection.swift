@@ -34,12 +34,12 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     /// SF Symbol shown in the settings sidebar.
     var symbol: String {
         switch self {
-        case .general: "gearshape"
-        case .metrics: "chart.bar.xaxis"
+        case .general: "slider.horizontal.3"
+        case .metrics: "chart.bar"
         case .providers: "cpu"
         case .codingAgents: "terminal"
         case .apiKeys: "key"
-        case .security: "lock.shield"
+        case .security: "shield"
         }
     }
 
