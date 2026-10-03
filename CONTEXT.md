@@ -7,14 +7,14 @@ A local AI workspace where agents carry out the user's work across projects, wit
 ### Organisation
 
 **Main**:
-The global main chat that receives the user's requests, routes them to projects, and allocates budget across projects.
+The global main chat for messages the user deliberately sends; it routes those requests to projects and allocates budget across projects. UI actions run in separate background sessions.
 _Avoid_: Director, CEO, orchestrator
 
 **Project**:
 A unit of ongoing work with its own folders, Library, assigned PM, team, pinned Playbooks, and runs.
 
 **PM**:
-The persistent agent assigned to one Project; it initializes the Project, manages its specialists, splits requests, delegates work, builds Plans, and reports to Main.
+The persistent agent assigned to one Project; it initializes the Project, manages its specialists, splits requests, delegates work, builds Plans, and reports to the originating session (Main for manually sent requests, a background session for UI actions).
 _Avoid_: Project manager agent, lead
 
 **Agent**:

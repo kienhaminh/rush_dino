@@ -192,6 +192,11 @@ pub async fn build_app_with_state(
             "/api/runs",
             get(routes::runs::list_runs).post(routes::runs::create_run),
         )
+        .route(
+            "/api/background-runs",
+            get(routes::background_runs::list_background_runs)
+                .post(routes::background_runs::create_background_run),
+        )
         .route("/api/runs/:id", get(routes::runs::get_run))
         .route("/api/runs/:id/abort", post(routes::runs::abort_run))
         .route("/api/runs/:id/wait", get(routes::runs::wait_for_run))

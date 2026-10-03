@@ -7,9 +7,9 @@ extension AppStore {
         selectConversation(id: Self.defaultDesktopConversationID)
     }
 
-    func openSourceConversation(_ id: String) {
+    func openSourceConversation(_ id: String, title: String? = nil) {
         guard !id.isEmpty else { return }
-        sourceConversation = SourceConversationTarget(id: id)
+        sourceConversation = SourceConversationTarget(id: id, title: title)
     }
 
     /// One shortcut for the floating chat: wake it from its button, else open or shrink it.
@@ -27,30 +27,6 @@ extension AppStore {
             dockCollapsed = false
             agentChatVisible = true
         }
-    }
-
-    func askInMainChat(_ prompt: String, projectID: String? = nil) {
-        revealMainChat()
-        dictationController.cancel()
-        editedComposerProjectID = nil
-        pendingComposerProjectID = nil
-        pendingComposerProjectPrompt = nil
-        composerText = prompt
-        pendingComposerProjectID = projectID
-        pendingComposerProjectPrompt = projectID.map { _ in prompt }
-        let conversationID = selectedConversationID
-        Task { await sendChatPromptWhenReady(prompt, conversationID: conversationID, projectID: projectID) }
-    }
-
-    func sendChatPromptWhenReady(_ prompt: String, conversationID: String, projectID: String? = nil) async {
-        var attempts = 0
-        while socket == nil || chatBusy || isSending, attempts < 50 {
-            guard !Task.isCancelled, selectedConversationID == conversationID, composerText == prompt else { return }
-            attempts += 1
-            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-        }
-        guard !Task.isCancelled, selectedConversationID == conversationID, composerText == prompt else { return }
-        sendMessage(projectID: projectID)
     }
 
     func refreshSelectedProjectAfterChatResult() {

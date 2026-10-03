@@ -130,12 +130,16 @@ struct RootView: View {
             if let api = store.api {
                 SourceConversationView(
                     api: api, conversationID: target.id,
-                    title: store.conversations.first(where: { $0.id == target.id })?.displayTitle ?? "Source conversation"
+                    title: target.title ?? store.conversations.first(where: { $0.id == target.id })?.displayTitle ?? "Source conversation"
                 ) { store.sourceConversation = nil }
                 .id(target.id)
                 .hintHost()
                 .frame(minWidth: 760, idealWidth: 920, minHeight: 560, idealHeight: 720)
             }
+        }
+        .sheet(isPresented: $store.showingBackgroundWork) {
+            BackgroundWorkSheet(store: store)
+                .hintHost()
         }
         .environment(\.agentAvatars, store.agentAvatars)
         .environment(\.workingAgents, store.workingAgentIDs)

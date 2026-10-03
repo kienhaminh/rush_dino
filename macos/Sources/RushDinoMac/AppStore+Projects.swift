@@ -15,33 +15,6 @@ extension AppStore {
         }
     }
 
-    func askMainAboutProject(_ project: ProjectSummary, prompt: String) async {
-        guard let api, !projectCommandPending else { return }
-        revealMainChat()
-        projectCommandPending = true
-        defer { projectCommandPending = false }
-        do {
-            if project.pmAgentId == nil || project.pmState?.lowercased() == "failed" {
-                let status = try await api.ensureProjectPM(projectID: project.id)
-                if status.state.lowercased() == "failed", let error = status.error {
-                    projectError = error
-                }
-            }
-            var link = URLComponents()
-            link.scheme = "rushdino"
-            link.host = "projects"
-            link.path = "/\(project.id)"
-            guard let url = link.url else { return }
-            let name = project.name.replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "[", with: "\\[")
-                .replacingOccurrences(of: "]", with: "\\]")
-                .replacingOccurrences(of: "\n", with: " ")
-            askInMainChat("[\(name)](\(url.absoluteString))\n\n\(prompt)", projectID: project.id)
-        } catch {
-            projectError = "Could not send the project request: \(error.localizedDescription)"
-        }
-    }
-
     func loadProjects() async {
         guard let api else { return }
         let requestID = UUID()
@@ -122,9 +95,10 @@ extension AppStore {
             projectCommandPending = false
             await loadProjects()
             openProject(created.id)
-            await askMainAboutProject(
+            await startProjectAction(
                 created,
-                prompt: "Initialize the assigned Project Manager for this Project. Read the Project instructions, folders, and Library, then report when you are ready."
+                prompt: "Initialize the assigned Project Manager for this Project. Read the Project instructions, folders, and Library, then report when you are ready.",
+                title: "Initialize \(created.name) PM"
             )
             return created
         } catch {

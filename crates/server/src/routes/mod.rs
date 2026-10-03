@@ -2,6 +2,7 @@ pub mod agent_progress;
 pub mod agent_team;
 pub mod agents;
 pub mod approval;
+pub mod background_runs;
 pub mod chat;
 pub mod coding_agents;
 pub mod config;

@@ -177,6 +177,23 @@ final class AppStore {
     var traceTarget: TraceTarget?
     var taskActivityTarget: TaskActivityTarget?
     var sourceConversation: SourceConversationTarget?
+    var backgroundRuns: [BackgroundRun] = []
+    var backgroundRunsLoading = false
+    var backgroundRunsError: String?
+    var backgroundActionError: String?
+    var showingBackgroundWork = false {
+        didSet {
+            guard oldValue != showingBackgroundWork else { return }
+            if showingBackgroundWork {
+                backgroundRunsPollingTask?.cancel()
+            } else {
+                startBackgroundRunsPollingIfNeeded()
+            }
+            if oldValue && !showingBackgroundWork { backgroundActionError = nil }
+        }
+    }
+    var selectedBackgroundRunID: String?
+    var stoppingBackgroundRunIDs: Set<String> = []
     /// Latest event cursor a socket notice reported per command task.
     var commandEventCursors: [String: Int] = [:]
     /// Bumped on each chat socket connect so open views re-read what they
@@ -249,6 +266,10 @@ final class AppStore {
     @ObservationIgnored private var conversationSocketRequestID = UUID()
     @ObservationIgnored private var conversationListPollingTask: Task<Void, Never>?
     @ObservationIgnored private var agentActivityPollingTask: Task<Void, Never>?
+    @ObservationIgnored var backgroundRunsRequestID = UUID()
+    @ObservationIgnored var backgroundRunsPollingTask: Task<Void, Never>?
+    @ObservationIgnored var backgroundRunsPollingGeneration = UUID()
+    @ObservationIgnored var backgroundRunsPollingEnabled = false
 
     var selectedConversation: ConversationSummary? {
         conversations.first { $0.id == selectedConversationID }
@@ -263,12 +284,14 @@ final class AppStore {
             self.backend = backend
             let api = APIClient(baseURL: backend.baseURL, secretHex: backend.secretHex)
             self.api = api
+            backgroundRunsPollingEnabled = true
             provider = (try? await api.get("/healthz", as: HealthResponse.self))?.provider
             booted = true
             bootStep = .conversations
             await reloadConversations()
             bootStep = .projects
             await loadProjects()
+            await refreshBackgroundRuns()
             bootStep = .profiles
             await loadProfiles()
             bootStep = .history
@@ -309,6 +332,10 @@ final class AppStore {
 
     func shutdown() {
         dictationController.cancel()
+        backgroundRunsPollingEnabled = false
+        backgroundRunsPollingGeneration = UUID()
+        backgroundRunsPollingTask?.cancel()
+        backgroundRunsPollingTask = nil
         conversationListPollingTask?.cancel()
         agentActivityPollingTask?.cancel()
         decisionsPollingTask?.cancel()
@@ -752,6 +779,7 @@ final class AppStore {
             }
         case .conversationActivity(let conversationID, _, _):
             Task { await loadDecisions() }
+            Task { await refreshBackgroundRuns() }
             if conversationID == selectedConversationID {
                 remoteHistoryChanged()
             } else {
@@ -759,6 +787,9 @@ final class AppStore {
                 if !conversations.contains(where: { $0.id == conversationID }) {
                     Task { await reloadConversations() }
                 }
+            }
+            if case .project(let projectID) = selection {
+                Task { await loadProjectDetail(projectID) }
             }
         case .failure(let message):
             error = message

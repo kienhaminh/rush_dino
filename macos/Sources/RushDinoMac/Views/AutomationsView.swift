@@ -82,7 +82,7 @@ struct AutomationsView: View {
             HStack(spacing: 10) {
                 filterSwitch
                 Spacer(minLength: 8)
-                Button { askAgent("Create an automation: ", send: false) } label: {
+                Button { draftAutomationRequest("Create an automation: ") } label: {
                     Label("New automation", systemImage: "plus")
                 }
                 .buttonStyle(.primary)
@@ -197,7 +197,7 @@ struct AutomationsView: View {
                 .foregroundStyle(Theme.textMuted)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 380)
-            Button { askAgent("Create an automation: ", send: false) } label: {
+            Button { draftAutomationRequest("Create an automation: ") } label: {
                 Label("New automation", systemImage: "plus")
             }
             .buttonStyle(.primary)
@@ -223,12 +223,14 @@ struct AutomationsView: View {
                 resume: { Task { await store.resumeCronJob(job.id) } },
                 runNow: { run(job) },
                 investigate: {
-                    askAgent(
-                        "Why was the automation “\(job.name)” auto-paused? Look at its failing runs (\(job.health.failingRunIds.suffix(3).joined(separator: ", "))) and tell me what to fix.",
-                        send: true
-                    )
+                    Task {
+                        await store.startBackgroundAction(
+                            prompt: "Why was the automation “\(job.name)” auto-paused? Look at its failing runs (\(job.health.failingRunIds.suffix(3).joined(separator: ", "))) and tell me what to fix.",
+                            title: "Investigate automation · \(job.name)"
+                        )
+                    }
                 },
-                change: { askAgent("Change the automation “\(job.name)”: ", send: false) },
+                change: { draftAutomationRequest("Change the automation “\(job.name)”: ") },
                 delete: { model.confirmingDelete = job },
                 openAgents: { store.loadDestination(.agents) },
                 openPlan: { store.openPlan($0) },
@@ -265,9 +267,9 @@ struct AutomationsView: View {
         }
     }
 
-    private func askAgent(_ text: String, send: Bool) {
+    private func draftAutomationRequest(_ text: String) {
         store.revealMainChat()
-        if send { store.sendMessage(text) } else { store.composerText = text }
+        store.editInComposer(text)
     }
 }
 

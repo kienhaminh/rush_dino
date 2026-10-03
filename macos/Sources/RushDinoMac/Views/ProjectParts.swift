@@ -257,7 +257,7 @@ enum ProjectState {
     static func kind(run state: String) -> StateMark.Kind {
         switch state.lowercased() {
         case "queued", "running": .running
-        case "awaiting_input", "awaiting_approval": .waiting
+        case "awaiting_input", "awaiting_approval", "blocked": .waiting
         case "completed": .completed
         case "failed", "aborted", "cancelled": .failed
         default: .draft

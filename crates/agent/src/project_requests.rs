@@ -34,6 +34,89 @@ pub struct ProjectRequests {
     pub safety: Arc<crate::safety::Safety>,
 }
 
+struct PreparedProjectRequest {
+    project_name: String,
+    agent_id: String,
+    title: String,
+}
+
+struct BackgroundConversationCleanup {
+    pool: Arc<SqlitePool>,
+    conversation_id: String,
+    project_id: String,
+    armed: bool,
+}
+
+impl BackgroundConversationCleanup {
+    fn new(pool: Arc<SqlitePool>, conversation_id: String, project_id: String) -> Self {
+        Self {
+            pool,
+            conversation_id,
+            project_id,
+            armed: true,
+        }
+    }
+
+    async fn cleanup(&mut self) {
+        if let Err(error) = remove_empty_background_conversation(
+            &self.pool,
+            &self.conversation_id,
+            &self.project_id,
+        )
+        .await
+        {
+            tracing::warn!(conversation_id = %self.conversation_id, %error, "failed to clean up an unadmitted background conversation");
+        } else {
+            self.armed = false;
+        }
+    }
+}
+
+impl Drop for BackgroundConversationCleanup {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let pool = self.pool.clone();
+        let conversation_id = self.conversation_id.clone();
+        let project_id = self.project_id.clone();
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                if let Err(error) = remove_empty_background_conversation(
+                    &pool,
+                    &conversation_id,
+                    &project_id,
+                )
+                .await
+                {
+                    tracing::warn!(%conversation_id, %error, "failed to clean up a cancelled background conversation admission");
+                }
+            });
+        }
+    }
+}
+
+async fn remove_empty_background_conversation(
+    pool: &SqlitePool,
+    conversation_id: &str,
+    project_id: &str,
+) -> Result<()> {
+    sqlx::query(
+        "DELETE FROM conversations WHERE id=? AND owner_id='local' AND kind='user' AND source='background' \
+         AND (project_id IS NULL OR project_id=?) \
+         AND NOT EXISTS (SELECT 1 FROM messages WHERE conversation_id=?) \
+         AND NOT EXISTS (SELECT 1 FROM runtime_runs WHERE session_id=? OR conversation_id=?)",
+    )
+    .bind(conversation_id)
+    .bind(project_id)
+    .bind(conversation_id)
+    .bind(conversation_id)
+    .bind(conversation_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 impl ProjectRequests {
     pub async fn enqueue(
         &self,
@@ -44,14 +127,100 @@ impl ProjectRequests {
         root_run: Option<&str>,
         save_user_message: bool,
     ) -> Result<RunSnapshot> {
-        if origin != DESKTOP_CONVERSATION_ID || task.trim().is_empty() {
+        validate_nonempty_request(project, task)?;
+        let conversation = self
+            .conversation
+            .get_owned_conversation("local", origin)
+            .await
+            .map_err(|error| match error {
+                AppError::NotFound(_) => AppError::Validation(
+                    "Project requests require Main or a matching background conversation".into(),
+                ),
+                error => error,
+            })?;
+        let is_main = origin == DESKTOP_CONVERSATION_ID
+            && conversation.source == "desktop"
+            && conversation.project_id.is_none();
+        let is_background = conversation.source == "background"
+            && conversation.project_id.as_deref() == Some(project)
+            && session == origin;
+        if !is_main && !is_background {
             return Err(AppError::Validation(
-                "Project requests require Main and a nonempty task".into(),
+                "Project requests require Main or a matching background conversation".into(),
             ));
         }
-        self.conversation
-            .get_owned_conversation("local", origin)
+        let prepared = self.prepare_request(project, task).await?;
+        self.enqueue_prepared(
+            project,
+            origin,
+            session,
+            task,
+            root_run,
+            save_user_message,
+            &conversation.source,
+            prepared,
+        )
+        .await
+    }
+
+    pub async fn enqueue_background(
+        &self,
+        project: &str,
+        task: &str,
+        title: Option<&str>,
+    ) -> Result<RunSnapshot> {
+        validate_nonempty_request(project, task)?;
+        let mut prepared = self.prepare_request(project, task).await?;
+        let title = title
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| crate::engine_bootstrap::title_from(task).to_owned());
+        prepared.title = title.clone();
+        let conversation = self
+            .conversation
+            .create_owned_conversation("local", "background", &title)
             .await?;
+        let mut cleanup = BackgroundConversationCleanup::new(
+            self.pool.clone(),
+            conversation.id.clone(),
+            project.to_owned(),
+        );
+        let result = async {
+            let bound = sqlx::query(
+                "UPDATE conversations SET project_id=? WHERE id=? AND owner_id='local' AND kind='user' AND source='background' AND project_id IS NULL",
+            )
+            .bind(project)
+            .bind(&conversation.id)
+            .execute(self.pool.as_ref())
+            .await?;
+            if bound.rows_affected() != 1 {
+                return Err(AppError::Conflict(
+                    "Could not bind background conversation to Project".into(),
+                ));
+            }
+            self.enqueue_prepared(
+                project,
+                &conversation.id,
+                &conversation.id,
+                task,
+                None,
+                true,
+                &conversation.source,
+                prepared,
+            )
+            .await
+        }
+        .await;
+        if result.is_err() {
+            cleanup.cleanup().await;
+        } else {
+            cleanup.armed = false;
+        }
+        result
+    }
+
+    async fn prepare_request(&self, project: &str, task: &str) -> Result<PreparedProjectRequest> {
         let pm = self.team.ensure_pm(project).await?;
         let project_name: String = sqlx::query_scalar("SELECT name FROM projects WHERE id=?")
             .bind(project)
@@ -63,7 +232,7 @@ impl ProjectRequests {
             .map(str::trim)
             .find(|line| !line.is_empty() && !line.contains(&project_link))
             .unwrap_or(task);
-        let title = crate::engine_bootstrap::title_from(task_title);
+        let title = crate::engine_bootstrap::title_from(task_title).to_owned();
         if self.safety.kill_switch.engaged()
             || self
                 .safety
@@ -84,10 +253,29 @@ impl ProjectRequests {
                 "Project PM inbox is disabled; enable it before sending work".into(),
             ));
         }
+        Ok(PreparedProjectRequest {
+            project_name,
+            agent_id: pm.agent_id,
+            title,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn enqueue_prepared(
+        &self,
+        project: &str,
+        origin: &str,
+        session: &str,
+        task: &str,
+        root_run: Option<&str>,
+        save_user_message: bool,
+        origin_source: &str,
+        prepared: PreparedProjectRequest,
+    ) -> Result<RunSnapshot> {
         self.conversation
             .create_agent_conversation_with_id(
-                &pm.agent_id,
-                &format!("{}: Project PM", pm.agent_id),
+                &prepared.agent_id,
+                &format!("{}: Project PM", prepared.agent_id),
             )
             .await?;
         let id = Uuid::new_v4().to_string();
@@ -102,7 +290,8 @@ impl ProjectRequests {
                 .bind(origin)
                 .execute(&mut *tx)
                 .await?;
-            let name = project_name
+            let name = prepared
+                .project_name
                 .replace('\\', "\\\\")
                 .replace('[', "\\[")
                 .replace(']', "\\]")
@@ -115,8 +304,8 @@ impl ProjectRequests {
             &id,
             AssistantRunParams {
                 session_id: session,
-                conversation_id: &pm.agent_id,
-                title,
+                conversation_id: &prepared.agent_id,
+                title: &prepared.title,
                 input_text: task,
                 provider: &self.provider,
                 model: &self.model,
@@ -128,16 +317,16 @@ impl ProjectRequests {
         )
         .await?;
         sqlx::query("INSERT INTO runtime_run_projects (run_id,project_id,agent_id,origin_conversation_id,root_run_id) VALUES (?,?,?,?,?)")
-            .bind(&id).bind(project).bind(&pm.agent_id).bind(origin).bind(root_run).execute(&mut *tx).await?;
+            .bind(&id).bind(project).bind(&prepared.agent_id).bind(origin).bind(root_run).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO agent_messages (id,from_agent,to_agent,content,read,state,created_at) VALUES (?,'main',?,?,0,'pending',?)")
-            .bind(&message).bind(&pm.agent_id).bind(task).bind(&now).execute(&mut *tx).await?;
+            .bind(&message).bind(&prepared.agent_id).bind(task).bind(&now).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO project_requests (message_id,run_id) VALUES (?,?)")
             .bind(message)
             .bind(&id)
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        let _ = self.broadcast.send(json!({"type":"conversation_activity","conversation_id":origin,"source":"desktop","activity":"user_message"}));
+        let _ = self.broadcast.send(json!({"type":"conversation_activity","conversation_id":origin,"source":origin_source,"activity":"user_message"}));
         self.notify.notify_one();
         self.runtime.get_run(&id).await
     }
@@ -191,12 +380,13 @@ impl ProjectRequests {
 
     pub async fn publish_results(&self) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let rows = sqlx::query("SELECT r.id,r.state,r.output_text,r.error,r.trace_id,p.project_id,p.agent_id,p.origin_conversation_id FROM runtime_runs r JOIN runtime_run_projects p ON p.run_id=r.id JOIN project_requests q ON q.run_id=r.id WHERE r.state IN ('completed','failed','aborted') AND NOT EXISTS (SELECT 1 FROM project_result_messages d WHERE d.run_id=r.id) ORDER BY r.created_at LIMIT 100")
+        let rows = sqlx::query("SELECT r.id,r.state,r.output_text,r.error,r.trace_id,p.project_id,p.agent_id,p.origin_conversation_id,c.source AS origin_source FROM runtime_runs r JOIN runtime_run_projects p ON p.run_id=r.id JOIN project_requests q ON q.run_id=r.id JOIN conversations c ON c.id=p.origin_conversation_id WHERE r.state IN ('completed','failed','aborted') AND NOT EXISTS (SELECT 1 FROM project_result_messages d WHERE d.run_id=r.id) ORDER BY r.created_at LIMIT 100")
             .fetch_all(&mut *tx).await?;
         let mut frames = Vec::new();
         for r in rows {
             let run: String = r.get("id");
             let conversation: String = r.get("origin_conversation_id");
+            let origin_source: String = r.get("origin_source");
             let project: String = r.get("project_id");
             let state: String = r.get("state");
             let message = format!("project-result-{run}");
@@ -232,7 +422,7 @@ impl ProjectRequests {
                         .bind(&trace).bind(&conversation).bind(&now).bind(id).execute(&mut *tx).await?;
                 }
             }
-            frames.push(json!({"type":"assistant_message","message_id":message,"run_id":run,"conversation_id":conversation,"source":"desktop","content":content,"project_id":project}));
+            frames.push(json!({"type":"assistant_message","message_id":message,"run_id":run,"conversation_id":conversation,"source":origin_source,"content":content,"project_id":project}));
         }
         tx.commit().await?;
         for frame in frames {
@@ -240,4 +430,13 @@ impl ProjectRequests {
         }
         Ok(())
     }
+}
+
+fn validate_nonempty_request(project: &str, task: &str) -> Result<()> {
+    if project.trim().is_empty() || task.trim().is_empty() {
+        return Err(AppError::Validation(
+            "Project requests require a Project and a nonempty task".into(),
+        ));
+    }
+    Ok(())
 }

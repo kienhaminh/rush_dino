@@ -10,6 +10,7 @@ mod conversation_mapper;
 pub mod cron_manager;
 pub mod engine;
 mod engine_assistant_runs;
+mod engine_background;
 pub mod engine_bootstrap;
 mod engine_chat;
 mod engine_command_tasks;

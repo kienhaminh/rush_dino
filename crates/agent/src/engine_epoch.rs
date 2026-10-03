@@ -30,37 +30,58 @@ impl crate::engine::AgentEngine {
         variant: PromptVariant,
     ) -> EpochSnapshot {
         let mut snapshot = self.current_epoch_snapshot(variant).await;
-        let project = self
+        let conversation = self
             .conversation
             .get_conversation(conversation_id)
             .await
-            .ok()
-            .and_then(|conversation| conversation.project_id);
-        if let Some(project) = project {
-            match self.pins.layer(&project).await {
+            .ok();
+        if let Some(project) = conversation
+            .as_ref()
+            .and_then(|conversation| conversation.project_id.as_ref())
+        {
+            match self.pins.layer(project).await {
                 Ok(pinned) => snapshot.layers.pinned = pinned,
                 Err(error) => tracing::warn!(project, "pinned documents: {error}"),
             }
+        }
+        if conversation.is_some_and(|conversation| conversation.source == "background") {
+            snapshot.layers.l1_static.push_str("\n\nYou are executing a UI action in a dedicated background session. Complete the requested work and report its result in this session. This is separate from the operator's Main conversation.");
         }
         snapshot
     }
 
     pub(crate) async fn conversation_epoch(&self, conversation_id: &str) -> Result<Epoch> {
-        let fresh = self
-            .conversation_snapshot(conversation_id, PromptVariant::Operator)
-            .await;
+        let variant = if self
+            .conversation
+            .get_conversation(conversation_id)
+            .await?
+            .source
+            == "background"
+        {
+            PromptVariant::AgentTurn
+        } else {
+            PromptVariant::Operator
+        };
+        let fresh = self.conversation_snapshot(conversation_id, variant).await;
         self.epochs
-            .conversation_epoch(conversation_id, PromptVariant::Operator, fresh)
+            .conversation_epoch(conversation_id, variant, fresh)
             .await
     }
 
     /// Applies pending changes to a conversation now.
     pub async fn refresh_conversation_epoch(&self, conversation_id: &str) -> Result<EpochRefresh> {
-        self.conversation.get_conversation(conversation_id).await?;
+        let conversation = self.conversation.get_conversation(conversation_id).await?;
         let binding = self.epochs.conversation_binding(conversation_id).await?;
-        let variant = binding
-            .as_ref()
-            .map_or(PromptVariant::Operator, |binding| binding.variant);
+        let variant = binding.as_ref().map_or_else(
+            || {
+                if conversation.source == "background" {
+                    PromptVariant::AgentTurn
+                } else {
+                    PromptVariant::Operator
+                }
+            },
+            |binding| binding.variant,
+        );
         let fresh = self.conversation_snapshot(conversation_id, variant).await;
         let epoch = self
             .epochs

@@ -42,10 +42,12 @@ struct ProjectWorkspaceView: View {
         .onAppear { if let previewTab { tab = previewTab } }
         .task(id: projectID) {
             await store.loadProjectDetail(projectID)
+            if tab == .activity, hasActiveActivityRuns { await store.refreshBackgroundRuns() }
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
                 guard !Task.isCancelled, store.selectedProjectID == projectID else { return }
                 await store.loadProjectDetail(projectID)
+                if tab == .activity, hasActiveActivityRuns { await store.refreshBackgroundRuns() }
             }
         }
         .sheet(isPresented: $showingEditSheet) {
@@ -87,6 +89,12 @@ struct ProjectWorkspaceView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var hasActiveActivityRuns: Bool {
+        store.projectDetail?.activity.contains {
+            ["queued", "running", "awaiting_input", "awaiting_approval", "blocked"].contains($0.state.lowercased())
+        } == true
+    }
+
     // MARK: Header
 
     private func header(_ project: ProjectSummary) -> some View {
@@ -116,9 +124,10 @@ struct ProjectWorkspaceView: View {
                     if pm.needsSetup {
                         Button(pm.action) {
                             Task {
-                                await store.askMainAboutProject(
+                                await store.startProjectAction(
                                     project,
-                                    prompt: "Initialize the assigned Project Manager for this Project. Read the Project instructions, folders, and Library, then report when you are ready."
+                                    prompt: "Initialize the assigned Project Manager for this Project. Read the Project instructions, folders, and Library, then report when you are ready.",
+                                    title: "Initialize \(project.name) PM"
                                 )
                             }
                         }

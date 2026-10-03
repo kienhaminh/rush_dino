@@ -32,7 +32,14 @@ struct DiskUsageView: View {
                             canTrash: entry.kind != "group"
                                 && DiskTrashPolicy.refusal(path: child(listing, entry), home: home) == nil,
                             open: { store.openDiskFolder(child(listing, entry)) },
-                            ask: { store.askInMainChat(AppStore.folderReviewPrompt(child(listing, entry))) },
+                            ask: {
+                                Task {
+                                    await store.startBackgroundAction(
+                                        prompt: AppStore.folderReviewPrompt(child(listing, entry)),
+                                        title: "Review \(entry.name)"
+                                    )
+                                }
+                            },
                             trash: { pendingTrash = child(listing, entry) }
                         )
                     }

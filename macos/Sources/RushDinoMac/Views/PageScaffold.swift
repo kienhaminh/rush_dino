@@ -99,6 +99,7 @@ struct HeaderStatus: View {
         HStack(spacing: 4) {
             if store.limitsToday?.global != nil { SpendIndicator(store: store) }
             MasterSwitchButton(store: store)
+            BackgroundWorkToggle(store: store)
             DecisionsToggle(store: store)
         }
     }

@@ -9,6 +9,7 @@ mod agent_team;
 #[cfg(target_os = "macos")]
 mod antigravity_images;
 mod avatar_anatomy;
+mod background_actions;
 mod benchmark_suites;
 mod brain;
 mod bundled_skills;

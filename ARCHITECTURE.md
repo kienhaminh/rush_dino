@@ -42,9 +42,12 @@ The runtime should be the source of truth for what is happening now and what hap
 
 ### Main and Project PMs
 
-The desktop has one writable Main conversation, `desktop`. Requests from other
-screens open the floating chat and preserve the current screen. Project actions
-carry an explicit Project ID; their user message and final result stay in Main.
+The desktop has one writable Main conversation, `desktop`, for messages the
+operator deliberately sends. UI actions, including Project initialization,
+document generation and machine reviews, create dedicated background sessions
+through `/api/background-runs`. They preserve Main's draft, selection, transcript
+and execution queue. Background work shows progress, results and failures in its
+own inspector; Project work also appears in Project Activity.
 
 Creating a Project assigns a persistent PM immediately. Main can ensure this
 assignment again without creating another agent. The PM uses common baseline
@@ -61,10 +64,13 @@ Main. Run state and events commit together to preserve pending decisions when
 tools finish concurrently.
 Their transcript checkpoints preserve completed steps across restart; a missing
 tool result is recorded as an unknown outcome requiring inspection before retry.
-A persisted delivery receipt inserts each terminal result into Main once.
-Approvals and requested user input return through Main. Plans, command tasks,
-Activity and spend use the stored Project binding. Historical Project user
-conversations remain readable.
+A persisted delivery receipt inserts each terminal result into its originating
+conversation once. Manually sent Project requests originate in Main; UI actions
+originate in a Project-bound background session while PM execution uses its
+private transcript. Approvals and requested user input appear in Decisions with
+the originating run and session. Plans, command tasks, Activity and spend use the
+stored Project binding. Background sessions and historical Project conversations
+remain readable.
 
 ### Plans
 

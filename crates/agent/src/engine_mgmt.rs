@@ -241,14 +241,7 @@ impl crate::engine::AgentEngine {
         if let Some(member) = self.project_team.owner_of(&input.agent_id).await? {
             let run = self
                 .project_requests
-                .enqueue(
-                    &member.project_id,
-                    "desktop",
-                    "operator-project",
-                    &input.message,
-                    None,
-                    true,
-                )
+                .enqueue_background(&member.project_id, &input.message, Some(&input.message))
                 .await?;
             let pm = self
                 .project_team
@@ -259,7 +252,11 @@ impl crate::engine::AgentEngine {
                 assignment_id: run.id,
                 agent_id: pm.agent_id.clone(),
                 agent_name: pm.agent_id,
-                conversation_id: "desktop".into(),
+                conversation_id: run.session_id.ok_or_else(|| {
+                    rushdino_common::AppError::Validation(
+                        "Project background run has no session".into(),
+                    )
+                })?,
                 from: "operator".into(),
                 to: input.agent_id,
                 message: input.message,

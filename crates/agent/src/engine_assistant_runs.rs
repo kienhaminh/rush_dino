@@ -36,12 +36,29 @@ impl crate::engine::AgentEngine {
         RunSnapshot,
         oneshot::Receiver<std::result::Result<crate::engine::AssistantRunOutput, String>>,
     )> {
+        self.submit_local_http_run(session_id, conversation_id, user_input, false)
+            .await
+    }
+
+    pub(crate) async fn submit_local_http_run(
+        self: &Arc<Self>,
+        session_id: &str,
+        conversation_id: &str,
+        user_input: &str,
+        background: bool,
+    ) -> Result<(
+        RunSnapshot,
+        oneshot::Receiver<std::result::Result<crate::engine::AssistantRunOutput, String>>,
+    )> {
         let conversation_id = conversation_id.to_owned();
         let conversation = self
             .conversation
             .get_owned_conversation("local", &conversation_id)
             .await?;
         if conversation.project_id.is_some()
+            || (conversation.source == "background" && !background)
+            || (background
+                && (conversation.source != "background" || conversation.id != session_id))
             || (conversation.source == "desktop"
                 && conversation.id != rushdino_common::models::DESKTOP_CONVERSATION_ID)
         {
@@ -51,14 +68,22 @@ impl crate::engine::AgentEngine {
         }
         let (snapshot, start_now) = self
             .runtime
-            .submit_assistant_run(
+            .submit_assistant_run_with_origin(AssistantRunParams {
                 session_id,
-                &conversation_id,
-                title_from(user_input),
-                user_input,
-                &self.provider_name,
-                self.provider.model(),
-            )
+                conversation_id: &conversation_id,
+                title: if background {
+                    &conversation.title
+                } else {
+                    title_from(user_input)
+                },
+                input_text: user_input,
+                provider: &self.provider_name,
+                model: self.provider.model(),
+                fallback_profile_id: None,
+                origin: RunOriginMetadata {
+                    source: background.then(|| "ui_action".into()),
+                },
+            })
             .await?;
 
         let (result_tx, result_rx) = oneshot::channel();
@@ -110,6 +135,7 @@ impl crate::engine::AgentEngine {
             .get_owned_conversation("local", &conversation_id)
             .await?;
         if conversation.project_id.is_some()
+            || conversation.source == "background"
             || (conversation.source == "desktop"
                 && conversation.id != rushdino_common::models::DESKTOP_CONVERSATION_ID)
         {

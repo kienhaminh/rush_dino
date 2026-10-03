@@ -3,6 +3,12 @@ import SwiftUI
 
 struct SourceConversationTarget: Identifiable {
     let id: String
+    let title: String?
+
+    init(id: String, title: String? = nil) {
+        self.id = id
+        self.title = title
+    }
 }
 
 struct SourceConversationView: View {
