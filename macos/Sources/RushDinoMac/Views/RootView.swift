@@ -16,9 +16,10 @@ struct RootView: View {
     private static let widthRange: ClosedRange<CGFloat> = 200...320
     private static let panelWidthRange: ClosedRange<CGFloat> = 260...640
     /// Height of the title-bar band; traffic lights sit inside it.
-    static let titleBarHeight: CGFloat = 52
+    static let titleBarHeight: CGFloat = 44
     /// Gap between the content panel and the window edge.
     static let panelInset: CGFloat = 4
+    private static let panelCornerRadius: CGFloat = 16
     /// Header inside the content panel: the band less the panel's inset above and
     /// below, so its controls sit on the traffic lights' line.
     static let headerHeight: CGFloat = titleBarHeight - 2 * panelInset
@@ -72,10 +73,7 @@ struct RootView: View {
                     .transition(.opacity)
             }
         }
-        // An empty unified toolbar gives the 52pt title band (traffic lights
-        // centered); its material is hidden so the content shows through.
         .toolbar {
-            placeholderToolbarItem
             if !store.launching {
                 ToolbarItem(placement: .navigation) {
                     HStack(spacing: 14) {
@@ -146,12 +144,6 @@ struct RootView: View {
         .enableHotReload()
     }
 
-    /// Invisible item that keeps the unified toolbar (and its 52pt band) alive.
-    private var placeholderToolbarItem: some ToolbarContent {
-        ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
-            .sharedBackgroundVisibility(.hidden)
-    }
-
     /// The rounded panel that floats on the window frame: header, page and the right-hand panel.
     private var contentPanel: some View {
         HStack(spacing: 0) {
@@ -172,8 +164,8 @@ struct RootView: View {
             }
         }
         .background(Theme.canvas)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.lg).strokeBorder(Theme.border))
+        .clipShape(RoundedRectangle(cornerRadius: Self.panelCornerRadius))
+        .overlay(RoundedRectangle(cornerRadius: Self.panelCornerRadius).strokeBorder(Theme.border))
     }
 
     @ViewBuilder private var detail: some View {
@@ -356,7 +348,7 @@ struct SearchToggle: View {
     }
 }
 
-/// Transparent 52pt title bar (empty unified toolbar) with content drawn
+/// Transparent 44pt title bar with content drawn
 /// underneath, so the sidebar runs flush to the top edge and the traffic
 /// lights sit centered in the header band.
 private struct WindowConfigurator: NSViewRepresentable {

@@ -21,6 +21,7 @@ struct RushDinoApp: App {
                 .task { await appDelegate.store.boot() }
         }
         .defaultSize(width: 1180, height: 780)
+        .windowToolbarStyle(.unifiedCompact)
         .commands {
             CommandGroup(before: .sidebar) {
                 Button("Telegram Channel…") { appDelegate.store.openTelegramChannel() }

@@ -2,7 +2,7 @@ import RushDinoCore
 import SwiftUI
 
 extension RootView {
-    /// Height of a chip, tab or icon button in a page header, which leaves a pixel above and below.
+    /// Height of a tab in a page header.
     static let headerControlHeight: CGFloat = headerHeight - 2
 }
 
@@ -96,7 +96,7 @@ struct HeaderStatus: View {
     @Bindable var store: AppStore
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             if store.limitsToday?.global != nil { SpendIndicator(store: store) }
             MasterSwitchButton(store: store)
             DecisionsToggle(store: store)
@@ -113,7 +113,7 @@ struct HeaderChip<Label: View>: View {
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(Theme.textMuted)
             .padding(.horizontal, 10)
-            .frame(height: RootView.headerControlHeight)
+            .frame(height: 26)
             .overlay(Capsule().strokeBorder(Theme.border))
             .contentShape(Capsule())
     }
