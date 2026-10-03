@@ -193,7 +193,7 @@ struct RootView: View {
                 ProjectWorkspaceView(store: store, projectID: id)
             }
         case .workspace(.plans):
-            page(Destination.plans.symbol, Destination.plans.title) { PlansView(store: store) }
+            PlansView(store: store)
         case .workspace(.agents):
             AgentsView(store: store)
         case .workspace(.learning):
