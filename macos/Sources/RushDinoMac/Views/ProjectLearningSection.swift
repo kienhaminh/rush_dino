@@ -79,15 +79,14 @@ struct ProjectLearningSection: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                SectionTitle(text: "Learning", count: state.reviews.isEmpty ? nil : state.reviews.count)
-                Spacer()
+            PageSectionHeader("Learning", count: state.reviews.isEmpty ? nil : state.reviews.count) {
                 Button {
                     Task { await store.loadProjectLearningReviews(projectID, forceRefresh: true) }
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
                 .buttonStyle(.icon)
+                .controlSize(.small)
                 .help("Refresh learning review history")
                 .accessibilityLabel("Refresh learning review history")
                 .disabled(store.api == nil || state.isLoading || state.isAnalyzing)
@@ -107,7 +106,6 @@ struct ProjectLearningSection: View {
                         Label("Analyze recent work", systemImage: "sparkles")
                     }
                 }
-                .buttonStyle(.primary)
                 .controlSize(.small)
                 .help("Analyze recent work with the configured model. This does not change project instructions.")
                 .accessibilityIdentifier("project-learning-analyze-\(projectID)")
@@ -115,8 +113,8 @@ struct ProjectLearningSection: View {
             }
 
             Text("Uses your configured model. Findings are advisory and will not change project instructions.")
-                .font(.system(size: Theme.micro))
-                .foregroundStyle(Theme.textMuted)
+                .font(.system(size: 11.5))
+                .foregroundStyle(Theme.textSubtle)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
