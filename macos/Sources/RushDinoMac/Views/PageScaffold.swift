@@ -22,6 +22,7 @@ struct PageScaffold<Leading: View, Content: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+                .zIndex(1)
             if store.killSwitchEngaged {
                 MasterSwitchBanner(store: store)
                     .padding(.top, 4)
