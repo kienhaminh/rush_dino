@@ -601,7 +601,7 @@ async fn an_interrupted_project_request_recovers_after_server_restart() {
     );
     assert_eq!(replayed_calls, 1, "interrupted request should resume once");
 
-    let main = wait_for_project_results(&reopened.api, &[run_id.clone()]).await;
+    let main = wait_for_project_results(&reopened.api, std::slice::from_ref(&run_id)).await;
     let result_id = format!("project-result-{run_id}");
     let results: Vec<&Value> = main["messages"]
         .as_array()
@@ -741,7 +741,7 @@ async fn interrupted_tool_effects_are_not_blindly_replayed() {
             .await
             .expect("durable input");
     assert_eq!(inputs, 1);
-    let main = wait_for_project_results(&reopened.api, &[run_id.clone()]).await;
+    let main = wait_for_project_results(&reopened.api, std::slice::from_ref(&run_id)).await;
     let delivered = main["messages"]
         .as_array()
         .unwrap()

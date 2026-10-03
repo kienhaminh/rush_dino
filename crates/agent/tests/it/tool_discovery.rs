@@ -20,7 +20,7 @@ struct FakeTool {
 }
 
 impl FakeTool {
-    fn new(
+    fn shared(
         name: impl Into<String>,
         description: impl Into<String>,
     ) -> (Arc<dyn Tool>, Arc<AtomicUsize>) {
@@ -61,7 +61,7 @@ impl Tool for FakeTool {
 }
 
 fn register(registry: &ToolRegistry, name: &str, description: &str) -> Arc<AtomicUsize> {
-    let (tool, calls) = FakeTool::new(name, description);
+    let (tool, calls) = FakeTool::shared(name, description);
     registry.insert(tool);
     calls
 }
@@ -268,8 +268,8 @@ async fn tool_discovery_is_scoped_callable_and_turn_local() {
     let external_context =
         SessionToolContext::with_external(base.pool_tools().to_vec(), registry.clone());
     let (external_tool, external_calls) =
-        FakeTool::new("mcp_notes", "Search notes from the connected MCP source.");
-    let (hidden_tool, _) = FakeTool::new("mcp_hidden", "Private disabled MCP tool.");
+        FakeTool::shared("mcp_notes", "Search notes from the connected MCP source.");
+    let (hidden_tool, _) = FakeTool::shared("mcp_hidden", "Private disabled MCP tool.");
     registry.set_external("notes", vec![external_tool]);
     registry.set_external("private", vec![hidden_tool]);
     registry.set_disabled(vec!["mcp_hidden".to_owned()]);

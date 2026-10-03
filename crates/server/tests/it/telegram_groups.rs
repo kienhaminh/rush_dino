@@ -157,6 +157,7 @@ struct FixtureState {
     provider: ProviderApi,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn group_update(
     update_id: i64,
     chat_id: i64,
@@ -1020,13 +1021,12 @@ async fn telegram_groups_isolate_topics_privacy_and_group_delivery() {
         group_requests(&provider).is_empty(),
         "unauthorized groups reach no group model run"
     );
-    assert!(server
+    assert!(!server
         .api
         .get("/api/conversations")
         .await
         .to_string()
-        .find("UNAUTHORIZED_GROUP_MARKER")
-        .is_none());
+        .contains("UNAUTHORIZED_GROUP_MARKER"));
     assert!(telegram.sent_messages().is_empty());
 
     telegram.push_update(group_update(

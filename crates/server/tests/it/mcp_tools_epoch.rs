@@ -6,6 +6,7 @@
 //! - after the MCP server adds a tool and is rediscovered, the next turn has a
 //!   new `epochId`, and both the system prompt and `tools` name the new tool;
 //! - `/api/system/tools` lists MCP tools, and a model call runs on the MCP server.
+//!
 //! Writes the timeline to `$CARGO_TARGET_TMPDIR/mcp_tools_epoch.json`.
 //!
 //! Failure modes this guards:

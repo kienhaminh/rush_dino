@@ -897,7 +897,7 @@ mod tests {
             None,
         )
         .detect_compat();
-        let converted = CompletionsProvider::convert_tools(&[tool.clone()], &compat);
+        let converted = CompletionsProvider::convert_tools(std::slice::from_ref(&tool), &compat);
         assert_eq!(converted[0]["function"]["strict"], false);
         assert_eq!(converted[0]["function"]["parameters"], tool.parameters);
     }

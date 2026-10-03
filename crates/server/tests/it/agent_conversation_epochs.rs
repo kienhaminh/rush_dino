@@ -7,6 +7,7 @@
 //!   turn sent with `session_send`, and `pendingChanges` is false until the edit;
 //! - a turn after the scheduled `[prompt] epoch_window`, on a binding made
 //!   before it, sends the edit.
+//!
 //! Writes the timeline to `$CARGO_TARGET_TMPDIR/agent_conversation_epochs.json`.
 //!
 //! Failure modes this guards:

@@ -493,13 +493,16 @@ async fn project_learning_review_validates_evidence_and_preserves_provenance() {
         "unsupported findings must not be returned: {findings:?}"
     );
 
-    let captured = mock.requests.lock().unwrap();
-    assert_eq!(
-        captured.len(),
-        1,
-        "POST should perform one bounded analysis request"
-    );
-    let request_text = captured[0].to_string();
+    let request = {
+        let captured = mock.requests.lock().unwrap();
+        assert_eq!(
+            captured.len(),
+            1,
+            "POST should perform one bounded analysis request"
+        );
+        captured[0].clone()
+    };
+    let request_text = request.to_string();
     assert!(
         !request_text.contains(PRIVATE_MARKER),
         "foreign project source leaked to model"
@@ -513,11 +516,10 @@ async fn project_learning_review_validates_evidence_and_preserves_provenance() {
         "provider key leaked to model"
     );
     assert!(
-        captured[0]["tools"].as_array().is_none_or(Vec::is_empty),
+        request["tools"].as_array().is_none_or(Vec::is_empty),
         "review model must not receive tools: {}",
-        captured[0]
+        request
     );
-    drop(captured);
 
     assert_eq!(
         std::fs::read(home.path().join("config.toml")).unwrap(),

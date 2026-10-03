@@ -30,6 +30,7 @@ use super::signed::{OwnedServer, Signed};
 const SECRET: &str = "tool-llm-operator-secret";
 
 pub type Requests = Arc<Mutex<Vec<Value>>>;
+type PausedRequest = Arc<Mutex<Option<(String, Arc<ProviderBarrier>)>>>;
 
 #[derive(Default)]
 pub struct ProviderBarrier {
@@ -63,7 +64,7 @@ pub struct Llm {
     pub call_id: Arc<Mutex<Option<String>>>,
     /// Requests whose system prompt contains this text get HTTP 429.
     pub rate_limit_system_with: Arc<Mutex<Option<String>>>,
-    pause_request: Arc<Mutex<Option<(String, Arc<ProviderBarrier>)>>>,
+    pause_request: PausedRequest,
 }
 
 impl Llm {
