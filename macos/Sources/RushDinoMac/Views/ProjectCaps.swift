@@ -8,28 +8,42 @@ struct ProjectCapsSection: View {
     @State private var editing = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                SectionTitle(text: "Daily caps")
-                Spacer()
-                Button { editing = true } label: { Image(systemName: "pencil") }
-                    .buttonStyle(.icon)
+        VStack(alignment: .leading, spacing: 12) {
+            PageSectionHeader("Daily caps") {
+                Button("Edit") { editing = true }
+                    .buttonStyle(.ghost)
+                    .controlSize(.small)
                     .hoverHint("Edit daily caps")
             }
-            VStack(alignment: .leading, spacing: 6) {
-                if let entry = store.limitsToday?.project(project.id) {
-                    CapRow(entry: entry)
-                } else {
-                    Meta(text: "Spend not loaded yet.")
-                }
-                Meta(text: overrideLine)
+            if let entry = store.limitsToday?.project(project.id) {
+                usage("Cost", used: SpendFormat.usd(entry.usedUsd), cap: entry.capUsd.map(SpendFormat.usd),
+                      fraction: entry.capUsd.map { $0 > 0 ? entry.usedUsd / $0 : 1 }, exceeded: entry.usdExceeded)
+                usage("Tokens", used: SpendFormat.tokens(entry.usedTokens), cap: entry.capTokens.map(SpendFormat.tokens),
+                      fraction: entry.capTokens.map { $0 > 0 ? Double(entry.usedTokens) / Double($0) : 1 },
+                      exceeded: entry.tokensExceeded)
+            } else {
+                Text("Spend not loaded yet.").font(.system(size: 11.5)).foregroundStyle(Theme.textSubtle)
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .card(fill: Theme.surface)
+            Text(overrideLine).font(.system(size: 11.5)).foregroundStyle(Theme.textSubtle)
         }
         .sheet(isPresented: $editing) {
             ProjectCapsSheet(store: store, project: project, isPresented: $editing)
+        }
+    }
+
+    private func usage(_ label: String, used: String, cap: String?, fraction: Double?, exceeded: Bool) -> some View {
+        VStack(spacing: 6) {
+            HStack {
+                Text(label).foregroundStyle(Theme.textMuted)
+                Spacer()
+                HStack(spacing: 4) {
+                    Text(used).fontWeight(.medium)
+                    if let cap { Text("/ \(cap)").foregroundStyle(Theme.textSubtle) }
+                }
+                .monospacedDigit()
+            }
+            .font(.system(size: 12))
+            if let fraction { UsageTrack(fraction: fraction, tone: exceeded ? Theme.danger : Theme.textMuted) }
         }
     }
 

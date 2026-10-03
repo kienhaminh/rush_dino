@@ -13,7 +13,7 @@ RushDino is a local AI workspace: an agent team with one outward identity that d
 **Calm surface, one clear signal.**
 
 - **Neutral** surfaces are near-achromatic greys, so text stays crisp and nothing competes with the content.
-- **Indigo** is the one brand colour. It marks the primary action, focus, links and live state.
+- **Indigo** is the one brand colour. It marks focus, links, live state and the user's own messages. The primary button is near-black (`control`), not indigo.
 - **Amber** means "needs you": approval gates and warnings.
 - **Green** and **red** mean done and failed, and nothing else.
 
@@ -32,7 +32,9 @@ RushDino is a local AI workspace: an agent team with one outward identity that d
 
 The ramps are built in OKLCH, so each step has the same perceived lightness across hues.
 
-Light mode takes its accent from ink `#4749B7`, a deeper member of the indigo family that keeps Rex's chroma (with `#3C3CA1` for hover, `#3A3B99` for links and `#2B2B79` for the key lip): full-chroma `indigo.600` glows on white. `neutral.0`–`300` are achromatic, so large light surfaces never read lilac.
+Charts draw from eight series colours (`series` in `tokens.json`), in this order: indigo, teal, amber, sky, pink, green, purple, grey. Each reaches 3:1 on `surface`.
+
+Light mode takes its accent from ink `#4749B7`, a deeper member of the indigo family that keeps Rex's chroma (with `#3A3B99` for links): full-chroma `indigo.600` glows on white. `neutral.0`–`300` are achromatic, so large light surfaces never read lilac.
 
 ### 2.2 Semantic tokens
 
@@ -47,19 +49,18 @@ Components use semantic tokens only. Each token has a dark and a light value:
 | `fill`, `selection` | Hover fills; selected rows |
 | `border`, `borderStrong` | Hairlines; control outlines |
 | `text`, `textMuted`, `textSubtle` | Primary copy; secondary copy; low-emphasis meta (captions, footers) |
-| `accent`, `onAccent` | Primary action fill and its label |
+| `accent`, `onAccent` | Focus ring, indigo marks and the user's message tint |
+| `control`, `onControl` | Primary button, switch and send button fill (near-black on light, near-white on dark) and its label |
+| `icon` | Idle icons in the sidebar, headers and buttons |
 | `accentText`, `accentSurface` | Links and inline code; tinted badges |
 | `attention`, `onAttention`, `attentionSurface` | Approval gates, warnings, spend |
 | `attentionFill` | Non-text amber marks: status dots and meters. Never text |
 | `success` | Completed, connected, passing |
+| `successFill` | Non-text green marks: status dots. Never text |
 | `danger`, `dangerSurface` | Failures, destructive actions |
-| `key`, `keyHover`, `keyHighlight`, `keyLip` | Secondary key face, its hover face, the catch-light along its top edge, and the lip it rests on (at least 1.5:1 against the face) |
-| `accentHover`, `accentHighlight`, `accentLip` | The same parts of the primary (indigo) key |
-| `wellShade`, `wellLight` | Inner top shade and bottom light of a recessed well (fields, tracks, meters) |
-| `thumb`, `thumbHover`, `thumbLip`, `thumbMark` | Switch thumb face, its hover face, its lip, and the glyph engraved on it |
 | `syntaxKeyword`, `syntaxString`, `syntaxNumber` | Code highlighting |
 
-The macOS app overrides the neutral tokens with `nativeSemantic` in `tokens.json` and adds `chrome`. It draws the window in three layers: `chrome` (the window frame and the sidebar), `canvas` (the content panel, inset 4 pt from the window edge with 12 pt corners) and `surface` (cards on that panel). Every token that `nativeSemantic` leaves out keeps its `semantic` value. The web uses `semantic` only.
+The macOS app overrides the neutral tokens with `nativeSemantic` in `tokens.json` and adds `chrome`. It draws the window in three layers: `chrome` (the window frame and the sidebar), `canvas` (the content panel, inset 4 pt from the window edge with 16 pt corners inside a compact-toolbar window) and `surface` (cards on that panel). Every token that `nativeSemantic` leaves out keeps its `semantic` value. The web uses `semantic` only.
 
 ### 2.3 Contrast targets
 
@@ -78,7 +79,7 @@ Dark mode uses `#0F1014`, not pure black, to avoid halation around text. Light m
 
 ### 2.4 Rules
 
-- **One accent per view.** Indigo marks the single primary action. Two indigo buttons side by side is a bug. Where two surfaces each own a primary, a pending decision wins: while the Decisions panel shows cards, the composer's Send drops to a secondary key, and only the first card keeps an indigo Approve. A chat docked beside another page always yields its Send to that page.
+- **One primary button per view.** The `control` fill marks the single primary action; two side by side is a bug. Indigo is never a button fill.
 - **Amber only for "needs you."** Never use it for decoration or highlights.
 - **Status colours never carry meaning alone.** Pair them with an icon or a label (✓, ✕, "Awaiting approval").
 - **No gradients on text, no glow on surfaces.** A soft accent ring is allowed only on live state (a running dot, a streaming reply).
@@ -90,6 +91,8 @@ The mascot is **Pocket Rex**, an indigo baby dinosaur. The selected pose is **Re
 Run `node scripts/export-brand-assets.mjs` from the repository root to export the mascot, head crop, website icon and macOS icon sizes. It also writes a light/dark comparison to `dist/brand-assets/ready-to-rush-preview.png`. Exporting requires the landing project's installed dependencies.
 
 Concept renders (`concepts/`) and the Pocket Rex motion library (`animations/`) are local working folders and are not tracked in git.
+
+In the app, Pocket Rex moves as a flat vector head drawn to the same rules as the teammates' avatars: `mascot/pocket-rex.svg` (rest), `mascot/pocket-rex.lottie.json` (5-second loop: a ready-to-rush lean, a hop with happy eyes, a brow flick, a wiggle, a double blink and a nod) and `mascot/pocket-rex.character.json`. `python3 scripts/mascot-avatar.py` writes all three and `macos/Sources/RushDinoMac/MascotLottie.swift`, which bundles the loop into the app; change the drawing there, never by hand. The app plays it above the Main chat greeting and in the empty team page.
 
 The logo follows these rules:
 
@@ -144,19 +147,19 @@ Mono is for machine-authored text only: ids, timestamps, token counts, paths, co
 
 ### 5.2 Components
 
-Controls are physical parts: keys rise on a hard lip, fields and tracks sink into wells, a switch thumb throws across its track. Depth comes only from hard edges (a 1 pt catch-light, a 1.5–2.5 pt lip, a 1 pt inner shade), never from blur, glow or gradient. The face is stroked; the lip is a plain fill, never stroked, so a key reads as a face over its side rather than as stacked hairlines. The kit lives in `macos/Sources/RushDinoMac/Controls/`; the pages smoke renders every control in every state to `controls-dark.png` and `controls-light.png`.
+Controls are flat. Depth comes from a 1 pt hairline and, on floating layers only, a soft shadow; there are no lips, wells, gradients or glows. The kit lives in `macos/Sources/RushDinoMac/Controls/`; the pages smoke renders every control in every state to `controls-dark.png` and `controls-light.png`.
 
-- **Primary key:** `accent` face on an `accentLip` lip, `onAccent` label. One per view. Disabled, or yielding the view's accent to a pending decision, it renders as a secondary key.
-- **Secondary key:** `key` face with a `borderStrong` outline on a `keyLip` lip; the default for every button. A destructive role turns only the label `danger`.
-- **Pressing a key** sinks its face onto the lip; hover brightens the face (`keyHover`, `accentHover`).
-- **Ghost button:** `textMuted` label, no face until hovered; sinks into a well while pressed. Icon buttons are square ghosts.
+- **Primary button:** `control` fill, `onControl` label, no outline. One per view. Disabled, it renders as a `fill` face.
+- **Secondary button:** transparent with a `borderStrong` hairline; the default for every button. Hover tints it with `hover`, press with `selection`. A destructive role turns only the label `danger`.
+- **Ghost button:** `textMuted` label, no face until hovered. Icon buttons are 28 pt square ghosts with an `icon` glyph.
 - **Text link:** `accentText`, underlined while hovered.
-- **Slide switch:** a keyed thumb on a recessed track engraved **I** (on, `accent` track) and **O** (off, well track), so state never rests on colour alone. The Master Switch is the large switch: an `accent` track while autonomy runs (live state), a `dangerSurface` track with a `danger` edge when it is off, a power glyph on the thumb.
-- **Tick box:** an empty well, or a small indigo key with a drawn check. Use it for multi-choice lists; use the switch for a single on/off setting.
-- **Segmented control:** a well with a neutral key that slides to the selected segment. It is never indigo, so the view's primary key stays its only accent.
-- **Field:** a well with a `borderStrong` outline and a `textSubtle` placeholder; focus draws a 2 pt `canvas` gap and then a 2 pt `accent` ring outside the well. Keyboard focus draws the same ring on keys, switches and tick boxes, so it stays visible on an indigo key.
-- **Menu:** a secondary key showing the current value and an up-down chevron.
-- **Meter:** a 6 pt well filled with the tone's mark colour.
+- **Switch:** a 30 × 18 pill track, `control` when on and `borderStrong` when off, with a round thumb.
+- **Tick box:** an outlined square, or a `control` square with a drawn check. Use it for multi-choice lists; use the switch for a single on/off setting.
+- **Segmented control:** a `fill` track with a `surface` pill under the chosen segment. It is never indigo.
+- **Tabs:** text buttons; the active tab sits on a `selection` tint.
+- **Field:** a `surface` face with a `borderStrong` hairline and a `textSubtle` placeholder; focus draws a 1.5 pt `accent` outline at 65% opacity. Keyboard focus draws a ring on buttons, switches and tick boxes.
+- **Menu:** a secondary button showing the current value and a down chevron.
+- **Meter:** a 4 pt capsule track filled with the tone's mark colour.
 - **Loading:** the menu bar head is the progress bar: an `accent` silhouette at 16% that inks in with `accent` from the leading edge. The launch splash fills it step by step while the server boots; a full-pane load shows it after a 300 ms grace, easing toward 90% until the content arrives. Inline and in-button spinners stay native.
 - **Badge:**
   - Pill shape.
@@ -174,8 +177,8 @@ Controls are physical parts: keys rise on a hard lip, fields and tracks sink int
 ### 5.3 Motion
 
 - Durations:
-  - 120 ms for hover, 90 ms for a key press.
-  - 160 ms for a switch throw or a tick drawing in.
+  - 120 ms for hover, a press and a switch throw.
+  - 160 ms for a tick drawing in.
   - 200 ms for panels.
   - 320 ms for sheets.
 - Use ease-out.
@@ -198,7 +201,7 @@ The landing page may go further than the app, within these limits.
   - One colour per heading, never a text gradient, and no small caps labels above headings.
 - **Illustrations:**
   - Each feature slide is one large product scene built in HTML and SVG from the brand tokens, with its own physical metaphor: the plan graph, specimen cards for agents, a card catalogue for memory, an odometer for spend, a patch bay for providers, a ticket for approvals.
-  - Sample agents are a herd of dinosaurs led by Rex, named after their species and shown as "name, job" (Ptera, research; Para, writing; Bronto, planning; Anky, code; Tri, review). Each keeps one colour and monogram everywhere (teal, rose, sky, indigo, grey). Only Rex has mascot art; the others are cued by monogram, colour and footprints until their art exists.
+  - A new workspace starts with five teammates, one per avatar: Triceratops (coral, eager, review), Stego (teal, curious, research), Bronto (gold, calm and dreamy, planning), Parasaur (violet, diligent, writing) and Ankylo (sky, eager, code). Rex (indigo, eager) manages every Project as its PM. Each keeps its colour and avatar everywhere. Main stays the outward identity, shown as Pocket Rex.
   - Indigo means working. Amber means only one thing: waiting for the visitor. Green or red resolves a decision. `Soon` badges are neutral.
   - Mocks with sample data say so in plain words ("Sample job", "Sample memories").
   - Scenes leave the bottom-right corner clear for Rex.

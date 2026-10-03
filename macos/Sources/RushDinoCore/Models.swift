@@ -275,8 +275,11 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
     case chat, search, automations, agents, sessions, plans, brain, approvals, learning, experiments, machine
 
     /// Sections listed under the chat row, in sidebar order.
-    public static let sections: [Destination] = [
-        .plans, .automations, .agents, .brain, .learning, .experiments, .machine,
+    public static let sections: [Destination] = [.plans] + workspaceSections
+
+    /// Sections under the sidebar's Workspace heading.
+    public static let workspaceSections: [Destination] = [
+        .automations, .agents, .brain, .learning, .experiments, .machine,
     ]
 
     public var title: String {
@@ -284,7 +287,7 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         case .chat: "Chat"
         case .search: "Search"
         case .automations: "Automations"
-        case .agents: "The Herd"
+        case .agents: "Agents"
         case .sessions: "Agent Sessions"
         case .plans: "Plans"
         case .brain: "Brain"
@@ -298,13 +301,13 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
     /// SF Symbol shown in the sidebar.
     public var symbol: String {
         switch self {
-        case .chat: "bubble.left.and.bubble.right"
+        case .chat: "bubble.left"
         case .search: "magnifyingglass"
-        case .automations: "calendar.badge.clock"
+        case .automations: "clock"
         case .agents: "person.2"
         case .sessions: "tray"
         case .plans: "arrow.triangle.branch"
-        case .brain: "brain.head.profile"
+        case .brain: "brain"
         case .approvals: "checkmark.shield"
         case .learning: "sparkles"
         case .experiments: "flask"

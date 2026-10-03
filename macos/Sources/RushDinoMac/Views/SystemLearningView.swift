@@ -59,7 +59,10 @@ struct SystemLearningView: View {
     private var pageHeader: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                PageTitle(text: Destination.learning.title)
+                Text("Reviews Main and project work, including failed tool episodes. Trace-backed evidence links findings to their source work.")
+                    .font(.system(size: Theme.secondary))
+                    .foregroundStyle(Theme.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button {
                     Task {
@@ -96,11 +99,6 @@ struct SystemLearningView: View {
                 .accessibilityIdentifier("system-learning-analyze")
                 .disabled(store.api == nil || state.isLoading || state.isAnalyzing)
             }
-
-            Text("Reviews Main and project work, including failed tool episodes. Trace-backed evidence links findings to their source work.")
-                .font(.system(size: Theme.secondary))
-                .foregroundStyle(Theme.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

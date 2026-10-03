@@ -1,11 +1,15 @@
 import RushDinoCore
 import SwiftUI
 
-/// A Project's Specs, with revisions awaiting the operator's decision first.
+/// A Project's Specs as rows, revisions awaiting the operator's decision first. Opening one reviews it.
 @MainActor
-struct ProjectSpecsSection: View {
+struct ProjectSpecsList: View {
     @Bindable var store: AppStore
     let projectID: String
+    /// Specs whose path is pinned get a pin mark.
+    var pinned: Set<String> = []
+    var query = ""
+    var onlyAwaiting = false
 
     @State private var error: String?
     @State private var reviewing: SpecSummary?
@@ -14,8 +18,12 @@ struct ProjectSpecsSection: View {
         store.projectSpecs[projectID] ?? []
     }
 
-    private var ordered: [SpecSummary] {
-        specs.sorted { (rank($0), $0.slug) < (rank($1), $1.slug) }
+    private var shown: [SpecSummary] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return specs
+            .filter { (!onlyAwaiting || $0.awaitsApproval)
+                && (needle.isEmpty || $0.title.localizedCaseInsensitiveContains(needle) || $0.slug.localizedCaseInsensitiveContains(needle)) }
+            .sorted { (rank($0), $0.slug) < (rank($1), $1.slug) }
     }
 
     private func rank(_ spec: SpecSummary) -> Int {
@@ -23,32 +31,21 @@ struct ProjectSpecsSection: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                SectionTitle(text: "Specs", count: specs.isEmpty ? nil : specs.count)
-                Spacer()
-                Button("Generate Specs", action: generate)
-                    .controlSize(.small)
-                    .disabled(project == nil || store.projectCommandPending)
-                    .hoverHint("Ask Main to have the PM draft Specs from this Project's folders and Library")
-            }
+        VStack(alignment: .leading, spacing: 0) {
             if let error {
                 Text(error)
-                    .font(.system(size: Theme.secondary))
+                    .font(.system(size: 12))
                     .foregroundStyle(Theme.danger)
+                    .padding(.bottom, 6)
             }
             if specs.isEmpty {
                 Text("No Specs yet. The PM drafts one when a request changes a feature or area, or generates them on request.")
                     .font(.system(size: Theme.secondary))
                     .foregroundStyle(Theme.textMuted)
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(ordered.enumerated()), id: \.element.id) { index, spec in
-                        if index > 0 { Rectangle().fill(Theme.border).frame(height: 1) }
-                        SpecRow(spec: spec) { reviewing = spec }
-                    }
-                }
-                .card(fill: Theme.surface)
+                    .padding(.vertical, 6)
+            }
+            ForEach(shown) { spec in
+                SpecRow(spec: spec, pinned: pinned.contains(spec.path)) { reviewing = spec }
             }
         }
         .task(id: projectID) {
@@ -63,20 +60,6 @@ struct ProjectSpecsSection: View {
                 Task { await load() }
             }
             .hintHost()
-        }
-    }
-
-    private var project: ProjectSummary? {
-        store.projects.first { $0.id == projectID }
-    }
-
-    private func generate() {
-        guard let project else { return }
-        Task {
-            await store.askMainAboutProject(
-                project,
-                prompt: "Generate Specs with the spec-bootstrap skill."
-            )
         }
     }
 
@@ -95,47 +78,51 @@ struct ProjectSpecsSection: View {
 
 private struct SpecRow: View {
     let spec: SpecSummary
+    let pinned: Bool
     let open: () -> Void
 
     var body: some View {
-        Button(action: open) {
+        HoverRow(action: open) {
             HStack(spacing: 10) {
                 Image(systemName: "doc.text")
-                    .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.textMuted)
-                Text(spec.title)
-                    .font(.system(size: Theme.secondary, weight: .medium))
-                    .foregroundStyle(Theme.text)
-                    .lineLimit(1)
-                Text(spec.slug)
-                    .font(.system(size: Theme.micro, design: .monospaced))
-                    .foregroundStyle(Theme.textMuted)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.icon)
+                    .frame(width: 16)
+                HStack(spacing: 6) {
+                    Text(spec.title)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(spec.retired ? Theme.textMuted : Theme.text)
+                        .lineLimit(1)
+                    Text(spec.slug)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(Theme.textSubtle)
+                        .lineLimit(1)
+                }
                 Spacer(minLength: 8)
                 if spec.drift > 0 {
-                    StatusBadge(text: "Drift ×\(spec.drift)", tone: .danger)
+                    TagLabel(text: "Drift ×\(spec.drift)", tone: .danger)
                         .hoverHint("Runs failed this Spec's criteria without a new revision")
                 }
                 if spec.retired {
-                    StatusBadge(text: "Retired", tone: .neutral)
+                    TagLabel(text: "Retired")
                         .hoverHint("No longer pinned or bindable; reinstate it from the Spec")
                 } else if spec.awaitsApproval {
-                    StatusBadge(text: "Awaiting approval", tone: .attention)
+                    TagLabel(text: "Awaiting approval", tone: .attention)
                 } else if spec.openState == "draft" {
-                    StatusBadge(text: "Draft", tone: .neutral)
+                    TagLabel(text: "Draft")
+                }
+                if pinned {
+                    Image(systemName: "pin").font(.system(size: 11)).foregroundStyle(Theme.textMuted).accessibilityLabel("Pinned")
                 }
                 if let current = spec.current {
                     Text("r\(current)")
-                        .font(.system(size: Theme.micro, design: .monospaced))
-                        .foregroundStyle(Theme.textMuted)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(Theme.textSubtle)
+                        .frame(minWidth: 20, alignment: .trailing)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
     }
-
 }
 
 /// The submitted revision against the approved one, with the operator's decision.
@@ -218,7 +205,7 @@ private struct SpecReviewSheet: View {
             }
             if let submitted = detail.submitted {
                 TextField("Note (required to request changes or reject)", text: $note, axis: .vertical)
-                    .textFieldStyle(.well)
+                    .textFieldStyle(.field)
                     .lineLimit(2...4)
                 HStack {
                     Button("Reject", role: .destructive) { decide(submitted, .reject) }

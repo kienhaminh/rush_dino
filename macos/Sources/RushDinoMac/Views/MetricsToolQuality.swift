@@ -7,7 +7,7 @@ struct ToolQualityMetricsCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SectionTitle(text: "Tool call quality")
+            SectionHeading(title: "Tool call quality")
             Text("Execution outcomes and purpose estimates are separate. Jev estimates use redacted excerpts and do not prove task correctness.")
                 .font(.system(size: Theme.secondary))
                 .foregroundStyle(Theme.textMuted)
@@ -43,7 +43,7 @@ struct ToolQualityMetricsCard: View {
                 Text("New tool calls will appear here. Historical totals remain in the charts above.")
                     .font(.system(size: Theme.secondary)).foregroundStyle(Theme.textMuted)
             } else {
-                SectionTitle(text: "Latest tool calls")
+                SectionHeading(title: "Latest tool calls")
                 ForEach(quality.recentCalls) { call in
                     DisclosureGroup {
                         VStack(alignment: .leading, spacing: 8) {
@@ -82,8 +82,7 @@ struct ToolQualityMetricsCard: View {
                 }
             }
         }
-        .padding(16)
-        .card()
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func summary(_ title: String, _ value: Int) -> some View {
@@ -95,7 +94,7 @@ struct ToolQualityMetricsCard: View {
 
     private func groups(_ title: String, _ items: [ToolQualityGroup]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            SectionTitle(text: title)
+            SectionHeading(title: title)
             ForEach(items.prefix(10)) { item in
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(label(item.label)) · \(item.calls) calls")

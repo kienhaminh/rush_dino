@@ -17,6 +17,8 @@ struct ControlsGallery: View {
                 stateRow("Ghost") { Button("Refresh", systemImage: "arrow.clockwise") {}.buttonStyle(.ghost) }
                 stateRow("Icon") { Button("Settings", systemImage: "gearshape") {}.labelStyle(.iconOnly).buttonStyle(.icon) }
                 stateRow("Link") { Button("Show all") {}.buttonStyle(.textLink) }
+                stateRow("Send") { Button {} label: { Image(systemName: "arrow.up").fontWeight(.semibold) }.buttonStyle(.send) }
+                stateRow("Round ghost") { Button {} label: { Image(systemName: "plus") }.buttonStyle(.circleGhost) }
                 sizeRow("Sizes") { size in
                     HStack(spacing: 8) {
                         Button("Approve once") {}.buttonStyle(.primary)
@@ -24,7 +26,7 @@ struct ControlsGallery: View {
                     }
                     .controlSize(size)
                 }
-                row("Menu and square keys") {
+                row("Menu and square buttons") {
                     HStack(spacing: 12) {
                         MenuPicker("Source", selection: .constant("all"), options: ["all", "cron"]) {
                             $0 == "all" ? "All sources" : $0.capitalized
@@ -54,13 +56,6 @@ struct ControlsGallery: View {
                     }
                     .controlSize(size)
                 }
-                row("Master Switch") {
-                    HStack(spacing: 24) {
-                        masterSwitch(on: true)
-                        masterSwitch(on: false)
-                        masterSwitch(on: true).disabled(true)
-                    }
-                }
             }
             section("Tick boxes") {
                 stateRow("Off") { Toggle("web_search", isOn: .constant(false)).toggleStyle(.tickBox) }
@@ -81,7 +76,7 @@ struct ControlsGallery: View {
                 row("Disabled") { field("Locked", placeholder: "").disabled(true) }
                 row("Secure") {
                     SecureField("Paste the new value", text: .constant("sk-ant-secret"))
-                        .textFieldStyle(.well)
+                        .textFieldStyle(.field)
                         .frame(width: 320)
                 }
             }
@@ -96,7 +91,7 @@ struct ControlsGallery: View {
                         )
                         .frame(width: 360)
                         VStack(alignment: .leading, spacing: 12) {
-                            DinoAvatar(size: 56)
+                            MascotAvatar(size: 56)
                             Button("Add member", systemImage: "plus") {}.buttonStyle(.primary)
                             Text("A link to the trace").foregroundStyle(Theme.accentText)
                         }
@@ -165,17 +160,9 @@ struct ControlsGallery: View {
         }
     }
 
-    private func masterSwitch(on: Bool) -> some View {
-        Toggle("Master Switch", isOn: .constant(on))
-            .toggleStyle(.masterSwitch)
-            .controlSize(.large)
-            .font(.system(size: Theme.secondary, weight: .medium))
-            .foregroundStyle(Theme.textMuted)
-    }
-
     private func field(_ text: String, placeholder: String) -> some View {
         TextField(placeholder, text: .constant(text))
-            .textFieldStyle(.well)
+            .textFieldStyle(.field)
             .frame(width: 320)
     }
 }

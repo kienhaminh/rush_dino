@@ -35,15 +35,15 @@ const SPECIES = {
     { re: /^crest-(left|center|right)$/, count: 3, zone: 'top', layer: 'behind', shade: 'darker', material: 'soft' }], pairs: [['crest-left', 'crest-right']] },
   triceratops: { hue: 5, head: 'frill-head', aspect: [0.95, 1.4], accessories: [
     { re: /^horn-(left|right)$/, count: 2, zone: 'side', layer: 'front', material: 'rigid', rides: 'face' },
-    { re: /^horn-center$/, count: 1, zone: 'front', layer: 'front', material: 'rigid', rides: 'face' }], face: ['brow-left', 'brow-right'], pairs: [['horn-left', 'horn-right']] },
+    { re: /^horn-center$/, count: 1, zone: 'front', layer: 'front', material: 'rigid', rides: 'face' }], pairs: [['horn-left', 'horn-right']] },
   stego: { hue: 173, head: 'head', aspect: [1.0, 1.5], accessories: [
-    { re: /^plate-(left|center|right)$/, count: 3, zone: 'top', layer: 'behind', shade: 'darker', material: 'rigid' }], face: ['brow-left', 'brow-right'], pairs: [['plate-left', 'plate-right']] },
+    { re: /^plate-(left|center|right)$/, count: 3, zone: 'top', layer: 'behind', shade: 'darker', material: 'rigid' }], pairs: [['plate-left', 'plate-right']] },
   sauropod: { hue: 43, head: 'head', aspect: [0.6, 1.0], accessories: [], eyesMin: { ry: 32 } },
   parasaur: { hue: 262, head: 'head', aspect: [0.85, 1.3], accessories: [
     { re: /^crest$/, count: 1, zone: 'top', layer: 'behind', shade: 'darker', material: 'rigid' },
     { re: /^side-plate-(upper|middle)$/, count: 2, zone: 'side', layer: 'behind', shade: 'darker', material: 'soft' }] },
   ankylo: { hue: 210, head: 'head', aspect: [1.1, 1.8], accessories: [
-    { re: /^cheek-spike-(left|right)$/, count: 2, zone: 'side', layer: 'behind', shade: 'darker', material: 'rigid' }], face: ['brow-left', 'brow-right'], pairs: [['cheek-spike-left', 'cheek-spike-right']] },
+    { re: /^cheek-spike-(left|right)$/, count: 2, zone: 'side', layer: 'behind', shade: 'darker', material: 'rigid' }], pairs: [['cheek-spike-left', 'cheek-spike-right']] },
 };
 // Accessory vocabulary: with a reference design, a part named like another species' signature is a wrong-species tell.
 const VOCAB = /^(crest|horn|plate|side-plate|cheek-spike|spike|frill|fin|sail|hood|ear)(-|$)/;
@@ -112,7 +112,7 @@ function easing(key, d) {
 function segment(keys, t) {
   if (t <= keys[0].t) return [keys[0], keys[0], 0];
   for (let n = 0; n < keys.length - 1; n++) {
-    if (t <= keys[n + 1].t) return [keys[n], keys[n + 1], (t - keys[n].t) / (keys[n + 1].t - keys[n].t)];
+    if (t < keys[n + 1].t) return [keys[n], keys[n + 1], (t - keys[n].t) / (keys[n + 1].t - keys[n].t)];
   }
   return [keys.at(-1), keys.at(-1), 0];
 }
@@ -391,7 +391,7 @@ if (!head || !filled(head.polys).length) {
   const hw = headBox.x1 - headBox.x0, hh = headBox.y1 - headBox.y0;
 
   // required face parts
-  const need = [['eye-left', 'left eye'], ['eye-right', 'right eye'], ['pupil-left', 'left pupil'], ['pupil-right', 'right pupil'], ['smile', 'mouth'], ...(spec.face || []).map(n => [n, n])].filter(([nm]) => !omit.has(nm));
+  const need = [['eye-left', 'left eye'], ['eye-right', 'right eye'], ['pupil-left', 'left pupil'], ['pupil-right', 'right pupil'], ['brow-left', 'left brow'], ['brow-right', 'right brow'], ['smile', 'mouth'], ...(spec.face || []).map(n => [n, n])].filter(([nm]) => !omit.has(nm));
   for (const [nm, label] of need) if (!rest.has(nm) || !rest.get(nm).polys.length) report('S1', 'error', nm, `the ${label} is missing`, `add a part named "${nm}"${nm === 'smile' ? ' (a beak or other mouth may use it too)' : ''}`);
   // A part named -left or -right comes in a pair: a lone brow, plate, spike or lid reads as a missing one. One of a pair may
   // move differently (a raised brow, a wink), but it still has a partner at rest.
@@ -684,6 +684,210 @@ if (!head || !filled(head.polys).length) {
         return covers || (w > 1 && h > 1 && (b.x0 < 2 || b.x1 > 254 || b.y0 < 2 || b.y1 > 254));
       });
       if (bad.length) report('D7', 'error', nm, 'covers an eye or leaves the canvas', 'keep emotes off the eyes and at least 2 px inside the canvas', bad);
+    }
+  }
+
+  // ---------- face layout ----------
+  // The face read as a whole (centred, eyes clear of the outline and of each other) and part by part, at every half frame:
+  // brows clear of the eyes and over their own eye, lids that are caps sweeping from the top, the closed-eye line only on
+  // a closed eye, both eyes looking the same way, and nostrils, mouth and cheeks clear of the eyes and of each other.
+  {
+    const subtree = nm => { const out = []; (function walk(n) { out.push(n); n.kids.forEach(walk); })(names.get(nm)); return out; };
+    const isLine = nm => names.has(nm) && subtree(nm).some(n => n.strokes.length) && !subtree(nm).some(n => n.fills.length);
+    const halfStroke = (nm, f) => {
+      const n = subtree(nm).find(x => x.strokes.length);
+      if (!n) return 0;
+      const M = f.get(n.nm)?.M ?? [1, 0, 0, 1, 0, 0];
+      return (prop(n.strokes[0].w, 0)[0] * Math.sqrt(Math.abs(M[0] * M[3] - M[1] * M[2]))) / 2;
+    };
+    const lineDistance = (p, line) => {
+      let best = Infinity;
+      for (let a = 0; a + 1 < line.length; a++) {
+        const q = line[a], r = line[a + 1], dx = r[0] - q[0], dy = r[1] - q[1], len = dx * dx + dy * dy;
+        const u = len ? Math.max(0, Math.min(1, ((p[0] - q[0]) * dx + (p[1] - q[1]) * dy) / len)) : 0;
+        best = Math.min(best, Math.hypot(p[0] - q[0] - u * dx, p[1] - q[1] - u * dy));
+      }
+      return best;
+    };
+    // A visible face part as points, closed areas and stroked lines.
+    const surface = (nm, f) => {
+      const st = f.get(nm);
+      if (!st || st.op < 0.05) return null;
+      if (isLine(nm)) { const lines = st.polys.filter(p => p.length > 1); return lines.length ? { lines, areas: [], half: halfStroke(nm, f) } : null; }
+      const areas = filled(st.polys);
+      return areas.length ? { lines: [], areas, half: 0 } : null;
+    };
+    const pointsOf = s => [...s.lines, ...s.areas].flat();
+    const signedTo = (p, s) => Math.min(
+      ...s.lines.map(l => lineDistance(p, l) - s.half),
+      ...s.areas.map(q => (inPoly(p, q) ? -edgeDistance(p, q) : edgeDistance(p, q))));
+    const clearance = (a, b) => Math.min(...pointsOf(a).map(p => signedTo(p, b) - a.half), ...pointsOf(b).map(p => signedTo(p, a) - b.half));
+    const eyeSurface = (s, f) => { const w = eyeWhite(s, f); return w.length ? { lines: [], areas: w, half: 0 } : null; };
+    const fmt = v => v.toFixed(1);
+    const sides = ['left', 'right'].filter(s => rest.has(`eye-${s}`) && eyeWhite(s, rest).length);
+    const other = s => (s === 'left' ? 'right' : 'left');
+    const visibleAt = (nm, f) => { const st = f.get(nm); return !!st && st.op > 0.05 && st.polys.some(p => p.length > 1); };
+    const order = nm => layerOrder.indexOf(nm);
+
+    // L1, L2: each brow keeps clear of both eyes at every frame, and sits over its own eye at rest.
+    for (const s of ['left', 'right']) {
+      const brow = `brow-${s}`;
+      if (!rest.has(brow) || !surface(brow, rest)) continue;
+      let worst = Infinity;
+      const touching = [], close = [];
+      frames.forEach((f, k) => {
+        const b = surface(brow, f);
+        if (!b) return;
+        const c = Math.min(...sides.map(e => clearance(b, eyeSurface(e, f))));
+        worst = Math.min(worst, c);
+        if (c < 0.5) touching.push(times[k]); else if (c < 2) close.push(times[k]);
+      });
+      if (touching.length) report('L1', 'error', brow, `touches the eye white (clearance down to ${fmt(worst)} px), so the brow reads as part of the eye`, 'raise the brow, or move it out over the eye, so at least 2 px of head shows between the brow stroke and the eye at every frame, including when the eye widens', touching);
+      else if (close.length) report('L1', 'warn', brow, `comes within ${fmt(worst)} px of the eye white`, 'keep at least 2 px between the brow stroke and the eye', close);
+      const own = sides.includes(s) && bbox(eyeWhite(s, rest)), bb = bbox(pointsOf(surface(brow, rest)).map(p => [p]));
+      if (own && bb) {
+        const overlap = Math.min(bb.x1, own.x1) - Math.max(bb.x0, own.x0), span = Math.min(bb.x1 - bb.x0, own.x1 - own.x0);
+        const cx = (bb.x0 + bb.x1) / 2, mine = Math.abs(cx - (own.x0 + own.x1) / 2), theirs = sides.includes(other(s)) ? Math.abs(cx - centre(eyeWhite(other(s), rest))[0]) : Infinity;
+        const over = pointsOf(surface(brow, rest)).filter(p => p[0] >= own.x0 && p[0] <= own.x1);
+        const lift = over.length ? own.y0 - over.reduce((a, p) => a + p[1], 0) / over.length : Infinity, eh = own.y1 - own.y0;
+        if (overlap < 0.4 * span || theirs < mine) report('L2', 'error', brow, 'is not over its own eye', `centre the brow over the ${s} eye; it may reach past the outer corner, but at least 40% of it lies over that eye`);
+        else if (lift < 0) report('L2', 'error', brow, 'the part of the brow over the eye sits lower than the top of the eye', 'draw the brow above the eye');
+        else if (lift > 0.8 * eh) report('L2', 'warn', brow, `floats ${fmt(lift)} px above its eye, more than 80% of the eye's height`, 'bring the brow down toward the eye so the two read together');
+      }
+    }
+
+    // Lids: sample the eye white on a grid and test which samples the lid covers.
+    const grid = new Map();
+    const samples = (s, k) => {
+      const key = `${s}:${k}`;
+      if (grid.has(key)) return grid.get(key);
+      const white = eyeWhite(s, frames[k]), b = bbox(white), cols = [];
+      for (let x = Math.ceil(b.x0) + 1; x < b.x1 - 1; x += 2) {
+        const col = [];
+        for (let y = Math.ceil(b.y0); y <= b.y1; y += 2) if (white.some(q => inPoly([x, y], q))) col.push([x, y]);
+        if (col.length > 1) cols.push(col);
+      }
+      grid.set(key, cols);
+      return cols;
+    };
+    const lidCover = (s, k) => {
+      const st = frames[k].get(`lid-${s}`);
+      const lid = st && st.op > 0.05 ? filled(st.polys) : [];
+      const cols = samples(s, k), all = cols.flat().length;
+      if (!lid.length || !all) return { cover: 0, above: 0 };
+      let covered = 0, above = 0;
+      for (const col of cols) {
+        const hit = col.map(p => lid.some(q => inPoly(p, q)));
+        covered += hit.filter(Boolean).length;
+        const first = hit.indexOf(true);
+        if (first > 0) above = Math.max(above, col[first][1] - col[0][1]);
+      }
+      return { cover: covered / all, above };
+    };
+    const cover = new Map();
+    for (const s of sides) if (rest.has(`lid-${s}`)) cover.set(s, times.map((_, k) => lidCover(s, k)));
+
+    // L3: a lid is a cap from the top of the eye, never a blob, a lens or a crescent with white above it.
+    for (const [s, list] of cover) {
+      const bad = framesWhere((f, k) => list[k].cover > 0.02 && list[k].above > 3);
+      if (bad.length) report('L3', 'error', `lid-${s}`, `leaves eye white above the lid (up to ${fmt(Math.max(...list.map(c => (c.cover > 0.02 ? c.above : 0))))} px), so mid-blink it reads as a blob or a lens instead of a lid`, 'key the lid every half frame while it moves, computed from its coverage (references/motion.md), and give it the same scale as its eye', bad);
+    }
+    // L4: a lid is drawn over the brows and marks, so it must not reach them.
+    for (const s of ['left', 'right']) {
+      const lid = `lid-${s}`;
+      if (!names.has(lid)) continue;
+      const below = [...names.keys()].filter(nm => /^(brow|mark)-/.test(nm) && order(nm) > order(lid) && rest.has(nm) && names.get(nm).geoms.length);
+      for (const nm of below) {
+        const bad = framesWhere(f => {
+          const l = f.get(lid), part = surface(nm, f);
+          if (!l || l.op < 0.05 || !part) return false;
+          const caps = filled(l.polys);
+          return caps.length && pointsOf(part).some(p => caps.some(q => inPoly(p, q)));
+        });
+        if (bad.length) report('L4', 'error', lid, `covers ${nm} while it closes`, `move ${nm} clear of the eye (the lid only covers the eye white plus about 1 px)`, bad);
+      }
+    }
+    // L5, L6: the closed-eye line (a lash, or a happy-eye arc) shows only on a closed eye, and a closed eye shows one.
+    for (const [s, list] of cover) {
+      const marks = [`lash-${s}`, `arc-${s}`].filter(nm => names.has(nm));
+      const open = framesWhere((f, k) => marks.some(nm => visibleAt(nm, f)) && list[k].cover < 0.95);
+      if (open.length) report('L5', 'error', marks.join('/'), `the closed-eye line shows while the ${s} eye is still open (lid coverage down to ${Math.round(100 * Math.min(...open.map(t => list[times.indexOf(t)].cover)))}%)`, 'show the line on hold keys only while the lid covers the whole eye', open);
+      const bare = framesWhere((f, k) => list[k].cover >= 0.999 && !marks.some(nm => visibleAt(nm, f)));
+      if (bare.length) report('L6', 'warn', `lid-${s}`, 'the eye is fully closed but no closed-eye line shows, so the face looks eyeless', `show lash-${s} (or a happy-eye arc) while the lid is closed`, bare);
+    }
+
+    // L7: both eyes look the same way, and each glint sits in its pupil on the same side.
+    const gaze = (s, f) => {
+      const w = eyeWhite(s, f), p = f.get(`pupil-${s}`);
+      if (!w.length || !p || !filled(p.polys).length) return null;
+      const b = bbox(w), c = centre(filled(p.polys)), M = f.get(spec.head)?.M ?? [1, 0, 0, 1, 0, 0], r = Math.atan2(M[1], M[0]);
+      const d = [c[0] - (b.x0 + b.x1) / 2, c[1] - (b.y0 + b.y1) / 2], u = [Math.cos(r) * d[0] + Math.sin(r) * d[1], -Math.sin(r) * d[0] + Math.cos(r) * d[1]];
+      return [u[0] / ((b.x1 - b.x0) / 2), u[1] / ((b.y1 - b.y0) / 2)];
+    };
+    if (sides.length === 2) {
+      const cross = framesWhere(f => { const a = gaze('left', f), b = gaze('right', f); return a && b && Math.hypot(a[0] - b[0], a[1] - b[1]) > 0.35; });
+      if (cross.length) report('L7', 'warn', 'pupils', 'the two pupils look different ways', 'move both pupils together; a glance or side-eye moves both eyes', cross);
+      const glint = s => [...names.keys()].find(nm => nm.includes('glint') && nm.includes(s) && names.get(nm).geoms.length);
+      const quadrant = [];
+      for (const s of sides) {
+        const g = glint(s);
+        if (!g) continue;
+        const out = framesWhere(f => { const gs = f.get(g), p = f.get(`pupil-${s}`); return gs && p && gs.op > 0.05 && filled(gs.polys).length && contained(filled(gs.polys), filled(p.polys), 1.5) < 0.9; });
+        if (out.length) report('L7', 'error', g, 'leaves its pupil', 'keep the glint inside the pupil, up and toward the light', out);
+        let poke = 0;
+        const rim = framesWhere(f => {
+          const p = f.get(`pupil-${s}`), w = eyeWhite(s, f);
+          if (!p || p.op < 0.05 || !w.length) return false;
+          const d = Math.max(...filled(p.polys).flat().map(pt => (w.some(q => inPoly(pt, q)) ? 0 : Math.min(...w.map(q => edgeDistance(pt, q))))));
+          poke = Math.max(poke, d);
+          return d > 0.75;
+        });
+        if (rim.length) report('L7', 'error', `pupil-${s}`, `pokes ${fmt(poke)} px out of the eye white, where no lid covers it, so a dark sliver shows on the head`, 'keep the whole pupil inside the eye white as it looks around', rim);
+        const gc = centre(filled(rest.get(g).polys)), pc = centre(filled(rest.get(`pupil-${s}`).polys));
+        quadrant.push([Math.sign(Math.round(gc[0] - pc[0])), Math.sign(Math.round(gc[1] - pc[1]))]);
+      }
+      if (quadrant.length === 2 && (quadrant[0][0] !== quadrant[1][0] || quadrant[0][1] !== quadrant[1][1])) report('L7', 'warn', 'glints', 'the two glints sit on different sides of their pupils, as if lit from two directions', 'put both glints up and to the same side');
+    }
+
+    // L8: nostrils, mouth and cheeks keep clear of the eyes and of each other.
+    const parts = { eye: s => (f => eyeSurface(s, f)) };
+    const nose = names.has('nostrils') ? ['nostrils'] : ['nostril-left', 'nostril-right'].filter(nm => names.has(nm));
+    const pairs = [];
+    for (const s of sides) {
+      for (const nm of [...nose, 'smile', 'mouth']) if (names.has(nm)) pairs.push([`eye-${s}`, nm, parts.eye(s), 1.5]);
+      if (names.has(`blush-${s}`)) pairs.push([`eye-${s}`, `blush-${s}`, parts.eye(s), -1]);
+    }
+    for (const n of nose) for (const m of ['smile', 'mouth']) if (names.has(m)) pairs.push([n, m, f => surface(n, f), 1.5]);
+    for (const s of ['left', 'right']) for (const m of ['smile', 'mouth', ...nose]) if (names.has(`blush-${s}`) && names.has(m)) pairs.push([`blush-${s}`, m, f => surface(`blush-${s}`, f), -1]);
+    for (const [aName, bName, aAt, min] of pairs) {
+      let worst = Infinity;
+      const bad = framesWhere(f => {
+        const a = aAt(f), b = surface(bName, f);
+        if (!a || !b) return false;
+        const c = clearance(a, b);
+        worst = Math.min(worst, c);
+        return c < min;
+      });
+      if (bad.length) report('L8', 'error', bName, min < 0 ? `overlaps ${aName} by ${fmt(-worst)} px` : `comes within ${fmt(worst)} px of ${aName}`, min < 0 ? `move it off ${aName}` : `keep at least ${min} px of head between them`, bad);
+    }
+
+    // L9: the face as a whole sits centred on the head, with room around and between the eyes.
+    if (sides.length === 2) {
+      const hb = headBox, hcx = (hb.x0 + hb.x1) / 2;
+      const block = bbox(['eye-left', 'eye-right', 'brow-left', 'brow-right', ...nose, 'smile'].flatMap(nm => { const s = nm.startsWith('eye-') ? eyeSurface(nm.slice(4), rest) : surface(nm, rest); return s ? [pointsOf(s)] : []; }));
+      const off = (block.x0 + block.x1) / 2 - hcx;
+      if (Math.abs(off) > 0.06 * hw) report('L9', 'warn', 'face', `the face sits ${fmt(Math.abs(off))} px ${off > 0 ? 'right' : 'left'} of the head's middle`, 'centre the eyes, nostrils and mouth on the head, or tilt the whole head if the pose leans');
+      for (const s of sides) {
+        const room = Math.min(...eyeWhite(s, rest).flat().map(p => edgeDistance(p, headPolys().reduce((a, q) => (area(q) > area(a) ? q : a)))));
+        if (room < 4) report('L9', 'warn', `eye-${s}`, `the eye white is only ${fmt(room)} px from the head outline, so it looks cramped`, 'move the eye inward or shrink it so at least 4 px of head surrounds it');
+      }
+      const bl = bbox(eyeWhite('left', rest)), br = bbox(eyeWhite('right', rest)), inner = br.x0 - bl.x1;
+      if (inner < 3) report('L9', 'warn', 'eyes', `only ${fmt(inner)} px between the eyes, so at 44 px they merge into one shape`, 'keep at least 3 px of head between the eyes');
+      const sm = surface('smile', rest);
+      if (sm) {
+        const mb = bbox(sm.lines.length ? sm.lines : sm.areas), span = centre(eyeWhite('right', rest))[0] - centre(eyeWhite('left', rest))[0];
+        if (mb.x1 - mb.x0 > span) report('L9', 'warn', 'smile', `the mouth is ${fmt(mb.x1 - mb.x0)} px wide, wider than the ${fmt(span)} px between the eye centres`, 'narrow the mouth so it sits between the eyes');
+      }
     }
   }
 

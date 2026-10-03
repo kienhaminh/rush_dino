@@ -48,7 +48,7 @@ struct NewProjectSheet: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Theme.textMuted)
                     TextField("e.g. RushDino Mobile, Data Pipeline", text: $name)
-                        .textFieldStyle(.well)
+                        .textFieldStyle(.field)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -56,7 +56,7 @@ struct NewProjectSheet: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Theme.textMuted)
                     TextField("Brief summary of what this project is for", text: $description)
-                        .textFieldStyle(.well)
+                        .textFieldStyle(.field)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -65,7 +65,7 @@ struct NewProjectSheet: View {
                         .foregroundStyle(Theme.textMuted)
                     HStack(spacing: 8) {
                         TextField("/path/to/project/folder", text: $path)
-                            .textFieldStyle(.well)
+                            .textFieldStyle(.field)
                         Button("Browse…") {
                             chooseDirectory()
                         }
@@ -202,7 +202,7 @@ struct EditProjectSheet: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Theme.textMuted)
                     TextField("Project Name", text: $name)
-                        .textFieldStyle(.well)
+                        .textFieldStyle(.field)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -210,7 +210,7 @@ struct EditProjectSheet: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Theme.textMuted)
                     TextField("Description", text: $description)
-                        .textFieldStyle(.well)
+                        .textFieldStyle(.field)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -219,7 +219,7 @@ struct EditProjectSheet: View {
                         .foregroundStyle(Theme.textMuted)
                     HStack(spacing: 8) {
                         TextField("/path/to/project/folder", text: $path)
-                            .textFieldStyle(.well)
+                            .textFieldStyle(.field)
                         Button("Browse…") {
                             chooseDirectory()
                         }

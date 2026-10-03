@@ -33,6 +33,13 @@ enum SeedFixtures {
         """)
     }
 
+    static func unansweredUserMessage() throws -> ChatMessage {
+        try decode("""
+        {"id": "u3", "role": "user", "created_at": "2026-09-28T09:20:00Z", "traceId": "trace-failed",
+         "content": "Then open the PR against dev."}
+        """)
+    }
+
     static func commandApproval() throws -> CommandApproval {
         try decode("""
         {"approvalId": "appr-tests", "kind": "command", "state": "pending", "version": 1,

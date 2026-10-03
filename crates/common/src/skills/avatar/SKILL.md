@@ -69,22 +69,29 @@ It evaluates every frame itself, so no renderer is needed, and exits 1 on any `F
 - **F** file rules: header, allowed items, static colours, keyframes that start at 0, end at 120 and close.
 - **S** body: colour for the declared hue, declared accessories present, placed on the right part of the head and in the right layer, mirrored pairs, any left or right part having its partner (a lone brow looks missing), eye level, spacing, size and row, hue and silhouette against teammates. `S9` is the material of each accessory, `S10` keeps face parts inside the face group, `S11` keeps the nostrils and mouth on one centre line under the eyes, and `S8` is the attachment look: a big accessory (15% of the head's area or more) with under a quarter of it inside the head rests on the head instead of growing from it (error), one drawn over the head reads as a hat (warning), and a hairline channel of background between the accessory and the head, which the floating and separation checks allow up to 2 px, is an error.
 - **D** motion: every accessory stays attached, face parts stay in the head, pupils in the eyes, the head keeps its volume, eyes are covered by lids and never squashed, emotes stay off the eyes and inside the canvas, the loop closes, frame 0 matches the SVG, a `rigid` accessory never swings, slides or pulses against the head, or against the face when it sits on the face (`D10`), a `soft` one stays within 16 degrees and about 15% squash (`D11`), and a front accessory never covers an eye, the mouth or the nostrils (`D12`).
+- **L** face layout, at every half frame: a brow clear of both eyes (`L1`) and over its own eye (`L2`), a lid that is a cap swept from the top of the eye, never a blob or lens mid-blink (`L3`), a lid that never covers a brow or mark (`L4`), the closed-eye line only on a closed eye (`L5`) and always on one (`L6`), pupils looking the same way and staying inside their eye whites, glints inside their pupils (`L7`), nostrils, mouth and cheeks clear of the eyes and of each other (`L8`), and the face centred with room around and between the eyes (`L9`). The numbers are in `references/body-kit.md` under Face layout.
 - **P** personality: the character file carries the trait the agent was assigned and a complete sheet; measured speed, travel, tilt, beat count and rhythm, glances, blinks, rest brows and mouth stay inside the trait's bands. These are warnings you must fix or explain.
 
 For a reference design pass `--species NAME --trait NAME` instead of `--spec`. Use `--metrics` to print the measured dials. To fix a `FAIL`, change the drawing; a wrong body, wrong hue or wrong species is fixed in the artwork.
 
-The script cannot see. When a renderer is available, also answer these from frame 0, each beat's peak and a blink, at full size and at 44 px, naming the frames you looked at:
+The script cannot see. When a renderer is available, render a contact sheet of every frame (0-119) and look at it, then answer the rubric in two passes, naming the frames you looked at. With no renderer, say the rubric was skipped.
+
+**Overall**, from frame 0 and each beat's peak, at full size and at 44 px:
 
 1. Would a stranger name the animal as a dinosaur, and the character as its declared trait, from frame 0 alone?
-2. Are there exactly two level eyes looking the same way, and a mouth?
+2. Is the face one block on one centre line, with room around it: eyes level and apart, nostrils between them, the mouth under the nostrils, the brows reading as belonging to the eyes?
 3. Does every accessory grow out of the head, with its base hidden behind the head outline, and none cover the face? A crest that looks like a hat or a separate piece fails this even when the check passes.
 4. At each beat's peak does the head keep its shape with the face still on it?
-5. Do the first and last frames look identical?
-6. Does every layer of the sheet show the same trait?
-7. For every part that moves, can you say what it is made of, what it is attached to, and what would move it? A bony part that moves by itself, or a face part that moves without the face, fails.
-8. Is the face on one centre line, with a left and a right for everything that has one, and nothing that exists only on one side without a reason?
+5. Do the first and last frames look identical, and does every layer of the sheet show the same trait?
+6. For every part that moves, can you say what it is made of, what it is attached to, and what would move it? A bony part that moves by itself, or a face part that moves without the face, fails.
 
-With no renderer, say the rubric was skipped.
+**Detail**, part by part, at full size, through the frames where that part moves:
+
+1. Brows: is there head between each brow and its eye at every frame, also when the brows lower or the eyes widen?
+2. Lids, frame by frame through every blink and half-lid: does the lid sweep down from the top of the eye as a cap with a straight or tilted edge, never a blob, a lens or a white crescent above it? Is the eye white fully covered while the closed-eye line shows, and does the line vanish the frame the lid starts to open?
+3. Pupils and glints: do both pupils look the same way, stay inside their eye whites, and keep their glints inside on the same side?
+4. Nostrils, mouth and cheeks: at their biggest frame (a widened eye, an open mouth, a cheek that appears), is there head between each of them and the eyes and each other?
+5. Pairs: does everything that comes in a pair have both sides, and is anything that exists on one side only there for a reason?
 
 ## Checklist
 
@@ -93,6 +100,7 @@ Each line must pass; report any you could not run.
 - The anatomy check exits 0 and you listed its warnings.
 - The visual rubric is answered, or you said it was skipped.
 - Margin budget: 16 px minus (vertical travel + width x horizontal scale growth / 2 + part radius x sin(rotation)) is still at least 0 for the widest and tallest part. Wide bodies get about 2% squash and at most 4 degrees of tilt.
+- The face layout passes overall and in detail: no `L` error, every `L` warning fixed or explained, and both rubric passes answered.
 - At the blink frame the eye white is fully covered and the closed-eye line shows.
 - The file is under 120 KB, and keyframes exist only where the property moves.
 - If a renderer is available (a browser with lottie-web, or an SVG rasteriser for the still), compare frame 0 with the SVG. If none is, say that motion was checked structurally only.

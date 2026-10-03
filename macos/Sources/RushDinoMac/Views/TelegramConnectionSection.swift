@@ -40,113 +40,130 @@ struct TelegramConnectionSection: View {
     }
 
     var body: some View {
-        SettingsGroup(title: "Connection", loading: settings == nil) {
-            SettingsRow(label: "Connection", detail: "The bot runs only while the local RushDino server is running.") {
-                HStack(spacing: 8) {
-                    StatusText(text: statusText, color: statusColor)
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsGroup(title: "Bot and access", loading: settings == nil) {
+                SettingsRow(
+                    label: "Connection",
+                    detail: "The bot runs only while the local RushDino server is running.",
+                    status: StatusLine(
+                        dot: statusDot, text: statusText,
+                        detail: status?.botUsername.flatMap { $0.isEmpty ? nil : "@\($0)" }, monoDetail: true
+                    )
+                ) {
                     Button {
                         Task { await refreshTelegram() }
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
                     .buttonStyle(.icon)
-                    .help("Refresh Telegram status")
+                    .hoverHint("Refresh Telegram status")
                     .disabled(statusLoading)
                 }
-            }
 
-            if let statusError {
-                SettingsRow(label: "Status error", value: statusError)
-            }
-            if let message = statusGuidance {
-                SettingsRow(label: "Connection issue", value: message)
-            }
-            if let username = status?.botUsername, !username.isEmpty {
-                SettingsRow(label: "Bot", value: "@\(username)")
-            }
+                if let statusError {
+                    SettingsRow(label: "Status error", value: statusError)
+                }
+                if let message = statusGuidance {
+                    SettingsRow(label: "Connection issue", value: message)
+                }
 
-            SettingsRow(label: "Bot token", detail: "Saved on this Mac. The saved value is never shown.") {
-                if !tokenIsSet || editingToken {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 8) {
-                            tokenField
-                            tokenActions
+                SettingsRow(
+                    label: "Bot token",
+                    detail: "Saved on this Mac. The saved value is never shown.",
+                    status: StatusLine(dot: tokenIsSet ? .ok : .idle, text: tokenIsSet ? "Saved" : "Not set")
+                ) {
+                    if !tokenIsSet || editingToken {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) {
+                                tokenField
+                                tokenActions
+                            }
+                            .fixedSize()
+                            VStack(alignment: .trailing, spacing: 8) {
+                                tokenField
+                                tokenActions
+                            }
                         }
-                        .fixedSize()
-                        VStack(alignment: .trailing, spacing: 8) {
-                            tokenField
-                            tokenActions
-                        }
+                    } else {
+                        tokenActions
                     }
-                } else {
-                    tokenActions
+                }
+
+                pairingControls
+
+                SettingsRow(label: "Telegram bot", detail: "Enable or pause incoming Telegram messages.") {
+                    Toggle("Telegram bot enabled", isOn: $enabled)
+                        .labelsHidden()
+                }
+
+                SettingsRow(label: "Allowed user IDs (optional)", detail: "Advanced: manually allow specific accounts without pairing.") {}
+                    .below(
+                        TextField("123456789, 987654321", text: $allowedUserIDs)
+                            .textFieldStyle(.field)
+                            .font(.system(size: 12.5, design: .monospaced))
+                            .frame(maxWidth: 360)
+                            .accessibilityLabel("Allowed Telegram user IDs")
+                    )
+
+                SettingsRow(label: "Owner access", detail: "Paired accounts and manual IDs share local memory and tools; access is not isolated.") {
+                    SettingsChip(text: "Local owner", mono: false)
                 }
             }
 
-            pairingControls
+            SettingsGroup(title: "Groups", loading: settings == nil) {
+                SettingsRow(label: "Allowed group IDs", detail: "Comma-separated negative group chat IDs. Everyone in an allowed group can message the bot, including in topics.") {}
+                    .below(
+                        TextField("-1001234567890, -1009876543210", text: $allowedGroupIDs)
+                            .textFieldStyle(.field)
+                            .font(.system(size: 12.5, design: .monospaced))
+                            .frame(maxWidth: 360)
+                            .accessibilityLabel("Allowed Telegram group IDs")
+                    )
 
-            SettingsRow(label: "Telegram bot", detail: "Enable or pause incoming Telegram messages.") {
-                Toggle("Telegram bot enabled", isOn: $enabled)
-                    .labelsHidden()
-            }
-
-            SettingsRow(label: "Allowed user IDs (optional)", detail: "Advanced: manually allow specific accounts without pairing.") {
-                TextField("123456789, 987654321", text: $allowedUserIDs)
-                    .textFieldStyle(.well)
-                    .font(.system(size: Theme.secondary, design: .monospaced))
-                    .frame(width: 260)
-                    .accessibilityLabel("Allowed Telegram user IDs")
-            }
-
-            SettingsRow(label: "Owner access", detail: "Paired accounts and manual IDs share local memory and tools; access is not isolated.") {
-                Meta(text: "Local owner")
-            }
-
-            SettingsRow(label: "Allowed group IDs", detail: "Comma-separated negative group chat IDs. Everyone in an allowed group can message the bot, including in topics.") {
-                TextField("-1001234567890, -1009876543210", text: $allowedGroupIDs)
-                    .textFieldStyle(.well)
-                    .font(.system(size: Theme.secondary, design: .monospaced))
-                    .frame(width: 300)
-                    .accessibilityLabel("Allowed Telegram group IDs")
-            }
-
-            SettingsRow(label: "Group response mode", detail: "Choose when the bot should respond in allowed groups.") {
-                MenuPicker("Group response mode", selection: $groupResponseMode, options: ["selective", "mentions_only"]) {
-                    $0 == "mentions_only" ? "Mentions only" : "Selective"
-                }
-                .fixedSize()
-            }
-
-            SettingsRow(label: "Group reply cooldown", detail: "Minimum time between unsolicited replies in a topic, from 10 to 3,600 seconds. Direct mentions and replies bypass it.") {
-                Stepper("\(groupCooldownSecs) seconds", value: $groupCooldownSecs, in: 10...3_600, step: 10)
+                SettingsRow(label: "Group response mode", detail: groupModeDetail) {
+                    SegmentedControl(
+                        label: "Group response mode", selection: $groupResponseMode,
+                        options: ["selective", "mentions_only"], title: { $0 == "mentions_only" ? "Mentions only" : "Selective" }
+                    )
                     .fixedSize()
-            }
+                }
 
-            SettingsRow(label: "Group context", detail: "Each group and topic keeps its own transcript. Knowledge and memory are shared with the main assistant across channels; local action tools remain unavailable here.") {
-                Meta(text: "Shared memory")
-            }
+                SettingsRow(label: "Group reply cooldown", detail: "Minimum time between unsolicited replies in a topic, from 10 to 3,600 seconds. Direct mentions and replies bypass it.") {
+                    cooldownStepper
+                }
 
-            SettingsRow(label: "Group visibility", detail: "Disable Privacy Mode with /setprivacy in BotFather so the bot receives ordinary group messages from all members.") {
-                Link("Open BotFather", destination: URL(string: "https://t.me/BotFather")!)
-                    .font(.system(size: Theme.secondary, weight: .medium))
+                SettingsRow(label: "Group context", detail: "Each group and topic keeps its own transcript. Knowledge and memory are shared with the main assistant across channels; local action tools remain unavailable here.") {
+                    SettingsChip(text: "Shared memory", mono: false)
+                }
+
+                SettingsRow(label: "Group visibility", detail: "Disable Privacy Mode with /setprivacy in BotFather so the bot receives ordinary group messages from all members.") {
+                    Button("Open BotFather", systemImage: "arrow.up.forward.square") {
+                        NSWorkspace.shared.open(URL(string: "https://t.me/BotFather")!)
+                    }
+                    .buttonStyle(.settings(.soft))
+                }
             }
+            .padding(.top, 26)
 
             if let inputError {
                 Text(inputError)
-                    .font(.system(size: Theme.micro))
+                    .font(.system(size: 12))
                     .foregroundStyle(Theme.danger)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
+                    .padding(.top, 10)
             }
 
-            SettingsRow(label: "Configuration") {
-                Button("Save configuration") {
-                    Task { await saveConfiguration() }
-                }
-                .buttonStyle(.secondary)
-                .disabled(store.settingsBusy)
+            Button("Save configuration") {
+                Task { await saveConfiguration() }
             }
+            .buttonStyle(.primary)
+            .disabled(store.settingsBusy)
+            .padding(.top, 22)
+
+            Text("The bot token is stored in credentials.toml. The allowlist, enabled flag and group settings live in config.toml. Replacing the token or changing the API endpoint requires pairing again.")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.textSubtle)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 12)
         }
         .onChange(of: telegramConfig) { _, value in seedConfiguration(value) }
         .onChange(of: allowedUserIDs) { _, _ in inputError = nil }
@@ -190,43 +207,72 @@ struct TelegramConnectionSection: View {
 
     private var tokenField: some View {
         SecureField(tokenIsSet ? "Paste replacement token" : "Paste bot token", text: $token)
-            .textFieldStyle(.well)
+            .textFieldStyle(.field)
             .frame(width: 220)
             .accessibilityLabel(tokenIsSet ? "Replacement Telegram bot token" : "Telegram bot token")
     }
 
     private var tokenActions: some View {
-        HStack(spacing: 8) {
-            StatusText(
-                text: tokenIsSet ? "Saved" : "Not set",
-                color: tokenIsSet ? Theme.success : Theme.textMuted
-            )
+        HStack(spacing: 6) {
             if tokenIsSet && !editingToken {
-                Button("Replace") { editingToken = true }
-                    .controlSize(.small)
+                Button("Replace…") { editingToken = true }
+                    .buttonStyle(.settings(.soft))
                     .disabled(store.settingsBusy)
             } else {
                 Button("Save token") {
                     Task { await saveToken() }
                 }
-                .controlSize(.small)
+                .buttonStyle(.settings(.tint))
                 .disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.settingsBusy)
                 if tokenIsSet {
                     Button("Cancel") {
                         token = ""
                         editingToken = false
                     }
-                    .controlSize(.small)
+                    .buttonStyle(.settings(.link))
                     .disabled(store.settingsBusy)
                 }
             }
             if tokenIsSet {
                 Button("Clear") { confirmingTokenClear = true }
-                    .controlSize(.small)
+                    .buttonStyle(.settings(.destructiveLink))
                     .disabled(store.settingsBusy)
             }
         }
         .fixedSize()
+    }
+
+    private var groupModeDetail: String {
+        let lead = "Choose when the bot should respond in allowed groups."
+        return groupResponseMode == "mentions_only"
+            ? "\(lead) Mentions only: it records the discussion and answers only when addressed."
+            : "\(lead) Selective: it reads the conversation and may add something clearly useful."
+    }
+
+    private var cooldownStepper: some View {
+        HStack(spacing: 1) {
+            stepButton("minus", "Decrease cooldown", -10)
+            Text("\(groupCooldownSecs.formatted()) seconds")
+                .font(.system(size: 12, weight: .medium))
+                .monospacedDigit()
+                .frame(minWidth: 92, minHeight: 24)
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.border))
+            stepButton("plus", "Increase cooldown", 10)
+        }
+        .padding(2)
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func stepButton(_ symbol: String, _ label: String, _ delta: Int) -> some View {
+        Button {
+            groupCooldownSecs = min(max(groupCooldownSecs + delta, 10), 3_600)
+        } label: {
+            Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).frame(width: 28, height: 24)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Theme.textSubtle)
+        .accessibilityLabel(label)
     }
 
     @ViewBuilder
@@ -238,21 +284,15 @@ struct TelegramConnectionSection: View {
             label: "Account pairing",
             detail: hasSavedToken
                 ? "Pair an account to let it message the bot."
-                : "Save a bot token to pair a Telegram account."
+                : "Save a bot token to pair a Telegram account.",
+            status: StatusLine(dot: pairingDot, text: pairingStateText)
         ) {
-            HStack(spacing: 8) {
-                StatusText(
-                    text: pairingStateText,
-                    color: pairingStateColor
-                )
-                if hasSavedToken, pairingLink == nil {
-                    Button(pairingButtonTitle) {
-                        Task { await startPairing() }
-                    }
-                    .buttonStyle(.secondary)
-                    .controlSize(.small)
-                    .disabled(store.settingsBusy || pairingBusy)
+            if hasSavedToken, pairingLink == nil {
+                Button(pairingButtonTitle) {
+                    Task { await startPairing() }
                 }
+                .buttonStyle(.settings(.soft))
+                .disabled(store.settingsBusy || pairingBusy)
             }
         }
 
@@ -266,8 +306,10 @@ struct TelegramConnectionSection: View {
                     label: "Pairing link",
                     detail: "Open @\(pairingLink?.botUsername ?? "bot") in Telegram and tap Start within 10 minutes."
                 ) {
-                    Link("Open Telegram", destination: url)
-                        .buttonStyle(.secondary)
+                    Button("Open Telegram", systemImage: "arrow.up.forward.square") {
+                        NSWorkspace.shared.open(url)
+                    }
+                    .buttonStyle(.settings(.soft))
                 }
             } else {
                 SettingsRow(label: "Pairing link", value: "The server returned an invalid Telegram link.")
@@ -277,25 +319,21 @@ struct TelegramConnectionSection: View {
                 label: "Fallback command",
                 detail: "Send this in the bot chat if the link does not start it."
             ) {
-                HStack(spacing: 8) {
-                    Text(pairingCommand)
-                        .font(.system(size: Theme.secondary, design: .monospaced))
-                        .textSelection(.enabled)
-                    Button(copiedPairingCommand ? "Copied" : "Copy") {
-                        copyPairingCommand()
-                    }
-                    .buttonStyle(.secondary)
-                    .controlSize(.small)
-                    .disabled(pairingBusy)
+                Text(pairingCommand)
+                    .font(.system(size: 12.5, design: .monospaced))
+                    .textSelection(.enabled)
+                Button(copiedPairingCommand ? "Copied" : "Copy") {
+                    copyPairingCommand()
                 }
+                .buttonStyle(.settings(.soft))
+                .disabled(pairingBusy)
             }
 
             SettingsRow(label: "Pairing request", detail: "Waiting for Telegram Start") {
                 Button("Cancel") {
                     Task { await cancelPairing() }
                 }
-                .buttonStyle(.secondary)
-                .controlSize(.small)
+                .buttonStyle(.settings(.soft))
                 .disabled(store.settingsBusy || pairingBusy)
             }
         } else if pairingStatus?.state == "pending" {
@@ -305,36 +343,31 @@ struct TelegramConnectionSection: View {
                     ? "The pending link is unavailable here. Create a new link or cancel."
                     : "Cancel this pending request or save a bot token to create a new link."
             ) {
-                HStack(spacing: 8) {
-                    if hasSavedToken {
-                        Button("Create new link") {
-                            Task { await startPairing() }
-                        }
-                        .buttonStyle(.secondary)
-                        .controlSize(.small)
-                        .disabled(store.settingsBusy || pairingBusy)
+                if hasSavedToken {
+                    Button("Create new link") {
+                        Task { await startPairing() }
                     }
-                    Button("Cancel") {
-                        Task { await cancelPairing() }
-                    }
-                    .buttonStyle(.secondary)
-                    .controlSize(.small)
+                    .buttonStyle(.settings(.soft))
                     .disabled(store.settingsBusy || pairingBusy)
                 }
+                Button("Cancel") {
+                    Task { await cancelPairing() }
+                }
+                .buttonStyle(.settings(.soft))
+                .disabled(store.settingsBusy || pairingBusy)
             }
         }
 
         ForEach(pairedUsers) { user in
             SettingsRow(
                 label: user.displayName,
-                detail: Self.pairedUserDetail(user)
+                status: StatusLine(dot: .ok, text: "Paired", detail: Self.pairedUserDetail(user))
             ) {
                 Button("Unpair") {
                     userToUnpair = user
                     confirmingUnpair = true
                 }
-                .buttonStyle(.secondary)
-                .controlSize(.small)
+                .buttonStyle(.settings(.destructiveLink))
                 .disabled(store.settingsBusy || pairingBusy)
             }
         }
@@ -351,12 +384,12 @@ struct TelegramConnectionSection: View {
         }
     }
 
-    private var statusColor: Color {
+    private var statusDot: StatusLine.Dot {
         switch status?.state {
-        case "connected": Theme.success
-        case "connecting": Theme.attentionFill
-        case "error": Theme.danger
-        default: Theme.textMuted
+        case "connected": .ok
+        case "connecting": .attention
+        case "error": .bad
+        default: .idle
         }
     }
 
@@ -379,12 +412,12 @@ struct TelegramConnectionSection: View {
         }
     }
 
-    private var pairingStateColor: Color {
-        if pairingBusy { return Theme.attentionFill }
-        if pairingLink != nil || pairingStatus?.state == "pending" { return Theme.attentionFill }
-        if pairingStatus?.state == "paired" || pairingStatus?.pairedUsers.isEmpty == false { return Theme.success }
-        if pairingStatus?.state == "expired" { return Theme.danger }
-        return Theme.textMuted
+    private var pairingDot: StatusLine.Dot {
+        if pairingBusy { return .attention }
+        if pairingLink != nil || pairingStatus?.state == "pending" { return .attention }
+        if pairingStatus?.state == "paired" || pairingStatus?.pairedUsers.isEmpty == false { return .ok }
+        if pairingStatus?.state == "expired" { return .bad }
+        return .idle
     }
 
     private var pairingButtonTitle: String {

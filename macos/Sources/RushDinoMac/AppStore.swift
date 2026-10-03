@@ -152,6 +152,12 @@ final class AppStore {
     var planError: String?
 
     var agents: [AgentSummary] = []
+    /// Lottie avatar file of each agent that has one, by agent id.
+    var agentAvatars: [String: Data] = [:]
+    /// Agents the server answered 404 for, so a reload does not ask again.
+    @ObservationIgnored var agentsWithoutAvatar: Set<String> = []
+    /// Agents with work running now; their avatars play.
+    var workingAgentIDs: Set<String> = []
     var selectedAgentID: String?
     var agentRuntime: AgentRuntime?
     var registeredTools: [RegisteredToolItem] = []
@@ -160,8 +166,12 @@ final class AppStore {
     var agentDetailLoading = false
     var agentCommandPending = false
     var agentError: String?
-    /// Right-side main-agent chat panel on every screen but Chat.
-    var agentChatVisible = true
+    /// The floating chat dock is grown into a conversation (it is a pill otherwise).
+    var agentChatVisible = false
+    /// The floating chat dock is shrunk to its round button.
+    var dockCollapsed = false
+    var dockWidth: CGFloat = 440
+    var dockHeight: CGFloat = 400
 
     /// Open trace panel; `nil` when closed.
     var traceTarget: TraceTarget?
@@ -196,6 +206,8 @@ final class AppStore {
     var projectDetail: ProjectDetail?
     var projectPlans: [PlanSummary] = []
     var projectSpecs: [String: [SpecSummary]] = [:]
+    var projectPins: [String: PinnedDocuments] = [:]
+    var projectUploads: [String: [LibraryUpload]] = [:]
     var projectLoading = false
     var projectDetailLoading = false
     var projectCommandPending = false
@@ -236,6 +248,7 @@ final class AppStore {
     @ObservationIgnored private(set) var socket: ChatSocket?
     @ObservationIgnored private var conversationSocketRequestID = UUID()
     @ObservationIgnored private var conversationListPollingTask: Task<Void, Never>?
+    @ObservationIgnored private var agentActivityPollingTask: Task<Void, Never>?
 
     var selectedConversation: ConversationSummary? {
         conversations.first { $0.id == selectedConversationID }
@@ -274,6 +287,12 @@ final class AppStore {
                     await self?.reloadConversations()
                 }
             }
+            agentActivityPollingTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    await self?.loadAgentActivity()
+                    do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
+                }
+            }
             bootStep = .ready
             try? await Task.sleep(for: .milliseconds(300))
             launching = false
@@ -291,6 +310,7 @@ final class AppStore {
     func shutdown() {
         dictationController.cancel()
         conversationListPollingTask?.cancel()
+        agentActivityPollingTask?.cancel()
         decisionsPollingTask?.cancel()
         autonomyPollingTask?.cancel()
         conversationSocketRequestID = UUID()

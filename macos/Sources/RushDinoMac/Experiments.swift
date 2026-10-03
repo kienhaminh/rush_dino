@@ -20,7 +20,14 @@ final class Experiments {
         var defaultProfileID: String?
     }
 
+    /// How many Variants and inputs an Experiment holds, for the list.
+    struct Summary: Equatable {
+        var variants: Int
+        var inputs: Int
+    }
+
     var list: [Experiment] = []
+    var summaries: [String: Summary] = [:]
     var selectedID: String?
     var view: ExperimentView?
     var results: ExperimentResults?
@@ -49,6 +56,28 @@ final class Experiments {
             if selectedID == nil { selectedID = activeExperiments.first?.id }
         }
         await loadSelected(api: api)
+        await loadSummaries(api: api)
+    }
+
+    /// Counts for every Experiment in the list, fetched once per list load.
+    private func loadSummaries(api: APIClient) async {
+        let ids = activeExperiments.map(\.id).filter { summaries[$0] == nil }
+        let loaded = await withTaskGroup(of: (String, Summary)?.self) { group in
+            for id in ids {
+                group.addTask {
+                    async let view = try? api.getExperiment(id)
+                    async let results = try? api.getExperimentResults(id)
+                    guard let view = await view else { return nil }
+                    return (id, Summary(variants: view.activeVariants.count, inputs: await results?.inputs.count ?? 0))
+                }
+            }
+            var all: [String: Summary] = [:]
+            for await item in group {
+                if let item { all[item.0] = item.1 }
+            }
+            return all
+        }
+        summaries.merge(loaded) { _, new in new }
     }
 
     func select(_ id: String?, api: APIClient) async {
@@ -72,6 +101,7 @@ final class Experiments {
             guard id == selectedID else { return }
             self.view = loadedView
             self.results = loadedResults
+            summaries[id] = Summary(variants: loadedView.activeVariants.count, inputs: loadedResults.inputs.count)
             for input in loadedResults.inputs where verdicts[input.id] == nil {
                 verdicts[input.id] = VerdictState(verdict: input.verdict)
             }

@@ -44,8 +44,26 @@ func renderPages() throws {
                      to: output.appendingPathComponent("controls-\(scheme.name).png"))
     }
     try renderSeededScenes(output)
+    try renderLabScenes(output)
+    try renderWorkspaceScenes(output)
+    try renderOpsScenes(output)
     try renderLaunch(output)
     print("smoke: page screenshots \(directory)")
+}
+
+/// The trace popup on the smoke's own trace, to `RUSHDINO_PAGES_ARTIFACT_DIR`.
+@MainActor
+func renderTracePanel(_ browser: TraceBrowser) throws {
+    guard let directory = ProcessInfo.processInfo.environment["RUSHDINO_PAGES_ARTIFACT_DIR"] else { return }
+    let output = URL(fileURLWithPath: directory, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    for scheme in PageScheme.all {
+        try snapshot(
+            TracePanel(browser: browser, close: {}).controlKit().environment(\.colorScheme, scheme.colorScheme),
+            appearance: scheme.appearance, size: NSSize(width: 1240, height: 760),
+            to: output.appendingPathComponent("trace-panel-\(scheme.name).png")
+        )
+    }
 }
 
 private let pageSize = NSSize(width: 1180, height: 720)
@@ -78,6 +96,41 @@ private func renderSeededScenes(_ output: URL) throws {
     masterOff.commandApprovals = [try SeedFixtures.commandApproval()]
     masterOff.approvalQueue = [try SeedFixtures.toolApproval()]
     masterOff.killSwitch = KillSwitchState(engaged: true, changedBy: "operator:desktop", changedAt: "2026-09-28T09:15:00Z")
+
+    let working = try seededChat()
+    working.commandApprovals = []
+    let liveSteps = [
+        ChatMessage(role: .tool, content: "", id: "live-1", liveStep: ToolStep(id: "live-1", name: "read", arguments: .object(["path": .string("release-candidate/notes.md")]), state: .done)),
+        ChatMessage(role: .tool, content: "", id: "live-2", liveStep: ToolStep(id: "live-2", name: "exec.process", arguments: .object(["command": .string("cargo test --workspace")]), state: .running)),
+    ]
+    working.messages.removeLast()
+    working.messages.append(ChatMessage(role: .assistant, content: "", id: "a3"))
+    working.messages.append(contentsOf: liveSteps)
+    working.isSending = true
+    working.streamingMessageId = "live-2"
+    working.streamingStartedAt = Date().addingTimeInterval(-14)
+
+    let stopped = try seededChat()
+    stopped.commandApprovals = []
+    stopped.stoppedMessageIDs = ["a3"]
+    stopped.messages.removeLast()
+    stopped.messages.append(ChatMessage(role: .assistant, content: "Running `cargo test --workspace` next.", id: "a3"))
+    stopped.messages.append(ChatMessage(role: .tool, content: "", id: "stop-1", liveStep: ToolStep(id: "stop-1", name: "grep", state: .done)))
+
+    let errored = try seededStore()
+    errored.selection = .workspace(.chat)
+    errored.error = AppStore.executionOfflineMessage
+
+    let failed = try seededChat()
+    failed.commandApprovals = []
+    failed.messages.removeLast(2)
+    failed.messages.append(try SeedFixtures.unansweredUserMessage())
+
+    let dock = try seededStore()
+    dock.selection = .workspace(.automations)
+    dock.messages = try SeedFixtures.messages()
+    dock.agentChatVisible = true
+    dock.commandApprovals = [try SeedFixtures.commandApproval()]
 
     let plans = try seededStore()
     plans.selection = .workspace(.plans)
@@ -122,13 +175,28 @@ private func renderSeededScenes(_ output: URL) throws {
     telegramFull.agentChatVisible = false
     telegramFull.settings = telegram.settings
 
-    let scenes: [(String, PageScheme, AnyView, NSSize)] = [
+    let projectScenes: [(String, PageScheme, AnyView, NSSize)] = try ProjectTab.allCases.flatMap { tab in
+        try [PageScheme.light, .dark].map { scheme in
+            (
+                "project-\(tab.rawValue.lowercased())", scheme,
+                AnyView(RootView(store: try ProjectFixtures.store()).environment(\.projectPreviewTab, tab)),
+                pageSize
+            )
+        }
+    }
+
+    let scenes: [(String, PageScheme, AnyView, NSSize)] = projectScenes + [
         ("chat-approval", .light, AnyView(RootView(store: chat)), pageSize),
         ("plans-running", .light, AnyView(RootView(store: plans)), pageSize),
         ("herd-docked-chat", .dark, AnyView(RootView(store: herd).defaultAppStorage(defaults)), pageSize),
         ("agent-editor", .light, AnyView(editorView), NSSize(width: 940, height: 1080)),
         ("chat-master-switch-off", .dark, AnyView(RootView(store: masterOff)), pageSize),
         ("chat-idle", .dark, AnyView(RootView(store: idle)), pageSize),
+        ("chat-working", .light, AnyView(RootView(store: working)), pageSize),
+        ("chat-stopped", .dark, AnyView(RootView(store: stopped)), pageSize),
+        ("chat-failed", .light, AnyView(RootView(store: failed)), pageSize),
+        ("chat-error", .light, AnyView(RootView(store: errored)), pageSize),
+        ("dock-open", .light, AnyView(RootView(store: dock)), pageSize),
         ("telegram-docked-chat", .light, AnyView(
             RootView(store: telegram).environment(\.telegramMetricsFixture, telegramMetricsFixture)
         ), pageSize),
@@ -191,7 +259,7 @@ private func renderLaunch(_ output: URL) throws {
     }
 }
 
-private func channelMetricsScreenshotReport() throws -> ChannelMetricsResponse {
+func channelMetricsScreenshotReport() throws -> ChannelMetricsResponse {
     func totals(
         received: Int,
         replies: Int,

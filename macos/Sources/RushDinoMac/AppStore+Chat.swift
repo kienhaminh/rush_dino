@@ -12,9 +12,21 @@ extension AppStore {
         sourceConversation = SourceConversationTarget(id: id)
     }
 
+    /// One shortcut for the floating chat: wake it from its button, else open or shrink it.
+    func toggleDock() {
+        if dockCollapsed {
+            dockCollapsed = false
+        } else {
+            agentChatVisible.toggle()
+        }
+    }
+
     func revealMainChat() {
         selectConversation(id: Self.defaultDesktopConversationID, navigate: false)
-        if !showsChat { agentChatVisible = true }
+        if !showsChat {
+            dockCollapsed = false
+            agentChatVisible = true
+        }
     }
 
     func askInMainChat(_ prompt: String, projectID: String? = nil) {

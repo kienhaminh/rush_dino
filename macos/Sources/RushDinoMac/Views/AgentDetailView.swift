@@ -49,7 +49,7 @@ struct AgentDetailView: View {
 
     private var header: some View {
         HStack(alignment: .top, spacing: 14) {
-            DinoAvatar(size: 48)
+            AgentAvatar(id: agent?.id ?? "", size: 48)
 
             VStack(alignment: .leading, spacing: 4) {
                 if isNew {
@@ -61,7 +61,7 @@ struct AgentDetailView: View {
                 }
                 if editing {
                     TextField("What this member helps with, in one sentence", text: $draft.description, axis: .vertical)
-                        .textFieldStyle(.well)
+                        .textFieldStyle(.field)
                         .font(.system(size: Theme.secondary))
                         .lineLimit(1...3)
                 } else {
@@ -253,7 +253,7 @@ struct AgentDetailView: View {
                 teamworkRow("Picks up work tagged") {
                     if editing {
                         TextField("Comma-separated, e.g. data, analytics", text: $draft.claimTags)
-                            .textFieldStyle(.well)
+                            .textFieldStyle(.field)
                             .font(.system(size: Theme.secondary))
                     } else if tags.isEmpty {
                         emptyLine("No tags")

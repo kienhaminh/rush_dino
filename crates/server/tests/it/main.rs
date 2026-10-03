@@ -59,6 +59,7 @@ mod provider_routes;
 mod runtime_clock;
 mod service_metrics;
 mod spend_cap;
+mod starter_team;
 mod subscription_metrics;
 mod system_smoke;
 mod team_management;

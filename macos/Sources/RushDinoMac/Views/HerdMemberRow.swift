@@ -1,17 +1,22 @@
 import RushDinoCore
 import SwiftUI
 
+/// The dino head on a rounded tile; `mascot` tints it with the accent, the rest sit on `fill`.
 struct DinoAvatar: View {
     var size: CGFloat = 44
+    var mascot = true
 
     var body: some View {
         Image(nsImage: MenuBarIcon.image)
             .resizable()
             .scaledToFit()
-            .foregroundStyle(Theme.accentText)
-            .padding(size * 0.18)
+            .foregroundStyle(mascot ? Theme.accentText : Theme.textMuted)
+            .padding(size * 0.2)
             .frame(width: size, height: size)
-            .background(Theme.accentSurface, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
+            .background(mascot ? Theme.accentSurface : Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
+            .overlay {
+                if !mascot { RoundedRectangle(cornerRadius: Theme.Radius.lg).strokeBorder(Theme.border) }
+            }
             .accessibilityHidden(true)
     }
 }
@@ -23,36 +28,29 @@ struct HerdMemberRow: View {
     let resume: () -> Void
     @State private var hovering = false
 
+    private var isPM: Bool { agent.teamRole == "pm" }
+
     var body: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 14) {
             Button(action: open) {
-                HStack(spacing: 16) {
-                    DinoAvatar()
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(agent.name)
-                            .font(.system(size: Theme.body, weight: .semibold))
+                HStack(spacing: 14) {
+                    AgentAvatar(id: agent.id, size: 36, mascot: isPM)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(isPM ? "PM · \(agent.projectName ?? "Project")" : agent.name)
+                            .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(Theme.text)
                             .lineLimit(1)
                         Text(agent.description.isEmpty ? "No description yet" : agent.description)
-                            .font(.system(size: Theme.secondary))
+                            .font(.system(size: 12.5))
                             .foregroundStyle(Theme.textMuted)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                        HerdMemberStatus(paused: agent.health.autoPaused)
-                        if let project = agent.projectName {
-                            Text("\(agent.teamRole == "pm" ? "PM" : "Specialist") · \(project)")
-                                .font(.system(size: Theme.micro))
-                                .foregroundStyle(Theme.accentText)
-                                .lineLimit(1)
-                        }
+                            .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: Theme.micro, weight: .semibold))
-                        .foregroundStyle(Theme.textMuted)
-                        .accessibilityHidden(true)
+                    HStack(spacing: 6) { HerdMemberTags(agent: agent) }
+                    HerdMemberStatus(paused: agent.health.autoPaused)
+                        .frame(width: 70, alignment: .leading)
                 }
-                .font(.system(size: Theme.micro))
+                .multilineTextAlignment(.leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -64,8 +62,9 @@ struct HerdMemberRow: View {
                     .help("Auto-paused after \(agent.health.consecutiveFailures) failures")
             }
         }
-        .padding(16)
-        .background(hovering ? Theme.fill : .clear, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(hovering ? Theme.hover : .clear)
         .onHover { hovering = $0 }
     }
 }
@@ -74,8 +73,14 @@ struct HerdMemberStatus: View {
     let paused: Bool
 
     var body: some View {
-        Label(paused ? "Paused" : "Available", systemImage: paused ? "pause.circle" : "circle")
-            .font(.system(size: Theme.micro))
-            .foregroundStyle(paused ? Theme.danger : Theme.textMuted)
+        HStack(spacing: 6) {
+            Circle()
+                .fill(paused ? Theme.danger : Tone.success.mark)
+                .frame(width: 6, height: 6)
+            Text(paused ? "Paused" : "Healthy")
+        }
+        .font(.system(size: 11.5))
+        .foregroundStyle(paused ? Theme.danger : Theme.textSubtle)
+        .accessibilityElement(children: .combine)
     }
 }

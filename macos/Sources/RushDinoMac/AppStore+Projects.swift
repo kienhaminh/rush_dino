@@ -86,18 +86,30 @@ extension AppStore {
             projectPlans = detail.plans
             projectDetailLoading = false
             projectError = nil
-            if let specs = try? await api.getSpecs(projectID: id) {
-                guard !Task.isCancelled,
-                      requestID == projectDetailRequestID,
-                      case .project(let currentID) = selection,
-                      currentID == id else { return }
-                projectSpecs[id] = specs
-            }
+            let current = { !Task.isCancelled && requestID == self.projectDetailRequestID && self.selection == .project(id) }
+            if let specs = try? await api.getSpecs(projectID: id), current() { projectSpecs[id] = specs }
+            if let pins = try? await api.getPins(projectID: id), current() { projectPins[id] = pins }
+            if let uploads = try? await api.getUploads(projectID: id), current() { projectUploads[id] = uploads }
         } catch {
             guard !Task.isCancelled, requestID == projectDetailRequestID else { return }
             projectDetailLoading = false
             projectError = "Could not load project details."
         }
+    }
+
+    func refreshProjectPins(_ id: String) async throws {
+        guard let api else { return }
+        projectPins[id] = try await api.getPins(projectID: id)
+    }
+
+    func refreshProjectUploads(_ id: String) async throws {
+        guard let api else { return }
+        projectUploads[id] = try await api.getUploads(projectID: id)
+    }
+
+    /// Opens the trace of a Project run, scoped to the conversation the run belongs to.
+    func openRunTrace(_ run: ProjectActivity) {
+        traceTarget = TraceTarget(traceID: run.traceId, scope: TraceQuery(conversationId: run.conversationId))
     }
 
     @discardableResult
@@ -156,6 +168,8 @@ extension AppStore {
                 selection = .workspace(.chat)
             }
             projectSpecs[id] = nil
+            projectPins[id] = nil
+            projectUploads[id] = nil
             await loadProjects()
             return true
         } catch {

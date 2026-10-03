@@ -414,6 +414,9 @@ private func traceRoundTrip(_ api: APIClient, conversationID: String) async thro
     await browser.loadList()
     let dayRecent = await MainActor.run { browser.recent.map(\.traceId) }
     try check(dayRecent.contains(traceID), "24-hour window is missing the trace")
+    await MainActor.run { browser.window = .any }
+    await browser.loadList()
+    try await renderTracePanel(browser)
 
     if let home = ProcessInfo.processInfo.environment["RUSHDINO_HOME"] {
         let raw = try await api.getJSON("/api/traces/\(APIClient.pathSegment(traceID))")

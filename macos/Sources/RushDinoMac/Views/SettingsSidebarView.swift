@@ -6,32 +6,25 @@ struct SettingsSidebarView: View {
     @Bindable var store: AppStore
 
     var body: some View {
-        List {
-            Section {
-                SidebarRow(selected: false) {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                NavRow(symbol: "arrow.left", title: "Back to workspace", selected: false) {
                     store.closeSettings()
-                } label: {
-                    Label("Back to workspace", systemImage: "arrow.left")
                 }
                 .help("Back to workspace")
-            }
-            ForEach(SettingsSection.Group.allCases, id: \.self) { group in
-                Section(group.rawValue) {
+                ForEach(SettingsSection.Group.allCases, id: \.self) { group in
+                    SidebarLabel(group.rawValue)
                     ForEach(group.sections) { section in
-                        SidebarRow(selected: store.settingsSection == section) {
+                        NavRow(symbol: section.symbol, title: section.title, selected: store.settingsSection == section) {
                             store.settingsSection = section
-                        } label: {
-                            Label(section.title, systemImage: section.symbol)
                         }
                     }
                 }
             }
+            .padding(.horizontal, 10)
         }
-        .listStyle(.sidebar)
-        .scrollContentBackground(.hidden)
+        .scrollIndicators(.never)
+        .padding(.top, RootView.titleBarHeight)
         .background(Theme.chrome)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            Color.clear.frame(height: RootView.titleBarHeight)
-        }
     }
 }

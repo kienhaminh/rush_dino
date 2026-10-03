@@ -5,6 +5,7 @@ import SwiftUI
 /// tables, and rules as blocks; inline markdown (bold, italics, code, links) inside each.
 struct MarkdownText: View {
     let source: String
+    var bodySize: CGFloat = Theme.body
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -20,7 +21,7 @@ struct MarkdownText: View {
                     .card(fill: Theme.surface)
                 case .heading(let text, let level):
                     Text(text)
-                        .font(.system(size: level == 1 ? 18 : level == 2 ? 16 : Theme.body, weight: .semibold))
+                        .font(.system(size: level == 1 ? bodySize + 3 : level == 2 ? bodySize + 1 : bodySize, weight: .semibold))
                         .textSelection(.enabled)
                 case .paragraph(let text):
                     prose(text)
@@ -44,8 +45,8 @@ struct MarkdownText: View {
 
     private func prose(_ text: AttributedString) -> some View {
         Text(text)
-            .font(.system(size: Theme.body))
-            .lineSpacing(3)
+            .font(.system(size: bodySize))
+            .lineSpacing(bodySize > 14 ? 3 : 4)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -55,7 +56,7 @@ struct MarkdownText: View {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(item.marker)
-                        .font(.system(size: Theme.body).monospacedDigit())
+                        .font(.system(size: bodySize).monospacedDigit())
                         .foregroundStyle(Theme.textMuted)
                     prose(item.text)
                 }
