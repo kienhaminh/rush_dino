@@ -12,6 +12,13 @@ use crate::{
     tool_registry::Tool,
 };
 
+/// The chat of the top-level run a delegated context acts for; its questions are asked there.
+#[derive(Debug, Clone)]
+pub struct RootChat {
+    pub session_id: Option<String>,
+    pub conversation_id: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct ToolExecutionContext {
     pub actor_id: String,
@@ -25,6 +32,7 @@ pub struct ToolExecutionContext {
     /// The top-level run a delegated context acts for; command-task limits
     /// on that run apply to its delegates too.
     pub root_run_id: Option<String>,
+    pub root_chat: Option<RootChat>,
     /// Brief summary of the parent/delegating agent's context, passed down so
     /// child agents understand the broader task chain they belong to.
     pub parent_context: Option<String>,
@@ -199,6 +207,7 @@ mod tests {
                 delegation_depth: 0,
                 workspace_override: None,
                 root_run_id: None,
+                root_chat: None,
                 parent_context: None,
                 ws_event_tx: None,
             },

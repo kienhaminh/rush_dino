@@ -15,7 +15,7 @@ pub fn glob_match(pattern: &str, text: &str) -> bool {
     }
     // "prefix/**" or "prefix**" — path prefix match
     if let Some(prefix) = pattern.strip_suffix("/**") {
-        return text.starts_with(prefix);
+        return text == prefix || text.starts_with(&format!("{prefix}/"));
     }
     if let Some(prefix) = pattern.strip_suffix("**") {
         return text.starts_with(prefix);

@@ -183,6 +183,10 @@ impl crate::engine::AgentEngine {
         &self.session_ctx
     }
 
+    pub fn trust(&self) -> &crate::trust::TrustStore {
+        &self.trust
+    }
+
     pub fn list_agent_templates(&self) -> Vec<AgentTemplate> {
         crate::team_ops::list_teammates(&self.agent_manager)
     }
@@ -231,7 +235,13 @@ impl crate::engine::AgentEngine {
             None => crate::tools::agent_team::validate_capabilities,
         };
         validate(&self.tool_registry, &self.skill_manager, tools, skills)?;
-        crate::team_ops::persist_teammate(&self.agent_manager, input)
+        let created = existing.is_none();
+        let name = input.name.clone();
+        let template = crate::team_ops::persist_teammate(&self.agent_manager, input)?;
+        if created {
+            self.trust.mark_new(&name).await?;
+        }
+        Ok(template)
     }
 
     pub async fn assign_work_to_agent(

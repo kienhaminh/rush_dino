@@ -5,16 +5,12 @@ use async_trait::async_trait;
 use tokio::process::Command;
 
 use rushdino_agent::{
-    system_broker::{
-        InputFieldOption, InputFieldSpec, InputFieldType, InputRequestKind, InputRequestPayload,
-        InputRequestSpec,
-    },
     AgentRuntime, CodingAgentOutcome, CodingAgentTask, InputRequest, InputRequestResult,
-    InputRequestStatus, ShellExecRequest, ShellExecResult, SystemBroker,
+    ShellExecRequest, ShellExecResult, SystemBroker,
 };
 use rushdino_common::{AppError, Result};
 
-use crate::coding_agents::{self, CodingAgentProbe, PermissionHandler};
+use crate::coding_agents::{self, CodingAgentProbe};
 use crate::input_request_gate::InputRequestGate;
 
 pub struct LocalSystemBroker {
@@ -24,7 +20,6 @@ pub struct LocalSystemBroker {
     commands: Option<Arc<crate::commands::CommandService>>,
     safety: Arc<rushdino_agent::safety::Safety>,
     coding_agents: CodingAgentProbe,
-    config_path: Option<PathBuf>,
     antigravity_active: tokio::sync::Mutex<()>,
     codex_images: Option<Arc<crate::codex_image_service::CodexImageService>>,
 }
@@ -42,32 +37,14 @@ impl LocalSystemBroker {
             commands: None,
             safety,
             coding_agents: CodingAgentProbe::from_config(&Default::default()),
-            config_path: None,
             codex_images: None,
             antigravity_active: tokio::sync::Mutex::new(()),
         }
     }
 
-    pub(crate) fn with_coding_agents(
-        mut self,
-        probe: CodingAgentProbe,
-        config_path: PathBuf,
-    ) -> Self {
+    pub(crate) fn with_coding_agents(mut self, probe: CodingAgentProbe) -> Self {
         self.coding_agents = probe;
-        self.config_path = Some(config_path);
         self
-    }
-
-    /// Whether a coding agent asks before its tool calls; read per run so the setting applies
-    /// without a restart.
-    fn coding_agent_asks(&self) -> bool {
-        self.config_path
-            .as_deref()
-            .and_then(|path| rushdino_common::AppConfig::load_from_path(path).ok())
-            .is_some_and(|config| {
-                config.coding_agents.permission_mode
-                    == rushdino_common::config::CodingAgentPermissions::Ask
-            })
     }
 
     pub(crate) fn with_codex_images(
@@ -197,18 +174,7 @@ impl SystemBroker for LocalSystemBroker {
     async fn run_coding_agent(&self, task: CodingAgentTask) -> Result<CodingAgentOutcome> {
         self.refuse_command_task(task.run_id.as_deref(), "coding_agent")
             .await?;
-        let permissions = self.coding_agent_asks().then(|| {
-            Arc::new(ChatPermission {
-                input_gate: self.input_request_gate.clone(),
-                runtime: self.runtime.clone(),
-                agent: task.agent.clone(),
-                cwd: task.cwd.clone(),
-                session_id: task.session_id.clone(),
-                conversation_id: task.conversation_id.clone(),
-                run_id: task.run_id.clone(),
-            }) as Arc<dyn PermissionHandler>
-        });
-        let run = coding_agents::run(&self.coding_agents, &task, permissions);
+        let run = coding_agents::run(&self.coding_agents, &task);
         self.safety.kill_switch.guard(run).await
     }
 
@@ -293,81 +259,6 @@ async fn ask(
     }
 
     Ok(result)
-}
-
-/// Asks in the chat before a coding agent uses a tool it is not already allowed to use.
-struct ChatPermission {
-    input_gate: Arc<InputRequestGate>,
-    runtime: Arc<AgentRuntime>,
-    agent: String,
-    cwd: PathBuf,
-    session_id: Option<String>,
-    conversation_id: Option<String>,
-    run_id: Option<String>,
-}
-
-#[async_trait]
-impl PermissionHandler for ChatPermission {
-    async fn decide(
-        &self,
-        tool: &str,
-        input: &serde_json::Value,
-    ) -> std::result::Result<(), String> {
-        let (Some(session_id), Some(conversation_id)) =
-            (self.session_id.clone(), self.conversation_id.clone())
-        else {
-            return Err("No conversation is available to ask about this tool call.".to_owned());
-        };
-        let detail = ["command", "file_path", "pattern", "path"]
-            .iter()
-            .find_map(|key| input[*key].as_str())
-            .unwrap_or_default();
-        let option = |label: &str, value: &str| InputFieldOption {
-            label: label.to_owned(),
-            value: value.to_owned(),
-        };
-        let request = InputRequest {
-            request_id: uuid::Uuid::new_v4().to_string(),
-            session_id,
-            conversation_id,
-            run_id: self.run_id.clone(),
-            payload: InputRequestPayload {
-                spec: InputRequestSpec {
-                    kind: InputRequestKind::Question,
-                    title: format!("{} wants to use {tool}", self.agent),
-                    description: Some(format!("{detail}\nin {}", self.cwd.display())),
-                    submit_label: None,
-                    cancel_label: Some("Deny".to_owned()),
-                    fields: vec![InputFieldSpec {
-                        name: "decision".to_owned(),
-                        label: "Decision".to_owned(),
-                        description: None,
-                        field_type: InputFieldType::Select,
-                        required: true,
-                        placeholder: None,
-                        default_value: None,
-                        min: None,
-                        max: None,
-                        min_length: None,
-                        max_length: None,
-                        options: vec![option("Allow", "allow"), option("Deny", "deny")],
-                    }],
-                },
-            },
-            created_at: chrono::Utc::now().to_rfc3339(),
-        };
-        let result = ask(&self.input_gate, &self.runtime, request)
-            .await
-            .map_err(|error| error.to_string())?;
-        match (result.status, result.values) {
-            (InputRequestStatus::Submitted, Some(values)) => match values["decision"].as_str() {
-                Some("allow") => Ok(()),
-                Some("deny") | None => Err("The operator denied this tool call.".to_owned()),
-                Some(instead) => Err(format!("The operator answered: {instead}")),
-            },
-            _ => Err("The operator skipped this tool call.".to_owned()),
-        }
-    }
 }
 
 fn resolve_cwd(requested: Option<&Path>) -> Result<PathBuf> {

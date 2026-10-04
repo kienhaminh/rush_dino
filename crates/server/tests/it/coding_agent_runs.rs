@@ -1,9 +1,9 @@
 //! The `coding_agent` tool drives a fake `claude` speaking Claude Code's
 //! stream-json protocol, over a real WebSocket chat with a mock LLM:
 //! a run that asks for no permission, `--resume`, the child `PATH`,
-//! a hung agent whose process group is killed on timeout, a refused `/`, and the
-//! `permission_mode` setting: switched to `ask` at runtime, each prompt becomes a question
-//! in the chat that the test allows once and denies once.
+//! a hung agent whose process group is killed on timeout, a refused `/`, and Main's shell trust
+//! level: lowered to L0 at runtime, each prompt becomes a question in the chat that the test
+//! allows once and denies once.
 //! Writes the tool results to `$CARGO_TARGET_TMPDIR/coding_agent_runs.json`.
 use crate::support;
 use crate::support::signed::serve;
@@ -252,11 +252,11 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
     );
 
     let patched = reqwest::Client::new()
-        .patch(format!("{base}/api/config"))
-        .json(&json!({"coding_agents": {"permission_mode": "ask"}}))
+        .patch(format!("{base}/api/agents/main/trust"))
+        .json(&json!({"category": "shell", "level": 0}))
         .send()
         .await
-        .expect("switch to asking");
+        .expect("lower Main's shell trust");
     assert!(patched.status().is_success(), "{patched:?}");
 
     let allowed_dir = tempfile::tempdir().expect("allowed workdir");
@@ -270,7 +270,7 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
     let allowed = last_tool_result(&requests);
     assert_eq!(questions.len(), 1, "{questions:?}");
     let spec = &questions[0]["payload"]["spec"];
-    assert_eq!(spec["title"], "claude-code wants to use Bash", "{spec}");
+    assert_eq!(spec["title"], "Main wants to run a shell command", "{spec}");
     assert!(
         spec["description"]
             .as_str()

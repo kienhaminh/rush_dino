@@ -82,6 +82,7 @@ fn execution_context(conversation_id: &str) -> ToolExecutionContext {
         delegation_depth: 0,
         workspace_override: None,
         root_run_id: None,
+        root_chat: None,
         parent_context: None,
         ws_event_tx: None,
     }

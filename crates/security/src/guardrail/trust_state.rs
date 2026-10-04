@@ -80,15 +80,20 @@ impl TrustState {
         state.consecutive_approvals += 1;
     }
 
-    /// Record a user denial for a category: resets the counter and demotes one trust level.
+    /// Record a user denial for a category: resets the counter. The level stays; only the user
+    /// changes it.
     pub fn record_denial(&mut self, category: ActionCategory) {
         let state = self.categories.entry(category).or_default();
         state.consecutive_approvals = 0;
-        state.level = match state.level {
-            TrustLevel::Trusted => TrustLevel::Supervised,
-            TrustLevel::Supervised => TrustLevel::Untrusted,
-            TrustLevel::Untrusted => TrustLevel::Untrusted,
+    }
+
+    /// Raise the level of a category by one step; a category at L2 stays there.
+    pub fn promote(&mut self, category: ActionCategory) {
+        let level = match self.level(category) {
+            TrustLevel::Untrusted => TrustLevel::Supervised,
+            TrustLevel::Supervised | TrustLevel::Trusted => TrustLevel::Trusted,
         };
+        self.set_level(category, level);
     }
 
     /// Return true if the approval count has reached the threshold to suggest a level promotion.

@@ -65,6 +65,7 @@ pub mod tool_call_metrics;
 pub mod tool_registry;
 pub mod tools;
 pub mod tracing;
+pub mod trust;
 pub mod usage_metrics_store;
 pub mod workspace_fork;
 

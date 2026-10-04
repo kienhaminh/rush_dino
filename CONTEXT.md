@@ -25,6 +25,10 @@ _Avoid_: Project manager agent, lead
 A worker definition (prompt, model tier, tools, claim tags) that PMs delegate tasks to.
 _Avoid_: Employee, worker
 
+**Trust level**:
+How freely an Agent runs shell commands and changes files, set per Agent for each of the two: L0 asks before every call, L1 asks only about a program or folder not yet allowed, L2 never asks. Main and existing Agents are L2; a new Agent starts at L0. The question is a card in Main's chat.
+_Avoid_: Permission mode, approval level
+
 **Model tier**:
 How much capability an Agent's work needs (`fast`, `balanced` or `deep`), resolved to a concrete model of the active provider profile when the Agent runs. A pinned model name wins over it; with neither, the Agent uses the profile's default model.
 _Avoid_: Model level, model size

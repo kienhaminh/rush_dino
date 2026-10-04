@@ -45,6 +45,7 @@ fn context(delegation_depth: u8) -> ToolExecutionContext {
         delegation_depth,
         workspace_override: None,
         root_run_id: None,
+        root_chat: None,
         parent_context: None,
         ws_event_tx: None,
     }

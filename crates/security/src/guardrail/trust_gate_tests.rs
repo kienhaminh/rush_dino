@@ -52,5 +52,5 @@ fn records_denial_in_state() {
     let action = make_action(ActionCategory::Bash, "bad-command");
     gate.record_user_decision(&action, false);
     let s = state.lock().unwrap();
-    assert_eq!(s.level(ActionCategory::Bash), TrustLevel::Untrusted);
+    assert_eq!(s.level(ActionCategory::Bash), TrustLevel::Supervised);
 }

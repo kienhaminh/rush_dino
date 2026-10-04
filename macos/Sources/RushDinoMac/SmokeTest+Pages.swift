@@ -21,6 +21,11 @@ func renderPages() throws {
             store.settingsSection = section
             if selection == .settings || selection == .telegramChannel {
                 store.agentChatVisible = false
+                store.agentTrust = [
+                    AgentTrust(agentId: "main", name: "Main", shell: 2, files: 2),
+                    AgentTrust(agentId: "scout", name: "Scout", emoji: "🦖", shell: 1, files: 0),
+                    AgentTrust(agentId: "bo", name: "Bo", emoji: "🦕", shell: 0, files: 0),
+                ]
                 store.settings = SettingsData(
                     config: try JSONDecoder().decode(JSONValue.self, from: Data(#"{"telegram":{"enabled":false,"allowed_user_ids":[],"allowed_group_ids":[],"group_response_mode":"selective","group_cooldown_secs":60}}"#.utf8)),
                     credentials: .object([:])

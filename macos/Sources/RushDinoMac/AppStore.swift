@@ -137,6 +137,8 @@ final class AppStore {
     @ObservationIgnored var epochRetentionRefreshQueued = false
     /// Detected coding-agent CLIs; nil until the first detection finishes.
     var codingAgents: [CodingAgent]?
+    /// Trust levels of Main and every teammate; nil until loaded.
+    var agentTrust: [AgentTrust]?
 
     /// Model profiles for the chat picker, loaded at boot and after every
     /// settings mutation (credentials decide which profiles exist).

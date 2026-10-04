@@ -3,8 +3,12 @@ use super::types::{ActionCategory, TrustLevel};
 use tempfile::TempDir;
 
 #[test]
-fn denial_resets_counter_and_demotes_to_untrusted() {
-    for start in [TrustLevel::Untrusted, TrustLevel::Supervised] {
+fn denial_resets_counter_and_keeps_the_level() {
+    for start in [
+        TrustLevel::Untrusted,
+        TrustLevel::Supervised,
+        TrustLevel::Trusted,
+    ] {
         let mut state = TrustState::new("agent-1");
         state.set_level(ActionCategory::Bash, start);
         state.record_approval(ActionCategory::Bash);
@@ -12,7 +16,7 @@ fn denial_resets_counter_and_demotes_to_untrusted() {
 
         state.record_denial(ActionCategory::Bash);
 
-        assert_eq!(state.level(ActionCategory::Bash), TrustLevel::Untrusted);
+        assert_eq!(state.level(ActionCategory::Bash), start);
         assert_eq!(state.consecutive_approvals(ActionCategory::Bash), 0);
     }
 }

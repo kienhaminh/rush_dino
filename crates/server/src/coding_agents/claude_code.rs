@@ -14,7 +14,7 @@ use tokio::{
 use rushdino_agent::{CodingAgentOutcome, CodingAgentTask};
 use rushdino_common::{AppError, Result};
 
-use super::PermissionHandler;
+use rushdino_agent::system_broker::ToolPermission;
 
 const TOOLS: &str = "Read,Edit,Write,Glob,Grep,Bash";
 const EXIT_GRACE: Duration = Duration::from_secs(10);
@@ -37,8 +37,8 @@ pub(super) async fn run(
     child_path: OsString,
     cwd: &Path,
     task: &CodingAgentTask,
-    permissions: Option<Arc<dyn PermissionHandler>>,
 ) -> Result<CodingAgentOutcome> {
+    let permissions = task.permission.clone();
     let mut command = Command::new(binary);
     command.args([
         "-p",
@@ -154,7 +154,7 @@ fn outcome(state: RunState, is_error: bool, result: String) -> CodingAgentOutcom
 async fn read_events(
     stdout: ChildStdout,
     tx: &mpsc::UnboundedSender<String>,
-    permissions: Option<Arc<dyn PermissionHandler>>,
+    permissions: Option<Arc<dyn ToolPermission>>,
     state: &mut RunState,
 ) -> Result<()> {
     let mut lines = BufReader::new(stdout).lines();
@@ -223,7 +223,7 @@ fn describe_tool_use(block: &Value) -> String {
 fn answer_control(
     event: Value,
     tx: &mpsc::UnboundedSender<String>,
-    permissions: Option<&Arc<dyn PermissionHandler>>,
+    permissions: Option<&Arc<dyn ToolPermission>>,
     pending: &mut JoinSet<()>,
 ) {
     let request_id = event["request_id"].as_str().unwrap_or_default().to_owned();

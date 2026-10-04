@@ -15,6 +15,7 @@ use crate::{
         authorize_team_actor, validate_capabilities, validate_project_specialist_capabilities,
         TeamActor,
     },
+    trust::TrustStore,
 };
 
 pub struct SpawnAgentTool {
@@ -22,6 +23,7 @@ pub struct SpawnAgentTool {
     registry: Weak<ToolRegistry>,
     skills: Arc<SkillManager>,
     project_team: Arc<ProjectTeam>,
+    trust: Arc<TrustStore>,
 }
 
 impl SpawnAgentTool {
@@ -30,12 +32,14 @@ impl SpawnAgentTool {
         registry: Weak<ToolRegistry>,
         skills: Arc<SkillManager>,
         project_team: Arc<ProjectTeam>,
+        trust: Arc<TrustStore>,
     ) -> Self {
         Self {
             agent_manager,
             registry,
             skills,
             project_team,
+            trust,
         }
     }
 }
@@ -294,6 +298,9 @@ impl Tool for SpawnAgentTool {
                 ..Default::default()
             },
         )?;
+        if create {
+            self.trust.mark_new(&name).await?;
+        }
         Ok(json!({"status": "created", "agent": template, "displayName": display_name, "membership": membership}).to_string())
     }
 }

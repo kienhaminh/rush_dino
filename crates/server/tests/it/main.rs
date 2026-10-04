@@ -81,6 +81,7 @@ mod trace_rollups;
 mod traces;
 mod trial_results;
 mod trial_workspace;
+mod trust_levels;
 mod usage_cache_metrics;
 mod variant_promotion;
 mod web_search_failures;

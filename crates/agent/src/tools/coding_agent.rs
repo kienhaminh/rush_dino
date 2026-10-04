@@ -1,14 +1,16 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
 use rushdino_common::{AppError, Result};
+use rushdino_security::guardrail::types::{ActionCategory, TrustLevel};
 
 use crate::{
-    system_broker::{CodingAgentTask, SharedSystemBroker},
+    system_broker::{CodingAgentTask, SharedSystemBroker, ToolPermission},
     tool_registry::Tool,
     tools::bash::current_tool_execution_context,
+    trust::{Chat, TrustPermission, TrustStore},
 };
 
 const DEFAULT_TIMEOUT_SECS: u64 = 1_800;
@@ -16,11 +18,12 @@ const MAX_TIMEOUT_SECS: u64 = 7_200;
 
 pub struct CodingAgentTool {
     broker: SharedSystemBroker,
+    trust: Arc<TrustStore>,
 }
 
 impl CodingAgentTool {
-    pub fn new(broker: SharedSystemBroker) -> Self {
-        Self { broker }
+    pub fn new(broker: SharedSystemBroker, trust: Arc<TrustStore>) -> Self {
+        Self { broker, trust }
     }
 }
 
@@ -85,6 +88,23 @@ impl Tool for CodingAgentTool {
             .unwrap_or(DEFAULT_TIMEOUT_SECS)
             .clamp(1, MAX_TIMEOUT_SECS);
         let context = current_tool_execution_context();
+        let permission = match &context {
+            Some(ctx)
+                if self
+                    .trust
+                    .level(&ctx.actor_id, ActionCategory::Bash)
+                    .await?
+                    != TrustLevel::Trusted =>
+            {
+                Some(Arc::new(TrustPermission {
+                    trust: self.trust.clone(),
+                    broker: self.broker.clone(),
+                    agent: ctx.actor_id.clone(),
+                    chat: Chat::of(ctx),
+                }) as Arc<dyn ToolPermission>)
+            }
+            _ => None,
+        };
         let trace = crate::tracing::scope::current().map(|parent| {
             parent.child(crate::tracing::SpanStart {
                 input_excerpt: Some(prompt),
@@ -109,6 +129,7 @@ impl Tool for CodingAgentTool {
                 session_id: context.as_ref().and_then(|ctx| ctx.session_id.clone()),
                 conversation_id: context.as_ref().and_then(|ctx| ctx.conversation_id.clone()),
                 run_id: context.and_then(|ctx| ctx.run_id),
+                permission,
             })
             .await;
         if let Some(trace) = &trace {

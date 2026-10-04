@@ -163,8 +163,15 @@ impl InputRequestResult {
     }
 }
 
+/// Decides whether a coding agent may use a tool it asked permission for.
+/// `Err` carries the denial reason shown to the agent.
+#[async_trait]
+pub trait ToolPermission: Send + Sync {
+    async fn decide(&self, tool: &str, input: &Value) -> std::result::Result<(), String>;
+}
+
 /// A task handed to a local coding-agent CLI such as Claude Code.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct CodingAgentTask {
     pub agent: String,
     pub prompt: String,
@@ -175,6 +182,8 @@ pub struct CodingAgentTask {
     pub session_id: Option<String>,
     pub conversation_id: Option<String>,
     pub run_id: Option<String>,
+    /// When set, the agent asks it before each tool call it is not already allowed to make.
+    pub permission: Option<Arc<dyn ToolPermission>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

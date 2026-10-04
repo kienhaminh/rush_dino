@@ -89,8 +89,8 @@ can recall group transcripts. Shared memory is available in allowed groups,
 while general local file, execution and action tools remain unavailable there.
 
 In the owner's private chat the assistant runs tools and shell commands without
-asking, so a message from the authorized account can start anything the agent can
-run. When the assistant needs an answer, it sends a notice to Telegram. Open the
+asking, so a message from the authorized account can start anything Main can run;
+a teammate below L2 still asks in the chat first (ADR 0017). When the assistant needs an answer, it sends a notice to Telegram. Open the
 chat in the app to respond; each card names its conversation.
 
 ## Channel metrics

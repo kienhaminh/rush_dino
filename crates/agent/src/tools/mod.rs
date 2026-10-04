@@ -27,5 +27,6 @@ pub mod session_tools;
 pub mod spawn_agent;
 pub mod spec;
 pub mod tool_search;
+pub mod trust_gate;
 pub mod web_fetch;
 pub mod web_search;

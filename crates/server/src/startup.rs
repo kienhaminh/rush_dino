@@ -101,10 +101,9 @@ impl ServerServices {
             .with_plan(orchestration.clone())
             .with_commands(commands.clone())
             .with_codex_images(config_path.clone(), credentials_path.clone())
-            .with_coding_agents(
-                crate::coding_agents::CodingAgentProbe::from_config(&config.coding_agents),
-                config_path.clone(),
-            ),
+            .with_coding_agents(crate::coding_agents::CodingAgentProbe::from_config(
+                &config.coding_agents,
+            )),
         ) as rushdino_agent::SharedSystemBroker;
         let runtime_state = Arc::new(RuntimeState::new(
             config.clone(),
