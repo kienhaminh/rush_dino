@@ -33,7 +33,9 @@ impl Tool for CodingAgentTool {
 
     fn description(&self) -> &str {
         "Hand a coding task to a local coding agent CLI (Claude Code) working in a project \
-         directory. The agent reads, edits, and runs commands there on its own, without asking. \
+         directory. The agent reads, edits, and runs commands there on its own and can write only in that directory; \
+         a command that looks risky waits for the user's OK. Tools that start their own sandbox, such as \
+         SwiftPM, need --disable-sandbox. \
          Returns the agent's final answer, the tools it used, and a session_id: pass it back as \
          resume_session_id to continue the same agent session with a follow-up prompt."
     }

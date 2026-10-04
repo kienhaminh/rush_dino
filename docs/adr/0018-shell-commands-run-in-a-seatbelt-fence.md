@@ -21,5 +21,5 @@ ADR 0017 judges a shell command by its text, so a command that hides what it doe
 ## Consequences
 
 - `bash` cannot write outside its workspace and its Project's folders: Main outside a Project is bound to the runtime home. Writing elsewhere needs a tool with its own grant, such as `coding_agent`.
-- A tool that starts its own Seatbelt profile fails inside the fence ("sandbox_apply: Operation not permitted").
+- A tool that starts its own Seatbelt profile (SwiftPM building a manifest) fails inside the fence with "sandbox_apply: Operation not permitted" and needs `--disable-sandbox`. `bash` adds a note saying so; Claude Code gets no note, so the `coding_agent` description tells the model.
 - A new package manager with a cache outside the list fails on its first write until the list names it.
