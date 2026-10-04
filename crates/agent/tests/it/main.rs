@@ -4,6 +4,7 @@
 mod danger_jev;
 mod herd_generation;
 mod image_backends;
+mod jev_calibration;
 mod jev_tool_selection;
 mod team_management;
 mod tool_call_metrics;

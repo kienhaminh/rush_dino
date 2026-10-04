@@ -25,7 +25,8 @@ use crate::{
 };
 
 const JEV_BUDGET: Duration = Duration::from_secs(2);
-const JEV_RISK: f64 = 0.5;
+/// The score from which Jev rates a command risky.
+pub const JEV_RISK: f64 = 0.5;
 const JEV_REASON: &str = "looks like it could do harm that cannot be undone";
 const JEV_EXCERPT_BYTES: usize = 4000;
 
