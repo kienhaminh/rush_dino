@@ -4,10 +4,13 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
-use rushdino_agent::Skill;
+use rushdino_agent::{experiments::SkillEvals, Skill};
 use rushdino_common::{AppError, Result};
 
-use crate::state::AppState;
+use crate::{
+    routes::agents::{humanize_agent_name, parse_configured_ids},
+    state::AppState,
+};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,6 +22,17 @@ pub struct SkillRecord {
     pub tools: Vec<String>,
     /// Bundled / system skills — not editable or deletable via the dashboard API.
     pub is_built_in: bool,
+    /// Teammates that list the skill. Main and the Project PMs can use any installed skill.
+    pub used_by: Vec<SkillUser>,
+    /// The skill's eval suite; none for a skill the operator wrote.
+    pub evals: Option<SkillEvals>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillUser {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -38,10 +52,24 @@ pub struct UpsertSkillRequest {
 pub async fn list_skills(State(state): State<AppState>) -> Result<Json<SkillsListResponse>> {
     let engine = state.engine()?;
     let config = state.config();
+    let mut users = std::collections::HashMap::<String, Vec<SkillUser>>::new();
+    for agent in engine.list_agent_templates() {
+        for skill in parse_configured_ids(agent.skills.as_deref()) {
+            users.entry(skill).or_default().push(SkillUser {
+                id: agent.name.clone(),
+                name: humanize_agent_name(&agent.name),
+            });
+        }
+    }
+    let mut evals = engine.suites().skill_evals().await?;
     let mut items = engine
         .list_skills()?
         .into_iter()
-        .map(|skill| map_skill(config.as_ref(), skill))
+        .map(|skill| {
+            let used_by = users.remove(&skill.name).unwrap_or_default();
+            let evals = evals.remove(&skill.name);
+            map_skill(config.as_ref(), skill, used_by, evals)
+        })
         .collect::<Vec<_>>();
     items.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(Json(SkillsListResponse { items }))
@@ -70,7 +98,7 @@ pub async fn upsert_skill(
     };
     engine.save_skill(&skill)?;
 
-    Ok(Json(map_skill(config.as_ref(), skill)))
+    Ok(Json(map_skill(config.as_ref(), skill, Vec::new(), None)))
 }
 
 pub async fn delete_skill(
@@ -97,7 +125,12 @@ pub fn is_built_in_skill_name(name: &str) -> bool {
     rushdino_common::skills::is_bundled(name)
 }
 
-fn map_skill(config: &rushdino_common::AppConfig, skill: Skill) -> SkillRecord {
+fn map_skill(
+    config: &rushdino_common::AppConfig,
+    skill: Skill,
+    used_by: Vec<SkillUser>,
+    evals: Option<SkillEvals>,
+) -> SkillRecord {
     let is_built_in = is_built_in_skill_name(&skill.name);
     SkillRecord {
         path: config
@@ -112,5 +145,7 @@ fn map_skill(config: &rushdino_common::AppConfig, skill: Skill) -> SkillRecord {
         instructions: skill.instructions,
         tools: skill.tools.unwrap_or_default(),
         is_built_in,
+        used_by,
+        evals,
     }
 }

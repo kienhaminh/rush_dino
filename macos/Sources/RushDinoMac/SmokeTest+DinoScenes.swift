@@ -186,12 +186,15 @@ private enum DinoFixtures {
             name: "code-review",
             description: "Review changes since a fixed point on two separate axes, Standards and Spec.",
             instructions: "# Code review\n\nReview the diff on two axes.\n\n## Standards\nDoes the change follow the repository's conventions?\n\n## Spec\nDoes the change do what the Spec says, and only that?",
-            path: "~/.rushdino/skills/code-review/SKILL.md", tools: ["bash", "read", "glob", "grep", "spec", "delegate"], isBuiltIn: true
+            path: "~/.rushdino/skills/code-review/SKILL.md", tools: ["bash", "read", "glob", "grep", "spec", "delegate"], isBuiltIn: true,
+            usedBy: [SkillUser(id: "systems-reviewer", name: "Systems Reviewer"), SkillUser(id: "quality-keeper", name: "Quality Keeper")],
+            evals: SkillEvals(suiteId: "suite-1", inputs: 4, lastRun: SkillEvalRun(runId: "srun-1", experimentId: "exp-1", status: "passed", at: "2026-10-03T09:12:00Z"))
         ),
         SkillRecord(
             name: "diagnosing-bugs", description: "Find the cause of a failing test or a wrong result before changing code.",
             instructions: "# Diagnosing bugs\n\nReproduce first. Then narrow. Then fix.",
-            path: "~/.rushdino/skills/diagnosing-bugs/SKILL.md", tools: ["bash", "read", "grep"], isBuiltIn: true
+            path: "~/.rushdino/skills/diagnosing-bugs/SKILL.md", tools: ["bash", "read", "grep"], isBuiltIn: true,
+            evals: SkillEvals(suiteId: "suite-2", inputs: 2, lastRun: SkillEvalRun(runId: "srun-2", experimentId: "exp-2", status: "failed", at: "2026-10-02T15:40:00Z"))
         ),
         SkillRecord(
             name: "handoff", description: "Write a handoff note so another agent can continue the work.",

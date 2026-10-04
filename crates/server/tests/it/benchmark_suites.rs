@@ -418,6 +418,50 @@ async fn suites_run_against_variants_and_drift_on_schedule() {
     artifact.insert("manualRun".into(), first.clone());
     artifact.insert("fixtures".into(), fixtures.clone());
 
+    // The skills list reports a skill's suite and how its latest run ended.
+    let (status, _) = send(
+        &app,
+        Method::POST,
+        "/api/skills",
+        json!({"name": "standup", "description": "Summarise yesterday.", "instructions": "# Standup"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    sqlx::query("UPDATE benchmark_suites SET skill = 'standup' WHERE id = ?")
+        .bind(&suite_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let standup_evals = || async {
+        let (_, skills) = send(&app, Method::GET, "/api/skills", Value::Null).await;
+        skills["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|skill| skill["name"] == "standup")
+            .unwrap()["evals"]
+            .clone()
+    };
+    let evals = standup_evals().await;
+    assert_eq!(evals["inputs"], INPUTS.len(), "{evals}");
+    assert_eq!(evals["lastRun"]["status"], "passed", "{evals}");
+    assert_eq!(evals["lastRun"]["experimentId"], exp.as_str(), "{evals}");
+    sqlx::query(
+        "UPDATE trials SET status = 'failed' WHERE id = (
+           SELECT t.id FROM trials t JOIN suite_run_inputs i ON i.input_id = t.input_id
+           WHERE i.run_id = ? LIMIT 1)",
+    )
+    .bind(first["run"]["id"].as_str().unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(standup_evals().await["lastRun"]["status"], "failed");
+    sqlx::query("UPDATE benchmark_suites SET skill = NULL WHERE id = ?")
+        .bind(&suite_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
     // The page changes; a later run replays the recorded response.
     *mock.fact.lock().unwrap() = 43;
     let summaries_before = mock.summaries.load(Ordering::SeqCst);

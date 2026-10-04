@@ -100,6 +100,34 @@ struct SkillDetailPane: View {
                     FlowRow(spacing: 5) { ForEach(skill.tools, id: \.self) { HerdTag(text: $0) } }
                 }
             }
+            fact("Used by") {
+                if skill.usedBy.isEmpty {
+                    Text("No teammate has it yet. \(Mascot.name) can use any skill.").foregroundStyle(Theme.textSubtle)
+                } else {
+                    FlowRow(spacing: 5) {
+                        ForEach(skill.usedBy) { user in
+                            Button { store.openAgent(user.id) } label: { HerdTag(text: user.name, symbol: "person") }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Open \(user.name)")
+                        }
+                    }
+                }
+            }
+            fact("Evals") {
+                if let evals = skill.evals {
+                    HStack(spacing: 4) {
+                        Text(evalsSummary(evals))
+                            .foregroundStyle(evals.lastRun?.status == "failed" ? Theme.danger : Theme.text)
+                        if let run = evals.lastRun {
+                            Text("·").foregroundStyle(Theme.textSubtle)
+                            Button("See Experiments") { store.openExperiment(run.experimentId) }
+                                .buttonStyle(.textLink)
+                        }
+                    }
+                } else {
+                    Text("No eval suite").foregroundStyle(Theme.textSubtle)
+                }
+            }
             fact("File") {
                 Text(skill.path)
                     .font(.system(size: 11.5, design: .monospaced))
@@ -111,6 +139,13 @@ struct SkillDetailPane: View {
             }
         }
         .padding(.bottom, 18)
+    }
+
+    private func evalsSummary(_ evals: SkillEvals) -> String {
+        let inputs = "\(evals.inputs) \(evals.inputs == 1 ? "input" : "inputs")"
+        guard let run = evals.lastRun else { return "\(inputs) · never run" }
+        let when = run.date.map { $0.formatted(.dateTime.day().month(.abbreviated)) }
+        return ["\(inputs)", "last run \(run.status)", when].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func fact<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {

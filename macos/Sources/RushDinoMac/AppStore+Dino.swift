@@ -93,6 +93,13 @@ extension AppStore {
         sendMessage(text)
     }
 
+    /// Opens an Experiment, for example the one a skill's eval suite ran in.
+    func openExperiment(_ id: String) {
+        selection = .workspace(.experiments)
+        guard let api else { return }
+        Task { await experiments.select(id, api: api) }
+    }
+
     func saveSkill(_ skill: SkillRecord) async -> Bool {
         guard let api else { return false }
         do {

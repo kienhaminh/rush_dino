@@ -561,7 +561,7 @@ fn build_runtime_skills(
         .collect()
 }
 
-fn parse_configured_ids(configured: Option<&str>) -> Vec<String> {
+pub(crate) fn parse_configured_ids(configured: Option<&str>) -> Vec<String> {
     let mut seen = HashSet::new();
     configured
         .unwrap_or_default()

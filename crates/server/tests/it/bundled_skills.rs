@@ -251,6 +251,46 @@ async fn bundled_skills_install_with_suites_and_guide_the_pm() {
         Some("conversation_history")
     );
 
+    // A skill lists the teammates that have it, and its Suite when it ships one.
+    let (status, teammate) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/agents",
+            Some(json!({"name": "note taker", "description": "Takes notes",
+                        "systemPrompt": "You take notes.", "skills": "standup, testing"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{teammate}");
+    let listed = h.api.get("/api/skills").await;
+    let skill = |name: &str| {
+        listed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == name)
+            .cloned()
+            .unwrap()
+    };
+    let taker = json!([{"id": "note-taker", "name": "Note Taker"}]);
+    assert_eq!(skill("standup")["usedBy"], taker);
+    assert_eq!(skill("testing")["usedBy"], taker);
+    assert_eq!(skill("handoff")["usedBy"], json!([]));
+    assert!(
+        skill("standup")["evals"].is_null(),
+        "an operator's skill has no Suite"
+    );
+    let testing_evals = skill("testing")["evals"].clone();
+    assert!(
+        testing_evals["inputs"].as_u64().unwrap() >= 1,
+        "{testing_evals}"
+    );
+    assert!(testing_evals["lastRun"].is_null(), "{testing_evals}");
+    evidence.record(
+        "skills.used_by_and_evals",
+        json!({"standup": skill("standup"), "testing": skill("testing")}),
+    );
+
     // Each bundled skill ships one Suite whose fixtures reach blocked tools.
     let suites = skill_suites(&h).await;
     evidence.record("suites", json!(suites));
