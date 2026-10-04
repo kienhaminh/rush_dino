@@ -74,6 +74,20 @@ impl crate::engine::AgentEngine {
                 "Historical chats are read-only; send work through Main".into(),
             ));
         }
+        let (model, thinking_level_override) = if self.config.model_selection
+            == rushdino_common::config::ModelSelection::Auto
+            && !background
+        {
+            if let Some((routed_model, routed_effort)) =
+                self.route_model_effort_with_jev(user_input).await
+            {
+                (routed_model, Some(routed_effort))
+            } else {
+                (self.provider.model().to_owned(), None)
+            }
+        } else {
+            (self.provider.model().to_owned(), None)
+        };
         let (snapshot, start_now) = self
             .runtime
             .submit_assistant_run_with_origin(AssistantRunParams {
@@ -86,7 +100,7 @@ impl crate::engine::AgentEngine {
                 },
                 input_text: user_input,
                 provider: &self.provider_name,
-                model: self.provider.model(),
+                model: &model,
                 fallback_profile_id: None,
                 origin: RunOriginMetadata {
                     source: background.then(|| "ui_action".into()),
@@ -104,8 +118,8 @@ impl crate::engine::AgentEngine {
                 user_input: user_input.to_owned(),
                 provider_override: None,
                 provider_name: self.provider_name.clone(),
-                model: self.provider.model().to_owned(),
-                thinking_level_override: None,
+                model,
+                thinking_level_override,
                 ws_event_tx: None,
                 completion_tx: Some(result_tx),
                 task_id: None,
@@ -154,9 +168,28 @@ impl crate::engine::AgentEngine {
         let provider_name = overrides
             .provider_name
             .unwrap_or_else(|| self.provider_name.clone());
-        let model = overrides
-            .model
-            .unwrap_or_else(|| self.provider.model().to_owned());
+        let (model, thinking_level_override) =
+            if self.config.model_selection == rushdino_common::config::ModelSelection::Auto {
+                if let Some((routed_model, routed_effort)) =
+                    self.route_model_effort_with_jev(user_input).await
+                {
+                    (routed_model, Some(routed_effort))
+                } else {
+                    (
+                        overrides
+                            .model
+                            .unwrap_or_else(|| self.provider.model().to_owned()),
+                        overrides.thinking_level,
+                    )
+                }
+            } else {
+                (
+                    overrides
+                        .model
+                        .unwrap_or_else(|| self.provider.model().to_owned()),
+                    overrides.thinking_level,
+                )
+            };
         let (snapshot, start_now) = self
             .runtime
             .submit_assistant_run_with_origin(AssistantRunParams {
@@ -181,7 +214,7 @@ impl crate::engine::AgentEngine {
                 provider_override: overrides.provider,
                 provider_name,
                 model,
-                thinking_level_override: overrides.thinking_level,
+                thinking_level_override,
                 ws_event_tx: Some(event_tx),
                 completion_tx: None,
                 task_id: None,

@@ -12,6 +12,7 @@ use crate::state::AppState;
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentConfigView {
+    pub model_selection: rushdino_common::config::ModelSelection,
     pub thinking_level: ThinkingLevel,
     pub max_iterations: usize,
     pub max_context_tokens: usize,
@@ -204,7 +205,8 @@ pub async fn get_system_summary(
         agent_config: state.engine_opt().map(|engine| {
             let cfg = engine.config();
             AgentConfigView {
-                thinking_level: cfg.thinking_level.clone(),
+                model_selection: cfg.model_selection,
+                thinking_level: engine.effective_thinking_level(),
                 max_iterations: cfg.max_iterations,
                 max_context_tokens: cfg.max_context_tokens,
             }
@@ -384,6 +386,10 @@ pub async fn patch_thinking_level(
         .thinking_level_override
         .write()
         .unwrap_or_else(|e| e.into_inner()) = Some(body.level.clone());
+    if let Ok(mut config) = rushdino_common::AppConfig::load_from_path(&state.config_path) {
+        config.agent.thinking_level = Some(body.level.as_str().to_owned());
+        let _ = config.save_to_path(&state.config_path);
+    }
     Ok(axum::Json(PatchThinkingLevelResponse { level: body.level }))
 }
 

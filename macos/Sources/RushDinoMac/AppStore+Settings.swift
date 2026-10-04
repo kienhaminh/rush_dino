@@ -41,7 +41,11 @@ extension AppStore {
         async let fetched = try? api.getProfiles()
         async let config = try? api.getJSON("/api/config")
         profiles = await fetched ?? []
-        defaultProfileID = await config?["default_profile_id"]?.stringValue
+        let loadedConfig = await config
+        defaultProfileID = loadedConfig?["default_profile_id"]?.stringValue
+        let agentConfig = loadedConfig?["agent"]
+        modelSelection = agentConfig?["model_selection"]?.stringValue ?? "manual"
+        currentThinkingLevel = agentConfig?["thinking_level"]?.stringValue ?? "medium"
         await loadAvailableModels()
         profilesLoading = false
     }

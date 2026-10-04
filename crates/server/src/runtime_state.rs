@@ -67,7 +67,7 @@ impl RuntimeState {
             refresh_lock: tokio::sync::Mutex::new(()),
             orchestration,
             engine: Arc::new(ArcSwapOption::new(None)),
-            config: Arc::new(ArcSwap::new(initial_config)),
+            config: Arc::new(ArcSwap::new(initial_config.clone())),
             knowledge_graph: Arc::new(ArcSwapOption::new(None)),
             status: Arc::new(ArcSwap::new(Arc::new(RuntimeStatus::default()))),
             pool,
@@ -75,7 +75,13 @@ impl RuntimeState {
             system_broker,
             config_path: paths.config,
             credentials_path: paths.credentials,
-            thinking_level_override: Arc::new(RwLock::new(None)),
+            thinking_level_override: Arc::new(RwLock::new(
+                initial_config
+                    .agent
+                    .thinking_level
+                    .as_deref()
+                    .and_then(ThinkingLevel::parse),
+            )),
             broadcast_tx,
         }
     }

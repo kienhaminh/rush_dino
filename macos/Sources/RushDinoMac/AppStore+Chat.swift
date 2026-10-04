@@ -140,4 +140,38 @@ extension AppStore {
             error = nil
         }
     }
+
+    /// Set model routing mode: "auto" (Jev decided) or "manual".
+    func setModelSelection(_ mode: String) {
+        guard let api, !profileSwitchPending else { return }
+        modelSelection = mode
+        profileSwitchPending = true
+        Task {
+            defer { profileSwitchPending = false }
+            do {
+                try await api.setModelSelection(mode == "auto" ? .auto : .manual)
+                await loadProfiles()
+                error = nil
+            } catch {
+                self.error = "Could not update model selection: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Set reasoning effort in manual mode (e.g. "low", "medium", "high").
+    func setChatThinkingLevel(_ level: String) {
+        guard let api, !profileSwitchPending else { return }
+        currentThinkingLevel = level
+        profileSwitchPending = true
+        Task {
+            defer { profileSwitchPending = false }
+            do {
+                try await api.setThinkingLevel(level)
+                await loadProfiles()
+                error = nil
+            } catch {
+                self.error = "Could not update thinking level: \(error.localizedDescription)"
+            }
+        }
+    }
 }

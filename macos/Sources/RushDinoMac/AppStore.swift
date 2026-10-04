@@ -147,6 +147,9 @@ final class AppStore {
     var profilesLoading = false
     /// A profile switch is in flight; the picker is disabled meanwhile.
     var profileSwitchPending = false
+    var modelSelection: String = "manual"
+    var isAutoModel: Bool { modelSelection == "auto" }
+    var currentThinkingLevel: String = "medium"
 
     var plans: [PlanSummary] = []
     var selectedPlanID: String?
@@ -397,7 +400,7 @@ final class AppStore {
 
         Task {
             do {
-                try await socket.sendChat(text, projectID: projectID)
+                try await socket.sendChat(text, thinkingMode: currentThinkingLevel, projectID: projectID)
             } catch {
                 guard selectedConversationID == conversationID else { return }
                 handle(.failure(error.localizedDescription))

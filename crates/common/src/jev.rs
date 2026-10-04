@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use reqwest::StatusCode;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::{service_usage::ServiceUsageStore, AppError, Result};
@@ -8,6 +9,12 @@ use crate::{service_usage::ServiceUsageStore, AppError, Result};
 const DEFAULT_ENDPOINT: &str = "https://api.typesafe.ai/v1/systemone";
 const MODEL: &str = "jev-latest";
 const MAX_QUESTIONS: usize = 32;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JevRoutingDecision {
+    pub tier: String,
+    pub effort: String,
+}
 
 #[derive(Clone)]
 pub struct JevClient {
@@ -164,11 +171,56 @@ impl JevClient {
         Ok(scores)
     }
 
-    async fn evaluate(
+    pub async fn route_model_effort(&self, query: &str) -> Result<JevRoutingDecision> {
+        let questions = BTreeMap::from([
+            (
+                "model_tier".to_owned(),
+                json!({
+                    "type": "choice",
+                    "instructions": "Which model tier should handle this user request given its capability, latency, and cost trade-offs?",
+                    "criteria": {
+                        "fast": "High-volume, simple queries, greetings, simple lookups, quick factual questions, or direct formatting.",
+                        "balanced": "Standard programming tasks, explanations, moderate editing, multi-step problem solving, or everyday conversations.",
+                        "deep": "Complex architectural design, deep debugging, difficult algorithms, subtle multi-file refactoring, or advanced math and reasoning."
+                    }
+                }),
+            ),
+            (
+                "reasoning_effort".to_owned(),
+                json!({
+                    "type": "choice",
+                    "instructions": "What reasoning effort (thinking depth) is required to answer this request accurately?",
+                    "criteria": {
+                        "low": "Straightforward questions or casual chat requiring minimal or no internal deliberation.",
+                        "medium": "Standard requests requiring code generation, synthesis, careful reading, or moderate reasoning.",
+                        "high": "Challenging technical problems, multi-step planning, intricate debugging, or edge-case analysis requiring deep reasoning."
+                    }
+                }),
+            ),
+        ]);
+        let answers = self
+            .evaluate_raw(json!({"query": query}), &questions)
+            .await?;
+        let tier = answers
+            .get("model_tier")
+            .and_then(|v| v.get("choice"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("balanced")
+            .to_owned();
+        let effort = answers
+            .get("reasoning_effort")
+            .and_then(|v| v.get("choice"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("medium")
+            .to_owned();
+        Ok(JevRoutingDecision { tier, effort })
+    }
+
+    async fn evaluate_raw(
         &self,
         state: Value,
         questions: &BTreeMap<String, Value>,
-    ) -> Result<BTreeMap<String, f64>> {
+    ) -> Result<Value> {
         let request = json!({"state": state, "model": MODEL, "questions": questions});
         for attempt in 0..3 {
             let response = self
@@ -216,24 +268,34 @@ impl JevClient {
             let answers = body["answers"]
                 .as_object()
                 .ok_or_else(|| AppError::Provider("TypeSafe response lacks answers".to_owned()))?;
-            let mut result = BTreeMap::new();
-            for key in questions.keys() {
-                let answer = answers.get(key).ok_or_else(|| {
-                    AppError::Provider(format!("TypeSafe response lacks answer for {key}"))
-                })?;
-                let probability = answer["noul"].as_f64().filter(|v| (0.0..=1.0).contains(v));
-                if answer["type"] != "noul" || probability.is_none() {
-                    return Err(AppError::Provider(format!(
-                        "TypeSafe response lacks valid Noul for {key}"
-                    )));
-                }
-                result.insert(key.clone(), probability.expect("validated probability"));
-            }
-            return Ok(result);
+            return Ok(Value::Object(answers.clone()));
         }
         Err(AppError::Provider(
             "TypeSafe retry limit reached".to_owned(),
         ))
+    }
+
+    async fn evaluate(
+        &self,
+        state: Value,
+        questions: &BTreeMap<String, Value>,
+    ) -> Result<BTreeMap<String, f64>> {
+        let answers_val = self.evaluate_raw(state, questions).await?;
+        let answers = answers_val.as_object().unwrap();
+        let mut result = BTreeMap::new();
+        for key in questions.keys() {
+            let answer = answers.get(key).ok_or_else(|| {
+                AppError::Provider(format!("TypeSafe response lacks answer for {key}"))
+            })?;
+            let probability = answer["noul"].as_f64().filter(|v| (0.0..=1.0).contains(v));
+            if answer["type"] != "noul" || probability.is_none() {
+                return Err(AppError::Provider(format!(
+                    "TypeSafe response lacks valid Noul for {key}"
+                )));
+            }
+            result.insert(key.clone(), probability.expect("validated probability"));
+        }
+        Ok(result)
     }
 }
 
