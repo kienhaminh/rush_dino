@@ -115,6 +115,19 @@ impl crate::engine::AgentEngine {
             .await
     }
 
+    /// Records the prompt a turn of the conversation ended with; after compaction the next
+    /// message takes up any change, since the cached history is gone anyway.
+    pub(crate) async fn settle_conversation_epoch(&self, conversation_id: &str, compacted: bool) {
+        if compacted {
+            self.epochs.forget_settled(conversation_id);
+            return;
+        }
+        let fresh = self
+            .conversation_snapshot(conversation_id, PromptVariant::Operator)
+            .await;
+        self.epochs.settle(conversation_id, fresh.digest());
+    }
+
     pub async fn conversation_epoch_status(&self, conversation_id: &str) -> Result<EpochStatus> {
         let Some(binding) = self.epochs.conversation_binding(conversation_id).await? else {
             return Ok(EpochStatus {
@@ -126,7 +139,9 @@ impl crate::engine::AgentEngine {
             .conversation_snapshot(conversation_id, binding.variant)
             .await;
         Ok(EpochStatus {
-            pending_changes: fresh.digest() != binding.epoch.digest,
+            pending_changes: !self
+                .epochs
+                .keeps(conversation_id, &binding, binding.variant, &fresh),
             epoch_id: Some(binding.epoch.id),
         })
     }

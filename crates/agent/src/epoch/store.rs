@@ -1,9 +1,13 @@
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use chrono::{DateTime, Utc};
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 
-use rushdino_common::{AppError, Result};
+use rushdino_common::{config::PromptConfig, AppError, Result};
 
 use super::{Epoch, EpochSnapshot, PromptVariant};
 
@@ -11,6 +15,14 @@ const EPOCH_COLUMNS: &str = "e.id, e.digest, e.layers_json, e.agents_json, e.too
 
 pub struct EpochStore {
     pub(super) pool: Arc<SqlitePool>,
+    cache_ttl: Duration,
+    settled: Mutex<HashMap<String, Settled>>,
+}
+
+/// A conversation's prompt as it stood when its last turn ended.
+struct Settled {
+    digest: String,
+    at: Instant,
 }
 
 pub struct ConversationBinding {
@@ -21,7 +33,16 @@ pub struct ConversationBinding {
 
 impl EpochStore {
     pub fn new(pool: Arc<SqlitePool>) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            cache_ttl: Duration::from_secs(PromptConfig::default().cache_ttl_secs),
+            settled: Mutex::default(),
+        }
+    }
+
+    pub fn with_cache_ttl(mut self, cache_ttl: Duration) -> Self {
+        self.cache_ttl = cache_ttl;
+        self
     }
 
     /// The conversation's Epoch for the next request: its bound one while nothing in the prompt has
@@ -34,12 +55,68 @@ impl EpochStore {
         fresh: EpochSnapshot,
     ) -> Result<Epoch> {
         if let Some(binding) = self.conversation_binding(conversation_id).await? {
-            if binding.variant == variant && binding.epoch.digest == fresh.digest() {
+            if self.keeps(conversation_id, &binding, variant, &fresh) {
                 return Ok(binding.epoch);
             }
         }
         self.rebind_conversation(conversation_id, variant, fresh)
             .await
+    }
+
+    /// Whether the conversation's next request keeps its bound Epoch: the prompt is unchanged, or
+    /// only its own agent changed it during the last turn while the provider still caches the
+    /// prompt, which the agent saw happen. A change to the agents or the tools is never held back,
+    /// since delegation and tool calls go by the Epoch's lists.
+    pub(crate) fn keeps(
+        &self,
+        conversation_id: &str,
+        binding: &ConversationBinding,
+        variant: PromptVariant,
+        fresh: &EpochSnapshot,
+    ) -> bool {
+        if binding.variant != variant {
+            return false;
+        }
+        let digest = fresh.digest();
+        if binding.epoch.digest == digest {
+            return true;
+        }
+        let bound = &binding.epoch.snapshot;
+        if fresh.agents != bound.agents || fresh.tool_digest != bound.tool_digest {
+            return false;
+        }
+        self.settled
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(conversation_id)
+            .is_some_and(|settled| {
+                settled.digest == digest && settled.at.elapsed() < self.cache_ttl
+            })
+    }
+
+    /// Records the prompt a turn ended with, so the next message can tell what the conversation's
+    /// own agent changed from what was changed elsewhere.
+    pub(crate) fn settle(&self, conversation_id: &str, digest: String) {
+        let mut settled = self
+            .settled
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        settled.retain(|_, entry| entry.at.elapsed() < self.cache_ttl);
+        settled.insert(
+            conversation_id.to_owned(),
+            Settled {
+                digest,
+                at: Instant::now(),
+            },
+        );
+    }
+
+    /// Drops what `settle` recorded; the next message takes up any change.
+    pub(crate) fn forget_settled(&self, conversation_id: &str) {
+        self.settled
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(conversation_id);
     }
 
     pub async fn rebind_conversation(

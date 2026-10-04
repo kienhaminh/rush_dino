@@ -236,6 +236,8 @@ impl crate::engine::AgentEngine {
         }
 
         self.persist_usage_metric(conversation_id, &response).await;
+        self.settle_conversation_epoch(conversation_id, !dropped.is_empty())
+            .await;
 
         Ok(response)
     }

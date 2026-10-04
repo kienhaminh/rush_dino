@@ -4,8 +4,11 @@
 //! - a skill, USER.md and an agent definition edited mid-conversation set `pendingChanges`, leave the
 //!   epoch as it was until the next message, and are in that message's system prompt, with a new `epochId`;
 //! - a turn after that, with nothing edited, sends a byte-identical system prompt and keeps `epochId`;
-//! - compaction does not rebind: later turns start at the stored summary, make no summary call, keep
-//!   `epochId`, and the transcript keeps every message;
+//! - what the conversation's own agent wrote to `USER.md` waits while the provider still caches the
+//!   prompt: `epochId` and the system prompt stay as they were, a user's edit made after it applies
+//!   with both, and once the cache is cold or the history was compacted the next message takes it up;
+//! - compaction does not rebind by itself: later turns start at the stored summary, make no summary
+//!   call, keep `epochId`, and the transcript keeps every message;
 //! - a running Plan keeps its Epoch: node B still gets the agent definition node A saw after the
 //!   skill and agent file are edited mid-run, and the next Plan run loads the edit.
 //!
@@ -16,6 +19,8 @@
 //! - the epoch id changes when nothing changed (a new binding with the same content);
 //! - an edit is never applied, or needs a request nobody sends any more;
 //! - an edit changes the prompt but not `epochId`, so metrics credit the wrong Epoch;
+//! - the agent's own `USER.md` write rebinds its conversation while the cache is warm, never applies
+//!   after it, or hides a user's edit made after it;
 //! - `pendingChanges` stays true after the turn that applied the edit, or compares another prompt variant;
 //! - Plan node prompts read the live agent file instead of the run's Epoch;
 //! - compaction in the WebSocket path fails the turn while persisting it;
@@ -46,6 +51,7 @@ const SECRET: &str = "prompt-epochs-operator-secret";
 const SKILL_MARKER: &str = "EPOCH_SKILL_MARKER";
 const MEMORY_MARKER: &str = "EPOCH_MEMORY_MARKER";
 const AGENT_MARKER: &str = "EPOCH_AGENT_MARKER";
+const PREFERENCE_MARKER: &str = "EPOCH_PREFERENCE_MARKER";
 
 #[derive(Clone, Default)]
 struct Mock {
@@ -147,37 +153,47 @@ async fn mock_completions(State(mock): State<Mock>, Json(body): Json<Value>) -> 
         .map(text_of)
         .unwrap_or_default();
 
-    let (label, content, tool) =
-        if messages.len() == 1 && last_user.starts_with("Summarize the following conversation") {
-            (
-                "summary",
-                "Earlier: the user sent a long note.".to_owned(),
-                None,
-            )
-        } else if system.contains("isolated plan node") {
-            if last_user.contains("Evaluate every success criterion") {
-                ("verify", verification(&last_user), None)
-            } else if last_user.contains("Write part A.") {
-                mock.requests
-                    .lock()
-                    .unwrap()
-                    .push(("node-a".into(), body.clone()));
-                mock.release_node_a.notified().await;
-                return reply("Part A: the opening.".into(), None);
-            } else {
-                ("node-b", "Part B: the closing.".to_owned(), None)
-            }
-        } else if last["role"] == "tool" {
-            ("chat", "Plan drafted.".to_owned(), None)
-        } else if last_user.contains("draft plan") {
-            (
-                "chat",
-                String::new(),
-                Some(json!({"action": "create", "graph": plan_graph()})),
-            )
+    let (label, content, tool) = if messages.len() == 1
+        && last_user.starts_with("Summarize the following conversation")
+    {
+        (
+            "summary",
+            "Earlier: the user sent a long note.".to_owned(),
+            None,
+        )
+    } else if system.contains("isolated plan node") {
+        if last_user.contains("Evaluate every success criterion") {
+            ("verify", verification(&last_user), None)
+        } else if last_user.contains("Write part A.") {
+            mock.requests
+                .lock()
+                .unwrap()
+                .push(("node-a".into(), body.clone()));
+            mock.release_node_a.notified().await;
+            return reply("Part A: the opening.".into(), None);
         } else {
-            ("chat", "Noted.".to_owned(), None)
-        };
+            ("node-b", "Part B: the closing.".to_owned(), None)
+        }
+    } else if last["role"] == "tool" {
+        ("chat", "Plan drafted.".to_owned(), None)
+    } else if last_user.contains("draft plan") {
+        (
+            "chat",
+            String::new(),
+            Some(("plan", json!({"action": "create", "graph": plan_graph()}))),
+        )
+    } else if last_user.contains("remember my preference") {
+        (
+            "chat",
+            String::new(),
+            Some((
+                "memory_write",
+                json!({"file": "USER.md", "content": format!("{PREFERENCE_MARKER}: likes terse answers.")}),
+            )),
+        )
+    } else {
+        ("chat", "Noted.".to_owned(), None)
+    };
     mock.requests
         .lock()
         .unwrap()
@@ -185,17 +201,17 @@ async fn mock_completions(State(mock): State<Mock>, Json(body): Json<Value>) -> 
     reply(content, tool)
 }
 
-fn reply(content: String, tool: Option<Value>) -> String {
+fn reply(content: String, tool: Option<(&str, Value)>) -> String {
     let delta = match tool {
         None => json!({
             "id": "x", "object": "chat.completion.chunk",
             "choices": [{"index": 0, "delta": {"content": content}, "finish_reason": "stop"}],
         }),
-        Some(arguments) => json!({
+        Some((name, arguments)) => json!({
             "id": "x", "object": "chat.completion.chunk",
             "choices": [{"index": 0, "delta": {"tool_calls": [{
                 "index": 0, "id": format!("call_{}", uuid::Uuid::new_v4().simple()), "type": "function",
-                "function": {"name": "plan", "arguments": arguments.to_string()},
+                "function": {"name": name, "arguments": arguments.to_string()},
             }]}, "finish_reason": "tool_calls"}],
         }),
     };
@@ -214,6 +230,14 @@ struct Harness {
 
 impl Harness {
     async fn start(home: &Path, max_context_tokens: Option<usize>) -> Self {
+        Self::start_with(home, max_context_tokens, None).await
+    }
+
+    async fn start_with(
+        home: &Path,
+        max_context_tokens: Option<usize>,
+        cache_ttl_secs: Option<u64>,
+    ) -> Self {
         let mock = Mock::default();
         let mock_base = serve(
             Router::new()
@@ -234,6 +258,9 @@ impl Harness {
         config.default_profile_id = Some("epoch-mock".to_owned());
         config.security.hmac_auth_enabled = true;
         config.agent.max_context_tokens = max_context_tokens;
+        if let Some(secs) = cache_ttl_secs {
+            config.prompt.cache_ttl_secs = secs;
+        }
         let mut credentials = CredentialsConfig {
             api_secret: Some(SECRET.to_owned()),
             ..Default::default()
@@ -517,6 +544,117 @@ async fn compaction_keeps_the_epoch(home: &Path) -> Value {
     })
 }
 
+async fn agent_edit_waits_while_the_cache_is_warm(home: &Path) -> Value {
+    let h = Harness::start(home, None).await;
+
+    h.turn("desktop", "hello one").await;
+    let epoch_one = h.get("/api/conversations/desktop").await["epochId"]
+        .as_str()
+        .expect("epochId")
+        .to_owned();
+    let system_one = h.last_chat_system();
+
+    h.turn("desktop", "remember my preference").await;
+    let written = std::fs::read_to_string(home.join("USER.md")).unwrap_or_default();
+    assert!(
+        written.contains(PREFERENCE_MARKER),
+        "the agent never wrote USER.md: {written}"
+    );
+    let after = h.get("/api/conversations/desktop").await;
+    assert_eq!(after["epochId"], epoch_one.as_str(), "{after}");
+    assert_eq!(after["pendingChanges"], false, "{after}");
+
+    h.turn("desktop", "hello three").await;
+    let system_three = h.last_chat_system();
+    assert_eq!(
+        system_one, system_three,
+        "the agent's own edit changed the cached prefix while it was warm"
+    );
+    let waiting = h.get("/api/conversations/desktop").await;
+    assert_eq!(waiting["epochId"], epoch_one.as_str(), "{waiting}");
+
+    h.edit_skill_and_memory().await;
+    let pending = h.get("/api/conversations/desktop").await;
+    assert_eq!(pending["pendingChanges"], true, "{pending}");
+    h.turn("desktop", "hello four").await;
+    assert!(
+        has_new_content(&h.last_chat_system()),
+        "a user's edit after the agent's was held back"
+    );
+    let applied = h.get("/api/conversations/desktop").await;
+    assert_ne!(applied["epochId"], epoch_one.as_str(), "{applied}");
+
+    json!({
+        "epochBeforeAgentEdit": epoch_one,
+        "epochWhileWarm": waiting["epochId"],
+        "prefixStableWhileWarm": true,
+        "pendingAfterAgentEdit": after["pendingChanges"],
+        "pendingAfterUserEdit": pending["pendingChanges"],
+        "epochAfterUserEdit": applied["epochId"],
+    })
+}
+
+async fn agent_edit_applies_when_the_cache_is_cold(home: &Path) -> Value {
+    let h = Harness::start_with(home, None, Some(0)).await;
+
+    h.turn("desktop", "hello one").await;
+    let epoch_one = h.get("/api/conversations/desktop").await["epochId"]
+        .as_str()
+        .expect("epochId")
+        .to_owned();
+
+    h.turn("desktop", "remember my preference").await;
+    let after = h.get("/api/conversations/desktop").await;
+    assert_eq!(after["pendingChanges"], true, "{after}");
+
+    h.turn("desktop", "hello three").await;
+    assert!(
+        h.last_chat_system().contains(PREFERENCE_MARKER),
+        "the agent's edit never applied"
+    );
+    let applied = h.get("/api/conversations/desktop").await;
+    assert_ne!(applied["epochId"], epoch_one.as_str(), "{applied}");
+
+    json!({
+        "epochBeforeAgentEdit": epoch_one,
+        "pendingAfterAgentEdit": after["pendingChanges"],
+        "epochAfterNextTurn": applied["epochId"],
+    })
+}
+
+async fn compaction_applies_the_agents_edit(home: &Path) -> Value {
+    let h = Harness::start(home, Some(4_000)).await;
+
+    h.turn("desktop", &format!("long note: {}", "lorem ".repeat(2_200)))
+        .await;
+    let epoch_one = h.get("/api/conversations/desktop").await["epochId"]
+        .as_str()
+        .expect("epochId")
+        .to_owned();
+
+    h.turn("desktop", "remember my preference").await;
+    assert!(
+        !h.mock.labelled("summary").is_empty(),
+        "compaction never ran"
+    );
+    let after = h.get("/api/conversations/desktop").await;
+    assert_eq!(after["pendingChanges"], true, "{after}");
+
+    h.turn("desktop", "after compaction").await;
+    assert!(
+        h.last_chat_system().contains(PREFERENCE_MARKER),
+        "the agent's edit waited past compaction"
+    );
+    let applied = h.get("/api/conversations/desktop").await;
+    assert_ne!(applied["epochId"], epoch_one.as_str(), "{applied}");
+
+    json!({
+        "epochBeforeAgentEdit": epoch_one,
+        "pendingAfterCompaction": after["pendingChanges"],
+        "epochAfterNextTurn": applied["epochId"],
+    })
+}
+
 async fn plan_run_keeps_epoch(home: &Path) -> Value {
     let h = Harness::start(home, None).await;
 
@@ -608,12 +746,18 @@ async fn plan_run_keeps_epoch(home: &Path) -> Value {
 
 #[tokio::test]
 async fn prompt_epochs_apply_changes_on_the_next_turn() {
-    let refresh_home = tempfile::tempdir().expect("temp home");
+    let next_turn_home = tempfile::tempdir().expect("temp home");
+    let warm_home = tempfile::tempdir().expect("temp home");
+    let cold_home = tempfile::tempdir().expect("temp home");
     let compaction_home = tempfile::tempdir().expect("temp home");
+    let agent_compaction_home = tempfile::tempdir().expect("temp home");
     let plan_home = tempfile::tempdir().expect("temp home");
     let artifact = json!({
-        "nextTurn": edits_apply_on_the_next_turn(refresh_home.path()).await,
+        "nextTurn": edits_apply_on_the_next_turn(next_turn_home.path()).await,
+        "agentEditWarm": agent_edit_waits_while_the_cache_is_warm(warm_home.path()).await,
+        "agentEditCold": agent_edit_applies_when_the_cache_is_cold(cold_home.path()).await,
         "compaction": compaction_keeps_the_epoch(compaction_home.path()).await,
+        "agentEditCompaction": compaction_applies_the_agents_edit(agent_compaction_home.path()).await,
         "planRun": plan_run_keeps_epoch(plan_home.path()).await,
     });
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("prompt_epochs.json");
