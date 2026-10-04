@@ -28,7 +28,18 @@ struct MetricsView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .task { await store.loadMetricsReport() }
+        .task {
+            await store.loadMetricsReport()
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(60))
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled, !store.metricsLoading else { continue }
+                await store.loadMetricsReport()
+            }
+        }
     }
 
     private var controlBar: some View {

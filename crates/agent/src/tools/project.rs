@@ -18,17 +18,61 @@ impl Tool for ProjectTool {
         "project"
     }
     fn description(&self) -> &str {
-        "Main coordinates Projects through their assigned PM. ensure_pm creates or restores the Project's PM idempotently. dispatch queues a durable Project task and returns its run ID; results and decisions return to Main. list shows Projects and assigned PMs."
+        "Find Projects and their assigned PMs with search (query matches name, description, or ID) or list. Use dispatch to send a question or task to the Project's existing PM; results and decisions return to Main. ensure_pm restores a missing or failed PM idempotently."
     }
     fn parameters(&self) -> Value {
-        json!({"type":"object","properties":{"action":{"type":"string","enum":["list","ensure_pm","dispatch"]},"project_id":{"type":"string"},"task":{"type":"string"}},"required":["action"],"additionalProperties":false})
+        json!({
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["list", "search", "ensure_pm", "dispatch"]},
+                "query": {"type": "string", "minLength": 1, "description": "Required for search; case-insensitive literal substring of Project name, description, or ID"},
+                "project_id": {"type": "string"},
+                "task": {"type": "string", "description": "Question or work request for the assigned Project PM"}
+            },
+            "required": ["action"],
+            "additionalProperties": false
+        })
     }
     async fn execute(&self, args: Value) -> Result<String> {
         require_main_agent()?;
-        if args["action"] == "list" {
-            let rows: Vec<(String,String,Option<String>,Option<String>)> = sqlx::query_as("SELECT p.id,p.name,m.agent_id,m.state FROM projects p LEFT JOIN project_pm m ON m.project_id=p.id ORDER BY p.name")
-                .fetch_all(self.0.pool.as_ref()).await?;
-            return Ok(json!({"projects":rows.into_iter().map(|(id,name,pm,state)|json!({"id":id,"name":name,"pmAgentId":pm,"pmState":state})).collect::<Vec<_>>()} ).to_string());
+        let action = args["action"].as_str().unwrap_or_default();
+        if matches!(action, "list" | "search") {
+            let query = if action == "search" {
+                Some(
+                    args["query"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|query| !query.is_empty())
+                        .ok_or_else(|| {
+                            AppError::Validation("search requires a nonempty query".into())
+                        })?
+                        .to_lowercase(),
+                )
+            } else {
+                None
+            };
+            let rows: Vec<(String, String, String, Option<String>, Option<String>)> =
+                sqlx::query_as(
+                    "SELECT p.id, p.name, p.description, m.agent_id, m.state FROM projects p \
+                     LEFT JOIN project_pm m ON m.project_id = p.id \
+                     ORDER BY p.name, p.id",
+                )
+                .fetch_all(self.0.pool.as_ref())
+                .await?;
+            let projects: Vec<_> = rows
+                .into_iter()
+                .filter(|(id, name, description, _, _)| {
+                    query.as_ref().is_none_or(|query| {
+                        name.to_lowercase().contains(query)
+                            || description.to_lowercase().contains(query)
+                            || id.to_lowercase().contains(query)
+                    })
+                })
+                .map(|(id, name, description, pm, state)| {
+                    json!({"id":id,"name":name,"description":description,"pmAgentId":pm,"pmState":state})
+                })
+                .collect();
+            return Ok(json!({"projects": projects}).to_string());
         }
         let project = args["project_id"]
             .as_str()
@@ -60,7 +104,7 @@ impl Tool for ProjectTool {
                 Ok(json!({"status":"queued","runId":run.id,"projectId":project}).to_string())
             }
             _ => Err(AppError::Validation(
-                "action must be list, ensure_pm or dispatch".into(),
+                "action must be list, search, ensure_pm or dispatch".into(),
             )),
         }
     }

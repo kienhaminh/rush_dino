@@ -49,6 +49,7 @@ mod model_tiers;
 mod pause_deadline;
 mod plan_run_admission_epoch;
 mod project_caps;
+mod project_discovery;
 mod project_learning;
 mod project_library;
 mod project_library_uploads;
@@ -92,3 +93,4 @@ mod web_search_failures;
 mod ws_chat_overrides;
 
 mod system_learning;
+mod telegram_feedback;

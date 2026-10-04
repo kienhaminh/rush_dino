@@ -1,5 +1,6 @@
 mod client;
 mod delivery;
+mod feedback;
 pub(crate) mod metrics;
 pub(crate) mod pairing;
 mod pairing_storage;
@@ -36,6 +37,7 @@ struct TelegramGateway {
     credentials_path: PathBuf,
     active_updates: Arc<Mutex<HashSet<(i64, i64)>>>,
     active_group_topics: Arc<Mutex<HashSet<(i64, i64, i64)>>>,
+    feedback_retry_at: Arc<Mutex<Option<tokio::time::Instant>>>,
 }
 
 enum Admission {
@@ -67,6 +69,7 @@ pub fn spawn(
         credentials_path,
         active_updates: Arc::new(Mutex::new(HashSet::new())),
         active_group_topics: Arc::new(Mutex::new(HashSet::new())),
+        feedback_retry_at: Arc::new(Mutex::new(Some(tokio::time::Instant::now()))),
     });
     tokio::spawn(gateway.clone().poll_loop());
     tokio::spawn(gateway.clone().outbox_loop());
