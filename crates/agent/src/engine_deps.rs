@@ -13,6 +13,7 @@ use crate::{
     agent_task_memory::AgentTaskMemory,
     conversation::ConversationManager,
     cron_manager::CronManager,
+    danger::Guard,
     engine::AgentConfig,
     knowledge_graph::KnowledgeGraphAccess,
     memory::MemoryManager,
@@ -138,6 +139,7 @@ pub fn build_engine_deps(
         jev.clone().filter(|_| config.tool_evaluation),
         trace_secrets.clone(),
     ));
+    let guard = Guard::new(system_broker.clone(), jev.clone(), trace_secrets.clone());
     let tracer = TraceStore::new(
         pool.clone(),
         trace_secrets,
@@ -204,7 +206,7 @@ pub fn build_engine_deps(
     let registry = Arc::new_cyclic(|weak_registry| {
         let shell_exec = DangerGate::wrap(
             ShellExecTool::new(tool_timeout, system_broker_c.clone()),
-            system_broker_c.clone(),
+            guard.clone(),
         );
 
         let r = ToolRegistry::new();
@@ -270,7 +272,7 @@ pub fn build_engine_deps(
         r.register(MemorySearchTool::new(memory_c.clone(), jev_c));
         r.register(MemoryWriteTool::new(memory_c, graph_c.clone()));
         r.register(PlanTool::new(system_broker_c.clone()));
-        r.register(CodingAgentTool::new(system_broker_c.clone()));
+        r.register(CodingAgentTool::new(guard.clone()));
         r.register(CommandTool::new(system_broker_c.clone()));
         if let Some(graph) = graph_c {
             r.register(KnowledgeGraphTool::new(graph));

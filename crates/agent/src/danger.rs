@@ -1,9 +1,13 @@
 //! A dangerous shell command waits for the user's OK, asked in the chat with Main.
-use std::sync::Arc;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use chrono::Utc;
-use rushdino_common::{AppError, Result};
+use rushdino_common::{jev::JevClient, AppError, Result};
 use rushdino_security::shell_danger::dangerous;
 use serde_json::Value;
 use uuid::Uuid;
@@ -16,7 +20,13 @@ use crate::{
         ToolPermission,
     },
     tools::bash::ToolExecutionContext,
+    tracing::redact::ExcerptRedactor,
 };
+
+const JEV_BUDGET: Duration = Duration::from_secs(2);
+const JEV_RISK: f64 = 0.5;
+const JEV_REASON: &str = "looks like it could do harm that cannot be undone";
+const JEV_EXCERPT_BYTES: usize = 4000;
 
 /// Where an agent's questions are asked: the chat of the run it acts for.
 #[derive(Debug, Clone)]
@@ -40,94 +50,141 @@ impl Chat {
     }
 }
 
-/// Lets a safe command run; asks about a dangerous one. Errors carry what the model is told.
-pub async fn authorize(
-    broker: &SharedSystemBroker,
-    agent: &str,
-    chat: Option<&Chat>,
-    command: &str,
-) -> Result<()> {
-    let Some(reason) = dangerous(command) else {
-        return Ok(());
-    };
-    let Some(chat) = chat else {
-        return Err(AppError::Agent(format!(
-            "This command {reason} and needs the user's OK, but there is no chat to ask in."
-        )));
-    };
-    let name = humanize_agent_name(agent);
-    let option = |label: &str, value: &str| InputFieldOption {
-        label: label.to_owned(),
-        value: value.to_owned(),
-    };
-    let result = broker
-        .request_user_input(InputRequest {
-            request_id: Uuid::new_v4().to_string(),
-            session_id: chat.session_id.clone(),
-            conversation_id: chat.conversation_id.clone(),
-            run_id: chat.run_id.clone(),
-            payload: InputRequestPayload {
-                spec: InputRequestSpec {
-                    kind: InputRequestKind::Question,
-                    title: format!("{name} wants to run a risky command"),
-                    description: Some(format!(
-                        "{}\n\nNeeds your OK because it {reason}.",
-                        command.chars().take(600).collect::<String>()
-                    )),
-                    submit_label: None,
-                    cancel_label: Some("Deny".to_owned()),
-                    fields: vec![InputFieldSpec {
-                        name: "decision".to_owned(),
-                        label: "Decision".to_owned(),
-                        description: None,
-                        field_type: InputFieldType::Select,
-                        required: true,
-                        placeholder: None,
-                        default_value: None,
-                        min: None,
-                        max: None,
-                        min_length: None,
-                        max_length: None,
-                        options: vec![option("Allow", "allow"), option("Deny", "deny")],
-                    }],
-                },
-            },
-            created_at: Utc::now().to_rfc3339(),
+/// Decides which shell commands need the user's OK and asks.
+pub struct Guard {
+    pub broker: SharedSystemBroker,
+    jev: Option<(Arc<JevClient>, ExcerptRedactor)>,
+}
+
+impl Guard {
+    /// With `jev`, a command the detector passes also gets Jev's opinion, sent with `secrets` redacted.
+    pub fn new(
+        broker: SharedSystemBroker,
+        jev: Option<Arc<JevClient>>,
+        secrets: Vec<String>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            broker,
+            jev: jev.map(|client| (client, ExcerptRedactor::new(secrets, JEV_EXCERPT_BYTES))),
         })
-        .await?;
-    let decision = match (result.status, result.values) {
-        (InputRequestStatus::Submitted, Some(values)) => {
-            values["decision"].as_str().map(str::to_owned)
+    }
+
+    async fn reason(&self, command: &str, workspace: Option<&Path>) -> Option<&'static str> {
+        if let Some(reason) = dangerous(command) {
+            return Some(reason);
         }
-        _ => None,
-    };
-    match decision.as_deref() {
-        Some("allow") => Ok(()),
-        Some("deny") | None => Err(AppError::Agent(
-            "The user did not allow this command.".to_owned(),
-        )),
-        Some(instead) => Err(AppError::Agent(format!(
-            "The user did not allow this command and answered: {instead}"
-        ))),
+        let (client, redactor) = self.jev.as_ref()?;
+        let command = redactor.redact(command);
+        let workspace = workspace.map(|path| redactor.redact(&path.display().to_string()));
+        match tokio::time::timeout(
+            JEV_BUDGET,
+            client.command_risk(&command, workspace.as_deref()),
+        )
+        .await
+        {
+            Ok(Ok(risk)) if risk >= JEV_RISK => Some(JEV_REASON),
+            Ok(Ok(_)) => None,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "Jev could not judge a shell command");
+                None
+            }
+            Err(_) => {
+                tracing::warn!("Jev took too long to judge a shell command");
+                None
+            }
+        }
+    }
+
+    /// Lets a safe command run; asks about a dangerous one. Errors carry what the model is told.
+    pub async fn authorize(
+        &self,
+        agent: &str,
+        chat: Option<&Chat>,
+        command: &str,
+        workspace: Option<&Path>,
+    ) -> Result<()> {
+        let Some(reason) = self.reason(command, workspace).await else {
+            return Ok(());
+        };
+        let Some(chat) = chat else {
+            return Err(AppError::Agent(format!(
+                "This command {reason} and needs the user's OK, but there is no chat to ask in."
+            )));
+        };
+        let name = humanize_agent_name(agent);
+        let option = |label: &str, value: &str| InputFieldOption {
+            label: label.to_owned(),
+            value: value.to_owned(),
+        };
+        let result = self
+            .broker
+            .request_user_input(InputRequest {
+                request_id: Uuid::new_v4().to_string(),
+                session_id: chat.session_id.clone(),
+                conversation_id: chat.conversation_id.clone(),
+                run_id: chat.run_id.clone(),
+                payload: InputRequestPayload {
+                    spec: InputRequestSpec {
+                        kind: InputRequestKind::Question,
+                        title: format!("{name} wants to run a risky command"),
+                        description: Some(format!(
+                            "{}\n\nNeeds your OK because it {reason}.",
+                            command.chars().take(600).collect::<String>()
+                        )),
+                        submit_label: None,
+                        cancel_label: Some("Deny".to_owned()),
+                        fields: vec![InputFieldSpec {
+                            name: "decision".to_owned(),
+                            label: "Decision".to_owned(),
+                            description: None,
+                            field_type: InputFieldType::Select,
+                            required: true,
+                            placeholder: None,
+                            default_value: None,
+                            min: None,
+                            max: None,
+                            min_length: None,
+                            max_length: None,
+                            options: vec![option("Allow", "allow"), option("Deny", "deny")],
+                        }],
+                    },
+                },
+                created_at: Utc::now().to_rfc3339(),
+            })
+            .await?;
+        let decision = match (result.status, result.values) {
+            (InputRequestStatus::Submitted, Some(values)) => {
+                values["decision"].as_str().map(str::to_owned)
+            }
+            _ => None,
+        };
+        match decision.as_deref() {
+            Some("allow") => Ok(()),
+            Some("deny") | None => Err(AppError::Agent(
+                "The user did not allow this command.".to_owned(),
+            )),
+            Some(instead) => Err(AppError::Agent(format!(
+                "The user did not allow this command and answered: {instead}"
+            ))),
+        }
     }
 }
 
 /// Asks about the dangerous `Bash` calls of a coding agent; its other tools run.
 pub struct ShellPermission {
-    pub broker: SharedSystemBroker,
-    pub agent: String,
-    pub chat: Option<Chat>,
+    guard: Arc<Guard>,
+    agent: String,
+    chat: Option<Chat>,
+    workspace: Option<PathBuf>,
 }
 
 impl ShellPermission {
-    pub fn for_context(
-        broker: SharedSystemBroker,
-        context: Option<&ToolExecutionContext>,
-    ) -> Arc<Self> {
+    pub fn for_context(guard: Arc<Guard>, context: Option<&ToolExecutionContext>) -> Arc<Self> {
         Arc::new(Self {
-            broker,
+            guard,
             agent: context.map_or_else(|| "main".to_owned(), |ctx| ctx.actor_id.clone()),
             chat: context.and_then(Chat::of),
+            workspace: context.and_then(|ctx| ctx.workspace_override.clone()),
         })
     }
 }
@@ -139,7 +196,13 @@ impl ToolPermission for ShellPermission {
             return Ok(());
         }
         let command = input["command"].as_str().unwrap_or_default();
-        authorize(&self.broker, &self.agent, self.chat.as_ref(), command)
+        self.guard
+            .authorize(
+                &self.agent,
+                self.chat.as_ref(),
+                command,
+                self.workspace.as_deref(),
+            )
             .await
             .map_err(|error| error.to_string())
     }

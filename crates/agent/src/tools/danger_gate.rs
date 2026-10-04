@@ -5,8 +5,7 @@ use rushdino_common::Result;
 use serde_json::Value;
 
 use crate::{
-    danger::{authorize, Chat},
-    system_broker::SharedSystemBroker,
+    danger::{Chat, Guard},
     tool_registry::Tool,
     tools::bash::current_tool_execution_context,
 };
@@ -14,14 +13,14 @@ use crate::{
 /// Runs `bash` unless the command is dangerous and the user does not allow it.
 pub struct DangerGate {
     inner: Arc<dyn Tool>,
-    broker: SharedSystemBroker,
+    guard: Arc<Guard>,
 }
 
 impl DangerGate {
-    pub fn wrap(inner: impl Tool + 'static, broker: SharedSystemBroker) -> Self {
+    pub fn wrap(inner: impl Tool + 'static, guard: Arc<Guard>) -> Self {
         Self {
             inner: Arc::new(inner),
-            broker,
+            guard,
         }
     }
 }
@@ -61,7 +60,12 @@ impl Tool for DangerGate {
         let context = current_tool_execution_context();
         let agent = context.as_ref().map_or("main", |ctx| ctx.actor_id.as_str());
         let chat = context.as_ref().and_then(Chat::of);
-        authorize(&self.broker, agent, chat.as_ref(), command).await?;
+        let workspace = context
+            .as_ref()
+            .and_then(|ctx| ctx.workspace_override.as_deref());
+        self.guard
+            .authorize(agent, chat.as_ref(), command, workspace)
+            .await?;
         self.inner.execute(args).await
     }
 }

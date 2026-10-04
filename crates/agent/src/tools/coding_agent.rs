@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -6,8 +6,8 @@ use serde_json::{json, Value};
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    danger::ShellPermission,
-    system_broker::{CodingAgentTask, SharedSystemBroker},
+    danger::{Guard, ShellPermission},
+    system_broker::CodingAgentTask,
     tool_registry::Tool,
     tools::bash::current_tool_execution_context,
 };
@@ -16,12 +16,12 @@ const DEFAULT_TIMEOUT_SECS: u64 = 1_800;
 const MAX_TIMEOUT_SECS: u64 = 7_200;
 
 pub struct CodingAgentTool {
-    broker: SharedSystemBroker,
+    guard: Arc<Guard>,
 }
 
 impl CodingAgentTool {
-    pub fn new(broker: SharedSystemBroker) -> Self {
-        Self { broker }
+    pub fn new(guard: Arc<Guard>) -> Self {
+        Self { guard }
     }
 }
 
@@ -86,7 +86,7 @@ impl Tool for CodingAgentTool {
             .unwrap_or(DEFAULT_TIMEOUT_SECS)
             .clamp(1, MAX_TIMEOUT_SECS);
         let context = current_tool_execution_context();
-        let permission = ShellPermission::for_context(self.broker.clone(), context.as_ref());
+        let permission = ShellPermission::for_context(self.guard.clone(), context.as_ref());
         let trace = crate::tracing::scope::current().map(|parent| {
             parent.child(crate::tracing::SpanStart {
                 input_excerpt: Some(prompt),
@@ -99,6 +99,7 @@ impl Tool for CodingAgentTool {
         });
 
         let outcome = self
+            .guard
             .broker
             .run_coding_agent(CodingAgentTask {
                 agent: agent.to_owned(),

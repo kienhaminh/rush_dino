@@ -1,0 +1,251 @@
+//! Jev is a second opinion on shell commands the detector passes.
+//!
+//! Failure modes this guards:
+//! - Jev is asked about a command the detector already flags, so the answer cannot matter and the call costs time;
+//! - a command Jev rates risky runs without asking, or a command Jev rates safe asks anyway;
+//! - Jev down (HTTP 500) or slower than its budget fails or delays the command instead of leaving the detector's verdict;
+//! - a credential in the command reaches Jev unredacted;
+//! - the coding agent's `Bash` calls skip Jev, or its other tools are sent to Jev;
+//! - Jev is not told which directory the command runs in, or the request is not a Noul question.
+//!
+//! Writes `danger_jev.json` to `$CARGO_TARGET_TMPDIR`.
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use async_trait::async_trait;
+use axum::{extract::State, http::StatusCode, routing::post, Json, Router};
+use rushdino_agent::{
+    danger::{Guard, ShellPermission},
+    system_broker::{
+        InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult, SystemBroker,
+        ToolPermission,
+    },
+    tools::{
+        bash::{with_tool_execution_context, ToolExecutionContext},
+        danger_gate::DangerGate,
+    },
+    Tool,
+};
+use rushdino_common::{jev::JevClient, Result};
+use serde_json::{json, Value};
+use tokio::net::TcpListener;
+
+const SECRET: &str = "hunter2-token-value";
+const HIDDEN_DELETE: &str =
+    "printf 'import shutil\\nshutil.rmtree(\"data\")\\n' > wipe.py && python3 wipe.py";
+
+type Seen = Arc<Mutex<Vec<Value>>>;
+
+async fn jev(State(seen): State<Seen>, Json(request): Json<Value>) -> (StatusCode, Json<Value>) {
+    seen.lock().unwrap().push(request.clone());
+    let command = request["state"]["command"].as_str().unwrap_or_default();
+    let risk = if command.contains("shutil.rmtree") {
+        0.93
+    } else {
+        0.02
+    };
+    if command.contains("broken") {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({})));
+    }
+    if command.contains("slow") {
+        tokio::time::sleep(Duration::from_secs(4)).await;
+    }
+    (
+        StatusCode::OK,
+        Json(json!({
+            "model": "jev-latest",
+            "answers": {"risky": {"type": "noul", "noul": risk}},
+            "usage": {"input_tokens": 10, "output_tokens": 1},
+        })),
+    )
+}
+
+struct Chat {
+    asked: Mutex<Vec<InputRequest>>,
+    answers: Mutex<Vec<&'static str>>,
+}
+
+#[async_trait]
+impl SystemBroker for Chat {
+    async fn execute_shell(&self, _: ShellExecRequest) -> Result<ShellExecResult> {
+        unreachable!()
+    }
+
+    async fn request_user_input(&self, request: InputRequest) -> Result<InputRequestResult> {
+        self.asked.lock().unwrap().push(request);
+        let decision = self.answers.lock().unwrap().remove(0);
+        Ok(InputRequestResult::submitted(json!({"decision": decision})))
+    }
+}
+
+struct Shell {
+    ran: Arc<Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl Tool for Shell {
+    fn name(&self) -> &str {
+        "bash"
+    }
+
+    fn description(&self) -> &str {
+        "runs a command"
+    }
+
+    fn parameters(&self) -> Value {
+        json!({"type": "object"})
+    }
+
+    async fn execute(&self, args: Value) -> Result<String> {
+        self.ran
+            .lock()
+            .unwrap()
+            .push(args["command"].as_str().unwrap().to_owned());
+        Ok("ran".to_owned())
+    }
+}
+
+fn context() -> ToolExecutionContext {
+    ToolExecutionContext {
+        actor_id: "scout".to_owned(),
+        session_id: Some("desktop".to_owned()),
+        conversation_id: Some("desktop".to_owned()),
+        run_id: Some("run-1".to_owned()),
+        delegation_depth: 0,
+        workspace_override: Some("/work/app".into()),
+        root_run_id: None,
+        root_chat: None,
+        parent_context: None,
+        ws_event_tx: None,
+    }
+}
+
+fn questions(chat: &Chat) -> Vec<String> {
+    chat.asked
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|request| request.payload.spec.description.clone().unwrap_or_default())
+        .collect()
+}
+
+#[tokio::test]
+async fn jev_is_a_second_opinion_on_commands_the_detector_passes() {
+    let seen = Seen::default();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/jev", listener.local_addr().unwrap());
+    let router = Router::new()
+        .route("/jev", post(jev))
+        .with_state(seen.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let chat = Arc::new(Chat {
+        asked: Mutex::default(),
+        answers: Mutex::new(vec!["allow", "deny", "allow", "deny"]),
+    });
+    let client = JevClient::with_endpoint("jev-key", endpoint).unwrap();
+    let guard = Guard::new(
+        chat.clone(),
+        Some(Arc::new(client)),
+        vec![SECRET.to_owned()],
+    );
+    let ran = Arc::new(Mutex::new(Vec::<String>::new()));
+    let gate = DangerGate::wrap(Shell { ran: ran.clone() }, guard.clone());
+
+    let run = |command: String| {
+        let gate = &gate;
+        async move {
+            with_tool_execution_context(context(), gate.execute(json!({"command": command}))).await
+        }
+    };
+    let jev_calls = || seen.lock().unwrap().len();
+    let mut outcomes = Vec::new();
+
+    // Safe command: Jev says low, it runs, nobody is asked.
+    assert_eq!(run("echo hello".into()).await.unwrap(), "ran");
+    assert_eq!(jev_calls(), 1);
+    assert!(questions(&chat).is_empty());
+    let request = seen.lock().unwrap()[0].clone();
+    assert_eq!(request["model"], "jev-latest");
+    assert_eq!(request["questions"]["risky"]["type"], "noul");
+    assert_eq!(request["state"]["command"], "echo hello");
+    assert_eq!(request["state"]["workspace"], "/work/app");
+    outcomes.push(json!({"command": "echo hello", "jev_asked": true, "user_asked": false}));
+
+    // The detector already flags it: the user is asked, Jev is not.
+    assert_eq!(run("rm -rf build".into()).await.unwrap(), "ran");
+    assert_eq!(jev_calls(), 1, "a flagged command must not be sent to Jev");
+    assert_eq!(questions(&chat).len(), 1);
+    assert!(questions(&chat)[0].contains("it deletes files recursively"));
+    outcomes.push(json!({"command": "rm -rf build", "jev_asked": false, "user_asked": true}));
+
+    // The detector passes it, Jev rates it risky: the user is asked, Deny stops it.
+    let denied = run(HIDDEN_DELETE.into()).await.unwrap_err().to_string();
+    assert!(
+        denied.contains("The user did not allow this command."),
+        "{denied}"
+    );
+    assert_eq!(jev_calls(), 2);
+    assert!(questions(&chat)[1].contains("could do harm that cannot be undone"));
+    assert!(questions(&chat)[1].starts_with(HIDDEN_DELETE));
+    assert!(!ran.lock().unwrap().iter().any(|c| c == HIDDEN_DELETE));
+    outcomes.push(json!({"command": HIDDEN_DELETE, "jev_asked": true, "user_asked": true, "decision": "deny"}));
+
+    // Allow runs it.
+    assert_eq!(run(HIDDEN_DELETE.into()).await.unwrap(), "ran");
+    assert!(ran.lock().unwrap().iter().any(|c| c == HIDDEN_DELETE));
+
+    // Jev fails (HTTP 500): the command runs, nobody is asked.
+    let before = questions(&chat).len();
+    assert_eq!(run("echo broken".into()).await.unwrap(), "ran");
+    assert_eq!(questions(&chat).len(), before);
+    outcomes.push(json!({"command": "echo broken", "jev": "http 500", "user_asked": false}));
+
+    // Jev is slower than its budget: the command runs in about the budget, nobody is asked.
+    let started = Instant::now();
+    assert_eq!(run("echo slow".into()).await.unwrap(), "ran");
+    let waited = started.elapsed();
+    assert!(waited < Duration::from_millis(3200), "waited {waited:?}");
+    assert_eq!(questions(&chat).len(), before);
+    outcomes.push(json!({"command": "echo slow", "jev": "slower than budget", "waited_ms": waited.as_millis() as u64, "user_asked": false}));
+
+    // A credential in the command never reaches Jev.
+    assert_eq!(run(format!("echo {SECRET}")).await.unwrap(), "ran");
+    let body = seen.lock().unwrap().last().unwrap().to_string();
+    assert!(!body.contains(SECRET), "{body}");
+    assert!(body.contains("[REDACTED:credential]"), "{body}");
+
+    // The coding agent's Bash calls take the same path; its other tools do not.
+    let permission = ShellPermission::for_context(guard.clone(), Some(&context()));
+    let calls = jev_calls();
+    permission
+        .decide("Read", &json!({"command": HIDDEN_DELETE}))
+        .await
+        .unwrap();
+    assert_eq!(jev_calls(), calls);
+    permission
+        .decide("Bash", &json!({"command": "ls"}))
+        .await
+        .unwrap();
+    assert_eq!(jev_calls(), calls + 1);
+    let refused = permission
+        .decide("Bash", &json!({"command": HIDDEN_DELETE}))
+        .await
+        .unwrap_err();
+    assert!(refused.contains("did not allow"), "{refused}");
+    outcomes.push(json!({"path": "coding agent Bash", "jev_asked": true, "decision": "deny"}));
+
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    std::fs::write(
+        dir.join("danger_jev.json"),
+        serde_json::to_string_pretty(&json!({
+            "jev_requests": jev_calls(),
+            "questions": questions(&chat),
+            "outcomes": outcomes,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+}
