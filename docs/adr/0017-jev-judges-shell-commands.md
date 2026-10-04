@@ -13,7 +13,7 @@ ADR 0016 removed every approval so the team could coordinate without waiting for
 - **When Jev cannot answer** (no key, an error, no answer within two seconds), the detector decides: a flagged command becomes a card in Main's chat naming the agent, the command and why, with Allow or Deny (a typed answer fails the command with that text), and any other command runs. A delegate's card goes to the chat of the run it works for; a run with no chat to ask in, such as a cron job, fails the flagged command and says so.
 - **What leaves the machine.** The command, cut to 4000 bytes with known credentials and secret-shaped text redacted, and the workspace path.
 - **Every agent, the same rule.** Main, Project PMs and teammates are treated alike; there are no levels, patterns or settings. `coding_agent` always starts Claude Code with `--permission-mode acceptEdits` and a permission prompt, so each `Bash` call goes through the same check and its other tools run.
-- **Not covered.** File tools are already confined to the workspace. `exec.process` of a command task runs in its own confined domain and is not checked.
+- **Not covered.** File tools are already confined to the workspace. `exec.process` of a command task runs in its own confined domain and is not checked. `bash` also runs inside a write fence (ADR 0018), which bounds a command this judgment misses.
 
 ## Amends ADR 0016
 

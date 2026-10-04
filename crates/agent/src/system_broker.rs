@@ -9,6 +9,10 @@ use serde_json::Value;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShellExecRequest {
     pub command: String,
+    /// The directory the command may write in, and where it starts when `host_cwd` is unset.
+    pub workspace: PathBuf,
+    /// The runtime home, whose credentials and database the command cannot touch.
+    pub runtime_home: PathBuf,
     pub host_cwd: Option<PathBuf>,
     pub timeout_secs: u64,
     pub session_id: Option<String>,

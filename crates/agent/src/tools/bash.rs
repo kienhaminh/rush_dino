@@ -59,13 +59,16 @@ pub fn current_tool_execution_context() -> Option<ToolExecutionContext> {
 pub struct ShellExecTool {
     timeout_secs: u64,
     broker: SharedSystemBroker,
+    home: PathBuf,
 }
 
 impl ShellExecTool {
-    pub fn new(timeout_secs: u64, broker: SharedSystemBroker) -> Self {
+    /// `home` is the runtime home, the workspace of an agent that has none of its own.
+    pub fn new(timeout_secs: u64, broker: SharedSystemBroker, home: PathBuf) -> Self {
         Self {
             timeout_secs,
             broker,
+            home,
         }
     }
 }
@@ -78,7 +81,9 @@ impl Tool for ShellExecTool {
 
     fn description(&self) -> &str {
         "Execute a bash command and return its output (exit status, stdout, stderr). \
-         Use for shell operations, running tests, git commands, build tools, and system tasks."
+         Use for shell operations, running tests, git commands, build tools, and system tasks. \
+         The command starts in the workspace and can write only there, in temp directories and in \
+         package caches; it can read anywhere and use the network."
     }
 
     fn parameters(&self) -> Value {
@@ -91,7 +96,7 @@ impl Tool for ShellExecTool {
                 },
                 "cwd": {
                     "type": "string",
-                    "description": "Optional working directory for the command"
+                    "description": "Optional working directory for the command, relative to the workspace"
                 }
             },
             "required": ["command"]
@@ -116,11 +121,17 @@ impl Tool for ShellExecTool {
 
         let cwd = args.get("cwd").and_then(Value::as_str).map(PathBuf::from);
         let context = current_tool_execution_context();
+        let workspace = context
+            .as_ref()
+            .and_then(|ctx| ctx.workspace_override.clone())
+            .unwrap_or_else(|| self.home.clone());
 
         let result = self
             .broker
             .execute_shell(ShellExecRequest {
                 command: command.to_owned(),
+                workspace,
+                runtime_home: self.home.clone(),
                 host_cwd: cwd,
                 timeout_secs: self.timeout_secs,
                 session_id: context.as_ref().and_then(|ctx| ctx.session_id.clone()),
@@ -196,7 +207,7 @@ mod tests {
     #[tokio::test]
     async fn shell_exec_forwards_request_to_broker() {
         let broker = Arc::new(MockBroker::default());
-        let tool = super::ShellExecTool::new(30, broker.clone());
+        let tool = super::ShellExecTool::new(30, broker.clone(), PathBuf::from("/tmp/home"));
 
         let output = super::with_tool_execution_context(
             ToolExecutionContext {

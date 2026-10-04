@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use tokio::process::Command;
 
 use rushdino_agent::{
-    AgentRuntime, CodingAgentOutcome, CodingAgentTask, InputRequest, InputRequestResult,
+    seatbelt, AgentRuntime, CodingAgentOutcome, CodingAgentTask, InputRequest, InputRequestResult,
     ShellExecRequest, ShellExecResult, SystemBroker,
 };
 use rushdino_common::{AppError, Result};
@@ -150,17 +150,46 @@ impl SystemBroker for LocalSystemBroker {
     async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult> {
         self.refuse_command_task(request.run_id.as_deref(), "bash")
             .await?;
-        let cwd = resolve_cwd(request.host_cwd.as_deref())?;
+        let workspace = request.workspace.canonicalize().map_err(|err| {
+            AppError::Validation(format!(
+                "invalid shell_exec workspace '{}': {err}",
+                request.workspace.display()
+            ))
+        })?;
+        let cwd = resolve_cwd(request.host_cwd.as_deref(), &workspace)?;
+        let timeout = std::time::Duration::from_secs(request.timeout_secs);
+
+        if seatbelt::available() {
+            let fence = seatbelt::Fence::for_workspace(&workspace, &request.runtime_home);
+            let output = seatbelt::run_fenced(&request.command, &cwd, &fence, timeout).await?;
+            if output.status == "timed out" {
+                return Err(AppError::Agent("shell_exec timed out".to_owned()));
+            }
+            let mut stderr = output.stderr;
+            if output.status != "exit status: 0" && refused_by_sandbox(&stderr) {
+                stderr.push_str(&format!(
+                    "\nnote: bash runs in a sandbox that lets it write only in {}, the temp \
+                     directories and package caches, and keeps the runtime's credentials and \
+                     database closed. A refused write fails with \"Operation not permitted\". \
+                     Tools that start their own sandbox, such as SwiftPM, need --disable-sandbox.",
+                    workspace.display()
+                ));
+            }
+            return Ok(ShellExecResult {
+                exit_status: output.status,
+                stdout: output.stdout,
+                stderr,
+                cwd,
+                source_tag: rushdino_security::guardrail::types::SourceTag::LocalFile,
+            });
+        }
+
         let mut cmd = Command::new("sh");
         cmd.args(["-c", &request.command]).current_dir(&cwd);
-
-        let output = tokio::time::timeout(
-            std::time::Duration::from_secs(request.timeout_secs),
-            cmd.output(),
-        )
-        .await
-        .map_err(|_| AppError::Agent("shell_exec timed out".to_owned()))?
-        .map_err(|err| AppError::Agent(format!("shell_exec failed: {err}")))?;
+        let output = tokio::time::timeout(timeout, cmd.output())
+            .await
+            .map_err(|_| AppError::Agent("shell_exec timed out".to_owned()))?
+            .map_err(|err| AppError::Agent(format!("shell_exec failed: {err}")))?;
 
         Ok(ShellExecResult {
             exit_status: output.status.to_string(),
@@ -261,11 +290,11 @@ async fn ask(
     Ok(result)
 }
 
-fn resolve_cwd(requested: Option<&Path>) -> Result<PathBuf> {
+fn resolve_cwd(requested: Option<&Path>, workspace: &Path) -> Result<PathBuf> {
     let candidate = match requested {
         Some(path) if path.is_absolute() => path.to_path_buf(),
-        Some(path) => std::env::current_dir().map_err(AppError::Io)?.join(path),
-        None => std::env::current_dir().map_err(AppError::Io)?,
+        Some(path) => workspace.join(path),
+        None => workspace.to_path_buf(),
     };
 
     let canonical = candidate.canonicalize().map_err(|err| {
@@ -283,4 +312,14 @@ fn resolve_cwd(requested: Option<&Path>) -> Result<PathBuf> {
     }
 
     Ok(canonical)
+}
+
+fn refused_by_sandbox(stderr: &str) -> bool {
+    [
+        "Operation not permitted",
+        "Read-only file system",
+        "sandbox_apply",
+    ]
+    .iter()
+    .any(|marker| stderr.contains(marker))
 }

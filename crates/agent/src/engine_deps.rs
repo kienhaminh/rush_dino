@@ -205,7 +205,7 @@ pub fn build_engine_deps(
     // there alongside SessionSendTool.
     let registry = Arc::new_cyclic(|weak_registry| {
         let shell_exec = DangerGate::wrap(
-            ShellExecTool::new(tool_timeout, system_broker_c.clone()),
+            ShellExecTool::new(tool_timeout, system_broker_c.clone(), home_c.clone()),
             guard.clone(),
         );
 
