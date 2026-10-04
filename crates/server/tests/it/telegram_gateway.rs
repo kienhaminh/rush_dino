@@ -761,9 +761,9 @@ async fn telegram_gateway_filters_deduplicates_replies_recalls_and_recovers() {
     let input_id = input_request["requestId"]
         .as_str()
         .expect("input request id");
-    let decisions = server.api.get("/api/approvals").await;
+    let decisions = server.api.get("/api/input-requests").await;
     assert!(
-        decisions["inputs"]
+        decisions["items"]
             .as_array()
             .unwrap()
             .iter()
@@ -787,7 +787,7 @@ async fn telegram_gateway_filters_deduplicates_replies_recalls_and_recovers() {
         .await;
     assert_eq!(resolve_status, StatusCode::OK, "{resolved}");
     assert_eq!(resolved["requestId"], input_id);
-    assert!(!server.api.get("/api/approvals").await["inputs"]
+    assert!(!server.api.get("/api/input-requests").await["items"]
         .as_array()
         .unwrap()
         .iter()

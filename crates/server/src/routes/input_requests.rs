@@ -25,6 +25,18 @@ pub struct InputRequestResponse {
     pub status: InputRequestStatus,
 }
 
+#[derive(Debug, Serialize)]
+pub struct InputRequestList {
+    pub items: Vec<rushdino_agent::InputRequest>,
+}
+
+/// `GET /api/input-requests`: the questions waiting for the user, across conversations.
+pub async fn list_input_requests(State(state): State<AppState>) -> Json<InputRequestList> {
+    Json(InputRequestList {
+        items: state.input_gate.list_pending().await,
+    })
+}
+
 pub async fn resolve_input_request(
     State(state): State<AppState>,
     Path(request_id): Path<String>,

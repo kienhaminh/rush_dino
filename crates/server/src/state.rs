@@ -4,7 +4,6 @@ use rushdino_security::rate_limit::EndpointLimiters;
 use tokio::sync::RwLock;
 
 use crate::chat_broadcast::ChatBroadcastHub;
-use crate::command_approval_events::CommandApprovalEvents;
 use crate::input_request_gate::InputRequestGate;
 use crate::mcp_manager::McpManager;
 use crate::middleware::HmacAuthState;
@@ -78,8 +77,6 @@ pub struct AppState {
     pub config_path: PathBuf,
     /// Path to credentials.toml — used by config API routes for read/write.
     pub credentials_path: PathBuf,
-    /// Tells connected clients that a command approval changed.
-    pub command_approval_events: Arc<CommandApprovalEvents>,
     /// Session-scoped input request gate for interactive question/form tools.
     pub input_gate: Arc<InputRequestGate>,
     /// HMAC authentication state — `None` when auth is disabled.
@@ -103,7 +100,6 @@ pub struct AppStateConfig {
     pub runtime: Arc<RuntimeState>,
     pub config_path: PathBuf,
     pub credentials_path: PathBuf,
-    pub command_approval_events: Arc<CommandApprovalEvents>,
     pub input_gate: Arc<InputRequestGate>,
     pub hmac_auth: Option<Arc<HmacAuthState>>,
     pub orchestration: Arc<crate::orchestration::OrchestrationService>,
@@ -123,7 +119,6 @@ impl AppState {
             dictation_slots: Arc::new(tokio::sync::Semaphore::new(2)),
             config_path: cfg.config_path,
             credentials_path: cfg.credentials_path,
-            command_approval_events: cfg.command_approval_events,
             input_gate: cfg.input_gate,
             hmac_auth: cfg.hmac_auth,
             orchestration: cfg.orchestration,

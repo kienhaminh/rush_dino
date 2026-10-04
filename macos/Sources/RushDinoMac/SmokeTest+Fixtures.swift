@@ -28,7 +28,7 @@ enum SeedFixtures {
           {"id": "u2", "role": "user", "created_at": "2026-09-28T09:14:00Z",
            "content": "Nice. Run the whole workspace suite before you open the PR."},
           {"id": "a3", "role": "assistant", "created_at": "2026-09-28T09:14:03Z",
-           "content": "Running `cargo test --workspace` next. Launching the process needs your approval."}
+           "content": "Running `cargo test --workspace` next. It takes about a minute."}
         ]
         """)
     }
@@ -37,18 +37,6 @@ enum SeedFixtures {
         try decode("""
         {"id": "u3", "role": "user", "created_at": "2026-09-28T09:20:00Z", "traceId": "trace-failed",
          "content": "Then open the PR against dev."}
-        """)
-    }
-
-    static func commandApproval() throws -> CommandApproval {
-        try decode("""
-        {"approvalId": "appr-tests", "kind": "command", "state": "pending", "version": 1,
-         "taskId": "task-tests", "projectId": "rushdino", "conversationId": "\(conversationID)",
-         "commandId": "exec.process", "effects": ["process_execution"],
-         "resources": [{"resource": "workspace", "workspaceId": "rushdino", "path": "~/Code/RushDino"}],
-         "arguments": {"argv": ["cargo", "test", "--workspace"]}, "capabilitiesDelta": [],
-         "reason": "Run the workspace tests before opening the PR.",
-         "expiresAt": "2026-09-28T12:30:00Z"}
         """)
     }
 

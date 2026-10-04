@@ -5,7 +5,6 @@ mod codex_image_service;
 mod codex_images;
 mod codex_oauth;
 pub mod coding_agents;
-pub mod command_approval_events;
 pub mod commands;
 pub mod cron_runtime;
 mod epoch_retention;
@@ -182,7 +181,10 @@ pub async fn build_app_with_state(
             "/api/coding-agents",
             get(routes::coding_agents::list_coding_agents),
         )
-        .route("/api/approvals", get(routes::approval::list_approvals))
+        .route(
+            "/api/input-requests",
+            get(routes::input_requests::list_input_requests),
+        )
         .route(
             "/api/input-requests/:request_id",
             post(routes::input_requests::resolve_input_request),

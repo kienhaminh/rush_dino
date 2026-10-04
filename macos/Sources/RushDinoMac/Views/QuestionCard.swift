@@ -16,13 +16,7 @@ struct PendingRequests: View {
     @Bindable var store: AppStore
 
     var body: some View {
-        ForEach(store.commandApprovals) { approval in
-            CommandApprovalCard(approval: approval, source: store.decisionSource(approval.conversationId)) { approved in
-                store.decide(approval, approved: approved)
-            }
-            .requestWidth()
-        }
-        ForEach(store.decisionInputRequests) { request in
+        ForEach(store.waitingQuestions) { request in
             Group {
                 if let field = request.spec.choiceField {
                     QuestionCard(request: request, field: field) { values, answer in

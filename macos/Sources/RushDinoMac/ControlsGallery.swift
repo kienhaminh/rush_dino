@@ -83,14 +83,13 @@ struct ControlsGallery: View {
             section("In context") {
                 row("Request card") {
                     HStack(alignment: .top, spacing: 24) {
-                        DecisionCard(symbol: "hand.raised", title: "Command request", source: "desktop") {
-                            Text("exec.process")
-                                .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
+                        DecisionCard(symbol: "bubble.left", title: "Input requested", source: "desktop") {
+                            Text("Name the release branch")
+                                .font(.system(size: 13.5, weight: .semibold))
                                 .padding(.top, 10)
-                            DecisionCode(text: "cargo test --workspace")
                             DecisionActions {
-                                Button("Deny", role: .destructive) {}.buttonStyle(.ghost)
-                                Button("Approve") {}.buttonStyle(.primary)
+                                Button("Skip") {}.buttonStyle(.ghost)
+                                Button("Submit") {}.buttonStyle(.primary)
                             }
                         }
                         .frame(width: 360)

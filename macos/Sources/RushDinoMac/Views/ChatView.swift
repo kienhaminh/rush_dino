@@ -1,8 +1,8 @@
 import RushDinoCore
 import SwiftUI
 
-/// Chat area: the transcript and the composer. Pending approvals and the agent's questions
-/// are cards at the end of the transcript.
+/// Chat area: the transcript and the composer. The agent's questions are cards at the end of the
+/// transcript.
 ///
 /// Operator messages sit in tinted bubbles on the right, each finished agent reply in a grey
 /// bubble on the left; a live run is a single status bubble.
@@ -98,7 +98,7 @@ struct ChatTranscriptView: View {
                 }
             }
             .onChange(of: store.messages) { pin(proxy) }
-            .onChange(of: store.decisionCount) { pin(proxy) }
+            .onChange(of: store.waitingQuestions.count) { pin(proxy) }
             .onChange(of: store.answeredQuestions.count) { pin(proxy) }
             .onChange(of: store.isSending) { pin(proxy) }
             .overlay(alignment: .bottom) {

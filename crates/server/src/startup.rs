@@ -6,7 +6,6 @@ use std::{path::PathBuf, sync::Arc};
 
 use crate::{
     chat_broadcast::ChatBroadcastHub,
-    command_approval_events::CommandApprovalEvents,
     cron_runtime::spawn_cron_runtime,
     input_request_gate::InputRequestGate,
     log_runtime,
@@ -35,7 +34,6 @@ pub(crate) struct ServerServices {
     runtime_state: Arc<RuntimeState>,
     runtime_logs: Arc<RuntimeLogStore>,
     chat_broadcast: Arc<ChatBroadcastHub>,
-    command_approval_events: Arc<CommandApprovalEvents>,
     input_gate: Arc<InputRequestGate>,
     pending_oauth: Arc<state::PendingOAuthStore>,
     mcp_manager: Arc<McpManager>,
@@ -55,7 +53,6 @@ impl ServerServices {
             pool.clone(),
             Some(chat_broadcast.clone()),
         ));
-        let command_approval_events = CommandApprovalEvents::new();
         let input_gate = InputRequestGate::new();
         let runtime = Arc::new(AgentRuntime::new(pool.clone()));
         let commands = Arc::new(crate::commands::CommandService::new(
@@ -93,11 +90,6 @@ impl ServerServices {
                     &config.data_dir,
                 ),
                 crate::commands::process::ExecutionStore::new(pool.clone()),
-            ),
-            crate::commands::approvals::Approvals::new(
-                pool.clone(),
-                command_approval_events.clone(),
-                std::time::Duration::from_secs(config.commands.approval_ttl_secs),
             ),
         )?);
         let system_broker = Arc::new(
@@ -139,7 +131,6 @@ impl ServerServices {
             runtime_state,
             runtime_logs,
             chat_broadcast,
-            command_approval_events,
             input_gate,
             pending_oauth,
             mcp_manager,
@@ -160,7 +151,6 @@ impl ServerServices {
             runtime_state,
             runtime_logs,
             chat_broadcast,
-            command_approval_events,
             input_gate,
             pending_oauth,
             mcp_manager,
@@ -256,7 +246,6 @@ impl ServerServices {
             runtime: runtime_state.clone(),
             config_path,
             credentials_path,
-            command_approval_events,
             input_gate,
             hmac_auth,
             orchestration,

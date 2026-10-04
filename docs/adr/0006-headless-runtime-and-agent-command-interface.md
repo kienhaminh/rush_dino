@@ -1,6 +1,6 @@
 # Agents compose documented commands with JEV selecting bounded next steps
 
-Status: accepted
+Status: accepted; amended by ADR 0016, which removes command approvals: no `approval` scope, `approvalRequired` grant rule or durable approval waits. The contract field `approval` is `authority`.
 
 ## Context
 
@@ -37,7 +37,7 @@ Deliver coding execution first, then Plan and Playbook authoring and coordinatio
 then expand to other capabilities. Independent background operation is a later
 lifecycle change and is not a prerequisite for the command interface.
 
-The desktop remains the operator surface for conversations, Plans, approvals,
+The desktop remains the operator surface for conversations, Plans,
 traces, and administration. The CLI gains an automation interface alongside its
 bootstrap, service control, and repair functions.
 
@@ -62,7 +62,7 @@ bootstrap, service control, and repair functions.
   complete operation, such as creating a Plan from a Playbook. A caller chooses
   the level appropriate to its task without reimplementing domain invariants.
 - Keep mutations to RushDino state individually receipted. Composition defines
-  ordering, approval, retry, and partial completion explicitly; a script is not
+  ordering, retry, and partial completion explicitly; a script is not
   implicitly a transaction.
 
 ### Command scopes and resource boundaries
@@ -96,7 +96,6 @@ labels identify when a scope is introduced; they do not grant agent access.
 | `media` | Produce or inspect media: `image.generate`, `image.inspect` | Granted inputs, output artifacts, provider access, and cost limits | Expansion |
 | `cron` | Inspect and manage scheduled invocations: `list`, `create`, `update`, `pause` | Schedule owner, target project/Plan, and explicit scheduled-run authority | Expansion |
 | `skill` | Discover execution guidance: `list`, `get` | Visible skill versions and the run's prompt snapshot | Expansion |
-| `approval` | Request or inspect decisions: `request`, `get`; operator decisions: `resolve` | Caller-owned requests; resolution requires an authenticated operator | Core request path in coding; wider discovery later |
 | `system` | Inspect runtime health and perform administration: `health`, `status`, `configure`, `stop` | Redacted diagnostics; configuration and lifecycle mutations require operator authority | Diagnostics as needed; administration with background lifecycle |
 | `machine` | Inspect the host and its disk usage, and clear regenerable caches: `status`, `usage`, `scan`, `cleanup` | Host-wide load, memory, disk, processes and folder sizes; starting a scan and cleanup require operator authority | Expansion |
 
@@ -128,7 +127,7 @@ Every selectable command has a versioned contract describing:
 - Its purpose, effects, suitable situations, and situations where it does not fit.
 - Typed inputs, defaults, outputs, errors, and concrete examples.
 - Preconditions and the observed state needed to check them.
-- Required capabilities, possible side effects, and applicable approval rules.
+- Required capabilities, possible side effects, and who holds the authority.
 - Whether it is repeatable, how request identity works, and what partial failure
   means, including cancellation and recovery behavior.
 - Observable completion criteria, artifact outputs, and supported follow-up
@@ -156,7 +155,7 @@ preconditions:
   - plan belongs to the authorized project and conversation
   - expectedVersion matches the current Plan version
   - patch satisfies pinned Stage and Gate constraints
-approval: domain_rules
+authority: domain_rules
 ```
 
 Resource expressions above are descriptive placeholders. The runtime derives the
@@ -251,7 +250,7 @@ Always allow no suitable action, insufficient evidence, and return-to-agent
 outcomes. Missing candidates, uncertain selections, novel failures, repeated
 actions without progress, or JEV unavailability return control to the reasoning
 agent with bounded evidence. Exhausted task limits stop execution; fallback does
-not reset budgets. A missing permission follows the existing approval path.
+not reset budgets. A missing permission is refused; the agent can ask the user in the chat.
 
 JEV selects known commands or proposed scripts and bounded argument values. The
 reasoning agent supplies new code, free-form content, and novel Plan structures.
@@ -285,9 +284,8 @@ operator authority or obtain broader authority by selecting another adapter.
 Grant task-scoped capabilities with explicit lifetime and limits. By default,
 allow project reads, writes, and program execution within selected project
 folders; additional filesystem access, network access, and credentials follow
-explicit grants. Operations within a grant proceed automatically, while those
-requiring additional authority request it from the operator. Existing domain
-approval requirements still apply within the project.
+explicit grants. Operations within a grant proceed automatically; an operation
+beyond it is refused and the agent can ask the user in the chat.
 
 Enforce the scope for both structured calls and child processes. Working-directory
 selection is not isolation. The executor must constrain filesystem access and
@@ -323,19 +321,13 @@ Version conflicts are returned for re-planning rather than silently overwritten.
 An uncertain external outcome remains uncertain until reconciled; a receipt does
 not guarantee exactly-once external effects.
 
-### Approvals and traceability
+### Authority and traceability
 
-Every command passes the applicable policy and approval checks. Agents cannot
-approve their own requests. Each registered command and process execution produces
+Every command passes the applicable policy checks. Each registered command and process execution produces
 an attributable child span under the calling run, consistent with ADR 0003,
 including outcome, latency, usage when known, and redacted, bounded input/output or
 artifact links. JEV decision spans record candidate identities, state and contract
 versions, selection, available probabilities, and the runtime's resulting action.
-
-Approvals are durable runtime state. If no operator surface is connected, an
-operation requiring approval waits within its configured deadline and budget.
-Timeout or rejection ends the wait with an explicit outcome. Approval resumes
-the same operation only after its scope and relevant state are revalidated.
 
 ### Background runtime
 
@@ -349,7 +341,7 @@ startup attachment and ownership transfer so desktop and service processes canno
 both dispatch Plans. Commands connect to the owning runtime rather than starting
 an execution engine of their own.
 
-Persist attempt intent, receipts, pending approvals, and recoverable execution
+Persist attempt intent, receipts, and recoverable execution
 state before side effects. After restart, reconcile interrupted attempts and
 budget holds; do not automatically repeat uncertain external actions. Durable
 operation state does not imply that every external process can be resumed.
@@ -381,7 +373,7 @@ operation state does not imply that every external process can be resumed.
 
 1. Deliver a coding loop: locate code, edit, run build/tests, inspect failures, and
    revise. Start with `catalog`, `files`, `workspace`, `exec`, `execution`, and
-   `artifact`, plus the core approval request path and necessary diagnostics.
+   `artifact`, plus necessary diagnostics.
    Provide documented commands, both adapters, task scope enforcement,
    fresh script invocations, process sessions, and bounded output with artifacts.
 2. Add JEV selection over catalog and agent-proposed candidates with explicit state,
@@ -391,7 +383,7 @@ operation state does not imply that every external process can be resumed.
    and Plan patch semantics become available. Preserve versions, Gates, receipts,
    and approvals.
 4. Expand the command catalog to remaining capabilities based on demonstrated
-   benefit. Deliver background lifecycle ownership, durable approval waits, and
+   benefit. Deliver background lifecycle ownership and
    restart reconciliation separately before enabling unattended operation.
 
 Evaluate task completion, reasoning-model turns, JEV calls, input/output tokens,
@@ -410,7 +402,7 @@ of privilege escalation through project bindings, scripts, or delegated executio
 Exercise missing or misleading candidate documentation, stale state, uncertain
 JEV choices, JEV failure, no-progress loops, and exhausted budgets. Verify draft
 Playbooks stay unpublished and Plan mutations preserve pinned constraints.
-Background verification must cover approval without an open UI, restart after
+Background verification must cover restart after
 committed intent, and one dispatcher when app and service startup overlap.
 Save redacted decision state, command-contract versions, scripts, traces, receipts,
 workspace diffs, test/build output, and artifacts with the commands and isolated

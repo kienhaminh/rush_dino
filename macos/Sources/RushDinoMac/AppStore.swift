@@ -104,10 +104,8 @@ final class AppStore {
     /// Drives the "New Chat" confirmation, from the toolbar or ⌘N.
     var confirmingNewChat = false
     var chatBusy = false
-    /// Command approvals waiting on the operator, shown inline in the chat.
-    var commandApprovals: [CommandApproval] = []
     var dinoPanelVisible = true
-    @ObservationIgnored var decisionsPollingTask: Task<Void, Never>?
+    @ObservationIgnored var questionPollingTask: Task<Void, Never>?
 
     var pendingInputRequests: [InputRequest] = []
     /// Questions answered or skipped this session, kept in the transcript as one line each.
@@ -308,7 +306,7 @@ final class AppStore {
             let socketRequestID = UUID()
             conversationSocketRequestID = socketRequestID
             await connectChatSocket(conversationID: selectedConversationID, requestID: socketRequestID)
-            startDecisionsPolling()
+            startQuestionPolling()
             startAutonomyPolling()
             conversationListPollingTask = Task { [weak self] in
                 while !Task.isCancelled {
@@ -345,7 +343,7 @@ final class AppStore {
         backgroundRunsPollingTask = nil
         conversationListPollingTask?.cancel()
         agentActivityPollingTask?.cancel()
-        decisionsPollingTask?.cancel()
+        questionPollingTask?.cancel()
         autonomyPollingTask?.cancel()
         conversationSocketRequestID = UUID()
         planListRequestID = UUID()
@@ -762,8 +760,6 @@ final class AppStore {
                 let message = ChatMessage(role: .tool, content: "", liveStep: step)
                 messages.insert(message, at: streamingIndex ?? messages.endIndex)
             }
-        case .commandApprovalChanged:
-            Task { await loadDecisions() }
         case .commandEvent(let taskId, let cursor):
             commandEventCursors[taskId] = max(cursor, commandEventCursors[taskId] ?? 0)
         case .inputRequest(let request):
@@ -771,7 +767,7 @@ final class AppStore {
                 pendingInputRequests.append(request)
             }
         case .conversationActivity(let conversationID, _, _):
-            Task { await loadDecisions() }
+            Task { await loadQuestions() }
             Task { await refreshBackgroundRuns() }
             if conversationID == selectedConversationID {
                 remoteHistoryChanged()

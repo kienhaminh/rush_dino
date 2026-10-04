@@ -64,13 +64,10 @@ struct InitialTask {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct GrantArgs {
     capabilities: Option<Vec<String>>,
-    #[serde(default)]
-    approval_required: Vec<String>,
 }
 
-/// The capabilities an operator grants and those needing approval; only
-/// task capabilities can be granted.
-fn validate_grant(grant: Option<GrantArgs>) -> Result<(Vec<String>, Vec<String>), CommandError> {
+/// The capabilities an operator grants; only task capabilities can be granted.
+fn validate_grant(grant: Option<GrantArgs>) -> Result<Vec<String>, CommandError> {
     let grant = grant.unwrap_or_default();
     let mut capabilities = grant
         .capabilities
@@ -84,20 +81,9 @@ fn validate_grant(grant: Option<GrantArgs>) -> Result<(Vec<String>, Vec<String>)
             return Err(denied(capability, "only task capabilities can be granted"));
         }
     }
-    for capability in &grant.approval_required {
-        if !capabilities.contains(capability) {
-            return Err(denied(
-                capability,
-                "approvalRequired names a capability the grant does not hold",
-            ));
-        }
-    }
     capabilities.sort();
     capabilities.dedup();
-    let mut required = grant.approval_required;
-    required.sort();
-    required.dedup();
-    Ok((capabilities, required))
+    Ok(capabilities)
 }
 
 fn validate_limits(limits: Option<Limits>) -> Result<(i64, i64), CommandError> {
@@ -196,7 +182,7 @@ impl CommandService {
         let args: InitialTask = super::parse_arguments(request.arguments.clone())?;
         args.mode.require_reasoning()?;
         let (max_admissions, deadline_ms) = validate_limits(args.limits)?;
-        let (capabilities, approval_required) = validate_grant(args.grant)?;
+        let capabilities = validate_grant(args.grant)?;
         if args.objective.trim().is_empty() {
             return Err(CommandError::invalid("objective must not be empty"));
         }
@@ -314,12 +300,11 @@ impl CommandService {
         .await
         .map_err(internal)?;
         sqlx::query(
-            "INSERT INTO command_task_grants (task_id, capabilities, approval_required, token_digest, \
-             token_version, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?)",
+            "INSERT INTO command_task_grants (task_id, capabilities, token_digest, \
+             token_version, expires_at, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?)",
         )
         .bind(&task_id)
         .bind(json!(capabilities).to_string())
-        .bind(json!(approval_required).to_string())
         .bind(&credential.digest)
         .bind(&deadline)
         .bind(&now)
@@ -354,7 +339,6 @@ impl CommandService {
             "consumed": {"admissions": 0, "tokens": 0, "meteredAs": "task"},
             "grant": {
                 "capabilities": capabilities,
-                "approvalRequired": approval_required,
                 "version": 1,
             },
             "pinned": {
@@ -459,27 +443,10 @@ impl CommandService {
                 .bind_task(caller, task_id, tasks::Access::Observe)
                 .await?
                 .ok_or_else(|| tasks::receipt_not_found(request_id))?;
-            let receipt = self
+            return self
                 .tasks
                 .invocation_receipt(&binding.task_id, request_id)
                 .await;
-            return match receipt {
-                Err(error) if error.code == ErrorCode::ReceiptNotFound => {
-                    match self
-                        .approvals
-                        .pending_receipt(&binding.task_id, request_id)
-                        .await?
-                    {
-                        Some(pending) => Ok(pending),
-                        None => {
-                            self.tasks
-                                .invocation_receipt(&binding.task_id, request_id)
-                                .await
-                        }
-                    }
-                }
-                other => other,
-            };
         }
         let principal = operator.ok_or_else(|| tasks::receipt_not_found(request_id))?;
         self.admission_receipt(principal, request_id, None)

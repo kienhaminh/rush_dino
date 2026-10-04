@@ -25,8 +25,8 @@ func questionRoundTrip(_ store: AppStore, api: APIClient) async throws {
     func ask() async throws -> (InputRequest, InputFieldSpec) {
         store.composerText = "ASK_QUESTION_SMOKE"
         store.sendMessage()
-        try await settle("question") { store.decisionInputRequests.contains { $0.spec.choiceField != nil } }
-        guard let request = store.decisionInputRequests.first(where: { $0.spec.choiceField != nil }),
+        try await settle("question") { store.waitingQuestions.contains { $0.spec.choiceField != nil } }
+        guard let request = store.waitingQuestions.first(where: { $0.spec.choiceField != nil }),
               let field = request.spec.choiceField else { throw APIError(message: "question: no question reached the chat") }
         return (request, field)
     }
@@ -38,7 +38,7 @@ func questionRoundTrip(_ store: AppStore, api: APIClient) async throws {
             let server = (try? await api.getConversation(ConversationSelection.desktopDefaultID))?.messages.suffix(6)
                 .map { "\($0.role.rawValue): \($0.content.prefix(60))" } ?? []
             let tail = store.messages.suffix(5).map { "\($0.role.rawValue): \($0.content.prefix(70))" } + ["server:"] + server
-            throw APIError(message: "question: \(what) timed out (sending=\(store.isSending), busy=\(store.chatBusy), run=\(store.localRunId ?? "none"), pending=\(store.decisionInputRequests.count), error=\(store.error ?? "none"), \(tail))")
+            throw APIError(message: "question: \(what) timed out (sending=\(store.isSending), busy=\(store.chatBusy), run=\(store.localRunId ?? "none"), pending=\(store.waitingQuestions.count), error=\(store.error ?? "none"), \(tail))")
         }
     }
 
@@ -50,7 +50,7 @@ func questionRoundTrip(_ store: AppStore, api: APIClient) async throws {
     let choice = QuestionCard.answer(for: pickedField, picked: ["recovery"], other: nil)
     store.resolveInputRequest(picked, values: [pickedField.name: choice.value], answer: choice.summary)
     try await settle("picked option") { !store.isSending && lastReply().contains("Noted") }
-    guard lastReply().contains("recovery"), store.decisionInputRequests.isEmpty,
+    guard lastReply().contains("recovery"), store.waitingQuestions.isEmpty,
           store.answeredQuestions.last?.answer == "Recovery steps", store.answeredQuestions.last?.skipped == false else {
         throw APIError(message: "question: the picked option did not reach the run (reply: \(lastReply()))")
     }
@@ -67,7 +67,7 @@ func questionRoundTrip(_ store: AppStore, api: APIClient) async throws {
     let (skipped, _) = try await ask()
     store.resolveInputRequest(skipped, values: nil)
     try await settle("skip") { !store.isSending && lastReply().contains("cancelled") }
-    guard store.answeredQuestions.last?.skipped == true, store.decisionInputRequests.isEmpty else {
+    guard store.answeredQuestions.last?.skipped == true, store.waitingQuestions.isEmpty else {
         throw APIError(message: "question: skipping did not end the wait (reply: \(lastReply()))")
     }
     store.composerText = ""

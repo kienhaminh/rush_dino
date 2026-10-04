@@ -31,7 +31,7 @@ enum ProjectFixtures {
     static func detail() throws -> ProjectDetail {
         let project: ProjectSummary = try decode("""
         {"id": "\(projectID)", "name": "RushDino",
-         "description": "A local-first AI workspace with approval gates, traceable agent work, and a native macOS operator surface.",
+         "description": "A local-first AI workspace with a persistent agent team, traceable agent work, and a native macOS operator surface.",
          "path": "\(NSHomeDirectory())/Code/RushDino", "planCount": 6,
          "folders": [
            {"id": "f1", "projectId": "\(projectID)", "path": "\(NSHomeDirectory())/Code/RushDino/macos", "name": "macOS app", "createdAt": "2026-09-20T09:00:00Z"},

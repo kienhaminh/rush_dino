@@ -22,11 +22,10 @@ At a high level, the system has six layers:
 The native macOS app is where the user experiences RushDino. It launches the
 local server and talks to it over HTTP and a chat WebSocket. A floating chat
 reaches Main from any page, and the Dino settings panel shows Main's model,
-identity files, skills and spend. Pending approvals and the agent's questions
-are cards in the chat. Telegram is an additional text conversation surface for paired or
+identity files, skills and spend. The agent's questions are cards in the chat. Telegram is an additional text conversation surface for paired or
 manually allowed identities of the local owner, in a private chat and in allowed
 groups. The desktop app configures the connection, displays channel history
-separately and handles approvals. The gateway follows the local server's
+separately and relays the agent's questions. The gateway follows the local server's
 lifecycle. Other historical external transcripts remain readable.
 
 ## 2. Runtime and Orchestration
@@ -38,7 +37,7 @@ Its responsibilities are:
 - run lifecycle management
 - source-scoped conversations: desktop (Main), background sessions, Telegram chats and historical transcripts keep their own messages and run queue
 - queueing and concurrency control: assistant runs execute one at a time per conversation
-- approval and policy state
+- policy state
 - execution traceability
 - streaming and final response delivery
 
@@ -75,7 +74,7 @@ tool result is recorded as an unknown outcome requiring inspection before retry.
 A persisted delivery receipt inserts each terminal result into its originating
 conversation once. Manually sent Project requests originate in Main; UI actions
 originate in a Project-bound background session while PM execution uses its
-private transcript. Requested user input and command approvals appear as cards in the chat,
+private transcript. Requested user input appears as cards in the chat,
 labelled with their conversation; a background session runs its tools without
 asking, and a question it raises waits as awaiting input. Plans, command tasks, Activity and spend use the
 stored Project binding. Background sessions and historical Project conversations
@@ -350,7 +349,7 @@ The desktop app exposes:
 
 The `rushdino` CLI is the headless and recovery surface: bootstrap and service
 control (`init`, `start`, `stop`, `upgrade`), the kill switch, which works while the
-server is down, and, when the app is unavailable, Plan, approval, agent and cron
+server is down, and, when the app is unavailable, Plan, agent and cron
 commands. `health`, `status` and `doctor` need the running server.
 
 Documented commands (ADR 0006) share one contract catalog in
@@ -362,7 +361,7 @@ when that backend is not qualified. A domain reaches its own task's commands
 only through the task channel it inherits at fd 3; no task credential is placed
 in its environment or arguments.
 
-Every invocation, execution, script call, artifact, approval,
+Every invocation, execution, script call, artifact,
 reconciliation, task lifecycle and verification change appends a
 cursor-ordered `command_events` row in the same transaction, and projects
 `command`, `script`, `process` and `verification` Spans under the run's
@@ -380,9 +379,8 @@ Operators should not need terminal-only knowledge for normal administration.
 
 - The master switch (kill switch) is durable, stops autonomous work and the
   confined execution domains, and can be set from the CLI with the server down.
-- Tool calls and shell commands run without asking. Agents ask the user only through
-  `request_user_input`, which appears as a card in the chat; command approvals are the
-  one other gate (ADR 0016).
+- Tool calls, shell commands and command tasks run without asking. Agents ask the user
+  only through `request_user_input`, which appears as a card in the chat (ADR 0016).
 - Each agent has a tool scope; Main-only tools and tools blocked for Project teams
   are not delegated.
 - Daily USD caps, global and per Project, apply to priced API-key calls (ADR 0015).

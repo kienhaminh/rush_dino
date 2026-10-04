@@ -220,8 +220,7 @@ async fn call(
 }
 
 /// Settles the host calls a script left pending when its host went away,
-/// each from its own invocation receipt or pending approval. Nothing is
-/// admitted again.
+/// each from its own invocation receipt. Nothing is admitted again.
 pub(crate) async fn reconcile_calls(
     pool: &SqlitePool,
     execution_id: &str,
@@ -241,14 +240,6 @@ pub(crate) async fn reconcile_calls(
         .bind(task_id)
         .bind(&request_id)
         .fetch_optional(pool)
-        .await?;
-        let awaiting: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM command_approvals WHERE task_id = ? AND request_id = ? \
-             AND state = 'pending')",
-        )
-        .bind(task_id)
-        .bind(&request_id)
-        .fetch_one(pool)
         .await?;
         let receipt = invocation
             .as_ref()
@@ -273,12 +264,6 @@ pub(crate) async fn reconcile_calls(
                 None,
                 None,
                 "interrupted_without_receipt",
-            ),
-            (None, None) if awaiting => (
-                "awaiting_approval".to_owned(),
-                None,
-                None,
-                "pending_approval",
             ),
             (None, None) => ("not_admitted".to_owned(), None, None, "never_admitted"),
         };

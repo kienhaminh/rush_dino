@@ -213,9 +213,6 @@ pub struct CommandsConfig {
     pub task_artifact_max_bytes: u64,
     /// Larger result data is stored as a task artifact.
     pub inline_result_max_bytes: usize,
-    /// How long a command approval waits for the operator, capped by the
-    /// task deadline.
-    pub approval_ttl_secs: u64,
     pub process: ProcessConfig,
     /// Home folder `machine.*` measures and cleans; defaults to the user's home.
     pub machine_home: Option<PathBuf>,
@@ -229,7 +226,6 @@ impl Default for CommandsConfig {
             artifact_max_bytes: 20 << 20,
             task_artifact_max_bytes: 200 << 20,
             inline_result_max_bytes: 32 << 10,
-            approval_ttl_secs: 15 * 60,
             process: ProcessConfig::default(),
             machine_home: None,
             machine_scan_root: None,

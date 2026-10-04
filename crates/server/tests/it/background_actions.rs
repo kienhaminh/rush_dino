@@ -64,8 +64,8 @@ async fn wait_for_run(h: &ToolHarness, id: &str) -> Value {
 async fn wait_for_input(h: &ToolHarness, run_id: &str) -> Value {
     tokio::time::timeout(Duration::from_secs(15), async {
         loop {
-            let approvals = h.api.get("/api/approvals").await;
-            if let Some(input) = approvals["inputs"]
+            let questions = h.api.get("/api/input-requests").await;
+            if let Some(input) = questions["items"]
                 .as_array()
                 .and_then(|items| items.iter().find(|item| item["runId"] == run_id).cloned())
             {
@@ -75,7 +75,7 @@ async fn wait_for_input(h: &ToolHarness, run_id: &str) -> Value {
         }
     })
     .await
-    .expect("run input appears in central approvals")
+    .expect("run input appears in the waiting questions")
 }
 
 async fn wait_for_output(h: &ToolHarness, conversation_id: &str, output: &str) -> Value {
@@ -476,8 +476,8 @@ async fn paused_project_action_is_visible_to_operator_without_main_receipts() {
         before_resolution["messages"], main_before["messages"],
         "paused action leaked prompt or acknowledgement to Main"
     );
-    let approvals = h.api.get("/api/approvals").await;
-    assert!(approvals["inputs"]
+    let questions = h.api.get("/api/input-requests").await;
+    assert!(questions["items"]
         .as_array()
         .unwrap()
         .iter()

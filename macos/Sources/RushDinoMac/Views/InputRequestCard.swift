@@ -1,7 +1,7 @@
 import RushDinoCore
 import SwiftUI
 
-/// Structured input request: the quiet sibling of the approval gate.
+/// Structured input request, a form the agent asks the user to fill in.
 /// Submits values to `POST /api/input-requests/:id`.
 struct InputRequestCard: View {
     let request: InputRequest

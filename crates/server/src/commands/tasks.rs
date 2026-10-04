@@ -61,8 +61,6 @@ pub struct TaskBinding {
     pub run_id: String,
     pub grant: Grant,
     pub grant_version: i64,
-    /// Granted capabilities whose non-observation uses wait for approval.
-    pub approval_required: Vec<String>,
     pub catalog_hash: String,
 }
 
@@ -71,8 +69,7 @@ pub(crate) enum Begin {
     Replay(Box<CommandResult>),
 }
 
-/// One invocation to record; `release` is the operator approval whose
-/// pending-to-released transition commits with it.
+/// One invocation to record.
 pub(crate) struct NewInvocation<'a> {
     pub task_id: &'a str,
     pub request_id: &'a str,
@@ -80,18 +77,8 @@ pub(crate) struct NewInvocation<'a> {
     pub digest: &'a str,
     pub principal: &'a str,
     pub reserve: bool,
-    pub release: Option<Release<'a>>,
     /// The trace and parent span the caller runs under, if it carries one.
     pub trace: Option<(&'a str, &'a str)>,
-}
-
-pub(crate) struct Release<'a> {
-    pub approval_id: &'a str,
-    pub invocation_id: &'a str,
-    pub expected_version: i64,
-    pub grant_version: i64,
-    pub decided_by: &'a str,
-    pub resolve_request_id: &'a str,
 }
 
 pub(crate) fn now() -> String {
@@ -115,7 +102,7 @@ pub(crate) fn inactive(task_id: &str, state: &str) -> CommandError {
 }
 
 const BINDING: &str = "SELECT t.id, t.project_id, t.conversation_id, t.run_id, t.catalog_hash, \
-     g.capabilities, g.version AS grant_version, g.approval_required \
+     g.capabilities, g.version AS grant_version \
      FROM command_tasks t JOIN command_task_grants g ON g.task_id = t.id";
 
 fn binding(row: &sqlx::sqlite::SqliteRow) -> Result<TaskBinding, sqlx::Error> {
@@ -128,8 +115,6 @@ fn binding(row: &sqlx::sqlite::SqliteRow) -> Result<TaskBinding, sqlx::Error> {
         run_id: row.try_get("run_id")?,
         grant: Grant::new(capabilities),
         grant_version: row.try_get("grant_version")?,
-        approval_required: serde_json::from_str(&row.try_get::<String, _>("approval_required")?)
-            .unwrap_or_default(),
         catalog_hash: row.try_get("catalog_hash")?,
     })
 }
@@ -449,7 +434,7 @@ impl TaskStore {
 
     pub(crate) async fn snapshot(&self, task_id: &str) -> Result<Value, CommandError> {
         let row = sqlx::query(
-            "SELECT t.*, g.capabilities, g.approval_required, g.version AS grant_version, \
+            "SELECT t.*, g.capabilities, g.version AS grant_version, \
              (SELECT COALESCE(SUM(CASE WHEN status = 'released' THEN 0 \
                 WHEN prompt_tokens IS NOT NULL THEN prompt_tokens + completion_tokens \
                 ELSE estimated_tokens END), 0) \
@@ -462,8 +447,6 @@ impl TaskStore {
         .map_err(store_error)?;
         let capabilities: Value =
             serde_json::from_str(&row.get::<String, _>("capabilities")).unwrap_or_default();
-        let approval_required: Value =
-            serde_json::from_str(&row.get::<String, _>("approval_required")).unwrap_or_default();
         let metered_as_task = row.get::<String, _>("admitted_by") == "operator";
         let standing = self.standing(task_id).await?;
         let interruption = standing
@@ -496,7 +479,6 @@ impl TaskStore {
             },
             "grant": {
                 "capabilities": capabilities,
-                "approvalRequired": approval_required,
                 "version": row.get::<i64, _>("grant_version"),
             },
             "checks": {
@@ -526,7 +508,6 @@ impl TaskStore {
             digest,
             principal,
             reserve,
-            release,
             trace,
         } = new;
         let started = std::time::Instant::now();
@@ -577,7 +558,7 @@ impl TaskStore {
                 tokio::time::sleep(Duration::from_millis(20)).await;
                 continue;
             }
-            if reserve || release.is_some() {
+            if reserve {
                 let state: String =
                     sqlx::query_scalar("SELECT state FROM command_tasks WHERE id = ?")
                         .bind(task_id)
@@ -619,37 +600,7 @@ impl TaskStore {
                     "deadlineAt": row.get::<String, _>("deadline_at"),
                 })));
             }
-            if let Some(release) = &release {
-                let released = sqlx::query(
-                    "UPDATE command_approvals SET state = 'released', version = version + 1, \
-                     decided_by = ?, decided_at = ?, released_at = ?, resolve_request_id = ?, \
-                     updated_at = ? WHERE id = ? AND state = 'pending' AND version = ? \
-                     AND (SELECT version FROM command_task_grants WHERE task_id = ?) = ?",
-                )
-                .bind(release.decided_by)
-                .bind(now())
-                .bind(now())
-                .bind(release.resolve_request_id)
-                .bind(now())
-                .bind(release.approval_id)
-                .bind(release.expected_version)
-                .bind(task_id)
-                .bind(release.grant_version)
-                .execute(&mut *tx)
-                .await
-                .map_err(store_error)?
-                .rows_affected();
-                if released == 0 {
-                    return Err(super::approvals::stale(
-                        release.approval_id,
-                        "the approval changed before it could be released",
-                    ));
-                }
-            }
-            let invocation = release.as_ref().map_or_else(
-                || uuid::Uuid::new_v4().to_string(),
-                |release| release.invocation_id.to_owned(),
-            );
+            let invocation = uuid::Uuid::new_v4().to_string();
             sqlx::query(
                 "INSERT INTO command_invocations (task_id, request_id, invocation_id, command_id, \
                  contract_version, payload_digest, principal, state, created_at, trace_id, \

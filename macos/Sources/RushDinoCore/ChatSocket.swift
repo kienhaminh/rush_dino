@@ -8,8 +8,6 @@ public enum ChatSocketEvent: Sendable, Equatable {
     /// The live assistant reply restarted; drop the partial text.
     case reset
     case tool(ToolStep, runId: String?)
-    /// A persisted command approval changed; reload the pending approvals.
-    case commandApprovalChanged(approvalId: String)
     /// A command task has persisted events after `cursor`; fetch them.
     case commandEvent(taskId: String, cursor: Int)
     case inputRequest(InputRequest)
@@ -154,8 +152,6 @@ public final class ChatSocket: @unchecked Sendable {
                 state: failed ? .failed : .done
             )
             return .tool(step, runId: runId)
-        case "command_approval":
-            return payload["approval_id"]?.stringValue.map(ChatSocketEvent.commandApprovalChanged)
         case "command_event":
             guard let taskId = payload["task_id"]?.stringValue,
                   let cursor = payload["cursor"]?.intValue else { return nil }
