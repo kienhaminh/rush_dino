@@ -10,7 +10,7 @@ public enum ChatSocketEvent: Sendable, Equatable {
     case tool(ToolStep, runId: String?)
     case approval(PendingApproval)
     case approvalResolved(requestId: String)
-    /// A persisted command approval changed; reload the Decisions queue.
+    /// A persisted command approval changed; reload the pending approvals.
     case commandApprovalChanged(approvalId: String)
     /// A command task has persisted events after `cursor`; fetch them.
     case commandEvent(taskId: String, cursor: Int)

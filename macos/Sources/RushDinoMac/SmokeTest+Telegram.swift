@@ -5,7 +5,7 @@ import RushDinoCore
 func telegramRoundTrip(_ api: APIClient) async throws {
     let decisions = try await api.getJSON("/api/approvals")
     guard decisions["inputs"]?.arrayValue != nil else {
-        throw APIError(message: "telegram: Decisions input queue is missing")
+        throw APIError(message: "telegram: pending input queue is missing")
     }
     let ids: [Int64] = [123_456_789, 987_654_321]
     let groupIDs: [Int64] = [-1_001_234_567_890, -1_009_876_543_210]
@@ -116,7 +116,7 @@ private func telegramSelectionIsolation(_ api: APIClient) async throws {
           store.decisionCount == 2,
           store.decisionInputRequests.first(where: { $0.requestId == "telegram-input" })
             .map({ store.decisionSource($0.conversationId) }) == "This chat" else {
-        throw APIError(message: "telegram: selecting a channel changed desktop chat state or hid Decisions")
+        throw APIError(message: "telegram: selecting a channel changed desktop chat state or hid pending requests")
     }
 
     store.api = api

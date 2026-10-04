@@ -65,7 +65,7 @@ enum ProjectFixtures {
           {"id": "r2", "conversationId": "c2", "kind": "assistant", "state": "running", "title": "Prepare the release checklist and macOS appearance review",
            "createdAt": "\(ago(minutes: 12))", "taskId": "t2",
            "executions": {"total": 4, "running": 2, "failed": 0, "unknown": 0, "cleanupUnconfirmed": 0}},
-          {"id": "r3", "conversationId": "c2", "kind": "assistant", "state": "completed", "title": "Keep the chat and Decisions panel clear",
+          {"id": "r3", "conversationId": "c2", "kind": "assistant", "state": "completed", "title": "Keep the chat clear of stale requests",
            "createdAt": "\(ago(minutes: 40))", "completedAt": "\(ago(minutes: 40, plus: 1.4))", "traceId": "tr3"},
           {"id": "r4", "conversationId": "c2", "kind": "assistant", "state": "completed", "title": "Compare release checklist",
            "createdAt": "\(ago(minutes: 60))", "completedAt": "\(ago(minutes: 60, plus: 4.2))", "traceId": "tr4"},

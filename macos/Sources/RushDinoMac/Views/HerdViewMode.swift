@@ -13,6 +13,7 @@ enum HerdViewMode: String, CaseIterable, Identifiable {
 /// Icon-only Grid / List switch: a `fill` track with a `surface` pill under the chosen mode.
 struct HerdViewModePicker: View {
     @Binding var selection: HerdViewMode
+    var label = "Agents view mode"
 
     var body: some View {
         HStack(spacing: 1) {
@@ -43,6 +44,6 @@ struct HerdViewModePicker: View {
         .padding(2)
         .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Agents view mode")
+        .accessibilityLabel(label)
     }
 }

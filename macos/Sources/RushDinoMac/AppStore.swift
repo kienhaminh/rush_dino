@@ -104,14 +104,16 @@ final class AppStore {
     /// Drives the "New Chat" confirmation, from the toolbar or ⌘N.
     var confirmingNewChat = false
     var chatBusy = false
-    /// Server-wide pending approvals, shown in the Decisions panel.
+    /// Server-wide pending approvals, shown inline in the chat.
     var approvalQueue: [ApprovalQueueItem] = []
     var commandApprovals: [CommandApproval] = []
-    var decisionsVisible = true
+    var dinoPanelVisible = true
     @ObservationIgnored var decisionsPollingTask: Task<Void, Never>?
 
     var pendingApprovals: [PendingApproval] = []
     var pendingInputRequests: [InputRequest] = []
+    /// Questions answered or skipped this session, kept in the transcript as one line each.
+    var answeredQuestions: [AnsweredQuestion] = []
     /// Input requests advertised by the server-wide decisions queue.
     var inputRequestQueue: [InputRequest] = []
     var latestMetrics: ConversationMetrics?
@@ -119,6 +121,13 @@ final class AppStore {
     var resources: [Destination: JSONValue] = [:]
     /// Uncommitted Brain edits survive navigation between workspace sections.
     var brainDrafts: [String: String] = [:]
+    /// Dino's own files, listed in the settings panel.
+    var dinoFiles: [DinoFile] = []
+    /// The file open in the view-or-edit sheet.
+    var dinoFileTarget: DinoFile.Kind?
+    var skills: [SkillRecord] = []
+    var skillsLoaded = false
+    var skillsError: String?
     var settings: SettingsData?
     /// A settings mutation is in flight; controls are disabled meanwhile.
     var settingsBusy = false
@@ -605,16 +614,22 @@ final class AppStore {
         }
     }
 
-    /// Answer a structured input request; `values == nil` cancels it.
-    func resolveInputRequest(_ requestId: String, values: [String: JSONValue]?) {
+    /// Answer a structured input request; `values == nil` cancels it. `answer` is the one-line
+    /// summary the transcript keeps of a submitted question.
+    func resolveInputRequest(_ request: InputRequest, values: [String: JSONValue]?, answer: String? = nil) {
         guard let api else { return }
         var body: [String: JSONValue] = ["status": .string(values == nil ? "cancelled" : "submitted")]
         if let values { body["values"] = .object(values) }
+        let anchor = messages.last?.id
         Task {
             do {
-                try await api.postJSON("/api/input-requests/\(requestId)", body: .object(body))
-                pendingInputRequests.removeAll { $0.requestId == requestId }
-                inputRequestQueue.removeAll { $0.requestId == requestId }
+                try await api.postJSON("/api/input-requests/\(request.requestId)", body: .object(body))
+                pendingInputRequests.removeAll { $0.requestId == request.requestId }
+                inputRequestQueue.removeAll { $0.requestId == request.requestId }
+                answeredQuestions.append(AnsweredQuestion(
+                    id: request.requestId, title: request.spec.title, answer: values == nil ? nil : answer,
+                    skipped: values == nil, conversationId: request.conversationId, afterMessageID: anchor
+                ))
             } catch {
                 self.error = error.localizedDescription
             }

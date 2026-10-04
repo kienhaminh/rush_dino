@@ -1,7 +1,17 @@
 import Foundation
 import RushDinoCore
 
-/// One tool approval in the Decisions panel: from the server queue (any
+/// A question the operator answered or skipped; `afterMessageID` is where the transcript was then.
+struct AnsweredQuestion: Identifiable {
+    let id: String
+    let title: String
+    let answer: String?
+    let skipped: Bool
+    let conversationId: String?
+    let afterMessageID: String?
+}
+
+/// One tool approval waiting in the chat: from the server queue (any
 /// conversation, resolved over REST) or only seen on this chat's socket so far.
 struct DecisionApproval: Identifiable {
     let requestId: String

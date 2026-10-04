@@ -1,7 +1,7 @@
 import RushDinoCore
 import SwiftUI
 
-/// A request on the Decisions panel: a grey card with a titled header and the actions at the foot.
+/// A request waiting in the chat: a grey card with a titled header and the actions at the foot.
 struct DecisionCard<Content: View>: View {
     let symbol: String
     let title: String
@@ -96,8 +96,7 @@ struct DecisionActions<Leading: View>: View {
     }
 }
 
-/// Pending tool approval in the Decisions panel: the one place where the agent asks the operator
-/// to trust it.
+/// Pending tool approval in the chat: where the agent asks the operator to trust it.
 struct ApprovalCard: View {
     let tool: String
     let arguments: JSONValue

@@ -127,7 +127,7 @@ private func chatControlsRoundTrip(_ api: APIClient) async throws {
     guard remaining == 0 else { throw APIError(message: "chat: new chat left \(remaining) messages") }
     print("smoke: chat new-chat reset ok")
 
-    // The Decisions panel reads the server-wide approval queue.
+    // The chat's approval cards read the server-wide approval queue.
     let pending = try await api.getJSON("/api/approvals")["pending"] ?? .null
     let queue = try JSONDecoder().decode([ApprovalQueueItem].self, from: JSONEncoder().encode(pending))
     print("smoke: decisions queue ok (\(queue.count) pending)")
@@ -189,7 +189,7 @@ private func projectPmRoundTrip(_ api: APIClient) async throws {
     print("smoke: Project PM assignment and Main routing ok")
 }
 
-/// Decisions: a task write that needs approval is listed with its
+/// Approvals: a task write that needs approval is listed with its
 /// workspace and expiry, and the card's resolve envelope releases it once.
 private func commandApprovalRoundTrip(_ api: APIClient) async throws {
     let folder = FileManager.default.temporaryDirectory

@@ -16,6 +16,7 @@ struct PageScaffold<Leading: View, Content: View>: View {
     /// The subtitle names the thing on the page (a plan, an experiment) rather than describing it.
     var subtitleIsName = false
     var showsStatus = true
+    var showsBreadcrumb = true
     @ViewBuilder var leading: Leading
     @ViewBuilder var content: Content
 
@@ -39,7 +40,9 @@ struct PageScaffold<Leading: View, Content: View>: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Breadcrumb(symbol: symbol, title: title, subtitle: subtitle, subtitleIsName: subtitleIsName)
+            if showsBreadcrumb {
+                Breadcrumb(symbol: symbol, title: title, subtitle: subtitle, subtitleIsName: subtitleIsName)
+            }
             leading
             Spacer(minLength: 12)
             if showsStatus {
@@ -56,11 +59,11 @@ struct PageScaffold<Leading: View, Content: View>: View {
 extension PageScaffold where Leading == EmptyView {
     init(
         store: AppStore, symbol: String, title: String, subtitle: String? = nil, subtitleIsName: Bool = false,
-        showsStatus: Bool = true, @ViewBuilder content: () -> Content
+        showsStatus: Bool = true, showsBreadcrumb: Bool = true, @ViewBuilder content: () -> Content
     ) {
         self.init(
             store: store, symbol: symbol, title: title, subtitle: subtitle, subtitleIsName: subtitleIsName,
-            showsStatus: showsStatus, leading: { EmptyView() }, content: content
+            showsStatus: showsStatus, showsBreadcrumb: showsBreadcrumb, leading: { EmptyView() }, content: content
         )
     }
 }
@@ -92,16 +95,17 @@ struct Breadcrumb: View {
     }
 }
 
-/// Right side of a page header: today's spend, the master switch and the Decisions toggle.
+/// Right side of a page header: today's spend, the master switch, and on the chat pages the Dino settings
+/// toggle (the panel shows the spend there).
 struct HeaderStatus: View {
     @Bindable var store: AppStore
 
     var body: some View {
         HStack(spacing: 4) {
-            if store.limitsToday?.global != nil { SpendIndicator(store: store) }
+            if !store.showsChat, store.limitsToday?.global != nil { SpendIndicator(store: store) }
             MasterSwitchButton(store: store)
             BackgroundWorkToggle(store: store)
-            DecisionsToggle(store: store)
+            if store.showsChat { DinoPanelToggle(store: store) }
         }
     }
 }

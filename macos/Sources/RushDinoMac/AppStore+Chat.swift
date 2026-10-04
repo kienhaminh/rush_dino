@@ -105,6 +105,7 @@ extension AppStore {
             editedComposerProjectID = nil
             pendingApprovals = []
             pendingInputRequests = []
+            answeredQuestions.removeAll { $0.conversationId == nil || $0.conversationId == conversationID }
             stoppedMessageIDs = []
             latestMetrics = nil
             error = nil

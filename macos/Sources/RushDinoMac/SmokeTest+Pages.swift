@@ -47,6 +47,7 @@ func renderPages() throws {
     try renderLabScenes(output)
     try renderWorkspaceScenes(output)
     try renderOpsScenes(output)
+    try renderDinoScenes(output)
     try renderLaunch(output)
     print("smoke: page screenshots \(directory)")
 }
@@ -373,7 +374,7 @@ func channelMetricsScreenshotReport() throws -> ChannelMetricsResponse {
 }
 
 @MainActor
-private func seededStore() throws -> AppStore {
+func seededStore() throws -> AppStore {
     let store = AppStore()
     store.launching = false
     store.booted = true
@@ -383,7 +384,7 @@ private func seededStore() throws -> AppStore {
 }
 
 @MainActor
-private func seededChat() throws -> AppStore {
+func seededChat() throws -> AppStore {
     let store = try seededStore()
     store.selection = .workspace(.chat)
     store.messages = try SeedFixtures.messages()

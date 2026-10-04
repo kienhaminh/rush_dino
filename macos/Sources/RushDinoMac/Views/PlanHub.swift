@@ -136,13 +136,10 @@ struct PlanHub: View {
             if item.state == .waiting {
                 HStack(spacing: 10) {
                     Image(systemName: "hand.raised").font(.system(size: 12)).foregroundStyle(Theme.attentionFill)
-                    Text("This step is waiting for a decision from you.").font(.system(size: 12.5))
+                    Text("This step asked you a question in Chat.").font(.system(size: 12.5))
                     Spacer(minLength: 6)
-                    Button("Open Decisions") {
-                        store.openMainChat()
-                        store.decisionsVisible = true
-                    }
-                    .controlSize(.small)
+                    Button("Open Chat") { store.openMainChat() }
+                        .controlSize(.small)
                 }
                 .padding(.vertical, 9)
                 .padding(.leading, 12)

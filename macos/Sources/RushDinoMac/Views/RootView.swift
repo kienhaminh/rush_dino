@@ -105,7 +105,7 @@ struct RootView: View {
             return .systemAction
         })
         .animation(.easeInOut(duration: 0.2), value: store.sidebarVisible)
-        .animation(.easeInOut(duration: 0.2), value: store.decisionsVisible)
+        .animation(.easeInOut(duration: 0.2), value: store.dinoPanelVisible)
         .animation(.easeInOut(duration: 0.16), value: store.searchVisible)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.32), value: store.launching)
         .sheet(isPresented: $store.showingNewProjectSheet) {
@@ -141,6 +141,10 @@ struct RootView: View {
             BackgroundWorkSheet(store: store)
                 .hintHost()
         }
+        .sheet(item: $store.dinoFileTarget) { kind in
+            DinoFileSheet(store: store, kind: kind)
+                .hintHost()
+        }
         .environment(\.agentAvatars, store.agentAvatars)
         .environment(\.workingAgents, store.workingAgentIDs)
         .hintHost()
@@ -154,9 +158,9 @@ struct RootView: View {
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
-            if store.showsChat && store.decisionsVisible {
-                ResizablePanel(widths: widths, width: \.decisions, range: Self.panelWidthRange, edge: .leading) {
-                    DecisionsPanel(store: store)
+            if store.showsChat && store.dinoPanelVisible {
+                ResizablePanel(widths: widths, width: \.dinoPanel, range: Self.panelWidthRange, edge: .leading) {
+                    DinoSettingsPanel(store: store)
                 }
                 .transition(.move(edge: .trailing))
             }
@@ -195,6 +199,8 @@ struct RootView: View {
             PlansView(store: store)
         case .workspace(.agents):
             AgentsView(store: store)
+        case .workspace(.skills):
+            SkillsView(store: store)
         case .workspace(.learning):
             page(Destination.learning.symbol, Destination.learning.title) { SystemLearningView(store: store) }
         case .workspace(.experiments):
@@ -219,22 +225,28 @@ struct RootView: View {
     }
 
     private var chat: some View {
-        let title = store.selectedConversation?.title.flatMap { $0.isEmpty ? nil : $0 }
-        return page(Destination.chat.symbol, Destination.chat.title, subtitle: title) { ChatView(store: store) }
+        page(Destination.chat.symbol, Mascot.name, showsBreadcrumb: false) { ChatView(store: store) }
+            .overlay(alignment: .top) {
+                if !store.messages.isEmpty {
+                    ChatMascotBadge()
+                        .padding(.top, 2)
+                        .allowsHitTesting(false)
+                }
+            }
     }
 
     private func page<Content: View>(
         _ symbol: String, _ title: String, subtitle: String? = nil, isName: Bool = false, showsStatus: Bool = true,
-        @ViewBuilder content: () -> Content
+        showsBreadcrumb: Bool = true, @ViewBuilder content: () -> Content
     ) -> some View {
-        PageScaffold(store: store, symbol: symbol, title: title, subtitle: subtitle, subtitleIsName: isName, showsStatus: showsStatus, content: content)
+        PageScaffold(store: store, symbol: symbol, title: title, subtitle: subtitle, subtitleIsName: isName, showsStatus: showsStatus, showsBreadcrumb: showsBreadcrumb, content: content)
     }
 }
 
 @Observable
 private final class PanelWidths {
     var sidebar: CGFloat = 240
-    var decisions: CGFloat = 300
+    var dinoPanel: CGFloat = 300
 }
 
 /// Fixed-width side panel with a resize handle on `edge`.
