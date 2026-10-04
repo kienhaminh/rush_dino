@@ -3,7 +3,7 @@ import SwiftUI
 
 extension RootView {
     /// Height of a tab in a page header.
-    static let headerControlHeight: CGFloat = headerHeight - 2
+    static let headerControlHeight: CGFloat = 26
 }
 
 /// A page of the workspace: the header (breadcrumb on the left, status controls on the right), the
@@ -12,6 +12,7 @@ struct PageScaffold<Leading: View, Content: View>: View {
     @Bindable var store: AppStore
     let symbol: String
     let title: String
+    var showsTelegramLogo = false
     var subtitle: String?
     /// The subtitle names the thing on the page (a plan, an experiment) rather than describing it.
     var subtitleIsName = false
@@ -41,7 +42,7 @@ struct PageScaffold<Leading: View, Content: View>: View {
     private var header: some View {
         HStack(spacing: 8) {
             if showsBreadcrumb {
-                Breadcrumb(symbol: symbol, title: title, subtitle: subtitle, subtitleIsName: subtitleIsName)
+                Breadcrumb(symbol: symbol, title: title, showsTelegramLogo: showsTelegramLogo, subtitle: subtitle, subtitleIsName: subtitleIsName)
             }
             leading
             Spacer(minLength: 12)
@@ -58,11 +59,11 @@ struct PageScaffold<Leading: View, Content: View>: View {
 
 extension PageScaffold where Leading == EmptyView {
     init(
-        store: AppStore, symbol: String, title: String, subtitle: String? = nil, subtitleIsName: Bool = false,
+        store: AppStore, symbol: String, title: String, showsTelegramLogo: Bool = false, subtitle: String? = nil, subtitleIsName: Bool = false,
         showsStatus: Bool = true, showsBreadcrumb: Bool = true, @ViewBuilder content: () -> Content
     ) {
         self.init(
-            store: store, symbol: symbol, title: title, subtitle: subtitle, subtitleIsName: subtitleIsName,
+            store: store, symbol: symbol, title: title, showsTelegramLogo: showsTelegramLogo, subtitle: subtitle, subtitleIsName: subtitleIsName,
             showsStatus: showsStatus, showsBreadcrumb: showsBreadcrumb, leading: { EmptyView() }, content: content
         )
     }
@@ -71,14 +72,19 @@ extension PageScaffold where Leading == EmptyView {
 struct Breadcrumb: View {
     let symbol: String
     let title: String
+    var showsTelegramLogo = false
     var subtitle: String?
     var subtitleIsName = false
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: symbol)
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.icon)
+            if showsTelegramLogo {
+                TelegramLogo().frame(width: 14, height: 14)
+            } else {
+                Image(systemName: symbol)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.icon)
+            }
             Text(title)
                 .font(.system(size: Theme.secondary, weight: .semibold))
                 .lineLimit(1)
@@ -119,7 +125,7 @@ struct HeaderChip<Label: View>: View {
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(Theme.textMuted)
             .padding(.horizontal, 10)
-            .frame(height: 26)
+            .frame(height: RootView.headerControlHeight)
             .overlay(Capsule().strokeBorder(Theme.border))
             .contentShape(Capsule())
     }

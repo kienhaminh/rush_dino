@@ -61,15 +61,19 @@ private struct FlatButton: View {
 /// Quiet text or icon action: no face until hovered.
 struct GhostButtonStyle: ButtonStyle {
     var square = false
+    var iconSize: CGFloat?
+    var isSelected = false
 
     func makeBody(configuration: Configuration) -> some View {
-        GhostButton(configuration: configuration, square: square)
+        GhostButton(configuration: configuration, square: square, iconSize: iconSize, isSelected: isSelected)
     }
 }
 
 private struct GhostButton: View {
     let configuration: ButtonStyleConfiguration
     let square: Bool
+    let iconSize: CGFloat?
+    let isSelected: Bool
 
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.controlSize) private var controlSize
@@ -86,9 +90,9 @@ private struct GhostButton: View {
         configuration.label
             .font(.system(size: metrics.font, weight: .medium))
             .lineLimit(1)
-            .foregroundStyle(labelColor(hovered: hovered || pressed))
+            .foregroundStyle(labelColor(hovered: hovered || pressed || isSelected))
             .padding(.horizontal, square ? 0 : metrics.padding * 0.8)
-            .frame(minWidth: square ? metrics.height : nil, minHeight: metrics.height)
+            .frame(minWidth: square ? iconSize ?? metrics.height : nil, minHeight: iconSize ?? metrics.height)
             .background(configuration.quietFace(hovered: hovered, pressed: pressed), in: shape)
             .focusRing(isFocused || preview == .focused, radius: metrics.radius)
             .opacity(isEnabled ? 1 : 0.45)
@@ -206,6 +210,7 @@ extension ButtonStyle where Self == FlatButtonStyle {
 extension ButtonStyle where Self == GhostButtonStyle {
     static var ghost: GhostButtonStyle { GhostButtonStyle() }
     static var icon: GhostButtonStyle { GhostButtonStyle(square: true) }
+    static func icon(size: CGFloat) -> GhostButtonStyle { GhostButtonStyle(square: true, iconSize: size) }
 }
 
 extension ButtonStyle where Self == CircleButtonStyle {

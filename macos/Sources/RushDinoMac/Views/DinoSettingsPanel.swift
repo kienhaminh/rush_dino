@@ -55,7 +55,7 @@ struct DinoSettingsPanel: View {
         group("Model") {
             HStack(spacing: 8) {
                 if let profile = store.currentProfile {
-                    Text(profile.defaultModel)
+                    Text(store.isAutoModel ? "Auto" : profile.defaultModel)
                         .font(.system(size: 13.5, weight: .semibold))
                         .lineLimit(1)
                 } else {
@@ -67,7 +67,11 @@ struct DinoSettingsPanel: View {
                     .font(.system(size: 12.5))
             }
             .padding(.top, 6)
-            if let profile = store.currentProfile {
+            if store.autoModelUnavailable {
+                line("Auto needs a TypeSafe key; the default model runs instead")
+            } else if store.isAutoModel {
+                line("Jev picks a model for each message")
+            } else if let profile = store.currentProfile {
                 line("\(profile.providerTitle) · \(profile.name)")
             }
         }
@@ -174,10 +178,9 @@ struct DinoPanelToggle: View {
         Button { store.dinoPanelVisible.toggle() } label: {
             Image(systemName: "sidebar.right")
                 .font(.system(size: 14))
-                .frame(width: 28, height: 28)
+                .frame(width: 26, height: 26)
         }
-        .buttonStyle(.icon)
-        .foregroundStyle(store.dinoPanelVisible ? Theme.text : Theme.icon)
+        .buttonStyle(WindowNavigationButtonStyle(isSelected: store.dinoPanelVisible))
         .frame(width: RootView.headerHeight, height: RootView.headerHeight)
         .help("Toggle \(Mascot.name) settings (⌥⌘0)")
         .accessibilityLabel("\(Mascot.name) settings")

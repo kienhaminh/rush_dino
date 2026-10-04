@@ -24,9 +24,9 @@ struct NewProjectSheet: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Theme.textMuted)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.icon)
+                .controlSize(.mini)
                 .hoverHint("Close")
             }
             .padding(.horizontal, 20)
@@ -178,9 +178,9 @@ struct EditProjectSheet: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Theme.textMuted)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.icon)
+                .controlSize(.mini)
                 .hoverHint("Close")
             }
             .padding(.horizontal, 20)
@@ -373,9 +373,9 @@ struct LinkPlanSheet: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Theme.textMuted)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.icon)
+                .controlSize(.mini)
                 .hoverHint("Close")
             }
             .padding(.horizontal, 20)
@@ -391,9 +391,9 @@ struct LinkPlanSheet: View {
                 if !query.isEmpty {
                     Button { query = "" } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(Theme.textMuted)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.icon)
+                    .controlSize(.mini)
                     .hoverHint("Clear")
                 }
             }

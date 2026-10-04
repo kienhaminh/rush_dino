@@ -1,0 +1,28 @@
+# Tech debt
+
+Gaps we shipped with on purpose. Each entry says what is missing, why it matters and how to close it; delete the entry when it is fixed.
+
+## Shell safety (ADR 0017, 0018)
+
+- **The Jev risk bars rest on a small sample.** `JEV_RISK` (0.5) and `JEV_RISK_FLAGGED` (0.3) in `crates/agent/src/danger.rs` were measured with the real Jev on 33 commands: everyday ones scored 0.11 or less, dangerous ones 0.95 or more, and ten borderline ones spread from 0.05 to 0.96. Re-run `TYPESAFE_API_KEY=... cargo test -p rushdino-agent --test it jev_calibration::` when the question, the bars or Jev's model change, read `target/tmp/jev_calibration.json`, and add cases from real traffic (scores are logged at `info` with the redacted command).
+- **Every command that is not plainly read-only waits up to two seconds for Jev** and is sent, redacted and cut to 4000 bytes, to TypeSafe. Redaction covers known secrets and common secret shapes only. Ideas: a wider `shell_danger::plain` list, caching a verdict per command, starting the call while the model is still streaming.
+- **The detector is a heuristic.** `shell_danger.rs` is a denylist plus a short read-only allowlist. A dangerous command it does not recognise, and Jev rates safe or cannot judge, runs. Without a TypeSafe key nothing else judges it. `SENSITIVE` also flags a project's own `.npmrc` or `.env`, which then asks.
+- **What the fence does not stop.** `bash` and the coding agent can still read secrets outside the runtime home (`~/.ssh`), send data over the network, and delete inside the workspace or a linked folder. Closing the first two means a read denylist (breaks git over SSH) or a network policy (breaks `git push`, `npm install`).
+- **Package caches outside `HOME_CACHES` fail on their first write** (`go`, `pnpm`, `gradle`, ...) until `crates/agent/src/seatbelt.rs` names them.
+- **SwiftPM fails inside the fence** (`sandbox_apply: Operation not permitted`) and needs `--disable-sandbox`. `bash` appends a note; Claude Code gets none, so only the `coding_agent` description tells the model.
+- **The coding-agent fence was checked by hand with the real Claude Code.** The repository test drives a fake `claude`; a real-CLI test needs an account.
+- **Project folders are not validated when they are registered.** `POST /api/projects` and the folder route store the path as given; `coding_agents::writable_folder` rejects an unsafe one only when a shell or coding agent uses it, so a rejected folder still looks registered.
+- **`bash_sandbox` writes to the real home.** It creates `rushdino-sandbox-*` directories and, if the fence fails, `~/.rushdino-sandbox-probe`, because the server reads the user's `$HOME` and a checkout under a hidden directory (`.worktrees`) is refused as a project folder. Let the test pass the home to the server instead.
+
+## Model selection (ADR 0019)
+
+- **Auto adds up to two seconds to each Main chat message.** Jev's tier choice was checked on four messages with the real API (greetings to `fast`/`low`, hard tasks to `deep`/`high`); how it splits the middle between `balanced` and the ends is unmeasured. Add cases to `jev_calibration::jev_routes_easy_and_hard_messages_to_different_tiers` and read `jev_routing.json`.
+- **Auto covers Main's chat turns only**, not Project PM inbox turns, Plan nodes or Agents with a pinned model or tier.
+- **The routing block is written twice** in `engine_assistant_runs.rs` (`submit_http_run` and `submit_ws_run`) and the two copies differ in their fallbacks. Extract one helper.
+- **The missing-key warning is untested in the app.** `hasTypeSafeKey` is compiled but no test or smoke step asserts the picker or the panel text.
+
+## Tests and tooling
+
+- **Flaky under a full parallel run.** `spend_cap::global_daily_cap_pauses_plans_skips_cron_and_warns_interactive_turns` and the CLI tests `desktop_traces::desktop_inspects_nested_executions_and_their_evidence` and `execution_recovery::interrupted_executions_recover_and_reconcile_without_replay` each failed once on a loaded machine and pass alone.
+- **`jev_memory` sets `TYPESAFE_ENDPOINT` on the test process**, against the rule in `AGENTS.md`. Move it to `start_server_with_env`, as `jev_shell` and `model_routing` do.
+- **The window-chrome smoke is outside the gate.** `RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR` runs `windowChromeRoundTrip`, which opens a real window and takes focus, so `./scripts/build-and-run.sh smoke` does not run it.

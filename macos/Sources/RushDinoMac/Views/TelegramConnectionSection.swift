@@ -270,8 +270,8 @@ struct TelegramConnectionSection: View {
         } label: {
             Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).frame(width: 28, height: 24)
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(Theme.textSubtle)
+        .buttonStyle(.icon)
+        .controlSize(.small)
         .accessibilityLabel(label)
     }
 

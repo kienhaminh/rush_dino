@@ -2,6 +2,10 @@ import AppKit
 import RushDinoCore
 import SwiftUI
 
+enum WorkspaceInput: Hashable {
+    case composer, search
+}
+
 /// Top-level window content: a flush sidebar (not the floating glass
 /// split-view column) beside the detail area, with an error banner.
 ///
@@ -10,6 +14,7 @@ import SwiftUI
 struct RootView: View {
     @Bindable var store: AppStore
     @State private var widths = PanelWidths()
+    @FocusState private var inputFocus: WorkspaceInput?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("floatingChatEnabled") private var floatingChatEnabled = true
 
@@ -17,9 +22,10 @@ struct RootView: View {
     private static let panelWidthRange: ClosedRange<CGFloat> = 260...640
     /// Height of the title-bar band; traffic lights sit inside it.
     static let titleBarHeight: CGFloat = 44
+    static let windowCornerRadius: CGFloat = 16
     /// Gap between the content panel and the window edge.
     static let panelInset: CGFloat = 4
-    private static let panelCornerRadius: CGFloat = 16
+    private static let panelCornerRadius: CGFloat = 12
     /// Header inside the content panel: the band less the panel's inset above and
     /// below, so its controls sit on the traffic lights' line.
     static let headerHeight: CGFloat = titleBarHeight - 2 * panelInset
@@ -50,6 +56,17 @@ struct RootView: View {
         .background(Theme.chrome.ignoresSafeArea())
         .ignoresSafeArea()
         .background(WindowConfigurator())
+        .overlay(alignment: .topLeading) {
+            if !store.launching {
+                TitleBarHosted(content: HStack(spacing: 6) {
+                    SidebarToggle(store: store)
+                    if !store.sidebarVisible { SearchToggle(store: store) }
+                })
+                .fixedSize()
+                .padding(.leading, store.sidebarVisible ? widths.sidebar - 44 : 88)
+                .padding(.top, 9)
+            }
+        }
         .overlay {
             if store.searchVisible {
                 GeometryReader { geometry in
@@ -57,7 +74,7 @@ struct RootView: View {
                         Color.black.opacity(0.55)
                             .ignoresSafeArea()
                             .onTapGesture { store.searchVisible = false }
-                        SearchView(store: store)
+                        SearchView(store: store, focused: $inputFocus)
                             .frame(width: min(640, geometry.size.width - 40))
                             .padding(.top, min(110, geometry.size.height * 0.12))
                     }
@@ -73,24 +90,17 @@ struct RootView: View {
                     .transition(.opacity)
             }
         }
-        .toolbar {
-            if !store.launching {
-                ToolbarItem(placement: .navigation) {
-                    HStack(spacing: 14) {
-                        SidebarToggle(store: store)
-                        if !store.sidebarVisible { SearchToggle(store: store) }
-                    }
-                }
-                .sharedBackgroundVisibility(.hidden)
-            }
+        .overlay(alignment: .topLeading) {
+            WindowControls()
+                .frame(width: 52, height: 12)
+                .padding(.leading, 14)
+                .padding(.top, 16)
         }
         .confirmationDialog("Start a new chat?", isPresented: $store.confirmingNewChat) {
             Button("Start New Chat", role: .destructive) { store.startNewChat() }
         } message: {
             Text("This clears the current conversation and its run history. It cannot be undone.")
         }
-        .toolbar(removing: .title)
-        .toolbarBackground(.hidden, for: .windowToolbar)
         .tint(Theme.accent)
         .foregroundStyle(Theme.text)
         .environment(\.openURL, OpenURLAction { url in
@@ -107,6 +117,9 @@ struct RootView: View {
         .animation(.easeInOut(duration: 0.2), value: store.sidebarVisible)
         .animation(.easeInOut(duration: 0.2), value: store.dinoPanelVisible)
         .animation(.easeInOut(duration: 0.16), value: store.searchVisible)
+        .onChange(of: store.searchVisible, initial: true) { _, _ in
+            DispatchQueue.main.async { inputFocus = store.searchVisible ? .search : .composer }
+        }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.32), value: store.launching)
         .sheet(isPresented: $store.showingNewProjectSheet) {
             NewProjectSheet(store: store, isPresented: $store.showingNewProjectSheet)
@@ -149,6 +162,8 @@ struct RootView: View {
         .environment(\.workingAgents, store.workingAgentIDs)
         .hintHost()
         .controlKit()
+        .clipShape(RoundedRectangle(cornerRadius: Self.windowCornerRadius))
+        .overlay(RoundedRectangle(cornerRadius: Self.windowCornerRadius).strokeBorder(Theme.border))
         .enableHotReload()
     }
 
@@ -183,9 +198,9 @@ struct RootView: View {
                 SettingsView(store: store)
             }
         case .telegramChannel:
-            page("paperplane", "Channels", subtitle: "Telegram", isName: true) { TelegramChannelView(store: store) }
+            page("paperplane", "Channels", showsTelegramLogo: true, subtitle: "Telegram", isName: true) { TelegramChannelView(store: store) }
         case .telegramConversation(let id):
-            page("paperplane", "Telegram", subtitle: store.conversations.first { $0.id == id }?.displayTitle, isName: true) {
+            page("paperplane", "Telegram", showsTelegramLogo: true, subtitle: store.conversations.first { $0.id == id }?.displayTitle, isName: true) {
                 TelegramConversationView(store: store, conversationID: id)
                     .id(id)
             }
@@ -225,7 +240,7 @@ struct RootView: View {
     }
 
     private var chat: some View {
-        page(Destination.chat.symbol, Mascot.name, showsBreadcrumb: false) { ChatView(store: store) }
+        page(Destination.chat.symbol, Mascot.name, showsBreadcrumb: false) { ChatView(store: store, focused: $inputFocus) }
             .overlay(alignment: .top) {
                 if !store.messages.isEmpty {
                     ChatMascotBadge()
@@ -236,10 +251,10 @@ struct RootView: View {
     }
 
     private func page<Content: View>(
-        _ symbol: String, _ title: String, subtitle: String? = nil, isName: Bool = false, showsStatus: Bool = true,
+        _ symbol: String, _ title: String, showsTelegramLogo: Bool = false, subtitle: String? = nil, isName: Bool = false, showsStatus: Bool = true,
         showsBreadcrumb: Bool = true, @ViewBuilder content: () -> Content
     ) -> some View {
-        PageScaffold(store: store, symbol: symbol, title: title, subtitle: subtitle, subtitleIsName: isName, showsStatus: showsStatus, showsBreadcrumb: showsBreadcrumb, content: content)
+        PageScaffold(store: store, symbol: symbol, title: title, showsTelegramLogo: showsTelegramLogo, subtitle: subtitle, subtitleIsName: isName, showsStatus: showsStatus, showsBreadcrumb: showsBreadcrumb, content: content)
     }
 }
 
@@ -341,9 +356,9 @@ struct SidebarToggle: View {
         } label: {
             Image(systemName: "sidebar.left")
                 .font(.system(size: 14))
-                .foregroundStyle(Theme.textMuted)
+                .offset(y: -0.5)
         }
-        .buttonStyle(.icon)
+        .buttonStyle(WindowNavigationButtonStyle())
         .help("Toggle Sidebar (⌃⌘S)")
     }
 }
@@ -357,30 +372,9 @@ struct SearchToggle: View {
         } label: {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 14))
-                .foregroundStyle(Theme.textMuted)
         }
-        .buttonStyle(.icon)
+        .buttonStyle(WindowNavigationButtonStyle())
         .help("Search (⌘K)")
-    }
-}
-
-/// Transparent 44pt title bar with content drawn
-/// underneath, so the sidebar runs flush to the top edge and the traffic
-/// lights sit centered in the header band.
-private struct WindowConfigurator: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { ConfiguringView() }
-
-    func updateNSView(_ nsView: NSView, context: Context) {}
-
-    /// Configures the window once the view is attached, so setup never
-    /// races window creation.
-    private final class ConfiguringView: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guard let window else { return }
-            window.titlebarAppearsTransparent = true
-            window.isMovableByWindowBackground = true
-        }
     }
 }
 

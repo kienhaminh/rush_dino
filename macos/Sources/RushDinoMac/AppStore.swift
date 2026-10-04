@@ -147,6 +147,13 @@ final class AppStore {
     var profilesLoading = false
     /// A profile switch is in flight; the picker is disabled meanwhile.
     var profileSwitchPending = false
+    var modelSelection: String = "manual"
+    var isAutoModel: Bool { modelSelection == "auto" }
+    /// Whether a TypeSafe key is set; nil until the credentials have loaded.
+    var hasTypeSafeKey: Bool?
+    /// Auto routes through Jev, which needs the key; without it the default model runs.
+    var autoModelUnavailable: Bool { isAutoModel && hasTypeSafeKey == false }
+    var currentThinkingLevel: String = "medium"
 
     var plans: [PlanSummary] = []
     var selectedPlanID: String?
@@ -397,7 +404,7 @@ final class AppStore {
 
         Task {
             do {
-                try await socket.sendChat(text, projectID: projectID)
+                try await socket.sendChat(text, thinkingMode: currentThinkingLevel, projectID: projectID)
             } catch {
                 guard selectedConversationID == conversationID else { return }
                 handle(.failure(error.localizedDescription))

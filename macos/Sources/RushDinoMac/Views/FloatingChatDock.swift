@@ -138,12 +138,11 @@ struct FloatingChatDock: View {
         } label: {
             Image(systemName: "bubble.left").font(.system(size: 18))
                 .frame(width: 48, height: 48)
-                .background(Theme.surface, in: Circle())
-                .overlay(Circle().strokeBorder(Theme.border))
-                .shadow(color: .black.opacity(0.12), radius: 14, y: 10)
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(Theme.text)
+        .buttonStyle(.circleGhost(diameter: 48))
+        .background(Theme.surface, in: Circle())
+        .overlay(Circle().strokeBorder(Theme.border))
+        .shadow(color: .black.opacity(0.12), radius: 14, y: 10)
         .accessibilityLabel("Open chat")
     }
 

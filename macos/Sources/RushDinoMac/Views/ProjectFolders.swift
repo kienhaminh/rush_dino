@@ -99,9 +99,9 @@ private struct FolderRow: View {
         Button(action: perform) {
             Image(systemName: symbol)
                 .font(.system(size: 11))
-                .foregroundStyle(Theme.textSubtle)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.icon(size: 14))
+        .controlSize(.mini)
         .hoverHint(help)
     }
 }

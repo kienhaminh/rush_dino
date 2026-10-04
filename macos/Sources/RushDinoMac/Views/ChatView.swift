@@ -8,13 +8,13 @@ import SwiftUI
 /// bubble on the left; a live run is a single status bubble.
 struct ChatView: View {
     @Bindable var store: AppStore
-    @FocusState private var composerFocused: Bool
+    var focused: FocusState<WorkspaceInput?>.Binding
 
     private var gutter: CGFloat { 24 }
 
     var body: some View {
         VStack(spacing: 0) {
-            ChatTranscriptView(store: store) { composerFocused = true }
+            ChatTranscriptView(store: store) { focused.wrappedValue = .composer }
             if store.conversationPendingChanges {
                 PendingChangesNotice(applying: store.epochRefreshPending) {
                     Task { await store.applyPendingChanges() }
@@ -23,7 +23,7 @@ struct ChatView: View {
                 .padding(.horizontal, gutter)
                 .padding(.bottom, 8)
             }
-            ComposerView(store: store, focused: $composerFocused)
+            ComposerView(store: store, focused: focused)
                 .padding(.horizontal, gutter)
                 .padding(.bottom, 16)
         }

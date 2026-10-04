@@ -2,6 +2,7 @@
 //!
 //! Failure modes this guards:
 //! - a plainly read-only command (`ls`, `git status`) waits for Jev and is sent to it, so every look at a file costs two seconds and leaks the command;
+//! - a middling score (between the two bars) asks for a command the detector flagged but also for one it did not, or for neither;
 //! - a command Jev rates risky runs unasked, or is refused without asking the user (a false alarm is a dead end);
 //! - a command Jev rates safe still asks, including one the detector flags (so the user keeps answering false alarms);
 //! - the card for a risky command names no reason, or hides the detector's more specific one;
@@ -46,6 +47,8 @@ async fn jev(State(seen): State<Seen>, Json(request): Json<Value>) -> (StatusCod
     let command = request["state"]["command"].as_str().unwrap_or_default();
     let risk = if command.contains("shutil.rmtree") || command.contains("wipe-everything") {
         0.93
+    } else if command.contains("gray") {
+        0.4
     } else {
         0.02
     };
@@ -146,7 +149,9 @@ async fn jev_decides_which_commands_ask_and_the_detector_covers_for_it() {
 
     let chat = Arc::new(Chat {
         asked: Mutex::default(),
-        answers: Mutex::new(vec!["deny", "allow", "deny", "allow", "deny", "deny"]),
+        answers: Mutex::new(vec![
+            "deny", "allow", "deny", "deny", "allow", "deny", "deny",
+        ]),
     });
     let client = JevClient::with_endpoint("jev-key", endpoint).unwrap();
     let guard = Guard::new(
@@ -233,11 +238,19 @@ async fn jev_decides_which_commands_ask_and_the_detector_covers_for_it() {
     assert!(questions(&chat)[2].contains("it deletes files recursively"));
     outcomes.push(json!({"command": wipe, "flagged": true, "jev": "risky", "user_asked": true, "decision": "deny", "ran": false}));
 
+    // A flag lowers the bar: the same middling score asks for a flagged command, not for another.
+    assert_eq!(run("cargo gray".into()).await.unwrap(), "ran");
+    assert_eq!(questions(&chat).len(), 3);
+    assert!(run("rm -rf gray".into()).await.is_err());
+    assert_eq!(questions(&chat).len(), 4);
+    outcomes.push(json!({"command": "cargo gray", "jev": "0.4", "user_asked": false, "ran": true}));
+    outcomes.push(json!({"command": "rm -rf gray", "flagged": true, "jev": "0.4", "user_asked": true, "decision": "deny"}));
+
     // Jev fails (HTTP 500): an unflagged command runs; a flagged one asks the user.
     assert_eq!(run("cargo broken".into()).await.unwrap(), "ran");
-    assert_eq!(questions(&chat).len(), 3);
-    assert_eq!(run("rm -rf broken".into()).await.unwrap(), "ran");
     assert_eq!(questions(&chat).len(), 4);
+    assert_eq!(run("rm -rf broken".into()).await.unwrap(), "ran");
+    assert_eq!(questions(&chat).len(), 5);
     outcomes.push(json!({"command": "rm -rf broken", "jev": "http 500", "user_asked": true, "decision": "allow"}));
 
     // Jev is slower than its budget: the detector decides after about the budget.
@@ -245,7 +258,7 @@ async fn jev_decides_which_commands_ask_and_the_detector_covers_for_it() {
     assert!(run("rm -rf slow".into()).await.is_err());
     let waited = started.elapsed();
     assert!(waited < Duration::from_millis(3200), "waited {waited:?}");
-    assert_eq!(questions(&chat).len(), 5);
+    assert_eq!(questions(&chat).len(), 6);
     assert!(!ran_it("rm -rf slow"));
     outcomes.push(json!({"command": "rm -rf slow", "jev": "slower than budget", "waited_ms": waited.as_millis() as u64, "user_asked": true, "decision": "deny"}));
 
@@ -283,7 +296,7 @@ async fn jev_decides_which_commands_ask_and_the_detector_covers_for_it() {
         .await
         .unwrap_err();
     assert!(refused.contains("did not allow"), "{refused}");
-    assert_eq!(questions(&chat).len(), 6);
+    assert_eq!(questions(&chat).len(), 7);
     outcomes.push(json!({"path": "coding agent Bash", "jev": "risky", "user_asked": true, "decision": "deny", "ran": false}));
 
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));

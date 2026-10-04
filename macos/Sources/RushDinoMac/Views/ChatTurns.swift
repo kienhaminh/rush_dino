@@ -44,16 +44,7 @@ struct UserTurn: View {
     }
 
     private var row: some View {
-        HStack(alignment: .bottom, spacing: 6) {
-            Spacer(minLength: 0)
-            TurnActions(hover: hover) {
-                if let time = message.createdAt.map(shortTime) { TurnTime(text: time) }
-                CopyButton(text: message.content)
-                if let edit {
-                    TurnActionButton(symbol: "pencil", help: "Edit", action: edit)
-                }
-            }
-            .padding(.bottom, 3)
+        VStack(alignment: .trailing, spacing: 3) {
             Text(displayContent)
                 .font(.system(size: 14))
                 .lineSpacing(4)
@@ -64,6 +55,14 @@ struct UserTurn: View {
                 .padding(.vertical, 10)
                 .background(Theme.accentSurface, in: bubbleShape(tail: .trailing))
                 .bubbleWidth(share: 0.74, cap: 480, alignment: .trailing)
+            TurnActions(hover: hover) {
+                if let time = message.createdAt.map(shortTime) { TurnTime(text: time) }
+                CopyButton(text: message.content)
+                if let edit {
+                    TurnActionButton(symbol: "pencil", help: "Edit", action: edit)
+                }
+            }
+            .padding(.trailing, 4)
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .contentShape(Rectangle())
@@ -106,7 +105,7 @@ struct AgentTurnView: View {
     private var stepCount: Int { turn.steps.count }
 
     private var reply: some View {
-        HStack(alignment: .bottom, spacing: 6) {
+        VStack(alignment: .leading, spacing: 3) {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(turn.segments) { segment in
                     if case .text(let message) = segment {
@@ -122,6 +121,7 @@ struct AgentTurnView: View {
             .padding(.vertical, 10)
             .background(Theme.fill, in: bubbleShape(tail: .leading))
             .bubbleWidth(share: 0.8, cap: 540, alignment: .leading)
+
             TurnActions(hover: hover) {
                 if !turn.text.isEmpty { CopyButton(text: turn.text) }
                 if let askAgain {
@@ -132,8 +132,7 @@ struct AgentTurnView: View {
                 }
                 if let time = turn.repliedAt.map(shortTime) { TurnTime(text: time) }
             }
-            .padding(.bottom, 3)
-            Spacer(minLength: 0)
+            .padding(.leading, 4)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())

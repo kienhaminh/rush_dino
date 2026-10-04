@@ -210,6 +210,13 @@ struct SettingsView: View {
             }
         }
         SettingsGroup(title: "Tool use", loading: settings == nil) {
+            SettingsRow(label: "Model and effort selection", detail: "Auto lets Jev select the best model tier and reasoning effort for each request. Without a TypeSafe key or if routing fails, the default model runs. Manual uses the model and effort chosen in the chat picker.") {
+                SegmentedControl("Model selection", selection: Binding(
+                    get: { ModelSelection(rawValue: settings?.config?["agent"]?["model_selection"]?.stringValue ?? "manual") ?? .manual },
+                    set: { selection in store.setModelSelection(selection.rawValue) }
+                ), title: \.title)
+                .fixedSize()
+            }
             SettingsRow(label: "Tool selection", detail: "Jev picks tools before each turn. Without a TypeSafe key or if selection fails, the agent finds tools itself.") {
                 SegmentedControl("Tool selection", selection: Binding(
                     get: { ToolSelection(rawValue: settings?.config?["agent"]?["tool_selection"]?.stringValue ?? "jev") ?? .jev },

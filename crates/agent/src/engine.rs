@@ -32,6 +32,7 @@ use crate::{
 pub struct AgentConfig {
     pub tool_evaluation: bool,
     pub tool_selection: rushdino_common::config::ToolSelection,
+    pub model_selection: rushdino_common::config::ModelSelection,
     pub max_iterations: usize,
     pub max_context_tokens: usize,
     pub tool_timeout_secs: u64,
@@ -56,6 +57,7 @@ impl Default for AgentConfig {
         Self {
             tool_evaluation: true,
             tool_selection: Default::default(),
+            model_selection: Default::default(),
             max_iterations: 10,
             max_context_tokens: 200_000,
             tool_timeout_secs: 30,
@@ -403,6 +405,48 @@ impl AgentEngine {
                     .join("\n")
             ),
         ))
+    }
+
+    pub async fn route_model_effort_with_jev(
+        &self,
+        user_input: &str,
+    ) -> Option<(String, ThinkingLevel)> {
+        let jev = self.jev.as_ref()?;
+        let query: String = user_input.chars().take(4000).collect();
+        let decision = match tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            jev.route_model_effort(&query),
+        )
+        .await
+        {
+            Ok(Ok(decision)) => decision,
+            Ok(Err(err)) => {
+                tracing::warn!(error = %err, "Jev model/effort routing failed; using default model");
+                return None;
+            }
+            Err(_) => {
+                tracing::warn!("Jev model/effort routing timed out; using default model");
+                return None;
+            }
+        };
+        let (Some(tier), Some(effort)) = (
+            rushdino_providers::ModelTier::parse(&decision.tier),
+            ThinkingLevel::parse(&decision.effort),
+        ) else {
+            tracing::warn!(
+                ?decision,
+                "Jev routed to an unknown tier or effort; using default model"
+            );
+            return None;
+        };
+        let resolved = self.provider.resolve_tier(tier);
+        tracing::info!(
+            model = %resolved.model,
+            tier = %tier.as_str(),
+            effort = ?effort,
+            "Jev routed model and reasoning effort"
+        );
+        Some((resolved.model, effort))
     }
 }
 

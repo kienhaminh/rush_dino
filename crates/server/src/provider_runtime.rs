@@ -293,7 +293,14 @@ pub async fn refresh_runtime_from_disk(
                 };
                 AgentConfig {
                     tool_selection: config.agent.tool_selection,
+                    model_selection: config.agent.model_selection,
                     tool_evaluation: config.agent.tool_evaluation,
+                    thinking_level: config
+                        .agent
+                        .thinking_level
+                        .as_deref()
+                        .and_then(rushdino_providers::types::ThinkingLevel::parse)
+                        .unwrap_or(rushdino_providers::types::ThinkingLevel::Medium),
                     bootstrap_max_chars: config
                         .bootstrap
                         .max_chars_per_file

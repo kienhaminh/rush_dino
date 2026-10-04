@@ -27,8 +27,44 @@ struct ModelPickerMenu: View {
 
     private var model: String { store.currentProfile?.defaultModel ?? "none" }
 
+    private var summary: String {
+        if store.autoModelUnavailable { return "Model: Auto needs a TypeSafe key, so \(model) runs instead" }
+        if store.isAutoModel { return "Model: Auto (Jev router) · Base: \(model)" }
+        return "Model: \(model) · Effort: \(store.currentThinkingLevel.capitalized)"
+    }
+
     private var menu: some View {
         Menu {
+            Section("Mode") {
+                Button {
+                    store.setModelSelection(store.isAutoModel ? "manual" : "auto")
+                } label: {
+                    HStack {
+                        Text(store.hasTypeSafeKey == false ? "Auto (Jev router, needs a TypeSafe key)" : "Auto (Jev router)")
+                        if store.isAutoModel {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+            }
+            Section("Reasoning Effort") {
+                if store.isAutoModel {
+                    Text("Effort decided automatically by Jev")
+                } else {
+                    ForEach(["low", "medium", "high"], id: \.self) { effort in
+                        Button {
+                            store.setChatThinkingLevel(effort)
+                        } label: {
+                            HStack {
+                                Text(effort.capitalized)
+                                if store.currentThinkingLevel.lowercased() == effort {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             ForEach(groupedProfiles, id: \.title) { group in
                 Section(group.title) {
                     if group.profiles.count == 1, let profile = group.profiles.first {
@@ -50,10 +86,14 @@ struct ModelPickerMenu: View {
                 HStack(spacing: 6) {
                     if store.profileSwitchPending {
                         ProgressView().controlSize(.mini)
+                    } else if store.autoModelUnavailable {
+                        Image(systemName: "exclamationmark.triangle").font(.system(size: 11))
+                    } else if store.isAutoModel {
+                        Image(systemName: "sparkles").font(.system(size: 11))
                     } else {
                         Image(systemName: "cpu").font(.system(size: 11))
                     }
-                    Text(model)
+                    Text(store.isAutoModel ? "Auto (\(model))" : model)
                         .font(.system(size: 11.5, design: .monospaced))
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -67,7 +107,7 @@ struct ModelPickerMenu: View {
                 .contentShape(Capsule())
                 .onHover { hovering = $0 }
             case .icon:
-                Image(systemName: "cpu").font(.system(size: 14))
+                Image(systemName: store.autoModelUnavailable ? "exclamationmark.triangle" : store.isAutoModel ? "sparkles" : "cpu").font(.system(size: 14))
             }
         }
         .menuStyle(.button)
@@ -75,8 +115,8 @@ struct ModelPickerMenu: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .disabled(store.isSending || store.profileSwitchPending || !store.booted)
-        .help("Model: \(model)")
-        .accessibilityLabel("Model: \(model)")
+        .help(summary)
+        .accessibilityLabel(summary)
     }
 
     /// Profiles grouped by provider so the menu reads OpenAI / Anthropic /
@@ -104,11 +144,14 @@ struct ModelPickerMenu: View {
             ?? [AvailableModel(id: profile.defaultModel, name: nil)]
         ForEach(models) { model in
             Button {
+                if store.isAutoModel {
+                    store.setModelSelection("manual")
+                }
                 store.switchChatModel(profileID: profile.id, model: model.id)
             } label: {
                 HStack {
                     Text(model.displayName)
-                    if profile.id == store.defaultProfileID, model.id == profile.defaultModel {
+                    if !store.isAutoModel, profile.id == store.defaultProfileID, model.id == profile.defaultModel {
                         Image(systemName: "checkmark")
                     }
                 }

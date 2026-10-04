@@ -4,7 +4,6 @@ import SwiftUI
 @main
 struct RushDinoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @AppStorage(Appearance.storageKey) private var appearance: Appearance = .system
 
     init() {
         UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 400])
@@ -14,14 +13,17 @@ struct RushDinoApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
-            RootView(store: appDelegate.store)
-                .frame(minWidth: 900, minHeight: 620)
-                .onChange(of: appearance, initial: true) { appearance.apply() }
-                .task { await appDelegate.store.boot() }
+        MenuBarExtra {
+            MenuBarContent(store: appDelegate.store)
+        } label: {
+            if appDelegate.store.killSwitchEngaged {
+                Image(systemName: "poweroff")
+                    .accessibilityLabel("RushDino, kill switch enabled")
+            } else {
+                Image(nsImage: MenuBarIcon.image)
+                    .accessibilityLabel("RushDino")
+            }
         }
-        .defaultSize(width: 1180, height: 780)
-        .windowToolbarStyle(.unifiedCompact)
         .commands {
             CommandGroup(before: .sidebar) {
                 Button("Telegram Channel…") { appDelegate.store.openTelegramChannel() }
@@ -50,17 +52,6 @@ struct RushDinoApp: App {
                     .keyboardShortcut(",")
             }
         }
-        MenuBarExtra {
-            MenuBarContent(store: appDelegate.store)
-        } label: {
-            if appDelegate.store.killSwitchEngaged {
-                Image(systemName: "poweroff")
-                    .accessibilityLabel("RushDino, kill switch enabled")
-            } else {
-                Image(nsImage: MenuBarIcon.image)
-                    .accessibilityLabel("RushDino")
-            }
-        }
     }
 }
 
@@ -68,10 +59,14 @@ struct RushDinoApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = AppStore()
     private var signalSources: [DispatchSourceSignal] = []
+    private var workspaceWindow: WorkspaceWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Launched as a bare executable (swift run), become a regular app.
         NSApp.setActivationPolicy(.regular)
+        let window = WorkspaceWindow(store: store)
+        workspaceWindow = window
+        window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         stopBackendOnSignals()
         #if DEBUG
@@ -96,6 +91,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        workspaceWindow?.deminiaturize(nil)
+        workspaceWindow?.makeKeyAndOrderFront(nil)
+        return true
     }
 
     func applicationWillTerminate(_ notification: Notification) {

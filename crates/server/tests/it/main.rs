@@ -43,6 +43,7 @@ mod mcp_tools_epoch;
 mod metrics;
 mod metrics_bottlenecks;
 mod metrics_compare;
+mod model_routing;
 mod model_switch_context;
 mod model_tiers;
 mod pause_deadline;

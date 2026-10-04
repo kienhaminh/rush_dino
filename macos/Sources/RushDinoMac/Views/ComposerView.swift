@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 /// context gauge, and the model, dictation and send controls on the right.
 struct ComposerView: View {
     @Bindable var store: AppStore
-    var focused: FocusState<Bool>.Binding
+    var focused: FocusState<WorkspaceInput?>.Binding
     @State private var showFileImporter = false
 
     private var canSend: Bool {
@@ -40,7 +40,10 @@ struct ComposerView: View {
                     .accessibilityHidden(true)
             }
         }
-        .onAppear { focused.wrappedValue = true }
+        .task {
+            await Task.yield()
+            if !store.searchVisible { focused.wrappedValue = .composer }
+        }
         .onDisappear { store.cancelDictation() }
         .fileImporter(
             isPresented: $showFileImporter,
@@ -49,7 +52,7 @@ struct ComposerView: View {
         ) { result in
             if case .success(let urls) = result {
                 insertToken(urls.map { quoted($0.path) }.joined(separator: " "))
-                focused.wrappedValue = true
+                focused.wrappedValue = .composer
             }
         }
     }
@@ -68,7 +71,7 @@ struct ComposerView: View {
                 TextEditor(text: $store.composerText)
                     .scrollContentBackground(.hidden)
                     .scrollIndicators(.never)
-                    .focused(focused)
+                    .focused(focused, equals: .composer)
                     .focusEffectDisabled()
                     .disabled(store.dictationController.isActive)
                     .onKeyPress(.return, phases: .down) { press in
@@ -113,7 +116,7 @@ struct ComposerView: View {
         .padding(8)
         .background(Theme.surface, in: shape)
         .overlay {
-            shape.strokeBorder(focused.wrappedValue ? Theme.accent.opacity(0.7) : Theme.borderStrong, lineWidth: 1)
+            shape.strokeBorder(focused.wrappedValue == .composer ? Theme.accent.opacity(0.7) : Theme.borderStrong, lineWidth: 1)
         }
         .shadow(color: .black.opacity(0.05), radius: 10, y: 6)
     }
@@ -123,7 +126,7 @@ struct ComposerView: View {
         Menu {
             Button {
                 insertToken("/")
-                focused.wrappedValue = true
+                focused.wrappedValue = .composer
             } label: {
                 Label("Choose skill…", systemImage: "sparkles")
             }
@@ -194,7 +197,7 @@ struct ComposerView: View {
 
     private func send() {
         store.sendMessage()
-        focused.wrappedValue = true
+        focused.wrappedValue = .composer
     }
 
     /// Plain Return sends; Shift+Return falls through to insert a newline.

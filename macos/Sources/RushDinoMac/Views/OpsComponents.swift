@@ -35,7 +35,7 @@ private struct OpsTab: View {
             HStack(spacing: 6) {
                 Text(title)
                 if let count {
-                    Text("\(count)").font(.system(size: 12.5)).foregroundStyle(Theme.textSubtle)
+                    Text("\(count)").font(.system(size: 12.5)).foregroundStyle(Theme.textSubtle).monospacedDigit()
                 }
             }
             .font(.system(size: 12.5, weight: .medium))

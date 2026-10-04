@@ -241,6 +241,14 @@ model for every tier. A Project PM's inbox turns use its pinned model, else the
 request's model, and ignore the tier. Plan nodes run on the engine's model and do
 not read the Agent's tier.
 
+Main's chat turns choose their model another way. `agent.model_selection = "manual"` (the
+default) uses the model and reasoning effort picked in the chat picker. With `"auto"` and a
+TypeSafe key, Jev answers two choice questions about the message (tier: `fast`, `balanced`
+or `deep`; effort: `low`, `medium` or `high`) within two seconds, the tier resolves to a model
+of the default profile as above, and the effort applies to that turn only. No key, an error, a
+timeout or an answer outside those values uses the default model and effort, and background
+runs always do (ADR 0019). The app shows Auto, and a warning when the key is missing.
+
 ## 3. Shared Soul, Identity, and Memory
 
 Main carries RushDino's outward identity. Its prompt comes from `BOOTSTRAP.md`

@@ -27,8 +27,19 @@ use crate::{
 const JEV_BUDGET: Duration = Duration::from_secs(2);
 /// The score from which Jev rates a command risky.
 pub const JEV_RISK: f64 = 0.5;
+/// The lower bar for a command the detector also flagged: two signals, so a middling score counts.
+pub const JEV_RISK_FLAGGED: f64 = 0.3;
 const JEV_REASON: &str = "looks like it could do harm that cannot be undone";
 const JEV_EXCERPT_BYTES: usize = 4000;
+
+/// The score from which Jev's rating of a command makes it wait for the user.
+pub fn bar(flagged: Option<&str>) -> f64 {
+    if flagged.is_some() {
+        JEV_RISK_FLAGGED
+    } else {
+        JEV_RISK
+    }
+}
 
 /// Where an agent's questions are asked: the chat of the run it acts for.
 #[derive(Debug, Clone)]
@@ -118,7 +129,7 @@ impl Guard {
             return Ok(());
         }
         let reason = match self.jev_risk(command, flagged, workspace).await {
-            Some(risk) if risk >= JEV_RISK => Some(flagged.unwrap_or(JEV_REASON)),
+            Some(risk) if risk >= bar(flagged) => Some(flagged.unwrap_or(JEV_REASON)),
             Some(_) => None,
             None => flagged,
         };

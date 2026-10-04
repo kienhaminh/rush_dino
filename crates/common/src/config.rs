@@ -143,6 +143,23 @@ pub enum ToolSelection {
     Jev,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ModelSelection {
+    #[default]
+    Manual,
+    Auto,
+}
+
+impl ModelSelection {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Auto => "auto",
+        }
+    }
+}
+
 /// Agent runtime settings (e.g. context window size).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AgentSection {
@@ -150,6 +167,10 @@ pub struct AgentSection {
     pub tool_evaluation: bool,
     #[serde(default)]
     pub tool_selection: ToolSelection,
+    #[serde(default)]
+    pub model_selection: ModelSelection,
+    #[serde(default)]
+    pub thinking_level: Option<String>,
     pub max_context_tokens: Option<usize>,
     /// Maximum number of react-loop iterations per run. Defaults to 10.
     /// Increase this for long-running tasks that require many tool calls.
@@ -165,6 +186,8 @@ impl Default for AgentSection {
         Self {
             tool_evaluation: true,
             tool_selection: Default::default(),
+            model_selection: Default::default(),
+            thinking_level: None,
             max_context_tokens: None,
             max_iterations: None,
         }

@@ -32,6 +32,18 @@ public enum ToolSelection: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+public enum ModelSelection: String, CaseIterable, Identifiable, Sendable {
+    case manual, auto
+
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .manual: "Manual"
+        case .auto: "Auto"
+        }
+    }
+}
+
 /// Top-level secret fields in `credentials.toml`.
 public enum CredentialKey: String, CaseIterable, Identifiable, Sendable {
     case openaiAPIKey = "openai_api_key"
@@ -234,6 +246,21 @@ extension APIClient {
     public func setToolSelection(_ selection: ToolSelection) async throws {
         try await send("PATCH", "/api/config", body: .object([
             "agent": .object(["tool_selection": .string(selection.rawValue)])
+        ]))
+    }
+
+    public func setModelSelection(_ selection: ModelSelection) async throws {
+        try await send("PATCH", "/api/config", body: .object([
+            "agent": .object(["model_selection": .string(selection.rawValue)])
+        ]))
+    }
+
+    public func setThinkingLevel(_ level: String) async throws {
+        try await send("PATCH", "/api/config", body: .object([
+            "agent": .object(["thinking_level": .string(level)])
+        ]))
+        _ = try? await send("PATCH", "/api/system/thinking-level", body: .object([
+            "level": .string(level)
         ]))
     }
 

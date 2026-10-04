@@ -111,32 +111,15 @@ struct BrainView: View {
     // MARK: Tabs
 
     private var tabs: some View {
-        HStack(spacing: 2) {
-            tab(.memory, count: files.isEmpty ? nil : files.count)
-            tab(.graph, count: allFacts.isEmpty ? nil : allFacts.count)
-        }
+        OpsTabs(
+            label: "Section", selection: $section, options: BrainSection.allCases, title: \.rawValue,
+            count: { value in
+                let count = value == .memory ? files.count : allFacts.count
+                return count == 0 ? nil : count
+            },
+            height: RootView.headerControlHeight
+        )
         .padding(.leading, 6)
-    }
-
-    private func tab(_ value: BrainSection, count: Int?) -> some View {
-        Button {
-            section = value
-        } label: {
-            HStack(spacing: 6) {
-                Text(value.rawValue)
-                if let count {
-                    Text("\(count)").fontWeight(.regular).foregroundStyle(Theme.textSubtle).monospacedDigit()
-                }
-            }
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(section == value ? Theme.text : Theme.textSubtle)
-            .padding(.horizontal, 10)
-            .frame(height: RootView.headerControlHeight)
-            .background(section == value ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 7))
-            .contentShape(RoundedRectangle(cornerRadius: 7))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(section == value ? .isSelected : [])
     }
 
     // MARK: Memory
@@ -483,7 +466,8 @@ struct BrainView: View {
                     HStack(spacing: 4) {
                         Text(BrainGraphLayout.label(entity)).lineLimit(1)
                         Button { selectedEntity = nil } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)) }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.icon)
+                            .controlSize(.mini)
                             .accessibilityLabel("Clear filter")
                     }
                     .font(.system(size: 11.5, weight: .medium))
