@@ -56,9 +56,14 @@ runs through its PM; a general session, such as a machine review, runs the
 Operator prompt with the short tool list of its `kind`. Learning reviews count
 completed and failed background sessions as evidence.
 
-Creating a Project assigns a persistent PM immediately. Main can ensure this
-assignment again without creating another agent. The PM uses common baseline
-instructions and keeps its own private execution transcript. It initializes the
+Creating a Project assigns a persistent PM immediately and leaves Main's
+transcript and draft intact. Main discovers Projects and their PMs through the
+`project` tool's search or list actions, then dispatches questions or work to the
+assigned PM. A conversation's prompt for Main leaves out the PMs and specialists
+of Projects, so creating one is not a pending change; a Plan run's Epoch lists
+them, since its nodes may use them. Main can ensure the PM assignment again
+without creating another agent. The PM uses common baseline instructions and
+keeps its own private execution transcript. Its first request initializes the
 Project Library before managing specialists. Persisted team ownership grants a
 ready PM authority over its own specialists; delegated specialists cannot manage
 the team or control Plans.

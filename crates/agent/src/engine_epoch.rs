@@ -1,28 +1,59 @@
 //! Epoch boundaries for conversations and Plan runs.
+use std::collections::HashSet;
+
 use rushdino_common::Result;
 
 use crate::{
+    agent_manager::AgentTemplate,
     epoch::{prompt_snapshot, Epoch, EpochRefresh, EpochSnapshot, EpochStatus, PromptVariant},
     tool_registry::SessionToolContext,
 };
 
 impl crate::engine::AgentEngine {
     pub(crate) async fn current_epoch_snapshot(&self, variant: PromptVariant) -> EpochSnapshot {
-        self.epoch_snapshot_with(variant, self.session_ctx.as_ref())
-            .await
+        self.epoch_snapshot_with(
+            variant,
+            self.session_ctx.as_ref(),
+            self.agent_manager.list(),
+        )
+        .await
+    }
+
+    /// The agents a conversation's prompt of this variant lists. Main's leaves out the PMs and
+    /// specialists of Projects, so creating a Project or a specialist is not a pending change of
+    /// Main; a Plan run's Epoch lists them all, since its nodes may use them.
+    async fn listed_agents(&self, variant: PromptVariant) -> Vec<AgentTemplate> {
+        let mut agents = self.agent_manager.list();
+        if variant != PromptVariant::Operator {
+            return agents;
+        }
+        match sqlx::query_scalar::<_, String>(
+            "SELECT agent_id FROM project_team_members UNION SELECT agent_id FROM project_pm",
+        )
+        .fetch_all(self.pool.as_ref())
+        .await
+        {
+            Ok(ids) => {
+                let project_agents: HashSet<String> = ids.into_iter().collect();
+                agents.retain(|agent| !project_agents.contains(&agent.name));
+            }
+            Err(error) => tracing::warn!("Project agents are not hidden from Main: {error}"),
+        }
+        agents
     }
 
     async fn epoch_snapshot_with(
         &self,
         variant: PromptVariant,
         tools: &SessionToolContext,
+        agents: Vec<AgentTemplate>,
     ) -> EpochSnapshot {
         let mut snapshot = prompt_snapshot(
             &self.config,
             self.memory.as_ref(),
             self.skill_manager.as_ref(),
             tools,
-            self.agent_manager.list(),
+            agents,
             variant,
         )
         .await;
@@ -48,9 +79,13 @@ impl crate::engine::AgentEngine {
                 Some(SessionToolContext::new(Vec::new()))
             }
         };
+        let agents = self.listed_agents(variant).await;
         let mut snapshot = match &tools {
-            Some(tools) => self.epoch_snapshot_with(variant, tools).await,
-            None => self.current_epoch_snapshot(variant).await,
+            Some(tools) => self.epoch_snapshot_with(variant, tools, agents).await,
+            None => {
+                self.epoch_snapshot_with(variant, self.session_ctx.as_ref(), agents)
+                    .await
+            }
         };
         let conversation = self
             .conversation
