@@ -201,18 +201,23 @@ impl JevClient {
         let answers = self
             .evaluate_raw(json!({"query": query}), &questions)
             .await?;
-        let tier = answers
-            .get("model_tier")
-            .and_then(|v| v.get("choice"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("balanced")
-            .to_owned();
-        let effort = answers
-            .get("reasoning_effort")
-            .and_then(|v| v.get("choice"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("medium")
-            .to_owned();
+        let choice = |question: &str, allowed: &[&str]| -> Result<String> {
+            let choice = answers
+                .get(question)
+                .and_then(|answer| answer.get("choice"))
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    AppError::Provider(format!("TypeSafe response lacks a choice for {question}"))
+                })?;
+            allowed
+                .contains(&choice)
+                .then(|| choice.to_owned())
+                .ok_or_else(|| {
+                    AppError::Provider(format!("TypeSafe chose {choice:?} for {question}"))
+                })
+        };
+        let tier = choice("model_tier", &["fast", "balanced", "deep"])?;
+        let effort = choice("reasoning_effort", &["low", "medium", "high"])?;
         Ok(JevRoutingDecision { tier, effort })
     }
 

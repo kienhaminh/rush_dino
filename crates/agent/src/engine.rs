@@ -429,10 +429,17 @@ impl AgentEngine {
                 return None;
             }
         };
-        let tier = rushdino_providers::ModelTier::parse(&decision.tier)
-            .unwrap_or(rushdino_providers::ModelTier::Balanced);
+        let (Some(tier), Some(effort)) = (
+            rushdino_providers::ModelTier::parse(&decision.tier),
+            ThinkingLevel::parse(&decision.effort),
+        ) else {
+            tracing::warn!(
+                ?decision,
+                "Jev routed to an unknown tier or effort; using default model"
+            );
+            return None;
+        };
         let resolved = self.provider.resolve_tier(tier);
-        let effort = ThinkingLevel::parse(&decision.effort).unwrap_or(ThinkingLevel::Medium);
         tracing::info!(
             model = %resolved.model,
             tier = %tier.as_str(),
