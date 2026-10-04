@@ -30,7 +30,7 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 
 ## Left in the dev snapshot
 
-The branch `wip/dev-snapshot-20261003` (commit `b983841f`) holds uncommitted work from before the macOS redesign. Its project discovery, Telegram feedback, quota refresh and OAuth hardening are ported; this is what is not, read with `git show b983841f:<path>`:
+Commit `b983841f`, in the history of `dev`, holds uncommitted work from before the macOS redesign. Its project discovery, Telegram feedback, quota refresh and OAuth hardening are ported; this is what is not, read with `git show b983841f:<path>`:
 
 - **Chat run lifecycle.** `ChatRunSummary` and `chatRunsByTrace` (from `/api/sessions/:id/runs`), a `ChatFailure` that keeps the partial reply, `stopRun` waiting for the run to end with a "Stopping…" status, accessibility announcements and per-day separators (`ChatView`, `ChatRunStatus`, `AppStore+Chat`). Dev shows an unanswered-turn card with Retry and stops fire-and-forget.
 - **Narrow layouts and accessibility labels.** `PagePanel` with `workspaceContentWidth` for Telegram, Machine, token and tool-quality views, and labels on refresh, upload, collapse and dismiss buttons. Dev uses `ViewThatFits` and `Columns`.
