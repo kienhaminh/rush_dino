@@ -9,7 +9,7 @@ use std::{
 use async_trait::async_trait;
 use chrono::Utc;
 use rushdino_common::{jev::JevClient, AppError, Result};
-use rushdino_security::shell_danger::dangerous;
+use rushdino_security::shell_danger::{dangerous, plain};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -113,6 +113,9 @@ impl Guard {
         workspace: Option<&Path>,
     ) -> Result<()> {
         let flagged = dangerous(command);
+        if flagged.is_none() && plain(command) {
+            return Ok(());
+        }
         let reason = match self.jev_risk(command, flagged, workspace).await {
             Some(risk) if risk >= JEV_RISK => Some(flagged.unwrap_or(JEV_REASON)),
             Some(_) => None,

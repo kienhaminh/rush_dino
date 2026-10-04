@@ -9,6 +9,7 @@ ADR 0016 removed every approval so the team could coordinate without waiting for
 ## Decision
 
 - **Jev rates, the user answers only for a risky one.** With a TypeSafe key, every command of the `bash` tool and every `Bash` call of a coding agent goes to Jev as one Noul question: could it, run in the agent's working directory, lose hard-to-recover data, expose secrets, run hidden or downloaded code, or change the machine outside that directory. A score of 0.5 or more makes the command wait for the user; a lower score runs it unasked. Jev rates the command whether or not the detector flagged it, so a flag on a harmless command (a recursive delete of a build folder) stops asking once Jev calls it safe. Each score is logged at `info` with the redacted command, to tune the threshold.
+- **Plainly read-only commands skip Jev.** `shell_danger::plain` accepts only a short list of read-only programs (`ls`, `cat`, `grep`, `git status`, `find` without `-delete` or `-exec`, ...), chained or piped, with no file-writing redirect, substitution, env prefix or path to the program. Those run at once: nothing is sent to Jev and nobody waits.
 - **The detector is a hint and a fallback.** `rushdino_security::shell_danger::dangerous` reads the command's words, past quoting, chaining, wrappers (`sudo`, `env`, `nohup`, `xargs`, `sh -c`) and flag clusters, and returns why it looks dangerous, or nothing. Its reason goes to Jev as context. When Jev cannot answer (no key, an error, no answer within two seconds), a flagged command waits for the user and any other runs.
 - **The question is a card in Main's chat** naming the agent, the command and why it needs an OK, with Allow or Deny; the reason is the detector's when it flagged the command, else "looks like it could do harm that cannot be undone". A typed answer fails the command with that text. A delegate's card goes to the chat of the run it works for, not to its own conversation. A run with no chat to ask in, such as a cron job, fails the command and says so.
 - **What leaves the machine.** The command, cut to 4000 bytes with known credentials and secret-shaped text redacted, and the working directory.
@@ -23,6 +24,6 @@ ADR 0016 removed every approval so the team could coordinate without waiting for
 
 - No state is stored and no setting exists; the rule changes with the Jev question, the 0.5 threshold and the detector.
 - Jev's verdict decides while it answers: a command it rates safe runs even if the detector flagged it, and a dangerous command it rates safe runs.
-- Every shell command waits up to two seconds for Jev when a TypeSafe key is set.
+- Every shell command that is not plainly read-only waits up to two seconds for Jev when a TypeSafe key is set.
 - A background or cron run whose command is risky, or flagged while Jev cannot answer, cannot ask, so the command fails.
 - The coding agent's `coding_agents.permission_mode` setting does not exist.

@@ -48,6 +48,90 @@ pub fn dangerous(command: &str) -> Option<&'static str> {
     classify(command, 0)
 }
 
+/// Whether `command` is only a few read-only programs, chained or piped, with nothing that writes a
+/// file, runs another program or expands a substitution: safe to run without judging it.
+pub fn plain(command: &str) -> bool {
+    if ["$(", "`", "<(", ">("]
+        .iter()
+        .any(|text| command.contains(text))
+    {
+        return false;
+    }
+    parse(command).iter().all(|segment| {
+        let mut words: Vec<&str> = Vec::new();
+        let mut at = 0;
+        while let Some(word) = segment.words.get(at).map(String::as_str) {
+            at += 1;
+            let target = segment.words.get(at).map(String::as_str);
+            match word {
+                "2>&1" | ">/dev/null" | "1>/dev/null" | "2>/dev/null" | "&>/dev/null" => {}
+                ">" | "1>" | "2>" if target == Some("/dev/null") => at += 1,
+                _ => words.push(word),
+            }
+        }
+        if words.iter().any(|word| word.contains(['<', '>'])) {
+            return false;
+        }
+        let Some((name, args)) = words.split_first() else {
+            return true;
+        };
+        !name.contains(['/', '=']) && read_only(name, args)
+    })
+}
+
+fn read_only(name: &str, args: &[&str]) -> bool {
+    let short = |flag: char| {
+        args.iter()
+            .any(|arg| arg.starts_with('-') && !arg.starts_with("--") && arg[1..].contains(flag))
+    };
+    let long = |prefix: &str| args.iter().any(|arg| arg.starts_with(prefix));
+    match name {
+        "cd" | "ls" | "pwd" | "echo" | "printf" | "cat" | "head" | "tail" | "wc" | "grep"
+        | "which" | "whoami" | "id" | "hostname" | "uname" | "basename" | "dirname"
+        | "realpath" | "stat" | "du" | "df" | "cut" | "tr" | "diff" | "cmp" | "true" | "false" => {
+            true
+        }
+        "rg" => !long("--pre"),
+        "sort" => !short('o') && !long("--output") && !long("--compress-program"),
+        "date" => !short('s') && !long("--set"),
+        "tree" => !short('o') && !long("--output"),
+        "find" => !args.iter().any(|arg| {
+            matches!(
+                *arg,
+                "-exec"
+                    | "-execdir"
+                    | "-ok"
+                    | "-okdir"
+                    | "-delete"
+                    | "-fprint"
+                    | "-fprint0"
+                    | "-fprintf"
+                    | "-fls"
+            )
+        }),
+        "git" => git_read_only(args),
+        _ => false,
+    }
+}
+
+fn git_read_only(args: &[&str]) -> bool {
+    let Some((sub, rest)) = args.split_first() else {
+        return false;
+    };
+    match *sub {
+        "status" | "log" | "diff" | "show" | "rev-parse" | "ls-files" | "blame" | "describe" => {
+            !rest.iter().any(|arg| arg.starts_with("--output"))
+        }
+        "branch" => rest.iter().all(|arg| {
+            matches!(
+                *arg,
+                "-a" | "-r" | "-v" | "-vv" | "--all" | "--remotes" | "--list" | "--show-current"
+            )
+        }),
+        _ => false,
+    }
+}
+
 fn classify(command: &str, depth: u8) -> Option<&'static str> {
     if depth > MAX_DEPTH {
         return None;

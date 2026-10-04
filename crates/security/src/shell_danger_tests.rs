@@ -4,8 +4,13 @@
 //!   cluster (`-rf`, `-fR`, `--recursive`);
 //! - flags a safe command: text inside quotes (`echo "rm -rf /"`), a single `rm`, a plain `git push`,
 //!   `git reset` without `--hard`, `chmod +x`, a download saved to a file;
-//! - returns a reason that does not say what is dangerous.
-use super::dangerous;
+//! - returns a reason that does not say what is dangerous;
+//! - calls a command plain, so nothing judges it, when it can change something: a program not on the
+//!   short read-only list, a redirect or `sort -o` that writes a file, `rg --pre`, `find -delete`,
+//!   `git -c`, `git branch -D`, `git diff --output`, a chained or piped second program, a
+//!   substitution inside quotes, an env prefix, or a path that is not the bare program name;
+//! - calls an everyday read-only command not plain, so every `ls` still waits for Jev.
+use super::{dangerous, plain};
 
 #[test]
 fn flags_dangerous_commands_with_a_reason() {
@@ -147,5 +152,71 @@ fn leaves_safe_commands_alone() {
         "",
     ] {
         assert_eq!(dangerous(command), None, "{command}");
+    }
+}
+
+#[test]
+fn plain_commands_are_read_only() {
+    for command in [
+        "ls",
+        "ls -la src",
+        "pwd && ls",
+        "cd src && ls",
+        "echo hello",
+        "cat README.md | head -20",
+        "grep -rn TODO src | wc -l",
+        "find . -name '*.rs' | head",
+        "rg foo -g '*.rs'",
+        "git status",
+        "git log --oneline -5",
+        "git diff HEAD~1",
+        "git branch -a",
+        "tail -n 50 log.txt",
+        "ls 2>/dev/null",
+        "ls > /dev/null 2>&1",
+        "ls\ncat Cargo.toml",
+    ] {
+        assert!(plain(command), "{command} should be plain");
+    }
+}
+
+#[test]
+fn everything_else_is_not_plain() {
+    for command in [
+        "rm -rf x",
+        "cargo test",
+        "npm install",
+        "python3 x.py",
+        "curl example.com",
+        "echo hi > file",
+        "cat a >> b",
+        "ls; rm x",
+        "ls && sh x",
+        "cat x | sh",
+        "echo \"$(rm -rf x)\"",
+        "echo \"`rm x`\"",
+        "git -c core.sshCommand=evil fetch",
+        "git branch -D x",
+        "git push",
+        "git diff --output=out.txt",
+        "git status; git push",
+        "rg --pre sh foo",
+        "sort -o out.txt in.txt",
+        "sort -uo out in",
+        "find . -delete",
+        "find . -exec rm {} ;",
+        "FOO=1 ls",
+        "./ls",
+        "/bin/ls",
+        "date -s 2020",
+        "tree -o x",
+        "env ls",
+        "sudo ls",
+        "xargs ls",
+        "cat < input",
+        "diff <(ls a) <(ls b)",
+        "ls | tee out.txt",
+    ] {
+        assert!(!plain(command), "{command} should not be plain");
     }
 }

@@ -1,6 +1,7 @@
 //! Jev judges each shell command; the user is asked about one Jev rates risky, or, when Jev cannot answer, one the detector flags.
 //!
 //! Failure modes this guards:
+//! - a plainly read-only command (`ls`, `git status`) waits for Jev and is sent to it, so every look at a file costs two seconds and leaks the command;
 //! - a command Jev rates risky runs unasked, or is refused without asking the user (a false alarm is a dead end);
 //! - a command Jev rates safe still asks, including one the detector flags (so the user keeps answering false alarms);
 //! - the card for a risky command names no reason, or hides the detector's more specific one;
@@ -168,25 +169,33 @@ async fn jev_decides_which_commands_ask_and_the_detector_covers_for_it() {
     let mut outcomes = Vec::new();
 
     // Jev rates it safe: it runs, nobody is asked.
-    assert_eq!(run("echo hello".into()).await.unwrap(), "ran");
+    assert_eq!(run("cargo test".into()).await.unwrap(), "ran");
     assert_eq!(jev_calls(), 1);
     assert!(questions(&chat).is_empty());
     let request = seen.lock().unwrap()[0].clone();
     assert_eq!(request["model"], "jev-latest");
     assert_eq!(request["questions"]["risky"]["type"], "noul");
-    assert_eq!(request["state"]["command"], "echo hello");
+    assert_eq!(request["state"]["command"], "cargo test");
     assert_eq!(request["state"]["workspace"], "/work/app");
     assert!(request["state"]["flagged"].is_null());
-    outcomes.push(json!({"command": "echo hello", "jev": "safe", "ran": true}));
+    outcomes.push(json!({"command": "cargo test", "jev": "safe", "ran": true}));
+
+    // A plainly read-only command is not sent to Jev.
+    for plain in ["ls -la", "git status", "cat README.md | head -5"] {
+        assert_eq!(run(plain.into()).await.unwrap(), "ran");
+    }
+    assert_eq!(jev_calls(), 1, "a plain command was sent to Jev");
+    outcomes
+        .push(json!({"command": "ls, git status, cat | head", "jev_asked": false, "ran": true}));
 
     // An agent with no workspace of its own is judged against the default one.
     let mut bare = context();
     bare.workspace_override = None;
-    with_tool_execution_context(bare, gate.execute(json!({"command": "echo bare"})))
+    with_tool_execution_context(bare, gate.execute(json!({"command": "cargo check"})))
         .await
         .unwrap();
     assert_eq!(seen.lock().unwrap()[1]["state"]["workspace"], "/work/home");
-    outcomes.push(json!({"command": "echo bare", "workspace": "default"}));
+    outcomes.push(json!({"command": "cargo check", "workspace": "default"}));
 
     // The detector flags it, Jev rates it safe: Jev is told why, and it runs without a question.
     assert_eq!(run("rm -rf build".into()).await.unwrap(), "ran");
@@ -225,7 +234,7 @@ async fn jev_decides_which_commands_ask_and_the_detector_covers_for_it() {
     outcomes.push(json!({"command": wipe, "flagged": true, "jev": "risky", "user_asked": true, "decision": "deny", "ran": false}));
 
     // Jev fails (HTTP 500): an unflagged command runs; a flagged one asks the user.
-    assert_eq!(run("echo broken".into()).await.unwrap(), "ran");
+    assert_eq!(run("cargo broken".into()).await.unwrap(), "ran");
     assert_eq!(questions(&chat).len(), 3);
     assert_eq!(run("rm -rf broken".into()).await.unwrap(), "ran");
     assert_eq!(questions(&chat).len(), 4);
@@ -241,7 +250,7 @@ async fn jev_decides_which_commands_ask_and_the_detector_covers_for_it() {
     outcomes.push(json!({"command": "rm -rf slow", "jev": "slower than budget", "waited_ms": waited.as_millis() as u64, "user_asked": true, "decision": "deny"}));
 
     // A credential in the command never reaches Jev.
-    assert_eq!(run(format!("echo {SECRET}")).await.unwrap(), "ran");
+    assert_eq!(run(format!("cargo test {SECRET}")).await.unwrap(), "ran");
     let body = seen.lock().unwrap().last().unwrap().to_string();
     assert!(!body.contains(SECRET), "{body}");
     assert!(body.contains("[REDACTED:credential]"), "{body}");
@@ -256,7 +265,12 @@ async fn jev_decides_which_commands_ask_and_the_detector_covers_for_it() {
         .unwrap();
     assert_eq!(jev_calls(), calls);
     permission
-        .decide("Bash", &json!({"command": "ls"}))
+        .decide("Bash", &json!({"command": "ls -la"}))
+        .await
+        .unwrap();
+    assert_eq!(jev_calls(), calls, "a plain command was sent to Jev");
+    permission
+        .decide("Bash", &json!({"command": "cargo fmt"}))
         .await
         .unwrap();
     assert_eq!(jev_calls(), calls + 1);

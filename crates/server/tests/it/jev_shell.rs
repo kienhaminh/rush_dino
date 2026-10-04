@@ -205,6 +205,14 @@ async fn the_server_asks_when_jev_rates_a_command_risky() {
         json!({"command": "echo kept > file", "jev": "safe", "user_asked": false, "ran": true}),
     );
 
+    let cards = run(&server.api, "ls", &[]).await;
+    assert!(cards.is_empty());
+    assert_eq!(
+        shell_questions(&seen).len(),
+        1,
+        "a plain command was sent to Jev"
+    );
+
     let risky = work.path().join("wipe-everything.txt");
     let command = format!("echo ran > {}", risky.display());
     let cards = run(&server.api, &command, &["deny"]).await;
