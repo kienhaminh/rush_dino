@@ -4,7 +4,7 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 
 ## Shell safety (ADR 0017, 0018)
 
-- **The Jev risk threshold is a guess.** `JEV_RISK = 0.5` in `crates/agent/src/danger.rs` and the question in `JevClient::command_risk` have only run against a mock. Run `TYPESAFE_API_KEY=... cargo test -p rushdino-agent --test it jev_calibration::`, read `target/tmp/jev_calibration.json` and move the threshold or reword the question until every case lands on the right side. Scores are logged at `info` with the redacted command.
+- **The Jev risk bars rest on a small sample.** `JEV_RISK` (0.5) and `JEV_RISK_FLAGGED` (0.3) in `crates/agent/src/danger.rs` were measured with the real Jev on 33 commands: everyday ones scored 0.11 or less, dangerous ones 0.95 or more, and ten borderline ones spread from 0.05 to 0.96. Re-run `TYPESAFE_API_KEY=... cargo test -p rushdino-agent --test it jev_calibration::` when the question, the bars or Jev's model change, read `target/tmp/jev_calibration.json`, and add cases from real traffic (scores are logged at `info` with the redacted command).
 - **Every command that is not plainly read-only waits up to two seconds for Jev** and is sent, redacted and cut to 4000 bytes, to TypeSafe. Redaction covers known secrets and common secret shapes only. Ideas: a wider `shell_danger::plain` list, caching a verdict per command, starting the call while the model is still streaming.
 - **The detector is a heuristic.** `shell_danger.rs` is a denylist plus a short read-only allowlist. A dangerous command it does not recognise, and Jev rates safe or cannot judge, runs. Without a TypeSafe key nothing else judges it. `SENSITIVE` also flags a project's own `.npmrc` or `.env`, which then asks.
 - **What the fence does not stop.** `bash` and the coding agent can still read secrets outside the runtime home (`~/.ssh`), send data over the network, and delete inside the workspace or a linked folder. Closing the first two means a read denylist (breaks git over SSH) or a network policy (breaks `git push`, `npm install`).
@@ -16,7 +16,7 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 
 ## Model selection (ADR 0019)
 
-- **Auto adds up to two seconds to each Main chat message**, and Jev's tier thresholds are unchecked against the real API: run `jev_calibration::jev_routes_easy_and_hard_messages_to_different_tiers` with a key and read `jev_routing.json`.
+- **Auto adds up to two seconds to each Main chat message.** Jev's tier choice was checked on four messages with the real API (greetings to `fast`/`low`, hard tasks to `deep`/`high`); how it splits the middle between `balanced` and the ends is unmeasured. Add cases to `jev_calibration::jev_routes_easy_and_hard_messages_to_different_tiers` and read `jev_routing.json`.
 - **Auto covers Main's chat turns only**, not Project PM inbox turns, Plan nodes or Agents with a pinned model or tier.
 - **The routing block is written twice** in `engine_assistant_runs.rs` (`submit_http_run` and `submit_ws_run`) and the two copies differ in their fallbacks. Extract one helper.
 - **The missing-key warning is untested in the app.** `hasTypeSafeKey` is compiled but no test or smoke step asserts the picker or the panel text.
