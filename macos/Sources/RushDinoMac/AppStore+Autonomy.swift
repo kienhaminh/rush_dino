@@ -117,24 +117,4 @@ extension AppStore {
         limitsToday = (try? await api.getLimitsToday()) ?? limitsToday
         return true
     }
-
-    func applyPendingChanges() async {
-        guard let api, !epochRefreshPending else { return }
-        let conversationID = selectedConversationID
-        epochRefreshPending = true
-        defer { epochRefreshPending = false }
-        do {
-            let refresh = try await api.refreshEpoch(conversationID: conversationID)
-            guard selectedConversationID == conversationID else { return }
-            conversationEpochID = refresh.epochId
-            conversationPendingChanges = refresh.pendingChanges
-        } catch {
-            self.error = "Pending changes could not be applied: \(error.localizedDescription)"
-        }
-    }
-
-    func applyEpoch(_ detail: ConversationDetail) {
-        conversationEpochID = detail.epochId
-        conversationPendingChanges = detail.epochId != nil && detail.pendingChanges == true
-    }
 }

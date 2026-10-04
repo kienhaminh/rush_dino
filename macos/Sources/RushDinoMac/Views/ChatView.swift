@@ -15,14 +15,6 @@ struct ChatView: View {
     var body: some View {
         VStack(spacing: 0) {
             ChatTranscriptView(store: store) { focused.wrappedValue = .composer }
-            if store.conversationPendingChanges {
-                PendingChangesNotice(applying: store.epochRefreshPending) {
-                    Task { await store.applyPendingChanges() }
-                }
-                .frame(maxWidth: Theme.column)
-                .padding(.horizontal, gutter)
-                .padding(.bottom, 8)
-            }
             ComposerView(store: store, focused: focused)
                 .padding(.horizontal, gutter)
                 .padding(.bottom, 16)
@@ -241,29 +233,6 @@ struct ChatMascotBadge: View {
                 .overlay(Capsule().strokeBorder(Theme.border))
                 .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
         }
-    }
-}
-
-/// Skills, memory, agents, or tools changed since this chat's Epoch was bound.
-private struct PendingChangesNotice: View {
-    let applying: Bool
-    let apply: () -> Void
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Circle().fill(Theme.attentionFill).frame(width: 6, height: 6)
-            Text("Pending changes apply at the next boundary")
-                .foregroundStyle(Theme.text)
-            Spacer(minLength: 8)
-            Button("Apply changes now", action: apply)
-                .controlSize(.small)
-                .disabled(applying)
-        }
-        .font(.system(size: Theme.secondary))
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .card(fill: Theme.attentionSurface)
-        .help("Skills, memory, agents, preferences, or tools changed. Applying now rebuilds this chat's prompt; the next turn misses the prompt cache once.")
     }
 }
 

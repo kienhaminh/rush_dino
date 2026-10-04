@@ -4,7 +4,6 @@ mod learning;
 pub mod retention;
 mod store;
 
-use chrono::{DateTime, Local, NaiveTime, Utc};
 use rushdino_common::{
     models::{Message, Role},
     AppError, Result,
@@ -153,14 +152,6 @@ pub struct EpochStatus {
     pub pending_changes: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct EpochRefresh {
-    pub epoch_id: String,
-    pub previous_epoch_id: Option<String>,
-    pub pending_changes: bool,
-}
-
 pub fn tool_digest(defs: &[ToolDefinition]) -> String {
     let mut sorted: Vec<_> = defs
         .iter()
@@ -169,35 +160,6 @@ pub fn tool_digest(defs: &[ToolDefinition]) -> String {
     sorted.sort_by(|a, b| a.0.cmp(b.0));
     let bytes = serde_json::to_vec(&("tool_search", sorted)).expect("tool definitions serialize");
     format!("{:x}", Sha256::digest(bytes))
-}
-
-/// `HH:MM` or `HH:MM:SS`, local time.
-pub fn parse_window(window: &str) -> Option<NaiveTime> {
-    let window = window.trim();
-    let parsed = NaiveTime::parse_from_str(window, "%H:%M:%S")
-        .or_else(|_| NaiveTime::parse_from_str(window, "%H:%M"))
-        .ok();
-    if parsed.is_none() {
-        tracing::warn!(
-            window,
-            "invalid [prompt] epoch_window; scheduled epoch boundaries are off"
-        );
-    }
-    parsed
-}
-
-/// The most recent scheduled window start at or before `now`, in UTC.
-pub fn last_window_start(now: DateTime<Local>, time: NaiveTime) -> Option<DateTime<Utc>> {
-    let today = now.date_naive().and_time(time);
-    let start = today.and_local_timezone(Local).earliest()?;
-    let start = if start > now {
-        (today - chrono::Duration::days(1))
-            .and_local_timezone(Local)
-            .earliest()?
-    } else {
-        start
-    };
-    Some(start.with_timezone(&Utc))
 }
 
 /// Ids of persisted history in a prepared request: everything but the system

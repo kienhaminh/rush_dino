@@ -486,7 +486,6 @@ async fn prompt_breakdown_sums_to_reported_tokens_and_tracks_changes() {
         }),
     )
     .await;
-    post_json(&base, "/api/conversations/desktop/epoch/refresh", json!({})).await;
     chat(&base, "Say hello.").await;
     let turn_two = llm_spans_when(&pool, 3).await;
     let chat_two = &turn_two[2];

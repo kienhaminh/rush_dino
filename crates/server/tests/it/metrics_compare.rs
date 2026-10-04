@@ -382,14 +382,14 @@ async fn two_epochs_of_one_conversation_show_the_breakdown_delta() {
         }),
     )
     .await;
-    let refresh = api
-        .post("/api/conversations/desktop/epoch/refresh", json!({}))
-        .await;
     api.turn("desktop", "Say hello.").await;
     let spans = wait_for_turn_calls(&pool, 2).await;
     let (first, second) = (&spans[0], &spans[1]);
     assert_ne!(first.epoch_id, second.epoch_id);
-    assert_eq!(refresh["epochId"], second.epoch_id.as_str());
+    assert_eq!(
+        api.get("/api/conversations/desktop").await["epochId"],
+        second.epoch_id.as_str()
+    );
     assert_ne!(first.trace_id, second.trace_id);
 
     let response = api

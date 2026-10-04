@@ -1,21 +1,19 @@
-//! Agent conversations driven by cron and by the session tool keep an Epoch
-//! like operator conversations. A mock OpenAI-compatible provider records
-//! every request; nested agent turns are labelled by their conversation:
-//! - a cron job run twice through the API, with a skill edit in between,
-//!   sends a byte-identical system prompt and keeps `epochId`;
-//! - the same holds for a cron job run by the `cron_manage` tool and for a
-//!   turn sent with `session_send`, and `pendingChanges` is false until the edit;
-//! - a turn after the scheduled `[prompt] epoch_window`, on a binding made
-//!   before it, sends the edit.
+//! Agent conversations driven by cron and by the session tool keep an Epoch like operator
+//! conversations. A mock OpenAI-compatible provider records every request; nested agent turns are
+//! labelled by their conversation:
+//! - a cron job run through the API, with a skill edit in between, sends the edit with its next run,
+//!   under a new `epochId`, and the run after that sends a byte-identical system prompt;
+//! - the same holds for a cron job run by the `cron_manage` tool and for a turn sent with
+//!   `session_send`, and `pendingChanges` is false until the edit and again once a turn has taken it up.
 //!
 //! Writes the timeline to `$CARGO_TARGET_TMPDIR/agent_conversation_epochs.json`.
 //!
 //! Failure modes this guards:
 //! - tool-driven turns rebuild the system prompt from disk every turn;
-//! - `pendingChanges` compares against the operator variant (with the agent
-//!   index) and is always true for tool-driven conversations;
-//! - a tool-driven turn reuses an Epoch bound by the operator variant;
-//! - the window never rebinds tool-driven conversations.
+//! - an edit is never applied to a tool-driven conversation;
+//! - `pendingChanges` compares against the operator variant (with the agent index) and is always true
+//!   for tool-driven conversations;
+//! - a tool-driven turn reuses an Epoch bound by the operator variant.
 use crate::support;
 use crate::support::{signed, signed::serve};
 
@@ -121,7 +119,7 @@ struct Harness {
 }
 
 impl Harness {
-    async fn start(home: &Path, epoch_window: Option<String>) -> Self {
+    async fn start(home: &Path) -> Self {
         let mock = Mock::default();
         let mock_base = serve(
             Router::new()
@@ -143,9 +141,6 @@ impl Harness {
         }];
         config.default_profile_id = Some("agent-epoch-mock".to_owned());
         config.security.hmac_auth_enabled = true;
-        if let Some(window) = epoch_window {
-            config.prompt.epoch_window = window;
-        }
         let mut credentials = CredentialsConfig {
             api_secret: Some(SECRET.to_owned()),
             ..Default::default()
@@ -271,9 +266,13 @@ impl Harness {
     }
 }
 
-/// Runs `turn` twice with a skill edit in between and checks the
-/// conversation kept its Epoch and sent the same system prompt.
-async fn keeps_epoch_across_edit<F, Fut>(h: &Harness, conversation: &str, turn: F) -> Value
+/// Runs `turn` once, edits a skill, and runs it twice more: the first of those takes the edit up under a
+/// new Epoch, the second changes nothing.
+async fn takes_up_an_edit_on_the_next_turn<F, Fut>(
+    h: &Harness,
+    conversation: &str,
+    turn: F,
+) -> Value
 where
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = ()>,
@@ -286,10 +285,15 @@ where
     let marker = h.edit_skill().await;
     let pending = h.epoch(conversation).await;
     assert_eq!(pending["pendingChanges"], true, "{conversation}: {pending}");
+    assert_eq!(pending["epochId"], first["epochId"], "{conversation}");
 
     turn().await;
     let second = h.epoch(conversation).await;
-    assert_eq!(second["epochId"], first["epochId"], "{conversation}");
+    assert_ne!(
+        second["epochId"], first["epochId"],
+        "{conversation}: {second}"
+    );
+    assert_eq!(second["pendingChanges"], false, "{conversation}: {second}");
     let systems = h.mock.systems(conversation);
     assert_eq!(
         systems.len(),
@@ -297,21 +301,39 @@ where
         "{conversation}: {} requests",
         systems.len()
     );
-    assert_eq!(
-        systems[0], systems[1],
-        "{conversation}: system prompt changed"
+    assert!(
+        systems[1].contains(&marker),
+        "{conversation}: edit not applied"
     );
-    assert!(!systems[1].contains(&marker), "{conversation}: edit leaked");
-    json!({"epochId": first["epochId"], "pendingAfterEdit": true, "systemPromptBytes": systems[0].len(), "marker": marker})
+    assert!(
+        !systems[0].contains(&marker),
+        "{conversation}: edit leaked early"
+    );
+
+    turn().await;
+    let third = h.epoch(conversation).await;
+    assert_eq!(third["epochId"], second["epochId"], "{conversation}");
+    let systems = h.mock.systems(conversation);
+    assert_eq!(
+        systems.len(),
+        3,
+        "{conversation}: {} requests",
+        systems.len()
+    );
+    assert_eq!(
+        systems[1], systems[2],
+        "{conversation}: system prompt changed with no edit"
+    );
+    json!({"epochBeforeEdit": first["epochId"], "epochAfterEdit": second["epochId"], "pendingAfterEdit": true, "systemPromptBytes": systems[2].len(), "marker": marker})
 }
 
 #[tokio::test]
-async fn agent_conversations_keep_epochs_until_a_boundary() {
+async fn agent_conversations_take_up_edits_on_their_next_turn() {
     let home = tempfile::tempdir().expect("temp home");
-    let h = Harness::start(home.path(), None).await;
+    let h = Harness::start(home.path()).await;
 
     let api_job = h.create_cron_job("cron-api").await;
-    let api = keeps_epoch_across_edit(&h, "cron-api", || async {
+    let api = takes_up_an_edit_on_the_next_turn(&h, "cron-api", || async {
         h.request(
             reqwest::Method::POST,
             &format!("/api/cron/{api_job}/run"),
@@ -322,7 +344,7 @@ async fn agent_conversations_keep_epochs_until_a_boundary() {
     .await;
 
     let tool_job = h.create_cron_job("cron-tool").await;
-    let tool = keeps_epoch_across_edit(&h, "cron-tool", || async {
+    let tool = takes_up_an_edit_on_the_next_turn(&h, "cron-tool", || async {
         h.operator_turn(&format!(
             "call cron_manage {}",
             json!({"action": "run_now", "jobId": tool_job})
@@ -331,7 +353,7 @@ async fn agent_conversations_keep_epochs_until_a_boundary() {
     })
     .await;
 
-    let session = keeps_epoch_across_edit(&h, "session-probe", || async {
+    let session = takes_up_an_edit_on_the_next_turn(&h, "session-probe", || async {
         h.operator_turn(&format!(
             "call session_send {}",
             json!({"sessionId": "session-probe", "message": "ping:session-probe"})
@@ -340,44 +362,10 @@ async fn agent_conversations_keep_epochs_until_a_boundary() {
     })
     .await;
 
-    let window_home = tempfile::tempdir().expect("temp home");
-    let window_at = chrono::Local::now() - chrono::Duration::minutes(1);
-    let w = Harness::start(
-        window_home.path(),
-        Some(window_at.format("%H:%M:%S").to_string()),
-    )
-    .await;
-    let send = || async {
-        w.operator_turn(&format!(
-            "call session_send {}",
-            json!({"sessionId": "window-probe", "message": "ping:window-probe"})
-        ))
-        .await;
-    };
-    let before = keeps_epoch_across_edit(&w, "window-probe", send).await;
-    support::server::bind_before_window(window_home.path(), "window-probe", window_at).await;
-    send().await;
-    let after = w.epoch("window-probe").await;
-    assert_ne!(after["epochId"], before["epochId"], "window did not rebind");
-    let systems = w.mock.systems("window-probe");
-    assert!(
-        systems
-            .last()
-            .unwrap()
-            .contains(before["marker"].as_str().unwrap()),
-        "window did not apply the skill edit"
-    );
-
     let artifact = json!({
         "apiCron": api,
         "toolCron": tool,
         "sessionSend": session,
-        "window": {
-            "at": window_at.format("%H:%M:%S").to_string(),
-            "before": before,
-            "after": after,
-            "editApplied": true,
-        },
     });
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("agent_conversation_epochs.json");
     std::fs::write(&path, serde_json::to_string_pretty(&artifact).unwrap())

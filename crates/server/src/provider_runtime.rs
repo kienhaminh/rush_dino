@@ -373,7 +373,6 @@ pub async fn refresh_runtime_from_disk(
                     trace_secrets: collect_trace_secrets(&credentials),
                     spend: runtime.spend(),
                     safety: runtime.safety(),
-                    prompt_config: config.prompt.clone(),
                     capabilities: config.capabilities.clone(),
                 },
                 provider_kind_label(&resolved.provider_kind).to_owned(),

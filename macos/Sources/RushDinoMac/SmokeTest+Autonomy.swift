@@ -68,15 +68,6 @@ func autonomyRoundTrip(_ api: APIClient) async throws {
     _ = try await api.getAgents()
     print("smoke: cron resume and agent resume ok")
 
-    let desktop = ConversationSelection.desktopDefaultID
-    let refresh = try await api.refreshEpoch(conversationID: desktop)
-    let conversation = try await api.getConversation(desktop)
-    try check(conversation.epochId == refresh.epochId, "conversation epoch \(conversation.epochId ?? "nil") != \(refresh.epochId)")
-    try check(conversation.pendingChanges == false, "pending changes right after a refresh")
-    let again = try await api.refreshEpoch(conversationID: desktop)
-    try check(again.epochId == refresh.epochId, "repeated refresh changed the epoch")
-    artifact["epoch"] = .object(["epochId": .string(refresh.epochId), "pendingChanges": .bool(refresh.pendingChanges)])
-    print("smoke: apply changes now ok (\(refresh.epochId))")
     try await api.deleteProfile(id: profileID)
 
     if let path = ProcessInfo.processInfo.environment["RUSHDINO_SMOKE_ARTIFACT"] {

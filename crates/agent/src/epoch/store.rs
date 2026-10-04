@@ -1,17 +1,16 @@
 use std::sync::Arc;
 
-use chrono::{DateTime, NaiveTime, Utc};
+use chrono::{DateTime, Utc};
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 
 use rushdino_common::{AppError, Result};
 
-use super::{last_window_start, Epoch, EpochSnapshot, PromptVariant};
+use super::{Epoch, EpochSnapshot, PromptVariant};
 
 const EPOCH_COLUMNS: &str = "e.id, e.digest, e.layers_json, e.agents_json, e.tool_digest";
 
 pub struct EpochStore {
     pub(super) pool: Arc<SqlitePool>,
-    window: Option<NaiveTime>,
 }
 
 pub struct ConversationBinding {
@@ -21,13 +20,13 @@ pub struct ConversationBinding {
 }
 
 impl EpochStore {
-    pub fn new(pool: Arc<SqlitePool>, window: Option<NaiveTime>) -> Self {
-        Self { pool, window }
+    pub fn new(pool: Arc<SqlitePool>) -> Self {
+        Self { pool }
     }
 
-    /// The conversation's Epoch for the next request, crossing a boundary when
-    /// it has none, it was built for another variant, the tool set or Pinned
-    /// Documents changed, or the scheduled window passed.
+    /// The conversation's Epoch for the next request: its bound one while nothing in the prompt has
+    /// changed, else a fresh one, so a change takes effect with the next message and a request
+    /// already running keeps the Epoch it started with.
     pub async fn conversation_epoch(
         &self,
         conversation_id: &str,
@@ -35,17 +34,7 @@ impl EpochStore {
         fresh: EpochSnapshot,
     ) -> Result<Epoch> {
         if let Some(binding) = self.conversation_binding(conversation_id).await? {
-            let window_passed = self
-                .window
-                .and_then(|time| last_window_start(chrono::Local::now(), time))
-                .is_some_and(|start| binding.bound_at < start);
-            if binding.variant == variant
-                && binding.epoch.snapshot.tool_digest == fresh.tool_digest
-                && binding.epoch.snapshot.layers.pinned == fresh.layers.pinned
-                && binding.epoch.snapshot.layers.learning == fresh.layers.learning
-                && binding.epoch.snapshot.layers.team_learning == fresh.layers.team_learning
-                && !window_passed
-            {
+            if binding.variant == variant && binding.epoch.digest == fresh.digest() {
                 return Ok(binding.epoch);
             }
         }

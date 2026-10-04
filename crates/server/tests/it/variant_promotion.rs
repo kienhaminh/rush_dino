@@ -3,7 +3,7 @@
 //! - a Variant no verdict names as winner is refused;
 //! - a Variant that only switches skills and `USER.md` applies at once, links
 //!   the Experiment, its results and the verdict, and changes the live prompt
-//!   digest; a bound conversation keeps its Epoch until its next boundary,
+//!   digest; a bound conversation keeps its Epoch until its next message,
 //!   while a new one binds the promoted prompt;
 //! - revert restores `config.toml` and `USER.md` byte for byte and the live
 //!   digest; a revert over a file edited since is refused and writes nothing;
@@ -66,7 +66,7 @@ async fn epoch_digest(pool: &sqlx::SqlitePool, epoch_id: &str) -> String {
         .expect("epoch digest")
 }
 
-/// A conversation bound to the live prompt as of now.
+/// A conversation bound to the live prompt by its first message.
 async fn bound_conversation(app: &Router) -> String {
     let (status, created) = send(
         app,
@@ -77,14 +77,14 @@ async fn bound_conversation(app: &Router) -> String {
     .await;
     assert_eq!(status, StatusCode::OK, "{created}");
     let id = created["id"].as_str().unwrap().to_owned();
-    let (status, refreshed) = send(
+    let (status, replied) = send(
         app,
         Method::POST,
-        &format!("/api/conversations/{id}/epoch/refresh"),
-        Value::Null,
+        "/api/chat",
+        json!({"conversation_id": id, "message": "hello"}),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{refreshed}");
+    assert_eq!(status, StatusCode::OK, "{replied}");
     id
 }
 

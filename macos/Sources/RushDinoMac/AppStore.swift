@@ -259,9 +259,6 @@ final class AppStore {
     var cronJobs: [CronJob] = []
     /// Cron job or Agent id with a resume in flight.
     var resumingItemID: String?
-    var conversationEpochID: String?
-    var conversationPendingChanges = false
-    var epochRefreshPending = false
     @ObservationIgnored var autonomySnapshot: AutonomySnapshot?
     @ObservationIgnored var autonomyPollingTask: Task<Void, Never>?
     @ObservationIgnored let notifier = AutonomyNotifier()
@@ -484,8 +481,6 @@ final class AppStore {
         messages = []
         historyLoading = true
         latestMetrics = nil
-        conversationEpochID = nil
-        conversationPendingChanges = false
         Task {
             await reloadHistory(conversationID: id, requestID: requestID)
             guard selectedConversationID == id, conversationSocketRequestID == requestID else { return }
@@ -702,7 +697,6 @@ final class AppStore {
                   conversationSocketRequestID == requestID else { return }
             messages = detail.messages
             latestMetrics = detail.latestMetrics
-            applyEpoch(detail)
             for request in detail.pendingInputRequests ?? []
             where !pendingInputRequests.contains(where: { $0.requestId == request.requestId }) {
                 pendingInputRequests.append(request)
@@ -722,7 +716,6 @@ final class AppStore {
         guard let detail = try? await api.getConversation(conversationID),
               selectedConversationID == conversationID else { return }
         latestMetrics = detail.latestMetrics
-        applyEpoch(detail)
         adoptLatestTraceID(from: detail.messages)
     }
 

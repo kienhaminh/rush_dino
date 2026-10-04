@@ -5,7 +5,7 @@ use rushdino_common::Result;
 
 use crate::{
     agent_manager::AgentTemplate,
-    epoch::{prompt_snapshot, Epoch, EpochRefresh, EpochSnapshot, EpochStatus, PromptVariant},
+    epoch::{prompt_snapshot, Epoch, EpochSnapshot, EpochStatus, PromptVariant},
     tool_registry::SessionToolContext,
 };
 
@@ -113,31 +113,6 @@ impl crate::engine::AgentEngine {
         self.epochs
             .conversation_epoch(conversation_id, variant, fresh)
             .await
-    }
-
-    /// Applies pending changes to a conversation now.
-    pub async fn refresh_conversation_epoch(&self, conversation_id: &str) -> Result<EpochRefresh> {
-        self.conversation.get_conversation(conversation_id).await?;
-        let binding = self.epochs.conversation_binding(conversation_id).await?;
-        let variant = binding
-            .as_ref()
-            .map_or(PromptVariant::Operator, |binding| binding.variant);
-        let fresh = self.conversation_snapshot(conversation_id, variant).await;
-        let epoch = self
-            .epochs
-            .rebind_conversation(conversation_id, variant, fresh)
-            .await?;
-        Ok(EpochRefresh {
-            epoch_id: epoch.id,
-            previous_epoch_id: binding.map(|binding| binding.epoch.id),
-            pending_changes: false,
-        })
-    }
-
-    pub(crate) async fn rebind_epoch(&self, conversation_id: &str) {
-        if let Err(error) = self.refresh_conversation_epoch(conversation_id).await {
-            tracing::warn!(conversation_id, "epoch rebind: {error}");
-        }
     }
 
     pub async fn conversation_epoch_status(&self, conversation_id: &str) -> Result<EpochStatus> {

@@ -599,9 +599,6 @@ impl crate::engine::AgentEngine {
         if crate::epoch::history_compacted(&history_ids, &all_messages) {
             self.persist_compaction(&conversation_id, &history_ids, &user_msg_id, &all_messages)
                 .await?;
-            if !is_telegram_group {
-                self.rebind_epoch(&conversation_id).await;
-            }
         }
         crate::tracing::scope::within(
             Some(&trace),

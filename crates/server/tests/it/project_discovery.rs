@@ -399,16 +399,11 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
         "Plan run dropped Project agents or their current instructions: {plan_agents}"
     );
 
-    let before_refresh = h.api.get("/api/conversations/desktop").await;
-    evidence.record("main.before_explicit_refresh", before_refresh.clone());
-    assert_eq!(before_refresh["epochId"], main_epoch, "{before_refresh}");
-    assert_eq!(before_refresh["pendingChanges"], false, "{before_refresh}");
-    let refreshed = h
-        .api
-        .post("/api/conversations/desktop/epoch/refresh", json!({}))
-        .await;
-    let refreshed_epoch = nonempty_string(&refreshed, "epochId");
-    let refresh_turn = "Check Main's refreshed Project index";
+    let before_turn = h.api.get("/api/conversations/desktop").await;
+    evidence.record("main.before_next_turn", before_turn.clone());
+    assert_eq!(before_turn["epochId"], main_epoch, "{before_turn}");
+    assert_eq!(before_turn["pendingChanges"], false, "{before_turn}");
+    let refresh_turn = "Check Main's Project index on its next turn";
     h.api.turn("desktop", refresh_turn).await;
     let refreshed_request = h
         .requests
@@ -429,14 +424,14 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
         .as_str()
         .expect("refreshed Main system prompt");
     evidence.record(
-        "main.refreshed_prompt",
-        json!({"epochId": refreshed_epoch, "systemPrompt": main_system}),
+        "main.next_turn_prompt",
+        json!({"epochId": main_epoch, "systemPrompt": main_system}),
     );
     assert!(!main_system.contains(&alpha_pm), "{main_system}");
     assert!(!main_system.contains(&specialist_id), "{main_system}");
-    let after_refresh = h.api.get("/api/conversations/desktop").await;
-    assert_eq!(after_refresh["epochId"], refreshed_epoch, "{after_refresh}");
-    assert_eq!(after_refresh["pendingChanges"], false, "{after_refresh}");
+    let after_turn = h.api.get("/api/conversations/desktop").await;
+    assert_eq!(after_turn["epochId"], main_epoch, "{after_turn}");
+    assert_eq!(after_turn["pendingChanges"], false, "{after_turn}");
 
     evidence.snapshot(h.state.pool().as_ref()).await;
     h.stop().await;

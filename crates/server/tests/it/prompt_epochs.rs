@@ -1,21 +1,22 @@
-//! Epochs keep the prompt prefix fixed until a boundary. Against a mock
-//! OpenAI-compatible endpoint that records every request:
-//! - a skill and USER.md edited mid-conversation leave the next request's
-//!   system prompt byte-identical and set `pendingChanges`;
-//! - `POST /api/conversations/:id/epoch/refresh` applies them and changes `epochId`;
-//! - compaction applies them on the following turn and changes `epochId`;
-//! - compaction is persisted: later turns start at the stored summary, make no
-//!   summary call, keep `epochId`, and the transcript keeps every message;
-//! - a running Plan keeps its Epoch: node B still gets the agent definition
-//!   node A saw after the skill and agent file are edited mid-run.
+//! Epochs keep the prompt prefix fixed within a turn and between turns that changed nothing, and take
+//! up a change at the next turn without anyone applying it. Against a mock OpenAI-compatible endpoint
+//! that records every request:
+//! - a skill, USER.md and an agent definition edited mid-conversation set `pendingChanges`, leave the
+//!   epoch as it was until the next message, and are in that message's system prompt, with a new `epochId`;
+//! - a turn after that, with nothing edited, sends a byte-identical system prompt and keeps `epochId`;
+//! - compaction does not rebind: later turns start at the stored summary, make no summary call, keep
+//!   `epochId`, and the transcript keeps every message;
+//! - a running Plan keeps its Epoch: node B still gets the agent definition node A saw after the
+//!   skill and agent file are edited mid-run, and the next Plan run loads the edit.
 //!
 //! Writes the timeline to `$CARGO_TARGET_TMPDIR/prompt_epochs.json`.
 //!
 //! Failure modes this guards:
 //! - the system prompt is rebuilt from disk on every turn;
-//! - the epoch id changes when nothing changed (window or new binding with same content);
-//! - refresh or compaction rebinds but the next request still sends stale layers;
-//! - `pendingChanges` compares against a different prompt variant and is always true;
+//! - the epoch id changes when nothing changed (a new binding with the same content);
+//! - an edit is never applied, or needs a request nobody sends any more;
+//! - an edit changes the prompt but not `epochId`, so metrics credit the wrong Epoch;
+//! - `pendingChanges` stays true after the turn that applied the edit, or compares another prompt variant;
 //! - Plan node prompts read the live agent file instead of the run's Epoch;
 //! - compaction in the WebSocket path fails the turn while persisting it;
 //! - the desktop path compacts again on every turn and rebinds its Epoch each time.
@@ -370,7 +371,7 @@ fn has_new_content(system: &str) -> bool {
     system.contains(SKILL_MARKER) && system.contains(MEMORY_MARKER)
 }
 
-async fn edits_wait_for_refresh(home: &Path) -> Value {
+async fn edits_apply_on_the_next_turn(home: &Path) -> Value {
     let h = Harness::start(home, None).await;
 
     h.turn("desktop", "hello one").await;
@@ -389,63 +390,34 @@ async fn edits_wait_for_refresh(home: &Path) -> Value {
     let pending = h.get("/api/conversations/desktop").await;
     assert_eq!(pending["epochId"], epoch_one.as_str(), "{pending}");
     assert_eq!(pending["pendingChanges"], true, "{pending}");
+    assert_ne!(system_one.len(), 0);
 
     h.turn("desktop", "hello two").await;
     let system_two = h.last_chat_system();
-    assert_eq!(system_one, system_two, "edits changed the cached prefix");
-    assert_eq!(
-        tools_one,
-        h.mock.labelled("chat").last().unwrap()["tools"],
-        "tool definitions changed within an epoch"
-    );
     assert!(
-        !system_two.contains(SKILL_MARKER)
-            && !system_two.contains(MEMORY_MARKER)
-            && !system_two.contains(AGENT_MARKER)
+        has_new_content(&system_two) && system_two.contains(AGENT_MARKER),
+        "the next turn did not take up the edits"
     );
-
-    let refreshed = h
-        .send(
-            reqwest::Method::POST,
-            "/api/conversations/desktop/epoch/refresh",
-            json!({}),
-        )
-        .await;
-    let epoch_two = refreshed["epochId"].as_str().expect("epochId").to_owned();
-    assert_ne!(epoch_two, epoch_one, "{refreshed}");
-    assert_eq!(
-        refreshed["previousEpochId"],
-        epoch_one.as_str(),
-        "{refreshed}"
-    );
-    assert_eq!(refreshed["pendingChanges"], false, "{refreshed}");
-
-    let noop = h
-        .send(
-            reqwest::Method::POST,
-            "/api/conversations/desktop/epoch/refresh",
-            json!({}),
-        )
-        .await;
-    assert_eq!(
-        noop["epochId"],
-        epoch_two.as_str(),
-        "refresh without changes: {noop}"
-    );
+    let applied = h.get("/api/conversations/desktop").await;
+    let epoch_two = applied["epochId"].as_str().expect("epochId").to_owned();
+    assert_ne!(epoch_two, epoch_one, "{applied}");
+    assert_eq!(applied["pendingChanges"], false, "{applied}");
 
     h.turn("desktop", "hello three").await;
     let system_three = h.last_chat_system();
-    assert!(
-        has_new_content(&system_three),
-        "refresh did not apply edits"
+    assert_eq!(
+        system_two, system_three,
+        "a turn with no edits changed the cached prefix"
     );
-    assert!(
-        system_three.contains(AGENT_MARKER),
-        "refresh did not apply the agent edit"
+    assert_eq!(
+        h.mock.labelled("chat").last().unwrap()["tools"],
+        h.mock.labelled("chat")[h.mock.labelled("chat").len() - 2]["tools"],
+        "tool definitions changed between turns with no edits"
     );
-    let after = h.get("/api/conversations/desktop").await;
-    assert_eq!(after["epochId"], epoch_two.as_str(), "{after}");
-    assert_eq!(after["pendingChanges"], false, "{after}");
+    let settled = h.get("/api/conversations/desktop").await;
+    assert_eq!(settled["epochId"], epoch_two.as_str(), "{settled}");
+    assert_eq!(settled["pendingChanges"], false, "{settled}");
+    let _ = tools_one;
 
     let created = h
         .send(
@@ -467,16 +439,15 @@ async fn edits_wait_for_refresh(home: &Path) -> Value {
     json!({
         "epochBeforeEdits": epoch_one,
         "pendingAfterEdits": pending["pendingChanges"],
-        "prefixUnchangedAfterEdits": true,
-        "epochAfterRefresh": epoch_two,
-        "refreshResponse": refreshed,
-        "noopRefreshResponse": noop,
-        "newContentAfterRefresh": true,
+        "epochStillOldBeforeNextTurn": true,
+        "epochAfterNextTurn": epoch_two,
+        "newContentOnNextTurn": true,
+        "prefixStableWithoutEdits": true,
         "newConversationEpoch": fresh["epochId"],
     })
 }
 
-async fn compaction_applies_edits(home: &Path) -> Value {
+async fn compaction_keeps_the_epoch(home: &Path) -> Value {
     let h = Harness::start(home, Some(4_000)).await;
 
     h.turn("desktop", &format!("long note: {}", "lorem ".repeat(2_200)))
@@ -491,8 +462,8 @@ async fn compaction_applies_edits(home: &Path) -> Value {
         "compaction never ran"
     );
     assert!(
-        !has_new_content(&h.last_chat_system()),
-        "edits leaked before the boundary"
+        has_new_content(&h.last_chat_system()),
+        "the edits waited for compaction"
     );
     let compacted = h.get("/api/conversations/desktop").await;
     let epoch_two = compacted["epochId"].as_str().expect("epochId").to_owned();
@@ -502,7 +473,7 @@ async fn compaction_applies_edits(home: &Path) -> Value {
     h.turn("desktop", "after compaction").await;
     assert!(
         has_new_content(&h.last_chat_system()),
-        "compaction did not apply edits"
+        "compaction dropped the edits"
     );
     h.turn("desktop", "second after compaction").await;
     assert_eq!(
@@ -636,13 +607,13 @@ async fn plan_run_keeps_epoch(home: &Path) -> Value {
 }
 
 #[tokio::test]
-async fn prompt_epochs_apply_changes_only_at_boundaries() {
+async fn prompt_epochs_apply_changes_on_the_next_turn() {
     let refresh_home = tempfile::tempdir().expect("temp home");
     let compaction_home = tempfile::tempdir().expect("temp home");
     let plan_home = tempfile::tempdir().expect("temp home");
     let artifact = json!({
-        "refresh": edits_wait_for_refresh(refresh_home.path()).await,
-        "compaction": compaction_applies_edits(compaction_home.path()).await,
+        "nextTurn": edits_apply_on_the_next_turn(refresh_home.path()).await,
+        "compaction": compaction_keeps_the_epoch(compaction_home.path()).await,
         "planRun": plan_run_keeps_epoch(plan_home.path()).await,
     });
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("prompt_epochs.json");

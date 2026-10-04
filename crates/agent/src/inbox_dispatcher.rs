@@ -519,7 +519,7 @@ mod tests {
             memory: Arc::new(crate::memory::MemoryManager::new(dir.to_owned())),
             skill_manager: Arc::new(crate::skill_manager::SkillManager::new(dir.join("skills"))),
             config: AgentConfig::default(),
-            epochs: Arc::new(crate::epoch::EpochStore::new(pool.clone(), None)),
+            epochs: Arc::new(crate::epoch::EpochStore::new(pool.clone())),
             spans: crate::tracing::SpanOpener::new(
                 crate::tracing::TraceStore::disabled(pool.clone()),
                 Default::default(),

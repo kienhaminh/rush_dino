@@ -70,7 +70,7 @@ pub struct EpochDiffResponse {
 }
 
 fn store(state: &AppState) -> EpochStore {
-    EpochStore::new(state.pool(), None)
+    EpochStore::new(state.pool())
 }
 
 pub async fn list_epochs(

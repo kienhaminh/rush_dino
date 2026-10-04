@@ -365,7 +365,7 @@ async fn epoch_retention_config_preview_cleanup_and_protection_contract() {
         .await
         .expect("seed multibyte snapshot fixture");
     seed_epoch(&pool, RECENTLY_USED, 90, 5).await;
-    let store = EpochStore::new(Arc::new(pool.clone()), None);
+    let store = EpochStore::new(Arc::new(pool.clone()));
     let snapshot = reusable_snapshot();
     let captured = store
         .capture(snapshot.clone())
