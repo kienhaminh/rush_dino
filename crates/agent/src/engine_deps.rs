@@ -139,7 +139,12 @@ pub fn build_engine_deps(
         jev.clone().filter(|_| config.tool_evaluation),
         trace_secrets.clone(),
     ));
-    let guard = Guard::new(system_broker.clone(), jev.clone(), trace_secrets.clone());
+    let guard = Guard::new(
+        system_broker.clone(),
+        jev.clone(),
+        trace_secrets.clone(),
+        home_dir.clone(),
+    );
     let tracer = TraceStore::new(
         pool.clone(),
         trace_secrets,

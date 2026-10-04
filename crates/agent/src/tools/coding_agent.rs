@@ -86,7 +86,8 @@ impl Tool for CodingAgentTool {
             .unwrap_or(DEFAULT_TIMEOUT_SECS)
             .clamp(1, MAX_TIMEOUT_SECS);
         let context = current_tool_execution_context();
-        let permission = ShellPermission::for_context(self.guard.clone(), context.as_ref());
+        let permission =
+            ShellPermission::for_context(self.guard.clone(), context.as_ref(), cwd.clone());
         let trace = crate::tracing::scope::current().map(|parent| {
             parent.child(crate::tracing::SpanStart {
                 input_excerpt: Some(prompt),

@@ -1,5 +1,5 @@
-//! A shell command is judged before it runs: by Jev when it answers, else by the detector,
-//! which asks the user in the chat with Main.
+//! A shell command is judged before it runs, by Jev when it answers and else by the detector;
+//! a command judged risky waits for the user's OK, asked in the chat with Main.
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -55,18 +55,23 @@ impl Chat {
 pub struct Guard {
     pub broker: SharedSystemBroker,
     jev: Option<(Arc<JevClient>, ExcerptRedactor)>,
+    /// The workspace of an agent that has none of its own.
+    home: PathBuf,
 }
 
 impl Guard {
-    /// With `jev`, every command goes to Jev with `secrets` redacted.
+    /// With `jev`, every command goes to Jev with `secrets` redacted; `home` is the workspace of an
+    /// agent that has none of its own.
     pub fn new(
         broker: SharedSystemBroker,
         jev: Option<Arc<JevClient>>,
         secrets: Vec<String>,
+        home: PathBuf,
     ) -> Arc<Self> {
         Arc::new(Self {
             broker,
             jev: jev.map(|client| (client, ExcerptRedactor::new(secrets, JEV_EXCERPT_BYTES))),
+            home,
         })
     }
 
@@ -79,10 +84,14 @@ impl Guard {
     ) -> Option<f64> {
         let (client, redactor) = self.jev.as_ref()?;
         let command = redactor.redact(command);
-        let workspace = workspace.map(|path| redactor.redact(&path.display().to_string()));
-        let risk = client.command_risk(&command, workspace.as_deref(), flagged);
-        match tokio::time::timeout(JEV_BUDGET, risk).await {
-            Ok(Ok(risk)) => Some(risk),
+        let workspace = redactor.redact(&workspace.unwrap_or(&self.home).display().to_string());
+        let asked = client.command_risk(&command, Some(&workspace), flagged);
+        match tokio::time::timeout(JEV_BUDGET, asked).await {
+            Ok(Ok(risk)) => {
+                let excerpt: String = command.chars().take(200).collect();
+                tracing::info!(risk, ?flagged, command = %excerpt, "Jev judged a shell command");
+                Some(risk)
+            }
             Ok(Err(error)) => {
                 tracing::warn!(%error, "Jev could not judge a shell command");
                 None
@@ -94,8 +103,8 @@ impl Guard {
         }
     }
 
-    /// Jev, when it answers, decides. Without an answer the detector decides: a flagged command
-    /// asks the user, any other runs. Errors carry what the model is told.
+    /// Jev, when it answers, says whether the command is risky; without an answer the detector's
+    /// flag does. A risky command asks the user, any other runs. Errors carry what the model is told.
     pub async fn authorize(
         &self,
         agent: &str,
@@ -104,16 +113,12 @@ impl Guard {
         workspace: Option<&Path>,
     ) -> Result<()> {
         let flagged = dangerous(command);
-        if let Some(risk) = self.jev_risk(command, flagged, workspace).await {
-            return if risk >= JEV_RISK {
-                Err(AppError::Agent(format!(
-                    "Blocked: this command {JEV_REASON}. Do not run it; use a safer way or tell the user what you need."
-                )))
-            } else {
-                Ok(())
-            };
-        }
-        let Some(reason) = flagged else {
+        let reason = match self.jev_risk(command, flagged, workspace).await {
+            Some(risk) if risk >= JEV_RISK => Some(flagged.unwrap_or(JEV_REASON)),
+            Some(_) => None,
+            None => flagged,
+        };
+        let Some(reason) = reason else {
             return Ok(());
         };
         let Some(chat) = chat else {
@@ -185,16 +190,21 @@ pub struct ShellPermission {
     guard: Arc<Guard>,
     agent: String,
     chat: Option<Chat>,
-    workspace: Option<PathBuf>,
+    workspace: PathBuf,
 }
 
 impl ShellPermission {
-    pub fn for_context(guard: Arc<Guard>, context: Option<&ToolExecutionContext>) -> Arc<Self> {
+    /// `workspace` is where the coding agent works.
+    pub fn for_context(
+        guard: Arc<Guard>,
+        context: Option<&ToolExecutionContext>,
+        workspace: PathBuf,
+    ) -> Arc<Self> {
         Arc::new(Self {
             guard,
             agent: context.map_or_else(|| "main".to_owned(), |ctx| ctx.actor_id.clone()),
             chat: context.and_then(Chat::of),
-            workspace: context.and_then(|ctx| ctx.workspace_override.clone()),
+            workspace,
         })
     }
 }
@@ -211,7 +221,7 @@ impl ToolPermission for ShellPermission {
                 &self.agent,
                 self.chat.as_ref(),
                 command,
-                self.workspace.as_deref(),
+                Some(&self.workspace),
             )
             .await
             .map_err(|error| error.to_string())

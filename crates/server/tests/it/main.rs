@@ -34,6 +34,7 @@ mod experiment_stop;
 mod experiment_trials;
 mod experiment_variants;
 mod jev_memory;
+mod jev_shell;
 mod kill_switch;
 mod loop_stall;
 mod mcp_rediscovery;
