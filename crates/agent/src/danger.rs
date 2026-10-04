@@ -30,6 +30,7 @@ pub const JEV_RISK: f64 = 0.5;
 /// The lower bar for a command the detector also flagged: two signals, so a middling score counts.
 pub const JEV_RISK_FLAGGED: f64 = 0.3;
 const JEV_REASON: &str = "looks like it could do harm that cannot be undone";
+const UNFENCED_REASON: &str = "runs without the shell sandbox, which is unavailable here";
 const JEV_EXCERPT_BYTES: usize = 4000;
 
 /// The score from which Jev's rating of a command makes it wait for the user.
@@ -69,6 +70,9 @@ pub struct Guard {
     jev: Option<(Arc<JevClient>, ExcerptRedactor)>,
     /// The workspace of an agent that has none of its own.
     home: PathBuf,
+    /// Whether shell commands run in the Seatbelt fence; without it each one that is not plainly
+    /// read-only waits for the user.
+    sandbox: bool,
 }
 
 impl Guard {
@@ -79,11 +83,13 @@ impl Guard {
         jev: Option<Arc<JevClient>>,
         secrets: Vec<String>,
         home: PathBuf,
+        sandbox: bool,
     ) -> Arc<Self> {
         Arc::new(Self {
             broker,
             jev: jev.map(|client| (client, ExcerptRedactor::new(secrets, JEV_EXCERPT_BYTES))),
             home,
+            sandbox,
         })
     }
 
@@ -116,7 +122,8 @@ impl Guard {
     }
 
     /// Jev, when it answers, says whether the command is risky; without an answer the detector's
-    /// flag does. A risky command asks the user, any other runs. Errors carry what the model is told.
+    /// flag does. A risky command asks the user, any other runs; without the sandbox every command
+    /// that is not plainly read-only asks. Errors carry what the model is told.
     pub async fn authorize(
         &self,
         agent: &str,
@@ -128,10 +135,14 @@ impl Guard {
         if flagged.is_none() && plain(command) {
             return Ok(());
         }
-        let reason = match self.jev_risk(command, flagged, workspace).await {
-            Some(risk) if risk >= bar(flagged) => Some(flagged.unwrap_or(JEV_REASON)),
-            Some(_) => None,
-            None => flagged,
+        let reason = if self.sandbox {
+            match self.jev_risk(command, flagged, workspace).await {
+                Some(risk) if risk >= bar(flagged) => Some(flagged.unwrap_or(JEV_REASON)),
+                Some(_) => None,
+                None => flagged,
+            }
+        } else {
+            Some(flagged.unwrap_or(UNFENCED_REASON))
         };
         let Some(reason) = reason else {
             return Ok(());

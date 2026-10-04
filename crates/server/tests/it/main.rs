@@ -65,6 +65,7 @@ mod provider_errors;
 mod provider_routes;
 mod runtime_clock;
 mod service_metrics;
+mod shell_unfenced;
 mod spend_cap;
 mod starter_team;
 mod subscription_metrics;

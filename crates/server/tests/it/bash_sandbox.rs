@@ -141,6 +141,11 @@ async fn bash_writes_only_in_its_workspace() {
     let outside = outside.canonicalize().expect("canonical outside");
     let h = ToolHarness::start(home.path(), |_| {}).await;
     create_scout(&h).await;
+    assert_eq!(
+        h.api.get("/healthz").await["shell_sandbox"],
+        true,
+        "/healthz denies a sandbox the server can apply"
+    );
     let mut outcomes = Vec::new();
 
     let ok = bash(
