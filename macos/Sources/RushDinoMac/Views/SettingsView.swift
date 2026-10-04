@@ -210,6 +210,16 @@ struct SettingsView: View {
             }
         }
         SettingsGroup(title: "Tool use", loading: settings == nil) {
+            SettingsRow(
+                label: "Shell sandbox",
+                detail: store.shellSandbox == false
+                    ? "macOS cannot run sandbox-exec here, so shell commands run without a sandbox and each one that can write asks you first."
+                    : "Shell commands and coding agents write only in the agent's workspace, its Project's folders, temp directories and package caches.",
+                status: StatusLine(
+                    dot: store.shellSandbox == false ? .attention : store.shellSandbox == nil ? .idle : .ok,
+                    text: store.shellSandbox == false ? "Off" : store.shellSandbox == nil ? "Checking" : "On"
+                )
+            ) {}
             SettingsRow(label: "Model and effort selection", detail: "Auto lets Jev select the best model tier and reasoning effort for each request. Without a TypeSafe key or if routing fails, the default model runs. Manual uses the model and effort chosen in the chat picker.") {
                 SegmentedControl("Model selection", selection: Binding(
                     get: { ModelSelection(rawValue: settings?.config?["agent"]?["model_selection"]?.stringValue ?? "manual") ?? .manual },
