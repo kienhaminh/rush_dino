@@ -190,7 +190,7 @@ Learning reviews analyze bounded, redacted Main/Project run and tool evidence ag
 recorded Epochs. Findings retain exact source snapshots and attribution; recurrence
 counts independent root runs. The analyzer has no tools and uses the spend gate.
 The operator can turn eligible system findings into reviewed, revocable shared lessons.
-Fresh Epochs capture that guidance for Main and Agents; a conversation takes up any
+Fresh Epochs capture that guidance for Main and Agents; a conversation takes up a
 change to its prompt, guidance included, with its next message (ADR 0005). Main-specific lessons stay with Main.
 Learning does not mutate skill files, knowledge records, runtime code or permissions.
 See [Learning reviews](docs/learning-reviews.md).
