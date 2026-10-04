@@ -23,7 +23,7 @@ const ROWS: (Stage | Gate)[] = [
   { kind: "stage", id: "write", n: 2, name: "Write release notes", span: [3, 5] },
   { kind: "gate", id: "cover", name: "Notes cover every change", at: 5 },
   { kind: "stage", id: "test", n: 3, name: "Run the tests", span: [6, 9] },
-  { kind: "gate", id: "ok", name: "Your OK before posting", at: WAITING, you: true },
+  { kind: "gate", id: "ok", name: "Your answer before posting", at: WAITING, you: true },
   { kind: "stage", id: "post", n: 4, name: "Post the notes", span: [10, 11] },
 ];
 
@@ -411,8 +411,8 @@ function GateRow({
   const note = {
     idle: gate.you ? "Waits for you" : "Checked by Tri",
     running: "Checking",
-    waiting: "Needs your OK",
-    done: gate.you ? "You approved" : "Passed",
+    waiting: "Asking you",
+    done: gate.you ? "You said go" : "Passed",
     denied: "You said no, so nothing was posted",
   }[status];
   return (

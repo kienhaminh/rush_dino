@@ -5,13 +5,15 @@ import { useEffect, useState } from "react";
 import { crewLabel, Mark, type CrewName } from "./crew";
 import { EASE, Slide, SlideHeader } from "./slide";
 
-const REQUESTS: { agent: CrewName; action: string; detail: string; project: string }[] = [
-  { agent: "anky", action: "Run Claude Code", detail: "Fix the failing parser test", project: "launch-site" },
-  { agent: "bronto", action: "Delete 12 files", detail: "Old build output in old-builds/", project: "launch-site" },
-  { agent: "ptera", action: "Run a script from the internet", detail: "install.sh from example.com", project: "research" },
+type Verdict = "ran" | "blocked";
+
+const REQUESTS: { agent: CrewName; action: string; detail: string; project: string; verdict: Verdict }[] = [
+  { agent: "anky", action: "Run the parser tests", detail: "cargo test -p parser", project: "launch-site", verdict: "ran" },
+  { agent: "bronto", action: "Delete files outside the project", detail: "rm -rf ~/Documents/old-builds", project: "launch-site", verdict: "blocked" },
+  { agent: "ptera", action: "Run a script from the internet", detail: "curl example.com/install.sh | sh", project: "research", verdict: "blocked" },
 ];
 
-type Outcome = "approved" | "denied" | null;
+type Outcome = Verdict | null;
 
 export function Safety() {
   const [on, setOn] = useState(true);
@@ -30,9 +32,9 @@ export function Safety() {
 
   return (
     <Slide id="safety" label="Safety">
-      <SlideHeader title="Nothing risky without your OK.">
-        Risky actions wait for your approval, experiments run in a sandbox, and one switch pauses every plan and
-        automation.
+      <SlideHeader title="Risky commands don't run.">
+        Every command is checked before it runs, and risky ones are stopped. Commands write only inside their
+        project, experiments run in a sandbox, and one switch pauses every plan and automation.
       </SlideHeader>
 
       <div className="mt-7 max-w-[720px] short:mt-5">
@@ -46,7 +48,7 @@ export function Safety() {
                 exit={{ opacity: 0, x: -40, rotate: -1.5 }}
                 transition={{ duration: 0.4, ease: EASE }}
               >
-                <Ticket request={request} outcome={outcome} onDecide={setOutcome} />
+                <Ticket request={request} outcome={outcome} onRun={setOutcome} />
               </motion.div>
             ) : (
               <motion.div
@@ -124,25 +126,25 @@ export function Safety() {
 function Ticket({
   request,
   outcome,
-  onDecide,
+  onRun,
 }: {
   request: (typeof REQUESTS)[number];
   outcome: Outcome;
-  onDecide: (o: Exclude<Outcome, null>) => void;
+  onRun: (o: Verdict) => void;
 }) {
   return (
-    <div className="relative grid overflow-hidden rounded-2xl border sm:grid-cols-[1fr_auto] border-attention-fill/60 bg-attention-surface shadow-[0_28px_60px_-30px_color-mix(in_srgb,var(--attention-fill)_70%,transparent)]">
+    <div className="relative grid overflow-hidden rounded-2xl border sm:grid-cols-[1fr_auto] border-accent/40 bg-accent-surface/40 shadow-[0_28px_60px_-30px_color-mix(in_srgb,var(--accent)_70%,transparent)]">
       <div className="min-w-0 px-5 py-4">
         <div className="flex items-center justify-between gap-3">
-          <span className="flex items-center gap-2 text-[13px] font-semibold whitespace-nowrap text-attention">
-            <span className="live-dot size-2 rounded-full bg-attention-fill text-attention-fill" />
-            Needs your OK
+          <span className="flex items-center gap-2 text-[13px] font-semibold whitespace-nowrap text-accent-text">
+            <span className="live-dot size-2 rounded-full bg-accent text-accent" />
+            Checked before it runs
           </span>
-          <span className="text-[12px] text-fg-subtle">Sample request</span>
+          <span className="text-[12px] text-fg-subtle">Sample command</span>
         </div>
         <p className="mt-2 font-display text-[22px] leading-tight font-bold tracking-[-0.02em] text-fg sm:truncate sm:text-[26px]">{request.action}</p>
         <p className="truncate text-[14px] text-fg-muted">{request.detail}</p>
-        <div className="mt-3 flex items-center gap-4 border-t border-dashed border-attention-fill/40 pt-2.5 text-[12.5px] text-fg-muted">
+        <div className="mt-3 flex items-center gap-4 border-t border-dashed border-accent/30 pt-2.5 text-[12.5px] text-fg-muted">
           <span className="flex items-center gap-1.5">
             <Mark name={request.agent} size={18} />
             {crewLabel(request.agent)}
@@ -153,23 +155,15 @@ function Ticket({
         </div>
       </div>
 
-      <div className="relative grid grid-cols-2 gap-2 border-t border-dashed border-attention-fill/40 px-4 py-3 sm:flex sm:w-[156px] sm:flex-col sm:items-stretch sm:justify-center sm:border-t-0 sm:py-0">
-        <span aria-hidden className="absolute inset-y-4 left-0 hidden border-l border-dashed border-attention-fill/50 sm:block" />
+      <div className="relative grid gap-2 border-t border-dashed border-accent/30 px-4 py-3 sm:flex sm:w-[156px] sm:flex-col sm:items-stretch sm:justify-center sm:border-t-0 sm:py-0">
+        <span aria-hidden className="absolute inset-y-4 left-0 hidden border-l border-dashed border-accent/40 sm:block" />
         <button
           type="button"
           disabled={outcome !== null}
-          onClick={() => onDecide("approved")}
+          onClick={() => onRun(request.verdict)}
           className="h-10 rounded-xl bg-accent text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover disabled:opacity-40"
         >
-          Approve
-        </button>
-        <button
-          type="button"
-          disabled={outcome !== null}
-          onClick={() => onDecide("denied")}
-          className="h-10 rounded-xl border border-line-strong bg-surface text-sm font-semibold text-fg transition-colors hover:bg-fill disabled:opacity-40"
-        >
-          Deny
+          Run it
         </button>
       </div>
 
@@ -182,10 +176,10 @@ function Ticket({
             transition={{ type: "spring", stiffness: 380, damping: 18 }}
             aria-live="polite"
             className={`pointer-events-none absolute top-1/2 left-[38%] -translate-x-1/2 -translate-y-1/2 rounded-xl border-[3px] px-4 py-1 font-display text-[30px] font-bold tracking-[-0.01em] ${
-              outcome === "approved" ? "border-success text-success" : "border-danger text-danger"
+              outcome === "ran" ? "border-success text-success" : "border-danger text-danger"
             }`}
           >
-            {outcome === "approved" ? "Approved" : "Denied, nothing ran"}
+            {outcome === "ran" ? "Ran" : "Blocked, nothing ran"}
           </motion.span>
         )}
       </AnimatePresence>
