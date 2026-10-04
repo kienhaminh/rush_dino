@@ -1,27 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-/// Categories of actions a trust level covers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ActionCategory {
-    Bash,
-    Network,
-    FsRead,
-    FsWrite,
-}
-
-/// How freely an agent may act in a category.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum TrustLevel {
-    /// L0: Every action requires user approval.
-    Untrusted = 0,
-    /// L1: Auto-approve if pattern matches a previously approved pattern.
-    Supervised = 1,
-    /// L2: Auto-approve everything in this category.
-    Trusted = 2,
-}
-
 /// Where the content of a command came from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

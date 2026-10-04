@@ -5,7 +5,6 @@ use std::{
 
 use rushdino_common::{jev::JevClient, service_usage::ServiceUsageStore, Result};
 use rushdino_providers::Provider;
-use rushdino_security::guardrail::types::ActionCategory;
 use sqlx::SqlitePool;
 
 use crate::{
@@ -31,6 +30,7 @@ use crate::{
         command::{CommandTaskGate, CommandTool},
         conversation_history::ConversationHistoryTool,
         cron_tools::{cron_list_tool, cron_manage_tool},
+        danger_gate::DangerGate,
         delegate_to_agent::DelegateToAgentTool,
         file_edit::FileEditTool,
         file_read::FileReadTool,
@@ -49,7 +49,6 @@ use crate::{
         session_tools::{SessionManageTool, SessionSendTool},
         spawn_agent::SpawnAgentTool,
         spec::SpecTool,
-        trust_gate::TrustGate,
         web_fetch::WebFetchTool,
         web_search::WebSearchTool,
     },
@@ -101,7 +100,6 @@ pub struct EngineDeps {
     pub turn_ctx: AgentTurnCtx,
     pub project_team: Arc<crate::project_team::ProjectTeam>,
     pub project_requests: Arc<crate::project_requests::ProjectRequests>,
-    pub trust: Arc<crate::trust::TrustStore>,
 }
 
 pub fn build_engine_deps(
@@ -168,7 +166,6 @@ pub fn build_engine_deps(
         pool.clone(),
         agent_manager.clone(),
     ));
-    let trust = Arc::new(crate::trust::TrustStore::new(pool.clone()));
     let project_requests = Arc::new(crate::project_requests::ProjectRequests {
         pool: pool.clone(),
         team: project_team.clone(),
@@ -205,10 +202,8 @@ pub fn build_engine_deps(
     // is only available in the second Arc::new_cyclic below. It is registered
     // there alongside SessionSendTool.
     let registry = Arc::new_cyclic(|weak_registry| {
-        let shell_exec = TrustGate::wrap(
+        let shell_exec = DangerGate::wrap(
             ShellExecTool::new(tool_timeout, system_broker_c.clone()),
-            ActionCategory::Bash,
-            trust.clone(),
             system_broker_c.clone(),
         );
 
@@ -232,30 +227,20 @@ pub fn build_engine_deps(
             ),
             broker.clone(),
         ));
-        r.register(TrustGate::wrap(
-            CommandTaskGate::wrap(
-                LibraryGuard::wrap(
-                    FileWriteTool::new(home_c.clone()),
-                    library.clone(),
-                    home_c.clone(),
-                ),
-                broker.clone(),
+        r.register(CommandTaskGate::wrap(
+            LibraryGuard::wrap(
+                FileWriteTool::new(home_c.clone()),
+                library.clone(),
+                home_c.clone(),
             ),
-            ActionCategory::FsWrite,
-            trust.clone(),
             broker.clone(),
         ));
-        r.register(TrustGate::wrap(
-            CommandTaskGate::wrap(
-                LibraryGuard::wrap(
-                    FileEditTool::new(home_c.clone()),
-                    library.clone(),
-                    home_c.clone(),
-                ),
-                broker.clone(),
+        r.register(CommandTaskGate::wrap(
+            LibraryGuard::wrap(
+                FileEditTool::new(home_c.clone()),
+                library.clone(),
+                home_c.clone(),
             ),
-            ActionCategory::FsWrite,
-            trust.clone(),
             broker.clone(),
         ));
         r.register(CommandTaskGate::wrap(
@@ -285,7 +270,7 @@ pub fn build_engine_deps(
         r.register(MemorySearchTool::new(memory_c.clone(), jev_c));
         r.register(MemoryWriteTool::new(memory_c, graph_c.clone()));
         r.register(PlanTool::new(system_broker_c.clone()));
-        r.register(CodingAgentTool::new(system_broker_c.clone(), trust.clone()));
+        r.register(CodingAgentTool::new(system_broker_c.clone()));
         r.register(CommandTool::new(system_broker_c.clone()));
         if let Some(graph) = graph_c {
             r.register(KnowledgeGraphTool::new(graph));
@@ -295,7 +280,6 @@ pub fn build_engine_deps(
             weak_registry.clone(),
             skills.clone(),
             project_team.clone(),
-            trust.clone(),
         ));
         r.register(AgentDeleteTool::new(
             agent_manager_c2.clone(),
@@ -399,6 +383,5 @@ pub fn build_engine_deps(
         turn_ctx: turn_out.expect("session context built"),
         project_team,
         project_requests,
-        trust,
     })
 }

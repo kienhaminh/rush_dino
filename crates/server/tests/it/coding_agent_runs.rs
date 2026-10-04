@@ -1,9 +1,9 @@
 //! The `coding_agent` tool drives a fake `claude` speaking Claude Code's
 //! stream-json protocol, over a real WebSocket chat with a mock LLM:
-//! a run that asks for no permission, `--resume`, the child `PATH`,
-//! a hung agent whose process group is killed on timeout, a refused `/`, and Main's shell trust
-//! level: lowered to L0 at runtime, each prompt becomes a question in the chat that the test
-//! allows once and denies once.
+//! a safe run, `--resume`, the child `PATH`,
+//! a hung agent whose process group is killed on timeout, a refused `/`, and a dangerous `Bash`
+//! call: a safe one runs without a question, a dangerous one becomes a question in the chat that
+//! the test allows once and denies once.
 //! Writes the tool results to `$CARGO_TARGET_TMPDIR/coding_agent_runs.json`.
 use crate::support;
 use crate::support::signed::serve;
@@ -35,11 +35,15 @@ case "$prompt" in
     sleep 60
     ;;
 esac
+case "$prompt" in
+  *DANGER*) cmd='rm -rf build-output' ;;
+  *) cmd='python3 -c print(42)' ;;
+esac
 echo '{"type":"system","subtype":"init","session_id":"fake-session-1"}'
-echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Running it."},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"python3 -c print(42)"}}]}}'
+printf '{"type":"assistant","message":{"content":[{"type":"text","text":"Running it."},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"%s"}}]}}\n' "$cmd"
 case "$*" in
   *--permission-prompt-tool*)
-    echo '{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"python3 -c print(42)"}}}'
+    printf '{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"%s"}}}\n' "$cmd"
     read -r reply
     case "$reply" in
       *'"behavior":"allow"'*)
@@ -195,11 +199,8 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
         assert!(first.contains(expected), "{expected:?} in {first}");
     }
     let args = read(first_dir.path(), "args.txt");
-    assert!(
-        args.contains("--permission-mode bypassPermissions"),
-        "{args}"
-    );
-    assert!(!args.contains("--permission-prompt-tool"), "{args}");
+    assert!(args.contains("--permission-prompt-tool stdio"), "{args}");
+    assert!(args.contains("--permission-mode acceptEdits"), "{args}");
     assert!(
         args.contains("--tools Read,Edit,Write,Glob,Grep,Bash"),
         "{args}"
@@ -251,43 +252,32 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
         "{refused}"
     );
 
-    let patched = reqwest::Client::new()
-        .patch(format!("{base}/api/agents/main/trust"))
-        .json(&json!({"category": "shell", "level": 0}))
-        .send()
-        .await
-        .expect("lower Main's shell trust");
-    assert!(patched.status().is_success(), "{patched:?}");
-
     let allowed_dir = tempfile::tempdir().expect("allowed workdir");
     let questions = turn(
         &base,
         "desktop",
-        run(allowed_dir.path(), "ask then allow"),
+        run(allowed_dir.path(), "DANGER then allow"),
         "allow",
     )
     .await;
     let allowed = last_tool_result(&requests);
     assert_eq!(questions.len(), 1, "{questions:?}");
     let spec = &questions[0]["payload"]["spec"];
-    assert_eq!(spec["title"], "Main wants to run a shell command", "{spec}");
+    assert_eq!(spec["title"], "Main wants to run a risky command", "{spec}");
     assert!(
-        spec["description"]
-            .as_str()
-            .is_some_and(|text| text.contains("python3 -c print(42)")),
+        spec["description"].as_str().is_some_and(|text| {
+            text.starts_with("rm -rf build-output") && text.contains("it deletes files recursively")
+        }),
         "{spec}"
     );
     assert_eq!(read(allowed_dir.path(), "ran.txt").trim(), "ran");
     assert!(allowed.contains("Command ran: 42"), "{allowed}");
-    let args = read(allowed_dir.path(), "args.txt");
-    assert!(args.contains("--permission-prompt-tool stdio"), "{args}");
-    assert!(args.contains("--permission-mode acceptEdits"), "{args}");
 
     let denied_dir = tempfile::tempdir().expect("denied workdir");
     let questions = turn(
         &base,
         "desktop",
-        run(denied_dir.path(), "ask then deny"),
+        run(denied_dir.path(), "DANGER then deny"),
         "deny",
     )
     .await;

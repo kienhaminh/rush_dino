@@ -252,35 +252,6 @@ struct SettingsView: View {
                 chips(security?["allowed_external_hosts"], empty: "None")
             }
         }
-        agentTrust
-    }
-
-    @ViewBuilder private var agentTrust: some View {
-        let agents = store.agentTrust ?? []
-        SettingsGroup(
-            title: "Agent trust", loading: store.agentTrust == nil, empty: agents.isEmpty,
-            emptyText: "Agent trust unavailable.",
-            footer: "L0 asks before every shell command and file change. L1 asks only about programs and folders you have not allowed. L2 never asks. New agents start at L0; questions appear in your chat with Main."
-        ) {
-            ForEach(agents) { agent in
-                SettingsRow(label: [agent.emoji, agent.name].compactMap { $0 }.joined(separator: " ")) {
-                    HStack(spacing: 18) {
-                        ForEach(TrustCategory.allCases) { category in
-                            HStack(spacing: 8) {
-                                Text(category.title)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(Theme.textSubtle)
-                                SegmentedControl("\(agent.name) \(category.title) trust", selection: Binding(
-                                    get: { agent.level(category) },
-                                    set: { level in Task { await store.setAgentTrust(agent, category, level) } }
-                                ), title: \.title)
-                                .fixedSize()
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 
     @ViewBuilder private func chips(_ value: JSONValue?, empty: String) -> some View {

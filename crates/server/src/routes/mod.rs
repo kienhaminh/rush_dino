@@ -1,6 +1,5 @@
 pub mod agent_progress;
 pub mod agent_team;
-pub mod agent_trust;
 pub mod agents;
 pub mod background_runs;
 pub mod chat;

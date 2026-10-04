@@ -81,7 +81,6 @@ pub struct AssistantRunOutput {
 pub struct AgentEngine {
     pub(crate) provider: Arc<Provider>,
     pub(crate) pool: Arc<sqlx::SqlitePool>,
-    pub(crate) trust: Arc<crate::trust::TrustStore>,
     pub(crate) conversation: Arc<ConversationManager>,
     pub tool_registry: Arc<ToolRegistry>,
     pub(crate) memory: Arc<MemoryManager>,
@@ -269,7 +268,6 @@ impl AgentEngine {
             inbox_task: Default::default(),
             provider,
             pool: deps.pool.clone(),
-            trust: deps.trust,
             project_team: deps.project_team,
             project_requests: deps.project_requests,
             conversation: deps.conversation,

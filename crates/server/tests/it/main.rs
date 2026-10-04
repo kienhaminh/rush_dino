@@ -22,6 +22,7 @@ mod coding_agent_runs;
 mod coding_agents;
 mod compaction_e2e;
 mod cron_reconcile;
+mod dangerous_commands;
 mod delegate_failures;
 mod delegation_epochs;
 #[cfg(target_os = "macos")]
@@ -81,7 +82,6 @@ mod trace_rollups;
 mod traces;
 mod trial_results;
 mod trial_workspace;
-mod trust_levels;
 mod usage_cache_metrics;
 mod variant_promotion;
 mod web_search_failures;

@@ -40,7 +40,6 @@ async fn generate_reload_and_preserve_a_dinosaur_herd() {
             .unwrap(),
     );
     rushdino_common::db::run_migrations(&pool).await.unwrap();
-    let trust = Arc::new(rushdino_agent::trust::TrustStore::new(pool.clone()));
     let project_team = Arc::new(rushdino_agent::project_team::ProjectTeam::new(
         pool,
         manager.clone(),
@@ -50,7 +49,6 @@ async fn generate_reload_and_preserve_a_dinosaur_herd() {
         Arc::downgrade(&registry),
         skills.clone(),
         project_team,
-        trust,
     );
     with_tool_execution_context(ToolExecutionContext {
         actor_id: "main".into(), session_id: None, conversation_id: None, run_id: None,

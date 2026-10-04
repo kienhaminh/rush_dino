@@ -11,7 +11,6 @@ extension AppStore {
         settingsError = nil
         Task { await reloadSettings() }
         Task { await refreshCodingAgents() }
-        Task { await loadAgentTrust() }
     }
 
     /// Leave Settings for the page that was open before it.
@@ -75,22 +74,6 @@ extension AppStore {
 
     func setToolEvaluation(_ enabled: Bool) async -> Bool {
         await runSettingsMutation { api in try await api.setToolEvaluation(enabled) }
-    }
-
-    func setAgentTrust(_ agent: AgentTrust, _ category: TrustCategory, _ level: TrustLevel) async {
-        guard let api else { return }
-        do {
-            try await api.setAgentTrust(agent: agent.agentId, category: category, level: level)
-            error = nil
-        } catch {
-            settingsError = Self.settingsMessage(for: error)
-        }
-        await loadAgentTrust()
-    }
-
-    func loadAgentTrust() async {
-        guard let api else { return }
-        agentTrust = try? await api.agentTrust()
     }
 
     func setToolSelection(_ selection: ToolSelection) async -> Bool {

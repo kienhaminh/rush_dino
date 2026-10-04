@@ -84,7 +84,6 @@ async fn main_manages_team_and_inbox_identity_is_enforced() {
         Arc::downgrade(&registry),
         skills,
         project_team,
-        Arc::new(rushdino_agent::trust::TrustStore::new(pool.clone())),
     );
     registry.register(RegisteredTool("agent_team"));
     registry.register(RegisteredTool("agent_delete"));
@@ -316,7 +315,6 @@ async fn model_tiers_are_set_validated_and_reported_through_the_team_tools() {
         Arc::downgrade(&registry),
         skills,
         project_team,
-        Arc::new(rushdino_agent::trust::TrustStore::new(pool.clone())),
     );
     let new_agent = |name: &str, tier: Option<Value>| {
         let mut args = json!({"name": name, "description": "Probe", "system_prompt": "Probe.", "temperament": "calm", "tools": "read, agent_inbox"});

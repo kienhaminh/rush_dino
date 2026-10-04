@@ -242,14 +242,9 @@ pub async fn build_app_with_state(
             "/api/agents/progress",
             get(routes::agent_progress::get_agent_progress),
         )
-        .route("/api/agents/trust", get(routes::agent_trust::list_trust))
         .route(
             "/api/agents/:id",
             axum::routing::delete(routes::agents::delete_agent),
-        )
-        .route(
-            "/api/agents/:id/trust",
-            patch(routes::agent_trust::set_trust),
         )
         .route(
             "/api/agents/:id/assign",

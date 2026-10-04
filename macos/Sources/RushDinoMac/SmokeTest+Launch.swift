@@ -82,7 +82,6 @@ func launchRoundTrip() async throws {
 
     try await questionRoundTrip(store, api: api)
     try await dinoPanelRoundTrip(store)
-    try await agentTrustRoundTrip(store)
     let handoffs = try await chatHandoffsRoundTrip(store, api: api)
 
     if let path = environment["RUSHDINO_LAUNCH_ARTIFACT"] {

@@ -121,15 +121,6 @@ impl PatternRegistry {
         Self { patterns }
     }
 
-    pub fn add_pattern(&mut self, entry: PatternEntry) -> Result<(), regex::Error> {
-        let compiled = Regex::new(&entry.regex)?;
-        self.patterns.push(CompiledPattern {
-            regex: compiled,
-            pattern_type: entry.pattern_type,
-        });
-        Ok(())
-    }
-
     /// Scan text and return all matches, deduplicating overlapping ranges.
     /// When two matches overlap, the one from the earlier-registered pattern wins
     /// (lower pattern index = higher priority).
