@@ -33,8 +33,6 @@ pub struct QuotaWindow {
     pub resets_at: Option<String>,
 }
 
-impl QuotaWindow {}
-
 pub async fn fetch(config: &ProviderConfig) -> Result<SubscriptionQuotaSnapshot> {
     let client = Client::builder()
         .redirect(Policy::none())

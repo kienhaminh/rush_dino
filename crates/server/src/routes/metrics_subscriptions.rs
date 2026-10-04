@@ -27,6 +27,21 @@ pub struct SubscriptionMetrics {
     windows: Vec<QuotaWindow>,
 }
 
+/// How often the server refreshes subscription quota with no Metrics screen open.
+pub const REFRESH_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Collects subscription quota now and then every `every`, so Metrics is current when it opens.
+pub fn spawn_refresh(state: AppState, every: std::time::Duration) {
+    tokio::spawn(async move {
+        loop {
+            if let Err(error) = collect(&state).await {
+                tracing::warn!(%error, "subscription quota refresh failed");
+            }
+            tokio::time::sleep(every).await;
+        }
+    });
+}
+
 pub async fn collect(state: &AppState) -> Result<Vec<SubscriptionMetrics>> {
     let config = state.config();
     let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;

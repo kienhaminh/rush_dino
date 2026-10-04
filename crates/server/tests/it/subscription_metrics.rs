@@ -140,6 +140,11 @@ async fn subscriptions_report_remote_quota_cache_failures_and_account_changes() 
     let (app, state) =
         support::build_test_app_with_state(home.path(), config, credentials.clone()).await;
     let base = support::signed::serve(app).await;
+    rushdino_server::routes::metrics_subscriptions::spawn_refresh(
+        state.clone(),
+        std::time::Duration::from_millis(250),
+    );
+    wait_for_background_snapshot(&state, &mock, 1).await;
     let initial = report(&base).await;
     let plans = initial["subscriptions"]
         .as_array()
@@ -179,6 +184,7 @@ async fn subscriptions_report_remote_quota_cache_failures_and_account_changes() 
         .execute(state.pool().as_ref())
         .await
         .unwrap();
+    wait_for_background_snapshot(&state, &mock, 2).await;
     let stale = report(&base).await;
     let old = stale["subscriptions"]
         .as_array()
@@ -223,4 +229,31 @@ async fn subscriptions_report_remote_quota_cache_failures_and_account_changes() 
         output,
     )
     .unwrap();
+}
+
+async fn wait_for_background_snapshot(
+    state: &rushdino_server::AppState,
+    mock: &Mock,
+    attempts: usize,
+) {
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        loop {
+            let completed: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM subscription_quota_cache WHERE observed_at IS NOT NULL AND (? = 1 OR last_error IS NOT NULL)",
+            )
+            .bind(attempts as i64)
+            .fetch_one(state.pool().as_ref())
+            .await
+            .unwrap();
+            if mock.codex.load(Ordering::SeqCst) >= attempts
+                && mock.claude.load(Ordering::SeqCst) >= attempts
+                && completed == 2
+            {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("quota must refresh without a Metrics HTTP request");
 }
