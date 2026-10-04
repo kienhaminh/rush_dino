@@ -81,14 +81,17 @@ struct ControlsGallery: View {
                 }
             }
             section("In context") {
-                row("Approval gate") {
+                row("Request card") {
                     HStack(alignment: .top, spacing: 24) {
-                        ApprovalCard(
-                            tool: "exec.process",
-                            arguments: .object(["command": .string("cargo test --workspace"), "cwd": .string("~/Code/RushDino")]),
-                            source: "desktop",
-                            decide: { _ in }
-                        )
+                        DecisionCard(symbol: "bubble.left", title: "Input requested", source: "desktop") {
+                            Text("Name the release branch")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .padding(.top, 10)
+                            DecisionActions {
+                                Button("Skip") {}.buttonStyle(.ghost)
+                                Button("Submit") {}.buttonStyle(.primary)
+                            }
+                        }
                         .frame(width: 360)
                         VStack(alignment: .leading, spacing: 12) {
                             MascotAvatar(size: 56)

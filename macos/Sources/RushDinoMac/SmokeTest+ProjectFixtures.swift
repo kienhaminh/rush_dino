@@ -31,14 +31,14 @@ enum ProjectFixtures {
     static func detail() throws -> ProjectDetail {
         let project: ProjectSummary = try decode("""
         {"id": "\(projectID)", "name": "RushDino",
-         "description": "A local-first AI workspace with approval gates, traceable agent work, and a native macOS operator surface.",
+         "description": "A local-first AI workspace with a persistent agent team, traceable agent work, and a native macOS operator surface.",
          "path": "\(NSHomeDirectory())/Code/RushDino", "planCount": 6,
          "folders": [
            {"id": "f1", "projectId": "\(projectID)", "path": "\(NSHomeDirectory())/Code/RushDino/macos", "name": "macOS app", "createdAt": "2026-09-20T09:00:00Z"},
            {"id": "f2", "projectId": "\(projectID)", "path": "\(NSHomeDirectory())/Code/RushDino/docs", "name": "Documentation", "createdAt": "2026-09-20T09:01:00Z"}
          ],
          "createdAt": "2026-09-20T09:00:00Z", "updatedAt": "2026-10-01T09:00:00Z",
-         "dailyUsdCap": 10, "dailyTokensCap": 250000, "pmAgentId": "pm-rushdino", "pmState": "ready"}
+         "dailyUsdCap": 10, "pmAgentId": "pm-rushdino", "pmState": "ready"}
         """)
         let plans: [PlanSummary] = try decode("""
         [
@@ -65,7 +65,7 @@ enum ProjectFixtures {
           {"id": "r2", "conversationId": "c2", "kind": "assistant", "state": "running", "title": "Prepare the release checklist and macOS appearance review",
            "createdAt": "\(ago(minutes: 12))", "taskId": "t2",
            "executions": {"total": 4, "running": 2, "failed": 0, "unknown": 0, "cleanupUnconfirmed": 0}},
-          {"id": "r3", "conversationId": "c2", "kind": "assistant", "state": "completed", "title": "Keep the chat and Decisions panel clear",
+          {"id": "r3", "conversationId": "c2", "kind": "assistant", "state": "completed", "title": "Keep the chat clear of stale requests",
            "createdAt": "\(ago(minutes: 40))", "completedAt": "\(ago(minutes: 40, plus: 1.4))", "traceId": "tr3"},
           {"id": "r4", "conversationId": "c2", "kind": "assistant", "state": "completed", "title": "Compare release checklist",
            "createdAt": "\(ago(minutes: 60))", "completedAt": "\(ago(minutes: 60, plus: 4.2))", "traceId": "tr4"},
@@ -116,7 +116,7 @@ enum ProjectFixtures {
         try decode("""
         {"day": "2026-10-03", "spentUsd": 2.45, "heldUsd": 0, "usedUsd": 2.45,
          "caps": [{"scope": "project", "projectId": "\(projectID)", "projectName": "RushDino",
-                   "usedUsd": 2.45, "capUsd": 10, "usedTokens": 41000, "capTokens": 250000}]}
+                   "usedUsd": 2.45, "capUsd": 10}]}
         """)
     }
 

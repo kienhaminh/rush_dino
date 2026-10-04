@@ -365,6 +365,7 @@ impl InboxDispatcher {
             delegation_depth: 0,
             workspace_override: Some(agent_workspace),
             root_run_id: None,
+            root_chat: None,
             parent_context: Some(format!(
                 "Inbox message from {} ({})",
                 message.from_agent, message.id

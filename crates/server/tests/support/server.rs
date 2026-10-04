@@ -59,9 +59,20 @@ pub struct ServerProcess {
 
 /// Spawns `rushdino-server` on an initialized `home` and waits for `/healthz`.
 pub async fn start_server(home: &Path, port: u16, secret: &str) -> ServerProcess {
+    start_server_with_env(home, port, secret, &[]).await
+}
+
+/// Like `start_server`, with `envs` set in the server's environment.
+pub async fn start_server_with_env(
+    home: &Path,
+    port: u16,
+    secret: &str,
+    envs: &[(&str, &str)],
+) -> ServerProcess {
     let child = tokio::process::Command::new(env!("CARGO_BIN_EXE_rushdino-server"))
         .env("RUSHDINO_HOME", home)
         .env("RUST_LOG", "warn")
+        .envs(envs.iter().copied())
         .kill_on_drop(true)
         .spawn()
         .expect("spawn rushdino-server");

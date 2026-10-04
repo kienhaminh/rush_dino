@@ -1,7 +1,7 @@
 pub mod agent_progress;
 pub mod agent_team;
 pub mod agents;
-pub mod approval;
+pub mod background_runs;
 pub mod chat;
 pub mod coding_agents;
 pub mod config;
@@ -12,7 +12,6 @@ pub mod epoch_retention;
 pub mod epochs;
 pub mod experiments;
 pub mod graph;
-pub mod guardrail;
 pub mod health;
 pub mod input_requests;
 pub mod kill_switch;

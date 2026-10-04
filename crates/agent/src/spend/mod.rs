@@ -44,8 +44,9 @@ impl Origin {
     }
 }
 
-/// Which cap applies to a call: USD for priced API-key calls, tokens for
-/// subscription/OAuth auth or unpriced models.
+/// How a call is metered: `Usd` for priced API-key calls, the only ones the
+/// caps apply to; `Tokens` for subscription/OAuth auth or unpriced models,
+/// which are recorded for Metrics and never capped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Metering {
     Usd,

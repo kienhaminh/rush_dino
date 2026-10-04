@@ -101,7 +101,13 @@ struct MachineView: View {
             }
             Spacer(minLength: 0)
             Button {
-                store.askInMainChat(AppStore.machineReviewPrompt)
+                Task {
+                    await store.startBackgroundAction(
+                        prompt: AppStore.machineReviewPrompt,
+                        title: "Review machine health",
+                        kind: .machineReview
+                    )
+                }
             } label: {
                 Label("Ask Agent to Review", systemImage: "sparkles")
             }

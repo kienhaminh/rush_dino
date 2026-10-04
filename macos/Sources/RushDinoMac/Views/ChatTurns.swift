@@ -262,36 +262,6 @@ private struct Elapsed: View {
     }
 }
 
-/// The agent is waiting on the operator: one amber bubble per request.
-struct DecisionBubble: View {
-    let title: String
-    let detail: String
-    let review: () -> Void
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Circle().fill(Theme.attentionFill).frame(width: 6, height: 6)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.system(size: 13.5, weight: .semibold))
-                Text(detail)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(Theme.textMuted)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            Button("Review", action: review)
-                .controlSize(.small)
-        }
-        .padding(.vertical, 8)
-        .padding(.leading, 15)
-        .padding(.trailing, 8)
-        .background(Theme.attentionSurface, in: bubbleShape(tail: .leading))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(title): needs your decision")
-    }
-}
-
 /// A message that got no reply: says so, and offers a retry and the trace.
 struct FailureBubble: View {
     var retry: (() -> Void)?

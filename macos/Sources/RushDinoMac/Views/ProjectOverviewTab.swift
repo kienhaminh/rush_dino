@@ -86,7 +86,7 @@ struct ProjectOverviewTab: View {
     private var stats: some View {
         HStack(alignment: .top, spacing: 56) {
             stat("Plans", plans.count)
-            stat("Running", count(.running), tint: Theme.attention)
+            stat("Running", count(.running), tint: Tone.live.text)
             stat("Completed", count(.completed))
             stat("Failed", count(.failed))
         }

@@ -13,7 +13,7 @@ RushDino is a local AI workspace: an agent team with one outward identity that d
 **Calm surface, one clear signal.**
 
 - **Neutral** surfaces are near-achromatic greys, so text stays crisp and nothing competes with the content.
-- **Indigo** is the one brand colour. It marks focus, links, live state and the user's own messages. The primary button is near-black (`control`), not indigo.
+- **Indigo** is the one brand colour. It marks focus, links, live state, the user's own messages, the on state of switches and tick boxes, and the single primary action.
 - **Amber** means "needs you": approval gates and warnings.
 - **Green** and **red** mean done and failed, and nothing else.
 
@@ -49,10 +49,10 @@ Components use semantic tokens only. Each token has a dark and a light value:
 | `fill`, `selection` | Hover fills; selected rows |
 | `border`, `borderStrong` | Hairlines; control outlines |
 | `text`, `textMuted`, `textSubtle` | Primary copy; secondary copy; low-emphasis meta (captions, footers) |
-| `accent`, `onAccent` | Focus ring, indigo marks and the user's message tint |
-| `control`, `onControl` | Primary button, switch and send button fill (near-black on light, near-white on dark) and its label |
+| `accent`, `onAccent` | Focus ring, indigo marks, and the fill of the primary button, send button and switches and tick boxes that are on; `onAccent` is the label, thumb or check drawn on it |
+| `accentHover` | Hover and pressed fill of an `accent` control |
 | `icon` | Idle icons in the sidebar, headers and buttons |
-| `accentText`, `accentSurface` | Links and inline code; tinted badges |
+| `accentText`, `accentSurface` | Links and inline code; tinted badges and the user's message bubble |
 | `attention`, `onAttention`, `attentionSurface` | Approval gates, warnings, spend |
 | `attentionFill` | Non-text amber marks: status dots and meters. Never text |
 | `success` | Completed, connected, passing |
@@ -68,19 +68,20 @@ These targets sit above WCAG AA on purpose: the app is read for hours.
 
 | Pair | Target |
 | --- | --- |
-| `text` on any surface | ≥ 15:1 |
-| `textMuted` on any surface | ≥ 7:1 (AAA) |
-| `textSubtle` on any surface | ≥ 4.5:1 |
+| `text`, `textMuted`, `textSubtle` on `canvas` and `surface` | ≥ 15:1, ≥ 7:1 (AAA), ≥ 4.5:1 |
+| The same three on tinted surfaces (`fill`, `selection`, `chrome`, `accentSurface`) | ≥ 12:1, ≥ 5.5:1, ≥ 3.5:1 |
 | Status text, links, syntax | ≥ 5.5:1 |
-| Button labels | ≥ 4.5:1 |
-| Accent fill and chart marks against their background | ≥ 3:1 |
+| Button labels, including `onAccent` on `accent` and `accentHover` | ≥ 4.5:1 |
+| Accent fill, the switch's off track (`icon`) and chart marks against their background | ≥ 3:1 |
 
 Dark mode uses `#0F1014`, not pure black, to avoid halation around text. Light mode uses pure white `#FFFFFF`, so content areas stay neutral. The macOS app lifts its dark content panel to `#1B1C1E` on a `#141516` frame, and its light panel is `#FCFCFC` on a `#F5F5F5` frame. The same targets apply to both palettes, and `scripts/brand-preview.py` checks both.
 
 ### 2.4 Rules
 
-- **One primary button per view.** The `control` fill marks the single primary action; two side by side is a bug. Indigo is never a button fill.
-- **Amber only for "needs you."** Never use it for decoration or highlights.
+- **One primary button per view.** The `accent` fill marks the single primary action; two side by side is a bug.
+- **Amber only for "needs you."** Never use it for decoration or highlights. Running and queued work is indigo, not amber.
+- **Interaction moves the fill, not the opacity.** Hover and press change an `accent` fill to `accentHover`; a control fades only when disabled (45%).
+- **A transparent control tints in its label's colour.** Danger labels hover on `dangerSurface`, indigo labels on `accentSurface`; only neutral labels use the shared grey `hover`.
 - **Status colours never carry meaning alone.** Pair them with an icon or a label (✓, ✕, "Awaiting approval").
 - **No gradients on text, no glow on surfaces.** A soft accent ring is allowed only on live state (a running dot, a streaming reply).
 
@@ -149,12 +150,12 @@ Mono is for machine-authored text only: ids, timestamps, token counts, paths, co
 
 Controls are flat. Depth comes from a 1 pt hairline and, on floating layers only, a soft shadow; there are no lips, wells, gradients or glows. The kit lives in `macos/Sources/RushDinoMac/Controls/`; the pages smoke renders every control in every state to `controls-dark.png` and `controls-light.png`.
 
-- **Primary button:** `control` fill, `onControl` label, no outline. One per view. Disabled, it renders as a `fill` face.
-- **Secondary button:** transparent with a `borderStrong` hairline; the default for every button. Hover tints it with `hover`, press with `selection`. A destructive role turns only the label `danger`.
+- **Primary button:** `accent` fill, `onAccent` label, no outline. One per view. Hover and press use `accentHover`. Disabled, it keeps the `accent` face at 45% opacity.
+- **Secondary button:** transparent with a `borderStrong` hairline; the default for every button. Hover tints it with `hover`, press with `selection`. A destructive role turns the label `danger` and tints with `dangerSurface` on hover and `danger` at 16% on press.
 - **Ghost button:** `textMuted` label, no face until hovered. Icon buttons are 28 pt square ghosts with an `icon` glyph.
-- **Text link:** `accentText`, underlined while hovered.
-- **Switch:** a 30 × 18 pill track, `control` when on and `borderStrong` when off, with a round thumb.
-- **Tick box:** an outlined square, or a `control` square with a drawn check. Use it for multi-choice lists; use the switch for a single on/off setting.
+- **Text link:** `accentText`, tinted `accentSurface` while hovered.
+- **Switch:** a 30 × 18 pill track, `accent` when on (`accentHover` pressed) and `icon` when off, with a round thumb (`onAccent` when on, white when off).
+- **Tick box:** an outlined `textSubtle` square (`textMuted` on hover), or an `accent` square with a drawn `onAccent` check. Use it for multi-choice lists; use the switch for a single on/off setting.
 - **Segmented control:** a `fill` track with a `surface` pill under the chosen segment. It is never indigo.
 - **Tabs:** text buttons; the active tab sits on a `selection` tint.
 - **Field:** a `surface` face with a `borderStrong` hairline and a `textSubtle` placeholder; focus draws a 1.5 pt `accent` outline at 65% opacity. Keyboard focus draws a ring on buttons, switches and tick boxes.
@@ -171,7 +172,7 @@ Controls are flat. Depth comes from a 1 pt hairline and, on floating layers only
   - The exact command in mono.
   - Buttons ordered primary first ("Approve once"), then "Deny".
 - **Plan step:** an 8–10 pt status dot (green done, indigo live with a ring, `borderStrong` pending), then the label.
-- **User message bubble:** `accent` fill, `onAccent` text, `lg` radius, no border. Agent replies sit directly on `canvas`.
+- **User message bubble:** `accentSurface` fill, `text` colour, `lg` radius, no border. Agent replies sit directly on `canvas`.
 - **Error banner or card:** `dangerSurface` fill; says what failed and what happens next.
 
 ### 5.3 Motion

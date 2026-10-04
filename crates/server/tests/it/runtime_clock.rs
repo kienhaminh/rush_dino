@@ -21,8 +21,10 @@ use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
+type TimedRequests = Arc<Mutex<Vec<(Value, DateTime<Utc>)>>>;
+
 #[derive(Clone)]
-struct RequestLog(Arc<Mutex<Vec<(Value, DateTime<Utc>)>>>);
+struct RequestLog(TimedRequests);
 
 async fn mock_provider(
     State(log): State<RequestLog>,

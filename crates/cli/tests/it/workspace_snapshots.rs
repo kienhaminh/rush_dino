@@ -741,7 +741,7 @@ async fn dirty_workspaces_are_inspected_and_isolated_without_losing_edits() {
         iso["excluded"],
         json!([{"path": ".env.example", "reason": "protected_path"}])
     );
-    assert_eq!(isolated_dirs(&home), [iws.clone()]);
+    assert_eq!(isolated_dirs(&home), std::slice::from_ref(&iws));
     let iws_root = home.join("command-workspaces").join(&iws).join("tree");
     let iws_tree = tree(&iws_root);
     assert_eq!(
@@ -816,7 +816,7 @@ async fn dirty_workspaces_are_inspected_and_isolated_without_losing_edits() {
         .await;
     assert_eq!(replay["replayed"], true, "{replay}");
     assert_eq!(replay["data"]["workspaceId"], iws.as_str());
-    assert_eq!(isolated_dirs(&home), [iws.clone()]);
+    assert_eq!(isolated_dirs(&home), std::slice::from_ref(&iws));
     assert_eq!(
         count(&db, "SELECT COUNT(*) FROM command_isolated_workspaces").await,
         1

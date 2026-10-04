@@ -15,6 +15,8 @@ public struct BrainMemoryFile: Decodable, Identifiable, Sendable {
 
 public struct BrainMemoryState: Decodable, Sendable {
     public let memory: BrainMemoryFile
+    public let soul: BrainMemoryFile?
+    public let identityFiles: [BrainMemoryFile]?
     public let dailyFiles: [BrainMemoryFile]
     public let injectedContext: [BrainInjectedContextFile]
     public let truncationWarnings: [String]

@@ -5,7 +5,6 @@ use std::{
 
 use rushdino_common::{jev::JevClient, service_usage::ServiceUsageStore, Result};
 use rushdino_providers::Provider;
-use rushdino_security::guardrail::pipeline::GuardrailPipeline;
 use sqlx::SqlitePool;
 
 use crate::{
@@ -14,6 +13,7 @@ use crate::{
     agent_task_memory::AgentTaskMemory,
     conversation::ConversationManager,
     cron_manager::CronManager,
+    danger::Guard,
     engine::AgentConfig,
     knowledge_graph::KnowledgeGraphAccess,
     memory::MemoryManager,
@@ -31,6 +31,7 @@ use crate::{
         command::{CommandTaskGate, CommandTool},
         conversation_history::ConversationHistoryTool,
         cron_tools::{cron_list_tool, cron_manage_tool},
+        danger_gate::DangerGate,
         delegate_to_agent::DelegateToAgentTool,
         file_edit::FileEditTool,
         file_read::FileReadTool,
@@ -70,8 +71,6 @@ pub struct EngineBuildInput {
     pub system_broker: SharedSystemBroker,
     pub knowledge_graph: Option<Arc<dyn KnowledgeGraphAccess>>,
     pub jev: Option<Arc<JevClient>>,
-    // TODO(Task 10): wire guardrail pipeline to web tools for network policy enforcement.
-    pub guardrail_pipeline: Option<Arc<GuardrailPipeline>>,
     pub broadcast_tx: tokio::sync::broadcast::Sender<serde_json::Value>,
     pub tracing_config: rushdino_common::config::TracingConfig,
     pub trace_secrets: Vec<String>,
@@ -121,7 +120,6 @@ pub fn build_engine_deps(
         system_broker,
         knowledge_graph,
         jev,
-        guardrail_pipeline: _guardrail_pipeline,
         broadcast_tx,
         tracing_config,
         trace_secrets,
@@ -141,6 +139,12 @@ pub fn build_engine_deps(
         jev.clone().filter(|_| config.tool_evaluation),
         trace_secrets.clone(),
     ));
+    let guard = Guard::new(
+        system_broker.clone(),
+        jev.clone(),
+        trace_secrets.clone(),
+        home_dir.clone(),
+    );
     let tracer = TraceStore::new(
         pool.clone(),
         trace_secrets,
@@ -205,7 +209,15 @@ pub fn build_engine_deps(
     // is only available in the second Arc::new_cyclic below. It is registered
     // there alongside SessionSendTool.
     let registry = Arc::new_cyclic(|weak_registry| {
-        let shell_exec = ShellExecTool::new(tool_timeout, system_broker_c.clone());
+        let shell_exec = DangerGate::wrap(
+            ShellExecTool::new(
+                tool_timeout,
+                system_broker_c.clone(),
+                home_c.clone(),
+                library.clone(),
+            ),
+            guard.clone(),
+        );
 
         let r = ToolRegistry::new();
         // Build WebSearchTool.
@@ -229,7 +241,7 @@ pub fn build_engine_deps(
         ));
         r.register(CommandTaskGate::wrap(
             LibraryGuard::wrap(
-                FileWriteTool::new(home_c.clone()).with_broker(broker.clone()),
+                FileWriteTool::new(home_c.clone()),
                 library.clone(),
                 home_c.clone(),
             ),
@@ -237,7 +249,7 @@ pub fn build_engine_deps(
         ));
         r.register(CommandTaskGate::wrap(
             LibraryGuard::wrap(
-                FileEditTool::new(home_c.clone()).with_broker(broker.clone()),
+                FileEditTool::new(home_c.clone()),
                 library.clone(),
                 home_c.clone(),
             ),
@@ -270,7 +282,7 @@ pub fn build_engine_deps(
         r.register(MemorySearchTool::new(memory_c.clone(), jev_c));
         r.register(MemoryWriteTool::new(memory_c, graph_c.clone()));
         r.register(PlanTool::new(system_broker_c.clone()));
-        r.register(CodingAgentTool::new(system_broker_c.clone()));
+        r.register(CodingAgentTool::new(guard.clone()));
         r.register(CommandTool::new(system_broker_c.clone()));
         if let Some(graph) = graph_c {
             r.register(KnowledgeGraphTool::new(graph));

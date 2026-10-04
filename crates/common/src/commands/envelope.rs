@@ -42,7 +42,6 @@ fn empty_object() -> Value {
 pub enum CommandStatus {
     Succeeded,
     Accepted,
-    AwaitingApproval,
     Failed,
     Unknown,
 }
@@ -92,7 +91,6 @@ pub enum ErrorCode {
     UnsupportedSnapshot,
     SessionClosed,
     Halted,
-    ApprovalStale,
     ExecutionStale,
     EvidenceInsufficient,
     VersionConflict,
@@ -130,7 +128,6 @@ impl ErrorCode {
             Self::OutputLimit => 413,
             Self::UnsupportedSnapshot
             | Self::SessionClosed
-            | Self::ApprovalStale
             | Self::ExecutionStale
             | Self::EvidenceInsufficient
             | Self::VersionConflict => 409,
@@ -164,7 +161,6 @@ impl ErrorCode {
             Self::ContentConflict
             | Self::UnsupportedSnapshot
             | Self::SessionClosed
-            | Self::ApprovalStale
             | Self::ExecutionStale
             | Self::EvidenceInsufficient
             | Self::VersionConflict => 4,
@@ -198,7 +194,6 @@ impl ErrorCode {
             Self::ContentConflict
             | Self::UnsupportedSnapshot
             | Self::SessionClosed
-            | Self::ApprovalStale
             | Self::ExecutionStale
             | Self::EvidenceInsufficient
             | Self::VersionConflict => Recovery::InspectState,
@@ -323,7 +318,7 @@ impl CommandResult {
     pub fn exit_code(&self) -> i32 {
         match self.status {
             CommandStatus::Succeeded => 0,
-            CommandStatus::Accepted | CommandStatus::AwaitingApproval => 6,
+            CommandStatus::Accepted => 6,
             CommandStatus::Unknown => 7,
             CommandStatus::Failed => self
                 .error
@@ -336,7 +331,7 @@ impl CommandResult {
     pub fn http_status(&self) -> u16 {
         match (&self.status, &self.error) {
             (CommandStatus::Succeeded, _) => 200,
-            (CommandStatus::Accepted | CommandStatus::AwaitingApproval, _) => 202,
+            (CommandStatus::Accepted, _) => 202,
             (_, Some(error)) => error.code.http_status(),
             _ => 500,
         }

@@ -11,16 +11,27 @@ MODES = ("dark", "light")
 
 PAIRS = [
     ("text", "canvas", 15.0),
+    ("text", "fill", 12.0),
+    ("text", "selection", 12.0),
+    ("text", "accentSurface", 12.0),
     ("text", "surface", 15.0),
     ("text", "surfaceSunken", 15.0),
     ("textMuted", "canvas", 7.0),
     ("textMuted", "surface", 7.0),
+    ("textMuted", "fill", 5.5),
+    ("textMuted", "selection", 5.5),
+    ("textMuted", "chrome", 5.5),
+    ("textMuted", "accentSurface", 5.5),
     ("textSubtle", "canvas", 4.5),
     ("textSubtle", "surface", 4.5),
+    ("textSubtle", "fill", 3.5),
+    ("textSubtle", "selection", 3.5),
     ("accentText", "surface", 5.5),
     ("accentText", "accentSurface", 5.5),
     ("onAccent", "accent", 4.5),
+    ("onAccent", "accentHover", 4.5),
     ("accent", "canvas", 3.0),
+    ("accent", "attentionSurface", 3.0),
     ("onAttention", "attention", 4.5),
     ("attentionFill", "canvas", 3.0),
     ("attention", "surface", 5.5),
@@ -32,7 +43,6 @@ PAIRS = [
     ("syntaxString", "surfaceSunken", 5.5),
     ("syntaxNumber", "surfaceSunken", 5.5),
     ("borderStrong", "surface", 1.3),
-    ("onControl", "control", 4.5),
     ("icon", "surface", 3.0),
     ("successFill", "canvas", 3.0),
     ("textMuted", "surfaceSunken", 3.0),
@@ -90,6 +100,8 @@ def contrast_rows():
         palette = "macOS" if native else "brand"
         for fg, bg, target in PAIRS:
             cells = []
+            if bg not in semantic(MODES[0], native):
+                continue
             for mode in MODES:
                 s = semantic(mode, native)
                 ratio = contrast(s[fg], s[bg])
@@ -179,7 +191,7 @@ header{{padding:32px 40px 8px}} h1{{font:700 32px var(--display);margin:0}} h2{{
 .gate{{background:var(--attentionSurface);border-color:color-mix(in srgb,var(--attention) 45%,transparent)}}
 .err-card{{background:var(--dangerSurface);border-color:color-mix(in srgb,var(--danger) 40%,transparent);flex-direction:row}}
 .btn{{font:600 13px system-ui;border-radius:8px;padding:7px 14px;border:1px solid var(--borderStrong);background:var(--surfaceRaised);color:var(--text)}}
-.btn.primary{{background:var(--control);color:var(--onControl);border-color:transparent;}}
+.btn.primary{{background:var(--accent);color:var(--onAccent);border-color:transparent;}}
 .btn.ghost{{background:transparent;border-color:transparent;color:var(--accentText)}}
 .badge{{font:600 11px system-ui;border-radius:999px;padding:3px 10px}}
 .acc{{background:var(--accentSurface);color:var(--accentText)}} .ok{{color:var(--success);border:1px solid currentColor}}

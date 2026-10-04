@@ -330,6 +330,7 @@ impl InboxDispatcher {
             delegation_depth: 0,
             workspace_override: Some(workspace),
             root_run_id: Some(binding.run_id.clone()),
+            root_chat: None,
             parent_context: Some(format!(
                 "Project {} coordinated by Main",
                 binding.project_id

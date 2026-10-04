@@ -58,13 +58,19 @@ struct ProjectActivityTab: View {
                             .padding(.bottom, 4)
                         ForEach(Array(group.runs.enumerated()), id: \.element.id) { row, run in
                             if row > 0 { Rectangle().fill(Theme.border).frame(height: 1) }
+                            let backgroundRun = store.backgroundRuns.first { $0.id == run.id }
                             ActivityRow(
                                 run: run,
                                 conversation: conversationTitle(run.conversationId),
+                                backgroundRun: backgroundRun,
                                 open: { open(run) },
                                 inspect: run.taskId.map { taskID in { store.openTaskActivity(taskID: taskID) } },
-                                stop: stoppable(run) ? { Task { await store.stopProjectRun(run.id, projectID: projectID) } } : nil,
-                                stopping: store.projectCommandPending
+                                inspectBackgroundResult: backgroundRun.map { background in { store.openBackgroundRun(background) } },
+                                inspectBackgroundSession: backgroundRun?.sessionId == nil ? nil : {
+                                    if let backgroundRun { store.openBackgroundSession(backgroundRun) }
+                                },
+                                stop: stoppable(run) ? { stop(run, backgroundRun: backgroundRun) } : nil,
+                                stopping: store.projectCommandPending || store.stoppingBackgroundRunIDs.contains(run.id)
                             )
                         }
                     }
@@ -74,11 +80,12 @@ struct ProjectActivityTab: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        .task { await store.refreshBackgroundRuns() }
     }
 
     private func stoppable(_ run: ProjectActivity) -> Bool {
         run.kind == "assistant" && run.taskId == nil
-            && ["queued", "running", "awaiting_input", "awaiting_approval"].contains(run.state)
+            && ["queued", "running", "awaiting_input", "awaiting_approval", "blocked"].contains(run.state.lowercased())
     }
 
     private func open(_ run: ProjectActivity) {
@@ -86,6 +93,14 @@ struct ProjectActivityTab: View {
             store.openRunTrace(run)
         } else {
             store.openSourceConversation(run.conversationId)
+        }
+    }
+
+    private func stop(_ run: ProjectActivity, backgroundRun: BackgroundRun?) {
+        if let backgroundRun {
+            Task { await store.stopBackgroundRun(backgroundRun, projectID: projectID) }
+        } else {
+            Task { await store.stopProjectRun(run.id, projectID: projectID) }
         }
     }
 
@@ -114,8 +129,11 @@ private enum ActivityFilter: String, CaseIterable {
 private struct ActivityRow: View {
     let run: ProjectActivity
     let conversation: String
+    var backgroundRun: BackgroundRun?
     let open: () -> Void
     var inspect: (() -> Void)?
+    var inspectBackgroundResult: (() -> Void)?
+    var inspectBackgroundSession: (() -> Void)?
     var stop: (() -> Void)?
     var stopping = false
 
@@ -136,11 +154,31 @@ private struct ActivityRow: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(Theme.textSubtle)
                     .lineLimit(1)
+                    if let output = backgroundRun?.outputText,
+                       !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text(output)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Theme.textMuted)
+                            .lineLimit(2)
+                    } else if let error = backgroundRun?.error, !error.isEmpty {
+                        Text(error)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Theme.danger)
+                            .lineLimit(2)
+                    }
                 }
                 Spacer(minLength: 8)
                 HStack(spacing: 12) {
                     if let executions = run.executions, let inspect {
                         ExecutionChip(executions: executions, inspect: inspect)
+                    }
+                    if let inspectBackgroundResult {
+                        Button("Result", action: inspectBackgroundResult)
+                            .buttonStyle(.plain)
+                    }
+                    if let inspectBackgroundSession {
+                        Button("Session", action: inspectBackgroundSession)
+                            .buttonStyle(.plain)
                     }
                     if let stop {
                         Button("Stop", action: stop)
@@ -183,7 +221,7 @@ private struct ExecutionChip: View {
                 }
                 if executions.running > 0 {
                     Text("·")
-                    Text("\(executions.running) running").foregroundStyle(Theme.attention)
+                    Text("\(executions.running) running").foregroundStyle(Tone.live.text)
                 }
             }
             .padding(.horizontal, 8)

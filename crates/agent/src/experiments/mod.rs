@@ -21,8 +21,8 @@ use crate::{tracing::breakdown::PrefixTokens, workspace_fork::Limits};
 pub(crate) use store::store_in_use;
 pub use store::{Experiment, ExperimentStore, VariantRecord};
 pub use suites::{
-    seed_skill_suites, ScheduleUpdate, Suite, SuiteInput, SuiteRun, SuiteSchedule, SuiteStore,
-    SuiteVersion, WebFixture,
+    seed_skill_suites, ScheduleUpdate, SkillEvalRun, SkillEvals, Suite, SuiteInput, SuiteRun,
+    SuiteSchedule, SuiteStore, SuiteVersion, WebFixture,
 };
 pub use trial_dir::{trials_dir, TrialDir};
 pub(crate) use trial_home::TrialHome;

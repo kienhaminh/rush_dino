@@ -601,7 +601,7 @@ async fn an_interrupted_project_request_recovers_after_server_restart() {
     );
     assert_eq!(replayed_calls, 1, "interrupted request should resume once");
 
-    let main = wait_for_project_results(&reopened.api, &[run_id.clone()]).await;
+    let main = wait_for_project_results(&reopened.api, std::slice::from_ref(&run_id)).await;
     let result_id = format!("project-result-{run_id}");
     let results: Vec<&Value> = main["messages"]
         .as_array()
@@ -741,7 +741,7 @@ async fn interrupted_tool_effects_are_not_blindly_replayed() {
             .await
             .expect("durable input");
     assert_eq!(inputs, 1);
-    let main = wait_for_project_results(&reopened.api, &[run_id.clone()]).await;
+    let main = wait_for_project_results(&reopened.api, std::slice::from_ref(&run_id)).await;
     let delivered = main["messages"]
         .as_array()
         .unwrap()
@@ -915,6 +915,7 @@ async fn project_pm_team_membership_stays_with_its_project() {
     evidence.record("team.main_role_refused", json!(main_role));
     assert!(main_role.contains("role is only used"), "{main_role}");
 
+    let main_before_assignment = h.api.get("/api/conversations/desktop").await;
     let assigned = h
         .api
         .post(
@@ -923,7 +924,11 @@ async fn project_pm_team_membership_stays_with_its_project() {
         )
         .await;
     assert_eq!(assigned["agentId"], pm_alpha);
-    assert_eq!(assigned["conversationId"], "desktop");
+    let assigned_origin = nonempty_string(&assigned, "conversationId");
+    assert_ne!(
+        assigned_origin, "desktop",
+        "Project-owned assignment must use its background origin"
+    );
     let assigned_run = nonempty_string(&assigned, "assignmentId");
     let coordinated = h
         .api
@@ -932,7 +937,63 @@ async fn project_pm_team_membership_stays_with_its_project() {
         ))
         .await;
     assert_eq!(coordinated["state"], "completed", "{coordinated}");
-    wait_for_project_results(&h.api, &[assigned_run]).await;
+    let background_runs = h.api.get("/api/background-runs").await;
+    let assignment_run = background_runs["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|item| item["id"] == assigned_run))
+        .unwrap_or_else(|| {
+            panic!("Project-owned assignment missing from background runs: {background_runs}")
+        });
+    assert_eq!(
+        assignment_run["sessionId"], assigned_origin,
+        "assignment origin must be the returned background session"
+    );
+    assert_eq!(
+        assignment_run["conversationId"], pm_alpha,
+        "Project work stays in its PM transcript"
+    );
+    let assigned_output = nonempty_string(&coordinated, "outputText");
+    let assignment_history = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let history = h
+                .api
+                .get(&format!("/api/conversations/{assigned_origin}"))
+                .await;
+            if history["messages"].as_array().is_some_and(|messages| {
+                messages.iter().any(|message| {
+                    message["role"] == "assistant"
+                        && message["content"]
+                            .as_str()
+                            .is_some_and(|content| content.contains(&assigned_output))
+                })
+            }) {
+                break history;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("Project assignment result published to its background origin");
+    let published_results = assignment_history["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| {
+            message["role"] == "assistant"
+                && message["content"]
+                    .as_str()
+                    .is_some_and(|content| content.contains(&assigned_output))
+        })
+        .count();
+    assert_eq!(
+        published_results, 1,
+        "Project assignment result should be published once: {assignment_history}"
+    );
+    let main_after_assignment = h.api.get("/api/conversations/desktop").await;
+    assert_eq!(
+        main_after_assignment["messages"], main_before_assignment["messages"],
+        "Project-owned assignment changed Main history"
+    );
     evidence.record("team.operator_assignment_uses_pm", assigned);
 
     let before: i64 = sqlx::query_scalar(

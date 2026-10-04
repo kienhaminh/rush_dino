@@ -6,6 +6,7 @@ pub mod grants;
 pub mod guardrail;
 pub mod policy;
 pub mod rate_limit;
+pub mod shell_danger;
 pub mod taint;
 pub mod validation;
 pub mod workspace_fs;

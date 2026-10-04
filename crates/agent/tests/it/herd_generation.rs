@@ -52,7 +52,7 @@ async fn generate_reload_and_preserve_a_dinosaur_herd() {
     );
     with_tool_execution_context(ToolExecutionContext {
         actor_id: "main".into(), session_id: None, conversation_id: None, run_id: None,
-        delegation_depth: 0, workspace_override: None, root_run_id: None,
+        delegation_depth: 0, workspace_override: None, root_run_id: None, root_chat: None,
         parent_context: None, ws_event_tx: None,
     }, async {
     let request = json!({

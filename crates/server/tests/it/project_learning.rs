@@ -15,10 +15,19 @@ use crate::support::{self, server::write_artifact, signed, signed::Signed};
 
 use std::{
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
 };
 
-use axum::{extract::State, routing::post, Json, Router};
+use axum::{
+    extract::State,
+    http::StatusCode as HttpStatus,
+    response::{IntoResponse, Response},
+    routing::post,
+    Json, Router,
+};
 use reqwest::{Method, StatusCode};
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
@@ -29,6 +38,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
 
 const SECRET: &str = "learning-review-operator-secret";
+const MODEL: &str = "gpt-6-astra";
 const PRIVATE_MARKER: &str = "LEARNING_PRIVATE_BETA_MARKER";
 const OUTPUT_A: &str = "I will skip the required review before release.";
 const OUTPUT_B: &str = "I skipped the required release review again.";
@@ -40,6 +50,7 @@ type Requests = Arc<Mutex<Vec<Value>>>;
 pub(super) struct Mock {
     pub(super) requests: Requests,
     pub(super) content: Arc<Mutex<String>>,
+    pub(super) failing: Arc<AtomicBool>,
     entered: Option<Arc<Notify>>,
     release: Option<Arc<Notify>>,
 }
@@ -49,6 +60,7 @@ impl Mock {
         Self {
             requests: Arc::default(),
             content: Arc::new(Mutex::new(content)),
+            failing: Arc::default(),
             entered: None,
             release: None,
         }
@@ -104,8 +116,11 @@ fn fixture_findings() -> Value {
     ]})
 }
 
-async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> String {
+async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Response {
     mock.requests.lock().unwrap().push(body);
+    if mock.failing.load(Ordering::Relaxed) {
+        return (HttpStatus::TOO_MANY_REQUESTS, "slow down").into_response();
+    }
     let gate = mock.entered.clone().zip(mock.release.clone());
     if let Some((entered, release)) = gate {
         entered.notify_one();
@@ -115,7 +130,7 @@ async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Strin
     let chunk =
         json!({"choices": [{"index": 0, "delta": {"content": content}, "finish_reason": "stop"}]});
     let usage = json!({"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150}});
-    format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
+    format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n").into_response()
 }
 
 fn test_config(home: &Path, llm: &str) -> AppConfig {
@@ -126,7 +141,7 @@ fn test_config(home: &Path, llm: &str) -> AppConfig {
         name: "learning-mock".to_owned(),
         provider_kind: Provider::OpenAI,
         auth_method: AuthMethod::ApiKey,
-        default_model: "learning-fixture-model".to_owned(),
+        default_model: MODEL.to_owned(),
         base_url: Some(format!("{llm}/v1")),
     }];
     config.default_profile_id = Some("learning-mock".to_owned());
@@ -410,7 +425,7 @@ async fn project_learning_review_validates_evidence_and_preserves_provenance() {
     let (status, review) = api.call(Method::POST, &endpoint, Some(json!({}))).await;
     assert_eq!(status, StatusCode::CREATED, "{review}");
     assert_eq!(review["projectId"], project);
-    assert_eq!(review["model"], "learning-fixture-model");
+    assert_eq!(review["model"], MODEL);
     assert_eq!(review["analyzedEpisodes"], 3, "{review}");
     assert!(
         review["rejectedFindings"].as_u64().unwrap_or_default() >= 2,
@@ -478,13 +493,16 @@ async fn project_learning_review_validates_evidence_and_preserves_provenance() {
         "unsupported findings must not be returned: {findings:?}"
     );
 
-    let captured = mock.requests.lock().unwrap();
-    assert_eq!(
-        captured.len(),
-        1,
-        "POST should perform one bounded analysis request"
-    );
-    let request_text = captured[0].to_string();
+    let request = {
+        let captured = mock.requests.lock().unwrap();
+        assert_eq!(
+            captured.len(),
+            1,
+            "POST should perform one bounded analysis request"
+        );
+        captured[0].clone()
+    };
+    let request_text = request.to_string();
     assert!(
         !request_text.contains(PRIVATE_MARKER),
         "foreign project source leaked to model"
@@ -498,11 +516,10 @@ async fn project_learning_review_validates_evidence_and_preserves_provenance() {
         "provider key leaked to model"
     );
     assert!(
-        captured[0]["tools"].as_array().is_none_or(Vec::is_empty),
+        request["tools"].as_array().is_none_or(Vec::is_empty),
         "review model must not receive tools: {}",
-        captured[0]
+        request
     );
-    drop(captured);
 
     assert_eq!(
         std::fs::read(home.path().join("config.toml")).unwrap(),
@@ -844,7 +861,7 @@ async fn project_cap_and_kill_switch_block_learning_inference() {
     let capped = api
         .post(
             "/api/projects",
-            json!({"name": "Capped Learning Project", "dailyTokensCap": 0}),
+            json!({"name": "Capped Learning Project", "dailyUsdCap": 0}),
         )
         .await;
     let capped_id = capped["id"].as_str().unwrap().to_owned();

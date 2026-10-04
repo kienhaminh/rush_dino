@@ -48,6 +48,13 @@ struct FloatingChatDock: View {
         }
         .frame(width: store.dockWidth, height: open ? store.dockHeight : Self.barHeight, alignment: .bottom)
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: 26))
+        .overlay(alignment: .top) {
+            if open && !store.messages.isEmpty {
+                ChatMascotBadge(compact: true)
+                    .padding(.top, 2)
+                    .allowsHitTesting(false)
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 26))
         .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(Theme.border))
         .shadow(color: .black.opacity(open ? 0.13 : 0.09), radius: open ? 24 : 16, y: open ? 18 : 12)
@@ -69,13 +76,6 @@ struct FloatingChatDock: View {
             .buttonStyle(.circleGhost(diameter: 28))
             .hoverHint("Minimize to button")
             .accessibilityLabel("Minimize to button")
-            Text("RushDino").font(.system(size: 13, weight: .semibold))
-            if let title = store.selectedConversation?.title, !title.isEmpty {
-                Text(title)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.textSubtle)
-                    .lineLimit(1)
-            }
             Spacer(minLength: 8)
             Button { store.openMainChat() } label: {
                 Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 12))
@@ -109,17 +109,6 @@ struct FloatingChatDock: View {
                 .onChange(of: inputFocused) { _, focused in
                     if focused { store.agentChatVisible = true }
                 }
-            if store.decisionCount > 0 {
-                Text("\(store.decisionCount)")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.attention)
-                    .padding(.horizontal, 8)
-                    .frame(height: 20)
-                    .background(Theme.attentionSurface, in: Capsule())
-                    .padding(.trailing, 2)
-                    .accessibilityLabel("\(store.decisionCount) pending decisions")
-            }
             ModelPickerMenu(store: store, style: .icon, diameter: 32)
             Group {
                 if store.isSending {
@@ -152,22 +141,10 @@ struct FloatingChatDock: View {
                 .background(Theme.surface, in: Circle())
                 .overlay(Circle().strokeBorder(Theme.border))
                 .shadow(color: .black.opacity(0.12), radius: 14, y: 10)
-                .overlay(alignment: .topTrailing) {
-                    if store.decisionCount > 0 {
-                        Text("\(store.decisionCount)")
-                            .font(.system(size: 10.5, weight: .bold))
-                            .foregroundStyle(Theme.attention)
-                            .frame(minWidth: 18, minHeight: 18)
-                            .background(Theme.attentionSurface, in: Circle())
-                            .overlay(Circle().strokeBorder(Theme.surface, lineWidth: 2))
-                            .offset(x: 4, y: -4)
-                    }
-                }
         }
         .buttonStyle(.plain)
         .foregroundStyle(Theme.text)
         .accessibilityLabel("Open chat")
-        .accessibilityValue(store.decisionCount > 0 ? "\(store.decisionCount) decisions waiting" : "")
     }
 
     private var grips: some View {

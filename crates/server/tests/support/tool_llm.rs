@@ -30,6 +30,7 @@ use super::signed::{OwnedServer, Signed};
 const SECRET: &str = "tool-llm-operator-secret";
 
 pub type Requests = Arc<Mutex<Vec<Value>>>;
+type PausedRequest = Arc<Mutex<Option<(String, Arc<ProviderBarrier>)>>>;
 
 #[derive(Default)]
 pub struct ProviderBarrier {
@@ -63,7 +64,7 @@ pub struct Llm {
     pub call_id: Arc<Mutex<Option<String>>>,
     /// Requests whose system prompt contains this text get HTTP 429.
     pub rate_limit_system_with: Arc<Mutex<Option<String>>>,
-    pause_request: Arc<Mutex<Option<(String, Arc<ProviderBarrier>)>>>,
+    pause_request: PausedRequest,
 }
 
 impl Llm {
@@ -236,6 +237,18 @@ fn next_step(messages: &[Value]) -> Option<Value> {
     Some(json!({"calls": calls}))
 }
 
+/// The recorded LLM, served on a loopback port.
+pub async fn serve_llm() -> (Llm, OwnedServer) {
+    let llm = Llm::default();
+    let server = OwnedServer::start(
+        Router::new()
+            .route("/v1/chat/completions", post(recorded_llm))
+            .with_state(llm.clone()),
+    )
+    .await;
+    (llm, server)
+}
+
 pub struct ToolHarness {
     pub api: Signed,
     pub requests: Requests,
@@ -257,14 +270,8 @@ impl ToolHarness {
         configure: impl FnOnce(&mut AppConfig),
         credentials: impl FnOnce(&mut CredentialsConfig),
     ) -> Self {
-        let recorded = Llm::default();
+        let (recorded, llm_server) = serve_llm().await;
         let requests = recorded.requests.clone();
-        let llm_server = OwnedServer::start(
-            Router::new()
-                .route("/v1/chat/completions", post(recorded_llm))
-                .with_state(recorded.clone()),
-        )
-        .await;
         rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
         let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("config");
         config.profiles = vec![ProviderProfile {

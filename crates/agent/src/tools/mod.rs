@@ -7,6 +7,7 @@ pub mod coding_agent;
 pub mod command;
 pub mod conversation_history;
 pub mod cron_tools;
+pub mod danger_gate;
 pub mod delegate_to_agent;
 pub mod file_edit;
 pub mod file_read;

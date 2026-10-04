@@ -19,4 +19,4 @@ allowed-tools: read write edit glob grep bash library_search spec coding_agent
 
 Work that changes a criterion's meaning is a Spec change, not an implementation detail: stop and return it to the PM, who revises the Spec. Commit only to the branch you were told to use, and push or open a PR only when the operator asked.
 
-For a large change, `coding_agent` runs a local coding agent in the repository behind the approval gate; hand it the Spec path, the criteria and the checks to run, then review its diff as your own.
+For a large change, `coding_agent` runs a local coding agent in the repository; hand it the Spec path, the criteria and the checks to run, then review its diff as your own.

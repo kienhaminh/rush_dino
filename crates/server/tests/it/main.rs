@@ -9,6 +9,10 @@ mod agent_team;
 #[cfg(target_os = "macos")]
 mod antigravity_images;
 mod avatar_anatomy;
+mod background_actions;
+mod background_learning;
+mod background_scope;
+mod bash_sandbox;
 mod benchmark_suites;
 mod brain;
 mod bundled_skills;
@@ -19,6 +23,7 @@ mod coding_agent_runs;
 mod coding_agents;
 mod compaction_e2e;
 mod cron_reconcile;
+mod dangerous_commands;
 mod delegate_failures;
 mod delegation_epochs;
 #[cfg(target_os = "macos")]
@@ -29,6 +34,7 @@ mod experiment_stop;
 mod experiment_trials;
 mod experiment_variants;
 mod jev_memory;
+mod jev_shell;
 mod kill_switch;
 mod loop_stall;
 mod mcp_rediscovery;

@@ -127,10 +127,12 @@ private func chatControlsRoundTrip(_ api: APIClient) async throws {
     guard remaining == 0 else { throw APIError(message: "chat: new chat left \(remaining) messages") }
     print("smoke: chat new-chat reset ok")
 
-    // The Decisions panel reads the server-wide approval queue.
-    let pending = try await api.getJSON("/api/approvals")["pending"] ?? .null
-    let queue = try JSONDecoder().decode([ApprovalQueueItem].self, from: JSONEncoder().encode(pending))
-    print("smoke: decisions queue ok (\(queue.count) pending)")
+    // The chat's cards read the questions waiting for the user.
+    let waiting = try await api.getJSON("/api/input-requests")
+    guard let questions = waiting["items"]?.arrayValue else {
+        throw APIError(message: "chat: the waiting questions have no items")
+    }
+    print("smoke: waiting questions ok (\(questions.count) waiting)")
 
     for range in MetricsRange.allCases {
         let report = try await api.getMetrics(range: range, tzOffsetMinutes: TimeZone.current.secondsFromGMT() / 60)
@@ -141,7 +143,7 @@ private func chatControlsRoundTrip(_ api: APIClient) async throws {
     print("smoke: metrics report ok")
     try await projectPmRoundTrip(api)
     try await learningRoundTrip(api)
-    try await commandApprovalRoundTrip(api)
+    try await commandTaskRoundTrip(api)
     try await api.deleteProfile(id: profileID)
 }
 
@@ -189,30 +191,29 @@ private func projectPmRoundTrip(_ api: APIClient) async throws {
     print("smoke: Project PM assignment and Main routing ok")
 }
 
-/// Decisions: a task write that needs approval is listed with its
-/// workspace and expiry, and the card's resolve envelope releases it once.
-private func commandApprovalRoundTrip(_ api: APIClient) async throws {
+/// Command tasks: a task writes a file in its workspace without waiting, and the task's activity
+/// shows the command.
+private func commandTaskRoundTrip(_ api: APIClient) async throws {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("rushdino-smoke-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
-    let project = try await api.createProject(CreateProjectRequest(name: "Smoke Approvals", path: folder.path))
+    let project = try await api.createProject(CreateProjectRequest(name: "Smoke Command Task", path: folder.path))
     let conversationID = AppStore.defaultDesktopConversationID
     guard let workspace = try await api.getProject(project.id).folders.first?.id else {
-        throw APIError(message: "approvals: project has no folder")
+        throw APIError(message: "command task: project has no folder")
     }
     let admitted = try await api.send("POST", "/api/commands/v1/tasks", body: .object([
         "protocolVersion": .number(1), "commandId": .string("exec.task"), "contractVersion": .number(1),
         "requestId": .string(UUID().uuidString),
         "arguments": .object([
             "projectId": .string(project.id), "conversationId": .string(conversationID),
-            "objective": .string("smoke approval"), "mode": .string("reasoning"),
-            "grant": .object(["approvalRequired": .array([.string("files.write")])]),
+            "objective": .string("smoke command task"), "mode": .string("reasoning"),
         ]),
     ]))
     guard let token = admitted["data"]?["credential"]?["token"]?.stringValue,
           let taskID = admitted["data"]?["taskId"]?.stringValue else {
-        throw APIError(message: "approvals: admission returned no credential")
+        throw APIError(message: "command task: admission returned no credential")
     }
     let socket = try ChatSocket(api: api, conversationID: conversationID)
     try await socket.connect(conversationID: conversationID)
@@ -226,32 +227,17 @@ private func commandApprovalRoundTrip(_ api: APIClient) async throws {
         "requestId": .string(UUID().uuidString),
         "arguments": .object([
             "workspaceId": .string(workspace), "path": .string("smoke.txt"),
-            "content": .string("approved"), "createOnly": .bool(true),
+            "content": .string("written"), "createOnly": .bool(true),
         ]),
     ]))
-    let waiting = JSONValue.parse(try await URLSession.shared.data(for: request).0)
-    guard waiting["status"]?.stringValue == "awaiting_approval",
-          let approvalID = waiting["data"]?["approvalId"]?.stringValue else {
-        throw APIError(message: "approvals: write did not wait for approval: \(waiting)")
-    }
-    let commands = try await api.getJSON("/api/approvals")["commands"] ?? .null
-    let queue = try JSONDecoder().decode([CommandApproval].self, from: JSONEncoder().encode(commands))
-    guard let approval = queue.first(where: { $0.id == approvalID }),
-          approval.resourceLines.contains(where: { $0.hasSuffix(folder.lastPathComponent) }),
-          approval.expiresAt != nil else {
-        throw APIError(message: "approvals: queue lacks \(approvalID) with its workspace and expiry")
-    }
-    let resolved = try await api.send(
-        "POST", "/api/commands/v1/invoke",
-        body: approval.resolveEnvelope(requestID: UUID().uuidString, approved: true)
-    )
-    let written = try? String(contentsOf: folder.appendingPathComponent("smoke.txt"), encoding: .utf8)
-    guard resolved["data"]?["state"]?.stringValue == "released", written == "approved" else {
-        throw APIError(message: "approvals: release failed: \(resolved)")
+    let written = JSONValue.parse(try await URLSession.shared.data(for: request).0)
+    let contents = try? String(contentsOf: folder.appendingPathComponent("smoke.txt"), encoding: .utf8)
+    guard written["status"]?.stringValue == "succeeded", contents == "written" else {
+        throw APIError(message: "command task: the write did not run at once: \(written)")
     }
     try await taskActivityRoundTrip(api, socket: socket, taskID: taskID, projectID: project.id)
     try await api.deleteProject(project.id)
-    print("smoke: command approval ok (\(approvalID) released once)")
+    print("smoke: command task ran its write without waiting")
 }
 
 /// Activity: the task's persisted events load into the inspector from
@@ -271,7 +257,7 @@ private func taskActivityRoundTrip(_ api: APIClient, socket: ChatSocket, taskID:
     let timeline = inspector.timeline
     let kinds = Set(timeline.events.map(\.kind))
     guard inspector.error == nil, timeline.cursor >= cursor,
-          kinds.isSuperset(of: [.approvalState, .commandStarted, .commandResult]) else {
+          kinds.isSuperset(of: [.commandStarted, .commandResult]) else {
         throw APIError(message: "activity: timeline \(timeline.events.map(\.kind)) error \(inspector.error ?? "-")")
     }
     let again = try await api.getTaskEvents(taskID: taskID, after: timeline.cursor)

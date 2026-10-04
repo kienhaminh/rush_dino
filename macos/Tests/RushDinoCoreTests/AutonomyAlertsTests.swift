@@ -94,16 +94,14 @@ final class AutonomyAlertsTests: XCTestCase {
     ) throws -> AutonomySnapshot {
         let limits = """
         {"day":"\(day)","resetsAt":"\(day)T23:59:59+07:00","spentUsd":1,"heldUsd":0,"usedUsd":1,
-         "calls":{"settled":1,"held":0,"released":0},"tokens":{"prompt":1,"completion":1,"metered":0},
+         "calls":{"settled":1,"held":0,"released":0},"tokens":{"prompt":1,"completion":1},
          "caps":[
           {"scope":"global","spentUsd":1,"heldUsd":0,"capUsd":1,"usedUsd":1,"remainingUsd":0,
-           "usdExceeded":\(globalExceeded),"capTokens":null,"usedTokens":0,"remainingTokens":null,
-           "tokensExceeded":false,"exceeded":\(globalExceeded)},
+           "usdExceeded":\(globalExceeded),"exceeded":\(globalExceeded)},
           {"scope":"project","projectId":"proj_a","projectName":"Alpha",
-           "override":{"dailyUsdCap":0.5,"dailyTokensCap":null},
+           "override":{"dailyUsdCap":0.5},
            "spentUsd":0.7,"heldUsd":0,"capUsd":0.5,"usedUsd":0.7,"remainingUsd":0,
-           "usdExceeded":\(alphaExceeded),"capTokens":null,"usedTokens":0,"remainingTokens":null,
-           "tokensExceeded":false,"exceeded":\(alphaExceeded)}]}
+           "usdExceeded":\(alphaExceeded),"exceeded":\(alphaExceeded)}]}
         """
         let cronReason = cronPausedAt == nil ? "null" : #""auto_paused_failures""#
         let cron = """

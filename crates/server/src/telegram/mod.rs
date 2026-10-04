@@ -31,7 +31,6 @@ const WORKER_IDLE_DELAY: Duration = Duration::from_millis(500);
 struct TelegramGateway {
     pool: Arc<SqlitePool>,
     runtime: Arc<RuntimeState>,
-    approval_gate: Arc<crate::approval_gate::ApprovalGate>,
     input_gate: Arc<InputRequestGate>,
     config_path: PathBuf,
     credentials_path: PathBuf,
@@ -56,7 +55,6 @@ pub struct TelegramStatusResponse {
 pub fn spawn(
     pool: Arc<SqlitePool>,
     runtime: Arc<RuntimeState>,
-    approval_gate: Arc<crate::approval_gate::ApprovalGate>,
     input_gate: Arc<InputRequestGate>,
     config_path: PathBuf,
     credentials_path: PathBuf,
@@ -64,7 +62,6 @@ pub fn spawn(
     let gateway = Arc::new(TelegramGateway {
         pool,
         runtime,
-        approval_gate,
         input_gate,
         config_path,
         credentials_path,

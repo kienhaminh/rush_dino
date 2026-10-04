@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Flat button. `primary` is the view's one filled action (`control` fill); `secondary` is every other, a hairline outline.
+/// Flat button. `primary` is the view's one filled action (`accent` fill); `secondary` is every other, a hairline outline.
 /// A `square` button holds a single symbol.
 struct FlatButtonStyle: ButtonStyle {
     enum Kind { case primary, secondary }
@@ -45,17 +45,16 @@ private struct FlatButton: View {
             .animation(controlMotion(reduceMotion), value: hovered)
     }
 
-    private var filled: Bool { kind == .primary && isEnabled }
+    private var filled: Bool { kind == .primary }
 
     private var labelColor: Color {
-        if filled { return Theme.onControl }
+        if filled { return Theme.onAccent }
         return configuration.role == .destructive ? Theme.danger : Theme.text
     }
 
     private func face(hovered: Bool, pressed: Bool) -> Color {
-        if filled { return Theme.control.opacity(pressed ? 0.7 : hovered ? 0.85 : 1) }
-        if kind == .primary { return Theme.fill }
-        return pressed ? Theme.selection : hovered ? Theme.hover : .clear
+        if filled { return pressed || hovered ? Theme.accentHover : Theme.accent }
+        return configuration.quietFace(hovered: hovered, pressed: pressed)
     }
 }
 
@@ -90,7 +89,7 @@ private struct GhostButton: View {
             .foregroundStyle(labelColor(hovered: hovered || pressed))
             .padding(.horizontal, square ? 0 : metrics.padding * 0.8)
             .frame(minWidth: square ? metrics.height : nil, minHeight: metrics.height)
-            .background(pressed ? Theme.selection : hovered ? Theme.hover : .clear, in: shape)
+            .background(configuration.quietFace(hovered: hovered, pressed: pressed), in: shape)
             .focusRing(isFocused || preview == .focused, radius: metrics.radius)
             .opacity(isEnabled ? 1 : 0.45)
             .contentShape(shape)
@@ -105,9 +104,9 @@ private struct GhostButton: View {
     }
 }
 
-/// Round button for composer rows: `control` is the filled send/stop button, `ghost` a quiet icon.
+/// Round button for composer rows: `primary` is the filled send/stop button, `ghost` a quiet icon.
 struct CircleButtonStyle: ButtonStyle {
-    enum Kind { case control, ghost }
+    enum Kind { case primary, ghost }
 
     let kind: Kind
     var diameter: CGFloat = 30
@@ -135,19 +134,19 @@ private struct CircleButton: View {
             .frame(width: diameter, height: diameter)
             .background(face(hovered: hovered, pressed: configuration.isPressed), in: Circle())
             .focusRing(isFocused || preview == .focused, radius: diameter / 2)
-            .opacity(isEnabled ? 1 : (kind == .control ? 0.3 : 0.45))
+            .opacity(isEnabled ? 1 : 0.45)
             .contentShape(Circle())
             .onHover { hovering = $0 }
             .animation(controlMotion(reduceMotion), value: hovered)
     }
 
     private func glyph(hovered: Bool) -> Color {
-        kind == .control ? Theme.onControl : hovered ? Theme.text : Theme.icon
+        kind == .primary ? Theme.onAccent : hovered ? Theme.text : Theme.icon
     }
 
     private func face(hovered: Bool, pressed: Bool) -> Color {
         switch kind {
-        case .control: Theme.control.opacity(pressed ? 0.7 : hovered ? 0.85 : 1)
+        case .primary: pressed || hovered ? Theme.accentHover : Theme.accent
         case .ghost: pressed ? Theme.selection : hovered ? Theme.hover : .clear
         }
     }
@@ -176,14 +175,19 @@ private struct TextLink: View {
     }
 }
 
+extension ButtonStyleConfiguration {
+    /// Face of a transparent button: tinted by its label's tone, grey when the label is neutral.
+    func quietFace(hovered: Bool, pressed: Bool) -> Color {
+        if role == .destructive { return pressed ? Theme.danger.opacity(0.16) : hovered ? Theme.dangerSurface : .clear }
+        return pressed ? Theme.selection : hovered ? Theme.hover : .clear
+    }
+}
+
 extension View {
-    /// Ring outside the control: a canvas gap, then accent.
+    /// Ring outside the control: a 2 pt gap that shows what is behind, then accent.
     @ViewBuilder func focusRing(_ shown: Bool, radius: CGFloat) -> some View {
         overlay {
             if shown {
-                RoundedRectangle(cornerRadius: radius + 2)
-                    .strokeBorder(Theme.canvas, lineWidth: 2)
-                    .padding(-2)
                 RoundedRectangle(cornerRadius: radius + 4)
                     .strokeBorder(Theme.accent, lineWidth: 2)
                     .padding(-4)
@@ -205,9 +209,9 @@ extension ButtonStyle where Self == GhostButtonStyle {
 }
 
 extension ButtonStyle where Self == CircleButtonStyle {
-    static var send: CircleButtonStyle { CircleButtonStyle(kind: .control) }
+    static var send: CircleButtonStyle { CircleButtonStyle(kind: .primary) }
     static var circleGhost: CircleButtonStyle { CircleButtonStyle(kind: .ghost) }
-    static func send(diameter: CGFloat) -> CircleButtonStyle { CircleButtonStyle(kind: .control, diameter: diameter) }
+    static func send(diameter: CGFloat) -> CircleButtonStyle { CircleButtonStyle(kind: .primary, diameter: diameter) }
     static func circleGhost(diameter: CGFloat) -> CircleButtonStyle { CircleButtonStyle(kind: .ghost, diameter: diameter) }
 }
 

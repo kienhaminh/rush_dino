@@ -39,15 +39,10 @@ enum Command {
     Doctor(commands::doctor::DoctorArgs),
     Reset,
     Uninstall,
-    Config,
     Sessions(commands::sessions::SessionsArgs),
-    Memory,
-    Agent,
     Agents(commands::agents::AgentsArgs),
-    Browser,
     Plan(commands::plan::PlanArgs),
     Cron(commands::cron::CronArgs),
-    Approvals(commands::approval::ApprovalsArgs),
     /// Halt or resume all autonomous work; works while the server is down
     KillSwitch(commands::kill_switch::KillSwitchArgs),
 }
@@ -90,15 +85,10 @@ async fn run() -> Result<()> {
         Command::Doctor(args) => commands::doctor::run(args).await,
         Command::Reset => commands::reset::run().await,
         Command::Uninstall => commands::uninstall::run().await,
-        Command::Config => commands::config::run().await,
         Command::Sessions(args) => commands::sessions::run(args).await,
-        Command::Memory => commands::memory::run().await,
-        Command::Agent => commands::agent::run().await,
         Command::Agents(args) => commands::agents::run(args).await,
-        Command::Browser => commands::browser::run().await,
         Command::Plan(args) => commands::plan::run(args).await,
         Command::Cron(args) => commands::cron::run(args).await,
-        Command::Approvals(args) => commands::approval::run(args).await,
         Command::KillSwitch(args) => commands::kill_switch::run(args).await,
     }
 }

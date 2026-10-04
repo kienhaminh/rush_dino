@@ -1,5 +1,4 @@
 pub mod antigravity_images;
-pub mod approval_gate;
 mod chat_broadcast;
 mod codex_dictation;
 mod codex_image_service;
@@ -20,7 +19,6 @@ mod provider_runtime;
 pub mod routes;
 mod runtime_log_store;
 mod runtime_state;
-pub mod secret_vault;
 mod startup;
 pub mod state;
 pub mod suite_schedules;
@@ -183,7 +181,10 @@ pub async fn build_app_with_state(
             "/api/coding-agents",
             get(routes::coding_agents::list_coding_agents),
         )
-        .route("/api/approvals", get(routes::approval::list_approvals))
+        .route(
+            "/api/input-requests",
+            get(routes::input_requests::list_input_requests),
+        )
         .route(
             "/api/input-requests/:request_id",
             post(routes::input_requests::resolve_input_request),
@@ -191,6 +192,11 @@ pub async fn build_app_with_state(
         .route(
             "/api/runs",
             get(routes::runs::list_runs).post(routes::runs::create_run),
+        )
+        .route(
+            "/api/background-runs",
+            get(routes::background_runs::list_background_runs)
+                .post(routes::background_runs::create_background_run),
         )
         .route("/api/runs/:id", get(routes::runs::get_run))
         .route("/api/runs/:id/abort", post(routes::runs::abort_run))
@@ -474,14 +480,6 @@ pub async fn build_app_with_state(
             axum::routing::delete(routes::graph::delete_fact),
         )
         .route(
-            "/api/approval/:request_id",
-            get(routes::approval::get_approval_status),
-        )
-        .route(
-            "/api/approval/:request_id",
-            post(routes::approval::resolve_approval),
-        )
-        .route(
             "/api/config",
             get(routes::config::get_config).patch(routes::config::patch_config),
         )
@@ -537,23 +535,6 @@ pub async fn build_app_with_state(
         .route(
             "/api/providers/:profile_id/connect-oauth/complete",
             post(routes::providers::connect_profile_oauth_complete),
-        )
-        // Guardrail management API routes
-        .route(
-            "/api/agents/:agent_id/guardrail/trust",
-            get(routes::guardrail::get_trust_levels).put(routes::guardrail::set_trust_level),
-        )
-        .route(
-            "/api/agents/:agent_id/guardrail/policy",
-            get(routes::guardrail::get_policy_rules),
-        )
-        .route(
-            "/api/agents/:agent_id/guardrail/policy/rule",
-            post(routes::guardrail::add_policy_rule),
-        )
-        .route(
-            "/api/sessions/:session_id/guardrail/approve",
-            post(routes::guardrail::approve_action),
         )
         // Version update API
         .route("/api/version/check", get(routes::version::check_version))

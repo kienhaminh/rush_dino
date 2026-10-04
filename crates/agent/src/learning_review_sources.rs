@@ -21,6 +21,8 @@ pub(crate) struct LearningEpisode {
     pub created_at: String,
     pub epoch_id: String,
     pub epoch_context: Value,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub background: bool,
     pub sources: Vec<LearningSourcePrompt>,
     pub sources_truncated: bool,
 }
@@ -47,6 +49,7 @@ pub(super) struct EpisodeRow {
     pub(super) conversation_id: String,
     pub(super) project_id: Option<String>,
     agent_id: Option<String>,
+    pub(super) background: bool,
     pub(super) root_span_id: String,
     input_text: Option<String>,
     output_text: Option<String>,
@@ -89,6 +92,7 @@ impl AgentEngine {
 
         let rows = sqlx::query(
             "SELECT DISTINCT r.id AS run_id, origin.id AS conversation_id, \
+                    origin.source='background' AS background, \
                     COALESCE(rp.project_id,c.project_id) AS project_id, root.agent_id, \
                     root.span_id AS root_span_id, r.input_text, r.output_text, \
                     r.trace_id, r.completed_at, root.epoch_id, e.digest AS epoch_digest, \
@@ -107,15 +111,18 @@ impl AgentEngine {
                AND r.trace_id IS NOT NULL \
                AND (? IS NULL OR COALESCE(rp.project_id,c.project_id)=?) \
                AND origin.owner_id='local' AND origin.kind='user' \
-               AND origin.source IN ('desktop','telegram') \
-               AND (origin.source='desktop' OR EXISTS ( \
+               AND origin.source IN ('desktop','telegram','background') \
+               AND (origin.source IN ('desktop','background') OR EXISTS ( \
                     SELECT 1 FROM telegram_chat_bindings b WHERE b.conversation_id=origin.id)) \
                AND NOT EXISTS (SELECT 1 FROM telegram_group_bindings g WHERE g.conversation_id=origin.id) \
                AND ((rp.run_id IS NULL AND root.name='request' AND root.agent_id IS NULL \
                     AND (root.project_id IS NULL OR root.project_id=c.project_id) \
-                    AND (r.source IS NULL OR r.source=c.source)) \
+                    AND (r.source IS NULL OR r.source=c.source \
+                         OR (c.source='background' AND r.source='ui_action'))) \
                  OR (rp.run_id IS NOT NULL AND r.source='project_pm' AND c.kind='agent' \
-                    AND c.id=rp.agent_id AND origin.id='desktop' AND root.name='Project PM' \
+                    AND c.id=rp.agent_id AND root.name='Project PM' \
+                    AND (origin.id='desktop' \
+                         OR (origin.source='background' AND origin.project_id=rp.project_id)) \
                     AND root.agent_id=rp.agent_id AND root.project_id=rp.project_id \
                     AND EXISTS (SELECT 1 FROM project_pm pm WHERE pm.project_id=rp.project_id AND pm.agent_id=rp.agent_id) \
                     AND EXISTS (SELECT 1 FROM project_requests pr WHERE pr.run_id=r.id))) \
@@ -139,6 +146,7 @@ impl AgentEngine {
                 run_id: row.try_get("run_id")?,
                 project_id: row.try_get("project_id")?,
                 agent_id: row.try_get("agent_id")?,
+                background: row.try_get("background")?,
                 root_span_id: row.try_get("root_span_id")?,
                 conversation_id: row.try_get("conversation_id")?,
                 input_text: row.try_get("input_text")?,
@@ -193,6 +201,7 @@ impl AgentEngine {
                     source_text: source_text.clone(),
                     trace_id: Some(row.trace_id.clone()),
                     source_truncated,
+                    background: row.background,
                 };
                 sources.insert(source_id.clone(), evidence);
                 prompt_sources.push(LearningSourcePrompt {
@@ -216,6 +225,7 @@ impl AgentEngine {
                 created_at: row.completed_at,
                 epoch_id: row.epoch_id,
                 epoch_context,
+                background: row.background,
                 sources: prompt_sources,
                 sources_truncated: false,
             });

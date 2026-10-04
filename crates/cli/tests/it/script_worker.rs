@@ -7,7 +7,7 @@
 //!
 //! Failure modes this guards:
 //! - a script needs a reasoning turn per child call, or a child call skips
-//!   admission, grants, approval gates or the observation bound;
+//!   admission, grants or the observation bound;
 //! - JS state leaks between invocations; the worker sees files, network,
 //!   environment, modules, provider credentials or a mutable context;
 //! - a script starts `exec.script` or `exec.task` from inside a domain;
@@ -25,7 +25,7 @@
 //! - a domain holds unbounded channel connections, or a connection that
 //!   never sends its request keeps server resources forever;
 //! - a `rushdino` CLI inside a domain needs or honours an environment token,
-//!   reaches operator admission, approval resolution, another task or a
+//!   reaches operator admission, another task or a
 //!   legacy route;
 //! - credentials appear in evidence.
 use crate::support;
@@ -99,7 +99,7 @@ A11 an effect before a throw survives; resubmitting the request replays without 
 A03 a session started by a script stays owned and usable after return; the worker holds no process slot\n\
 A03 script completion leaves the task state unchanged\n\
 channel a domain holds at most 8 connections and an idle one closes after 10 s\n\
-channel the in-domain CLI acts only as its task; env tokens, admission, nesting, approval resolution, other tasks and legacy routes are refused\n";
+channel the in-domain CLI acts only as its task; env tokens, admission, nesting, other tasks and legacy routes are refused\n";
 
 /// Dials the task channel 20 times and holds every connection without
 /// sending; reports how many the server keeps open, then again after the
@@ -912,7 +912,6 @@ return [a.status, b.status, c.error && c.error.code];
          RUSHDINO_TASK_TOKEN=rdtask_forgedforgedforgedforgedforgedforged0000 ./bin/rushdino system health > out/forged.json 2>/dev/null; echo forged=$? >> out/codes.txt; \
          ./bin/rushdino exec task --project-id {alpha} --conversation-id x --objective x --mode reasoning > out/admit.json 2>/dev/null; echo admit=$? >> out/codes.txt; \
          ./bin/rushdino exec script --source 'return 1;' > out/nested.json 2>/dev/null; echo nested=$? >> out/codes.txt; \
-         ./bin/rushdino approval resolve --approval-id apr_x --expected-version 1 --decision approve > out/resolve.json 2>/dev/null; echo resolve=$? >> out/codes.txt; \
          ./bin/rushdino catalog list --task-id {other} > out/other.json 2>/dev/null; echo other=$? >> out/codes.txt; \
          RUSHDINO_HOME='{home}' ./bin/rushdino kill-switch status --json > out/legacy.json 2>/dev/null; echo legacy=$? >> out/codes.txt",
         other = other.id,
@@ -940,7 +939,7 @@ return [a.status, b.status, c.error && c.error.code];
         "channel.cli",
         "process",
         json!({"codes": codes, "read": read("read.json"), "forged": read("forged.json"),
-            "admit": read("admit.json"), "nested": read("nested.json"), "resolve": read("resolve.json"),
+            "admit": read("admit.json"), "nested": read("nested.json"),
             "other": read("other.json")}),
     );
     let via_channel = read("read.json");
@@ -955,7 +954,6 @@ return [a.status, b.status, c.error && c.error.code];
     );
     assert_error(&read("admit.json"), "capability_denied");
     assert_error(&read("nested.json"), "capability_denied");
-    assert_error(&read("resolve.json"), "unknown_command");
     assert_error(&read("other.json"), "task_not_found");
     assert!(
         codes.contains("legacy=") && !codes.contains("legacy=0"),

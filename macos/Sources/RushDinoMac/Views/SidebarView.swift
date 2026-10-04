@@ -71,13 +71,15 @@ struct SidebarView: View {
     }
 
     private var chatRow: some View {
-        NavRow(symbol: Destination.chat.symbol, title: Destination.chat.title, selected: chatSelected) {
+        NavRow(selected: chatSelected) {
             store.openMainChat()
+        } icon: {
+            MascotAvatar(size: 20, animated: false)
+                .frame(width: 16, height: 20)
+        } title: {
+            Text(Mascot.name)
         } trailing: {
-            if store.decisionCount > 0 {
-                SidebarBadge(count: store.decisionCount, tone: .attention)
-                    .accessibilityLabel("\(store.decisionCount) decisions waiting")
-            } else if let count = store.conversationActivityCount[AppStore.defaultDesktopConversationID], count > 0 {
+            if let count = store.conversationActivityCount[AppStore.defaultDesktopConversationID], count > 0 {
                 SidebarBadge(count: count, tone: .live)
                     .accessibilityLabel("\(count) new updates")
             }

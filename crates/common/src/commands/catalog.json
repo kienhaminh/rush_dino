@@ -226,10 +226,6 @@
         {
           "scope": "plan",
           "distinction": "plan instantiates work; playbook defines Stages and Gates."
-        },
-        {
-          "scope": "approval",
-          "distinction": "publishing a Playbook is a separate operator decision."
         }
       ],
       "routingExamples": [
@@ -452,32 +448,6 @@
       ]
     },
     {
-      "id": "approval",
-      "purpose": "Request or inspect decisions; operators resolve them.",
-      "resourceBoundary": "Caller-owned requests; resolution requires an authenticated operator.",
-      "delivery": "coding_core_path",
-      "neighbors": [
-        {
-          "scope": "system",
-          "distinction": "system administration is operator-only and never requested through approval by a task."
-        },
-        {
-          "scope": "playbook",
-          "distinction": "publishing a Playbook is its own operator decision."
-        }
-      ],
-      "routingExamples": [
-        {
-          "request": "Ask the operator for network access",
-          "scope": "approval"
-        },
-        {
-          "request": "Was my request approved?",
-          "scope": "approval"
-        }
-      ]
-    },
-    {
       "id": "system",
       "purpose": "Inspect runtime health and perform administration.",
       "resourceBoundary": "Redacted diagnostics; configuration and lifecycle mutations require operator authority.",
@@ -570,7 +540,7 @@
         "the caller is an authenticated operator or an agent run",
         "a cursor comes from the same caller view"
       ],
-      "approval": "none; reading the catalog grants no capability",
+      "authority": "none; reading the catalog grants no capability",
       "idempotency": "repeatable observation; any fresh requestId is accepted",
       "recovery": "On cursor_expired, restart from the first page; on invalid_arguments, correct the input.",
       "completionSignals": [
@@ -696,7 +666,7 @@
         "exactly one of commandId or scope is given",
         "the command or scope is visible to the caller"
       ],
-      "approval": "none; a description never grants the capability it declares",
+      "authority": "none; a description never grants the capability it declares",
       "idempotency": "repeatable observation; any fresh requestId is accepted",
       "recovery": "On unsupported_contract_version, describe without contractVersion to learn the supported one.",
       "completionSignals": [
@@ -829,7 +799,7 @@
       "preconditions": [
         "the caller is an authenticated operator or an agent run"
       ],
-      "approval": "none",
+      "authority": "none",
       "idempotency": "repeatable observation; any fresh requestId is accepted",
       "recovery": "If the transport is unavailable, the runtime is down; start it and retry with the same request.",
       "completionSignals": [
@@ -927,7 +897,7 @@
       "preconditions": [
         "the caller is an authenticated operator or an agent run"
       ],
-      "approval": "none",
+      "authority": "none",
       "idempotency": "repeatable observation; any fresh requestId is accepted",
       "recovery": "On failure, check system.health; status has no side effects to reconcile.",
       "completionSignals": [
@@ -1035,7 +1005,7 @@
         "the background lifecycle is implemented",
         "the caller is the authenticated operator"
       ],
-      "approval": "operator only",
+      "authority": "operator only",
       "idempotency": "reserved; not executable in this runtime",
       "recovery": "Use the desktop app or rushdino start/stop until this command is delivered.",
       "completionSignals": [
@@ -1096,7 +1066,7 @@
         "the background lifecycle is implemented",
         "the caller is the authenticated operator"
       ],
-      "approval": "operator only",
+      "authority": "operator only",
       "idempotency": "reserved; not executable in this runtime",
       "recovery": "Use the desktop app or rushdino start/stop until this command is delivered.",
       "completionSignals": [
@@ -1174,13 +1144,12 @@
         "the task holds fewer than its maximum of active processes and none with unconfirmed cleanup",
         "the requestId is journaled before sending"
       ],
-      "approval": "additional authority beyond the task grant goes to the operator",
+      "authority": "additional authority beyond the task grant goes to the operator",
       "idempotency": "same requestId and payload replays the launch receipt and never starts a second process; a changed payload is a conflict",
       "recovery": "On unknown outcome, look up the receipt by requestId or retry with the same requestId; never relaunch with a new requestId. An execution whose launch cannot be confirmed stays unknown.",
       "completionSignals": [
         "status accepted with executionId and data.launch.outcome; data.sessionId in session mode",
-        "execution.wait or execution.get reports the terminal state, exit status and cleanup",
-        "status awaiting_approval with data.approvalId when the grant requires approval; the same requestId later replays the released launch"
+        "execution.wait or execution.get reports the terminal state, exit status and cleanup"
       ],
       "artifactPolicy": "Output is kept up to the configured bound per execution and read in bounded pages with execution.get.",
       "inputSchema": {
@@ -1354,7 +1323,7 @@
         },
         {
           "resource": "child commands",
-          "selector": "each rd.call is admitted under the same task grant, limits and approval rules"
+          "selector": "each rd.call is admitted under the same task grant and limits"
         }
       ],
       "preconditions": [
@@ -1362,7 +1331,7 @@
         "the task grant covers every child command",
         "the kill switch is released"
       ],
-      "approval": "child commands follow their own approval rules",
+      "authority": "child commands follow their own authority",
       "idempotency": "same requestId and payload replays the admission receipt and never starts a second worker; a new script is a new execution, and a child call repeats an earlier effect only by passing that call's requestId, which replays its receipt",
       "recovery": "On partial failure, read execution.get: every child call is listed with its requestId, receipt and state. Completed effects stay; retry one child by reusing its requestId rather than rerunning the whole script. If the runtime restarted while the script ran, the worker is stopped as interrupted and never rerun; each child pending at that moment is settled from its own receipt, or reported unknown when it had none.",
       "completionSignals": [
@@ -1551,7 +1520,7 @@
         "the project and global spend caps are not exhausted",
         "check definitions are closed, name folders of the project, and every pinned path exists"
       ],
-      "approval": "operator initial admission is itself the decision; commands whose capability is in grant.approvalRequired wait for an operator approval each time; joining needs no approval",
+      "authority": "operator initial admission is itself the decision; joining needs no further authority",
       "idempotency": "same principal, requestId and payload return the single admission receipt with a rotated credential; a changed payload returns request_conflict",
       "recovery": "After a lost reply, retry with the same requestId and payload or read the receipt; never admit again under a new requestId.",
       "completionSignals": [
@@ -1616,13 +1585,6 @@
                   "type": "string"
                 },
                 "description": "Task capabilities to grant; defaults to every task capability"
-              },
-              "approvalRequired": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "description": "Granted capabilities whose every use beyond observation waits for an operator approval"
               }
             },
             "additionalProperties": false
@@ -1697,7 +1659,7 @@
         },
         {
           "code": "capability_denied",
-          "when": "grant names an operator-only capability or approvalRequired names one the grant lacks"
+          "when": "grant names an operator-only capability"
         },
         {
           "code": "capability_denied",
@@ -1789,7 +1751,7 @@
       "preconditions": [
         "the call runs under the task that launched the execution"
       ],
-      "approval": "none",
+      "authority": "none",
       "idempotency": "repeatable observation; any fresh requestId is accepted",
       "recovery": "not_found means no execution of this task has the ID; it is not retried.",
       "completionSignals": [
@@ -2029,7 +1991,7 @@
       "preconditions": [
         "the call runs under the task that launched the execution"
       ],
-      "approval": "none",
+      "authority": "none",
       "idempotency": "repeatable observation; any fresh requestId is accepted",
       "recovery": "A timeout or a dropped connection neither stops the process nor moves its deadline; wait again with the returned cursor.",
       "completionSignals": [
@@ -2275,7 +2237,7 @@
         "the kill switch is released",
         "the requestId is journaled before sending"
       ],
-      "approval": "none; the bytes go only to the task's own confined session",
+      "authority": "none; the bytes go only to the task's own confined session",
       "idempotency": "same requestId and payload replays the receipt and its sequence; the Supervisor applies each sequence once, so a retry never writes twice; a changed payload is a conflict",
       "recovery": "A retry with the same requestId replays its receipt. If the receipt is execution_failed with details.state unknown, the input stays committed under its sequence and is resent before the next input, so do not send the same bytes again under a new requestId. session_closed and expired are final for the session; launch a new one if the task still needs it.",
       "completionSignals": [
@@ -2439,7 +2401,7 @@
       "preconditions": [
         "the call runs under the task that launched the execution"
       ],
-      "approval": "none; stopping never needs an admission or budget and is allowed while the kill switch is engaged",
+      "authority": "none; stopping never needs an admission or budget and is allowed while the kill switch is engaged",
       "idempotency": "repeatable; a stop already requested or finished is reported, not started again",
       "recovery": "The receipt is not the outcome. Wait until state is cancelled with cleanup confirmed_stopped; unknown with cleanup unconfirmed means members may still act, the process slot stays held and the task launches nothing more.",
       "completionSignals": [
@@ -2561,7 +2523,7 @@
         "the execution is unknown and expectedVersion equals its version",
         "confirmed_success needs a Supervisor record of a clean root exit with a confirmed stop; confirmed_failure needs a confirmed stop"
       ],
-      "approval": "this command is the operator decision; it is never available to tasks, agents or JEV candidates",
+      "authority": "this command is the operator decision; it is never available to tasks, agents or JEV candidates",
       "idempotency": "same requestId and arguments replay the recorded reconciliation; the same requestId with other arguments conflicts",
       "recovery": "On execution_stale, read execution.get for the current state and version. On evidence_insufficient, the evidence does not support the disposition; abandon instead, which keeps process slots and the task blocked while any member may still act.",
       "completionSignals": [
@@ -2756,7 +2718,7 @@
         "the task is running or awaiting_agent at expectedVersion",
         "the call does not come from a script or process domain"
       ],
-      "approval": "none unless execution.verify is in grant.approvalRequired",
+      "authority": "none",
       "idempotency": "the same requestId and payload return the first receipt; a new verification needs a fresh requestId and the current version",
       "recovery": "version_conflict: read the task with execution.get and retry with its version. The receipt is not the outcome: wait on the task until it leaves verifying; awaiting_agent carries the failed, incomplete or stale evidence, expired means the deadline ended the task.",
       "completionSignals": [
@@ -2887,7 +2849,7 @@
         "the call runs under a live task",
         "the content fits the per-artifact and task limits"
       ],
-      "approval": "none within the task grant",
+      "authority": "none within the task grant",
       "idempotency": "same requestId and payload replays the stored artifact; a changed payload is a request_conflict",
       "recovery": "On unknown outcome, look up the receipt by requestId; an interrupted put reports stored false and is sent again under a new requestId.",
       "completionSignals": [
@@ -3046,7 +3008,7 @@
       "preconditions": [
         "the call runs under a live task"
       ],
-      "approval": "none",
+      "authority": "none",
       "idempotency": "repeatable observation; any fresh requestId is accepted",
       "recovery": "not_found means no artifact of this task has the ID; expired means its bytes passed retention. Neither is retried.",
       "completionSignals": [
@@ -3237,7 +3199,7 @@
       "preconditions": [
         "the call runs under a live task"
       ],
-      "approval": "none",
+      "authority": "none",
       "idempotency": "repeatable observation; any fresh requestId is accepted",
       "recovery": "An invalid cursor is dropped and the listing restarted without it.",
       "completionSignals": [
@@ -3404,7 +3366,7 @@
         "the task grant holds files.read",
         "workspaceId is a folder of the task's project"
       ],
-      "approval": "none within the task grant; other paths are not grantable by this command",
+      "authority": "none within the task grant; other paths are not grantable by this command",
       "idempotency": "repeatable observation; a fresh requestId reads current state",
       "recovery": "On cursor_expired the tree changed; start again without a cursor.",
       "completionSignals": [
@@ -3549,7 +3511,7 @@
         "the task grant holds files.read",
         "workspaceId is a folder of the task's project"
       ],
-      "approval": "none within the task grant; other paths are not grantable by this command",
+      "authority": "none within the task grant; other paths are not grantable by this command",
       "idempotency": "repeatable observation; a fresh requestId reads current state",
       "recovery": "On cursor_expired a matching file changed; search again without a cursor.",
       "completionSignals": [
@@ -3706,7 +3668,7 @@
         "the task grant holds files.read",
         "the file is a regular file of at most 16 MiB"
       ],
-      "approval": "none within the task grant; other paths are not grantable by this command",
+      "authority": "none within the task grant; other paths are not grantable by this command",
       "idempotency": "repeatable observation; a fresh requestId reads current state",
       "recovery": "On content_conflict the file changed; read it again without expectedDigest.",
       "completionSignals": [
@@ -3890,7 +3852,7 @@
         "exactly one of content or contentArtifactId",
         "exactly one of expectedDigest or createOnly"
       ],
-      "approval": "none within the task grant; other paths are not grantable by this command",
+      "authority": "none within the task grant; other paths are not grantable by this command",
       "idempotency": "same requestId and payload replays the recorded outcome without writing again; a changed payload is a conflict",
       "recovery": "On an unknown outcome, look up the receipt by requestId or resend the same request; never retry with a new requestId. On content_conflict, read the file again and rebuild the change.",
       "completionSignals": [
@@ -4053,7 +4015,7 @@
         "expectedDigest matches the file",
         "the file is UTF-8 text"
       ],
-      "approval": "none within the task grant; other paths are not grantable by this command",
+      "authority": "none within the task grant; other paths are not grantable by this command",
       "idempotency": "same requestId and payload replays the recorded outcome without writing again; a changed payload is a conflict",
       "recovery": "On an unknown outcome, look up the receipt by requestId or resend the same request; never retry with a new requestId. On content_conflict, read the file again and rebuild the change.",
       "completionSignals": [
@@ -4232,7 +4194,7 @@
       "preconditions": [
         "the task grant holds workspace.read and files.read"
       ],
-      "approval": "none within the task grant",
+      "authority": "none within the task grant",
       "idempotency": "repeatable observation; a fresh requestId reads current state",
       "recovery": "On limit_exceeded the checkout is larger than one scan; inspect a narrower folder. Unsupported entries carry a reason instead of content.",
       "completionSignals": [
@@ -4387,7 +4349,7 @@
         "the task grant holds workspace.read and files.read",
         "a project folder without baseSnapshotId has its own Git repository"
       ],
-      "approval": "none within the task grant",
+      "authority": "none within the task grant",
       "idempotency": "repeatable observation; each call stores a new diff artifact",
       "recovery": "On not_found for baseSnapshotId the snapshot belongs to another task or does not exist; use workspace.status for the workspace's own base.",
       "completionSignals": [
@@ -4533,7 +4495,7 @@
         "the folder has its own Git repository",
         "every selected change is a regular file of at most 16 MiB whose mode is unchanged"
       ],
-      "approval": "none within the task grant",
+      "authority": "none within the task grant",
       "idempotency": "requestId identifies one isolation; a replay returns the same workspace and snapshot",
       "recovery": "On unsupported_snapshot nothing was created; details.unsupported lists each path and reason. Deselect those paths with selectedPaths or ask the user to resolve them.",
       "completionSignals": [
@@ -4707,7 +4669,7 @@
         "the isolated files still hold the bytes the diff recorded",
         "every change is an added, modified or deleted regular file whose mode is unchanged; added files are not executable"
       ],
-      "approval": "none within the task grant; an operator admission listing workspace.integrate in grant.approvalRequired makes each integration wait for the operator",
+      "authority": "none within the task grant",
       "idempotency": "requestId identifies one integration; a replay returns its recorded result and never writes again. A new requestId with the same diff reports already written files as alreadyApplied.",
       "recovery": "On content_conflict the listed conflicts were left untouched and data or details list what was applied; reconcile the conflicting paths with the user or re-isolate. On an interruption the receipt or a same-requestId retry reports the applied prefix, notApplied and unknown paths; nothing is rolled back. Rejections before any write (invalid_arguments, unsupported_snapshot, content_conflict with reason isolated_changed) change nothing.",
       "completionSignals": [
@@ -4845,580 +4807,6 @@
       "declared": "delivered",
       "audience": "task",
       "backend": null,
-      "followUps": [
-        "approval.get"
-      ],
-      "id": "approval.request",
-      "scope": "approval",
-      "purpose": "Ask the operator for capabilities the task grant lacks, or look up the approval an admitted command is waiting on. The runtime normalizes the request; the task never declares it approved.",
-      "fits": [
-        "A needed command is missing from the catalog because the task grant lacks its capability.",
-        "A command returned awaiting_approval and you want its approval record by invocationId."
-      ],
-      "doesNotFit": [
-        "You want to approve something; only the operator resolves approvals.",
-        "You want an operator-only capability such as approval.resolve or system.administer; those are never grantable."
-      ],
-      "effects": [
-        "orchestration_mutation"
-      ],
-      "requiredCapabilities": [
-        "approval.request"
-      ],
-      "resources": [
-        {
-          "resource": "approval",
-          "selector": "approvals of the calling task"
-        },
-        {
-          "resource": "grant",
-          "selector": "the calling task's grant"
-        }
-      ],
-      "preconditions": [
-        "the call runs under a live task",
-        "requested capabilities are task capabilities the grant does not hold yet"
-      ],
-      "approval": "this command only asks; the signed operator resolves it in the desktop Decisions panel or with approval.resolve",
-      "idempotency": "same requestId and payload replays the request receipt; an open request for the same invocation is returned, never duplicated",
-      "recovery": "Poll approval.get for the latest state; on expired or denied return to reasoning rather than asking again with the same scope.",
-      "completionSignals": [
-        "status awaiting_approval with data.state pending and data.expiresAt",
-        "approval.get reports approved, denied, expired, stale, revoked or cancelled"
-      ],
-      "artifactPolicy": "The request, its displayed scope, the decision and its actor are kept on the approval record.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "invocationId": {
-            "type": "string",
-            "description": "An invocation that is awaiting approval"
-          },
-          "capabilities": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "minItems": 1,
-            "maxItems": 8
-          },
-          "reason": {
-            "type": "string",
-            "maxLength": 500,
-            "description": "Why the task needs the capabilities"
-          }
-        },
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "approvalId": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "operation",
-              "scope"
-            ]
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "pending",
-              "released",
-              "approved",
-              "denied",
-              "expired",
-              "stale",
-              "revoked",
-              "cancelled"
-            ]
-          },
-          "version": {
-            "type": "integer"
-          },
-          "taskId": {
-            "type": "string"
-          },
-          "projectId": {
-            "type": "string"
-          },
-          "commandId": {
-            "type": "string"
-          },
-          "contractVersion": {
-            "type": "integer"
-          },
-          "requestId": {
-            "type": "string"
-          },
-          "effects": {
-            "type": "array"
-          },
-          "resources": {
-            "type": "array"
-          },
-          "arguments": {
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "capabilitiesDelta": {
-            "type": "array"
-          },
-          "reason": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "grantVersion": {
-            "type": "integer"
-          },
-          "expiresAt": {
-            "type": "string"
-          },
-          "createdAt": {
-            "type": "string"
-          },
-          "decision": {
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "outcome": {
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "conversationId": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
-      "errors": [
-        {
-          "code": "capability_denied",
-          "when": "a requested capability is operator-only or not a task capability"
-        },
-        {
-          "code": "invalid_arguments",
-          "when": "neither or both of invocationId and capabilities are given, reason is missing for capabilities, or the grant already holds them"
-        },
-        {
-          "code": "not_found",
-          "when": "no approval of the calling task has this invocationId"
-        },
-        {
-          "code": "limit_exceeded",
-          "when": "the task already has the maximum number of open approvals"
-        },
-        {
-          "code": "task_not_found",
-          "when": "no task is bound to the call"
-        }
-      ],
-      "examples": [
-        {
-          "description": "Ask to write files",
-          "arguments": {
-            "capabilities": [
-              "files.write"
-            ],
-            "reason": "apply the fix to src/lib.rs"
-          }
-        },
-        {
-          "description": "Look up the approval a launch waits on",
-          "arguments": {
-            "invocationId": "0b7c9a52-5d7e-4f61-9d57-4a4a2c1f0e11"
-          }
-        }
-      ]
-    },
-    {
-      "contractVersion": 1,
-      "declared": "delivered",
-      "audience": "task",
-      "backend": null,
-      "followUps": [
-        "approval.request"
-      ],
-      "id": "approval.get",
-      "scope": "approval",
-      "purpose": "Read one approval: its state, version, displayed effects and resources, expiry, decision and the released invocation or execution.",
-      "fits": [
-        "A command returned awaiting_approval and you want to know whether it was released.",
-        "You asked for a capability and want the outcome."
-      ],
-      "doesNotFit": [
-        "You want another task's approvals; they are not visible.",
-        "You want the command's own result; retry it with the same requestId or read its receipt."
-      ],
-      "effects": [
-        "observation"
-      ],
-      "requiredCapabilities": [
-        "approval.request"
-      ],
-      "resources": [
-        {
-          "resource": "approval",
-          "selector": "approvalId of the calling task, or any approval for the operator"
-        }
-      ],
-      "preconditions": [
-        "the approval belongs to the calling task, or the caller is the operator outside a task"
-      ],
-      "approval": "none; reading an approval grants nothing",
-      "idempotency": "repeatable observation; any fresh requestId is accepted",
-      "recovery": "On not_found, check the approvalId from the awaiting_approval result.",
-      "completionSignals": [
-        "data.state is released, approved, denied, expired, stale, revoked or cancelled"
-      ],
-      "artifactPolicy": "None; the approval record is the evidence.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "approvalId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "approvalId"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "approvalId": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "operation",
-              "scope"
-            ]
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "pending",
-              "released",
-              "approved",
-              "denied",
-              "expired",
-              "stale",
-              "revoked",
-              "cancelled"
-            ]
-          },
-          "version": {
-            "type": "integer"
-          },
-          "taskId": {
-            "type": "string"
-          },
-          "projectId": {
-            "type": "string"
-          },
-          "commandId": {
-            "type": "string"
-          },
-          "contractVersion": {
-            "type": "integer"
-          },
-          "requestId": {
-            "type": "string"
-          },
-          "effects": {
-            "type": "array"
-          },
-          "resources": {
-            "type": "array"
-          },
-          "arguments": {
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "capabilitiesDelta": {
-            "type": "array"
-          },
-          "reason": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "grantVersion": {
-            "type": "integer"
-          },
-          "expiresAt": {
-            "type": "string"
-          },
-          "createdAt": {
-            "type": "string"
-          },
-          "decision": {
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "outcome": {
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "conversationId": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
-      "errors": [
-        {
-          "code": "not_found",
-          "when": "no approval visible to the caller has this ID"
-        }
-      ],
-      "examples": [
-        {
-          "description": "Check a launch approval",
-          "arguments": {
-            "approvalId": "apr_0123456789abcdef0123456789abcdef"
-          }
-        }
-      ]
-    },
-    {
-      "contractVersion": 1,
-      "declared": "delivered",
-      "audience": "operator",
-      "backend": null,
-      "followUps": [
-        "approval.get"
-      ],
-      "id": "approval.resolve",
-      "scope": "approval",
-      "purpose": "The operator approves, denies or revokes one approval at an exact version. Approving revalidates the payload, grant version and resources, then releases the operation once through normal admission or applies exactly the displayed capability delta.",
-      "fits": [
-        "Approve or deny a pending command shown in the Decisions panel.",
-        "Withdraw an approval whose work must stop."
-      ],
-      "doesNotFit": [
-        "A task wants to approve its own request; tasks and agents cannot resolve.",
-        "You want to change a grant beyond the displayed delta; admit a new task instead."
-      ],
-      "effects": [
-        "administration"
-      ],
-      "requiredCapabilities": [
-        "approval.resolve"
-      ],
-      "resources": [
-        {
-          "resource": "approval",
-          "selector": "approvalId of any task"
-        }
-      ],
-      "preconditions": [
-        "the caller is the signed operator outside any task",
-        "expectedVersion equals the approval's version",
-        "approve and deny need a pending approval; revoke needs a released or approved one"
-      ],
-      "approval": "this command is the operator decision; it is never available to tasks, agents or JEV candidates",
-      "idempotency": "same requestId replays the recorded resolution; the operation is released at most once",
-      "recovery": "On approval_stale, read approval.get: the request changed, expired or was resolved, and a changed operation needs a new request.",
-      "completionSignals": [
-        "data.state released with data.release holding the invocation and execution",
-        "data.state approved with the widened grant",
-        "data.state denied or revoked"
-      ],
-      "artifactPolicy": "The decision, its actor and time, and the release receipt are kept on the approval record.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "approvalId": {
-            "type": "string"
-          },
-          "expectedVersion": {
-            "type": "integer",
-            "minimum": 1
-          },
-          "decision": {
-            "type": "string",
-            "enum": [
-              "approve",
-              "deny",
-              "revoke"
-            ]
-          }
-        },
-        "required": [
-          "approvalId",
-          "expectedVersion",
-          "decision"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "approvalId": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "operation",
-              "scope"
-            ]
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "pending",
-              "released",
-              "approved",
-              "denied",
-              "expired",
-              "stale",
-              "revoked",
-              "cancelled"
-            ]
-          },
-          "version": {
-            "type": "integer"
-          },
-          "taskId": {
-            "type": "string"
-          },
-          "projectId": {
-            "type": "string"
-          },
-          "commandId": {
-            "type": "string"
-          },
-          "contractVersion": {
-            "type": "integer"
-          },
-          "requestId": {
-            "type": "string"
-          },
-          "effects": {
-            "type": "array"
-          },
-          "resources": {
-            "type": "array"
-          },
-          "arguments": {
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "capabilitiesDelta": {
-            "type": "array"
-          },
-          "reason": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "grantVersion": {
-            "type": "integer"
-          },
-          "expiresAt": {
-            "type": "string"
-          },
-          "createdAt": {
-            "type": "string"
-          },
-          "decision": {
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "outcome": {
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "release": {
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "grant": {
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "decidedAt": {
-            "type": "string"
-          },
-          "conversationId": {
-            "type": "string"
-          },
-          "replayed": {
-            "type": "boolean"
-          },
-          "stop": {
-            "type": [
-              "object",
-              "null"
-            ]
-          }
-        },
-        "additionalProperties": false
-      },
-      "errors": [
-        {
-          "code": "approval_stale",
-          "when": "the version differs, the approval is no longer open, or its payload, grant or resources changed since it was requested"
-        },
-        {
-          "code": "not_found",
-          "when": "no approval has this ID"
-        },
-        {
-          "code": "invalid_arguments",
-          "when": "decision is not approve, deny or revoke"
-        }
-      ],
-      "examples": [
-        {
-          "description": "Approve a pending launch",
-          "arguments": {
-            "approvalId": "apr_0123456789abcdef0123456789abcdef",
-            "expectedVersion": 1,
-            "decision": "approve"
-          }
-        }
-      ]
-    },
-    {
-      "contractVersion": 1,
-      "declared": "delivered",
-      "audience": "task",
-      "backend": null,
       "followUps": [],
       "id": "machine.status",
       "scope": "machine",
@@ -5454,7 +4842,7 @@
       "preconditions": [
         "the caller is an authenticated operator or an agent run"
       ],
-      "approval": "none",
+      "authority": "none",
       "idempotency": "repeatable observation; any fresh requestId reads current state",
       "recovery": "A target in state unreadable needs Full Disk Access for RushDino; partial means the walk hit its time bound and sizeBytes is a lower bound.",
       "completionSignals": [
@@ -5698,7 +5086,7 @@
         "the caller is the authenticated operator",
         "the target folder is a real folder, not a symbolic link"
       ],
-      "approval": "operator only",
+      "authority": "operator only",
       "idempotency": "repeatable; cleaning an empty or missing folder frees nothing",
       "recovery": "failedEntries counts entries that could not be removed, usually because an app holds them or Full Disk Access is missing; quit the app and retry.",
       "completionSignals": [
@@ -5815,7 +5203,7 @@
       "preconditions": [
         "the caller is an authenticated operator or an agent run"
       ],
-      "approval": "none",
+      "authority": "none",
       "idempotency": "repeatable observation of the last finished scan",
       "recovery": "On not_found the folder was absent or grouped in the last scan; list its parent. Sizes are from scan.finishedAt.",
       "completionSignals": [
@@ -5976,7 +5364,7 @@
       "preconditions": [
         "the caller is the authenticated operator"
       ],
-      "approval": "operator only",
+      "authority": "operator only",
       "idempotency": "joins a running walk; after it finishes a new request starts a fresh walk",
       "recovery": "Folders macOS denies are counted in unreadable; grant RushDino Full Disk Access and rescan.",
       "completionSignals": [

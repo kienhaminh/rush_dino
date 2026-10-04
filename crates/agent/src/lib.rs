@@ -3,13 +3,16 @@ pub mod agent_message_store;
 pub mod agent_progress;
 mod agent_run_prompt;
 pub mod agent_task_memory;
+pub mod background_scope;
 pub mod compaction;
 pub mod context;
 pub mod conversation;
 mod conversation_mapper;
 pub mod cron_manager;
+pub mod danger;
 pub mod engine;
 mod engine_assistant_runs;
+mod engine_background;
 pub mod engine_bootstrap;
 mod engine_chat;
 mod engine_command_tasks;
@@ -72,6 +75,7 @@ pub use agent_progress::{
     AgentProgressAgentIdentity, AgentProgressCard, AgentProgressCardStatus, AgentProgressColumns,
     AgentProgressEvent, AgentProgressLane, AgentProgressSummary,
 };
+pub use background_scope::BackgroundKind;
 pub use cron_manager::{
     CreateCronJobInput, CronJobRecord, CronJobState, CronManager, CronRunRecord, CronRunStatus,
     CronScheduleInput, CronTargetInput, UpdateCronJobInput,

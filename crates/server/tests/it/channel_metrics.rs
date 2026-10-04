@@ -166,18 +166,29 @@ async fn insert_outbox(
     .expect("insert Telegram outbox row");
 }
 
+#[derive(Default)]
+struct Tokens {
+    prompt: i64,
+    completion: i64,
+    cache_read: i64,
+    cache_write: i64,
+}
+
 async fn insert_usage(
     pool: &SqlitePool,
     id: &str,
     conversation_id: &str,
     model: &str,
     auth_method: &str,
-    prompt: i64,
-    completion: i64,
-    cache_read: i64,
-    cache_write: i64,
+    tokens: Tokens,
     created_at: &str,
 ) {
+    let Tokens {
+        prompt,
+        completion,
+        cache_read,
+        cache_write,
+    } = tokens;
     sqlx::query(
         "INSERT INTO usage_metrics (id,conversation_id,provider,model,auth_method,prompt_tokens, \
          completion_tokens,total_tokens,created_at,cache_read_tokens,cache_write_tokens) \
@@ -736,10 +747,12 @@ async fn seed(pool: &SqlitePool, now: DateTime<Utc>) -> Value {
         private,
         "gpt-5.4",
         "apikey",
-        100,
-        20,
-        10,
-        5,
+        Tokens {
+            prompt: 100,
+            completion: 20,
+            cache_read: 10,
+            cache_write: 5,
+        },
         &p1,
     )
     .await;
@@ -749,10 +762,11 @@ async fn seed(pool: &SqlitePool, now: DateTime<Utc>) -> Value {
         private,
         "unknown-fixture-model",
         "apikey",
-        50,
-        10,
-        0,
-        0,
+        Tokens {
+            prompt: 50,
+            completion: 10,
+            ..Tokens::default()
+        },
         &p2,
     )
     .await;
@@ -762,10 +776,11 @@ async fn seed(pool: &SqlitePool, now: DateTime<Utc>) -> Value {
         private,
         "gpt-5.4",
         "oauth",
-        8,
-        2,
-        0,
-        0,
+        Tokens {
+            prompt: 8,
+            completion: 2,
+            ..Tokens::default()
+        },
         &p1,
     )
     .await;
@@ -775,10 +790,11 @@ async fn seed(pool: &SqlitePool, now: DateTime<Utc>) -> Value {
         unknown,
         "unknown-fixture-model",
         "apikey",
-        30,
-        7,
-        0,
-        0,
+        Tokens {
+            prompt: 30,
+            completion: 7,
+            ..Tokens::default()
+        },
         &unknown_input,
     )
     .await;
@@ -788,10 +804,11 @@ async fn seed(pool: &SqlitePool, now: DateTime<Utc>) -> Value {
         unknown,
         "gpt-5.4",
         "oauth",
-        12,
-        3,
-        0,
-        0,
+        Tokens {
+            prompt: 12,
+            completion: 3,
+            ..Tokens::default()
+        },
         &unknown_input,
     )
     .await;
@@ -801,10 +818,11 @@ async fn seed(pool: &SqlitePool, now: DateTime<Utc>) -> Value {
         private,
         "gpt-5.4",
         "apikey",
-        40,
-        10,
-        0,
-        0,
+        Tokens {
+            prompt: 40,
+            completion: 10,
+            ..Tokens::default()
+        },
         &old_input,
     )
     .await;

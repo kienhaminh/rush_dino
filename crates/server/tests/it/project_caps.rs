@@ -1,4 +1,5 @@
-//! Per-Project USD caps and token caps.
+//! Per-Project USD caps; calls that are not API-key calls to priced models
+//! are recorded and never capped.
 //!
 //! `two_projects_*`: two Plans run at once, each linked to its own Project.
 //! Project A has a 0.5 USD override; Project B falls back to
@@ -7,19 +8,20 @@
 //! attributes each Plan's node spend to its Project. Clearing A's override
 //! lets A resume and finish. Writes `$CARGO_TARGET_TMPDIR/project_caps.json`.
 //!
-//! `oauth_unpriced_*`: an Anthropic OAuth mock serving an unpriced model runs
-//! under a zero USD cap, which does not apply to it; the token cap does. The
-//! first cron turn runs, crosses `daily_tokens_global`, and the second is
-//! skipped without reaching the provider. Writes
-//! `$CARGO_TARGET_TMPDIR/token_cap.json`.
+//! `oauth_calls_*`: an Anthropic OAuth mock serving an unpriced model, then a
+//! priced one, runs under a zero global USD cap. Both cron turns of each run
+//! reach the provider, the ledger counts their tokens and no USD, and the
+//! cap reads as exceeded without stopping them. Writes
+//! `$CARGO_TARGET_TMPDIR/oauth_uncapped.json`.
 //!
 //! Failure modes this guards:
 //! - a Project's cap pauses Plans of other Projects, or the global scope;
 //! - Plan node spend is not attributed to the Plan's Project;
 //! - the per-Project default is ignored when a Project has no override;
 //! - clearing an override keeps the old cap;
-//! - OAuth or unpriced calls are checked against the USD cap, or not at all;
-//! - token usage is not counted from settled provider usage.
+//! - OAuth or unpriced calls are denied or warned by a USD cap;
+//! - an OAuth call to a priced model is charged USD;
+//! - OAuth or unpriced calls are not recorded in the ledger.
 use crate::support;
 
 use std::{
@@ -44,6 +46,7 @@ const PRICED_MODEL: &str = "gpt-6-astra";
 const INPUT_USD_PER_TOKEN: f64 = 10.0 / 1_000_000.0;
 const OUTPUT_USD_PER_TOKEN: f64 = 50.0 / 1_000_000.0;
 const UNPRICED_MODEL: &str = "claude-mock-unpriced";
+const PRICED_OAUTH_MODEL: &str = "claude-sonnet-4-6";
 
 type Log = Arc<Mutex<Vec<(String, u32, u32)>>>;
 
@@ -352,7 +355,7 @@ async fn mock_anthropic(
         Json(json!({
             "id": "msg_cron", "type": "message", "role": "assistant",
             "content": [{"type": "text", "text": "cron done"}],
-            "model": UNPRICED_MODEL, "stop_reason": "end_turn",
+            "model": body["model"], "stop_reason": "end_turn",
             "usage": {"input_tokens": OAUTH_PROMPT, "output_tokens": OAUTH_COMPLETION},
         }))
         .into_response()
@@ -377,11 +380,7 @@ async fn run_cron(api: &Signed, cron: &str) -> Value {
     panic!("cron {cron} never finished");
 }
 
-async fn run_token_cap(home: &Path) -> Value {
-    assert!(
-        !rushdino_common::pricing::is_priced("anthropic", UNPRICED_MODEL),
-        "the fixture model must stay unpriced"
-    );
+async fn run_uncapped(home: &Path, model: &str) -> Value {
     let log: Log = Arc::default();
     let mock = serve(
         Router::new()
@@ -396,14 +395,13 @@ async fn run_token_cap(home: &Path) -> Value {
         name: "oauth-mock".to_owned(),
         provider_kind: Provider::Anthropic,
         auth_method: AuthMethod::OAuth,
-        default_model: UNPRICED_MODEL.to_owned(),
+        default_model: model.to_owned(),
         base_url: Some(mock),
     }];
     config.default_profile_id = Some("oauth-mock".to_owned());
     config.security.hmac_auth_enabled = true;
     config.limits = LimitsConfig {
         daily_usd_global: Some(0.0),
-        daily_tokens_global: Some(5_000),
         ..Default::default()
     };
     let mut credentials = CredentialsConfig {
@@ -427,9 +425,9 @@ async fn run_token_cap(home: &Path) -> Value {
             reqwest::Method::POST,
             "/api/cron",
             json!({
-                "name": "Token cron",
+                "name": "OAuth cron",
                 "schedule": {"kind": "every", "interval_seconds": 3600},
-                "target": {"kind": "agent_turn", "message": "cron ping", "title": "Token cron"},
+                "target": {"kind": "agent_turn", "message": "cron ping", "title": "OAuth cron"},
                 "enabled": true
             }),
         )
@@ -437,14 +435,24 @@ async fn run_token_cap(home: &Path) -> Value {
     let cron = cron["id"].as_str().expect("cron id").to_owned();
 
     let first = run_cron(&api, &cron).await;
+    let served_first = log.lock().unwrap().len();
     assert_ne!(
         first["status"], "blocked",
         "zero USD cap applied to OAuth: {first}"
     );
-    let served_first = log.lock().unwrap().len();
     assert!(
         served_first > 0,
         "first cron turn never reached the provider"
+    );
+    let second = run_cron(&api, &cron).await;
+    let served = log.lock().unwrap().len();
+    assert_ne!(
+        second["status"], "blocked",
+        "zero USD cap applied to OAuth: {second}"
+    );
+    assert!(
+        served > served_first,
+        "second cron turn never reached the provider"
     );
     assert!(
         log.lock()
@@ -454,44 +462,52 @@ async fn run_token_cap(home: &Path) -> Value {
         "mock was not called with OAuth auth"
     );
 
-    let over = api.get("/api/limits/today").await;
-    let global = &over["caps"][0];
-    let served_tokens = served_first as i64 * i64::from(OAUTH_PROMPT + OAUTH_COMPLETION);
-    assert_eq!(global["capTokens"], 5_000, "{over}");
-    assert_eq!(global["usedTokens"], served_tokens, "{over}");
-    assert_eq!(global["tokensExceeded"], true, "{over}");
-    assert_eq!(over["tokens"]["metered"], served_tokens, "{over}");
-    close(&over["spentUsd"], 0.0, &over);
-
-    let second = run_cron(&api, &cron).await;
-    assert_eq!(second["status"], "blocked", "{second}");
-    assert!(
-        second["error"]
-            .as_str()
-            .is_some_and(|error| error.contains("budget_exceeded")),
-        "{second}"
+    let limits = api.get("/api/limits/today").await;
+    let global = &limits["caps"][0];
+    assert_eq!(global["capUsd"], 0.0, "{limits}");
+    assert_eq!(global["exceeded"], true, "{limits}");
+    close(&limits["spentUsd"], 0.0, &limits);
+    close(&limits["heldUsd"], 0.0, &limits);
+    assert_eq!(limits["calls"]["settled"], served, "{limits}");
+    assert_eq!(limits["calls"]["held"], 0, "{limits}");
+    assert_eq!(
+        limits["tokens"]["prompt"],
+        served as i64 * i64::from(OAUTH_PROMPT),
+        "{limits}"
     );
     assert_eq!(
-        log.lock().unwrap().len(),
-        served_first,
-        "cron reached the provider past the token cap"
+        limits["tokens"]["completion"],
+        served as i64 * i64::from(OAUTH_COMPLETION),
+        "{limits}"
     );
 
     json!({
-        "model": UNPRICED_MODEL,
+        "model": model,
+        "priced": rushdino_common::pricing::is_priced("anthropic", model),
         "auth": "oauth",
         "firstCronRun": first,
-        "limitsAfterFirstRun": over,
         "secondCronRun": second,
-        "servedCalls": served_first,
+        "servedCalls": served,
+        "limits": limits,
     })
 }
 
 #[tokio::test]
-async fn oauth_unpriced_provider_is_stopped_by_the_token_cap() {
-    let home = tempfile::tempdir().expect("temp home");
-    let artifact = run_token_cap(home.path()).await;
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("token_cap.json");
+async fn oauth_calls_are_recorded_but_never_capped() {
+    assert!(
+        !rushdino_common::pricing::is_priced("anthropic", UNPRICED_MODEL),
+        "the fixture model must stay unpriced"
+    );
+    assert!(
+        rushdino_common::pricing::is_priced("anthropic", PRICED_OAUTH_MODEL),
+        "the fixture model must stay priced"
+    );
+    let mut artifact = Vec::new();
+    for model in [UNPRICED_MODEL, PRICED_OAUTH_MODEL] {
+        let home = tempfile::tempdir().expect("temp home");
+        artifact.push(run_uncapped(home.path(), model).await);
+    }
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("oauth_uncapped.json");
     std::fs::write(&path, serde_json::to_string_pretty(&artifact).unwrap())
         .expect("write artifact");
 }

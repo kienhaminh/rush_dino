@@ -1,9 +1,9 @@
 ---
 name: rushdino-cli
-description: Use the rushdino CLI to manage RushDino system operations. Covers session management, sending messages to agents, triggering plans, and approving pending requests. Use when you need to interact with the RushDino system programmatically rather than through tool calls.
+description: Use the rushdino CLI to manage RushDino system operations. Covers session management, sending messages to agents and triggering plans. Use when you need to interact with the RushDino system programmatically rather than through tool calls.
 metadata:
   category: system
-  tags: rushdino, cli, sessions, plans, approvals
+  tags: rushdino, cli, sessions, plans
 ---
 
 # rushdino CLI Reference
@@ -50,16 +50,6 @@ If the server is not running, commands exit non-zero with a clear error on stder
 Create and start durable Plans through the `plan` tool; the CLI is for inspection and recovery.
 
 ---
-
----
-
-## Approvals
-
-| Command | Purpose | Example |
-|---------|---------|---------|
-| `rushdino approvals list [--json]` | List pending approval requests | `rushdino approvals list --json` |
-| `rushdino approvals approve <request-id> --session <session-id>` | Approve a request | `rushdino approvals approve req-id --session sess-id` |
-| `rushdino approvals deny <request-id> --session <session-id>` | Deny a request | `rushdino approvals deny req-id --session sess-id` |
 
 ---
 

@@ -25,7 +25,7 @@ use crate::{
     react_loop::{run_react_loop, StreamingEvent},
     tool_registry::{SessionToolContext, Tool, ToolRegistry},
     tools::bash::{
-        current_tool_execution_context, with_tool_execution_context, ToolExecutionContext,
+        current_tool_execution_context, with_tool_execution_context, RootChat, ToolExecutionContext,
     },
 };
 
@@ -131,6 +131,7 @@ impl Tool for DelegateToAgentTool {
             delegation_depth: 0,
             workspace_override: None,
             root_run_id: None,
+            root_chat: None,
             parent_context: None,
             ws_event_tx: None,
         });
@@ -328,6 +329,12 @@ impl Tool for DelegateToAgentTool {
             delegation_depth: current_depth + 1,
             workspace_override: Some(agent_workspace),
             root_run_id: parent_ctx.run_id.clone().or(parent_ctx.root_run_id.clone()),
+            root_chat: parent_ctx.root_chat.clone().or_else(|| {
+                Some(RootChat {
+                    session_id: parent_ctx.session_id.clone(),
+                    conversation_id: parent_ctx.conversation_id.clone()?,
+                })
+            }),
             parent_context: child_parent_context,
             ws_event_tx: parent_ws_tx.clone(),
         };
@@ -623,6 +630,7 @@ mod tests {
             run_id: None,
             workspace_override: None,
             root_run_id: None,
+            root_chat: None,
             parent_context: None,
             ws_event_tx: None,
         };

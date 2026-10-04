@@ -53,6 +53,17 @@ impl Library {
         managed_dir(&self.home, project_id)
     }
 
+    /// The folders the user linked to the Project, without its managed one.
+    pub async fn linked_folders(&self, project_id: &str) -> Result<Vec<PathBuf>> {
+        Ok(self
+            .roots(project_id)
+            .await?
+            .into_iter()
+            .filter(|root| root.name != "managed")
+            .map(|root| root.path)
+            .collect())
+    }
+
     pub async fn roots(&self, project_id: &str) -> Result<Vec<Root>> {
         let mut roots = vec![Root {
             project_id: project_id.to_owned(),

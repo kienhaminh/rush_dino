@@ -37,7 +37,7 @@ struct ProjectLibraryTab: View {
                                 Button("Generate Specs", action: generate)
                                     .controlSize(.small)
                                     .disabled(store.projectCommandPending)
-                                    .hoverHint("Ask Main to have the PM draft Specs from this Project's folders and Library")
+                                    .hoverHint("Have this Project's PM draft Specs from its folders and Library")
                             }
                             ProjectSpecsList(
                                 store: store, projectID: project.id,
@@ -60,7 +60,11 @@ struct ProjectLibraryTab: View {
 
     private func generate() {
         Task {
-            await store.askMainAboutProject(project, prompt: "Generate Specs with the spec-bootstrap skill.")
+            await store.startProjectAction(
+                project,
+                prompt: "Generate Specs with the spec-bootstrap skill.",
+                title: "Generate Specs · \(project.name)"
+            )
         }
     }
 }

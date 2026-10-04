@@ -172,26 +172,6 @@ public struct HealthResponse: Decodable, Sendable {
     public let provider: String?
 }
 
-/// A pending approval from `GET /api/approvals`, across every conversation
-/// and channel. Resolved through `POST /api/approval/:id` with its session.
-public struct ApprovalQueueItem: Decodable, Identifiable, Hashable, Sendable {
-    public let requestId: String
-    public let sessionId: String
-    public let conversationId: String
-    public let runId: String?
-    public let tool: String
-    public let args: JSONValue?
-    public var id: String { requestId }
-}
-
-/// A pending tool approval requested by the agent.
-public struct PendingApproval: Identifiable, Hashable, Sendable {
-    public let requestId: String
-    public let tool: String
-    public let arguments: JSONValue
-    public var id: String { requestId }
-}
-
 // MARK: - Structured input requests
 
 public enum InputFieldType: String, Decodable, Sendable {
@@ -212,11 +192,10 @@ public struct InputFieldSpec: Decodable, Identifiable, Hashable, Sendable {
     public let placeholder: String?
     public let defaultValue: JSONValue?
     public let options: [InputFieldOption]
-    public let secret: Bool
     public var id: String { name }
 
     enum CodingKeys: String, CodingKey {
-        case name, label, description, type, required, placeholder, defaultValue, options, secret
+        case name, label, description, type, required, placeholder, defaultValue, options
     }
 
     public init(from decoder: Decoder) throws {
@@ -229,7 +208,6 @@ public struct InputFieldSpec: Decodable, Identifiable, Hashable, Sendable {
         placeholder = try container.decodeIfPresent(String.self, forKey: .placeholder)
         defaultValue = try container.decodeIfPresent(JSONValue.self, forKey: .defaultValue)
         options = try container.decodeIfPresent([InputFieldOption].self, forKey: .options) ?? []
-        secret = try container.decodeIfPresent(Bool.self, forKey: .secret) ?? false
     }
 }
 
@@ -272,14 +250,14 @@ public struct InputRequest: Decodable, Identifiable, Hashable, Sendable {
 
 /// Sidebar navigation destinations (workspace sections).
 public enum Destination: String, CaseIterable, Hashable, Sendable {
-    case chat, search, automations, agents, sessions, plans, brain, approvals, learning, experiments, machine
+    case chat, search, automations, agents, skills, sessions, plans, brain, learning, experiments, machine
 
     /// Sections listed under the chat row, in sidebar order.
     public static let sections: [Destination] = [.plans] + workspaceSections
 
     /// Sections under the sidebar's Workspace heading.
     public static let workspaceSections: [Destination] = [
-        .automations, .agents, .brain, .learning, .experiments, .machine,
+        .automations, .agents, .skills, .brain, .learning, .experiments, .machine,
     ]
 
     public var title: String {
@@ -288,10 +266,10 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         case .search: "Search"
         case .automations: "Automations"
         case .agents: "Agents"
+        case .skills: "Skills"
         case .sessions: "Agent Sessions"
         case .plans: "Plans"
         case .brain: "Brain"
-        case .approvals: "Approvals"
         case .learning: "Learning"
         case .experiments: "Experiments"
         case .machine: "Machine"
@@ -305,10 +283,10 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         case .search: "magnifyingglass"
         case .automations: "clock"
         case .agents: "person.2"
+        case .skills: "curlybraces"
         case .sessions: "tray"
         case .plans: "arrow.triangle.branch"
         case .brain: "brain"
-        case .approvals: "checkmark.shield"
         case .learning: "sparkles"
         case .experiments: "flask"
         case .machine: "desktopcomputer"
@@ -321,8 +299,7 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         case .agents: "/api/agents"
         case .sessions: "/api/agent-sessions"
         case .plans: "/api/plans"
-        case .brain, .learning, .experiments, .machine: nil
-        case .approvals: "/api/approvals"
+        case .skills, .brain, .learning, .experiments, .machine: nil
         case .automations: "/api/cron"
         case .chat, .search: nil
         }

@@ -54,6 +54,7 @@ use tokio::{
 };
 
 const SECRET: &str = "task-admission-operator-secret-71ae";
+const PRICED_MODEL: &str = "gpt-6-astra";
 const VOLATILE: [&str; 3] = ["requestId", "invocationId", "trace"];
 
 #[derive(Clone, Default)]
@@ -291,7 +292,11 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     let home_dir = tempfile::tempdir().expect("home");
     let home = home_dir.path();
     let port = free_port();
-    let config = write_home(home, port, true, SECRET, Some(&llm_base));
+    let mut config = write_home(home, port, true, SECRET, Some(&llm_base));
+    config.profiles[0].default_model = PRICED_MODEL.to_owned();
+    config
+        .save_to_path(&home.join("config.toml"))
+        .expect("save config");
     let server = start_server(home, config).await;
     let http = Http::new(port, Some(SECRET));
     let db = SqlitePool::connect(&format!("sqlite://{}", home.join("data.db").display()))
@@ -928,7 +933,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         .send(
             "PATCH",
             &format!("/api/projects/{p3}"),
-            Some(json!({"dailyTokensCap": 1}).to_string().into_bytes()),
+            Some(json!({"dailyUsdCap": 0.000001}).to_string().into_bytes()),
         )
         .await;
     assert_eq!(status, 200, "{capped}");
@@ -1020,19 +1025,19 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         "six tool turns and one answer, each charged once"
     );
     let (_, today) = http.get("/api/limits/today").await;
-    let caps = today["caps"].as_array().unwrap();
-    let global = caps.iter().find(|c| c["scope"] == "global").unwrap()["usedTokens"]
-        .as_i64()
-        .unwrap();
-    let projects: i64 = caps
+    let global: i64 = ["settled", "held", "released"]
         .iter()
-        .filter(|c| c["scope"] == "project")
-        .map(|c| c["usedTokens"].as_i64().unwrap())
+        .map(|state| today["calls"][state].as_i64().unwrap())
         .sum();
+    let projects: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM spend_ledger WHERE project_id IS NOT NULL")
+            .fetch_one(&db)
+            .await
+            .unwrap();
     ev.record(
         "A28.ledger",
         "db",
-        json!({"rows": ledger, "globalTokens": global, "projectTokens": projects}),
+        json!({"rows": ledger, "globalCalls": global, "projectCalls": projects}),
     );
     assert_eq!(
         global, projects,

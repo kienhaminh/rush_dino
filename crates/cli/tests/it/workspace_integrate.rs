@@ -28,7 +28,6 @@
 //!   wrong prefix, or writes again;
 //! - concurrent same-ID requests integrate twice; a changed payload reuses
 //!   an ID;
-//! - an approval-gated integration writes before the operator releases it;
 //! - the target's Git state is committed, reset, cleaned or pushed, hooks
 //!   run, or untracked/unrelated user files change;
 //! - credentials or canaries appear in evidence.
@@ -1041,60 +1040,6 @@ async fn recorded_diffs_integrate_without_overwriting_user_edits() {
     );
     assert_eq!(read(&repo.join("src/once.rs")), "// once\n");
 
-    // --- Approval-gated integration waits for the operator.
-    let (t3, token3) = admit(
-        &http,
-        &p1,
-        json!({"approvalRequired": ["workspace.integrate"]}),
-    )
-    .await;
-    let th3 = Http::task(port, &token3);
-    let (i7, s7, i7_root) = isolate(&th3, &home, &src).await;
-    write_mode(&i7_root.join("src/gated.rs"), b"// gated\n", 0o644);
-    let d7 = diff(&th3, &i7, None).await;
-    let gated_request = rid();
-    let gated_args = integrate_args(&i7, &src, &s7, &artifact_id(&d7));
-    let (status, pending) = call(
-        &th3,
-        "workspace.integrate",
-        &gated_request,
-        gated_args.clone(),
-    )
-    .await;
-    ev.record("approval.pending", "http", pending.clone());
-    assert_eq!(status, 202, "{pending}");
-    assert_eq!(pending["status"], "awaiting_approval");
-    assert!(!repo.join("src/gated.rs").exists(), "wrote before approval");
-    let approval = pending["data"]["approvalId"].as_str().unwrap();
-    let version = pending["data"]["version"].as_i64().unwrap();
-    let (status, released) = call(
-        &http,
-        "approval.resolve",
-        &rid(),
-        json!({"approvalId": approval, "expectedVersion": version, "decision": "approve"}),
-    )
-    .await;
-    ev.record("approval.released", "http", released.clone());
-    assert_eq!(status, 200, "{released}");
-    assert_eq!(released["data"]["state"], "released");
-    assert_eq!(
-        released["data"]["release"]["status"], "succeeded",
-        "{released}"
-    );
-    assert_eq!(read(&repo.join("src/gated.rs")), "// gated\n");
-    let (_, replay) = call(&th3, "workspace.integrate", &gated_request, gated_args).await;
-    assert_eq!(replay["replayed"], true);
-    assert_eq!(replay["data"]["state"], "integrated");
-    assert_eq!(
-        count(
-            &db,
-            "SELECT COUNT(*) FROM command_workspace_integrations WHERE task_id = ?",
-            &t3
-        )
-        .await,
-        1
-    );
-
     // --- The target's Git state is untouched and no operator program ran.
     assert_eq!(git_tree(&repo), git_before, "the target's .git changed");
     assert_eq!(
@@ -1141,7 +1086,7 @@ async fn recorded_diffs_integrate_without_overwriting_user_edits() {
         "backends": {"workspace": "in-process descriptor-relative writes; no Git invoked on the target", "process_supervisor": "not used"},
         "fixtureTreeSha256": fixture_hash,
         "headCommit": head,
-        "taskIds": [t1, t3],
+        "taskIds": [t1],
         "runtimeHome": "disposable tempdir, removed after the test",
         "events": ev.events.len(),
     });

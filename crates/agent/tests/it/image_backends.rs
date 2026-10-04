@@ -80,9 +80,6 @@ impl SystemBroker for Broker {
     async fn request_user_input(&self, _: InputRequest) -> Result<InputRequestResult> {
         unreachable!()
     }
-    async fn resolve_secrets(&self, value: String) -> String {
-        value
-    }
     async fn codex_image_available(&self) -> Result<bool> {
         Ok(self.codex_connected)
     }

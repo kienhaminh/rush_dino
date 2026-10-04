@@ -163,8 +163,8 @@ struct LifecycleBadge: View {
     private var tint: Color {
         switch lifecycle {
         case .succeeded, .cancelled: Theme.success
-        case .running, .queued, .awaitingApproval, .stopRequested, .cleaningUp: Theme.attention
-        case .unknown, .cleanupUnconfirmed: Theme.attention
+        case .running, .queued, .stopRequested, .cleaningUp: Tone.live.text
+        case .awaitingApproval, .unknown, .cleanupUnconfirmed: Theme.attention
         case .failed, .expired: Theme.danger
         case .reconciled: lifecycle.isFailure ? Theme.danger : Theme.success
         case .other: Theme.textMuted
@@ -190,7 +190,8 @@ struct TaskLifecycleBadge: View {
         case .verified: Theme.success
         case .failed, .expired: Theme.danger
         case .cancelled, .other: Theme.textMuted
-        default: Theme.attention
+        case .queued, .running, .awaitingAgent, .verifying, .cancelling: Tone.live.text
+        case .awaitingApproval, .unknown, .interrupted: Theme.attention
         }
     }
 
@@ -256,7 +257,7 @@ private struct VerificationList: View {
                                     Text(check.result.replacingOccurrences(of: "_", with: " "))
                                         .font(.system(size: Theme.micro, weight: .semibold))
                                         .foregroundStyle(check.result == "passed" ? Theme.success
-                                            : check.result == "running" ? Theme.attention : Theme.danger)
+                                            : check.result == "running" ? Tone.live.text : Theme.danger)
                                     if let code = check.exitCode { Meta(text: "exit \(code)") }
                                 }
                             }
@@ -280,7 +281,7 @@ private struct VerificationList: View {
 private struct VerificationBadge: View {
     let run: VerificationRun
 
-    private var tint: Color { run.passed ? Theme.success : run.state == "running" ? Theme.attention : Theme.danger }
+    private var tint: Color { run.passed ? Theme.success : run.state == "running" ? Tone.live.text : Theme.danger }
 
     var body: some View {
         Text((run.state == "running" ? "Verifying" : run.passed ? "Passed" : "Failed").uppercased())

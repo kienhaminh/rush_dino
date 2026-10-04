@@ -124,8 +124,7 @@ private enum LabFixtures {
 
     static func experimentCap() throws -> CapEntry {
         try decode("""
-        {"scope": "experiment", "usedUsd": 0.12, "capUsd": 5.0, "usdExceeded": false,
-         "usedTokens": 18000, "capTokens": null, "tokensExceeded": false, "exceeded": false}
+        {"scope": "experiment", "usedUsd": 0.12, "capUsd": 5.0, "usdExceeded": false, "exceeded": false}
         """)
     }
 
@@ -285,7 +284,7 @@ private enum LabFixtures {
         Writes in Vietnamese; product chrome stays in English.
 
         ## Defaults
-        - Keep every command behind approval, with the exact command shown first.
+        - Keep every command confined and recorded in the trace.
         - Review light and dark appearances before a release.
 
         ## Projects
@@ -329,7 +328,7 @@ private enum LabFixtures {
           \(fact("f4", "You", "works_on", "GraphFlow", 0.84, 3, ["GraphFlow review · 29 Sep 2026"])),
           \(fact("f5", "You", "uses", "macOS 26", 0.93, 5, ["Machine status · 1 Oct 2026"])),
           \(fact("f6", "You", "uses", "Xcode", 0.91, 4, ["Release checklist review · 1 Oct 2026"])),
-          \(fact("f7", "You", "requires", "Approval first", 0.94, 5, ["Rollback review · 30 Sep 2026"])),
+          \(fact("f7", "You", "prefers", "Short answers first", 0.94, 5, ["Rollback review · 30 Sep 2026"])),
           \(fact("f8", "You", "reviews", "Light and dark", 0.90, 3, ["2026-09-30.md · What happened"])),
           \(fact("f9", "You", "works_in", "GMT+9", 0.88, 2, ["Timestamps in your messages"])),
           \(fact("f10", "You", "dislikes", "Filler phrases", 0.74, 1, ["Release checklist review · 1 Oct 2026"])),

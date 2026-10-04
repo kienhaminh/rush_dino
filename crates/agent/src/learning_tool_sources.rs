@@ -84,6 +84,7 @@ impl AgentEngine {
                         source_text: source_text.clone(),
                         trace_id: Some(run.trace_id.clone()),
                         source_truncated,
+                        background: run.background,
                     },
                 );
                 prompts.push(LearningSourcePrompt {

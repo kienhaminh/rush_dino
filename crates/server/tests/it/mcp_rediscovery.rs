@@ -6,6 +6,7 @@
 //! - a notification with an unchanged set keeps `epochId` and `tools` bytes;
 //! - a removed tool leaves `tools` and `/api/system/tools`;
 //! - a server that goes down reports an error and keeps its last set and Epoch.
+//!
 //! Writes the timeline to `$CARGO_TARGET_TMPDIR/mcp_rediscovery.json`.
 //!
 //! Failure modes this guards:

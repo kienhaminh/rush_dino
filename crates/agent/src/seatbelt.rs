@@ -1,9 +1,9 @@
-//! Shell commands under a Seatbelt profile that confines file writes to a few
-//! roots and denies the network.
+//! Shell commands under a Seatbelt profile: a `Confinement` confines file writes to a few
+//! roots and denies the network; a `Fence` keeps reads and the network open and confines writes.
 use std::{
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 
@@ -21,8 +21,150 @@ pub struct Confinement {
     pub unreadable: Vec<PathBuf>,
 }
 
+/// Whether `sandbox-exec` exists and can apply a profile from this process; a process that is
+/// already inside a sandbox cannot.
 pub fn available() -> bool {
-    cfg!(target_os = "macos") && Path::new(SANDBOX_EXEC).exists()
+    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        if !cfg!(target_os = "macos") || !Path::new(SANDBOX_EXEC).exists() {
+            return false;
+        }
+        let applies = std::process::Command::new(SANDBOX_EXEC)
+            .args(["-p", "(version 1)(allow default)", "/usr/bin/true"])
+            .output()
+            .is_ok_and(|output| output.status.success());
+        if !applies {
+            tracing::warn!(
+                "sandbox-exec cannot apply a profile here; shell commands run unconfined"
+            );
+        }
+        applies
+    })
+}
+
+/// Where a shell may write; it may read everything and use the network.
+#[derive(Debug, Clone)]
+pub struct Fence {
+    /// Canonical roots where writes are allowed.
+    pub writable: Vec<PathBuf>,
+    /// Paths, such as `~/.claude.json`, whose siblings sharing the name as a prefix are writable too.
+    pub prefixes: Vec<PathBuf>,
+    /// Files and trees of the runtime home the shell can neither read nor write.
+    pub protected: Vec<PathBuf>,
+}
+
+/// Package-manager and build caches under the user's home that stay writable.
+const HOME_CACHES: [&str; 8] = [
+    ".cargo/registry",
+    ".cargo/git",
+    ".cargo/.package-cache",
+    ".npm",
+    ".cache",
+    "Library/Caches",
+    ".swiftpm",
+    "Library/org.swift.swiftpm",
+];
+
+/// Parts of the runtime home that hold secrets and state.
+const RUNTIME_STATE: [&str; 5] = [
+    "credentials.toml",
+    "data.db",
+    "data.db-wal",
+    "data.db-shm",
+    ".supervisor",
+];
+
+impl Fence {
+    /// Writes allowed in `workspace`, `folders`, the temp directories and the home caches; the
+    /// runtime state under `runtime_home` is closed. `folders` must be canonical.
+    pub fn for_workspace(workspace: &Path, runtime_home: &Path, folders: &[PathBuf]) -> Self {
+        let mut writable = vec![workspace.to_path_buf()];
+        writable.extend_from_slice(folders);
+        for root in [std::env::temp_dir(), "/tmp".into(), "/var/tmp".into()] {
+            if let Ok(root) = root.canonicalize() {
+                writable.push(root);
+            }
+        }
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            writable.extend(HOME_CACHES.iter().map(|cache| home.join(cache)));
+        }
+        writable.sort();
+        writable.dedup();
+        let runtime_home = runtime_home
+            .canonicalize()
+            .unwrap_or_else(|_| runtime_home.to_path_buf());
+        let protected = RUNTIME_STATE
+            .iter()
+            .map(|name| runtime_home.join(name))
+            .collect();
+        Self {
+            writable,
+            prefixes: Vec::new(),
+            protected,
+        }
+    }
+
+    /// The fence of a coding agent working in `cwd`: its own state under the home stays writable.
+    pub fn for_coding_agent(cwd: &Path, runtime_home: &Path) -> Self {
+        let mut fence = Self::for_workspace(cwd, runtime_home, &[]);
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            fence.writable.push(home.join(".claude"));
+            fence.prefixes.push(home.join(".claude.json"));
+        }
+        fence
+    }
+}
+
+/// `sandbox-exec` set up to run `program` with writes confined to `fence`; add its arguments.
+pub fn fenced_command(program: &Path, fence: &Fence) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(SANDBOX_EXEC);
+    command.arg("-p").arg(fence_profile(fence)).arg(program);
+    command
+}
+
+fn regex_escaped(path: &Path) -> Option<String> {
+    let text = path.to_str()?;
+    if text.contains('"') {
+        return None;
+    }
+    Some(
+        text.chars()
+            .flat_map(|c| {
+                let escape = ".^$*+?()[]{}|\\".contains(c);
+                escape.then_some('\\').into_iter().chain([c])
+            })
+            .collect(),
+    )
+}
+
+fn fence_profile(fence: &Fence) -> String {
+    let writable = fence
+        .writable
+        .iter()
+        .map(|root| format!("(subpath {})", quote(root)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut rules = vec![
+        "(version 1)".to_owned(),
+        "(allow default)".to_owned(),
+        "(deny file-write* (subpath \"/\"))".to_owned(),
+        format!("(allow file-write* {writable})"),
+        "(allow file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\"))".to_owned(),
+        "(allow file-write-data (regex #\"^/dev/(tty|pty|ttys)[a-z0-9]*$\"))".to_owned(),
+    ];
+    for prefix in fence.prefixes.iter().filter_map(|p| regex_escaped(p)) {
+        rules.push(format!("(allow file-write* (regex #\"^{prefix}\"))"));
+    }
+    if !fence.protected.is_empty() {
+        let protected = fence
+            .protected
+            .iter()
+            .map(|path| format!("(subpath {})", quote(path)))
+            .collect::<Vec<_>>()
+            .join(" ");
+        rules.push(format!("(deny file-read* file-write* {protected})"));
+    }
+    rules.join("\n") + "\n"
 }
 
 fn quote(path: &Path) -> String {
@@ -83,9 +225,29 @@ pub async fn run(
     env: &[(&str, &Path)],
     timeout: Duration,
 ) -> Result<Output> {
+    run_profile(profile(confinement), command, cwd, env, timeout).await
+}
+
+/// Like `run`, with writes confined to `fence`.
+pub async fn run_fenced(
+    command: &str,
+    cwd: &Path,
+    fence: &Fence,
+    timeout: Duration,
+) -> Result<Output> {
+    run_profile(fence_profile(fence), command, cwd, &[], timeout).await
+}
+
+async fn run_profile(
+    profile: String,
+    command: &str,
+    cwd: &Path,
+    env: &[(&str, &Path)],
+    timeout: Duration,
+) -> Result<Output> {
     let mut child = tokio::process::Command::new(SANDBOX_EXEC)
         .arg("-p")
-        .arg(profile(confinement))
+        .arg(profile)
         .args(["/bin/sh", "-c", command])
         .current_dir(cwd)
         .envs(env.iter().map(|(k, v)| (*k, v.as_os_str())))

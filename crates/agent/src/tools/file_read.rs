@@ -29,7 +29,7 @@ impl FileReadTool {
 }
 
 /// Returns `true` for files that contain private credentials and must never be
-/// read directly by an agent. Agents should use the `secret_get` tool instead.
+/// read directly by an agent.
 fn is_sensitive_path(path: &Path) -> bool {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     name == "credentials.toml" || name == ".env" || name.starts_with(".env.")
@@ -137,7 +137,7 @@ impl Tool for FileReadTool {
             if is_sensitive_path(path) {
                 return Err(AppError::Validation(
                     "Access denied: this file contains private credentials. \
-                     Use the `secret_get` tool to retrieve a credential as a secure token."
+                     Credentials are entered in Settings → API Keys."
                         .to_owned(),
                 ));
             }
@@ -153,7 +153,7 @@ impl Tool for FileReadTool {
             if is_sensitive_path(&canonical) {
                 return Err(AppError::Validation(
                     "Access denied: this file contains private credentials. \
-                     Use the `secret_get` tool to retrieve a credential as a secure token."
+                     Credentials are entered in Settings → API Keys."
                         .to_owned(),
                 ));
             }

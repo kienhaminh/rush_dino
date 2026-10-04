@@ -23,6 +23,7 @@ struct ConversationIdentity<'a> {
     owner_id: &'a str,
     source: &'a str,
     kind: ConversationKind,
+    background_kind: Option<&'a str>,
 }
 
 pub struct ConversationManager {
@@ -55,6 +56,7 @@ impl ConversationManager {
                 owner_id: "local",
                 source: "agent",
                 kind: ConversationKind::Agent,
+                background_kind: None,
             },
         )
         .await
@@ -74,6 +76,26 @@ impl ConversationManager {
                 owner_id,
                 source,
                 kind: ConversationKind::User,
+                background_kind: None,
+            },
+        )
+        .await
+    }
+
+    /// The conversation of a general UI action, which keeps its kind of action.
+    pub async fn create_background_conversation(
+        &self,
+        title: &str,
+        background_kind: &str,
+    ) -> Result<Conversation> {
+        self.create_conversation_record(
+            &Uuid::new_v4().to_string(),
+            title,
+            ConversationIdentity {
+                owner_id: rushdino_common::models::LOCAL_CONVERSATION_OWNER_ID,
+                source: "background",
+                kind: ConversationKind::User,
+                background_kind: Some(background_kind),
             },
         )
         .await
@@ -88,8 +110,8 @@ impl ConversationManager {
         let now = Utc::now().to_rfc3339();
         sqlx::query(
             "INSERT OR IGNORE INTO conversations \
-             (id, title, created_at, updated_at, archived_at, kind, owner_id, source) \
-             VALUES (?1, ?2, ?3, ?3, NULL, ?4, ?5, ?6)",
+             (id, title, created_at, updated_at, archived_at, kind, owner_id, source, background_kind) \
+             VALUES (?1, ?2, ?3, ?3, NULL, ?4, ?5, ?6, ?7)",
         )
         .bind(id)
         .bind(title)
@@ -97,6 +119,7 @@ impl ConversationManager {
         .bind(identity.kind.as_str())
         .bind(identity.owner_id)
         .bind(identity.source)
+        .bind(identity.background_kind)
         .execute(self.pool.as_ref())
         .await?;
         let conversation = self.get_conversation(id).await?;

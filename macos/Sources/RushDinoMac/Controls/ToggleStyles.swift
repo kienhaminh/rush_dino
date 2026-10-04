@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Slide switch: a round thumb on a pill track; `control` fill when on, `borderStrong` when off.
+/// Slide switch: a round thumb on a pill track; `accent` fill when on, `icon` when off.
 struct SlideSwitchStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         Button {
@@ -71,20 +71,19 @@ struct SwitchTrack: View {
     var body: some View {
         let geometry = SwitchGeometry(size)
         ZStack(alignment: .leading) {
-            Capsule().fill(isOn ? Theme.control : Theme.borderStrong)
+            Capsule().fill(isOn ? (pressed ? Theme.accentHover : Theme.accent) : (pressed ? Theme.textSubtle : Theme.icon))
             Circle()
-                .fill(isOn ? Theme.onControl : Color.white)
+                .fill(isOn ? Theme.onAccent : Color.white)
                 .shadow(color: .black.opacity(0.25), radius: 1, y: 1)
                 .frame(width: geometry.thumb, height: geometry.thumb)
                 .offset(x: isOn ? geometry.width - geometry.inset - geometry.thumb : geometry.inset)
         }
         .frame(width: geometry.width, height: geometry.height)
-        .opacity(pressed ? 0.8 : 1)
         .animation(controlMotion(reduceMotion), value: isOn)
     }
 }
 
-/// Tick box: an outlined square, or a `control` square with a check.
+/// Tick box: an outlined square, or an `accent` square with a check.
 struct TickBoxStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         Button {
@@ -138,14 +137,14 @@ private struct TickBody: View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.xs)
         return ZStack {
             if isOn {
-                shape.fill(Theme.control.opacity(pressed ? 0.7 : hovered ? 0.85 : 1))
+                shape.fill(pressed || hovered ? Theme.accentHover : Theme.accent)
             } else {
                 shape.fill(pressed ? Theme.selection : Theme.surface)
-                    .overlay { shape.strokeBorder(hovered ? Theme.textSubtle : Theme.borderStrong) }
+                    .overlay { shape.strokeBorder(hovered || pressed ? Theme.textMuted : Theme.textSubtle) }
             }
             TickMark()
                 .trim(from: 0, to: isOn ? 1 : 0)
-                .stroke(Theme.onControl, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+                .stroke(Theme.onAccent, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
                 .frame(width: side, height: side - 1.5)
         }
         .frame(width: side, height: side)

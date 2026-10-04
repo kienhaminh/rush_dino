@@ -171,7 +171,7 @@ export function Tokens() {
               <button
                 type="button"
                 onClick={() => setCap((c) => c + 300)}
-                className="h-9 rounded-lg bg-fg px-3 text-sm font-semibold text-canvas transition-opacity hover:opacity-85"
+                className="h-9 rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
               >
                 Raise to ${((cap + 300) / 100).toFixed(2)}
               </button>

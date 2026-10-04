@@ -27,7 +27,6 @@ const ICON = {
   plans: "M4 3v10M4 8h4.5a3 3 0 0 0 3-3V3M11.5 13v-2.5",
   brain:
     "M8 3.5a2.5 2.5 0 0 0-4.6 1.4A2.6 2.6 0 0 0 4 10a2.3 2.3 0 0 0 4 1.7zm0 0a2.5 2.5 0 0 1 4.6 1.4A2.6 2.6 0 0 1 12 10a2.3 2.3 0 0 1-4 1.7",
-  approvals: "M8 2.2 3 4v4c0 3 2.2 5 5 5.8 2.8-.8 5-2.8 5-5.8V4zM5.8 8l1.6 1.6L10.4 6.5",
 };
 
 const SIDEBAR = [
@@ -35,7 +34,6 @@ const SIDEBAR = [
   { name: "The Herd", icon: ICON.herd },
   { name: "Plans", icon: ICON.plans },
   { name: "Brain", icon: ICON.brain },
-  { name: "Approvals", icon: ICON.approvals },
 ];
 
 export function HeroWindow({ running }: { running: boolean }) {
@@ -104,7 +102,7 @@ export function HeroWindow({ running }: { running: boolean }) {
               <span className="flex-1">{item.name}</span>
               <AnimatePresence>
                 {item.name === "Plans" && view >= CARDS && <Badge key="p">1</Badge>}
-                {item.name === "Approvals" && asking && (
+                {item.name === "Chat" && asking && (
                   <Badge key="a" amber>
                     1
                   </Badge>
@@ -116,10 +114,10 @@ export function HeroWindow({ running }: { running: boolean }) {
 
         <div className="flex min-w-0 flex-col gap-3 p-3">
           <div className="flex flex-col justify-end gap-2 sm:h-[72px]">
-            <p className="ml-auto max-w-[85%] rounded-2xl rounded-br-md bg-fg px-3 py-1.5 text-[13.5px] leading-snug text-canvas">
+            <p className="ml-auto max-w-[85%] rounded-2xl rounded-br-md bg-accent-surface px-3 py-1.5 text-[13.5px] leading-snug text-fg">
               {text || <span className="opacity-50">Message RushDino</span>}
               {!reduced && phase === 0 && (
-                <span className="caret ml-0.5 inline-block h-[0.95em] w-[2px] translate-y-[0.12em] rounded-full bg-canvas" />
+                <span className="caret ml-0.5 inline-block h-[0.95em] w-[2px] translate-y-[0.12em] rounded-full bg-fg" />
               )}
             </p>
             <div className="hidden min-h-[30px] items-end gap-2 sm:flex">
@@ -168,7 +166,7 @@ export function HeroWindow({ running }: { running: boolean }) {
               <p className="flex items-center justify-between gap-2 text-[11px] font-medium">
                 <Label icon={ICON.plans}>Plan</Label>
                 <span className={asking ? "text-attention" : "text-fg-subtle"}>
-                  {asking ? "Waiting for your OK" : `${done} of ${STEPS.length} done`}
+                  {asking ? "Waiting for your answer" : `${done} of ${STEPS.length} done`}
                 </span>
               </p>
               <p className="mt-1 text-[13.5px] font-semibold text-fg">Launch page</p>
@@ -214,7 +212,7 @@ export function HeroWindow({ running }: { running: boolean }) {
             </Card>
             <Card show={asking} delay={0} amber wide>
               <p className="text-[11px] font-medium text-attention">
-                <Label icon={ICON.approvals}>Approvals</Label>
+                <Label icon={ICON.chat}>Question</Label>
               </p>
               <p className="mt-2 flex items-center gap-2">
                 <AgentMark name="anky" size={20} status="idle" />
@@ -222,7 +220,7 @@ export function HeroWindow({ running }: { running: boolean }) {
               </p>
               <p className="mt-2.5 flex items-center gap-1.5 text-[12.5px] font-semibold text-attention">
                 <span className="live-dot size-1.5 rounded-full bg-attention-fill text-attention-fill" />
-                Needs your OK
+                Asking you
               </p>
             </Card>
           </div>

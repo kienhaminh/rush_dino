@@ -1,7 +1,7 @@
 import RushDinoCore
 import SwiftUI
 
-/// Structured input request: the quiet sibling of the approval gate.
+/// Structured input request, a form the agent asks the user to fill in.
 /// Submits values to `POST /api/input-requests/:id`.
 struct InputRequestCard: View {
     let request: InputRequest
@@ -50,11 +50,7 @@ struct InputRequestCard: View {
             }
             switch field.type {
             case .text, .number:
-                if field.secret {
-                    SecureField(field.placeholder ?? "", text: textBinding(field.name))
-                } else {
-                    TextField(field.placeholder ?? "", text: textBinding(field.name))
-                }
+                TextField(field.placeholder ?? "", text: textBinding(field.name))
             case .textarea:
                 TextField(field.placeholder ?? "", text: textBinding(field.name), axis: .vertical)
                     .lineLimit(3...8)

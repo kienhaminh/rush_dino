@@ -1,5 +1,6 @@
-//! Claude Code in headless stream-json mode. Permission prompts arrive as
-//! `control_request`/`can_use_tool` on stdout and are answered on stdin.
+//! Claude Code in headless stream-json mode. With a permission handler, prompts arrive as
+//! `control_request`/`can_use_tool` on stdout and are answered on stdin; without one the agent
+//! runs without asking.
 use std::{ffi::OsString, path::Path, process::Stdio, sync::Arc, time::Duration};
 
 use serde_json::{json, Value};
@@ -10,10 +11,10 @@ use tokio::{
     task::JoinSet,
 };
 
-use rushdino_agent::{CodingAgentOutcome, CodingAgentTask};
-use rushdino_common::{AppError, Result};
+use rushdino_agent::{seatbelt, CodingAgentOutcome, CodingAgentTask};
+use rushdino_common::{init, AppError, Result};
 
-use super::PermissionHandler;
+use rushdino_agent::system_broker::ToolPermission;
 
 const TOOLS: &str = "Read,Edit,Write,Glob,Grep,Bash";
 const EXIT_GRACE: Duration = Duration::from_secs(10);
@@ -36,9 +37,14 @@ pub(super) async fn run(
     child_path: OsString,
     cwd: &Path,
     task: &CodingAgentTask,
-    permissions: Arc<dyn PermissionHandler>,
 ) -> Result<CodingAgentOutcome> {
-    let mut command = Command::new(binary);
+    let permissions = task.permission.clone();
+    let mut command = if seatbelt::available() {
+        let fence = seatbelt::Fence::for_coding_agent(cwd, &init::canonical_home_dir());
+        seatbelt::fenced_command(binary, &fence)
+    } else {
+        Command::new(binary)
+    };
     command.args([
         "-p",
         "--input-format",
@@ -46,10 +52,18 @@ pub(super) async fn run(
         "--output-format",
         "stream-json",
         "--verbose",
-        "--permission-prompt-tool",
-        "stdio",
-        "--permission-mode",
-        "acceptEdits",
+    ]);
+    if permissions.is_some() {
+        command.args([
+            "--permission-prompt-tool",
+            "stdio",
+            "--permission-mode",
+            "acceptEdits",
+        ]);
+    } else {
+        command.args(["--permission-mode", "bypassPermissions"]);
+    }
+    command.args([
         "--tools",
         TOOLS,
         "--setting-sources",
@@ -145,7 +159,7 @@ fn outcome(state: RunState, is_error: bool, result: String) -> CodingAgentOutcom
 async fn read_events(
     stdout: ChildStdout,
     tx: &mpsc::UnboundedSender<String>,
-    permissions: Arc<dyn PermissionHandler>,
+    permissions: Option<Arc<dyn ToolPermission>>,
     state: &mut RunState,
 ) -> Result<()> {
     let mut lines = BufReader::new(stdout).lines();
@@ -160,7 +174,7 @@ async fn read_events(
         match event["type"].as_str() {
             Some("assistant") => record_assistant(&event, state),
             Some("control_request") => {
-                answer_control(event, tx, &permissions, &mut pending);
+                answer_control(event, tx, permissions.as_ref(), &mut pending);
             }
             Some("result") => {
                 state.is_error = event["is_error"].as_bool().unwrap_or(false)
@@ -214,12 +228,12 @@ fn describe_tool_use(block: &Value) -> String {
 fn answer_control(
     event: Value,
     tx: &mpsc::UnboundedSender<String>,
-    permissions: &Arc<dyn PermissionHandler>,
+    permissions: Option<&Arc<dyn ToolPermission>>,
     pending: &mut JoinSet<()>,
 ) {
     let request_id = event["request_id"].as_str().unwrap_or_default().to_owned();
     let request = &event["request"];
-    if request["subtype"].as_str() != Some("can_use_tool") {
+    let Some(permissions) = permissions.filter(|_| request["subtype"] == "can_use_tool") else {
         let _ = tx.send(
             json!({
                 "type": "control_response",
@@ -232,7 +246,7 @@ fn answer_control(
             .to_string(),
         );
         return;
-    }
+    };
     let tool = request["tool_name"]
         .as_str()
         .unwrap_or("unknown")

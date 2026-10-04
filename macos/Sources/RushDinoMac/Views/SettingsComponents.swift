@@ -261,7 +261,7 @@ private struct SettingsButton: View {
         switch kind {
         case .tint: Theme.text
         case .soft: Theme.text
-        case .link: hovering ? Theme.text : Theme.accentText
+        case .link: Theme.accentText
         case .destructiveLink: hovering ? Theme.danger : Theme.textSubtle
         }
     }
@@ -270,7 +270,8 @@ private struct SettingsButton: View {
         switch kind {
         case .tint: hovering ? Theme.borderStrong : Theme.selection
         case .soft: hovering ? (scheme == .dark ? Theme.borderStrong : Theme.selection) : (scheme == .dark ? Theme.selection : Theme.fill)
-        case .link, .destructiveLink: hovering ? Theme.hover : .clear
+        case .link: hovering ? Theme.accentSurface : .clear
+        case .destructiveLink: hovering ? Theme.dangerSurface : .clear
         }
     }
 }

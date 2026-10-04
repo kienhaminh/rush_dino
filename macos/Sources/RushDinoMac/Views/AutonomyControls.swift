@@ -7,18 +7,9 @@ enum SpendFormat {
         value.formatted(.currency(code: "USD").precision(.fractionLength(2)).locale(Locale(identifier: "en_US")))
     }
 
-    static func tokens(_ value: Int) -> String {
-        value.formatted(.number.notation(.compactName))
-    }
-
     /// "$1.49 / $5.00", or "$1.49 · no daily cap".
     static func usdLine(_ entry: CapEntry) -> String {
         entry.capUsd.map { "\(usd(entry.usedUsd)) / \(usd($0))" } ?? "\(usd(entry.usedUsd)) · no daily cap"
-    }
-
-    static func tokenLine(_ entry: CapEntry) -> String {
-        entry.capTokens.map { "\(tokens(entry.usedTokens)) / \(tokens($0)) tokens" }
-            ?? "\(tokens(entry.usedTokens)) tokens · no daily cap"
     }
 
     /// Header label: "$1.49 / $5.00 today", or "$1.49 today" without a cap.
@@ -174,7 +165,6 @@ struct CapRow: View {
                 Meter(value: fraction, tone: entry.usdExceeded ? .danger : .attention)
             }
             Meta(text: SpendFormat.usdLine(entry))
-            Meta(text: SpendFormat.tokenLine(entry))
         }
     }
 }

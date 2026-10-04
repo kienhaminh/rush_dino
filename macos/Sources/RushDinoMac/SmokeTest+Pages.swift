@@ -47,6 +47,7 @@ func renderPages() throws {
     try renderLabScenes(output)
     try renderWorkspaceScenes(output)
     try renderOpsScenes(output)
+    try renderDinoScenes(output)
     try renderLaunch(output)
     print("smoke: page screenshots \(directory)")
 }
@@ -89,16 +90,11 @@ private func renderSeededScenes(_ output: URL) throws {
     defer { defaults.removePersistentDomain(forName: suite) }
     defaults.set(HerdViewMode.grid.rawValue, forKey: HerdViewMode.storageKey)
 
-    let chat = try seededChat()
-    chat.commandApprovals = [try SeedFixtures.commandApproval()]
     let idle = try seededChat()
     let masterOff = try seededChat()
-    masterOff.commandApprovals = [try SeedFixtures.commandApproval()]
-    masterOff.approvalQueue = [try SeedFixtures.toolApproval()]
     masterOff.killSwitch = KillSwitchState(engaged: true, changedBy: "operator:desktop", changedAt: "2026-09-28T09:15:00Z")
 
     let working = try seededChat()
-    working.commandApprovals = []
     let liveSteps = [
         ChatMessage(role: .tool, content: "", id: "live-1", liveStep: ToolStep(id: "live-1", name: "read", arguments: .object(["path": .string("release-candidate/notes.md")]), state: .done)),
         ChatMessage(role: .tool, content: "", id: "live-2", liveStep: ToolStep(id: "live-2", name: "exec.process", arguments: .object(["command": .string("cargo test --workspace")]), state: .running)),
@@ -111,7 +107,6 @@ private func renderSeededScenes(_ output: URL) throws {
     working.streamingStartedAt = Date().addingTimeInterval(-14)
 
     let stopped = try seededChat()
-    stopped.commandApprovals = []
     stopped.stoppedMessageIDs = ["a3"]
     stopped.messages.removeLast()
     stopped.messages.append(ChatMessage(role: .assistant, content: "Running `cargo test --workspace` next.", id: "a3"))
@@ -122,7 +117,6 @@ private func renderSeededScenes(_ output: URL) throws {
     errored.error = AppStore.executionOfflineMessage
 
     let failed = try seededChat()
-    failed.commandApprovals = []
     failed.messages.removeLast(2)
     failed.messages.append(try SeedFixtures.unansweredUserMessage())
 
@@ -130,7 +124,6 @@ private func renderSeededScenes(_ output: URL) throws {
     dock.selection = .workspace(.automations)
     dock.messages = try SeedFixtures.messages()
     dock.agentChatVisible = true
-    dock.commandApprovals = [try SeedFixtures.commandApproval()]
 
     let plans = try seededStore()
     plans.selection = .workspace(.plans)
@@ -186,7 +179,6 @@ private func renderSeededScenes(_ output: URL) throws {
     }
 
     let scenes: [(String, PageScheme, AnyView, NSSize)] = projectScenes + [
-        ("chat-approval", .light, AnyView(RootView(store: chat)), pageSize),
         ("plans-running", .light, AnyView(RootView(store: plans)), pageSize),
         ("herd-docked-chat", .dark, AnyView(RootView(store: herd).defaultAppStorage(defaults)), pageSize),
         ("agent-editor", .light, AnyView(editorView), NSSize(width: 940, height: 1080)),
@@ -373,7 +365,7 @@ func channelMetricsScreenshotReport() throws -> ChannelMetricsResponse {
 }
 
 @MainActor
-private func seededStore() throws -> AppStore {
+func seededStore() throws -> AppStore {
     let store = AppStore()
     store.launching = false
     store.booted = true
@@ -383,7 +375,7 @@ private func seededStore() throws -> AppStore {
 }
 
 @MainActor
-private func seededChat() throws -> AppStore {
+func seededChat() throws -> AppStore {
     let store = try seededStore()
     store.selection = .workspace(.chat)
     store.messages = try SeedFixtures.messages()

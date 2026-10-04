@@ -1,8 +1,8 @@
 import RushDinoCore
 import SwiftUI
 
-/// Chat area: the transcript and the composer. Pending approvals and input requests live in
-/// the Decisions panel; the transcript marks each with one amber bubble.
+/// Chat area: the transcript and the composer. The agent's questions are cards at the end of the
+/// transcript.
 ///
 /// Operator messages sit in tinted bubbles on the right, each finished agent reply in a grey
 /// bubble on the left; a live run is a single status bubble.
@@ -71,15 +71,16 @@ struct ChatTranscriptView: View {
                 transcript
                     .frame(maxWidth: Theme.column)
                     .padding(.horizontal, gutter)
-                    .padding(.top, 20)
+                    .padding(.top, mascotHeaderHeight)
                     .padding(.bottom, 30)
                     .frame(maxWidth: .infinity)
                 Color.clear.frame(height: 1).id(Self.bottomId)
             }
             .scrollIndicators(.never)
             .clipped()
-            .mask(alignment: .top) {
+            .mask {
                 VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14)
                     Rectangle()
                     LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 22)
                 }
@@ -97,7 +98,8 @@ struct ChatTranscriptView: View {
                 }
             }
             .onChange(of: store.messages) { pin(proxy) }
-            .onChange(of: store.decisionCount) { pin(proxy) }
+            .onChange(of: store.waitingQuestions.count) { pin(proxy) }
+            .onChange(of: store.answeredQuestions.count) { pin(proxy) }
             .onChange(of: store.isSending) { pin(proxy) }
             .overlay(alignment: .bottom) {
                 if !follow && !nearBottom {
@@ -111,8 +113,34 @@ struct ChatTranscriptView: View {
                     .padding(.bottom, 8)
                 }
             }
+            .overlay(alignment: .top) {
+                ZStack(alignment: .top) {
+                    Rectangle()
+                        .fill(.ultraThinMaterial)
+                        .mask(
+                            LinearGradient(
+                                colors: [.black, Color.black.opacity(0.3), .clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                    LinearGradient(
+                        colors: [
+                            Theme.canvas.opacity(0.75),
+                            Theme.canvas.opacity(0.2),
+                            Color.clear,
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+                .frame(height: 16)
+                .allowsHitTesting(false)
+            }
         }
     }
+
+    private var mascotHeaderHeight: CGFloat { compact ? 34 : 54 }
 
     private func pin(_ proxy: ScrollViewProxy) {
         if follow { proxy.scrollTo(Self.bottomId, anchor: .bottom) }
@@ -124,6 +152,10 @@ struct ChatTranscriptView: View {
         let lastUser = store.messages.last { $0.role == .user }
         let live = store.isSending || store.chatBusy
         let streamingID = store.streamingMessageId
+        let answered = store.answeredQuestions.filter {
+            $0.conversationId == nil || $0.conversationId == store.selectedConversationID
+        }
+        let anchored = Set(turns.flatMap(\.messageIDs))
         let hasLiveTurn = turns.contains { turn in
             if case .agent(let agent) = turn, let streamingID { return agent.messageIDs.contains(streamingID) }
             return false
@@ -167,36 +199,47 @@ struct ChatTranscriptView: View {
                             openTrace: agent.traceId == nil ? nil : { store.openTrace(for: agent) }
                         )
                     }
+                    ForEach(answered.filter { question in
+                        question.afterMessageID.map(turn.messageIDs.contains) == true
+                    }) { AnsweredQuestionLine(question: $0) }
                 }
                 if live && !hasLiveTurn {
                     WorkingBubble(steps: [], since: store.streamingStartedAt ?? Date())
                 }
-                decisionBubbles
+                ForEach(answered.filter { question in
+                    question.afterMessageID.map { !anchored.contains($0) } ?? true
+                }) { AnsweredQuestionLine(question: $0) }
+                PendingRequests(store: store)
             }
         }
     }
+}
 
-    @ViewBuilder private var decisionBubbles: some View {
-        ForEach(store.commandApprovals) { approval in
-            DecisionBubble(
-                title: approval.kind == "scope" ? "Scope request" : "Command request",
-                detail: [approval.title, approval.commandLine].compactMap { $0 }.joined(separator: " · "),
-                review: reviewDecisions
-            )
-        }
-        ForEach(store.decisionApprovals) { approval in
-            DecisionBubble(title: "Tool request", detail: approval.tool, review: reviewDecisions)
-        }
-        ForEach(store.decisionInputRequests) { request in
-            DecisionBubble(title: "Input requested", detail: request.spec.title, review: reviewDecisions)
+private extension TranscriptTurn {
+    var messageIDs: [String] {
+        switch self {
+        case .user(let message): [message.id]
+        case .agent(let turn): turn.messageIDs
         }
     }
+}
 
-    private func reviewDecisions() {
-        if compact {
-            store.loadDestination(.chat)
-        } else {
-            store.decisionsVisible = true
+/// The mascot and its name, pinned above the transcript.
+struct ChatMascotBadge: View {
+    var compact = false
+
+    var body: some View {
+        VStack(spacing: 2) {
+            MascotAvatar(size: compact ? 44 : 56)
+                .shadow(color: .black.opacity(0.22), radius: 5, y: 2)
+            Text(Mascot.name)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(Theme.text)
+                .padding(.horizontal, 10)
+                .frame(height: 22)
+                .background(Theme.surface, in: Capsule())
+                .overlay(Capsule().strokeBorder(Theme.border))
+                .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
         }
     }
 }
