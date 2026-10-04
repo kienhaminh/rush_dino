@@ -26,7 +26,7 @@ struct CompiledPattern {
     pattern_type: SecretType,
 }
 
-/// Registry of secret/PII detection patterns. Shared by DataRedactor and OutputScanner.
+/// Registry of secret/PII detection patterns. Shared by trace and command-output redaction.
 pub struct PatternRegistry {
     patterns: Vec<CompiledPattern>,
 }

@@ -1,6 +1,5 @@
 use super::trust_state::*;
 use super::types::{ActionCategory, TrustLevel};
-use tempfile::TempDir;
 
 #[test]
 fn denial_resets_counter_and_keeps_the_level() {
@@ -45,17 +44,13 @@ fn promotion_is_suggested_at_each_levels_threshold() {
 }
 
 #[test]
-fn save_and_load_roundtrip() {
-    let dir = TempDir::new().unwrap();
-    let path = dir.path().join("trust.json");
-
+fn json_roundtrip() {
     let mut state = TrustState::new("agent-1");
     state.set_level(ActionCategory::Bash, TrustLevel::Supervised);
     state.add_pattern(ActionCategory::Bash, "git *".to_string());
     state.record_approval(ActionCategory::Bash);
-    state.save(&path).unwrap();
 
-    let loaded = TrustState::load(&path).unwrap();
+    let loaded: TrustState = serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
     assert_eq!(loaded.level(ActionCategory::Bash), TrustLevel::Supervised);
     assert_eq!(loaded.consecutive_approvals(ActionCategory::Bash), 1);
     assert!(loaded.matches_pattern(ActionCategory::Bash, "git status"));

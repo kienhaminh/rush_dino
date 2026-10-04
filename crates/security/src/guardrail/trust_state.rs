@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -132,30 +131,5 @@ impl TrustState {
             None => return false,
         };
         patterns.iter().any(|p| glob_match(p, action))
-    }
-
-    /// Serialize and persist trust state to a JSON file at the given path.
-    pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        let json = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, json)
-    }
-
-    /// Load and deserialize trust state from a JSON file at the given path.
-    pub fn load(path: &Path) -> std::io::Result<Self> {
-        let json = std::fs::read_to_string(path)?;
-        serde_json::from_str(&json).map_err(std::io::Error::other)
-    }
-
-    /// Load trust state from file, or create a fresh state if the file doesn't exist.
-    pub fn load_or_default(path: &Path, agent_id: &str) -> Self {
-        Self::load(path).unwrap_or_else(|_| Self::new(agent_id))
-    }
-
-    /// Return the agent ID.
-    pub fn agent_id(&self) -> &str {
-        &self.agent_id
     }
 }
