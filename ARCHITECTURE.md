@@ -21,8 +21,9 @@ At a high level, the system has six layers:
 
 The native macOS app is where the user experiences RushDino. It launches the
 local server and talks to it over HTTP and a chat WebSocket. A floating chat
-reaches Main from any page, and the Decisions panel shows pending approvals and
-questions. Telegram is an additional text conversation surface for paired or
+reaches Main from any page, and the Dino settings panel shows Main's model,
+identity files, skills and spend. Pending approvals and the agent's questions
+are cards in the chat. Telegram is an additional text conversation surface for paired or
 manually allowed identities of the local owner, in a private chat and in allowed
 groups. The desktop app configures the connection, displays channel history
 separately and handles approvals. The gateway follows the local server's
@@ -74,8 +75,8 @@ tool result is recorded as an unknown outcome requiring inspection before retry.
 A persisted delivery receipt inserts each terminal result into its originating
 conversation once. Manually sent Project requests originate in Main; UI actions
 originate in a Project-bound background session while PM execution uses its
-private transcript. Requested user input and command approvals appear in Decisions
-with the originating run and session; a background session inherits the app's
+private transcript. Requested user input and command approvals appear as cards in the chat,
+labelled with their conversation; a background session inherits the app's
 permission mode (planned; ADR 0014), and until then a tool call that needs a tool
 approval fails there. Plans, command tasks, Activity and spend use the
 stored Project binding. Background sessions and historical Project conversations
@@ -343,8 +344,8 @@ RushDino is UI-first for operators.
 
 The desktop app exposes:
 
-- Chat with the Decisions panel, and Plans with node attempts
-- Automations, Agents, Brain (memory and the knowledge graph) and Learning
+- Chat with the Dino settings panel, and Plans with node attempts
+- Automations, Agents, Skills, Brain (memory and the knowledge graph) and Learning
 - Experiments, Machine, Channels (Telegram) and Metrics with token analytics
 - Settings, the master switch and the daily spend caps
 
@@ -381,7 +382,7 @@ Operators should not need terminal-only knowledge for normal administration.
 - The master switch (kill switch) is durable, stops autonomous work and the
   confined execution domains, and can be set from the CLI with the server down.
 - Tool approvals, command approvals and requested input go through gates that
-  appear in Decisions; permission modes (planned; ADR 0014) will let the operator
+  appear as cards in the chat; permission modes (planned; ADR 0014) will let the operator
   choose when they ask.
 - Each agent has a tool scope; Main-only tools and tools blocked for Project teams
   are not delegated.

@@ -91,7 +91,7 @@ while general local file, execution and action tools remain unavailable there.
 Dangerous actions still wait for approval in the macOS app. Telegram messages
 cannot approve those actions.
 When the assistant needs an answer or approval, it sends a notice to Telegram.
-Open Decisions in the app to respond; each request identifies its conversation.
+Open the chat in the app to respond; each card names its conversation.
 
 ## Channel metrics
 
