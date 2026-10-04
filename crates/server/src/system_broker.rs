@@ -160,7 +160,14 @@ impl SystemBroker for LocalSystemBroker {
         let timeout = std::time::Duration::from_secs(request.timeout_secs);
 
         if seatbelt::available() {
-            let fence = seatbelt::Fence::for_workspace(&workspace, &request.runtime_home);
+            let folders: Vec<PathBuf> = request
+                .writable
+                .iter()
+                .filter_map(|folder| {
+                    crate::coding_agents::writable_folder(folder, &self.coding_agents.home)
+                })
+                .collect();
+            let fence = seatbelt::Fence::for_workspace(&workspace, &request.runtime_home, &folders);
             let output = seatbelt::run_fenced(&request.command, &cwd, &fence, timeout).await?;
             if output.status == "timed out" {
                 return Err(AppError::Agent("shell_exec timed out".to_owned()));

@@ -13,6 +13,9 @@ pub struct ShellExecRequest {
     pub workspace: PathBuf,
     /// The runtime home, whose credentials and database the command cannot touch.
     pub runtime_home: PathBuf,
+    /// Further directories the command may write in: the folders linked to the Project the
+    /// agent works for. The server drops any that is not a project directory.
+    pub writable: Vec<PathBuf>,
     pub host_cwd: Option<PathBuf>,
     pub timeout_secs: u64,
     pub session_id: Option<String>,

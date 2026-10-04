@@ -73,10 +73,11 @@ const RUNTIME_STATE: [&str; 5] = [
 ];
 
 impl Fence {
-    /// Writes allowed in `workspace`, the temp directories and the home caches; the runtime
-    /// state under `runtime_home` is closed.
-    pub fn for_workspace(workspace: &Path, runtime_home: &Path) -> Self {
+    /// Writes allowed in `workspace`, `folders`, the temp directories and the home caches; the
+    /// runtime state under `runtime_home` is closed. `folders` must be canonical.
+    pub fn for_workspace(workspace: &Path, runtime_home: &Path, folders: &[PathBuf]) -> Self {
         let mut writable = vec![workspace.to_path_buf()];
+        writable.extend_from_slice(folders);
         for root in [std::env::temp_dir(), "/tmp".into(), "/var/tmp".into()] {
             if let Ok(root) = root.canonicalize() {
                 writable.push(root);

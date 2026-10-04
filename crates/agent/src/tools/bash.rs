@@ -1,4 +1,4 @@
-use std::{future::Future, path::PathBuf};
+use std::{future::Future, path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -8,6 +8,7 @@ use rushdino_common::{AppError, Result};
 
 use crate::{
     engine::WsStreamEvent,
+    library::Library,
     system_broker::{SharedSystemBroker, ShellExecRequest},
     tool_registry::Tool,
 };
@@ -60,15 +61,38 @@ pub struct ShellExecTool {
     timeout_secs: u64,
     broker: SharedSystemBroker,
     home: PathBuf,
+    library: Arc<Library>,
 }
 
 impl ShellExecTool {
     /// `home` is the runtime home, the workspace of an agent that has none of its own.
-    pub fn new(timeout_secs: u64, broker: SharedSystemBroker, home: PathBuf) -> Self {
+    pub fn new(
+        timeout_secs: u64,
+        broker: SharedSystemBroker,
+        home: PathBuf,
+        library: Arc<Library>,
+    ) -> Self {
         Self {
             timeout_secs,
             broker,
             home,
+            library,
+        }
+    }
+
+    /// The folders linked to the Project the running turn works for.
+    async fn project_folders(&self) -> Vec<PathBuf> {
+        let Some(project_id) =
+            crate::project_scope::current().and_then(|scope| scope.project_id().map(str::to_owned))
+        else {
+            return Vec::new();
+        };
+        match self.library.linked_folders(&project_id).await {
+            Ok(folders) => folders,
+            Err(error) => {
+                tracing::warn!(%error, project_id, "could not list the Project's folders");
+                Vec::new()
+            }
         }
     }
 }
@@ -132,6 +156,7 @@ impl Tool for ShellExecTool {
                 command: command.to_owned(),
                 workspace,
                 runtime_home: self.home.clone(),
+                writable: self.project_folders().await,
                 host_cwd: cwd,
                 timeout_secs: self.timeout_secs,
                 session_id: context.as_ref().and_then(|ctx| ctx.session_id.clone()),
@@ -207,7 +232,13 @@ mod tests {
     #[tokio::test]
     async fn shell_exec_forwards_request_to_broker() {
         let broker = Arc::new(MockBroker::default());
-        let tool = super::ShellExecTool::new(30, broker.clone(), PathBuf::from("/tmp/home"));
+        let library = Arc::new(crate::library::Library::new(
+            sqlx::SqlitePool::connect_lazy("sqlite::memory:").expect("lazy pool"),
+            PathBuf::from("/tmp/home"),
+            None,
+        ));
+        let tool =
+            super::ShellExecTool::new(30, broker.clone(), PathBuf::from("/tmp/home"), library);
 
         let output = super::with_tool_execution_context(
             ToolExecutionContext {

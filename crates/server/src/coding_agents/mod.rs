@@ -2,6 +2,7 @@
 //! `coding_agent` tool.
 mod claude_code;
 mod detect;
+mod folders;
 
 use std::path::{Path, PathBuf};
 
@@ -9,6 +10,7 @@ use rushdino_agent::{CodingAgentOutcome, CodingAgentTask};
 use rushdino_common::{init, AppError, Result};
 
 pub use detect::{CodingAgentProbe, CodingAgentState, CodingAgentStatus};
+pub(crate) use folders::writable_folder;
 
 /// Runs the task. With a `task.permission` the agent asks before each tool call it is not
 /// already allowed; without one it runs without asking.
@@ -31,7 +33,7 @@ pub async fn run(probe: &CodingAgentProbe, task: &CodingAgentTask) -> Result<Cod
 /// Agents edit files in `cwd` without asking, so it must be a project
 /// directory: not `/`, the home directory or one of its ancestors, or
 /// RushDino's own data.
-fn allowed_cwd(requested: &Path, home: &Path) -> Result<PathBuf> {
+pub(super) fn allowed_cwd(requested: &Path, home: &Path) -> Result<PathBuf> {
     let cwd = requested.canonicalize().map_err(|err| {
         AppError::Validation(format!(
             "invalid coding agent cwd '{}': {err}",

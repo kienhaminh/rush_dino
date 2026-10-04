@@ -7,6 +7,7 @@
 //! - the sandbox hides the cause: a refused write looks like a generic failure and the model retries blindly;
 //! - everyday tools break: `mktemp`, `git`, `python3`, a local HTTP request, or reading outside the workspace;
 //! - a delegate's workspace is not its own, so it writes into Main's or reaches nothing;
+//! - a Project's agent cannot build in the folders registered to its Project, or can write in a folder of another Project or in the user's home;
 //! - no `cwd` resolves against the server's process directory instead of the workspace;
 //! - the command runs unsandboxed when `sandbox-exec` is present.
 //!
@@ -74,15 +75,20 @@ async fn run_scout(h: &ToolHarness, steps: Vec<Vec<Value>>) {
 }
 
 fn scout_results(h: &ToolHarness) -> Vec<String> {
+    results_of(h, "You are Scout")
+}
+
+/// What the tools returned to the agent whose system prompt contains `marker`, in its latest request.
+fn results_of(h: &ToolHarness, marker: &str) -> Vec<String> {
     let requests = h.requests.lock().unwrap();
     let scout = requests
         .iter()
         .rfind(|request| {
             request["messages"][0]["content"]
                 .as_str()
-                .is_some_and(|system| system.contains("You are Scout"))
+                .is_some_and(|system| system.contains(marker))
         })
-        .expect("a request made as Scout");
+        .unwrap_or_else(|| panic!("a request made by {marker}"));
     scout["messages"]
         .as_array()
         .expect("messages")
@@ -90,6 +96,21 @@ fn scout_results(h: &ToolHarness) -> Vec<String> {
         .filter(|message| message["role"] == "tool")
         .filter_map(|message| message["content"].as_str().map(str::to_owned))
         .collect()
+}
+
+/// A temp directory in the user's home outside any hidden directory, where a Project folder can be
+/// writable but the fence's temp roots do not already cover it; removed when dropped.
+fn visible_dir(prefix: &str) -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir_in(real_home())
+        .expect("temp dir")
+}
+
+fn real_home() -> PathBuf {
+    PathBuf::from(std::env::var("HOME").expect("HOME"))
+        .canonicalize()
+        .expect("canonical home")
 }
 
 fn find(root: &Path, name: &str) -> Option<PathBuf> {
@@ -232,6 +253,88 @@ async fn bash_writes_only_in_its_workspace() {
         scout_results(&h)
     );
     outcomes.push(json!({"case": "delegate workspace", "own": true, "outside": false}));
+
+    let linked = visible_dir("rushdino-sandbox-linked-");
+    let linked_path = linked.path().canonicalize().unwrap();
+    let other = visible_dir("rushdino-sandbox-other-");
+    let other_path = other.path().canonicalize().unwrap();
+    let (project, pm) = h.create_project("sandbox-demo").await;
+    h.api
+        .post(
+            &format!("/api/projects/{project}/folders"),
+            json!({"path": linked_path.display().to_string()}),
+        )
+        .await;
+    h.api
+        .post(
+            &format!("/api/projects/{project}/folders"),
+            json!({"path": real_home().display().to_string()}),
+        )
+        .await;
+    let prober = h
+        .tool(
+            &pm,
+            "spawn_agents",
+            json!({
+                "name": "prober",
+                "description": "Runs shell commands",
+                "system_prompt": "You are Prober, a Project specialist.",
+                "tools": "read, bash, agent_inbox",
+                "inbox_enabled": true,
+                "temperament": "diligent",
+                "role": "builder",
+            }),
+        )
+        .await;
+    let prober: Value = serde_json::from_str(&prober).unwrap_or_else(|_| panic!("{prober}"));
+    let prober = prober["agent"]["name"]
+        .as_str()
+        .expect("specialist id")
+        .to_owned();
+    h.api.post("/api/sessions/desktop/reset", json!({})).await;
+    let probe = real_home().join(".rushdino-sandbox-probe");
+    let step = |command: String, cwd: Option<&Path>| {
+        let mut args = json!({"command": command});
+        if let Some(cwd) = cwd {
+            args["cwd"] = json!(cwd.display().to_string());
+        }
+        vec![json!({"tool": "bash", "args": args})]
+    };
+    let task = json!({"steps": [
+        step("mkdir target && echo built > target/out.txt && cat target/out.txt".into(), Some(&linked_path)),
+        step("touch nope.txt".into(), Some(&other_path)),
+        step(format!("touch {}", probe.display()), None),
+    ]})
+    .to_string();
+    h.tool(&pm, "delegate", json!({"agent_name": prober, "task": task}))
+        .await;
+    let leaked = probe.exists();
+    let _ = std::fs::remove_file(&probe);
+    let results = results_of(&h, "You are Prober");
+    assert!(
+        linked_path.join("target/out.txt").exists(),
+        "a Project specialist cannot build in its Project's folder: {results:?}"
+    );
+    assert!(!other_path.join("nope.txt").exists(), "{results:?}");
+    assert!(
+        !leaked,
+        "a Project folder registered as the home directory made it writable"
+    );
+    assert_eq!(
+        results
+            .iter()
+            .filter(|result| result.contains("Operation not permitted"))
+            .count(),
+        2,
+        "{results:?}"
+    );
+    let main_here = bash(
+        &h,
+        json!({"command": "touch main-nope.txt", "cwd": linked_path.display().to_string()}),
+    )
+    .await;
+    assert!(main_here.contains("Operation not permitted"), "{main_here}");
+    outcomes.push(json!({"case": "project folders", "registered": "writable", "other project": "closed", "home": "closed", "main": "closed"}));
 
     write_artifact("bash_sandbox.json", &json!({"outcomes": outcomes}));
     h.stop().await;
