@@ -144,6 +144,7 @@ pub fn build_engine_deps(
         jev.clone(),
         trace_secrets.clone(),
         home_dir.clone(),
+        crate::seatbelt::available(),
     );
     let tracer = TraceStore::new(
         pool.clone(),

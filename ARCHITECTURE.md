@@ -394,7 +394,8 @@ Operators should not need terminal-only knowledge for normal administration.
 - The `bash` tool runs under Seatbelt where it is available: it can write only in the agent's
   workspace, its Project's linked folders, the temp directories and package caches, and cannot touch the
   runtime's credentials or database; reads and the network stay open. Claude Code runs under the same
-  fence (ADR 0018).
+  fence. Where the fence cannot be applied, `/healthz` says so, Settings shows it Off, and every
+  command that is not plainly read-only waits for the user (ADR 0018).
 - Each agent has a tool scope; Main-only tools and tools blocked for Project teams
   are not delegated.
 - Daily USD caps, global and per Project, apply to priced API-key calls (ADR 0015).

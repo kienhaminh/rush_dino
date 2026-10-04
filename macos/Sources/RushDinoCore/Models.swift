@@ -170,6 +170,13 @@ public enum ConversationSelection {
 public struct HealthResponse: Decodable, Sendable {
     public let status: String
     public let provider: String?
+    /// Whether shell commands run in the Seatbelt sandbox; nil from a server that does not say.
+    public let shellSandbox: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case status, provider
+        case shellSandbox = "shell_sandbox"
+    }
 }
 
 // MARK: - Structured input requests

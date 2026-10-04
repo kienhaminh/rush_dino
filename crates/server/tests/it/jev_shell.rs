@@ -11,13 +11,9 @@
 //! - Deny still runs the command, or Allow does not.
 //!
 //! Writes `jev_shell.json` to `$CARGO_TARGET_TMPDIR`.
-use std::{
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
-};
+use std::sync::{Arc, Mutex};
 
 use axum::{extract::State, http::HeaderMap, routing::post, Json, Router};
-use reqwest::Method;
 use rushdino_common::{
     config::{AuthMethod, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
@@ -26,7 +22,8 @@ use serde_json::{json, Value};
 
 use crate::support::{
     server::{start_server_with_env, write_artifact},
-    signed::{OwnedServer, Signed},
+    shell_run::run_bash as run,
+    signed::OwnedServer,
     tool_llm::serve_llm,
 };
 
@@ -69,56 +66,6 @@ async fn jev(
         "answers": {"risky": {"type": "noul", "noul": risk}},
         "usage": {"input_tokens": 10, "output_tokens": 1},
     }))
-}
-
-async fn run(api: &Signed, command: &str, decisions: &[&str]) -> Vec<Value> {
-    let steps = json!({"steps": [[{"tool": "bash", "args": {"command": command}}]]});
-    let (status, run) = api
-        .call(
-            Method::POST,
-            "/api/runs",
-            Some(json!({"message": steps.to_string(), "conversationId": "desktop"})),
-        )
-        .await;
-    assert!(status.is_success(), "{run}");
-    let id = run["id"].as_str().expect("run id").to_owned();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    let mut cards = Vec::new();
-    loop {
-        let pending = api.get("/api/input-requests").await;
-        if let Some(card) = pending["items"].as_array().and_then(|items| items.first()) {
-            let decision = decisions
-                .get(cards.len())
-                .unwrap_or_else(|| panic!("a question nobody expected: {card}"));
-            let (status, answered) = api
-                .call(
-                    Method::POST,
-                    &format!(
-                        "/api/input-requests/{}",
-                        card["requestId"].as_str().expect("request id")
-                    ),
-                    Some(json!({"status": "submitted", "values": {"decision": decision}})),
-                )
-                .await;
-            assert!(status.is_success(), "{answered}");
-            cards.push(card.clone());
-            continue;
-        }
-        let waited = api
-            .get(&format!(
-                "/api/runs/{id}/wait?timeoutMs=200&requireTerminal=true"
-            ))
-            .await;
-        let state = waited["state"].as_str().unwrap_or_default().to_owned();
-        if matches!(state.as_str(), "completed" | "failed" | "aborted") {
-            assert_eq!(state, "completed", "run {id}");
-            break;
-        }
-        assert!(Instant::now() < deadline, "run {id} stuck in {state}");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert_eq!(cards.len(), decisions.len(), "questions asked: {cards:?}");
-    cards
 }
 
 #[tokio::test]

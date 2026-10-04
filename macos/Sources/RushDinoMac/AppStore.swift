@@ -149,6 +149,8 @@ final class AppStore {
     var profileSwitchPending = false
     var modelSelection: String = "manual"
     var isAutoModel: Bool { modelSelection == "auto" }
+    /// Whether shell commands run in the Seatbelt sandbox; nil until the server has answered.
+    var shellSandbox: Bool?
     /// Whether a TypeSafe key is set; nil until the credentials have loaded.
     var hasTypeSafeKey: Bool?
     /// Auto routes through Jev, which needs the key; without it the default model runs.
@@ -297,7 +299,9 @@ final class AppStore {
             let api = APIClient(baseURL: backend.baseURL, secretHex: backend.secretHex)
             self.api = api
             backgroundRunsPollingEnabled = true
-            provider = (try? await api.get("/healthz", as: HealthResponse.self))?.provider
+            let health = try? await api.get("/healthz", as: HealthResponse.self)
+            provider = health?.provider
+            shellSandbox = health?.shellSandbox
             booted = true
             bootStep = .conversations
             await reloadConversations()

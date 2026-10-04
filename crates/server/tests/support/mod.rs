@@ -3,6 +3,7 @@ use rushdino_common::{config::ProviderProfile, db, init, AppConfig, CredentialsC
 use std::{path::Path, sync::Arc};
 
 pub mod server;
+pub mod shell_run;
 pub mod signed;
 pub mod spec_flow;
 pub mod tool_llm;

@@ -1,6 +1,8 @@
 //! Jev judges each shell command; the user is asked about one Jev rates risky, or, when Jev cannot answer, one the detector flags.
 //!
 //! Failure modes this guards:
+//! - without the shell sandbox a command that is not plainly read-only runs unasked, is judged by Jev
+//!   (which only costs time, since the answer is to ask anyway), or asks with no reason that names the sandbox;
 //! - a plainly read-only command (`ls`, `git status`) waits for Jev and is sent to it, so every look at a file costs two seconds and leaks the command;
 //! - a middling score (between the two bars) asks for a command the detector flagged but also for one it did not, or for neither;
 //! - a command Jev rates risky runs unasked, or is refused without asking the user (a false alarm is a dead end);
@@ -159,6 +161,7 @@ async fn jev_decides_which_commands_ask_and_the_detector_covers_for_it() {
         Some(Arc::new(client)),
         vec![SECRET.to_owned()],
         "/work/home".into(),
+        true,
     );
     let ran = Arc::new(Mutex::new(Vec::<String>::new()));
     let gate = DangerGate::wrap(Shell { ran: ran.clone() }, guard.clone());
@@ -310,4 +313,73 @@ async fn jev_decides_which_commands_ask_and_the_detector_covers_for_it() {
         .unwrap(),
     )
     .unwrap();
+}
+
+#[tokio::test]
+async fn without_the_shell_sandbox_every_command_that_is_not_read_only_asks() {
+    let seen = Seen::default();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/jev", listener.local_addr().unwrap());
+    let router = Router::new()
+        .route("/jev", post(jev))
+        .with_state(seen.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let chat = Arc::new(Chat {
+        asked: Mutex::default(),
+        answers: Mutex::new(vec!["allow", "deny", "allow"]),
+    });
+    let client = JevClient::with_endpoint("jev-key", endpoint).unwrap();
+    let guard = Guard::new(
+        chat.clone(),
+        Some(Arc::new(client)),
+        vec![SECRET.to_owned()],
+        "/work/home".into(),
+        false,
+    );
+    let ran = Arc::new(Mutex::new(Vec::<String>::new()));
+    let gate = DangerGate::wrap(Shell { ran: ran.clone() }, guard.clone());
+    let run = |command: &str| {
+        let gate = &gate;
+        let command = command.to_owned();
+        async move {
+            with_tool_execution_context(context(), gate.execute(json!({"command": command}))).await
+        }
+    };
+
+    assert_eq!(run("ls -la").await.unwrap(), "ran");
+    assert!(questions(&chat).is_empty(), "a read-only command asked");
+
+    assert_eq!(run("cargo test").await.unwrap(), "ran");
+    assert_eq!(questions(&chat).len(), 1);
+    assert!(
+        questions(&chat)[0].contains("runs without the shell sandbox"),
+        "{:?}",
+        questions(&chat)
+    );
+    assert!(run("cargo build").await.is_err());
+    assert!(!ran.lock().unwrap().iter().any(|c| c == "cargo build"));
+
+    assert_eq!(run("rm -rf build").await.unwrap(), "ran");
+    let asked = questions(&chat);
+    assert_eq!(asked.len(), 3);
+    assert!(
+        asked[2].contains("it deletes files recursively"),
+        "{asked:?}"
+    );
+
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "Jev was asked, though the answer is to ask"
+    );
+
+    let permission = ShellPermission::for_context(guard, Some(&context()), "/work/coding".into());
+    permission
+        .decide("Read", &json!({"command": "cargo test"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        questions(&chat).len(),
+        3,
+        "a coding agent tool other than Bash asked"
+    );
 }
