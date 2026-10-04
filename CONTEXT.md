@@ -133,7 +133,7 @@ _Avoid_: Bug, incident
 A proposed or applied change to a skill, prompt, memory, preference, or Playbook, with its evidence and revert.
 
 **Epoch**:
-The snapshot of prompts, skills, and memory an agent loads at a boundary and keeps until the next one.
+The snapshot of prompts, skills, and memory an agent loads at a boundary and keeps until the next one: for a conversation, its next message after any change; a request already running keeps its Epoch.
 
 ### Experiments
 
