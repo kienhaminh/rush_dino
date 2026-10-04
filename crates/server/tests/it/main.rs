@@ -93,3 +93,4 @@ mod web_search_failures;
 mod ws_chat_overrides;
 
 mod system_learning;
+mod telegram_feedback;
