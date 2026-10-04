@@ -15,7 +15,7 @@ struct BackgroundWorkToggle: View {
         Button { store.showingBackgroundWork = true } label: {
             Image(systemName: "list.bullet.rectangle")
                 .font(.system(size: 14))
-                .frame(width: 28, height: 28)
+                .frame(width: 26, height: 26)
                 .overlay(alignment: .topTrailing) {
                     if activeCount > 0 || latestIsFailure || !store.backgroundRuns.isEmpty
                         || store.backgroundRunsError != nil || store.backgroundActionError != nil {
@@ -28,8 +28,7 @@ struct BackgroundWorkToggle: View {
                     }
                 }
         }
-        .buttonStyle(.icon)
-        .foregroundStyle(store.showingBackgroundWork ? Theme.text : Theme.icon)
+        .buttonStyle(WindowNavigationButtonStyle(isSelected: store.showingBackgroundWork))
         .frame(width: RootView.headerHeight, height: RootView.headerHeight)
         .help("Background work")
         .accessibilityLabel("Background work")
@@ -217,8 +216,8 @@ private struct BackgroundRunCard: View {
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
                         .font(.system(size: 10, weight: .semibold))
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(Theme.icon)
+                .buttonStyle(.icon)
+                .controlSize(.mini)
                 .accessibilityLabel(expanded ? "Collapse result" : "Expand result")
             }
             if expanded {

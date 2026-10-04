@@ -269,11 +269,11 @@ private struct TraceSpanRow: View {
                     Button(action: toggle) {
                         Image(systemName: expanded ? "chevron.down" : "chevron.right")
                             .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(Theme.textMuted)
                             .frame(width: 14, height: 14)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.icon(size: 14))
+                    .controlSize(.mini)
                     .hoverHint(expanded ? "Collapse" : "Expand")
                 }
             }

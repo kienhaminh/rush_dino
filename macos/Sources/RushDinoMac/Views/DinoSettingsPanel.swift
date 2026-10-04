@@ -176,10 +176,9 @@ struct DinoPanelToggle: View {
         Button { store.dinoPanelVisible.toggle() } label: {
             Image(systemName: "sidebar.right")
                 .font(.system(size: 14))
-                .frame(width: 28, height: 28)
+                .frame(width: 26, height: 26)
         }
-        .buttonStyle(.icon)
-        .foregroundStyle(store.dinoPanelVisible ? Theme.text : Theme.icon)
+        .buttonStyle(WindowNavigationButtonStyle(isSelected: store.dinoPanelVisible))
         .frame(width: RootView.headerHeight, height: RootView.headerHeight)
         .help("Toggle \(Mascot.name) settings (⌥⌘0)")
         .accessibilityLabel("\(Mascot.name) settings")

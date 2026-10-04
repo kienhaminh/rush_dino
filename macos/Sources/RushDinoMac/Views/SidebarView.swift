@@ -125,8 +125,14 @@ struct SidebarView: View {
     }
 
     @ViewBuilder private var channels: some View {
-        NavRow(symbol: "paperplane", title: "Telegram", selected: store.selection == .telegramChannel) {
+        NavRow(selected: store.selection == .telegramChannel) {
             store.openTelegramChannel()
+        } icon: {
+            TelegramLogo().frame(width: 16, height: 16)
+        } title: {
+            Text("Telegram")
+        } trailing: {
+            EmptyView()
         }
         .help("Manage Telegram connection and accounts")
         ForEach(store.conversations.filter { $0.source == "telegram" }) { conversation in
