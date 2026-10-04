@@ -27,3 +27,16 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 - **Flaky under a full parallel run.** `spend_cap::global_daily_cap_pauses_plans_skips_cron_and_warns_interactive_turns` and the CLI tests `desktop_traces::desktop_inspects_nested_executions_and_their_evidence` and `execution_recovery::interrupted_executions_recover_and_reconcile_without_replay` each failed once on a loaded machine and pass alone.
 - **`jev_memory` sets `TYPESAFE_ENDPOINT` on the test process**, against the rule in `AGENTS.md`. Move it to `start_server_with_env`, as `jev_shell` and `model_routing` do.
 - **The window-chrome smoke is outside the gate.** `RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR` runs `windowChromeRoundTrip`, which opens a real window and takes focus, so `./scripts/build-and-run.sh smoke` does not run it.
+
+## Left in the dev snapshot
+
+The branch `wip/dev-snapshot-20261003` (commit `b983841f`) holds uncommitted work from before the macOS redesign. Its project discovery, Telegram feedback, quota refresh and OAuth hardening are ported; this is what is not, read with `git show b983841f:<path>`:
+
+- **Chat run lifecycle.** `ChatRunSummary` and `chatRunsByTrace` (from `/api/sessions/:id/runs`), a `ChatFailure` that keeps the partial reply, `stopRun` waiting for the run to end with a "Stopping…" status, accessibility announcements and per-day separators (`ChatView`, `ChatRunStatus`, `AppStore+Chat`). Dev shows an unanswered-turn card with Retry and stops fire-and-forget.
+- **Epoch diff before it applies.** The route `GET /api/conversations/:id/epoch/diff` with `AgentEngine::conversation_epoch_diff`, and an app notification that replaces the in-chat "Apply changes now" notice. Dev only has `/api/epochs/:a/diff/:b`; the snapshot removes a notice dev still shows, so decide that before porting.
+- **Narrow layouts and accessibility labels.** `PagePanel` with `workspaceContentWidth` for Telegram, Machine, token and tool-quality views, and labels on refresh, upload, collapse and dismiss buttons. Dev uses `ViewThatFits` and `Columns`.
+- **Settings server connection.** A check, retry and restart of an owned server, and an `AppPreferences` store with a hardened notifier.
+- **Smaller.** The Plans source filter and the Agents member search (dev dropped both), a "Reconnect this profile" hint when quota returns 401, a "Project Chat" button that opens the Project's own conversation in the dock.
+
+Not worth porting: the approval and Decisions screens, `AppIcon`, the 3D knowledge graph and the snapshot's brand tokens, all redone or removed in dev.
+
