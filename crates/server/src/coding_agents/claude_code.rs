@@ -11,8 +11,8 @@ use tokio::{
     task::JoinSet,
 };
 
-use rushdino_agent::{CodingAgentOutcome, CodingAgentTask};
-use rushdino_common::{AppError, Result};
+use rushdino_agent::{seatbelt, CodingAgentOutcome, CodingAgentTask};
+use rushdino_common::{init, AppError, Result};
 
 use rushdino_agent::system_broker::ToolPermission;
 
@@ -39,7 +39,12 @@ pub(super) async fn run(
     task: &CodingAgentTask,
 ) -> Result<CodingAgentOutcome> {
     let permissions = task.permission.clone();
-    let mut command = Command::new(binary);
+    let mut command = if seatbelt::available() {
+        let fence = seatbelt::Fence::for_coding_agent(cwd, &init::canonical_home_dir());
+        seatbelt::fenced_command(binary, &fence)
+    } else {
+        Command::new(binary)
+    };
     command.args([
         "-p",
         "--input-format",

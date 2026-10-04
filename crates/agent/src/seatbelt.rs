@@ -47,6 +47,8 @@ pub fn available() -> bool {
 pub struct Fence {
     /// Canonical roots where writes are allowed.
     pub writable: Vec<PathBuf>,
+    /// Paths, such as `~/.claude.json`, whose siblings sharing the name as a prefix are writable too.
+    pub prefixes: Vec<PathBuf>,
     /// Files and trees of the runtime home the shell can neither read nor write.
     pub protected: Vec<PathBuf>,
 }
@@ -97,9 +99,42 @@ impl Fence {
             .collect();
         Self {
             writable,
+            prefixes: Vec::new(),
             protected,
         }
     }
+
+    /// The fence of a coding agent working in `cwd`: its own state under the home stays writable.
+    pub fn for_coding_agent(cwd: &Path, runtime_home: &Path) -> Self {
+        let mut fence = Self::for_workspace(cwd, runtime_home, &[]);
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            fence.writable.push(home.join(".claude"));
+            fence.prefixes.push(home.join(".claude.json"));
+        }
+        fence
+    }
+}
+
+/// `sandbox-exec` set up to run `program` with writes confined to `fence`; add its arguments.
+pub fn fenced_command(program: &Path, fence: &Fence) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(SANDBOX_EXEC);
+    command.arg("-p").arg(fence_profile(fence)).arg(program);
+    command
+}
+
+fn regex_escaped(path: &Path) -> Option<String> {
+    let text = path.to_str()?;
+    if text.contains('"') {
+        return None;
+    }
+    Some(
+        text.chars()
+            .flat_map(|c| {
+                let escape = ".^$*+?()[]{}|\\".contains(c);
+                escape.then_some('\\').into_iter().chain([c])
+            })
+            .collect(),
+    )
 }
 
 fn fence_profile(fence: &Fence) -> String {
@@ -117,6 +152,9 @@ fn fence_profile(fence: &Fence) -> String {
         "(allow file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\"))".to_owned(),
         "(allow file-write-data (regex #\"^/dev/(tty|pty|ttys)[a-z0-9]*$\"))".to_owned(),
     ];
+    for prefix in fence.prefixes.iter().filter_map(|p| regex_escaped(p)) {
+        rules.push(format!("(allow file-write* (regex #\"^{prefix}\"))"));
+    }
     if !fence.protected.is_empty() {
         let protected = fence
             .protected

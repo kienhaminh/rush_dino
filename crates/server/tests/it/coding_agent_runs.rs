@@ -1,7 +1,7 @@
 //! The `coding_agent` tool drives a fake `claude` speaking Claude Code's
 //! stream-json protocol, over a real WebSocket chat with a mock LLM:
 //! a safe run, `--resume`, the child `PATH`,
-//! a hung agent whose process group is killed on timeout, a refused `/`, and a dangerous `Bash`
+//! a hung agent whose process group is killed on timeout, an agent that cannot write outside its project directory, a refused `/`, and a dangerous `Bash`
 //! call: a safe one runs without a question, a dangerous one becomes a question in the chat that
 //! the test allows once and denies once.
 //! Writes the tool results to `$CARGO_TARGET_TMPDIR/coding_agent_runs.json`.
@@ -33,6 +33,15 @@ case "$prompt" in
     sleep 60 &
     echo $! > child.pid
     sleep 60
+    ;;
+esac
+case "$prompt" in
+  *FENCE*)
+    if echo leak > "$(cat outside.txt)/leak.txt" 2>/dev/null; then wrote=yes; else wrote=no; fi
+    echo '{"type":"system","subtype":"init","session_id":"fake-session-1"}'
+    printf '{"type":"result","subtype":"success","is_error":false,"result":"outside write: %s","session_id":"fake-session-1"}\n' "$wrote"
+    read -r _
+    exit 0
     ;;
 esac
 case "$prompt" in
@@ -239,6 +248,25 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
         "background child {orphan} outlived the run"
     );
 
+    if rushdino_agent::seatbelt::available() {
+        let outside = Path::new(env!("CARGO_TARGET_TMPDIR")).join("coding_agent_fence");
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(&outside).expect("outside dir");
+        let fence_dir = tempfile::tempdir().expect("fence workdir");
+        std::fs::write(
+            fence_dir.path().join("outside.txt"),
+            outside.canonicalize().unwrap().display().to_string(),
+        )
+        .expect("outside path");
+        turn(&base, "desktop", run(fence_dir.path(), "FENCE"), "allow").await;
+        let fenced = last_tool_result(&requests);
+        assert!(fenced.contains("outside write: no"), "{fenced}");
+        assert!(
+            !outside.join("leak.txt").exists(),
+            "the coding agent wrote outside its project directory"
+        );
+    }
+
     turn(
         &base,
         "desktop",
@@ -286,7 +314,8 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
     assert!(!denied_dir.path().join("ran.txt").exists());
     assert!(denied.contains("The command was denied."), "{denied}");
 
-    let spans = coding_agent_spans(&base, 6).await;
+    let fenced_runs = usize::from(rushdino_agent::seatbelt::available());
+    let spans = coding_agent_spans(&base, 6 + fenced_runs).await;
     let by_prompt = |prompt: &str| {
         spans
             .iter()

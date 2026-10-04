@@ -384,8 +384,9 @@ Operators should not need terminal-only knowledge for normal administration.
   Jev cannot answer, a command the rule-based detector flags waits instead (ADR 0017). Agents
   otherwise ask the user only through `request_user_input` (ADR 0016).
 - The `bash` tool runs under Seatbelt where it is available: it can write only in the agent's
-  workspace, the temp directories and package caches, and cannot touch the runtime's credentials
-  or database; reads and the network stay open (ADR 0018).
+  workspace, its Project's linked folders, the temp directories and package caches, and cannot touch the
+  runtime's credentials or database; reads and the network stay open. Claude Code runs under the same
+  fence (ADR 0018).
 - Each agent has a tool scope; Main-only tools and tools blocked for Project teams
   are not delegated.
 - Daily USD caps, global and per Project, apply to priced API-key calls (ADR 0015).

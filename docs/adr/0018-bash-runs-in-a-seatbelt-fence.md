@@ -1,4 +1,4 @@
-# `bash` writes only inside a Seatbelt fence
+# Shell commands write only inside a Seatbelt fence
 
 Status: accepted
 
@@ -14,8 +14,9 @@ ADR 0017 judges a shell command by its text, so a command that hides what it doe
 - **The command starts in the workspace.** With no `cwd` it runs there, not in the server's working directory; a relative `cwd` is relative to the workspace; an absolute one outside the workspace and the Project's folders can be read but not written.
 - **A refused write says so.** When a failed command's stderr shows the sandbox refused it, the result ends with a note that `bash` is fenced, where it can write, and that SwiftPM-style tools that start their own sandbox need `--disable-sandbox`.
 - **Where Seatbelt cannot be applied** (not macOS, or the server already runs inside a sandbox), commands run unfenced, as before; the server logs it once.
+- **The coding agent runs in a fence too.** `coding_agent` starts Claude Code under `sandbox-exec` with writes confined to its project directory, the temp directories, the package caches and its own state (`~/.claude`, `~/.claude.json*`); the shell commands Claude Code runs inherit it, and its edits are bounded to the directory. Run by hand, Claude Code worked under this profile (a plain turn, a `Write` and `git commit` in the directory) and a `Bash` write to the home directory was refused. The repository test drives a fake `claude`, since a real one needs an account.
 - **The fence sits under ADR 0017.** Jev and the detector still judge the command first; the fence bounds what one they miss can do.
-- **Not covered.** `coding_agent` starts Claude Code, whose `Bash` calls run outside this fence; ADR 0017 judges them. Nothing stops a command from reading secrets outside the runtime home, from sending data over the network, or from deleting inside the workspace.
+- **Not covered.** Nothing stops a command from reading secrets outside the runtime home (`~/.ssh`), from sending data over the network, or from deleting inside the workspace or a linked folder; ADR 0017 judges those commands.
 
 ## Consequences
 
