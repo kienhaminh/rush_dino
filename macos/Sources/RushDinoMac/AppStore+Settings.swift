@@ -40,8 +40,12 @@ extension AppStore {
         if profiles.isEmpty { profilesLoading = true }
         async let fetched = try? api.getProfiles()
         async let config = try? api.getJSON("/api/config")
+        async let credentials = try? api.credentials()
         profiles = await fetched ?? []
         let loadedConfig = await config
+        if let loadedCredentials = await credentials {
+            hasTypeSafeKey = !(loadedCredentials[CredentialKey.typesafeAPIKey.rawValue]?.stringValue ?? "").isEmpty
+        }
         defaultProfileID = loadedConfig?["default_profile_id"]?.stringValue
         let agentConfig = loadedConfig?["agent"]
         modelSelection = agentConfig?["model_selection"]?.stringValue ?? "manual"

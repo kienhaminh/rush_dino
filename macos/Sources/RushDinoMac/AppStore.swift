@@ -149,6 +149,10 @@ final class AppStore {
     var profileSwitchPending = false
     var modelSelection: String = "manual"
     var isAutoModel: Bool { modelSelection == "auto" }
+    /// Whether a TypeSafe key is set; nil until the credentials have loaded.
+    var hasTypeSafeKey: Bool?
+    /// Auto routes through Jev, which needs the key; without it the default model runs.
+    var autoModelUnavailable: Bool { isAutoModel && hasTypeSafeKey == false }
     var currentThinkingLevel: String = "medium"
 
     var plans: [PlanSummary] = []

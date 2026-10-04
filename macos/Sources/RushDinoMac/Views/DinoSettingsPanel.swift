@@ -67,7 +67,9 @@ struct DinoSettingsPanel: View {
                     .font(.system(size: 12.5))
             }
             .padding(.top, 6)
-            if store.isAutoModel {
+            if store.autoModelUnavailable {
+                line("Auto needs a TypeSafe key; the default model runs instead")
+            } else if store.isAutoModel {
                 line("Jev picks a model for each message")
             } else if let profile = store.currentProfile {
                 line("\(profile.providerTitle) · \(profile.name)")

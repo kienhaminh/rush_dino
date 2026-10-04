@@ -27,6 +27,12 @@ struct ModelPickerMenu: View {
 
     private var model: String { store.currentProfile?.defaultModel ?? "none" }
 
+    private var summary: String {
+        if store.autoModelUnavailable { return "Model: Auto needs a TypeSafe key, so \(model) runs instead" }
+        if store.isAutoModel { return "Model: Auto (Jev router) · Base: \(model)" }
+        return "Model: \(model) · Effort: \(store.currentThinkingLevel.capitalized)"
+    }
+
     private var menu: some View {
         Menu {
             Section("Mode") {
@@ -34,7 +40,7 @@ struct ModelPickerMenu: View {
                     store.setModelSelection(store.isAutoModel ? "manual" : "auto")
                 } label: {
                     HStack {
-                        Text("Auto (Jev router)")
+                        Text(store.hasTypeSafeKey == false ? "Auto (Jev router, needs a TypeSafe key)" : "Auto (Jev router)")
                         if store.isAutoModel {
                             Image(systemName: "checkmark")
                         }
@@ -80,6 +86,8 @@ struct ModelPickerMenu: View {
                 HStack(spacing: 6) {
                     if store.profileSwitchPending {
                         ProgressView().controlSize(.mini)
+                    } else if store.autoModelUnavailable {
+                        Image(systemName: "exclamationmark.triangle").font(.system(size: 11))
                     } else if store.isAutoModel {
                         Image(systemName: "sparkles").font(.system(size: 11))
                     } else {
@@ -99,7 +107,7 @@ struct ModelPickerMenu: View {
                 .contentShape(Capsule())
                 .onHover { hovering = $0 }
             case .icon:
-                Image(systemName: store.isAutoModel ? "sparkles" : "cpu").font(.system(size: 14))
+                Image(systemName: store.autoModelUnavailable ? "exclamationmark.triangle" : store.isAutoModel ? "sparkles" : "cpu").font(.system(size: 14))
             }
         }
         .menuStyle(.button)
@@ -107,8 +115,8 @@ struct ModelPickerMenu: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .disabled(store.isSending || store.profileSwitchPending || !store.booted)
-        .help(store.isAutoModel ? "Model: Auto (Jev router) · Base: \(model)" : "Model: \(model) · Effort: \(store.currentThinkingLevel.capitalized)")
-        .accessibilityLabel(store.isAutoModel ? "Model: Auto (Jev router) · Base: \(model)" : "Model: \(model) · Effort: \(store.currentThinkingLevel.capitalized)")
+        .help(summary)
+        .accessibilityLabel(summary)
     }
 
     /// Profiles grouped by provider so the menu reads OpenAI / Anthropic /
