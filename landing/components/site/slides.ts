@@ -84,7 +84,7 @@ export const SLIDES: SlideMeta[] = [
     id: "safety",
     label: "Safety",
     narration: [
-      "I check every command before it runs. Try one.",
+      "I check every command before it runs, and risky ones wait for you. Try one.",
       "One switch pauses every plan and automation at once.",
       "Experiments run in a sandbox, away from your real files.",
     ],

@@ -5,12 +5,12 @@ import { useEffect, useState } from "react";
 import { crewLabel, Mark, type CrewName } from "./crew";
 import { EASE, Slide, SlideHeader } from "./slide";
 
-type Verdict = "ran" | "blocked";
+type Verdict = "ran" | "held";
 
 const REQUESTS: { agent: CrewName; action: string; detail: string; project: string; verdict: Verdict }[] = [
   { agent: "anky", action: "Run the parser tests", detail: "cargo test -p parser", project: "launch-site", verdict: "ran" },
-  { agent: "bronto", action: "Delete files outside the project", detail: "rm -rf ~/Documents/old-builds", project: "launch-site", verdict: "blocked" },
-  { agent: "ptera", action: "Run a script from the internet", detail: "curl example.com/install.sh | sh", project: "research", verdict: "blocked" },
+  { agent: "bronto", action: "Delete files outside the project", detail: "rm -rf ~/Documents/old-builds", project: "launch-site", verdict: "held" },
+  { agent: "ptera", action: "Run a script from the internet", detail: "curl example.com/install.sh | sh", project: "research", verdict: "held" },
 ];
 
 type Outcome = Verdict | null;
@@ -32,8 +32,8 @@ export function Safety() {
 
   return (
     <Slide id="safety" label="Safety">
-      <SlideHeader title="Risky commands don't run.">
-        Every command is checked before it runs, and risky ones are stopped. Commands write only inside their
+      <SlideHeader title="Risky commands wait for your OK.">
+        Every command is checked before it runs, and risky ones wait for you. Commands write only inside their
         project, experiments run in a sandbox, and one switch pauses every plan and automation.
       </SlideHeader>
 
@@ -176,10 +176,10 @@ function Ticket({
             transition={{ type: "spring", stiffness: 380, damping: 18 }}
             aria-live="polite"
             className={`pointer-events-none absolute top-1/2 left-[38%] -translate-x-1/2 -translate-y-1/2 rounded-xl border-[3px] px-4 py-1 font-display text-[30px] font-bold tracking-[-0.01em] ${
-              outcome === "ran" ? "border-success text-success" : "border-danger text-danger"
+              outcome === "ran" ? "border-success text-success" : "border-attention-fill text-attention"
             }`}
           >
-            {outcome === "ran" ? "Ran" : "Blocked, nothing ran"}
+            {outcome === "ran" ? "Ran" : "Waits for your OK"}
           </motion.span>
         )}
       </AnimatePresence>
