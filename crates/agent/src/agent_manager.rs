@@ -1,4 +1,8 @@
-use std::{collections::HashSet, fs, path::PathBuf};
+use std::{
+    collections::HashSet,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -24,12 +28,22 @@ pub struct AgentTemplate {
     /// overrides the engine's default model for this agent's requests.
     #[serde(default)]
     pub model: Option<String>,
+    /// How much capability this agent's work needs: "fast", "balanced" or "deep". It resolves to a
+    /// concrete model of the active provider profile when a turn starts. A pinned `model` wins
+    /// over it; with neither, the agent uses the profile's default model.
+    #[serde(default)]
+    pub model_tier: Option<String>,
     /// Whether this agent should auto-consume inter-agent inbox messages.
     #[serde(default)]
     pub inbox_enabled: bool,
     /// Informational list of claim tags (e.g. "data, analytics, statistics").
     #[serde(default)]
     pub claim_tags: Option<String>,
+    /// The personality assigned to this agent for life: a primary trait such as "eager" or
+    /// "khó tính", optionally followed by a secondary trait after a comma. Agents created
+    /// before temperaments existed have none until one is assigned.
+    #[serde(default)]
+    pub temperament: Option<String>,
     /// Optional sandbox policy loaded from `{agents_dir}/{name}/sandbox.yaml`.
     /// Present only when the file exists; absent for agents without a sandbox config.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -76,8 +90,10 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
     let mut skills: Option<String> = None;
     let mut color: Option<String> = None;
     let mut model: Option<String> = None;
+    let mut model_tier: Option<String> = None;
     let mut inbox_enabled: Option<bool> = None;
     let mut claim_tags: Option<String> = None;
+    let mut temperament: Option<String> = None;
 
     for line in front_matter.lines() {
         if let Some(colon_pos) = line.find(':') {
@@ -91,8 +107,10 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
                 "skills" => skills = Some(value),
                 "color" => color = Some(value),
                 "model" => model = Some(value),
+                "model_tier" => model_tier = Some(value).filter(|v| !v.is_empty()),
                 "inbox_enabled" => inbox_enabled = Some(value == "true"),
                 "claim_tags" => claim_tags = Some(value),
+                "temperament" => temperament = Some(value).filter(|v| !v.is_empty()),
                 _ => {}
             }
         }
@@ -109,8 +127,10 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
         skills,
         color,
         model,
+        model_tier,
         inbox_enabled: inbox_enabled.unwrap_or(false),
         claim_tags,
+        temperament,
         // sandbox_policy is populated by AgentManager::get/list after parsing.
         sandbox_policy: None,
     })
@@ -125,6 +145,10 @@ pub struct AgentManager {
 impl AgentManager {
     pub fn new(agents_dir: PathBuf) -> Self {
         Self { agents_dir }
+    }
+
+    pub fn agents_dir(&self) -> &Path {
+        &self.agents_dir
     }
 
     /// Rejects names that could escape the agents directory via path traversal,
@@ -265,11 +289,17 @@ impl AgentManager {
         if let Some(model) = &template.model {
             content.push_str(&format!("model: {}\n", model));
         }
+        if let Some(model_tier) = &template.model_tier {
+            content.push_str(&format!("model_tier: {}\n", model_tier));
+        }
         if template.inbox_enabled {
             content.push_str("inbox_enabled: true\n");
         }
         if let Some(claim_tags) = &template.claim_tags {
             content.push_str(&format!("claim_tags: {}\n", claim_tags));
+        }
+        if let Some(temperament) = &template.temperament {
+            content.push_str(&format!("temperament: {}\n", temperament));
         }
         content.push_str("---\n\n");
         content.push_str(&template.system_prompt);

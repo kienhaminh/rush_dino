@@ -59,9 +59,46 @@ pub struct ServerProcess {
 
 /// Spawns `rushdino-server` on an initialized `home` and waits for `/healthz`.
 pub async fn start_server(home: &Path, port: u16, secret: &str) -> ServerProcess {
-    let child = tokio::process::Command::new(env!("CARGO_BIN_EXE_rushdino-server"))
+    start_server_with_env(home, port, secret, &[]).await
+}
+
+/// Like `start_server`, with `envs` set in the server's environment.
+pub async fn start_server_with_env(
+    home: &Path,
+    port: u16,
+    secret: &str,
+    envs: &[(&str, &str)],
+) -> ServerProcess {
+    let command = tokio::process::Command::new(env!("CARGO_BIN_EXE_rushdino-server"));
+    spawn_server(command, home, port, secret, envs).await
+}
+
+/// Like `start_server`, with the server unable to run `sandbox-exec`, as when it is missing or blocked.
+pub async fn start_server_without_sandbox_exec(
+    home: &Path,
+    port: u16,
+    secret: &str,
+) -> ServerProcess {
+    let mut command = tokio::process::Command::new("/usr/bin/sandbox-exec");
+    command.args([
+        "-p",
+        "(version 1)(allow default)(deny process-exec* (literal \"/usr/bin/sandbox-exec\"))",
+        env!("CARGO_BIN_EXE_rushdino-server"),
+    ]);
+    spawn_server(command, home, port, secret, &[]).await
+}
+
+async fn spawn_server(
+    mut command: tokio::process::Command,
+    home: &Path,
+    port: u16,
+    secret: &str,
+    envs: &[(&str, &str)],
+) -> ServerProcess {
+    let child = command
         .env("RUSHDINO_HOME", home)
         .env("RUST_LOG", "warn")
+        .envs(envs.iter().copied())
         .kill_on_drop(true)
         .spawn()
         .expect("spawn rushdino-server");

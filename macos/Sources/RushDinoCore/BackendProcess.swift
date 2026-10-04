@@ -5,7 +5,6 @@ public final class BackendProcess: @unchecked Sendable {
     private let process: Process
     public let baseURL: String
     public let secretHex: String
-    public var isRunning: Bool { process.isRunning }
 
     private init(process: Process, baseURL: String, secretHex: String) {
         self.process = process

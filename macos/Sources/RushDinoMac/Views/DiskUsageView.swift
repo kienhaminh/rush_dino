@@ -8,51 +8,43 @@ import SwiftUI
 struct DiskUsageView: View {
     @Bindable var store: AppStore
     @State private var pendingTrash: String?
-    @Environment(\.workspaceContentWidth) private var contentWidth
 
     private var home: String { FileManager.default.homeDirectoryForCurrentUser.path }
-    private var compact: Bool { contentWidth < 620 }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             if let error = store.diskUsageError {
-                Meta(text: error).foregroundStyle(Theme.danger)
+                Text(error).font(.system(size: Theme.secondary)).foregroundStyle(Theme.danger).padding(.bottom, 8)
             }
             scanBar
             if let listing = store.diskUsage, listing.scan.finishedAt != nil {
                 breadcrumb(listing)
                 summary(listing)
-                VStack(spacing: 0) {
-                    HStack(spacing: 10) {
-                        Text("Item")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        if !compact {
-                            Text("Relative size").frame(width: 120, alignment: .leading)
-                        }
-                        Text("Size").frame(width: 80, alignment: .trailing)
-                        Color.clear.frame(width: compact ? 0 : 92, height: 1)
-                    }
-                    .font(.system(size: Theme.micro, weight: .medium))
-                    .foregroundStyle(Theme.textMuted)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    Rectangle().fill(Theme.border).frame(height: 1)
-
-                    ForEach(Array(visibleChildren(listing).enumerated()), id: \.element.id) { index, entry in
-                        if index > 0 { Rectangle().fill(Theme.border).frame(height: 1) }
+                let children = visibleChildren(listing)
+                sizeBar(listing, children)
+                RowBlock {
+                    ForEach(Array(children.enumerated()), id: \.element.id) { index, entry in
                         DiskUsageRow(
                             entry: entry,
                             total: listing.sizeBytes,
+                            tint: Self.tint(index),
                             path: child(listing, entry),
                             canTrash: entry.kind != "group"
                                 && DiskTrashPolicy.refusal(path: child(listing, entry), home: home) == nil,
                             open: { store.openDiskFolder(child(listing, entry)) },
-                            ask: { store.askInMainChat(AppStore.folderReviewPrompt(child(listing, entry))) },
+                            ask: {
+                                Task {
+                                    await store.startBackgroundAction(
+                                        prompt: AppStore.folderReviewPrompt(child(listing, entry)),
+                                        title: "Review \(entry.name)",
+                                        kind: .diskReview
+                                    )
+                                }
+                            },
                             trash: { pendingTrash = child(listing, entry) }
                         )
                     }
                 }
-                .card(fill: Theme.surface)
             }
         }
         .task { await store.loadDiskUsage(path: store.diskUsage?.path) }
@@ -68,46 +60,61 @@ struct DiskUsageView: View {
         }
     }
 
+    /// The four largest items take the series colours; the rest stay neutral.
+    private static func tint(_ index: Int) -> Color {
+        index < 4 ? Theme.Series.all[index] : Theme.textSubtle.opacity(0.5)
+    }
+
     @ViewBuilder private var scanBar: some View {
         let scan = store.diskUsage?.scan
         HStack(spacing: 10) {
             if scan?.scanning == true, let scan {
                 ProgressView().controlSize(.small)
-                Meta(text: "Scanning… \(scan.entries.formatted()) items · \(Bytes.format(scan.bytes))")
+                caption("Scanning… \(scan.entries.formatted()) items · \(Bytes.format(scan.bytes))")
             } else if let finished = scan?.finishedAt {
-                Meta(text: "Scanned \(finished.prefix(19).replacingOccurrences(of: "T", with: " ")) UTC · \(scan?.entries.formatted() ?? "0") items")
+                caption("Scanned \(finished.prefix(19).replacingOccurrences(of: "T", with: " ")) UTC · \(scan?.entries.formatted() ?? "0") items")
             } else {
                 Text("Scan the whole disk to see which folders use the most space. macOS may ask for access to some folders; grant RushDino Full Disk Access for a complete picture.")
                     .font(.system(size: Theme.secondary))
                     .foregroundStyle(Theme.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
-            Button(scan?.finishedAt == nil ? "Scan Disk" : "Rescan") {
+            Spacer(minLength: 0)
+            Button {
                 Task { await store.startDiskScan() }
+            } label: {
+                Label(scan?.finishedAt == nil ? "Scan Disk" : "Rescan", systemImage: "arrow.clockwise")
             }
             .disabled(scan?.scanning == true)
         }
+        .frame(minHeight: 30)
+        .padding(.top, 2)
+        .padding(.bottom, 18)
+    }
+
+    private func caption(_ text: String) -> some View {
+        Text(text).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.textSubtle)
     }
 
     private func breadcrumb(_ listing: DiskUsageListing) -> some View {
         let root = listing.scan.root
         let relative = listing.path.hasPrefix(root) ? String(listing.path.dropFirst(root.count)) : ""
         let names = relative.split(separator: "/").map(String.init)
-        return HStack(spacing: 4) {
+        return HStack(spacing: 6) {
             crumb("Disk", path: root, current: names.isEmpty)
             ForEach(Array(names.enumerated()), id: \.offset) { index, name in
-                AppIcon(.chevR, size: 9).foregroundStyle(Theme.textMuted)
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textSubtle)
                 crumb(name, path: join(root, names[...index].joined(separator: "/")), current: index == names.count - 1)
             }
         }
+        .frame(minHeight: 24)
     }
 
     private func crumb(_ title: String, path: String, current: Bool) -> some View {
         Button(title) { store.openDiskFolder(path) }
             .buttonStyle(.plain)
             .font(.system(size: Theme.secondary, weight: current ? .semibold : .regular))
-            .foregroundStyle(current ? Theme.text : Theme.textMuted)
+            .foregroundStyle(current ? Theme.text : Theme.textSubtle)
             .disabled(current)
     }
 
@@ -119,7 +126,31 @@ struct DiskUsageView: View {
         if listing.scan.unreadable > 0 {
             parts.append("\(listing.scan.unreadable.formatted()) folders without access")
         }
-        return Meta(text: parts.joined(separator: " · "))
+        return Text(parts.joined(separator: " · "))
+            .font(.system(size: 12))
+            .foregroundStyle(Theme.textSubtle)
+            .padding(.top, 6)
+            .padding(.bottom, 14)
+    }
+
+    /// One bar of the folder's items, each segment as wide as the item is large.
+    private func sizeBar(_ listing: DiskUsageListing, _ children: [DiskUsageEntry]) -> some View {
+        let total = Double(max(children.reduce(Int64(0)) { $0 + $1.sizeBytes }, 1))
+        return GeometryReader { geometry in
+            let gaps = CGFloat(max(children.count - 1, 0)) * 2
+            HStack(spacing: 2) {
+                ForEach(Array(children.enumerated()), id: \.element.id) { index, entry in
+                    Rectangle()
+                        .fill(Self.tint(index))
+                        .frame(width: max((geometry.size.width - gaps) * entry.sizeBytes.asDouble / total, 2))
+                        .help(entry.kind == "group" ? "\(entry.items.formatted()) smaller items" : entry.name)
+                }
+            }
+        }
+        .frame(height: 8)
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .padding(.bottom, 16)
+        .accessibilityHidden(true)
     }
 
     private func visibleChildren(_ listing: DiskUsageListing) -> [DiskUsageEntry] {
@@ -135,62 +166,66 @@ struct DiskUsageView: View {
     }
 }
 
+private extension Int64 {
+    var asDouble: Double { Double(self) }
+}
+
 private struct DiskUsageRow: View {
     let entry: DiskUsageEntry
     let total: Int64
+    let tint: Color
     let path: String
     let canTrash: Bool
     let open: () -> Void
     let ask: () -> Void
     let trash: () -> Void
     @State private var hovering = false
-    @Environment(\.workspaceContentWidth) private var contentWidth
-
-    private var compact: Bool { contentWidth < 620 }
 
     private var fraction: Double { total > 0 ? Double(entry.sizeBytes) / Double(total) : 0 }
+    private var isGroup: Bool { entry.kind == "group" }
 
     var body: some View {
-        HStack(spacing: 10) {
-            if entry.isFolder {
-                Button(action: open) { entrySummary }
-                    .buttonStyle(.plain)
-            } else {
-                entrySummary
+        HStack(spacing: 12) {
+            Image(systemName: entry.isFolder ? "folder" : isGroup ? "ellipsis" : "doc")
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.icon)
+                .frame(width: 15)
+            Text(isGroup ? "\(entry.items.formatted()) smaller items" : entry.name)
+                .font(.system(size: Theme.secondary))
+                .foregroundStyle(isGroup ? Theme.textSubtle : Theme.text)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.selection)
+                Capsule().fill(tint).frame(width: max(132 * fraction, 2))
             }
-            if entry.kind != "group" {
-                HStack(spacing: 1) {
-                    Button(action: ask) { AppIcon(.sparkle) }
-                        .buttonStyle(.icon).hoverHint("Ask Agent about this item")
-                        .accessibilityLabel("Ask Agent about this item")
-                    Button {
-                        NSWorkspace.shared.selectFile(path, inFileViewerRootedAtPath: "")
-                    } label: { AppIcon(.arrowNE) }
-                        .buttonStyle(.icon).hoverHint("Reveal in Finder")
-                        .accessibilityLabel("Reveal in Finder")
-                    Button(role: .destructive, action: trash) { AppIcon(.trash) }
-                        .buttonStyle(.icon).hoverHint("Move to Trash")
-                        .accessibilityLabel("Move to Trash")
-                        .disabled(!canTrash)
-                }
-                .fixedSize()
-                .opacity(hovering ? 1 : 0)
-                .allowsHitTesting(hovering)
-                .accessibilityHidden(!hovering)
-            }
+            .frame(width: 132, height: 4)
+            Text(Bytes.format(entry.sizeBytes))
+                .font(.system(size: 12.5, design: .monospaced))
+                .foregroundStyle(Theme.textMuted)
+                .frame(width: 78, alignment: .trailing)
+            actions
+                .frame(width: 78, alignment: .trailing)
+                .opacity(hovering && !isGroup ? 1 : 0)
+                .allowsHitTesting(hovering && !isGroup)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Theme.textSubtle)
+                .frame(width: 14)
+                .opacity(entry.isFolder ? 1 : 0)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, compact ? 9 : 5)
-        .background(hovering ? Theme.fill : .clear)
+        .frame(height: 38)
+        .background(hovering && entry.isFolder ? Theme.hover : .clear)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .help(entry.kind == "group" ? "Entries under 1 MB, or beyond the 50 largest" : path)
+        .onTapGesture { if entry.isFolder { open() } }
+        .help(isGroup ? "Entries under 1 MB, or beyond the 50 largest" : path)
         .contextMenu {
-            if entry.kind != "group" {
+            if !isGroup {
                 if entry.isFolder { Button("Open", action: open) }
-                Button("Reveal in Finder") {
-                    NSWorkspace.shared.selectFile(path, inFileViewerRootedAtPath: "")
-                }
+                Button("Reveal in Finder", action: reveal)
                 Button("Ask Agent About This", action: ask)
                 Divider()
                 Button("Move to Trash…", role: .destructive, action: trash)
@@ -199,37 +234,25 @@ private struct DiskUsageRow: View {
         }
     }
 
-    private var entrySummary: some View {
-        HStack(spacing: 10) {
-            AppIcon(entry.isFolder ? .folder : entry.kind == "group" ? .dots : .doc, size: Theme.secondary)
-                .foregroundStyle(entry.isFolder ? Theme.accentText : Theme.icon)
-                .frame(width: 16)
-            VStack(alignment: .leading, spacing: compact ? 5 : 0) {
-                Text(entry.kind == "group" ? "\(entry.items.formatted()) smaller items" : entry.name)
-                    .font(.system(size: Theme.secondary))
-                    .foregroundStyle(entry.kind == "group" ? Theme.textMuted : Theme.text)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if compact {
-                    Meter(value: fraction, tone: fraction > 0.25 ? .attention : .success)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            if !compact {
-                Meter(value: fraction, tone: fraction > 0.25 ? .attention : .success)
-                    .frame(width: 120)
-            }
-            Text(Bytes.format(entry.sizeBytes))
-                .font(.system(size: Theme.secondary, design: .monospaced))
-                .foregroundStyle(Theme.textMuted)
-                .frame(width: 80, alignment: .trailing)
-            AppIcon(.chevR, size: 9)
-                .foregroundStyle(Theme.icon)
-                .opacity(entry.isFolder && !compact ? 1 : 0)
-                .frame(width: compact ? 0 : 12)
+    private var actions: some View {
+        HStack(spacing: 0) {
+            actionButton("arrow.up.forward.square", "Reveal in Finder", reveal)
+            actionButton("sparkles", "Ask Agent About This", ask)
+            actionButton("trash", "Move to Trash…", trash).disabled(!canTrash)
         }
-        .contentShape(Rectangle())
     }
 
+    private func actionButton(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 12))
+        }
+        .buttonStyle(.icon)
+        .controlSize(.small)
+        .hoverHint(label)
+        .accessibilityLabel(label)
+    }
+
+    private func reveal() {
+        NSWorkspace.shared.selectFile(path, inFileViewerRootedAtPath: "")
+    }
 }

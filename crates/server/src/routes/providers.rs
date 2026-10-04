@@ -147,7 +147,6 @@ pub async fn create_profile(
     }
 
     if let Some(api_key) = payload.api_key {
-        let api_key = state.secret_vault.resolve_in_string(&api_key).await;
         let secrets = ProfileSecrets {
             api_key: Some(api_key),
             ..Default::default()
@@ -218,7 +217,6 @@ pub async fn update_profile(
     profile.base_url = payload.base_url;
 
     if let Some(api_key) = payload.api_key {
-        let api_key = state.secret_vault.resolve_in_string(&api_key).await;
         let mut secrets = credentials.profiles.entry(id.clone()).or_default().clone();
         if api_key.is_empty() {
             secrets.api_key = None;
@@ -521,27 +519,19 @@ mod tests {
     }
 
     #[test]
-    fn oauth_connect_supports_openai_oauth_profiles() {
-        assert!(profile_supports_oauth_connect(&profile(
-            Provider::OpenAI,
-            AuthMethod::OAuth,
-        )));
-    }
-
-    #[test]
-    fn oauth_connect_rejects_non_oauth_profiles() {
-        assert!(!profile_supports_oauth_connect(&profile(
-            Provider::OpenAI,
-            AuthMethod::ApiKey,
-        )));
-    }
-
-    #[test]
-    fn oauth_connect_supports_anthropic_oauth_profiles() {
-        assert!(profile_supports_oauth_connect(&profile(
-            Provider::Anthropic,
-            AuthMethod::OAuth,
-        )));
+    fn oauth_connect_is_offered_only_for_oauth_profiles() {
+        for (provider, auth, supported) in [
+            (Provider::OpenAI, AuthMethod::OAuth, true),
+            (Provider::Anthropic, AuthMethod::OAuth, true),
+            (Provider::OpenAI, AuthMethod::ApiKey, false),
+        ] {
+            let label = format!("{provider:?} {auth:?}");
+            assert_eq!(
+                profile_supports_oauth_connect(&profile(provider, auth)),
+                supported,
+                "{label}"
+            );
+        }
     }
 
     #[test]

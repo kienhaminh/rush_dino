@@ -4,42 +4,51 @@ import SwiftUI
 struct PlansView: View {
     @Bindable var store: AppStore
     @State private var selectedNodeID: String?
-    @State private var selectedSource = "all"
     @State private var revisionTarget: RevisionTarget?
     @State private var actionToConfirm: String?
-    @State private var hubTab: PlanHubTab = .plans
+    @State private var tab: PlanHubTab = .node
     @State private var hubOpen = true
+    @State private var zoom: CGFloat = 1
+    @State private var pan: CGSize = .zero
+    @Environment(\.planHubPreview) private var hubPreview
+
+    private var plan: PlanDetail? {
+        guard let plan = store.planDetail, plan.planId == store.selectedPlanID else { return nil }
+        return plan
+    }
 
     var body: some View {
-        PagePanel {
-            if let error = store.planError {
-                ErrorBanner(message: error) { store.dismissPlanError() }
+        PageScaffold(
+            store: store, symbol: Destination.plans.symbol, title: Destination.plans.title,
+            subtitle: plan?.objective, subtitleIsName: true
+        ) {
+            VStack(spacing: 0) {
+                if let error = store.planError {
+                    ErrorBanner(message: error) { store.dismissPlanError() }
+                }
+                content
             }
-            pageHeader
-        } content: {
-            detail
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .onAppear {
+            guard let hubPreview else { return }
+            tab = hubPreview.tab
+            hubOpen = hubPreview.open
         }
         .task {
             await store.loadPlans()
-            if store.selectedPlanID == nil, let first = store.plans.first {
-                store.openPlan(first.planId)
-            }
+            if store.selectedPlanID == nil, let first = store.plans.first { store.openPlan(first.planId) }
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
                 guard !Task.isCancelled else { return }
                 await store.loadPlans()
-                if let id = store.selectedPlanID {
-                    await store.loadPlan(id)
-                } else if let first = store.plans.first {
-                    store.openPlan(first.planId)
-                }
+                if let id = store.selectedPlanID { await store.loadPlan(id) }
             }
         }
         .task(id: store.selectedPlanID) {
             guard let id = store.selectedPlanID else { return }
             selectedNodeID = nil
-            hubTab = .plans
+            zoom = 1
+            pan = .zero
             await store.loadPlan(id)
         }
         .sheet(item: $revisionTarget) { target in
@@ -79,81 +88,19 @@ struct PlansView: View {
         }
     }
 
-    private var pageHeader: some View {
-        HStack(spacing: 12) {
-            AppIcon(.plans, size: 16)
-                .foregroundStyle(Theme.textMuted)
-            Text(Destination.plans.title)
-                .font(.system(size: Theme.secondary, weight: .medium))
-                .foregroundStyle(Theme.textMuted)
-            AppIcon(.chevR, size: 12)
-                .foregroundStyle(Theme.textMuted)
-            Text(currentTitle)
-                .font(.system(size: Theme.secondary, weight: .semibold))
-                .foregroundStyle(Theme.text)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer()
-            Button {
-                Task { await store.loadPlans() }
-            } label: {
-                AppIcon(.refresh, size: 16)
-            }
-            .buttonStyle(.icon)
-            .hoverHint("Refresh plans")
-            .accessibilityLabel("Refresh plans")
-        }
-        .pagePadding()
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
-    }
-
-    @ViewBuilder private var detail: some View {
-        if let plan = store.planDetail,
-           plan.planId == store.selectedPlanID {
-            PlanDetailView(
-                plan: plan,
-                selectedNodeID: $selectedNodeID,
-                commandPending: store.planCommandPending,
-                plans: filteredPlans,
-                availableSources: availableSources,
-                selectedSource: $selectedSource,
-                sourceFor: { source(for: $0) },
-                sourceLabel: sourceLabel,
-                openSource: { id in store.openSourceConversation(id) },
-                openTrace: { attempt in store.openTrace(for: attempt, planID: plan.planId) },
-                action: requestAction,
-                openPlan: { store.openPlan($0) },
-                resumePlan: { AnyView(resumeButton($0)) },
-                hubTab: $hubTab,
-                hubOpen: $hubOpen
-            )
-        } else if !store.plans.isEmpty {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if store.planDetailLoading {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text("Loading plan…").font(.system(size: Theme.secondary))
-                        }
-                    }
-                    PlanSelectionList(plans: filteredPlans, selectedPlanID: store.selectedPlanID,
-                                      availableSources: availableSources, selectedSource: $selectedSource,
-                                      sourceFor: { source(for: $0) }, openPlan: { store.openPlan($0) },
-                                      resumePlan: { AnyView(resumeButton($0)) })
-                }
-                .frame(maxWidth: 680, alignment: .leading)
-                .pagePadding()
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        } else if store.planDetailLoading || store.planListLoading {
-            DinoLoader(label: "Loading plans…")
+    @ViewBuilder private var content: some View {
+        if let plan {
+            canvas(plan)
+        } else if store.planDetailLoading || (store.plans.isEmpty && store.planListLoading) {
+            DinoLoader(label: "Loading plan…")
         } else {
-            VStack(spacing: 10) {
-                AppIcon(.plans, size: 25)
-                    .foregroundStyle(Theme.textMuted)
-                Text(store.plans.isEmpty ? "No plans yet" : "Select a plan")
-                    .font(.system(size: Theme.body, weight: .medium))
-                Text(store.plans.isEmpty ? "Plans created by the team will appear here." : "Choose a plan to view its dependency graph.")
+            VStack(spacing: 8) {
+                Image(systemName: Destination.plans.symbol)
+                    .font(.system(size: 22))
+                    .foregroundStyle(Theme.icon)
+                Text("No plans yet.")
+                    .font(.system(size: Theme.body, weight: .semibold))
+                Text("Ask the PM in a Project chat to build one.")
                     .font(.system(size: Theme.secondary))
                     .foregroundStyle(Theme.textMuted)
             }
@@ -161,21 +108,90 @@ struct PlansView: View {
         }
     }
 
-    /// One-click recovery for a system-paused plan, right in the list.
-    @ViewBuilder private func resumeButton(_ plan: PlanSummary) -> some View {
-        if plan.state == "waiting_for_input", plan.reason != PauseReason.paused, PauseReason.label(plan.reason) != nil {
-            if store.killSwitchEngaged && plan.reason == PauseReason.killSwitch {
-                Button("Turn On") { Task { await store.setKillSwitch(engaged: false) } }
-                    .controlSize(.mini)
-                    .disabled(store.killSwitchPending)
-                    .help("Turn the master switch on; it resumes the plans it paused")
-            } else {
-                Button("Resume") { Task { await store.resumePlan(plan) } }
-                    .controlSize(.mini)
-                    .disabled(store.planCommandPending || store.killSwitchEngaged)
-                    .help(store.killSwitchEngaged ? "Turn the master switch on first" : "Resume this plan")
+    private func canvas(_ plan: PlanDetail) -> some View {
+        let model = PlanGraphModel(plan: plan)
+        let selected = selection(in: model)
+        return PlanCanvas(
+            model: model,
+            agentName: agentName,
+            selectedID: selected?.id,
+            zoom: $zoom,
+            pan: $pan
+        ) { id in
+            selectedNodeID = id
+            tab = .node
+            hubOpen = true
+        }
+        .overlay(alignment: .topLeading) { notices(plan).padding(.top, 12).padding(.leading, 16) }
+        .overlay(alignment: .topTrailing) { actions(plan).padding(.top, 12).padding(.trailing, 16) }
+        .overlay(alignment: .bottomLeading) {
+            PlanHub(
+                store: store,
+                plan: plan,
+                model: model,
+                selected: selected,
+                agentName: agentName,
+                sourceLabel: sourceLabel(plan),
+                tab: $tab,
+                open: $hubOpen,
+                select: { id in
+                    selectedNodeID = id
+                    tab = .node
+                },
+                openSource: { store.openSourceConversation($0) },
+                openTrace: { store.openTrace(for: $0, planID: plan.planId) },
+                resume: { item in Task { await store.resumePlan(item) } }
+            )
+            .padding(16)
+        }
+    }
+
+    /// The chosen node, else the one that needs attention, else the first.
+    private func selection(in model: PlanGraphModel) -> PlanNodeItem? {
+        if let selectedNodeID, let item = model.item(selectedNodeID) { return item }
+        return model.items.first { $0.state == .waiting || $0.state == .running } ?? model.items.first
+    }
+
+    private func agentName(_ node: PlanNode) -> String {
+        guard let id = node.agentId, !id.isEmpty else { return "Default agent" }
+        return store.agents.first { $0.id == id }?.name ?? plainName(id)
+    }
+
+    @ViewBuilder private func notices(_ plan: PlanDetail) -> some View {
+        if let reason = plan.reason, !reason.isEmpty {
+            Label(PauseReason.explanation(reason) ?? reason, systemImage: "info.circle")
+                .font(.system(size: 12.5))
+                .foregroundStyle(Theme.attention)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Theme.attentionSurface, in: RoundedRectangle(cornerRadius: 10))
+                .frame(maxWidth: 420, alignment: .leading)
+        }
+    }
+
+    private func actions(_ plan: PlanDetail) -> some View {
+        HStack(spacing: 2) {
+            Text("revision-\(plan.planVersion)")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(Theme.textMuted)
+                .padding(.horizontal, 9)
+                .help(plan.revisionId ?? "")
+            ForEach(plan.availableActions.filter(Self.supportedActions.contains), id: \.self) { name in
+                Button { requestAction(name) } label: {
+                    if store.planCommandPending {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Label(Self.title(for: name), systemImage: Self.symbol(for: name))
+                    }
+                }
+                .buttonStyle(.ghost)
+                .controlSize(.small)
+                .disabled(store.planCommandPending)
             }
         }
+        .padding(.horizontal, 6)
+        .frame(height: 40)
+        .popupSurface(radius: 14)
     }
 
     private func requestAction(_ action: String) {
@@ -194,14 +210,12 @@ struct PlansView: View {
         }
     }
 
-    private var availableSources: [String] {
-        Array(Set(store.plans.map { source(for: $0) })).sorted()
-    }
-
-    private var currentTitle: String {
-        store.planDetail?.objective
-            ?? store.plans.first(where: { $0.planId == store.selectedPlanID })?.objective
-            ?? "Plan graph"
+    private func sourceLabel(_ plan: PlanDetail) -> String {
+        guard let id = plan.conversationId,
+              let conversation = store.conversations.first(where: { $0.id == id }) else {
+            return "Unknown source conversation"
+        }
+        return "\(conversation.source.capitalized) · \(conversation.displayTitle)"
     }
 
     private var confirmationTitle: String {
@@ -223,25 +237,30 @@ struct PlansView: View {
         return "The backend will stop this plan when it can safely do so."
     }
 
-    private var filteredPlans: [PlanSummary] {
-        guard selectedSource != "all" else { return store.plans }
-        return store.plans.filter { source(for: $0) == selectedSource }
+    private static let supportedActions: Set<String> = ["start", "pause", "resume", "cancel", "retry", "revise", "reconcile"]
+
+    private static func title(for action: String) -> String {
+        switch action {
+        case "start": "Start"
+        case "pause": "Pause"
+        case "resume": "Resume"
+        case "cancel": "Cancel"
+        case "retry": "Retry"
+        case "revise": "Revise"
+        case "reconcile": "Discard lost result"
+        default: action.capitalized
+        }
     }
 
-    private func source(for plan: PlanSummary) -> String {
-        guard let conversationID = plan.conversationId,
-              let conversation = store.conversations.first(where: { $0.id == conversationID }) else {
-            return "unknown"
+    private static func symbol(for action: String) -> String {
+        switch action {
+        case "start", "resume", "retry": "play"
+        case "pause": "pause"
+        case "cancel": "stop"
+        case "revise": "pencil"
+        case "reconcile": "trash"
+        default: "circle"
         }
-        return conversation.source
-    }
-
-    private var sourceLabel: String {
-        guard let id = store.planDetail?.conversationId,
-              let conversation = store.conversations.first(where: { $0.id == id }) else {
-            return "Unknown source conversation"
-        }
-        return "\(conversation.source.capitalized) · \(conversation.displayTitle)"
     }
 
     private struct RevisionTarget: Identifiable {
@@ -250,7 +269,6 @@ struct PlansView: View {
         let expectedVersion: Int
         let graph: PlanGraph
     }
-
 }
 
 struct PlanStatus: View {
@@ -268,112 +286,5 @@ struct PlanStatus: View {
 
     var body: some View {
         StatusBadge(text: state.replacingOccurrences(of: "_", with: " "), tone: tone)
-    }
-}
-
-private struct PlanRevisionEditor: View {
-    @State private var graph: PlanGraph
-    @State private var criteriaText: String
-    let saving: Bool
-    let save: (PlanGraph) -> Void
-    let onCancel: () -> Void
-
-    init(
-        graph: PlanGraph,
-        saving: Bool,
-        save: @escaping (PlanGraph) -> Void,
-        onCancel: @escaping () -> Void
-    ) {
-        _graph = State(initialValue: graph)
-        _criteriaText = State(initialValue: graph.criteria.joined(separator: "\n"))
-        self.saving = saving
-        self.save = save
-        self.onCancel = onCancel
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Revise plan").font(.system(size: Theme.title, weight: .semibold))
-                    Meta(text: "Creates a new graph revision")
-                }
-                Spacer()
-                Button("Cancel", action: onCancel).keyboardShortcut(.cancelAction)
-                Button("Save revision") {
-                    graph.criteria = criteriaText.split(whereSeparator: \.isNewline)
-                        .map { $0.trimmingCharacters(in: .whitespaces) }
-                        .filter { !$0.isEmpty }
-                    save(graph)
-                }
-                .buttonStyle(.primary)
-                .keyboardShortcut(.defaultAction)
-                .disabled(saving || graph.objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            Form {
-                Section("Outcome") {
-                    TextField("Objective", text: $graph.objective, axis: .vertical)
-                    TextField("Acceptance criteria, one per line", text: $criteriaText, axis: .vertical)
-                        .lineLimit(2...5)
-                }
-                Section("Nodes") {
-                    ForEach($graph.nodes) { $node in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text(node.id).font(.system(size: Theme.secondary, weight: .semibold))
-                                Spacer()
-                                Button(role: .destructive) {
-                                    let removedID = node.id
-                                    graph.nodes.removeAll { $0.id == removedID }
-                                    for index in graph.nodes.indices {
-                                        graph.nodes[index].dependsOn.removeAll { $0 == removedID }
-                                    }
-                                } label: {
-                                    AppIcon(.trash, size: 16)
-                                }
-                                .buttonStyle(.icon)
-                                .hoverHint("Remove node")
-                                .accessibilityLabel("Remove node")
-                            }
-                            TextField("Instructions", text: $node.instructions, axis: .vertical)
-                                .lineLimit(2...6)
-                            TextField(
-                                "Dependencies (comma separated node IDs)",
-                                text: Binding(
-                                    get: { node.dependsOn.joined(separator: ", ") },
-                                    set: {
-                                        node.dependsOn = $0.split(separator: ",")
-                                            .map { $0.trimmingCharacters(in: .whitespaces) }
-                                            .filter { !$0.isEmpty }
-                                    }
-                                )
-                            )
-                            Meta(text: "\(node.capability) · \(node.timeoutSeconds)s · up to \(node.maxAttempts) attempts")
-                        }
-                        .padding(.vertical, 5)
-                    }
-                    Button {
-                        let ids = Set(graph.nodes.map(\.id))
-                        var suffix = graph.nodes.count + 1
-                        while ids.contains("step-\(suffix)") { suffix += 1 }
-                        graph.nodes.append(PlanNode(
-                            id: "step-\(suffix)",
-                            instructions: "",
-                            capability: "agent",
-                            agentId: nil,
-                            dependsOn: graph.nodes.last.map { [$0.id] } ?? [],
-                            inputs: [],
-                            outputs: [],
-                            timeoutSeconds: 300,
-                            maxAttempts: 1
-                        ))
-                    } label: {
-                        Label("Add node", icon: .plus)
-                    }
-                }
-            }
-        }
-        .padding(20)
-        .background(Theme.canvas)
     }
 }

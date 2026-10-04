@@ -2,6 +2,7 @@ mod anthropic;
 pub mod catalog;
 mod openai;
 pub mod subscription_quota;
+pub mod tier;
 pub mod types;
 
 use tokio::sync::mpsc;
@@ -12,6 +13,7 @@ use types::{ChatChunk, ChatRequest, ChatResponse, ProviderConfig};
 pub use anthropic::AnthropicProvider;
 pub use openai::completions::CompletionsProvider;
 pub use openai::OpenAIHybridProvider;
+pub use tier::{ModelTier, ResolvedModel};
 
 /// Backward-compat alias — other crates import `rushdino_providers::Provider`.
 pub type Provider = ProviderService;
@@ -108,13 +110,54 @@ impl ProviderService {
         }
     }
 
-    /// Subscription/OAuth auth: calls are metered in tokens, not USD.
+    /// Subscription/OAuth auth: calls cost nothing per call, so no spend cap applies.
     pub fn subscription_auth(&self) -> bool {
         match self {
             Self::Ollama(_) => false,
             Self::OpenAI(p) => p.is_codex(),
             Self::Anthropic(p) => p.is_oauth(),
         }
+    }
+
+    /// The provider and sign-in method of this profile, for choosing models from the catalog.
+    pub fn kind_and_auth(
+        &self,
+    ) -> (
+        rushdino_common::config::Provider,
+        rushdino_common::config::AuthMethod,
+    ) {
+        use rushdino_common::config::{AuthMethod, Provider as Kind};
+        match self {
+            Self::Ollama(_) => (Kind::Ollama, AuthMethod::None),
+            Self::OpenAI(p) => (
+                Kind::OpenAI,
+                if p.is_codex() {
+                    AuthMethod::OAuth
+                } else {
+                    AuthMethod::ApiKey
+                },
+            ),
+            Self::Anthropic(p) => (
+                Kind::Anthropic,
+                if p.is_oauth() {
+                    AuthMethod::OAuth
+                } else {
+                    AuthMethod::ApiKey
+                },
+            ),
+        }
+    }
+
+    /// The model a tier stands for on this profile.
+    pub fn resolve_tier(&self, tier: ModelTier) -> ResolvedModel {
+        let (kind, auth) = self.kind_and_auth();
+        tier::resolve_tier(&kind, &auth, tier, self.model())
+    }
+
+    /// Whether `model` may be pinned on this profile.
+    pub fn check_pinned_model(&self, model: &str) -> std::result::Result<(), String> {
+        let (kind, auth) = self.kind_and_auth();
+        tier::check_pinned_model(&kind, &auth, model)
     }
 
     pub fn model(&self) -> &str {

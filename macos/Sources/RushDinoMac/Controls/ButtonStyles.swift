@@ -1,20 +1,21 @@
 import SwiftUI
 
-/// Rounded primary, secondary and icon actions.
-struct KeyButtonStyle: ButtonStyle {
+/// Flat button. `primary` is the view's one filled action (`accent` fill); `secondary` is every other, a hairline outline.
+/// A `square` button holds a single symbol.
+struct FlatButtonStyle: ButtonStyle {
     enum Kind { case primary, secondary }
 
     let kind: Kind
     var square = false
 
     func makeBody(configuration: Configuration) -> some View {
-        KeyButton(configuration: configuration, kind: kind, square: square)
+        FlatButton(configuration: configuration, kind: kind, square: square)
     }
 }
 
-private struct KeyButton: View {
+private struct FlatButton: View {
     let configuration: ButtonStyleConfiguration
-    let kind: KeyButtonStyle.Kind
+    let kind: FlatButtonStyle.Kind
     let square: Bool
 
     @Environment(\.isEnabled) private var isEnabled
@@ -22,61 +23,57 @@ private struct KeyButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlPreview) private var preview
     @Environment(\.isFocused) private var isFocused
-    @Environment(\.accentYielded) private var accentYielded
     @State private var hovering = false
 
     var body: some View {
         let metrics = ControlMetrics(controlSize)
         let pressed = isEnabled && (configuration.isPressed || preview == .pressed)
         let hovered = isEnabled && (hovering || preview == .hover)
+        let shape = RoundedRectangle(cornerRadius: metrics.radius)
         configuration.label
             .font(.system(size: metrics.font, weight: .medium))
             .lineLimit(1)
             .foregroundStyle(labelColor)
             .padding(.horizontal, square ? 0 : metrics.padding)
-            .frame(minWidth: square ? metrics.height : metrics.height * 2.2, minHeight: metrics.height)
-            .background {
-                KeyCap(
-                    face: face(hovered: hovered),
-                    outline: prominent ? nil : Theme.borderStrong,
-                    radius: metrics.radius,
-                    pressed: pressed
-                )
-            }
+            .frame(minWidth: square ? metrics.height : nil, minHeight: metrics.height)
+            .background(face(hovered: hovered, pressed: pressed), in: shape)
+            .overlay { if filled == false { shape.strokeBorder(Theme.borderStrong) } }
             .focusRing(isFocused || preview == .focused, radius: metrics.radius)
             .opacity(isEnabled ? 1 : 0.45)
-            .contentShape(Rectangle())
+            .contentShape(shape)
             .onHover { hovering = $0 }
-            .animation(controlMotion(reduceMotion, 0.09), value: pressed)
             .animation(controlMotion(reduceMotion), value: hovered)
     }
 
-
-    private var prominent: Bool { kind == .primary && isEnabled && !accentYielded }
+    private var filled: Bool { kind == .primary }
 
     private var labelColor: Color {
-        if prominent { return Theme.controlText }
+        if filled { return Theme.onAccent }
         return configuration.role == .destructive ? Theme.danger : Theme.text
     }
 
-    private func face(hovered: Bool) -> Color {
-        if prominent { return hovered ? Theme.controlFill.opacity(0.88) : Theme.controlFill }
-        return hovered ? Theme.keyHover : Theme.key
+    private func face(hovered: Bool, pressed: Bool) -> Color {
+        if filled { return pressed || hovered ? Theme.accentHover : Theme.accent }
+        return configuration.quietFace(hovered: hovered, pressed: pressed)
     }
 }
 
-/// Quiet text or icon action: no face until hovered, sunk into a well while pressed.
+/// Quiet text or icon action: no face until hovered.
 struct GhostButtonStyle: ButtonStyle {
     var square = false
+    var iconSize: CGFloat?
+    var isSelected = false
 
     func makeBody(configuration: Configuration) -> some View {
-        GhostButton(configuration: configuration, square: square)
+        GhostButton(configuration: configuration, square: square, iconSize: iconSize, isSelected: isSelected)
     }
 }
 
 private struct GhostButton: View {
     let configuration: ButtonStyleConfiguration
     let square: Bool
+    let iconSize: CGFloat?
+    let isSelected: Bool
 
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.controlSize) private var controlSize
@@ -89,29 +86,73 @@ private struct GhostButton: View {
         let metrics = ControlMetrics(controlSize)
         let pressed = isEnabled && (configuration.isPressed || preview == .pressed)
         let hovered = isEnabled && (hovering || preview == .hover)
+        let shape = RoundedRectangle(cornerRadius: metrics.radius)
         configuration.label
             .font(.system(size: metrics.font, weight: .medium))
             .lineLimit(1)
-            .foregroundStyle(labelColor(hovered: hovered || pressed))
-            .padding(.horizontal, square ? 0 : metrics.padding * 0.6)
-            .frame(minWidth: square ? metrics.height : nil, minHeight: metrics.height)
-            .background {
-                if pressed {
-                    Well(radius: metrics.radius, fill: Theme.fill)
-                } else if hovered {
-                    RoundedRectangle(cornerRadius: metrics.radius).fill(Theme.fill)
-                }
-            }
+            .foregroundStyle(labelColor(hovered: hovered || pressed || isSelected))
+            .padding(.horizontal, square ? 0 : metrics.padding * 0.8)
+            .frame(minWidth: square ? iconSize ?? metrics.height : nil, minHeight: iconSize ?? metrics.height)
+            .background(configuration.quietFace(hovered: hovered, pressed: pressed), in: shape)
             .focusRing(isFocused || preview == .focused, radius: metrics.radius)
             .opacity(isEnabled ? 1 : 0.45)
-            .contentShape(Rectangle())
+            .contentShape(shape)
             .onHover { hovering = $0 }
             .animation(controlMotion(reduceMotion), value: hovered)
     }
 
     private func labelColor(hovered: Bool) -> Color {
         if configuration.role == .destructive { return Theme.danger }
+        if square { return hovered ? Theme.text : Theme.icon }
         return hovered ? Theme.text : Theme.textMuted
+    }
+}
+
+/// Round button for composer rows: `primary` is the filled send/stop button, `ghost` a quiet icon.
+struct CircleButtonStyle: ButtonStyle {
+    enum Kind { case primary, ghost }
+
+    let kind: Kind
+    var diameter: CGFloat = 30
+
+    func makeBody(configuration: Configuration) -> some View {
+        CircleButton(configuration: configuration, kind: kind, diameter: diameter)
+    }
+}
+
+private struct CircleButton: View {
+    let configuration: ButtonStyleConfiguration
+    let kind: CircleButtonStyle.Kind
+    let diameter: CGFloat
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlPreview) private var preview
+    @Environment(\.isFocused) private var isFocused
+    @State private var hovering = false
+
+    var body: some View {
+        let hovered = isEnabled && (hovering || preview == .hover)
+        configuration.label
+            .foregroundStyle(glyph(hovered: hovered))
+            .frame(width: diameter, height: diameter)
+            .background(face(hovered: hovered, pressed: configuration.isPressed), in: Circle())
+            .focusRing(isFocused || preview == .focused, radius: diameter / 2)
+            .opacity(isEnabled ? 1 : 0.45)
+            .contentShape(Circle())
+            .onHover { hovering = $0 }
+            .animation(controlMotion(reduceMotion), value: hovered)
+    }
+
+    private func glyph(hovered: Bool) -> Color {
+        kind == .primary ? Theme.onAccent : hovered ? Theme.text : Theme.icon
+    }
+
+    private func face(hovered: Bool, pressed: Bool) -> Color {
+        switch kind {
+        case .primary: pressed || hovered ? Theme.accentHover : Theme.accent
+        case .ghost: pressed ? Theme.selection : hovered ? Theme.hover : .clear
+        }
     }
 }
 
@@ -138,14 +179,19 @@ private struct TextLink: View {
     }
 }
 
+extension ButtonStyleConfiguration {
+    /// Face of a transparent button: tinted by its label's tone, grey when the label is neutral.
+    func quietFace(hovered: Bool, pressed: Bool) -> Color {
+        if role == .destructive { return pressed ? Theme.danger.opacity(0.16) : hovered ? Theme.dangerSurface : .clear }
+        return pressed ? Theme.selection : hovered ? Theme.hover : .clear
+    }
+}
+
 extension View {
-    /// Two-tone ring outside the control: a canvas gap, then accent, so it shows on an accent face too.
+    /// Ring outside the control: a 2 pt gap that shows what is behind, then accent.
     @ViewBuilder func focusRing(_ shown: Bool, radius: CGFloat) -> some View {
         overlay {
             if shown {
-                RoundedRectangle(cornerRadius: radius + 2)
-                    .strokeBorder(Theme.canvas, lineWidth: 2)
-                    .padding(-2)
                 RoundedRectangle(cornerRadius: radius + 4)
                     .strokeBorder(Theme.accent, lineWidth: 2)
                     .padding(-4)
@@ -154,16 +200,24 @@ extension View {
     }
 }
 
-extension ButtonStyle where Self == KeyButtonStyle {
-    static var primary: KeyButtonStyle { KeyButtonStyle(kind: .primary) }
-    static var secondary: KeyButtonStyle { KeyButtonStyle(kind: .secondary) }
-    static var primarySquare: KeyButtonStyle { KeyButtonStyle(kind: .primary, square: true) }
-    static var secondarySquare: KeyButtonStyle { KeyButtonStyle(kind: .secondary, square: true) }
+extension ButtonStyle where Self == FlatButtonStyle {
+    static var primary: FlatButtonStyle { FlatButtonStyle(kind: .primary) }
+    static var secondary: FlatButtonStyle { FlatButtonStyle(kind: .secondary) }
+    static var primarySquare: FlatButtonStyle { FlatButtonStyle(kind: .primary, square: true) }
+    static var secondarySquare: FlatButtonStyle { FlatButtonStyle(kind: .secondary, square: true) }
 }
 
 extension ButtonStyle where Self == GhostButtonStyle {
     static var ghost: GhostButtonStyle { GhostButtonStyle() }
     static var icon: GhostButtonStyle { GhostButtonStyle(square: true) }
+    static func icon(size: CGFloat) -> GhostButtonStyle { GhostButtonStyle(square: true, iconSize: size) }
+}
+
+extension ButtonStyle where Self == CircleButtonStyle {
+    static var send: CircleButtonStyle { CircleButtonStyle(kind: .primary) }
+    static var circleGhost: CircleButtonStyle { CircleButtonStyle(kind: .ghost) }
+    static func send(diameter: CGFloat) -> CircleButtonStyle { CircleButtonStyle(kind: .primary, diameter: diameter) }
+    static func circleGhost(diameter: CGFloat) -> CircleButtonStyle { CircleButtonStyle(kind: .ghost, diameter: diameter) }
 }
 
 extension ButtonStyle where Self == TextLinkButtonStyle {

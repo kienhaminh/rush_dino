@@ -1,6 +1,5 @@
 import AppKit
 import RushDinoCore
-import SceneKit
 import SwiftUI
 
 /// Renders every workspace page, the seeded scenes and the control gallery, dark and light,
@@ -11,19 +10,17 @@ func renderPages() throws {
     let output = URL(fileURLWithPath: directory, isDirectory: true)
     let telegramMetricsFixture = try channelMetricsScreenshotReport()
     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-    try renderPagePanelBoundaries(output)
-    try renderIconCatalog(output)
-    try renderReviewStates(output)
-    let pages: [(String, Selection, Bool)] = Destination.sections.map { ($0.rawValue, .workspace($0), false) }
-        + [("settings", .settings, false), ("telegram", .telegramChannel, false),
-           ("master-switch-off", .workspace(.plans), true)]
+    let pages: [(String, Selection, Bool, SettingsSection)] = Destination.sections.map { ($0.rawValue, .workspace($0), false, .general) }
+        + SettingsSection.allCases.map { ("settings-\($0.rawValue)", .settings, false, $0) }
+        + [("telegram", .telegramChannel, false, .general), ("master-switch-off", .workspace(.plans), true, .general)]
     for scheme in PageScheme.all {
-        for (name, selection, masterOff) in pages {
+        for (name, selection, masterOff, section) in pages {
             let store = AppStore()
             store.launching = false
             store.selection = selection
+            store.settingsSection = section
             if selection == .settings || selection == .telegramChannel {
-                store.workspaceSidebarVisible = true
+                store.agentChatVisible = false
                 store.settings = SettingsData(
                     config: try JSONDecoder().decode(JSONValue.self, from: Data(#"{"telegram":{"enabled":false,"allowed_user_ids":[],"allowed_group_ids":[],"group_response_mode":"selective","group_cooldown_secs":60}}"#.utf8)),
                     credentials: .object([:])
@@ -46,14 +43,31 @@ func renderPages() throws {
         try snapshot(ControlsGallery().environment(\.colorScheme, scheme.colorScheme), appearance: scheme.appearance, size: nil,
                      to: output.appendingPathComponent("controls-\(scheme.name).png"))
     }
-    try renderSidebarRouting(output)
-    try renderResponsiveSidebarMatrix(output)
     try renderSeededScenes(output)
+    try renderLabScenes(output)
+    try renderWorkspaceScenes(output)
+    try renderOpsScenes(output)
+    try renderDinoScenes(output)
     try renderLaunch(output)
     print("smoke: page screenshots \(directory)")
 }
 
-private let pageSize = NSSize(width: 1180, height: 780)
+/// The trace popup on the smoke's own trace, to `RUSHDINO_PAGES_ARTIFACT_DIR`.
+@MainActor
+func renderTracePanel(_ browser: TraceBrowser) throws {
+    guard let directory = ProcessInfo.processInfo.environment["RUSHDINO_PAGES_ARTIFACT_DIR"] else { return }
+    let output = URL(fileURLWithPath: directory, isDirectory: true)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    for scheme in PageScheme.all {
+        try snapshot(
+            TracePanel(browser: browser, close: {}).controlKit().environment(\.colorScheme, scheme.colorScheme),
+            appearance: scheme.appearance, size: NSSize(width: 1240, height: 760),
+            to: output.appendingPathComponent("trace-panel-\(scheme.name).png")
+        )
+    }
+}
+
+private let pageSize = NSSize(width: 1180, height: 720)
 
 private struct PageScheme {
     let name: String
@@ -76,13 +90,40 @@ private func renderSeededScenes(_ output: URL) throws {
     defer { defaults.removePersistentDomain(forName: suite) }
     defaults.set(HerdViewMode.grid.rawValue, forKey: HerdViewMode.storageKey)
 
-    let chat = try seededChat()
-    chat.commandApprovals = [try SeedFixtures.commandApproval()]
     let idle = try seededChat()
     let masterOff = try seededChat()
-    masterOff.commandApprovals = [try SeedFixtures.commandApproval()]
-    masterOff.approvalQueue = [try SeedFixtures.toolApproval()]
     masterOff.killSwitch = KillSwitchState(engaged: true, changedBy: "operator:desktop", changedAt: "2026-09-28T09:15:00Z")
+
+    let working = try seededChat()
+    let liveSteps = [
+        ChatMessage(role: .tool, content: "", id: "live-1", liveStep: ToolStep(id: "live-1", name: "read", arguments: .object(["path": .string("release-candidate/notes.md")]), state: .done)),
+        ChatMessage(role: .tool, content: "", id: "live-2", liveStep: ToolStep(id: "live-2", name: "exec.process", arguments: .object(["command": .string("cargo test --workspace")]), state: .running)),
+    ]
+    working.messages.removeLast()
+    working.messages.append(ChatMessage(role: .assistant, content: "", id: "a3"))
+    working.messages.append(contentsOf: liveSteps)
+    working.isSending = true
+    working.streamingMessageId = "live-2"
+    working.streamingStartedAt = Date().addingTimeInterval(-14)
+
+    let stopped = try seededChat()
+    stopped.stoppedMessageIDs = ["a3"]
+    stopped.messages.removeLast()
+    stopped.messages.append(ChatMessage(role: .assistant, content: "Running `cargo test --workspace` next.", id: "a3"))
+    stopped.messages.append(ChatMessage(role: .tool, content: "", id: "stop-1", liveStep: ToolStep(id: "stop-1", name: "grep", state: .done)))
+
+    let errored = try seededStore()
+    errored.selection = .workspace(.chat)
+    errored.error = AppStore.executionOfflineMessage
+
+    let failed = try seededChat()
+    failed.messages.removeLast(2)
+    failed.messages.append(try SeedFixtures.unansweredUserMessage())
+
+    let dock = try seededStore()
+    dock.selection = .workspace(.automations)
+    dock.messages = try SeedFixtures.messages()
+    dock.agentChatVisible = true
 
     let plans = try seededStore()
     plans.selection = .workspace(.plans)
@@ -93,7 +134,7 @@ private func renderSeededScenes(_ output: URL) throws {
     let herd = try seededStore()
     herd.selection = .workspace(.agents)
     herd.agents = try SeedFixtures.agents()
-    herd.workspaceSidebarVisible = true
+    herd.agentChatVisible = true
     herd.messages = try SeedFixtures.messages()
     herd.composerText = SeedFixtures.composerText
 
@@ -124,27 +165,30 @@ private func renderSeededScenes(_ output: URL) throws {
     )
     let telegramFull = try seededStore()
     telegramFull.selection = .telegramChannel
-    telegramFull.workspaceSidebarVisible = true
+    telegramFull.agentChatVisible = false
     telegramFull.settings = telegram.settings
 
-    let graphFacts = try JSONDecoder().decode([BrainFact].self, from: Data(#"""
-    [
-      {"id":"graph-1","subject":"RushDino","predicate":"has_project","object":"Website","confidence":0.98,"support_count":3,"last_seen_at":"2026-10-02T09:00:00Z","evidence":["Website belongs to RushDino."]},
-      {"id":"graph-2","subject":"Website","predicate":"uses","object":"SwiftUI","confidence":0.62,"support_count":1,"last_seen_at":"2026-10-02T09:00:00Z","evidence":["Unconfirmed technology choice."]},
-      {"id":"graph-3","subject":"RushDino","predicate":"uses","object":"SwiftUI","confidence":0.99,"support_count":5,"last_seen_at":"2026-10-02T09:00:00Z","evidence":["The native app uses SwiftUI."]}
-    ]
-    """#.utf8))
-    let graphView = KnowledgeGraphView(facts: graphFacts, selectedFactID: "graph-1", onSelectFact: { _ in })
-    let scenes: [(String, PageScheme, AnyView, NSSize)] = [
-        ("knowledge-graph", .light, AnyView(graphView), pageSize),
-        ("knowledge-graph", .dark, AnyView(graphView), pageSize),
-        ("brain-facts-panel", .light, AnyView(BrainView(store: idle, section: .constant(.graph))), pageSize),
-        ("chat-approval", .light, AnyView(RootView(store: chat)), pageSize),
+    let projectScenes: [(String, PageScheme, AnyView, NSSize)] = try ProjectTab.allCases.flatMap { tab in
+        try [PageScheme.light, .dark].map { scheme in
+            (
+                "project-\(tab.rawValue.lowercased())", scheme,
+                AnyView(RootView(store: try ProjectFixtures.store()).environment(\.projectPreviewTab, tab)),
+                pageSize
+            )
+        }
+    }
+
+    let scenes: [(String, PageScheme, AnyView, NSSize)] = projectScenes + [
         ("plans-running", .light, AnyView(RootView(store: plans)), pageSize),
         ("herd-docked-chat", .dark, AnyView(RootView(store: herd).defaultAppStorage(defaults)), pageSize),
         ("agent-editor", .light, AnyView(editorView), NSSize(width: 940, height: 1080)),
         ("chat-master-switch-off", .dark, AnyView(RootView(store: masterOff)), pageSize),
         ("chat-idle", .dark, AnyView(RootView(store: idle)), pageSize),
+        ("chat-working", .light, AnyView(RootView(store: working)), pageSize),
+        ("chat-stopped", .dark, AnyView(RootView(store: stopped)), pageSize),
+        ("chat-failed", .light, AnyView(RootView(store: failed)), pageSize),
+        ("chat-error", .light, AnyView(RootView(store: errored)), pageSize),
+        ("dock-open", .light, AnyView(RootView(store: dock)), pageSize),
         ("telegram-docked-chat", .light, AnyView(
             RootView(store: telegram).environment(\.telegramMetricsFixture, telegramMetricsFixture)
         ), pageSize),
@@ -207,7 +251,7 @@ private func renderLaunch(_ output: URL) throws {
     }
 }
 
-private func channelMetricsScreenshotReport() throws -> ChannelMetricsResponse {
+func channelMetricsScreenshotReport() throws -> ChannelMetricsResponse {
     func totals(
         received: Int,
         replies: Int,
@@ -321,7 +365,7 @@ private func channelMetricsScreenshotReport() throws -> ChannelMetricsResponse {
 }
 
 @MainActor
-private func seededStore() throws -> AppStore {
+func seededStore() throws -> AppStore {
     let store = AppStore()
     store.launching = false
     store.booted = true
@@ -331,7 +375,7 @@ private func seededStore() throws -> AppStore {
 }
 
 @MainActor
-private func seededChat() throws -> AppStore {
+func seededChat() throws -> AppStore {
     let store = try seededStore()
     store.selection = .workspace(.chat)
     store.messages = try SeedFixtures.messages()
@@ -346,15 +390,11 @@ func snapshot(_ root: some View, appearance: NSAppearance.Name, size: NSSize?, s
     let frame = NSRect(origin: .zero, size: size ?? view.fittingSize)
     view.sizingOptions = []
     let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    defer { window.close() }
     window.appearance = NSAppearance(named: appearance)
     window.contentView = view
     view.layoutSubtreeIfNeeded()
     RunLoop.main.run(until: Date().addingTimeInterval(0.05))
     window.displayIfNeeded()
-    let sceneCaptures = captureSceneViews(in: view)
-    defer { sceneCaptures.forEach { $0.removeFromSuperview() } }
     guard let bitmap = NSBitmapImageRep(
         bitmapDataPlanes: nil,
         pixelsWide: Int(view.bounds.width * scale),
@@ -375,598 +415,4 @@ func snapshot(_ root: some View, appearance: NSAppearance.Name, size: NSSize?, s
         throw APIError(message: "pages: could not encode \(url.lastPathComponent)")
     }
     try png.write(to: url)
-}
-
-@MainActor
-private func captureSceneViews(in view: NSView) -> [NSImageView] {
-    if let scene = view as? SCNView {
-        let capture = NSImageView(frame: scene.bounds)
-        capture.image = scene.snapshot()
-        capture.imageScaling = .scaleAxesIndependently
-        scene.addSubview(capture)
-        return [capture]
-    }
-    return view.subviews.flatMap { captureSceneViews(in: $0) }
-}
-
-@MainActor
-private func renderSidebarRouting(_ output: URL) throws {
-    let store = AppStore()
-    store.launching = false
-    store.booted = true
-    store.messages = try SeedFixtures.messages()
-    store.composerText = "Keep this Main Agent draft"
-    let history = store.messages
-    let socket = store.socket
-    let main = store.selectedConversationID
-    let selections = Destination.sections.map { Selection.workspace($0) } + [.telegramChannel, .telegramConversation("source-history"), .project("sidebar-project")]
-    var exercised: [String] = []
-    for selection in selections {
-        store.selection = selection
-        guard store.hasWorkspaceSelection, store.workspaceSidebarVisible else {
-            throw APIError(message: "sidebar routing: selecting a menu did not open the existing panel")
-        }
-        let root = RootView(store: store).environment(\.colorScheme, .dark)
-        try snapshot(root, appearance: .darkAqua, size: pageSize,
-                     to: output.appendingPathComponent("routing-\(exercised.count).png"))
-        guard store.messages == history, store.composerText == "Keep this Main Agent draft",
-              store.selectedConversationID == main, store.socket === socket else {
-            throw APIError(message: "sidebar routing: menu navigation changed Main chat")
-        }
-        store.toggleRightSidebar()
-        guard !store.workspaceSidebarVisible else { throw APIError(message: "sidebar routing: close failed") }
-        store.selection = selection
-        guard store.workspaceSidebarVisible else { throw APIError(message: "sidebar routing: same menu did not reopen") }
-        store.floatingChatExpanded = true
-        guard store.floatingChatExpanded, store.sidebarVisible else {
-            throw APIError(message: "sidebar routing: expansion hid left navigation")
-        }
-        try snapshot(RootView(store: store).environment(\.colorScheme, .dark), appearance: .darkAqua,
-                     size: pageSize, to: output.appendingPathComponent("routing-expanded-\(exercised.count).png"))
-        store.revealMainChat()
-        guard store.floatingChatExpanded, store.selection == selection,
-              store.messages == history, store.composerText == "Keep this Main Agent draft",
-              store.selectedConversationID == main, store.socket === socket else {
-            throw APIError(message: "sidebar routing: floating chat lost Main conversation")
-        }
-        store.openSettings()
-        guard store.isShowingSettings, !store.hasWorkspaceSelection else {
-            throw APIError(message: "settings screen: Settings did not leave the right panel")
-        }
-        store.toggleRightSidebar()
-        guard store.isShowingSettings else { throw APIError(message: "settings screen: panel toggle left Settings") }
-        store.closeSettings()
-        guard store.selection == selection, store.floatingChatExpanded,
-              store.messages == history, store.composerText == "Keep this Main Agent draft",
-              store.selectedConversationID == main, store.socket === socket else {
-            throw APIError(message: "settings screen: returning lost the workspace or Main chat")
-        }
-        store.floatingChatExpanded = false
-        guard !store.floatingChatExpanded, store.workspaceSidebarVisible, store.selection == selection else {
-            throw APIError(message: "sidebar routing: restore changed the selected menu")
-        }
-        exercised.append(String(describing: selection))
-    }
-    store.openSettings()
-    store.settings = SettingsData(config: .object([:]), credentials: .object([:]))
-    store.codingAgents = []
-    try snapshot(RootView(store: store).environment(\.colorScheme, .dark), appearance: .darkAqua,
-                 size: pageSize, to: output.appendingPathComponent("settings-dedicated-screen.png"))
-    try snapshot(RootView(store: store).environment(\.colorScheme, .light), appearance: .aqua,
-                 size: NSSize(width: 900, height: 620), to: output.appendingPathComponent("settings-dedicated-small.png"))
-    store.closeSettings()
-    store.openMainChat()
-    store.openSettings()
-    store.openSettings()
-    store.closeSettings()
-    guard !store.isShowingSettings, !store.hasWorkspaceSelection,
-          store.messages == history, store.composerText == "Keep this Main Agent draft" else {
-        throw APIError(message: "settings screen: repeated Settings navigation lost the Main view")
-    }
-    store.selection = .workspace(.brain)
-    store.floatingChatExpanded.toggle()
-    try snapshot(RootView(store: store).environment(\.colorScheme, .dark), appearance: .darkAqua,
-                 size: NSSize(width: 900, height: 620), to: output.appendingPathComponent("routing-brain-small.png"))
-    store.floatingChatExpanded.toggle()
-    store.selection = .workspace(.plans)
-    try snapshot(RootView(store: store).environment(\.colorScheme, .dark), appearance: .darkAqua,
-                 size: NSSize(width: 900, height: 620), to: output.appendingPathComponent("routing-small-window.png"))
-    store.floatingChatExpanded.toggle()
-    store.floatingChatExpanded = true
-    try snapshot(RootView(store: store).environment(\.colorScheme, .dark), appearance: .darkAqua,
-                 size: NSSize(width: 900, height: 620), to: output.appendingPathComponent("routing-expanded-small.png"))
-    store.sidebarVisible = false
-    try snapshot(RootView(store: store).environment(\.colorScheme, .light), appearance: .aqua,
-                 size: pageSize, to: output.appendingPathComponent("routing-expanded-hidden-nav.png"))
-    store.toggleRightSidebar()
-    store.sidebarVisible = true
-    store.showDecisions()
-    guard !store.hasWorkspaceSelection, store.decisionsVisible, store.messages == history,
-          store.composerText == "Keep this Main Agent draft" else {
-        throw APIError(message: "sidebar routing: Decisions changed Main chat")
-    }
-    try JSONSerialization.data(withJSONObject: ["menus": exercised, "sameMainConversation": true,
-        "historyPreserved": true, "draftPreserved": true, "closeAndReopen": true, "decisionsAccessible": true, "expandAndRestore": true, "floatingMainChat": true, "leftNavigationPreserved": true, "dedicatedSettingsScreen": true, "settingsReturnPreservesWorkspace": true],
-        options: [.prettyPrinted, .sortedKeys]).write(to: output.appendingPathComponent("sidebar-routing.json"))
-}
-
-@MainActor
-private func renderResponsiveSidebarMatrix(_ output: URL) throws {
-    let menus: [(name: String, title: String, selection: Selection)] = [
-        ("plans", "Plans", .workspace(.plans)),
-        ("automations", "Automations", .workspace(.automations)),
-        ("project", "Project", .project("responsive-project")),
-        ("metrics", "Metrics", .workspace(.metrics)),
-        ("machine", "Machine", .workspace(.machine)),
-        ("herd", "The Herd", .workspace(.agents)),
-        ("brain", "Brain", .workspace(.brain)),
-        ("experiments", "Experiments", .workspace(.experiments)),
-    ]
-    let windowWidths: [CGFloat] = [900, 1180, 1600]
-    var screenshots: [[String: Any]] = []
-
-    for menu in menus {
-        for windowWidth in windowWidths {
-            for expanded in [false, true] {
-                let store = try responsiveStore(for: menu.name, selection: menu.selection)
-                if expanded { store.floatingChatExpanded.toggle() }
-                guard store.selection == menu.selection, store.hasWorkspaceSelection,
-                      store.workspaceSidebarVisible, store.floatingChatExpanded == expanded,
-                      store.sidebarVisible else {
-                    throw APIError(message: "responsive sidebar: menu routing or expansion failed for \(menu.title)")
-                }
-                if menu.name == "metrics" {
-                    guard store.metricsReport?.timeline.count == 7, store.metricsReport?.models.count == 2 else {
-                        throw APIError(message: "responsive sidebar: Metrics report fixture is incomplete")
-                    }
-                } else if menu.name == "experiments" {
-                    guard store.experiments.selectedID == "responsive-experiment",
-                          store.experiments.view?.activeVariants.count == 2 else {
-                        throw APIError(message: "responsive sidebar: selected Experiment fixture is incomplete")
-                    }
-                }
-                let history = store.messages
-                let draft = store.composerText
-                let mainConversation = store.selectedConversationID
-                let socket = store.socket
-                for scheme in PageScheme.all {
-                    let filename = "responsive-\(menu.name)-\(Int(windowWidth))-\(expanded ? "expanded" : "normal")-\(scheme.name).png"
-                    let root = RootView(store: store)
-                        .environment(\.colorScheme, scheme.colorScheme)
-                        .transaction { transaction in
-                            transaction.animation = nil
-                            transaction.disablesAnimations = true
-                        }
-                    try snapshot(
-                        root,
-                        appearance: scheme.appearance,
-                        size: NSSize(width: windowWidth, height: 720),
-                        to: output.appendingPathComponent(filename)
-                    )
-                    guard store.selection == menu.selection, store.workspaceSidebarVisible,
-                          store.floatingChatExpanded == expanded, store.sidebarVisible,
-                          store.messages == history, store.composerText == draft,
-                          store.selectedConversationID == mainConversation, store.socket === socket else {
-                        throw APIError(message: "responsive sidebar: screenshot rendering changed Main chat or menu state for \(menu.title)")
-                    }
-                    screenshots.append([
-                        "menu": menu.name,
-                        "title": menu.title,
-                        "windowWidth": Int(windowWidth),
-                        "chatState": expanded ? "expanded" : "collapsed",
-                        "appearance": scheme.name,
-                        "screenshot": filename,
-                        "sameMainConversation": true,
-                        "historyPreserved": true,
-                        "draftPreserved": true,
-                        "leftNavigationVisible": true,
-                    ])
-                }
-            }
-        }
-    }
-
-    let activeResponseResize = try renderActiveResponseResize(output)
-    let compactPanelScreenshots = try renderCompactPanelScreenshots(output)
-
-    let artifact: [String: Any] = [
-        "schemaVersion": 1,
-        "windowWidths": windowWidths.map { Int($0) },
-        "leftNavigationWidth": 236,
-        "menus": menus.map { ["id": $0.name, "title": $0.title] },
-        "screenshots": screenshots,
-        "assertions": [
-            "selectedMenuOpensWorkspace",
-            "workspaceWithCollapsedAndExpandedChatAtThreeWindowWidths",
-            "sameMainConversationHistoryAndDraftSurviveRendering",
-            "leftNavigationRemainsVisibleWhenExpanded",
-            "metricsReportExercisesChartsAndSummaryHeader",
-            "selectedExperimentExercisesVariantDetailAndRunPanel",
-            "activeResponseRemainsExpandedAcrossWindowResize",
-            "selectedPagesAdaptToA420PointRightPanel",
-        ],
-        "seededContent": [
-            "metrics": "Seven daily buckets across two models and three tools.",
-            "experiments": "One selected Experiment with two active Variants and the Run an input panel.",
-        ],
-        "activeResponseResize": activeResponseResize,
-        "compactPanelScreenshots": compactPanelScreenshots,
-        "nativeReviewChecks": [
-            "At 900 points, confirm Main Agent floats over the selected page and the right panel remains usable.",
-            "At 1180 points, confirm the selected page fills the content panel and chat floats above it.",
-            "At 1600 points, confirm the selected content remains readable across the full panel.",
-            "Across normal and expanded captures, confirm the right panel never covers the left navigation.",
-            "During the 1600-to-900 active-response capture, confirm Main Agent stays expanded over Automations.",
-            "At 420 points of right-panel content, confirm Metrics, Machine, Project, Plans, Experiments, and Brain remain usable.",
-            "Resize the live app through these widths and confirm controls remain reachable without horizontal scrolling.",
-        ],
-    ]
-    try JSONSerialization.data(withJSONObject: artifact, options: [.prettyPrinted, .sortedKeys])
-        .write(to: output.appendingPathComponent("responsive-sidebar-matrix.json"))
-}
-
-@MainActor
-private func renderCompactPanelScreenshots(_ output: URL) throws -> [[String: Any]] {
-    let menus: [(name: String, title: String, selection: Selection)] = [
-        ("metrics", "Metrics", .workspace(.metrics)),
-        ("machine", "Machine", .workspace(.machine)),
-        ("project", "Project", .project("responsive-project")),
-        ("plans", "Plans", .workspace(.plans)),
-        ("experiments", "Experiments", .workspace(.experiments)),
-        ("brain", "Brain", .workspace(.brain)),
-    ]
-    var captures: [[String: Any]] = []
-    for menu in menus {
-        let store = try responsiveStore(for: menu.name, selection: menu.selection)
-        let history = store.messages
-        let draft = store.composerText
-        let conversation = store.selectedConversationID
-        let brainSection = Binding.constant(BrainSection.memory)
-        let panel = MainAgentChatPanel(
-            store: store,
-            brainSection: brainSection,
-            floatingChat: false
-        ) {
-            responsivePanelContent(for: menu.name, store: store, brainSection: brainSection)
-        }
-        .environment(\.colorScheme, .dark)
-        .transaction { transaction in
-            transaction.animation = nil
-            transaction.disablesAnimations = true
-        }
-        let filename = "responsive-compact-panel-\(menu.name)-420.png"
-        try snapshot(panel, appearance: .darkAqua, size: NSSize(width: 420, height: 720),
-                     to: output.appendingPathComponent(filename))
-        guard store.selection == menu.selection, store.workspaceSidebarVisible,
-              store.messages == history, store.composerText == draft,
-              store.selectedConversationID == conversation else {
-            throw APIError(message: "responsive sidebar: 420pt panel changed state for \(menu.title)")
-        }
-        captures.append([
-            "menu": menu.name,
-            "title": menu.title,
-            "contentWidth": 420,
-            "screenshot": filename,
-            "selectionPreserved": true,
-            "mainHistoryAndDraftPreserved": true,
-        ])
-    }
-    return captures
-}
-
-@MainActor
-@ViewBuilder
-private func responsivePanelContent(
-    for menu: String,
-    store: AppStore,
-    brainSection: Binding<BrainSection>
-) -> some View {
-    switch menu {
-    case "metrics": MetricsView(store: store)
-    case "machine": MachineView(store: store)
-    case "project": ProjectWorkspaceView(store: store, projectID: "responsive-project")
-    case "plans": PlansView(store: store)
-    case "experiments": ExperimentsView(store: store)
-    case "brain": BrainView(store: store, section: brainSection)
-    default: EmptyView()
-    }
-}
-
-@MainActor
-private func renderActiveResponseResize(_ output: URL) throws -> [String: Any] {
-    let store = try responsiveStore(for: "automations", selection: .workspace(.automations))
-    let mainHistory = store.messages
-    let mainDraft = store.composerText
-    let mainConversation = store.selectedConversationID
-    let socket = store.socket
-    let wideWidth: CGFloat = 1600
-    let narrowWidth: CGFloat = 900
-    let windowHeight: CGFloat = 720
-    guard !store.floatingChatExpanded else {
-        throw APIError(message: "responsive resize: chat did not start collapsed")
-    }
-
-    let observation = ResponsiveResizeObservation()
-    let root = RootView(store: store)
-        .environment(\.colorScheme, .dark)
-        .background {
-            GeometryReader { geometry in
-                Color.clear
-                    .onGeometryChange(for: CGSize.self) { $0.size } action: { observation.size = $0 }
-            }
-        }
-        .overlay {
-            ResponsiveSendingProbe(store: store, observation: observation)
-                .frame(width: 0, height: 0)
-        }
-        .transaction { transaction in
-            transaction.animation = nil
-            transaction.disablesAnimations = true
-        }
-    let hosted = NSHostingView(rootView: root)
-    hosted.sizingOptions = []
-    let window = NSWindow(
-        contentRect: NSRect(x: 0, y: 0, width: wideWidth, height: windowHeight),
-        styleMask: .borderless,
-        backing: .buffered,
-        defer: false
-    )
-    window.isReleasedWhenClosed = false
-    defer { window.close() }
-    window.appearance = NSAppearance(named: .darkAqua)
-    window.contentView = hosted
-    try waitForResponsiveLayout(window, hosted: hosted, context: "wide layout") {
-        observation.size.map { abs($0.width - wideWidth) < 1 && abs($0.height - windowHeight) < 1 } == true
-    }
-    guard !store.floatingChatExpanded else {
-        throw APIError(message: "responsive resize: idle chat expanded unexpectedly")
-    }
-
-    store.isSending = true
-    try waitForResponsiveLayout(window, hosted: hosted, context: "active response while wide") {
-        observation.sending == true && store.floatingChatExpanded
-    }
-
-    window.setContentSize(NSSize(width: narrowWidth, height: windowHeight))
-    try waitForResponsiveLayout(window, hosted: hosted, context: "active response after resize") {
-        observation.size.map { abs($0.width - narrowWidth) < 1 && abs($0.height - windowHeight) < 1 } == true
-            && store.floatingChatExpanded
-    }
-    guard store.selection == .workspace(.automations), store.isSending,
-          store.workspaceSidebarVisible, store.sidebarVisible,
-          store.messages == mainHistory, store.composerText == mainDraft,
-          store.selectedConversationID == mainConversation, store.socket === socket else {
-        throw APIError(message: "responsive resize: floating Main chat lost the selected menu or active conversation")
-    }
-
-    let screenshot = "responsive-active-response-1600-to-900.png"
-    try captureHostedView(hosted, to: output.appendingPathComponent(screenshot))
-    return [
-        "transition": "1600pt-to-900pt-floating",
-        "menu": "automations",
-        "sameWindowAndHostedView": true,
-        "sendingExpandsChat": true,
-        "chatExpandedAfterResize": true,
-        "sameMainConversation": true,
-        "historyPreserved": true,
-        "draftPreserved": true,
-        "screenshot": screenshot,
-    ]
-}
-
-@MainActor
-private func waitForResponsiveLayout<Content: View>(
-    _ window: NSWindow,
-    hosted: NSHostingView<Content>,
-    context: String,
-    until condition: () -> Bool
-) throws {
-    let deadline = Date().addingTimeInterval(1.5)
-    while Date() < deadline {
-        hosted.layoutSubtreeIfNeeded()
-        window.displayIfNeeded()
-        if condition() { return }
-        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
-    }
-    throw APIError(message: "responsive resize: timed out waiting for \(context)")
-}
-
-@MainActor
-private func captureHostedView<Content: View>(_ hosted: NSHostingView<Content>, to url: URL) throws {
-    hosted.layoutSubtreeIfNeeded()
-    guard let bitmap = NSBitmapImageRep(
-        bitmapDataPlanes: nil,
-        pixelsWide: Int(hosted.bounds.width),
-        pixelsHigh: Int(hosted.bounds.height),
-        bitsPerSample: 8,
-        samplesPerPixel: 4,
-        hasAlpha: true,
-        isPlanar: false,
-        colorSpaceName: .deviceRGB,
-        bytesPerRow: 0,
-        bitsPerPixel: 0
-    ) else {
-        throw APIError(message: "responsive resize: could not capture \(url.lastPathComponent)")
-    }
-    bitmap.size = hosted.bounds.size
-    hosted.cacheDisplay(in: hosted.bounds, to: bitmap)
-    guard let png = bitmap.representation(using: .png, properties: [:]) else {
-        throw APIError(message: "responsive resize: could not encode \(url.lastPathComponent)")
-    }
-    try png.write(to: url)
-}
-
-@MainActor
-private final class ResponsiveResizeObservation {
-    var size: CGSize?
-    var sending: Bool?
-}
-
-@MainActor
-private struct ResponsiveSendingProbe: View {
-    @Bindable var store: AppStore
-    let observation: ResponsiveResizeObservation
-
-    var body: some View {
-        Color.clear.onChange(of: store.isSending, initial: true) { _, sending in
-            observation.sending = sending
-        }
-    }
-}
-
-@MainActor
-private func responsiveStore(for menu: String, selection: Selection) throws -> AppStore {
-    let store = try seededStore()
-    store.selection = selection
-    store.workspaceSidebarVisible = true
-    store.messages = try SeedFixtures.messages()
-    store.composerText = "Keep this Main Agent draft"
-
-    switch menu {
-    case "plans":
-        store.plans = try SeedFixtures.plans()
-        store.selectedPlanID = SeedFixtures.runningPlanID
-        store.planDetail = try SeedFixtures.planDetail()
-    case "project":
-        let project = try decodeResponsiveFixture(ProjectSummary.self, """
-        {"id":"responsive-project","name":"Responsive Project","description":"A seeded project page for window sizing.","path":"/tmp/responsive-project","planCount":1,"folders":[],"createdAt":"2026-09-28T08:00:00Z","updatedAt":"2026-09-28T09:00:00Z"}
-        """)
-        store.projects = [project]
-        store.projectDetail = ProjectDetail(project: project, plans: try SeedFixtures.plans())
-    case "automations":
-        store.cronJobs = [try decodeResponsiveFixture(CronJob.self, """
-        {"id":"responsive-cron","name":"Weekday release checks","schedule":{"kind":"cron","expr":"0 9 * * 1-5"},"target":{},"enabled":false,"state":"paused","lastError":"The last check needs operator review."}
-        """)]
-    case "metrics":
-        store.metricsReport = try responsiveMetricsReport()
-    case "machine":
-        store.machineStatus = try decodeResponsiveFixture(MachineStatus.self, """
-        {"collectedAt":"2026-09-28T09:00:00Z","host":{"os":"macOS","cores":8,"loadAverage":[2.4,1.8,1.2],"uptimeSecs":86400},"memory":{"totalBytes":17179869184,"usedBytes":9663676416},"disk":{"path":"/","totalBytes":1000000000000,"availableBytes":420000000000},"processes":{"topCpu":[{"pid":101,"name":"rushdino-server","cpuPercent":8.4,"memoryBytes":536870912}],"topMemory":[{"pid":102,"name":"Safari","cpuPercent":1.2,"memoryBytes":1073741824}]},"cleanupTargets":[]}
-        """)
-    case "herd":
-        store.agents = try SeedFixtures.agents()
-        store.selectedAgentID = SeedFixtures.editedAgentID
-    case "experiments":
-        try seedResponsiveExperiment(store.experiments)
-    default:
-        break
-    }
-    return store
-}
-
-private func decodeResponsiveFixture<T: Decodable>(_ type: T.Type, _ source: String) throws -> T {
-    try JSONDecoder().decode(type, from: Data(source.utf8))
-}
-
-private func responsiveMetricsReport() throws -> MetricsResponse {
-    let points: [(bucket: String, calls: Int, prompt: Int, completion: Int, cached: Int, cost: Double)] = [
-        ("2026-09-24", 18, 24_400, 4_600, 8_900, 0.041),
-        ("2026-09-25", 24, 31_200, 5_100, 12_400, 0.052),
-        ("2026-09-26", 15, 19_600, 3_400, 6_800, 0.033),
-        ("2026-09-27", 31, 42_800, 7_900, 20_100, 0.071),
-        ("2026-09-28", 22, 29_100, 4_700, 13_500, 0.049),
-        ("2026-09-29", 27, 36_500, 6_200, 17_300, 0.061),
-        ("2026-09-30", 19, 25_300, 4_100, 11_200, 0.044),
-    ]
-    let timeline = points.map { point in
-        [
-            "bucket": point.bucket,
-            "llmCalls": point.calls,
-            "promptTokens": point.prompt,
-            "completionTokens": point.completion,
-            "cacheReadTokens": point.cached,
-            "costUsd": point.cost,
-            "avgTtftMs": 410.0,
-            "avgLatencyMs": 1_820.0,
-            "runs": max(1, point.calls / 2),
-            "failedRuns": 1,
-            "toolCalls": point.calls / 2,
-            "toolErrors": 1,
-        ] as [String: Any]
-    }
-    let models: [[String: Any]] = [
-        ["provider": "anthropic", "model": "claude-sonnet", "calls": 112, "promptTokens": 148_400,
-         "completionTokens": 25_600, "totalTokens": 174_000, "costUsd": 0.27],
-        ["provider": "openai", "model": "gpt-5-mini", "calls": 44, "promptTokens": 60_500,
-         "completionTokens": 10_400, "totalTokens": 70_900, "costUsd": 0.081],
-    ]
-    let tools: [[String: Any]] = [
-        ["name": "read", "calls": 34, "errors": 0, "avgDurationMs": 18.0],
-        ["name": "grep", "calls": 27, "errors": 2, "avgDurationMs": 42.0],
-        ["name": "write", "calls": 17, "errors": 0, "avgDurationMs": 29.0],
-    ]
-    let payload: [String: Any] = [
-        "range": "7d",
-        "bucketUnit": "day",
-        "since": "2026-09-24T00:00:00Z",
-        "totals": [
-            "conversations": 28,
-            "messages": 164,
-            "llmCalls": 156,
-            "promptTokens": 208_900,
-            "completionTokens": 36_000,
-            "cacheReadTokens": 90_200,
-            "totalTokens": 244_900,
-            "estimatedCostUsd": 0.351,
-            "serviceCostUsd": 0.018,
-            "unpricedServiceRequests": 1,
-            "avgTtftMs": 410.0,
-            "avgLatencyMs": 1_820.0,
-            "runs": 82,
-            "failedRuns": 3,
-            "toolCalls": 78,
-            "toolErrors": 2,
-            "plans": 7,
-            "cronRuns": 12,
-            "logErrors": 2,
-        ],
-        "timeline": timeline,
-        "models": models,
-        "tools": tools,
-        "services": [["service": "web_search", "operation": "search", "requests": 9,
-                       "unpricedRequests": 1, "costUsd": 0.018]] as [[String: Any]],
-        "subscriptions": [],
-        "runStates": [["label": "completed", "count": 79], ["label": "failed", "count": 3]] as [[String: Any]],
-        "runKinds": [["label": "chat", "count": 70], ["label": "plan", "count": 12]] as [[String: Any]],
-        "planStates": [["label": "completed", "count": 5], ["label": "running", "count": 2]] as [[String: Any]],
-        "cronStatuses": [["label": "completed", "count": 10], ["label": "failed", "count": 2]] as [[String: Any]],
-        "logLevels": [["label": "info", "count": 31], ["label": "error", "count": 2]] as [[String: Any]],
-    ]
-    let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
-    return try JSONDecoder().decode(MetricsResponse.self, from: data)
-}
-
-@MainActor
-private func seedResponsiveExperiment(_ model: Experiments) throws {
-    let data = Data(#"""
-    {
-      "id":"responsive-experiment",
-      "name":"Release note prompts",
-      "description":"Compare two prompt variants for a concise release summary.",
-      "createdAt":"2026-09-28T08:00:00Z",
-      "archivedAt":null,
-      "variants":[
-        {
-          "id":"responsive-variant-astra","name":"Astra","digest":"digest-astra","epochId":"epoch-astra",
-          "spec":{"model":{"profileId":"profile-astra","model":"gpt-6-astra"},"prompt":{"agentPrompt":null,"userPreferences":null},"skills":["release-checklist"],"tools":["read","grep","write"],"agents":["software-engineer"],"compaction":{"maxContextTokens":200000,"threshold":0.75,"keepRecent":0.4}},
-          "tokens":{"l1Static":3582,"l2Slow":173,"l3Fast":194,"skillIndex":78,"agentIndex":41,"toolDefinitions":3541,"total":7609},
-          "usedAt":null,"archivedAt":null,"createdAt":"2026-09-28T08:01:00Z"
-        },
-        {
-          "id":"responsive-variant-sol","name":"Sol, concise","digest":"digest-sol","epochId":"epoch-sol",
-          "spec":{"model":{"profileId":"profile-sol","model":"gpt-6-sol"},"prompt":{"agentPrompt":null,"userPreferences":null},"skills":[],"tools":["read","write"],"agents":["software-engineer"],"compaction":{"maxContextTokens":200000,"threshold":0.75,"keepRecent":0.4}},
-          "tokens":{"l1Static":3582,"l2Slow":94,"l3Fast":194,"skillIndex":0,"agentIndex":41,"toolDefinitions":260,"total":4171},
-          "usedAt":null,"archivedAt":null,"createdAt":"2026-09-28T08:02:00Z"
-        }
-      ]
-    }
-    """#.utf8)
-    let view = try JSONDecoder().decode(ExperimentView.self, from: data)
-    let listItem = try JSONDecoder().decode(Experiment.self, from: data)
-    guard view.activeVariants.count == 2, listItem.id == view.id else {
-        throw APIError(message: "responsive sidebar: selected Experiment fixture is incomplete")
-    }
-    model.list = [listItem]
-    model.selectedID = view.id
-    model.view = view
 }

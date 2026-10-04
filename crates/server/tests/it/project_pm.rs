@@ -14,14 +14,105 @@ use crate::support::tool_llm::ToolHarness;
 
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
+use sqlx::SqlitePool;
+use std::path::PathBuf;
 
-use crate::support::project_evidence::{
-    assert_pm_state, nonempty_string, wait_for_project_results, Evidence,
-};
+use crate::support::signed::Signed;
+
+struct Evidence {
+    events: Vec<Value>,
+    dir: PathBuf,
+    test: &'static str,
+}
+
+impl Evidence {
+    fn new(test: &'static str) -> Self {
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("project_pm");
+        let dir = dir.join(test);
+        std::fs::create_dir_all(&dir).expect("evidence directory");
+        Self {
+            events: Vec::new(),
+            dir,
+            test,
+        }
+    }
+
+    fn record(&mut self, case: &str, detail: Value) {
+        self.events.push(json!({"case": case, "detail": detail}));
+        self.persist();
+    }
+
+    fn persist(&self) {
+        let artifact = json!({
+            "test": self.test,
+            "model": "recorded OpenAI-compatible stream; no live inference",
+            "runtimeHome": "disposable tempdir",
+            "events": self.events,
+            "replay": "cargo test -p rushdino-server --test it project_pm:: -- --nocapture"
+        });
+        std::fs::write(
+            self.dir.join("evidence.json"),
+            serde_json::to_vec_pretty(&artifact).expect("serialize evidence"),
+        )
+        .expect("write evidence");
+    }
+
+    async fn snapshot(&self, pool: &SqlitePool) {
+        let path = self.dir.join("runtime.sqlite");
+        if path.exists() {
+            std::fs::remove_file(&path).expect("remove prior database artifact");
+        }
+        sqlx::query("VACUUM INTO ?1")
+            .bind(path.to_string_lossy().as_ref())
+            .execute(pool)
+            .await
+            .expect("write database artifact");
+        self.persist();
+    }
+}
+
+fn nonempty_string(value: &Value, field: &str) -> String {
+    value[field]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| panic!("{field} must be a nonempty string: {value}"))
+        .to_owned()
+}
+
+fn assert_pm_state(value: &Value, field: &str) {
+    assert!(
+        matches!(
+            value[field].as_str(),
+            Some("pending" | "initializing" | "ready" | "failed")
+        ),
+        "{field} must be a documented PM state: {value}"
+    );
+}
+
+async fn wait_for_project_results(api: &Signed, run_ids: &[String]) -> Value {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let main = api.get("/api/conversations/desktop").await;
+            let messages = main["messages"].as_array().expect("Main messages");
+            let delivered = run_ids.iter().all(|run_id| {
+                messages.iter().any(|message| {
+                    message["id"] == format!("project-result-{run_id}")
+                        && message["role"] == "assistant"
+                })
+            });
+            if delivered {
+                return main;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("Project result receipt published after terminal run")
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn project_lifecycle_and_request_delivery_are_durable() {
-    let mut evidence = Evidence::new("lifecycle", "project_pm::");
+    let mut evidence = Evidence::new("lifecycle");
     let home = tempfile::tempdir().expect("disposable home");
     let h = ToolHarness::start(home.path(), |_| {}).await;
 
@@ -426,7 +517,7 @@ async fn project_lifecycle_and_request_delivery_are_durable() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_interrupted_project_request_recovers_after_server_restart() {
-    let mut evidence = Evidence::new("restart_inflight", "project_pm::");
+    let mut evidence = Evidence::new("restart_inflight");
     let home = tempfile::tempdir().expect("disposable home");
     let h = ToolHarness::start(home.path(), |_| {}).await;
     let (project_id, pm_agent_id) = h.create_project("Restart").await;
@@ -510,7 +601,7 @@ async fn an_interrupted_project_request_recovers_after_server_restart() {
     );
     assert_eq!(replayed_calls, 1, "interrupted request should resume once");
 
-    let main = wait_for_project_results(&reopened.api, &[run_id.clone()]).await;
+    let main = wait_for_project_results(&reopened.api, std::slice::from_ref(&run_id)).await;
     let result_id = format!("project-result-{run_id}");
     let results: Vec<&Value> = main["messages"]
         .as_array()
@@ -534,7 +625,7 @@ async fn an_interrupted_project_request_recovers_after_server_restart() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn interrupted_tool_effects_are_not_blindly_replayed() {
-    let mut evidence = Evidence::new("restart_tool_checkpoint", "project_pm::");
+    let mut evidence = Evidence::new("restart_tool_checkpoint");
     let home = tempfile::tempdir().expect("disposable home");
     let h = ToolHarness::start(home.path(), |_| {}).await;
     let (project, pm) = h.create_project("Checkpoint").await;
@@ -650,7 +741,7 @@ async fn interrupted_tool_effects_are_not_blindly_replayed() {
             .await
             .expect("durable input");
     assert_eq!(inputs, 1);
-    let main = wait_for_project_results(&reopened.api, &[run_id.clone()]).await;
+    let main = wait_for_project_results(&reopened.api, std::slice::from_ref(&run_id)).await;
     let delivered = main["messages"]
         .as_array()
         .unwrap()
@@ -696,18 +787,26 @@ async fn interrupted_tool_effects_are_not_blindly_replayed() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn project_pm_team_membership_stays_with_its_project() {
-    let mut evidence = Evidence::new("team_scope", "project_pm::");
+    let mut evidence = Evidence::new("team_scope");
     let home = tempfile::tempdir().expect("disposable home");
     let h = ToolHarness::start(home.path(), |_| {}).await;
     let (alpha, pm_alpha) = h.create_project("Alpha Team").await;
     let (beta, pm_beta) = h.create_project("Beta Team").await;
     let specialist_name = "alpha-spec-writer";
+    let pm_file =
+        std::fs::read_to_string(home.path().join("agents").join(format!("{pm_alpha}.md")))
+            .expect("the PM template");
+    assert!(
+        pm_file.contains("temperament: eager\n") && pm_file.contains("You are Rex"),
+        "a Project PM is Rex: {pm_file}"
+    );
     let spec_writer = json!({
         "name": specialist_name,
         "description": "Writes Project specs",
         "system_prompt": "Write and review Project specs.",
         "tools": "read, agent_inbox",
-        "inbox_enabled": true
+        "inbox_enabled": true,
+        "temperament": "diligent"
     });
 
     let missing_role = h.tool(&pm_alpha, "spawn_agents", spec_writer.clone()).await;
@@ -816,6 +915,7 @@ async fn project_pm_team_membership_stays_with_its_project() {
     evidence.record("team.main_role_refused", json!(main_role));
     assert!(main_role.contains("role is only used"), "{main_role}");
 
+    let main_before_assignment = h.api.get("/api/conversations/desktop").await;
     let assigned = h
         .api
         .post(
@@ -824,7 +924,11 @@ async fn project_pm_team_membership_stays_with_its_project() {
         )
         .await;
     assert_eq!(assigned["agentId"], pm_alpha);
-    assert_eq!(assigned["conversationId"], "desktop");
+    let assigned_origin = nonempty_string(&assigned, "conversationId");
+    assert_ne!(
+        assigned_origin, "desktop",
+        "Project-owned assignment must use its background origin"
+    );
     let assigned_run = nonempty_string(&assigned, "assignmentId");
     let coordinated = h
         .api
@@ -833,7 +937,63 @@ async fn project_pm_team_membership_stays_with_its_project() {
         ))
         .await;
     assert_eq!(coordinated["state"], "completed", "{coordinated}");
-    wait_for_project_results(&h.api, &[assigned_run]).await;
+    let background_runs = h.api.get("/api/background-runs").await;
+    let assignment_run = background_runs["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|item| item["id"] == assigned_run))
+        .unwrap_or_else(|| {
+            panic!("Project-owned assignment missing from background runs: {background_runs}")
+        });
+    assert_eq!(
+        assignment_run["sessionId"], assigned_origin,
+        "assignment origin must be the returned background session"
+    );
+    assert_eq!(
+        assignment_run["conversationId"], pm_alpha,
+        "Project work stays in its PM transcript"
+    );
+    let assigned_output = nonempty_string(&coordinated, "outputText");
+    let assignment_history = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let history = h
+                .api
+                .get(&format!("/api/conversations/{assigned_origin}"))
+                .await;
+            if history["messages"].as_array().is_some_and(|messages| {
+                messages.iter().any(|message| {
+                    message["role"] == "assistant"
+                        && message["content"]
+                            .as_str()
+                            .is_some_and(|content| content.contains(&assigned_output))
+                })
+            }) {
+                break history;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("Project assignment result published to its background origin");
+    let published_results = assignment_history["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| {
+            message["role"] == "assistant"
+                && message["content"]
+                    .as_str()
+                    .is_some_and(|content| content.contains(&assigned_output))
+        })
+        .count();
+    assert_eq!(
+        published_results, 1,
+        "Project assignment result should be published once: {assignment_history}"
+    );
+    let main_after_assignment = h.api.get("/api/conversations/desktop").await;
+    assert_eq!(
+        main_after_assignment["messages"], main_before_assignment["messages"],
+        "Project-owned assignment changed Main history"
+    );
     evidence.record("team.operator_assignment_uses_pm", assigned);
 
     let before: i64 = sqlx::query_scalar(
@@ -947,7 +1107,7 @@ async fn project_pm_team_membership_stays_with_its_project() {
 async fn main_context_keeps_tool_pairs_when_project_results_interleave() {
     let home = tempfile::tempdir().expect("home");
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    let mut evidence = Evidence::new("main_interleaved_results", "project_pm::");
+    let mut evidence = Evidence::new("main_interleaved_results");
     for title in ["Main", "Another desktop request"] {
         let created = h
             .api

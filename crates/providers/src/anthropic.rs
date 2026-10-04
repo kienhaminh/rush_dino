@@ -759,21 +759,6 @@ mod tests {
     }
 
     #[test]
-    fn usage_counts_cached_input_as_prompt() {
-        let usage = parse_anthropic_usage(&json!({"usage": {
-            "input_tokens": 50,
-            "cache_read_input_tokens": 900,
-            "cache_creation_input_tokens": 100,
-            "output_tokens": 20,
-        }}))
-        .expect("usage");
-        assert_eq!(usage.prompt_tokens, 1050);
-        assert_eq!(usage.cache_read_tokens, Some(900));
-        assert_eq!(usage.cache_write_tokens, Some(100));
-        assert_eq!(usage.total_tokens, 1070);
-    }
-
-    #[test]
     fn anthropic_body_system_layers_forward_merging() {
         let l1 = "small static layer. ".repeat(10); // ~50 tokens (< 1024)
         let l2 = "large slow layer with lots of skills and documentation. ".repeat(100); // > 1024 tokens

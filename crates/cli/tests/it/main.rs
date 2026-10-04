@@ -8,7 +8,6 @@ mod artifacts;
 mod command_discovery;
 mod contained_process;
 mod desktop_traces;
-mod durable_approvals;
 mod execution_recovery;
 mod kill_switch_cli;
 mod machine_health;

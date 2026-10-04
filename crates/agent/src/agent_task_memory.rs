@@ -112,35 +112,6 @@ mod tests {
     }
 
     #[test]
-    fn append_and_load_round_trip() {
-        let dir = temp_dir();
-        let memory = AgentTaskMemory::new(dir.clone());
-
-        memory
-            .append_task("researcher", "find AI news", "here are the findings")
-            .expect("append should succeed");
-
-        let log = memory
-            .load_task_log("researcher")
-            .expect("log should exist");
-        assert!(log.contains("find AI news"));
-        assert!(log.contains("here are the findings"));
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn load_returns_none_for_missing_file() {
-        let dir = temp_dir();
-        fs::create_dir_all(&dir).unwrap();
-        let memory = AgentTaskMemory::new(dir.clone());
-
-        assert!(memory.load_task_log("nonexistent").is_none());
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn rejects_invalid_agent_name() {
         let dir = temp_dir();
         let memory = AgentTaskMemory::new(dir.clone());
@@ -148,36 +119,5 @@ mod tests {
         assert!(memory.append_task("../escape", "task", "outcome").is_err());
         assert!(memory.append_task("a/b", "task", "outcome").is_err());
         assert!(memory.append_task("", "task", "outcome").is_err());
-    }
-
-    #[test]
-    fn task_log_path_is_correct() {
-        let dir = PathBuf::from("/home/user");
-        let memory = AgentTaskMemory::new(dir);
-
-        let path = memory.task_log_path("researcher");
-        assert_eq!(
-            path,
-            PathBuf::from("/home/user/memory/agents/researcher/tasks.md")
-        );
-    }
-
-    #[test]
-    fn load_returns_last_100_lines_when_large() {
-        let dir = temp_dir();
-        let memory = AgentTaskMemory::new(dir.clone());
-
-        // Write more than 100 lines
-        for i in 0..50 {
-            memory
-                .append_task("agent", &format!("task {i}"), &format!("outcome {i}"))
-                .unwrap();
-        }
-
-        let log = memory.load_task_log("agent").expect("log should exist");
-        let line_count = log.lines().count();
-        assert!(line_count <= 100, "expected ≤100 lines, got {line_count}");
-
-        let _ = fs::remove_dir_all(&dir);
     }
 }

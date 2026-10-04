@@ -7,12 +7,11 @@ struct ResourceListView: View {
     let value: JSONValue?
 
     var body: some View {
-        PagePanel(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
             PageTitle(
                 text: destination.title,
                 count: value?.collectionItems.count
             )
-        } content: {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     content

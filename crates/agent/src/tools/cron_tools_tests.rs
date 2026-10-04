@@ -71,10 +71,6 @@ impl SystemBroker for MockBroker {
         }
         Ok(json!({"planId":"launched-work", "state":"executing"}))
     }
-
-    async fn resolve_secrets(&self, input: String) -> String {
-        input
-    }
 }
 
 fn execution_context(conversation_id: &str) -> ToolExecutionContext {
@@ -86,6 +82,7 @@ fn execution_context(conversation_id: &str) -> ToolExecutionContext {
         delegation_depth: 0,
         workspace_override: None,
         root_run_id: None,
+        root_chat: None,
         parent_context: None,
         ws_event_tx: None,
     }
@@ -163,67 +160,6 @@ async fn invoke(
         with_tool_call_id(call_id.into(), tool.execute(args)),
     )
     .await
-}
-
-#[tokio::test]
-async fn manual_plan_run_is_scoped_and_keeps_nonreentrant_receipt_open() {
-    let (manager, _, ctx) = setup().await;
-    let broker = Arc::new(MockBroker::default());
-    let tool = cron_manage_tool(manager.clone(), ctx, broker.clone());
-    let job_id = add_plan_job(&manager).await;
-
-    let output = invoke(
-        &tool,
-        "external-chat",
-        "provider-call-1",
-        json!({"action":"run_now", "jobId":job_id}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        serde_json::from_str::<Value>(&output).unwrap()["planId"],
-        "launched-work"
-    );
-
-    {
-        let lookups = broker.plan_calls.lock().unwrap();
-        assert_eq!(lookups.len(), 1);
-        assert_eq!(lookups[0].0.conversation_id, "external-chat");
-        assert_eq!(lookups[0].0.run_id, "foreground-run");
-        assert_eq!(lookups[0].0.tool_call_id, "provider-call-1");
-        assert_eq!(
-            lookups[0].1,
-            json!({"action":"get", "planId":"template-work"})
-        );
-    }
-    {
-        let starts = broker.starts.lock().unwrap();
-        assert_eq!(starts.len(), 1);
-        assert_eq!(starts[0].0, "template-work");
-        assert!(!starts[0].1.is_empty());
-        assert_eq!(starts[0].2.as_deref(), Some("publish weekly summary"));
-    }
-
-    let runs = manager.list_runs(&job_id, 10).await.unwrap();
-    assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0].status, CronRunStatus::Running);
-    assert_eq!(runs[0].plan_id.as_deref(), Some("launched-work"));
-    assert!(runs[0].completed_at.is_none());
-    assert_eq!(
-        manager.get_job(&job_id).await.unwrap().state,
-        CronJobState::Running
-    );
-
-    let overlap = invoke(
-        &tool,
-        "external-chat",
-        "provider-call-2",
-        json!({"action":"run_now", "jobId":job_id}),
-    )
-    .await
-    .unwrap_err();
-    assert!(overlap.to_string().contains("unfinished run"));
-    assert_eq!(broker.starts.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]

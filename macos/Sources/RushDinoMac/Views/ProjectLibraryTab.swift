@@ -1,0 +1,77 @@
+import RushDinoCore
+import SwiftUI
+
+/// Library tab: the Project's Specs and uploaded documents, searchable.
+@MainActor
+struct ProjectLibraryTab: View {
+    @Bindable var store: AppStore
+    let project: ProjectSummary
+
+    @State private var filter: LibraryFilter = .all
+    @State private var query = ""
+
+    private var specs: [SpecSummary] { store.projectSpecs[project.id] ?? [] }
+    private var awaiting: Int { specs.filter(\.awaitsApproval).count }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                SegmentedControl(
+                    label: "Filter",
+                    selection: $filter,
+                    options: LibraryFilter.allCases,
+                    title: { $0 == .review && awaiting > 0 ? "\($0.rawValue) \(awaiting)" : $0.rawValue }
+                )
+                .controlSize(.small)
+                .fixedSize()
+                Spacer(minLength: 8)
+                SearchPill(prompt: "Search the Library", text: $query)
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 14)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    if filter != .uploads {
+                        VStack(alignment: .leading, spacing: 6) {
+                            PageSectionHeader("Specs", count: specs.isEmpty ? nil : specs.count) {
+                                Button("Generate Specs", action: generate)
+                                    .controlSize(.small)
+                                    .disabled(store.projectCommandPending)
+                                    .hoverHint("Have this Project's PM draft Specs from its folders and Library")
+                            }
+                            ProjectSpecsList(
+                                store: store, projectID: project.id,
+                                pinned: Set(store.projectPins[project.id]?.items ?? []),
+                                query: query, onlyAwaiting: filter == .review
+                            )
+                        }
+                    }
+                    if filter == .all || filter == .uploads {
+                        ProjectUploadsSection(store: store, projectID: project.id, query: query)
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private func generate() {
+        Task {
+            await store.startProjectAction(
+                project,
+                prompt: "Generate Specs with the spec-bootstrap skill.",
+                title: "Generate Specs · \(project.name)"
+            )
+        }
+    }
+}
+
+private enum LibraryFilter: String, CaseIterable {
+    case all = "All"
+    case specs = "Specs"
+    case review = "Needs review"
+    case uploads = "Uploads"
+}

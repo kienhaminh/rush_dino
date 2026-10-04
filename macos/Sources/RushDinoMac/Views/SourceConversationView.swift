@@ -3,6 +3,12 @@ import SwiftUI
 
 struct SourceConversationTarget: Identifiable {
     let id: String
+    let title: String?
+
+    init(id: String, title: String? = nil) {
+        self.id = id
+        self.title = title
+    }
 }
 
 struct SourceConversationView: View {
@@ -15,7 +21,7 @@ struct SourceConversationView: View {
     @State private var loadError: String?
 
     var body: some View {
-        PagePanel {
+        VStack(spacing: 0) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.system(size: Theme.body, weight: .semibold))
@@ -29,19 +35,18 @@ struct SourceConversationView: View {
             }
             .padding(20)
             Rectangle().fill(Theme.border).frame(height: 1)
-        } content: {
             if loading && messages.isEmpty {
                 DinoLoader(label: "Loading conversation…")
             } else if let loadError {
                 ContentUnavailableView {
-                    Label("History unavailable", icon: .warning)
+                    Label("History unavailable", systemImage: "exclamationmark.triangle")
                 } description: {
                     Text(loadError)
                 } actions: {
                     Button("Retry") { Task { await load() } }
                 }
             } else if messages.isEmpty {
-                AppUnavailableView("No messages", icon: .chat)
+                ContentUnavailableView("No messages", systemImage: "bubble.left.and.bubble.right")
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 28) {

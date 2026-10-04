@@ -37,7 +37,7 @@ struct FakeTool {
 }
 
 impl FakeTool {
-    fn new(name: impl Into<String>) -> Arc<dyn Tool> {
+    fn shared(name: impl Into<String>) -> Arc<dyn Tool> {
         Arc::new(Self { name: name.into() })
     }
 }
@@ -66,7 +66,7 @@ impl Tool for FakeTool {
 }
 
 fn register(registry: &ToolRegistry, name: &str) {
-    registry.insert(FakeTool::new(name));
+    registry.insert(FakeTool::shared(name));
 }
 
 fn registry() -> Arc<ToolRegistry> {
@@ -502,8 +502,10 @@ async fn jev_tool_selection_ranks_safely_and_runs_before_model_turns() {
         })
         .unwrap(),
     );
-    let mut jev_config = AgentConfig::default();
-    jev_config.max_iterations = 1;
+    let jev_config = AgentConfig {
+        max_iterations: 1,
+        ..AgentConfig::default()
+    };
     run_turn(
         provider.clone(),
         registry.clone(),

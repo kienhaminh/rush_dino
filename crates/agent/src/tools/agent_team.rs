@@ -2,6 +2,7 @@ use std::sync::{Arc, Weak};
 
 use async_trait::async_trait;
 use rushdino_common::{AppError, Result};
+use rushdino_providers::{ModelTier, Provider};
 use serde_json::{json, Value};
 
 use crate::{
@@ -168,6 +169,7 @@ pub struct AgentTeamTool {
     skills: Arc<SkillManager>,
     safety: Arc<Safety>,
     project_team: Arc<ProjectTeam>,
+    provider: Option<Arc<Provider>>,
 }
 
 impl AgentTeamTool {
@@ -184,7 +186,21 @@ impl AgentTeamTool {
             skills,
             safety,
             project_team,
+            provider: None,
         }
+    }
+
+    /// The active provider, so model choices are validated and reported against its catalog.
+    pub fn with_provider(mut self, provider: Arc<Provider>) -> Self {
+        self.provider = Some(provider);
+        self
+    }
+
+    fn model_choice(&self, agent: &crate::agent_manager::AgentTemplate) -> Value {
+        self.provider
+            .as_ref()
+            .map(|provider| json!(crate::model_choice::resolve_agent_model(agent, provider)))
+            .unwrap_or(Value::Null)
     }
 }
 
@@ -205,9 +221,11 @@ impl Tool for AgentTeamTool {
             "tools":{"type":"string","description":"Comma-separated names from list.available_tools; Project PMs and specialists need an explicit bounded list"},
             "skills":{"type":"string","description":"Comma-separated names from list.available_skills; empty string clears skills"},
             "icon":{"type":["string","null"],"description":"Single-line emoji; null clears"},
-            "model":{"type":["string","null"],"description":"Single-line model name; null uses the default"},
+            "model":{"type":["string","null"],"description":"Pin an exact model of the active provider; it is checked against the provider's catalog and wins over model_tier. Prefer model_tier; null removes the pin"},
+            "model_tier":{"type":["string","null"],"enum":["fast","balanced","deep",null],"description":"How much capability the work needs: fast (simple, high-volume), balanced (ordinary), deep (deep reasoning, complex coding). It resolves to a model of the active provider when a turn starts. null inherits the profile's default model"},
             "color":{"type":["string","null"],"description":"Single-line color; null clears"},
             "claim_tags":{"type":["string","null"],"description":"Single-line claim tags; null clears"},
+            "temperament":{"type":"string","description":"Assign a personality only to a member that has none (an older member): one primary trait, optionally followed by a secondary trait after a comma. It never changes afterwards; to give the work a different personality, remove the member with agent_delete and create a new one with spawn_agents"},
             "inbox_enabled":{"type":"boolean","description":"Whether this teammate receives inbox work"}
         },"required":["action","name"],"minProperties":3,"additionalProperties":false});
         update["description"] = json!(
@@ -330,7 +348,23 @@ impl Tool for AgentTeamTool {
                     json!({"inspect":"agent_team: action=get, name=<specialist>","create":"spawn_agents"}),
                 ),
             };
-            return Ok(json!({"agents":agents,"project":project,"available_tools":available_tools,"available_skills":available_skills,"next_actions":next_actions}).to_string());
+            let agents: Vec<Value> = agents
+                .iter()
+                .map(|agent| {
+                    let mut value = serde_json::to_value(agent).unwrap_or(Value::Null);
+                    if let Some(object) = value.as_object_mut() {
+                        object.insert("model_choice".into(), self.model_choice(agent));
+                    }
+                    value
+                })
+                .collect();
+            let model_tiers = self.provider.as_ref().map(|provider| {
+                ModelTier::ALL
+                    .into_iter()
+                    .map(|tier| (tier.as_str().to_owned(), json!(provider.resolve_tier(tier))))
+                    .collect::<serde_json::Map<_, _>>()
+            });
+            return Ok(json!({"agents":agents,"model_tiers":model_tiers,"project":project,"available_tools":available_tools,"available_skills":available_skills,"next_actions":next_actions}).to_string());
         }
         let name = normalize_agent_name(
             args["name"]
@@ -351,7 +385,7 @@ impl Tool for AgentTeamTool {
                 if matches!(actor, TeamActor::Main) {
                     next_actions["delete"] = json!({"tool":"agent_delete","name":name});
                 }
-                Ok(json!({"agent":agent,"membership":owner,"health":self.safety.auto_pause.health(ItemKind::Agent, &name).await?,"next_actions":next_actions}).to_string())
+                Ok(json!({"agent":agent,"model_choice":self.model_choice(&agent),"membership":owner,"health":self.safety.auto_pause.health(ItemKind::Agent, &name).await?,"next_actions":next_actions}).to_string())
             }
             "update" => {
                 for (key, target) in [
@@ -395,6 +429,34 @@ impl Tool for AgentTeamTool {
                         };
                     }
                 }
+                if let (Some(provider), Some(Value::String(pinned))) =
+                    (&self.provider, object.get("model"))
+                {
+                    provider
+                        .check_pinned_model(pinned)
+                        .map_err(AppError::Validation)?;
+                }
+                if let Some(value) = object.get("model_tier") {
+                    agent.model_tier = match value {
+                        Value::Null => None,
+                        Value::String(text) => Some(crate::team_ops::validate_model_tier(text)?),
+                        _ => {
+                            return Err(AppError::Validation(
+                                "model_tier must be fast, balanced, deep, or null".into(),
+                            ));
+                        }
+                    };
+                }
+                if let Some(value) = object.get("temperament") {
+                    let text = value.as_str().ok_or_else(|| {
+                        AppError::Validation("temperament must be a single-line string".into())
+                    })?;
+                    agent.temperament = Some(crate::team_ops::assign_temperament(
+                        &name,
+                        agent.temperament.as_deref(),
+                        text,
+                    )?);
+                }
                 if let Some(value) = object.get("inbox_enabled") {
                     agent.inbox_enabled = value.as_bool().ok_or_else(|| {
                         AppError::Validation("inbox_enabled must be a boolean".into())
@@ -402,7 +464,12 @@ impl Tool for AgentTeamTool {
                 }
                 self.validate_target_capabilities(owner.as_ref(), &registry, &agent)?;
                 self.manager.save(&agent)?;
-                Ok(json!({"status":"updated","agent":self.manager.get(&name)}).to_string())
+                let saved = self.manager.get(&name);
+                let choice = saved
+                    .as_ref()
+                    .map(|agent| self.model_choice(agent))
+                    .unwrap_or(Value::Null);
+                Ok(json!({"status":"updated","agent":saved,"model_choice":choice}).to_string())
             }
             "resume" => {
                 self.safety.auto_pause.reset(ItemKind::Agent, &name).await?;

@@ -1,0 +1,83 @@
+{
+  "verifiedAt": "2026-09-29T01:23:55.759774+00:00",
+  "branch": "feat/backpass-learning",
+  "scope": "Configurable Epoch retention, protected cleanup, native Settings UI; uncommitted worktree",
+  "checks": [
+    {
+      "command": "cargo check --workspace",
+      "result": "pass"
+    },
+    {
+      "command": "cargo clippy --workspace -- -D warnings",
+      "result": "pass"
+    },
+    {
+      "command": "cargo test --workspace",
+      "result": "pass",
+      "passed": 563,
+      "ignored": 2
+    },
+    {
+      "command": "cargo test -p rushdino-server --test it epoch_retention::",
+      "result": "pass",
+      "passed": 1
+    },
+    {
+      "command": "swift test",
+      "result": "pass",
+      "passed": 108
+    },
+    {
+      "command": "./scripts/build-and-run.sh smoke",
+      "result": "pass",
+      "note": "Updated debug binaries; isolated home; custom 45-day and Forever settings roundtrip"
+    },
+    {
+      "command": "native retention rendering",
+      "result": "pass",
+      "variants": [
+        0,
+        45,
+        90
+      ],
+      "appearances": [
+        "dark",
+        "light"
+      ]
+    }
+  ],
+  "limits": [
+    "Protection references may retain Epochs indefinitely; retention is not a storage cap.",
+    "Default retention is zero; operator data was not cleaned.",
+    "Performance smoke is debug-only with default disabled cleanup; large-database cleanup cost was not benchmarked."
+  ],
+  "sourceSha256": {
+    "crates/common/src/config.rs": "6c5afca9b6190972acd247188d7fbc345473c396f965d5cdf7759f0bcd9ccbfb",
+    "crates/common/migrations/20260929113000_epoch_last_used.sql": "350087657181452573816cd2a36d7399a710bdb79b1bf67a28852ca537718e78",
+    "crates/agent/src/epoch/store.rs": "d1365e9636390da6b43e1f6b4fe4d2cb842e77319c2d418af3189c7b310cc82a",
+    "crates/agent/src/epoch/retention.rs": "5a714006567464cbc6b8354e0454ddb24f3cb6cb3d7daa7134db235949113591",
+    "crates/server/src/epoch_retention.rs": "ebc5b42ac0ef44e1a336f94c5d5a41339e9ba533dc10800f8f19e1a5c4f6d1b6",
+    "crates/server/src/routes/epoch_retention.rs": "6c282d053c0497a0924202932c9706127bfadc72ad4802686ceb7829704e8242",
+    "crates/server/src/startup.rs": "e0aa46cb63b9681a36d2c9b3bf7db73d1f7ccbf635be1afbb56f022882115330",
+    "crates/server/src/lib.rs": "98a1ea69b8885f2b59ee0a6c957a58f69f2ca1d39e97460372868a6745294137",
+    "crates/server/tests/it/epoch_retention.rs": "daa9b80b522fa6d0966a657f9ff9514a847cdba205068e7c3396a7eb1e97e86d",
+    "macos/Sources/RushDinoMac/Views/EpochRetentionSettingsView.swift": "8a528c05bd822d17f984fde7f4efb037f7bc6147406da008ec8dda2dd2c3ceb1",
+    "macos/Sources/RushDinoMac/Views/SettingsView.swift": "b8d3f263ea309fa1dcfebb8ad287464c7c6beb0e8e07063e6ac75b454f8adb4c",
+    "macos/Sources/RushDinoCore/SettingsAPI.swift": "9fd10e41bef30accd056dcf3d85b8551a9a3e99a81e14e4e65646e10d2ece0fa",
+    "macos/Sources/RushDinoMac/AppStore+Settings.swift": "b53ee21dd18e493326783dc8e32a9bc8755f8f9c552069dced0687a7002d32fb",
+    "macos/Sources/RushDinoMac/SmokeTest.swift": "9c79c8f6ef0d32ca883587bd6537a55863d9a32a471035f26f2e01accf0f9d96",
+    "macos/Sources/RushDinoMac/SmokeTest+EpochRetention.swift": "b0814721941cade4f0423eb15bf386fd5577b0276f0dd598ff9663fc7f781604"
+  },
+  "artifactSha256": {
+    "epoch-retention-0.dark.png": "5fe951b1665ff063f11b246704fe025e7bd1b723d5b52d66203132ea7aea4e14",
+    "epoch-retention-90.light.png": "fd58caf3204a93ebb7b16dd1a70bdb5787c686fc7575d9ac6460bbe6f5124f38",
+    "epoch-retention.json": "870f6566146007d3fee9b6a6766449664a158360aa5308f4e716cb394494861d",
+    "epoch-retention-90.dark.png": "f5beddaa21826c367a9a0152e5e7f1ab99601002944256ce241e0173cb5a17a5",
+    "PERFORMANCE.md": "40b607fe7b89f50bf12157e130b8b07e364c2d4783bae282e9601f03c4b46888",
+    "README.md": "856d532fcf84c2cc03ea7ab87fff91aaa89ebc9553113dd909d078af59c7edc4",
+    "performance.json": "7531290aa08b7bda94566a384e2c2a52ca5cd19a84bf6a5664a2077fb807da12",
+    "epoch-retention-45.dark.png": "d190b887099d5fbdb19b1c0da9b699331a4f5a261d198d8edea81f7389bf71d4",
+    "epoch-retention-0.light.png": "50cca16ad1a5687fc9ab272dbfb8f55706953e9a7936a0ac702e241fdd009a03",
+    "epoch-retention-45.light.png": "a1448a89cb0d78d8780561138c8330d8ce8912822909c37326a4fb0ba620644a"
+  }
+}

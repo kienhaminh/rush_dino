@@ -20,7 +20,7 @@ const AGENT_PROMPT_FILE: &str = "AGENTS.md";
 const USER_PREFERENCES_FILE: &str = "USER.md";
 
 impl crate::engine::AgentEngine {
-    /// Digest of the current prompt and agent definitions for promotions.
+    /// Digest of the prompt snapshot a new operator conversation binds now.
     pub async fn live_prompt_digest(&self) -> String {
         self.current_epoch_snapshot(PromptVariant::Operator)
             .await

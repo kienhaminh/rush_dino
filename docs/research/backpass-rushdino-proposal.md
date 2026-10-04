@@ -1,6 +1,8 @@
 # Đề xuất áp dụng Backpass vào RushDino
 
-Ngày nghiên cứu: 2026-09-29. Trạng thái: đề xuất, chưa triển khai.
+Ngày nghiên cứu: 2026-09-29. Đây là bản nghiên cứu và lộ trình ban đầu.
+
+Trạng thái triển khai hiện tại: worktree `feat/backpass-learning` có Learning cấp hệ thống cho Main + Project, bằng chứng tool và bài học dùng chung có duyệt/thu hồi, được chụp vào Epoch. Phần tự sửa skill/knowledge/code và tự chạy Experiment trong lộ trình dưới đây chưa được triển khai. Xem [hành vi hiện tại](../learning-reviews.md) và [kiểm chứng](backpass-learning/README.md).
 
 Backpass được đọc tại commit `f13cc568657ab89c7afa52350f872a2a986d582e` (package 0.1.29). RushDino được đối chiếu tại HEAD `7131874a` cùng working tree hiện tại; có thay đổi đang làm dở từ trước, không bị sửa trong nghiên cứu này. Đây là phân tích mã nguồn, chưa phải kết quả benchmark hoặc chạy thử trên lịch sử thật của người dùng.
 

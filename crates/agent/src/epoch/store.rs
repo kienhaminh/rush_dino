@@ -10,7 +10,7 @@ use super::{last_window_start, Epoch, EpochSnapshot, PromptVariant};
 const EPOCH_COLUMNS: &str = "e.id, e.digest, e.layers_json, e.agents_json, e.tool_digest";
 
 pub struct EpochStore {
-    pool: Arc<SqlitePool>,
+    pub(super) pool: Arc<SqlitePool>,
     window: Option<NaiveTime>,
 }
 
@@ -42,6 +42,8 @@ impl EpochStore {
             if binding.variant == variant
                 && binding.epoch.snapshot.tool_digest == fresh.tool_digest
                 && binding.epoch.snapshot.layers.pinned == fresh.layers.pinned
+                && binding.epoch.snapshot.layers.learning == fresh.layers.learning
+                && binding.epoch.snapshot.layers.team_learning == fresh.layers.team_learning
                 && !window_passed
             {
                 return Ok(binding.epoch);
@@ -67,7 +69,8 @@ impl EpochStore {
     pub async fn capture(&self, snapshot: EpochSnapshot) -> Result<Epoch> {
         let digest = snapshot.digest();
         sqlx::query(
-            "INSERT OR IGNORE INTO prompt_epochs (id, digest, layers_json, agents_json, tool_digest, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO prompt_epochs (id, digest, layers_json, agents_json, tool_digest, created_at, last_used_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+             ON CONFLICT(digest) DO UPDATE SET last_used_at = excluded.last_used_at",
         )
         .bind(format!("epoch_{}", uuid::Uuid::new_v4().simple()))
         .bind(&digest)

@@ -1,7 +1,5 @@
 //! Command admission shared by the HTTP routes, the CLI and the agent tool.
 mod admission;
-mod approval_commands;
-pub(crate) mod approvals;
 mod artifact_commands;
 mod artifact_store;
 mod catalog_commands;
@@ -48,9 +46,8 @@ pub use tasks::{TaskBinding, TaskStore};
 
 const MAX_ARGUMENT_BYTES: usize = 64 * 1024;
 const MAX_REQUEST_ID_LEN: usize = 128;
-pub(crate) const AGENT_CAPABILITIES: [&str; 16] = [
+pub(crate) const AGENT_CAPABILITIES: [&str; 15] = [
     "catalog.read",
-    "approval.request",
     "system.read",
     "exec.process",
     "execution.input",
@@ -159,13 +156,6 @@ impl Backends {
         Self::default()
     }
 
-    #[cfg(test)]
-    pub fn with_available(names: &[&str]) -> Self {
-        Self {
-            available: names.iter().map(|name| (*name).to_owned()).collect(),
-        }
-    }
-
     fn is_available(&self, name: &str) -> bool {
         self.available.contains(name)
     }
@@ -206,7 +196,6 @@ pub struct Invocation<'a> {
     pub tasks: &'a TaskStore,
     pub artifacts: &'a ArtifactStore,
     pub processes: &'a Arc<process::ProcessService>,
-    pub approvals: &'a approvals::Approvals,
     /// The recorded invocation, once a task admitted it.
     pub invocation_id: Option<&'a str>,
     /// The request ID and payload digest a task admitted.
@@ -272,11 +261,6 @@ pub trait CommandHandler: Send + Sync {
     /// work never does.
     fn needs_admission(&self) -> bool {
         true
-    }
-
-    /// Whether `data` describes an approval still waiting on the operator.
-    fn awaiting_approval(&self, _data: &Value) -> bool {
-        false
     }
 
     /// Whether `data` is a recorded result returned again.
@@ -408,7 +392,6 @@ pub struct CommandService {
     tasks: TaskStore,
     artifacts: ArtifactStore,
     processes: Arc<process::ProcessService>,
-    approvals: approvals::Approvals,
     observations: Observations,
     notices: tokio::sync::broadcast::Sender<events::EventNotice>,
 }
@@ -485,7 +468,6 @@ impl CommandService {
         pool: Arc<sqlx::SqlitePool>,
         artifacts: ArtifactStore,
         processes: process::ProcessService,
-        approvals: approvals::Approvals,
     ) -> rushdino_common::Result<Self> {
         let scanner = machine::DiskScanner::new(runtime.machine_scan_root.clone());
         let handlers: Vec<Arc<dyn CommandHandler>> = vec![
@@ -518,9 +500,6 @@ impl CommandService {
             Arc::new(process_commands::Cancel),
             Arc::new(reconciliation::Reconcile),
             Arc::new(verify_commands::Verify),
-            Arc::new(approval_commands::Request),
-            Arc::new(approval_commands::Get),
-            Arc::new(approval_commands::Resolve),
         ];
         let registry = Registry::build(
             Arc::new(Catalog::compiled().clone()),
@@ -534,7 +513,6 @@ impl CommandService {
             tasks: TaskStore::new(pool),
             artifacts,
             processes: Arc::new(processes),
-            approvals,
             observations: Observations::default(),
             notices: tokio::sync::broadcast::channel(256).0,
         })
@@ -542,10 +520,6 @@ impl CommandService {
 
     pub fn tasks(&self) -> &TaskStore {
         &self.tasks
-    }
-
-    pub async fn pending_approvals(&self) -> Result<Vec<Value>, CommandError> {
-        self.approvals.pending().await
     }
 
     /// Revokes credentials issued before this start and settles executions
@@ -737,7 +711,6 @@ impl CommandService {
             tasks: &self.tasks,
             artifacts: &self.artifacts,
             processes: &self.processes,
-            approvals: &self.approvals,
             invocation_id: None,
             request: None,
         };
@@ -900,13 +873,6 @@ impl CommandService {
             self.tasks.check_continuable(&task.task_id).await?;
         }
         let digest = digest.unwrap_or_default();
-        if let Some(pending) = self
-            .approvals
-            .gate(call, contract, handler.as_ref(), request, &digest)
-            .await?
-        {
-            return Ok(pending);
-        }
         let _slot = if observation {
             Some(
                 self.observations
@@ -927,7 +893,6 @@ impl CommandService {
                 digest: &digest,
                 principal: call.caller.label(),
                 reserve: !observation && handler.needs_admission(),
-                release: None,
                 trace: call.caller.trace_parent(),
             },
         )
@@ -996,9 +961,6 @@ async fn bounded(
     if let Some(execution) = handler.execution_id(&data) {
         result.status = rushdino_common::commands::CommandStatus::Accepted;
         result.execution_id = Some(execution);
-    }
-    if handler.awaiting_approval(&data) {
-        result.status = rushdino_common::commands::CommandStatus::AwaitingApproval;
     }
     result.replayed = handler.replayed(&data);
     result.truncated = data["truncated"] == Value::Bool(true);

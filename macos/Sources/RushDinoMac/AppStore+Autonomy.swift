@@ -1,7 +1,7 @@
 import Foundation
 import RushDinoCore
 
-/// Kill switch, spend, auto-pause, and configuration notifications. One poll feeds every
+/// Kill switch, spend, auto-pause, and Epoch controls. One poll feeds every
 /// surface and the notification diff; the server has no event feed for these.
 extension AppStore {
     var killSwitchEngaged: Bool { killSwitch?.engaged == true }
@@ -38,12 +38,6 @@ extension AppStore {
             notifier.post(alert)
         }
         autonomySnapshot = snapshot
-        let conversationID = selectedConversationID
-        if conversationEpochID != nil,
-           let diff = try? await api.getPendingEpochDiff(conversationID: conversationID),
-           selectedConversationID == conversationID {
-            observeConversationChanges(conversationID, changed: !diff.empty)
-        }
     }
 
     func setKillSwitch(engaged: Bool) async {
@@ -107,15 +101,15 @@ extension AppStore {
         if selectedPlanID == plan.planId { await loadPlan(plan.planId) }
     }
 
-    /// Returns true when the caps were saved.
-    func setProjectCaps(_ id: String, dailyUsdCap: Double?, dailyTokensCap: Int?) async -> Bool {
+    /// Returns true when the cap was saved.
+    func setProjectCaps(_ id: String, dailyUsdCap: Double?) async -> Bool {
         guard let api else { return false }
         projectCommandPending = true
         defer { projectCommandPending = false }
         do {
-            _ = try await api.setProjectCaps(id, dailyUsdCap: dailyUsdCap, dailyTokensCap: dailyTokensCap)
+            _ = try await api.setProjectCaps(id, dailyUsdCap: dailyUsdCap)
         } catch {
-            projectError = "The daily caps could not be saved: \(error.localizedDescription)"
+            projectError = "The daily cap could not be saved: \(error.localizedDescription)"
             return false
         }
         await loadProjects()
@@ -124,17 +118,23 @@ extension AppStore {
         return true
     }
 
-    func observeConversationChanges(_ detail: ConversationDetail) {
-        conversationEpochID = detail.epochId
-        let changed = detail.epochId != nil && detail.pendingChanges == true
-        observeConversationChanges(detail.id, changed: changed)
+    func applyPendingChanges() async {
+        guard let api, !epochRefreshPending else { return }
+        let conversationID = selectedConversationID
+        epochRefreshPending = true
+        defer { epochRefreshPending = false }
+        do {
+            let refresh = try await api.refreshEpoch(conversationID: conversationID)
+            guard selectedConversationID == conversationID else { return }
+            conversationEpochID = refresh.epochId
+            conversationPendingChanges = refresh.pendingChanges
+        } catch {
+            self.error = "Pending changes could not be applied: \(error.localizedDescription)"
+        }
     }
 
-    private func observeConversationChanges(_ conversationID: String, changed: Bool) {
-        let previous = conversationChangesObserved.updateValue(changed, forKey: conversationID)
-        if previous == false && changed {
-            let title = conversations.first { $0.id == conversationID }?.title ?? "Conversation"
-            notifier.post(.configurationChanged(conversation: title))
-        }
+    func applyEpoch(_ detail: ConversationDetail) {
+        conversationEpochID = detail.epochId
+        conversationPendingChanges = detail.epochId != nil && detail.pendingChanges == true
     }
 }

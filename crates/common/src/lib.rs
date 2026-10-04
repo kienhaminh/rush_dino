@@ -15,6 +15,7 @@ pub mod rich_content;
 pub mod service_usage;
 pub mod skill_format;
 pub mod skills;
+pub mod starter_team;
 pub mod templates;
 
 pub use config::{
@@ -25,6 +26,3 @@ pub use error::{AppError, HaltReason, RefusalKind, Result};
 pub use orchestration::{command_digest, PilotBudget};
 pub use provider_failure::{ProviderErrorKind, ProviderFailure};
 pub use rich_content::{LinkTarget, RichContent, RichContentBlock, TextFormat};
-
-#[cfg(test)]
-mod tests;

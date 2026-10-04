@@ -28,19 +28,11 @@ final class ChatSocketParseTests: XCTestCase {
         XCTAssertNil(parse(#"{"type":"unknown"}"#))
     }
 
-    func testApprovalRequest() {
-        let event = parse(#"{"type":"approval_request","request_id":"r1","tool":"shell","args":{"cmd":"ls"}}"#)
-        XCTAssertEqual(
-            event,
-            .approval(PendingApproval(requestId: "r1", tool: "shell", arguments: .object(["cmd": .string("ls")])))
-        )
-    }
-
     func testInputRequestUsesCamelCaseSpec() {
         let json = #"""
         {"type":"input_request","request_id":"q1","conversation_id":"c1","created_at":"now",
          "payload":{"spec":{"kind":"form","title":"Key?","submitLabel":"Save",
-           "fields":[{"name":"token","label":"Token","type":"text","required":true,"secret":true},
+           "fields":[{"name":"token","label":"Token","type":"text","required":true},
                      {"name":"env","label":"Env","type":"select","options":[{"label":"Prod","value":"prod"}]}]}}}
         """#
         guard case .inputRequest(let request)? = parse(json) else {
@@ -49,7 +41,6 @@ final class ChatSocketParseTests: XCTestCase {
         XCTAssertEqual(request.requestId, "q1")
         XCTAssertEqual(request.spec.submitLabel, "Save")
         XCTAssertEqual(request.spec.fields.map(\.name), ["token", "env"])
-        XCTAssertTrue(request.spec.fields[0].secret)
         XCTAssertEqual(request.spec.fields[1].options.first?.value, "prod")
     }
 

@@ -110,6 +110,10 @@ SWIFT_BIN_DIR="$(swift build "${SWIFT_BUILD_FLAGS[@]}" -c "$BUILD_CONFIGURATION"
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_MACOS" "$APP_RESOURCES"
 cp "$SWIFT_BIN_DIR/$SWIFT_PRODUCT" "$APP_BINARY"
+APP_FRAMEWORKS="$APP_CONTENTS/Frameworks"
+mkdir -p "$APP_FRAMEWORKS"
+cp -R "$SWIFT_BIN_DIR/Lottie.framework" "$APP_FRAMEWORKS/"
+install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP_BINARY"
 cp "$SERVER_BINARY" "$APP_RESOURCES/rushdino-server"
 cp "$(dirname "$SERVER_BINARY")/rushdino-supervisor" "$APP_RESOURCES/rushdino-supervisor"
 cp "$MACOS_DIR/Resources/Info.plist" "$APP_CONTENTS/Info.plist"
@@ -134,6 +138,7 @@ cp "$CACHED_ICNS" "$APP_RESOURCES/AppIcon.icns"
 chmod +x "$APP_BINARY" "$APP_RESOURCES/rushdino-server" "$APP_RESOURCES/rushdino-supervisor"
 codesign --force --sign - "$APP_RESOURCES/rushdino-server" >/dev/null
 codesign --force --sign - "$APP_RESOURCES/rushdino-supervisor" >/dev/null
+codesign --force --sign - "$APP_FRAMEWORKS/Lottie.framework" >/dev/null
 codesign --force --sign - --entitlements "$MACOS_DIR/Resources/RushDino.entitlements" "$APP_BINARY" >/dev/null
 codesign --force --sign - --entitlements "$MACOS_DIR/Resources/RushDino.entitlements" "$APP_BUNDLE" >/dev/null
 

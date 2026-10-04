@@ -16,87 +16,111 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     await store.loadProfiles()
     let main = AppStore.defaultDesktopConversationID
     guard store.selectedConversationID == main else { throw APIError(message: "main chat: launch selected another session") }
-    try await waitForHandoff(store) { store.socket != nil && !store.historyLoading }
+    store.selectConversation(id: "background-smoke-profile-switch", navigate: false)
+    store.selectConversation(id: main, navigate: false)
+    try await waitForHandoff(store) { store.socket != nil && !store.historyLoading && !store.chatBusy && !store.isSending }
+    try await store.socket?.ping()
 
-    let navigationSocket = store.socket
-    let selections: [Selection] = Destination.sections.map { .workspace($0) } + [.settings, .telegramChannel, .workspace(.chat)]
-    var screens: [JSONValue] = []
-    for (index, selection) in selections.enumerated() {
-        store.selection = selection
-        let prompt = selection == .workspace(.machine) ? AppStore.machineReviewPrompt : "Main chat request \(index)"
-        store.askInMainChat(prompt)
-        try await waitForHandoff(store) {
-            store.messages.contains { $0.role == .user && $0.content == prompt } && !store.isSending
-        }
-        let history = try await api.getConversation(main)
-        guard store.selection == selection, store.selectedConversationID == main,
-              history.messages.filter({ $0.role == .user && $0.content == prompt }).count == 1,
-              store.socket === navigationSocket,
-              !store.hasWorkspaceSelection || (store.floatingChatExpanded && store.sidebarVisible) else {
-            throw APIError(message: "main chat: request left \(selection) or its single Main session")
-        }
-        screens.append(.string("\(selection)"))
+    let typedMain = "MANUAL_MAIN_CHAT_SMOKE"
+    store.composerText = typedMain
+    store.sendMessage()
+    try await waitForHandoff(store) {
+        store.messages.contains { $0.role == .user && $0.content == typedMain } && !store.isSending
+    }
+    let originalMain = try await api.getConversation(main)
+    let originalMessages = store.messages
+    guard originalMain.messages.contains(where: { $0.role == .user && $0.content == typedMain }) else {
+        throw APIError(message: "main chat: manually typed request was not persisted")
+    }
+    guard let mainSocket = store.socket else { throw APIError(message: "main chat: socket missing before background work") }
+    store.composerText = "Keep this Main draft"
+    store.selection = .workspace(.plans)
+    store.agentChatVisible = false
+    let generalPrompt = "Review the local workspace in a background session."
+    guard let generalRun = await store.startBackgroundAction(prompt: generalPrompt, title: "Machine review", kind: .machineReview) else {
+        throw APIError(message: "main chat: general background action was not accepted")
+    }
+    guard let generalSession = generalRun.sessionId else {
+        throw APIError(message: "main chat: general action has no dedicated session")
+    }
+    let generalFinished = try await api.getJSON("/api/runs/\(APIClient.pathSegment(generalRun.id))/wait?timeoutMs=30000&requireTerminal=true")
+    guard let generalOutput = generalFinished["outputText"]?.stringValue else {
+        throw APIError(message: "main chat: general background action has no output")
+    }
+    let generalHistory = try await waitForBackgroundOutput(api, conversationID: generalSession, output: generalOutput)
+    let mainAfterGeneral = try await api.getConversation(main)
+    guard generalFinished["state"]?.stringValue == "completed",
+          generalRun.conversationId == generalSession,
+          store.selection == .workspace(.plans), store.selectedConversationID == main,
+          store.messages == originalMessages, store.composerText == "Keep this Main draft",
+          store.socket === mainSocket, !store.isSending,
+          mainAfterGeneral.messages == originalMain.messages else {
+        throw APIError(message: "main chat: general action changed Main state or failed ((generalFinished))")
+    }
+    let conversationList = try await api.getConversations()
+    guard let generalSummary = conversationList.items.first(where: { $0.id == generalSession }),
+          generalSummary.kind == "user", generalSummary.source == "background", generalSummary.projectID == nil else {
+        throw APIError(message: "main chat: general action session was not a background user conversation")
+    }
+    guard generalHistory.messages.contains(where: { $0.role == .user && $0.content == generalPrompt }),
+          generalHistory.messages.filter({ $0.role == .assistant && $0.content.contains(generalOutput) }).count == 1 else {
+        throw APIError(message: "main chat: background session did not retain the action and its result")
     }
 
-    let project = try await api.createProject(CreateProjectRequest(name: "Main chat Project"))
+    let project = try await api.createProject(CreateProjectRequest(name: "Background Project"))
     guard let pmID = project.pmAgentId else { throw APIError(message: "main chat: missing Project PM") }
     await store.loadProjects()
     await store.reloadConversations()
     store.openProject(project.id)
     try await waitForHandoff(store) { store.projectDetail?.id == project.id && !store.projectDetailLoading }
-    try captureHandoff(store, name: "assigned-pm-setup")
-    store.workspaceSidebarVisible = false
-    await store.askMainAboutProject(project, prompt: "Generate Specs with the spec-bootstrap skill.")
-    try await waitForHandoff(store) {
-        store.messages.contains { $0.role == .assistant && $0.content.contains("rushdino://projects/\(project.id)") && $0.content.contains("Spec draft created.") } && !store.isSending
-            && store.projectSpecs[project.id]?.contains(where: { $0.slug == "main-handoff" }) == true
+    store.agentChatVisible = false
+    let projectPrompt = "Generate Specs with the spec-bootstrap skill."
+    guard let projectRun = await store.startProjectAction(project, prompt: projectPrompt, title: "Generate Project Specs"),
+          let projectSession = projectRun.sessionId else {
+        throw APIError(message: "main chat: Project background action was not accepted")
     }
+    let projectFinished = try await api.getJSON("/api/runs/\(APIClient.pathSegment(projectRun.id))/wait?timeoutMs=30000&requireTerminal=true")
+    guard let projectOutput = projectFinished["outputText"]?.stringValue else {
+        throw APIError(message: "main chat: Project background action has no output")
+    }
+    let projectHistory = try await waitForBackgroundOutput(api, conversationID: projectSession, output: projectOutput)
     let specs = try await api.getSpecs(projectID: project.id)
-    let projectDetail = try await api.getProject(project.id)
-    guard store.selection == .project(project.id), store.selectedConversationID == main,
+    let mainAfterProject = try await api.getConversation(main)
+    let projectSessionSummary = try await api.getConversations().items.first { $0.id == projectSession }
+    guard projectFinished["state"]?.stringValue == "completed",
+          projectRun.conversationId == pmID,
           specs.contains(where: { $0.slug == "main-handoff" }),
-          projectDetail.project.pmState == "ready", projectDetail.conversations.isEmpty,
-          projectDetail.activity.allSatisfy({ $0.conversationId == main }),
-          store.messages.last(where: { $0.role == .assistant })?.content.contains("Spec draft created.") == true else {
-        throw APIError(message: "main chat: Specs delegation failed (selected=\(store.selectedConversationID), specs=\(specs.count), PM=\(pmID), state=\(projectDetail.project.pmState ?? "none"), error=\(store.error ?? "none"))")
+          let projectSessionSummary, projectSessionSummary.source == "background",
+          projectSessionSummary.projectID == project.id,
+          projectHistory.messages.filter({ $0.role == .assistant && $0.content.contains(projectOutput) }).count == 1,
+          store.selection == .project(project.id), store.selectedConversationID == main,
+          store.messages == originalMessages, store.composerText == "Keep this Main draft",
+          store.socket === mainSocket, !store.isSending,
+          mainAfterProject.messages == originalMain.messages else {
+        throw APIError(message: "main chat: Project action leaked into Main or failed (run=\(projectFinished), PM=\(pmID), specs=\(specs.count), error=\(store.error ?? "none"))")
     }
-    let mainHistory = try await api.getConversation(main)
-    let mainSummary = try await api.getConversations().items.first { $0.id == main }
-    guard let mainSummary, mainSummary.projectID == nil,
-          let projectRequest = mainHistory.messages.last(where: { $0.role == .user && $0.content.contains("Generate Specs") }),
-          projectRequest.projectId == project.id else {
-        throw APIError(message: "main chat: Project request was not persisted in the unbound Main session")
+    try captureHandoff(store, name: "background-project-action")
+    await store.refreshBackgroundRuns()
+    guard let displayedRun = store.backgroundRuns.first(where: { $0.id == projectRun.id }),
+          displayedRun.state == "completed" else {
+        throw APIError(message: "main chat: completed action is missing from background work list")
     }
-    await store.reloadHistory()
-    let initialResults = store.messages.filter { $0.content.contains("rushdino://projects/\(project.id)") && $0.content.contains("Spec draft created.") }.count
-    store.sendMessage(projectRequest.content, projectID: projectRequest.projectId)
-    try await waitForHandoff(store) {
-        store.messages.filter { $0.content.contains("rushdino://projects/\(project.id)") && $0.content.contains("Spec draft created.") }.count > initialResults && !store.isSending
-    }
-    store.editInComposer(projectRequest.content, projectID: projectRequest.projectId)
-    store.composerText += " Include the edited acceptance criteria."
-    store.sendMessage()
-    try await waitForHandoff(store) {
-        store.messages.filter { $0.content.contains("rushdino://projects/\(project.id)") && $0.content.contains("Spec draft created.") }.count > initialResults + 1 && !store.isSending
-    }
-    let retriedHistory = try await api.getConversation(main)
-    guard retriedHistory.messages.filter({ $0.role == .user && $0.content.contains("Generate Specs") && $0.projectId == project.id }).count == 3 else {
-        throw APIError(message: "main chat: retry or edited request lost its Project routing")
-    }
-    try captureHandoff(store, name: "single-main-project")
+    store.openBackgroundRun(displayedRun)
+    try captureBackgroundWorkSheet(store, name: "background-project-action")
+    store.showingBackgroundWork = false
+    store.selectedBackgroundRunID = nil
 
     store.composerText = "Keep this Main draft"
     for page in [Destination.plans, .machine, .agents] {
-        store.loadDestination(page)
-        store.openMainChat()
-        guard store.selectedConversationID == main, store.composerText == "Keep this Main draft",
-              store.messages.contains(where: { $0.role == .user && $0.content.contains("Generate Specs") }) else {
-            throw APIError(message: "main chat: navigation lost Main history or its draft")
-        }
+      store.loadDestination(page)
+      store.openMainChat()
+      guard store.selectedConversationID == main, store.composerText == "Keep this Main draft",
+              store.messages.contains(where: { $0.role == .user && $0.content == typedMain }) else {
+        throw APIError(message: "main chat: navigation lost Main history or its draft")
+      }
     }
     store.loadDestination(.plans)
     let mainMessages = store.messages
-    let mainSocket = store.socket
     store.openSourceConversation(main)
     guard store.sourceConversation?.id == main, store.selectedConversationID == main,
           store.selection == .workspace(.plans), store.messages == mainMessages,
@@ -104,60 +128,27 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
         throw APIError(message: "main chat: inspecting a source replaced Main's session, draft or socket")
     }
     store.sourceConversation = nil
+    store.editInComposer("MANUAL_TYPED_PROJECT_CHAT_SMOKE", projectID: project.id)
     store.sendMessage()
     try await waitForHandoff(store) { !store.isSending }
-    guard try await api.getConversation(main).messages.contains(where: { $0.content == "Keep this Main draft" }),
+    let typedProjectHistory = try await api.getConversation(main)
+    guard typedProjectHistory.messages.contains(where: { $0.role == .user && $0.content == "MANUAL_TYPED_PROJECT_CHAT_SMOKE" && $0.projectId == project.id }),
           try await api.getProject(project.id).project.pmAgentId == pmID else {
-        throw APIError(message: "main chat: sending after source inspection wrote to the source conversation")
-    }
-    _ = try await api.refreshEpoch(conversationID: main)
-    let beforeCreation = try await api.getConversation(main)
-    store.workspaceSidebarVisible = false
-    store.composerText = "Keep this Project creation draft"
-    guard let freshProject = await store.createProject(name: "Another Main Project", description: nil, path: nil) else {
-        throw APIError(message: "main chat: Project creation failed")
-    }
-    try await waitForHandoff(store) { store.projectDetail?.id == freshProject.id && !store.projectDetailLoading }
-    let afterCreation = try await api.getConversation(main)
-    guard afterCreation.messages == beforeCreation.messages,
-          freshProject.pmAgentId != nil, freshProject.pmState == "pending",
-          afterCreation.epochId == beforeCreation.epochId, afterCreation.pendingChanges == false,
-          store.composerText == "Keep this Project creation draft", store.workspaceSidebarVisible, !store.isSending else {
-        throw APIError(message: "main chat: Project creation changed Main's transcript, draft, or prompt epoch")
+        throw APIError(message: "main chat: manually typed Project request lost Main routing")
     }
     store.composerText = ""
-    await store.loadProjectDetail(project.id)
-    guard store.selectedProjectID == freshProject.id, store.projectDetail?.id == freshProject.id else {
-        throw APIError(message: "main chat: a delayed Project refresh replaced the current Project")
-    }
-    await store.askMainAboutProject(freshProject, prompt: "Generate Specs with the spec-bootstrap skill.")
-    try await waitForHandoff(store) {
-        store.messages.contains { $0.role == .assistant && $0.content.contains("rushdino://projects/\(freshProject.id)") && $0.content.contains("Spec draft created.") } && !store.isSending
-    }
-    guard store.selectedConversationID == main, store.selection == .project(freshProject.id),
-          try await api.getSpecs(projectID: freshProject.id).contains(where: { $0.slug == "main-handoff" }),
-          try await api.getProject(freshProject.id).conversations.isEmpty,
-          try await api.getProject(project.id).conversations.isEmpty, freshProject.pmAgentId != pmID else {
-        throw APIError(message: "main chat: first Project request switched the operator session or duplicated the PM conversation")
-    }
-    store.chatBusy = true
-    store.askInMainChat("Retain this draft while busy")
-    try await Task.sleep(for: .milliseconds(120))
-    store.composerText = "Edited draft"
-    store.chatBusy = false
-    try await Task.sleep(for: .milliseconds(120))
-    guard store.composerText == "Edited draft", !store.isSending else {
-        throw APIError(message: "main chat: delayed request sent over an edited draft")
-    }
-    print("smoke: one Main session on \(screens.count) screens; PM creates scoped Specs and returns results to Main")
-    return .object([
-        "mainConversationId": .string(main), "screens": .array(screens), "singleMainSession": .bool(true),
-        "projectSpecCreated": .bool(true), "firstProjectSpecCreated": .bool(true), "draftAndHistoryRetained": .bool(true),
-        "sourceInspectionKeepsMain": .bool(true),
-        "retryAndEditRetainProject": .bool(true),
-        "projectCreationKeepsMain": .bool(true),
-        "staleProjectRefreshIgnored": .bool(true),
+    print("smoke: background actions kept Main state; typed Main and Project requests still route through Main")
+    let evidence = JSONValue.object([
+        "mainConversationId": .string(main), "manualMainRequestPersisted": .bool(true),
+        "generalBackgroundActionIsolated": .bool(true), "projectBackgroundActionCreatedSpec": .bool(true),
+        "backgroundActionPreservedMainState": .bool(true), "manualProjectRequestRetainsRouting": .bool(true),
+        "generalRunId": .string(generalRun.id), "generalSessionId": .string(generalSession),
+        "generalOutput": .string(generalOutput), "projectRunId": .string(projectRun.id),
+        "projectSessionId": .string(projectSession), "projectOutput": .string(projectOutput),
+        "projectId": .string(project.id),
     ])
+    try writeChatHandoffEvidence(evidence)
+    return evidence
 }
 
 private func mainChatReply(_ request: JSONValue) -> String {
@@ -169,10 +160,10 @@ private func mainChatReply(_ request: JSONValue) -> String {
        last?["content"]?.stringValue?.contains("Generate Specs") == true {
         delta = smokeToolCall("spec", arguments: .object([
             "action": .string("draft"), "slug": .string("main-handoff"), "title": .string("Main handoff"),
-            "content": .string("## Goal\nKeep one operator Main chat.\n## Scope\nProject handoffs.\n## Acceptance criteria\nAC-1: Main receives the result.\n## Open questions\nNone.\n"),
+                "content": .string("## Goal\nKeep one operator Main chat.\n## Scope\nProject handoffs.\n## Acceptance criteria\nAC-1: The background session receives the result.\n## Open questions\nNone.\n"),
         ]))
     } else {
-        let text = !hasTools ? #"{"triples": []}"# : last?["role"]?.stringValue == "tool" ? "Spec draft created." : "Request received in main chat."
+        let text = !hasTools ? #"{"triples": []}"# : last?["role"]?.stringValue == "tool" ? "Spec draft created." : "Request received by the selected session."
         delta = .object(["choices": .array([.object([
             "index": .number(0), "delta": .object(["content": .string(text)]), "finish_reason": .string("stop"),
         ])])])
@@ -203,8 +194,46 @@ private func captureHandoff(_ store: AppStore, name: String) throws {
 }
 
 @MainActor
+private func captureBackgroundWorkSheet(_ store: AppStore, name: String) throws {
+    guard let path = ProcessInfo.processInfo.environment["RUSHDINO_PAGES_ARTIFACT_DIR"] else { return }
+    let directory = URL(fileURLWithPath: path, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try snapshot(BackgroundWorkSheet(store: store).environment(\.colorScheme, .dark), appearance: .darkAqua,
+                 size: NSSize(width: 760, height: 590), to: directory.appendingPathComponent("background-work-\(name).png"))
+}
+
+@MainActor
+private func writeChatHandoffEvidence(_ evidence: JSONValue) throws {
+    guard let path = ProcessInfo.processInfo.environment["RUSHDINO_PAGES_ARTIFACT_DIR"] else { return }
+    let directory = URL(fileURLWithPath: path, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    let data = try encoder.encode(evidence)
+    try data.write(to: directory.appendingPathComponent("chat-handoff-background-actions.json"), options: .atomic)
+}
+
+private func waitForBackgroundOutput(
+    _ api: APIClient,
+    conversationID: String,
+    output: String,
+    line: Int = #line
+) async throws -> ConversationDetail {
+    let deadline = Date().addingTimeInterval(10)
+    var history = try await api.getConversation(conversationID)
+    while !history.messages.contains(where: { $0.role == .assistant && $0.content.contains(output) }), Date() < deadline {
+        try await Task.sleep(for: .milliseconds(25))
+        history = try await api.getConversation(conversationID)
+    }
+    guard history.messages.contains(where: { $0.role == .assistant && $0.content.contains(output) }) else {
+        throw APIError(message: "main chat: background result was not published at line \(line)")
+    }
+    return history
+}
+
+@MainActor
 func waitForHandoff(_ store: AppStore, line: Int = #line, until ready: () -> Bool) async throws {
     let deadline = Date().addingTimeInterval(10)
     while !ready(), Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
-    guard ready() else { throw APIError(message: "main chat: timed out at line \(line) (\(store.chatFailure?.message ?? store.error ?? "no error"), sending=\(store.isSending), run=\(store.localRunId ?? "none"), messages=\(store.messages.count))") }
+    guard ready() else { throw APIError(message: "main chat: timed out at line \(line) (\(store.error ?? "no error"), sending=\(store.isSending), run=\(store.localRunId ?? "none"), messages=\(store.messages.count))") }
 }

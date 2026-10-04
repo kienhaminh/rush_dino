@@ -1,5 +1,4 @@
 pub mod antigravity_images;
-pub mod approval_gate;
 mod chat_broadcast;
 mod codex_dictation;
 mod codex_image_service;
@@ -8,6 +7,7 @@ mod codex_oauth;
 pub mod coding_agents;
 pub mod commands;
 pub mod cron_runtime;
+mod epoch_retention;
 #[cfg(target_os = "macos")]
 mod image_artifacts;
 pub mod input_request_gate;
@@ -19,7 +19,6 @@ mod provider_runtime;
 pub mod routes;
 mod runtime_log_store;
 mod runtime_state;
-pub mod secret_vault;
 mod startup;
 pub mod state;
 pub mod suite_schedules;
@@ -182,7 +181,10 @@ pub async fn build_app_with_state(
             "/api/coding-agents",
             get(routes::coding_agents::list_coding_agents),
         )
-        .route("/api/approvals", get(routes::approval::list_approvals))
+        .route(
+            "/api/input-requests",
+            get(routes::input_requests::list_input_requests),
+        )
         .route(
             "/api/input-requests/:request_id",
             post(routes::input_requests::resolve_input_request),
@@ -190,6 +192,11 @@ pub async fn build_app_with_state(
         .route(
             "/api/runs",
             get(routes::runs::list_runs).post(routes::runs::create_run),
+        )
+        .route(
+            "/api/background-runs",
+            get(routes::background_runs::list_background_runs)
+                .post(routes::background_runs::create_background_run),
         )
         .route("/api/runs/:id", get(routes::runs::get_run))
         .route("/api/runs/:id/abort", post(routes::runs::abort_run))
@@ -249,6 +256,10 @@ pub async fn build_app_with_state(
         )
         .route("/api/agents/:id/resume", post(routes::agents::resume_agent))
         .route(
+            "/api/agents/:id/avatar.lottie.json",
+            get(routes::agents::get_agent_avatar),
+        )
+        .route(
             "/api/agents/:id/runtime",
             get(routes::agents::get_agent_runtime),
         )
@@ -292,6 +303,23 @@ pub async fn build_app_with_state(
             "/api/projects/:id/library/uploads",
             get(routes::library::uploads).post(routes::library::upload),
         )
+        .route(
+            "/api/learning-lessons",
+            get(routes::learning_reviews::lessons).post(routes::learning_reviews::approve_lesson),
+        )
+        .route(
+            "/api/learning-lessons/:id",
+            axum::routing::delete(routes::learning_reviews::revoke_lesson),
+        )
+        .route(
+            "/api/learning-reviews",
+            get(routes::learning_reviews::list_system)
+                .post(routes::learning_reviews::analyze_system),
+        )
+        .route(
+            "/api/projects/:id/learning-reviews",
+            get(routes::learning_reviews::list).post(routes::learning_reviews::analyze),
+        )
         .route("/api/projects/:id/specs", get(routes::specs::list))
         .route("/api/projects/:id/specs/:slug", get(routes::specs::get))
         .route(
@@ -328,11 +356,11 @@ pub async fn build_app_with_state(
             "/api/conversations/:id/epoch/refresh",
             post(routes::conversations::refresh_epoch),
         )
-        .route(
-            "/api/conversations/:id/epoch/diff",
-            get(routes::conversations::epoch_diff),
-        )
         .route("/api/epochs", get(routes::epochs::list_epochs))
+        .route(
+            "/api/epochs/retention",
+            get(routes::epoch_retention::preview).post(routes::epoch_retention::cleanup),
+        )
         .route("/api/epochs/:a/diff/:b", get(routes::epochs::diff_epochs))
         .route(
             "/api/experiments",
@@ -452,14 +480,6 @@ pub async fn build_app_with_state(
             axum::routing::delete(routes::graph::delete_fact),
         )
         .route(
-            "/api/approval/:request_id",
-            get(routes::approval::get_approval_status),
-        )
-        .route(
-            "/api/approval/:request_id",
-            post(routes::approval::resolve_approval),
-        )
-        .route(
             "/api/config",
             get(routes::config::get_config).patch(routes::config::patch_config),
         )
@@ -515,23 +535,6 @@ pub async fn build_app_with_state(
         .route(
             "/api/providers/:profile_id/connect-oauth/complete",
             post(routes::providers::connect_profile_oauth_complete),
-        )
-        // Guardrail management API routes
-        .route(
-            "/api/agents/:agent_id/guardrail/trust",
-            get(routes::guardrail::get_trust_levels).put(routes::guardrail::set_trust_level),
-        )
-        .route(
-            "/api/agents/:agent_id/guardrail/policy",
-            get(routes::guardrail::get_policy_rules),
-        )
-        .route(
-            "/api/agents/:agent_id/guardrail/policy/rule",
-            post(routes::guardrail::add_policy_rule),
-        )
-        .route(
-            "/api/sessions/:session_id/guardrail/approve",
-            post(routes::guardrail::approve_action),
         )
         // Version update API
         .route("/api/version/check", get(routes::version::check_version))
@@ -649,71 +652,28 @@ async fn shutdown_signal() {
 #[cfg(test)]
 mod tests {
     use super::resolve_hmac_auth;
+    use rushdino_common::{AppConfig, CredentialsConfig};
 
     #[test]
-    fn hmac_auth_enabled_without_secret_returns_err() {
-        use rushdino_common::{AppConfig, CredentialsConfig};
-        let mut config = AppConfig::default();
-        config.security.hmac_auth_enabled = true;
-        let creds = CredentialsConfig {
-            api_secret: None,
-            ..CredentialsConfig::default()
-        };
-        let result = resolve_hmac_auth(&config, &creds);
-        assert!(
-            result.is_err(),
-            "must error when hmac_auth_enabled but no secret"
-        );
-    }
-
-    #[test]
-    fn hmac_auth_enabled_with_empty_string_secret_returns_err() {
-        use rushdino_common::{AppConfig, CredentialsConfig};
-        let mut config = AppConfig::default();
-        config.security.hmac_auth_enabled = true;
-        let creds = CredentialsConfig {
-            api_secret: Some("".to_owned()),
-            ..CredentialsConfig::default()
-        };
-        let result = resolve_hmac_auth(&config, &creds);
-        assert!(result.is_err(), "empty string secret must not be accepted");
-    }
-
-    #[test]
-    fn hmac_auth_enabled_with_whitespace_secret_returns_err() {
-        use rushdino_common::{AppConfig, CredentialsConfig};
-        let mut config = AppConfig::default();
-        config.security.hmac_auth_enabled = true;
-        let creds = CredentialsConfig {
-            api_secret: Some("   ".to_owned()),
-            ..CredentialsConfig::default()
-        };
-        let result = resolve_hmac_auth(&config, &creds);
-        assert!(
-            result.is_err(),
-            "whitespace-only secret must not be accepted"
-        );
-    }
-
-    #[test]
-    fn hmac_auth_enabled_with_secret_returns_some() {
-        use rushdino_common::{AppConfig, CredentialsConfig};
-        let mut config = AppConfig::default();
-        config.security.hmac_auth_enabled = true;
-        let creds = CredentialsConfig {
-            api_secret: Some("deadbeefdeadbeef".to_owned()),
-            ..CredentialsConfig::default()
-        };
-        let result = resolve_hmac_auth(&config, &creds);
-        assert!(result.unwrap().is_some());
-    }
-
-    #[test]
-    fn hmac_auth_disabled_returns_none() {
-        use rushdino_common::{AppConfig, CredentialsConfig};
-        let config = AppConfig::default(); // hmac_auth_enabled defaults to false
-        let creds = CredentialsConfig::default();
-        let result = resolve_hmac_auth(&config, &creds);
-        assert!(result.unwrap().is_none());
+    fn hmac_auth_needs_a_non_blank_secret_only_when_enabled() {
+        for (enabled, secret, expected) in [
+            (true, None, None),
+            (true, Some(""), None),
+            (true, Some("   "), None),
+            (true, Some("deadbeefdeadbeef"), Some(true)),
+            (false, None, Some(false)),
+        ] {
+            let mut config = AppConfig::default();
+            config.security.hmac_auth_enabled = enabled;
+            let creds = CredentialsConfig {
+                api_secret: secret.map(str::to_owned),
+                ..CredentialsConfig::default()
+            };
+            let result = resolve_hmac_auth(&config, &creds);
+            match expected {
+                None => assert!(result.is_err(), "{enabled} {secret:?} must be rejected"),
+                Some(some) => assert_eq!(result.unwrap().is_some(), some, "{enabled} {secret:?}"),
+            }
+        }
     }
 }

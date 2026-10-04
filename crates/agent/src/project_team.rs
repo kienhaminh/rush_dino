@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
-use rushdino_common::{AppError, Result};
+use rushdino_common::{
+    starter_team::{write_avatar, PROJECT_MANAGER},
+    AppError, Result,
+};
 use serde::Serialize;
 use sqlx::{Row, SqlitePool};
 use tokio::sync::Mutex;
@@ -83,7 +86,7 @@ impl ProjectTeam {
             return Err(AppError::NotFound(format!("unknown Project: {project_id}")));
         }
         sqlx::query(
-            "INSERT INTO project_pm (project_id, agent_id, state) VALUES (?, ?, 'pending') \
+            "INSERT INTO project_pm (project_id, agent_id, state) VALUES (?, ?, 'initializing') \
              ON CONFLICT(project_id) DO NOTHING",
         )
         .bind(project_id)
@@ -114,7 +117,7 @@ impl ProjectTeam {
 
         if assignment.get::<String, _>("state") == "failed" {
             sqlx::query(
-                "UPDATE project_pm SET state = 'pending', error = NULL, updated_at = CURRENT_TIMESTAMP WHERE project_id = ?",
+                "UPDATE project_pm SET state = 'initializing', error = NULL, updated_at = CURRENT_TIMESTAMP WHERE project_id = ?",
             )
             .bind(project_id)
             .execute(&mut *tx)
@@ -167,9 +170,25 @@ impl ProjectTeam {
             return Err(error);
         }
 
+        write_avatar(self.agents.agents_dir(), &agent_id, &PROJECT_MANAGER)?;
+
         self.pm(project_id).await?.ok_or_else(|| {
             AppError::Agent(format!("failed to persist Project PM for {project_id}"))
         })
+    }
+
+    /// Re-ensures the PM of every Project that has one, so a PM whose definition or avatar
+    /// went missing gets them back.
+    pub async fn restore_pms(&self) -> Result<()> {
+        let projects: Vec<String> = sqlx::query_scalar("SELECT project_id FROM project_pm")
+            .fetch_all(self.pool.as_ref())
+            .await?;
+        for project_id in projects {
+            if let Err(error) = self.ensure_pm(&project_id).await {
+                tracing::warn!(%project_id, %error, "Project PM not restored");
+            }
+        }
+        Ok(())
     }
 
     pub async fn pm(&self, project_id: &str) -> Result<Option<ProjectPm>> {
@@ -337,7 +356,8 @@ pub fn pm_template(
         name: agent_id.to_owned(),
         description: format!("Project manager for {}", project_name.trim()),
         system_prompt: format!(
-            "{PROJECT_PM_SYSTEM_PROMPT}\n\nProject: {project_name} ({project_id}){project_detail}"
+            "{}\n\n{PROJECT_PM_SYSTEM_PROMPT}\n\nProject: {project_name} ({project_id}){project_detail}",
+            PROJECT_MANAGER.system_prompt
         ),
         icon: Some("🦖".to_owned()),
         tools: Some(PROJECT_PM_TOOLS.to_owned()),
@@ -346,6 +366,8 @@ pub fn pm_template(
         model: None,
         inbox_enabled: true,
         claim_tags: Some(format!("project:{project_id}, manager")),
+        temperament: Some(PROJECT_MANAGER.temperament.to_owned()),
+        model_tier: None,
         sandbox_policy: None,
     }
 }

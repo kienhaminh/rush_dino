@@ -1,0 +1,44 @@
+//! Which model an agent's turn runs on: a pinned name, else its capability tier resolved on the
+//! active provider profile, else the profile's default. Resolution reads the provider it is given
+//! each time, so a profile change is picked up by the next turn.
+use rushdino_providers::{ModelTier, Provider};
+use serde::Serialize;
+
+use crate::agent_manager::AgentTemplate;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AgentModel {
+    pub model: String,
+    /// `pinned`, `tier` or `default`.
+    pub source: &'static str,
+    pub reason: String,
+}
+
+pub fn resolve_agent_model(template: &AgentTemplate, provider: &Provider) -> AgentModel {
+    if let Some(pinned) = template.model.as_deref().filter(|m| !m.trim().is_empty()) {
+        return AgentModel {
+            model: pinned.trim().to_owned(),
+            source: "pinned",
+            reason: "pinned by name".to_owned(),
+        };
+    }
+    if let Some(tier) = template.model_tier.as_deref().and_then(ModelTier::parse) {
+        let resolved = provider.resolve_tier(tier);
+        return AgentModel {
+            model: resolved.model,
+            source: "tier",
+            reason: resolved.reason,
+        };
+    }
+    AgentModel {
+        model: provider.model().to_owned(),
+        source: "default",
+        reason: "no tier or pinned model, so the profile's default model".to_owned(),
+    }
+}
+
+/// The override to put on an agent's config, or `None` to leave the profile's default in place.
+pub fn model_override(template: &AgentTemplate, provider: &Provider) -> Option<String> {
+    let chosen = resolve_agent_model(template, provider);
+    (chosen.source != "default").then_some(chosen.model)
+}

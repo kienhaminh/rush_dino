@@ -3,34 +3,32 @@ import RushDinoCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Composer: the console field where the operator talks to the agent.
+/// Composer: the floating box where the operator talks to the agent.
 /// Return sends; ⇧↩ inserts a newline. While a run is live the send button
 /// becomes Stop (⌘.).
 ///
-/// Full chat uses a multiline box; the floating dock uses a single-row composer.
+/// The text area grows from one line to 150 pt; the row under it holds + on the left, the
+/// context gauge, and the model, dictation and send controls on the right.
 struct ComposerView: View {
     @Bindable var store: AppStore
-    var focused: FocusState<Bool>.Binding
-    var floating = false
-    var compact = false
-    @Environment(\.colorScheme) private var colorScheme
+    var focused: FocusState<WorkspaceInput?>.Binding
     @State private var showFileImporter = false
-    @State private var editorWidth: CGFloat = 0
 
     private var canSend: Bool {
         !store.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !store.isSending && !store.chatBusy && !store.dictationController.isActive && store.booted
+            && !store.isSending && !store.dictationController.isActive && store.booted
     }
 
     var body: some View {
-        Group {
-            if floating {
-                floatingComposer
-            } else {
-                expandedComposer
-            }
+        VStack(alignment: .trailing, spacing: 6) {
+            box
+            Text(store.isSending ? "⌘. stop" : "↩ send · ⇧↩ newline")
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.textSubtle)
+                .opacity(canSend || store.canStopRun ? 1 : 0)
+                .padding(.trailing, 6)
         }
-        .frame(maxWidth: floating ? .infinity : Theme.column)
+        .frame(maxWidth: Theme.column)
         .frame(maxWidth: .infinity)
         .overlay(alignment: .bottomTrailing) {
             if store.dictationController.hasPeerView {
@@ -42,6 +40,10 @@ struct ComposerView: View {
                     .accessibilityHidden(true)
             }
         }
+        .task {
+            await Task.yield()
+            if !store.searchVisible { focused.wrappedValue = .composer }
+        }
         .onDisappear { store.cancelDictation() }
         .fileImporter(
             isPresented: $showFileImporter,
@@ -50,306 +52,152 @@ struct ComposerView: View {
         ) { result in
             if case .success(let urls) = result {
                 insertToken(urls.map { quoted($0.path) }.joined(separator: " "))
-                focused.wrappedValue = true
+                focused.wrappedValue = .composer
             }
         }
     }
 
-    private var expandedComposer: some View {
-        let shape = RoundedRectangle(cornerRadius: 12)
-        return VStack(alignment: .leading, spacing: 4) {
-            VStack(spacing: 0) {
-                ZStack(alignment: .topLeading) {
-                    if store.composerText.isEmpty {
-                        Text("Message RushDino…")
-                            .lineLimit(1)
-                            .foregroundStyle(Theme.textMuted)
-                            .padding(.leading, 5)
-                            .allowsHitTesting(false)
-                    }
-                    TextEditor(text: $store.composerText)
-                        .font(.system(size: Theme.body))
-                        .scrollContentBackground(.hidden)
-                        .scrollIndicators(.never)
-                        .focused(focused)
-                        .disabled(store.dictationController.isActive)
-                        .accessibilityLabel("Message RushDino")
-                        .onKeyPress(.return, phases: .down) { press in
-                            handleReturn(press)
-                        }
-                        .frame(height: editorHeight)
+    private var box: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.lg)
+        return VStack(alignment: .leading, spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                if store.composerText.isEmpty {
+                    Text("Message RushDino…")
+                        .lineLimit(1)
+                        .foregroundStyle(Theme.textSubtle)
+                        .padding(.leading, 5)
+                        .allowsHitTesting(false)
                 }
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { editorWidth = $0 }
-                .font(.system(size: Theme.body))
-                .padding(.horizontal, 12)
-                .padding(.top, 14)
-                .padding(.bottom, 2)
-
-                if let status = store.dictationController.phase.statusMessage {
-                    HStack(spacing: 6) {
-                        if store.dictationController.phase.isActive {
-                            AppIcon(store.dictationController.phase == .listening ? .waveform : .mic, size: 13)
-                                .foregroundStyle(Theme.accent)
-                        }
-                        Text(status)
-                            .foregroundStyle(store.dictationController.phase.isActive ? Theme.textMuted : Theme.danger)
-                            .lineLimit(2)
-                        Spacer(minLength: 0)
+                TextEditor(text: $store.composerText)
+                    .scrollContentBackground(.hidden)
+                    .scrollIndicators(.never)
+                    .focused(focused, equals: .composer)
+                    .focusEffectDisabled()
+                    .disabled(store.dictationController.isActive)
+                    .onKeyPress(.return, phases: .down) { press in
+                        handleReturn(press)
                     }
-                    .font(.system(size: Theme.secondary))
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 8)
-                }
+                    .frame(minHeight: 22, maxHeight: 150)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.system(size: 14))
+            .padding(.leading, 1)
+            .padding(.top, 6)
+            .padding(.trailing, 8)
 
+            if let status = store.dictationController.phase.statusMessage {
                 HStack(spacing: 6) {
-                    addMenu
-                    if let metrics = store.latestMetrics, !compact {
-                        ContextUsageView(metrics: metrics)
-                            .frame(height: 30)
+                    if store.dictationController.phase.isActive {
+                        Image(systemName: store.dictationController.phase == .listening ? "waveform" : "mic")
+                            .foregroundStyle(Theme.accent)
                     }
-                    Spacer(minLength: 8)
-                    profilePicker
-                    sendButton
+                    Text(status)
+                        .foregroundStyle(store.dictationController.phase.isActive ? Theme.textMuted : Theme.danger)
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+                .font(.system(size: Theme.secondary))
+                .padding(.top, 8)
             }
-            .frame(maxWidth: .infinity, minHeight: 90, alignment: .top)
-            .background(Theme.surface, in: shape)
-            .overlay {
-                shape.stroke(
-                    focused.wrappedValue ? Theme.accent.opacity(0.65) : Theme.borderStrong,
-                    lineWidth: focused.wrappedValue ? 1.5 : 1
-                )
-            }
-            .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.06), radius: 12, y: 4)
 
-            HStack {
-                Spacer(minLength: 0)
-                Meta(text: store.isSending ? "⌘. stop" : "↩ send · ⇧↩ newline")
-                    .opacity(canSend || store.canStopRun ? 1 : 0)
-                    .lineLimit(1)
+            HStack(spacing: 6) {
+                addMenu
+                if let metrics = store.latestMetrics {
+                    ContextUsageView(metrics: metrics)
+                }
+                Spacer(minLength: 8)
+                ModelPickerMenu(store: store)
+                dictationButton
+                sendButton
             }
-            .padding(.horizontal, 4)
-            .frame(minHeight: 14)
+            .padding(.top, 8)
+            .padding(.leading, -2)
         }
-        .frame(maxWidth: .infinity)
-        .animation(.easeOut(duration: 0.12), value: focused.wrappedValue)
-    }
-
-    private var editorHeight: CGFloat {
-        guard editorWidth > 10 else { return 22 }
-        let text = store.composerText.isEmpty ? " "
-            : store.composerText + (store.composerText.hasSuffix("\n") ? " " : "")
-        let bounds = (text as NSString).boundingRect(
-            with: NSSize(width: editorWidth - 10, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: NSFont.systemFont(ofSize: Theme.body)]
-        )
-        return min(150, max(22, ceil(bounds.height) + 4))
-    }
-
-    private var floatingComposer: some View {
-        HStack(spacing: 4) {
-            addMenu
-            TextField("Message RushDino…", text: $store.composerText)
-                .font(.system(size: Theme.body))
-                .textFieldStyle(.plain)
-                .lineLimit(1)
-                .focused(focused)
-                .disabled(store.dictationController.isActive)
-                .onSubmit { if canSend { send() } }
-                .simultaneousGesture(TapGesture().onEnded { store.floatingChatExpanded = true })
-                .onKeyPress(.downArrow) {
-                    store.floatingChatExpanded = true
-                    return .handled
-                }
-                .onChange(of: store.composerText) { _, _ in
-                    if focused.wrappedValue { store.floatingChatExpanded = true }
-                }
-                .onKeyPress(.escape, phases: .down) { _ in
-                    store.floatingChatExpanded = false
-                    focused.wrappedValue = false
-                    return .handled
-                }
-                .frame(minWidth: 56, maxWidth: .infinity)
-                .layoutPriority(1)
-            if store.decisionCount > 0 {
-                Button { store.showDecisions() } label: {
-                    Text("\(store.decisionCount)")
-                        .font(.system(size: Theme.micro, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Theme.attention)
-                        .padding(.horizontal, 7)
-                        .frame(height: 22)
-                        .background(Theme.attentionSurface, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .help("Review pending decisions")
-                .accessibilityLabel("\(store.decisionCount) pending decisions")
-            }
-            profilePicker
-            dictationButton
-            sendButton
+        .padding(8)
+        .background(Theme.surface, in: shape)
+        .overlay {
+            shape.strokeBorder(focused.wrappedValue == .composer ? Theme.accent.opacity(0.7) : Theme.borderStrong, lineWidth: 1)
         }
-        .padding(.horizontal, 8)
-        .frame(height: 52)
-        .background(Theme.surface, in: Capsule())
-        .overlay(Capsule().stroke(Theme.border))
-        .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
+        .shadow(color: .black.opacity(0.05), radius: 10, y: 6)
     }
 
     /// + menu: attach context (skill trigger, file path) into the text.
-    @ViewBuilder
     private var addMenu: some View {
-        if floating {
-            Menu {
-                attachmentMenuContent
+        Menu {
+            Button {
+                insertToken("/")
+                focused.wrappedValue = .composer
             } label: {
-                AppIcon(.plus, size: 14)
-                    .foregroundStyle(Theme.textMuted)
-                    .frame(width: 30, height: 30)
-                    .contentShape(Circle())
+                Label("Choose skill…", systemImage: "sparkles")
             }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .accessibilityLabel("Add skill or file")
-            .disabled(!store.booted || store.isSending || store.dictationController.isActive)
-            .hoverHint("Add skill or file")
-        } else {
-            Menu {
-                attachmentMenuContent
+            Button {
+                showFileImporter = true
             } label: {
-                AppIcon(.plus, size: 14)
-                    .foregroundStyle(Theme.textMuted)
+                Label("Attach file…", systemImage: "paperclip")
             }
-            .menuStyle(.button)
-            .buttonStyle(.ghost)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .frame(width: 30, height: 30)
-            .contentShape(Circle())
-            .accessibilityLabel("Add skill or file")
-            .disabled(!store.booted || store.isSending)
-            .hoverHint("Add skill or file")
-        }
-    }
-
-    @ViewBuilder private var attachmentMenuContent: some View {
-        Button {
-            insertToken("/")
-            focused.wrappedValue = true
         } label: {
-            Label("Choose skill…", icon: .sparkle)
+            Image(systemName: "plus").font(.system(size: 14))
         }
-        .disabled(store.dictationController.isActive)
-        Button {
-            showFileImporter = true
-        } label: {
-            Label("Attach file…", icon: .paperclip)
-        }
-        .disabled(store.dictationController.isActive)
-        Divider()
-        dictationMenuItem
-    }
-
-    @ViewBuilder private var dictationMenuItem: some View {
-        switch store.dictationController.phase {
-        case .listening:
-            Button(action: store.stopDictation) {
-                Label("Stop dictation", icon: .stop)
-            }
-        case .requestingPermission, .checkingAvailability, .loading, .connecting:
-            Button(action: store.cancelDictation) {
-                Label("Cancel dictation startup", icon: .x)
-            }
-        case .finalizing:
-            Label("Finishing dictation…", icon: .mic)
-        case .idle, .error:
-            Button(action: store.startDictation) {
-                Label("Start dictation", icon: .mic)
-            }
-            .disabled(!store.booted || store.isSending || store.chatBusy)
-        }
+        .menuStyle(.button)
+        .buttonStyle(.circleGhost)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(!store.booted || store.isSending || store.dictationController.isActive)
+        .hoverHint("Add skill or file")
     }
 
     @ViewBuilder private var dictationButton: some View {
         switch store.dictationController.phase {
         case .listening:
             Button(action: store.stopDictation) {
-                AppIcon(.stop, size: 11)
+                Image(systemName: "stop.fill").font(.system(size: 11, weight: .bold))
             }
-            .buttonStyle(.secondarySquare)
+            .buttonStyle(.circleGhost)
             .help("Stop dictation")
-            .accessibilityLabel("Stop dictation")
         case .finalizing:
-            ProgressView().controlSize(.small).frame(width: 30, height: 28)
+            ProgressView().controlSize(.small).frame(width: 30, height: 30)
         case .requestingPermission, .checkingAvailability, .loading, .connecting:
             Button(action: store.cancelDictation) {
-                AppIcon(.x, size: 11)
+                Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
             }
-            .buttonStyle(.secondarySquare)
+            .buttonStyle(.circleGhost)
             .help("Cancel dictation startup")
-            .accessibilityLabel("Cancel dictation startup")
         case .idle, .error:
             Button(action: store.startDictation) {
-                AppIcon(.mic, size: 12)
+                Image(systemName: "mic").font(.system(size: 12, weight: .semibold))
             }
-            .buttonStyle(.secondarySquare)
+            .buttonStyle(.circleGhost)
             .help("Start dictation")
-            .accessibilityLabel("Start dictation")
             .disabled(!store.booted || store.isSending || store.chatBusy)
         }
     }
 
     private var sendButton: some View {
         Group {
-            if floating {
-                if store.isSending {
-                    Button(action: store.stopRun) { sendLabel(symbol: .stop) }
-                        .buttonStyle(.plain)
-                        .keyboardShortcut(".", modifiers: .command)
-                        .hoverHint("Stop (⌘.)")
-                        .accessibilityLabel("Stop run")
-                        .disabled(!store.canStopRun)
-                } else {
-                    Button(action: send) { sendLabel(symbol: .up) }
-                        .buttonStyle(.plain)
-                        .keyboardShortcut(.return, modifiers: .command)
-                        .hoverHint("Send (⌘↩)")
-                        .accessibilityLabel("Send message")
-                        .disabled(!canSend)
-                }
-            } else if store.isSending {
+            if store.isSending {
                 // Separate button so ⌘↩ can never abort a run.
-                Button(action: store.stopRun) { sendLabel(symbol: .stop) }
-                    .buttonStyle(.plain)
-                    .keyboardShortcut(".", modifiers: .command)
-                    .hoverHint("Stop (⌘.)")
-                    .accessibilityLabel("Stop run")
-                    .disabled(!store.canStopRun)
+                Button(action: store.stopRun) {
+                    Image(systemName: "stop.fill").font(.system(size: 11, weight: .bold))
+                }
+                .buttonStyle(.send)
+                .keyboardShortcut(".", modifiers: .command)
+                .hoverHint("Stop (⌘.)")
+                .disabled(!store.canStopRun)
             } else {
-                Button(action: send) { sendLabel(symbol: .up) }
-                    .buttonStyle(.plain)
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .hoverHint("Send (↩)")
-                    .accessibilityLabel("Send message")
-                    .disabled(!canSend)
+                Button(action: send) {
+                    Image(systemName: "arrow.up").font(.system(size: 12, weight: .bold))
+                }
+                .buttonStyle(.send)
+                .keyboardShortcut(.return, modifiers: .command)
+                .hoverHint("Send (↩)")
+                .disabled(!canSend)
             }
         }
     }
 
-    private func sendLabel(symbol: AppIcon.Name) -> some View {
-        AppIcon(symbol, size: 15)
-            .foregroundStyle(Theme.controlText)
-            .frame(width: 30, height: 30)
-            .background(Theme.controlFill, in: Circle())
-    }
-
     private func send() {
         store.sendMessage()
-        focused.wrappedValue = true
+        focused.wrappedValue = .composer
     }
 
     /// Plain Return sends; Shift+Return falls through to insert a newline.
@@ -376,141 +224,6 @@ struct ComposerView: View {
     private func quoted(_ path: String) -> String {
         path.contains(" ") ? "\"\(path)\"" : path
     }
-
-    /// Profiles grouped by provider so the menu reads OpenAI / Anthropic /
-    /// Ollama instead of one flat list. Known providers keep a fixed order;
-    /// anything else sorts alphabetically after them.
-    private var groupedProfiles: [(title: String, profiles: [ProviderProfileSummary])] {
-        let order = ["openai", "anthropic", "ollama"]
-        let groups = Dictionary(grouping: store.profiles, by: \.providerKind)
-        var result: [(String, [ProviderProfileSummary])] = order.compactMap { key in
-            guard let items = groups[key] else { return nil }
-            return (items.first?.providerTitle ?? key.capitalized, items)
-        }
-        let rest = groups.keys.filter { !order.contains($0) }.sorted().compactMap { key -> (String, [ProviderProfileSummary])? in
-            guard let items = groups[key] else { return nil }
-            return (items.first?.providerTitle ?? key.capitalized, items)
-        }
-        result.append(contentsOf: rest)
-        return result
-    }
-
-    /// All models of one profile: the live catalog when loaded, otherwise
-    /// the profile's own default model so the menu still works cold.
-    @ViewBuilder private func modelRows(for profile: ProviderProfileSummary) -> some View {
-        let models = store.availableModels[profile.id]
-            ?? [AvailableModel(id: profile.defaultModel, name: nil)]
-        ForEach(models) { model in
-            Button {
-                store.switchChatModel(profileID: profile.id, model: model.id)
-            } label: {
-                HStack {
-                    Text(model.displayName)
-                    if profile.id == store.defaultProfileID, model.id == profile.defaultModel {
-                        AppIcon(.check)
-                    }
-                }
-            }
-        }
-    }
-
-    /// Model picker: the active profile, or a pointer to Settings when no
-    /// provider key is configured yet.
-    @ViewBuilder private var profilePicker: some View {
-        if store.profiles.isEmpty {
-            if floating {
-                Button(action: store.openSettings) {
-                    AppIcon(.key, size: 12)
-                        .frame(width: 30, height: 30)
-                        .background(Theme.fill, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .disabled(store.profilesLoading || !store.booted)
-                .help(store.profilesLoading ? "Loading models…" : "Set up an AI key")
-            } else {
-                Button(store.profilesLoading ? "Loading models…" : "Set up an AI key…") {
-                    store.openSettings()
-                }
-                .buttonStyle(.textLink)
-                .controlSize(.small)
-                .frame(height: 30)
-                .disabled(store.profilesLoading || !store.booted)
-            }
-        } else if floating {
-            Menu { profileMenuContent } label: { floatingProfileLabel }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .disabled(store.isSending || store.profileSwitchPending || !store.booted)
-                .help("Switch the chat model")
-        } else {
-            Menu { profileMenuContent } label: { regularProfileLabel }
-                .menuStyle(.button)
-                .buttonStyle(.ghost)
-                .menuIndicator(.hidden)
-                .controlSize(.regular)
-                .frame(height: 30)
-                .disabled(store.isSending || store.profileSwitchPending || !store.booted)
-                .help("Switch the chat model")
-        }
-    }
-
-    @ViewBuilder private var profileMenuContent: some View {
-        ForEach(groupedProfiles, id: \.title) { group in
-            Section(group.title) {
-                if group.profiles.count == 1, let profile = group.profiles.first {
-                    modelRows(for: profile)
-                } else {
-                    ForEach(group.profiles) { profile in
-                        Menu(profile.name) {
-                            modelRows(for: profile)
-                        }
-                    }
-                }
-            }
-        }
-        Divider()
-        Button("Manage keys…") { store.openSettings() }
-    }
-
-    private var regularProfileLabel: some View {
-        HStack(spacing: 6) {
-            if store.profileSwitchPending {
-                ProgressView().controlSize(.mini)
-            } else {
-                AppIcon(.chip, size: 14)
-            }
-            Text(store.currentProfile?.defaultModel ?? "Model")
-                .font(.system(size: 11.5, design: .monospaced))
-                .lineLimit(1)
-                .truncationMode(.middle)
-            AppIcon(.chevD, size: 12)
-                .foregroundStyle(Theme.textMuted)
-        }
-        .foregroundStyle(Theme.text)
-    }
-
-    private var floatingProfileLabel: some View {
-        HStack(spacing: 5) {
-            if store.profileSwitchPending {
-                ProgressView().controlSize(.mini)
-            } else {
-                AppIcon(.chip, size: 14)
-            }
-            Text(store.currentProfile?.defaultModel ?? "Model")
-                .font(.system(size: 11.5, design: .monospaced))
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: 98)
-            AppIcon(.chevD, size: 12)
-                .foregroundStyle(Theme.textMuted)
-        }
-        .foregroundStyle(Theme.textMuted)
-        .padding(.horizontal, 7)
-        .frame(height: 30)
-        .contentShape(Capsule())
-    }
 }
 
 /// Context fill and prompt-cache hit rate of the last turn.
@@ -518,23 +231,24 @@ private struct ContextUsageView: View {
     let metrics: ConversationMetrics
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 7) {
             if let fraction = metrics.contextFraction {
                 ContextRing(fraction: fraction)
             }
-            Text(usageLabel)
+            Text(summary)
                 .font(.system(size: 12))
-                .foregroundStyle(Theme.textMuted)
+                .monospacedDigit()
+                .foregroundStyle(Theme.textSubtle)
+                .lineLimit(1)
         }
-        .lineLimit(1)
+        .padding(.leading, 2)
         .help(details)
     }
 
-    private var usageLabel: String {
+    private var summary: String {
         var parts: [String] = []
         if let contextTokens = metrics.contextTokens {
-            parts.append(metrics.limitTokens.map { "\(compact(contextTokens)) / \(compact($0))" }
-                ?? compact(contextTokens))
+            parts.append(metrics.limitTokens.map { "\(compact(contextTokens)) / \(compact($0))" } ?? compact(contextTokens))
         }
         parts.append(metrics.cacheHitRatio.map { "cache \(Int(($0 * 100).rounded()))%" } ?? "cache —")
         return parts.joined(separator: " · ")
@@ -575,9 +289,9 @@ private struct ContextRing: View {
             Circle().stroke(Theme.borderStrong, lineWidth: 2.5)
             Circle()
                 .trim(from: 0, to: fraction)
-                .stroke(fraction > 0.8 ? Theme.attention : Theme.textSubtle, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .stroke(fraction > 0.8 ? Theme.attentionFill : Theme.textSubtle, style: StrokeStyle(lineWidth: 2.5))
                 .rotationEffect(.degrees(-90))
         }
-        .frame(width: 14, height: 14)
+        .frame(width: 13, height: 13)
     }
 }

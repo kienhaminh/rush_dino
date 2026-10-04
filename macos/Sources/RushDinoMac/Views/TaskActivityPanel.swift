@@ -16,10 +16,9 @@ struct TaskActivityPanel: View {
     private var timeline: CommandTimeline { inspector.timeline }
 
     var body: some View {
-        PagePanel {
+        VStack(spacing: 0) {
             toolbar
             Rectangle().fill(Theme.border).frame(height: 1)
-        } content: {
             HStack(spacing: 0) {
                 ExecutionTree(inspector: inspector)
                     .frame(width: 340)
@@ -63,11 +62,10 @@ struct TaskActivityPanel: View {
             Button {
                 Task { await inspector.refresh() }
             } label: {
-                AppIcon(.refresh, size: 16)
+                Image(systemName: "arrow.clockwise")
             }
             .buttonStyle(.icon)
             .hoverHint("Refresh")
-            .accessibilityLabel("Refresh executions")
             Button("Done") { store.taskActivityTarget = nil }
                 .keyboardShortcut(.cancelAction)
         }
@@ -129,7 +127,8 @@ private struct ExecutionRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                AppIcon(node.kind == "script" ? .braces : .chip, size: 11)
+                Image(systemName: node.kind == "script" ? "curlybraces" : "gearshape.2")
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textMuted)
                 Text(executionTitle(node, check: check))
                     .font(.system(size: Theme.secondary, weight: .medium))
@@ -164,8 +163,8 @@ struct LifecycleBadge: View {
     private var tint: Color {
         switch lifecycle {
         case .succeeded, .cancelled: Theme.success
-        case .running, .queued, .awaitingApproval, .stopRequested, .cleaningUp: Theme.attention
-        case .unknown, .cleanupUnconfirmed: Theme.attention
+        case .running, .queued, .stopRequested, .cleaningUp: Tone.live.text
+        case .awaitingApproval, .unknown, .cleanupUnconfirmed: Theme.attention
         case .failed, .expired: Theme.danger
         case .reconciled: lifecycle.isFailure ? Theme.danger : Theme.success
         case .other: Theme.textMuted
@@ -191,7 +190,8 @@ struct TaskLifecycleBadge: View {
         case .verified: Theme.success
         case .failed, .expired: Theme.danger
         case .cancelled, .other: Theme.textMuted
-        default: Theme.attention
+        case .queued, .running, .awaitingAgent, .verifying, .cancelling: Tone.live.text
+        case .awaitingApproval, .unknown, .interrupted: Theme.attention
         }
     }
 
@@ -240,7 +240,8 @@ private struct VerificationList: View {
                 ForEach(runs.reversed()) { run in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
-                            AppIcon(.checkCircle, size: 11)
+                            Image(systemName: "checkmark.seal")
+                                .font(.system(size: 11))
                                 .foregroundStyle(Theme.textMuted)
                             Text(run.outcomeLabel).font(.system(size: Theme.secondary, weight: .medium))
                             Meta(text: String(run.id.suffix(8)))
@@ -256,7 +257,7 @@ private struct VerificationList: View {
                                     Text(check.result.replacingOccurrences(of: "_", with: " "))
                                         .font(.system(size: Theme.micro, weight: .semibold))
                                         .foregroundStyle(check.result == "passed" ? Theme.success
-                                            : check.result == "running" ? Theme.attention : Theme.danger)
+                                            : check.result == "running" ? Tone.live.text : Theme.danger)
                                     if let code = check.exitCode { Meta(text: "exit \(code)") }
                                 }
                             }
@@ -280,7 +281,7 @@ private struct VerificationList: View {
 private struct VerificationBadge: View {
     let run: VerificationRun
 
-    private var tint: Color { run.passed ? Theme.success : run.state == "running" ? Theme.attention : Theme.danger }
+    private var tint: Color { run.passed ? Theme.success : run.state == "running" ? Tone.live.text : Theme.danger }
 
     var body: some View {
         Text((run.state == "running" ? "Verifying" : run.passed ? "Passed" : "Failed").uppercased())
@@ -311,11 +312,10 @@ private struct ExecutionDetail: View {
             VStack(alignment: .leading, spacing: 16) {
                 header
                 if [.unknown, .cleanupUnconfirmed].contains(node.lifecycle) {
-                    Label {
-                        Text("Owned processes may still be acting. Nothing is replayed automatically; an operator reconciles this outcome.")
-                    } icon: {
-                        AppIcon(.warning, size: Theme.secondary)
-                    }
+                    Label(
+                        "Owned processes may still be acting. Nothing is replayed automatically; an operator reconciles this outcome.",
+                        systemImage: "exclamationmark.triangle.fill"
+                    )
                     .font(.system(size: Theme.secondary))
                     .foregroundStyle(Theme.attention)
                 }
@@ -353,7 +353,7 @@ private struct ExecutionDetail: View {
                     spanID: inspector.inspection?.trace?.spanId ?? node.spanId
                 )
             } label: {
-                Label { Text("Open trace") } icon: { AppIcon(.plans, size: Theme.secondary) }
+                Label("Open trace", systemImage: "point.3.connected.trianglepath.dotted")
             }
             .controlSize(.small)
             .disabled((inspector.inspection?.trace?.traceId ?? node.traceId) == nil)
@@ -431,7 +431,7 @@ private struct ExecutionDetail: View {
                 ForEach(listed, id: \.self) { artifact in
                     let id = artifact["artifactId"]?.stringValue ?? ""
                     HStack(spacing: 8) {
-                        AppIcon(.doc, size: 16).foregroundStyle(Theme.textMuted)
+                        Image(systemName: "doc.text").foregroundStyle(Theme.textMuted)
                         Text(artifact["displayName"]?.stringValue ?? id)
                             .font(.system(size: Theme.secondary))
                         Meta(text: [

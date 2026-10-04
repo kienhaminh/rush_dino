@@ -376,10 +376,6 @@ public enum DeltaFormat {
 }
 
 extension APIClient {
-    public func getPendingEpochDiff(conversationID: String) async throws -> EpochDiffResponse {
-        try await get("/api/conversations/\(Self.pathSegment(conversationID))/epoch/diff")
-    }
-
     public func compareCohorts(shared: CohortFilter, a: CohortFilter, b: CohortFilter) async throws -> CompareResponse {
         try await get(MetricsQueries.compare(shared: shared, a: a, b: b))
     }

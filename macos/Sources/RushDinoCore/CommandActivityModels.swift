@@ -548,23 +548,3 @@ public struct ArtifactInspection: Decodable, Sendable {
     public let truncated: Bool
     public let nextOffsetBytes: Int?
 }
-
-/// The parts of a `command` tool result an operator acts on.
-public struct CommandStepSummary: Hashable, Sendable {
-    public let commandId: String?
-    public let status: String
-    public let executionId: String?
-    public let taskId: String?
-    public let errorCode: String?
-
-    public init?(result: String?) {
-        guard let result, result.first == "{" else { return nil }
-        let envelope = JSONValue.parse(Data(result.utf8))
-        guard let status = envelope["status"]?.stringValue else { return nil }
-        self.status = status
-        commandId = envelope["commandId"]?.stringValue
-        executionId = envelope["executionId"]?.stringValue
-        taskId = envelope["trace"]?["taskId"]?.stringValue
-        errorCode = envelope["error"]?["code"]?.stringValue
-    }
-}

@@ -8,44 +8,46 @@ struct HerdMemberCard: View {
     let resume: () -> Void
     @State private var hovering = false
 
+    private var isPM: Bool { agent.teamRole == "pm" }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             Button(action: open) {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        DinoAvatar(size: 52)
-                        Spacer()
-                        AppIcon(.chevR, size: Theme.micro)
-                            .foregroundStyle(Theme.textMuted)
-                            .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(alignment: .center, spacing: 12) {
+                        AgentAvatar(id: agent.id, size: 44, mascot: isPM)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(isPM ? "PM · \(agent.projectName ?? "Project")" : agent.name)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(Theme.text)
+                                .lineLimit(1)
+                            if isPM {
+                                Text("Project Manager")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(Theme.textSubtle)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        HerdMemberStatus(paused: agent.health.autoPaused)
+                            .frame(maxHeight: .infinity, alignment: .top)
+                            .padding(.top, 2)
                     }
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(agent.name)
-                            .font(.system(size: Theme.body, weight: .semibold))
-                            .foregroundStyle(Theme.text)
-                            .lineLimit(1)
-                        Text(agent.description.isEmpty ? "No description yet" : agent.description)
-                            .font(.system(size: Theme.secondary))
-                            .foregroundStyle(Theme.textMuted)
-                            .lineLimit(2)
-                            .frame(height: 36, alignment: .topLeading)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    if let project = agent.projectName {
-                        Text("\(agent.teamRole == "pm" ? "PM" : "Specialist") · \(project)")
-                            .font(.system(size: Theme.micro))
-                            .foregroundStyle(Theme.accentText)
-                            .lineLimit(1)
-                    }
+                    Text(agent.description.isEmpty ? "No description yet" : agent.description)
+                        .font(.system(size: Theme.secondary))
+                        .lineSpacing(3)
+                        .foregroundStyle(Theme.textMuted)
+                        .lineLimit(2, reservesSpace: true)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
                 .multilineTextAlignment(.leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Open \(agent.name)")
-            HStack {
-                HerdMemberStatus(paused: agent.health.autoPaused)
-                Spacer()
+            HStack(spacing: 6) {
+                HerdMemberTags(agent: agent)
+                Spacer(minLength: 8)
                 if agent.health.autoPaused {
                     Button("Resume", action: resume)
                         .controlSize(.small)
@@ -53,11 +55,52 @@ struct HerdMemberCard: View {
                         .help("Auto-paused after \(agent.health.consecutiveFailures) failures")
                 }
             }
-            .frame(height: 24)
+            .frame(minHeight: 24)
         }
-        .padding(16)
-        .background(hovering ? Theme.fill : Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
-        .overlay { RoundedRectangle(cornerRadius: Theme.Radius.lg).strokeBorder(Theme.border) }
+        .padding(18)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
+        .overlay {
+            RoundedRectangle(cornerRadius: Theme.Radius.lg)
+                .strokeBorder(hovering ? Theme.borderStrong : Theme.border)
+        }
+        .shadow(color: .black.opacity(hovering ? 0.05 : 0), radius: 7, y: 4)
         .onHover { hovering = $0 }
+    }
+}
+
+/// Footer tags of a member: PM and project, or the tool count.
+struct HerdMemberTags: View {
+    let agent: AgentSummary
+
+    var body: some View {
+        if agent.teamRole == "pm" {
+            HerdTag(text: "PM", emphasized: true)
+            if let project = agent.projectName {
+                HerdTag(text: project, symbol: "folder")
+            }
+        } else {
+            let count = commaList(agent.tools).count
+            HerdTag(text: "\(count) \(count == 1 ? "tool" : "tools")")
+        }
+    }
+}
+
+struct HerdTag: View {
+    let text: String
+    var symbol: String?
+    var emphasized = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if let symbol {
+                Image(systemName: symbol).font(.system(size: 10))
+            }
+            Text(text).lineLimit(1)
+        }
+        .font(.system(size: 11.5, weight: emphasized ? .semibold : .regular))
+        .foregroundStyle(emphasized ? Theme.text : Theme.textMuted)
+        .padding(.horizontal, 8)
+        .frame(height: 20)
+        .background(emphasized ? Theme.selection : Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
     }
 }

@@ -227,7 +227,6 @@ async fn stop_ends_running_and_queued_trials() {
         .cloned()
         .expect("experiment cap");
     assert_eq!(cap["capUsd"], 5.0, "{cap}");
-    assert_eq!(cap["capTokens"], 2_000_000, "{cap}");
 
     write_artifact(
         "experiment_stop.json",

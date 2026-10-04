@@ -1,74 +1,82 @@
 //! Epoch boundaries for conversations and Plan runs.
-use std::collections::HashSet;
-
 use rushdino_common::Result;
 
-use crate::epoch::{
-    diff::{self, EpochDiff},
-    prompt_snapshot, Epoch, EpochRefresh, EpochSnapshot, EpochStatus, PromptVariant,
+use crate::{
+    epoch::{prompt_snapshot, Epoch, EpochRefresh, EpochSnapshot, EpochStatus, PromptVariant},
+    tool_registry::SessionToolContext,
 };
 
 impl crate::engine::AgentEngine {
     pub(crate) async fn current_epoch_snapshot(&self, variant: PromptVariant) -> EpochSnapshot {
-        prompt_snapshot(
-            &self.config,
-            self.memory.as_ref(),
-            self.skill_manager.as_ref(),
-            self.session_ctx.as_ref(),
-            self.agent_manager.list(),
-            variant,
-        )
-        .await
+        self.epoch_snapshot_with(variant, self.session_ctx.as_ref())
+            .await
     }
 
-    /// The prompt a conversation's next Epoch would freeze, with its Project's
-    /// Pinned Documents.
-    async fn conversation_snapshot(
+    async fn epoch_snapshot_with(
         &self,
-        conversation_id: &str,
         variant: PromptVariant,
-    ) -> Result<EpochSnapshot> {
-        let mut agents = self.agent_manager.list();
-        if variant == PromptVariant::Operator {
-            let project_agents: HashSet<String> = sqlx::query_scalar(
-                "SELECT agent_id FROM project_team_members UNION SELECT agent_id FROM project_pm",
-            )
-            .fetch_all(self.pool.as_ref())
-            .await?
-            .into_iter()
-            .collect();
-            agents.retain(|agent| !project_agents.contains(&agent.name));
-        }
+        tools: &SessionToolContext,
+    ) -> EpochSnapshot {
         let mut snapshot = prompt_snapshot(
             &self.config,
             self.memory.as_ref(),
             self.skill_manager.as_ref(),
-            self.session_ctx.as_ref(),
-            agents,
+            tools,
+            self.agent_manager.list(),
             variant,
         )
         .await;
-        let project = self
+        if let Err(error) = self.epochs.with_learning(&mut snapshot, variant).await {
+            tracing::warn!("learning guidance unavailable: {error}");
+        }
+        snapshot
+    }
+
+    /// The prompt a conversation's next Epoch would freeze, with its Project's
+    /// Pinned Documents and, for a general background session, the tools of
+    /// its kind of action.
+    async fn conversation_snapshot(
+        &self,
+        conversation_id: &str,
+        variant: PromptVariant,
+    ) -> EpochSnapshot {
+        let tools = match self.background_kind(conversation_id).await {
+            Ok(None) => None,
+            Ok(Some(kind)) => Some(self.background_tooling(kind)),
+            Err(error) => {
+                tracing::warn!(conversation_id, "background session scope: {error}");
+                Some(SessionToolContext::new(Vec::new()))
+            }
+        };
+        let mut snapshot = match &tools {
+            Some(tools) => self.epoch_snapshot_with(variant, tools).await,
+            None => self.current_epoch_snapshot(variant).await,
+        };
+        let conversation = self
             .conversation
             .get_conversation(conversation_id)
             .await
-            .ok()
-            .and_then(|conversation| conversation.project_id);
-        if let Some(project) = project {
-            match self.pins.layer(&project).await {
+            .ok();
+        if let Some(project) = conversation
+            .as_ref()
+            .and_then(|conversation| conversation.project_id.as_ref())
+        {
+            match self.pins.layer(project).await {
                 Ok(pinned) => snapshot.layers.pinned = pinned,
                 Err(error) => tracing::warn!(project, "pinned documents: {error}"),
             }
         }
-        Ok(snapshot)
+        if conversation.is_some_and(|conversation| conversation.source == "background") {
+            snapshot.layers.l1_static.push_str("\n\nYou are executing a UI action in a dedicated background session. Complete the requested work and report its result in this session. This is separate from the operator's Main conversation.");
+        }
+        snapshot
     }
 
     pub(crate) async fn conversation_epoch(&self, conversation_id: &str) -> Result<Epoch> {
-        let fresh = self
-            .conversation_snapshot(conversation_id, PromptVariant::Operator)
-            .await?;
+        let variant = PromptVariant::Operator;
+        let fresh = self.conversation_snapshot(conversation_id, variant).await;
         self.epochs
-            .conversation_epoch(conversation_id, PromptVariant::Operator, fresh)
+            .conversation_epoch(conversation_id, variant, fresh)
             .await
     }
 
@@ -79,7 +87,7 @@ impl crate::engine::AgentEngine {
         let variant = binding
             .as_ref()
             .map_or(PromptVariant::Operator, |binding| binding.variant);
-        let fresh = self.conversation_snapshot(conversation_id, variant).await?;
+        let fresh = self.conversation_snapshot(conversation_id, variant).await;
         let epoch = self
             .epochs
             .rebind_conversation(conversation_id, variant, fresh)
@@ -106,30 +114,11 @@ impl crate::engine::AgentEngine {
         };
         let fresh = self
             .conversation_snapshot(conversation_id, binding.variant)
-            .await?;
+            .await;
         Ok(EpochStatus {
             pending_changes: fresh.digest() != binding.epoch.digest,
             epoch_id: Some(binding.epoch.id),
         })
-    }
-
-    /// Compares a conversation's bound Epoch with the prompt snapshot that
-    /// would be used at its next boundary, without binding or storing it.
-    pub async fn conversation_epoch_diff(&self, conversation_id: &str) -> Result<EpochDiff> {
-        let binding = self
-            .epochs
-            .conversation_binding(conversation_id)
-            .await?
-            .ok_or_else(|| rushdino_common::AppError::NotFound("conversation epoch".into()))?;
-        let fresh = self
-            .conversation_snapshot(conversation_id, binding.variant)
-            .await?;
-        let pending = Epoch {
-            id: "pending".into(),
-            digest: fresh.digest(),
-            snapshot: fresh,
-        };
-        Ok(diff::diff(&binding.epoch, &pending))
     }
 
     /// The Plan run's Epoch, kept until the run ends. Runs admitted without

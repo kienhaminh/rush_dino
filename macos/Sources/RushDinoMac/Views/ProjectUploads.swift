@@ -7,62 +7,67 @@ import SwiftUI
 struct ProjectUploadsSection: View {
     @Bindable var store: AppStore
     let projectID: String
+    var query = ""
 
-    @State private var uploads: [LibraryUpload] = []
     @State private var error: String?
     @State private var uploading = false
 
+    private var all: [LibraryUpload] { store.projectUploads[projectID] ?? [] }
+
+    private var uploads: [LibraryUpload] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return needle.isEmpty ? all : all.filter { $0.name.localizedCaseInsensitiveContains(needle) }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                SectionTitle(text: "Uploads", count: uploads.isEmpty ? nil : uploads.count)
-                Spacer()
+            PageSectionHeader("Uploads", count: all.isEmpty ? nil : all.count) {
                 if uploading { ProgressView().controlSize(.mini) }
-                Button { choose() } label: { AppIcon(.up, size: 16) }
+                Button { choose() } label: { Image(systemName: "square.and.arrow.up").font(.system(size: 12)) }
                     .buttonStyle(.icon)
+                    .controlSize(.small)
                     .disabled(uploading)
                     .hoverHint("Upload a PDF, Word, OpenDocument, RTF or HTML file")
-                    .accessibilityLabel("Upload file")
             }
             if let error {
-                Text(error)
-                    .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.danger)
+                Text(error).font(.system(size: 12)).foregroundStyle(Theme.danger)
             }
             if uploads.isEmpty {
                 Text("Uploaded documents are searchable by agents through their extracted text.")
-                    .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.textMuted)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.textSubtle)
             } else {
                 VStack(spacing: 0) {
-                    ForEach(Array(uploads.enumerated()), id: \.element.id) { index, upload in
-                        if index > 0 { Rectangle().fill(Theme.border).frame(height: 1) }
-                        HStack(spacing: 10) {
-                            AppIcon(.doc, size: 12)
-                                .foregroundStyle(Theme.textMuted)
-                            Text(upload.name)
-                                .font(.system(size: Theme.secondary))
-                                .foregroundStyle(Theme.text)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Spacer(minLength: 8)
-                            Meta(text: ByteCountFormatter.string(fromByteCount: Int64(upload.bytes), countStyle: .file))
-                                .hoverHint("\(upload.textBytes) bytes of extracted text")
+                    ForEach(uploads) { upload in
+                        HoverRow {
+                            HStack(spacing: 10) {
+                                Image(systemName: "doc.richtext").font(.system(size: 13)).foregroundStyle(Theme.icon).frame(width: 16)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(upload.name)
+                                        .font(.system(size: 13.5, weight: .medium))
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Text("Upload · \(ByteCountFormatter.string(fromByteCount: Int64(upload.bytes), countStyle: .file))")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(Theme.textSubtle)
+                                }
+                                Spacer(minLength: 8)
+                                Text(Stamp.relative(upload.uploadedAt))
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(Theme.textSubtle)
+                            }
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
+                        .hoverHint("\(upload.textBytes) bytes of extracted text")
                     }
                 }
-                .card(fill: Theme.surface)
             }
         }
         .task(id: projectID) { await load() }
     }
 
     private func load() async {
-        guard let api = store.api else { return }
         do {
-            uploads = try await api.getUploads(projectID: projectID)
+            try await store.refreshProjectUploads(projectID)
         } catch {
             self.error = "Failed to load uploads: \(error.localizedDescription)"
         }

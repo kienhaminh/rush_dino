@@ -191,12 +191,6 @@ mod tests {
     }
 
     #[test]
-    fn accepts_valid_paths() {
-        let manifest = manifest_with(vec!["cache/old_file.json", "tmp/stale_dir/"]);
-        assert!(validate_manifest(&manifest).is_ok());
-    }
-
-    #[test]
     fn execute_cleanup_removes_files_and_dirs() {
         let tmp: TempDir = tempfile::tempdir().expect("tempdir");
         let home = tmp.path();

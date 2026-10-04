@@ -63,7 +63,9 @@ impl CodexOAuthSource {
     }
 
     pub(crate) async fn auth(&self, feature: &str) -> Result<CodexOAuthAuth> {
-        let _lock = crate::provider_runtime::OAUTH_REFRESH_LOCK.lock().await;
+        let _lock = crate::provider_runtime::OPENAI_OAUTH_REFRESH_LOCK
+            .lock()
+            .await;
         let (profile, mut credentials) = self
             .selected(feature)?
             .ok_or_else(|| reconnect(feature, "no connected OpenAI OAuth profile"))?;

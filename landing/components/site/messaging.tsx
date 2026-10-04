@@ -196,7 +196,7 @@ function Phone({ running, px, py }: { running: boolean; px: MotionValue<number>;
                       transition={{ duration: 0.28, ease: EASE }}
                       className={`max-w-[78%] shrink-0 rounded-2xl px-[9px] pt-[6px] pb-[4px] text-[11px] leading-[1.35] md:px-[10px] md:pt-[7px] md:pb-[5px] md:text-[12.5px] ${
                         m.from === "you"
-                          ? "ml-auto rounded-br-[4px] bg-accent text-on-accent"
+                          ? "ml-auto rounded-br-[4px] bg-accent-surface text-fg"
                           : "mr-auto rounded-bl-[4px] bg-surface text-fg shadow-sm"
                       }`}
                     >

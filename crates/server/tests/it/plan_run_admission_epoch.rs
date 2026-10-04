@@ -5,6 +5,7 @@
 //! - an agent edit after Start does not reach the node prompt;
 //! - a node naming an agent created after Start fails with `agent_not_in_epoch`;
 //! - a scheduled Run started by cron binds its own Epoch.
+//!
 //! Writes the timeline to `$CARGO_TARGET_TMPDIR/plan_run_admission_epoch.json`.
 //!
 //! Failure modes this guards:

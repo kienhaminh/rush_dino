@@ -1,6 +1,6 @@
 # AGENTS.md
 
-RushDino is a local AI workspace: a persistent agent team with one outward identity carries out the user's work across projects on the user's own machine. The goal is delegated work the user can trust, backed by approval gates, full tracing, quality control, and self-improvement from measured results. It ships as a native macOS app that launches a local Rust server (port `28847`), a Telegram private chat gateway for the local owner, and a recovery CLI; domain terms are in `CONTEXT.md`, decisions in `docs/adr/`.
+RushDino is a local AI workspace: a persistent agent team with one outward identity carries out the user's work across projects on the user's own machine. The goal is delegated work the user can trust, backed by full tracing, quality control, and self-improvement from measured results. It ships as a native macOS app that launches a local Rust server on a free loopback port, a Telegram gateway for the local owner (a private chat, plus allowed groups), and a recovery CLI that can also run the server headless on port `28847`; domain terms are in `CONTEXT.md`, decisions in `docs/adr/`.
 
 ## Rules
 - NEVER write unit tests after you write code.
@@ -14,10 +14,10 @@ RushDino is a local AI workspace: a persistent agent team with one outward ident
 | Path                                    | Role                                                                                                                                                                                                                                               |
 | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `crates/common`                         | Config (`config.rs`), SQLite pool + migrations (`db.rs`, `migrations/`), shared models, Plan graph types, command contracts and envelope (`commands/`)                                                                                             |
-| `crates/server`                         | Axum server binary `rushdino-server`: `routes/`, WebSocket chat, approval/guardrail gates, `orchestration/` (Plan dispatch, Plan store), `coding_agents/` (local coding-agent CLIs: detection, headless Claude Code runs behind the approval gate), `commands/` (command admission for HTTP, CLI and the agent `command` tool) |
-| `crates/agent`                          | Agent engine (`engine_*.rs`), agent team, Plan node execution, cron, compaction, the Project scope of a run (`project_scope.rs`), each Project's Library index and search (`library/`) and its Specs and their revisions (`specs/`)               |
+| `crates/server`                         | Axum server binary `rushdino-server`: `routes/`, WebSocket chat, the input-request gate, `orchestration/` (Plan dispatch, Plan store), `coding_agents/` (local coding-agent CLIs: detection, headless Claude Code runs), `commands/` (command admission for HTTP, CLI and the agent `command` tool) |
+| `crates/agent`                          | Agent engine (`engine_*.rs`), agent team, Plan node execution, cron, compaction, the Project scope of a run (`project_scope.rs`), the dangerous-command question for shell calls (`danger.rs`, `tools/danger_gate.rs`), Seatbelt for shell commands and the coding agent (`seatbelt.rs`), each Project's Library index and search (`library/`) and its Specs and their revisions (`specs/`)               |
 | `crates/providers`                      | LLM providers (OpenAI-compatible, Anthropic) + model catalog                                                                                                                                                                                       |
-| `crates/security`                       | Policy, audit, HMAC auth, taint, guardrails, rate limits, validation, Seatbelt domain policy (`confinement.rs`)                                                                                                                                                                               |
+| `crates/security`                       | Policy, audit, HMAC auth, taint, guardrails, dangerous shell command detection (`shell_danger.rs`), rate limits, validation, Seatbelt domain policy (`confinement.rs`)                                                                                                                                                                               |
 | `crates/supervisor`                     | Binary `rushdino-supervisor`: per-task native helper that journals, launches, observes, adopts after a restart and stops Seatbelt-confined `exec.process` domains and `exec.script` QuickJS workers (`script.rs`), whose output a separate drainer writes to domain-private files; the server speaks its HMAC protocol (`protocol.rs`), domains reach their task only through the inherited task channel (`channel.rs`) |
 | `crates/cli`                            | Binary `rushdino` (init/start/stop/upgrade, Plan repair commands)                                                                                                                                                                                  |
 | `crates/auth`, `crates/knowledge-graph` | OAuth PKCE, local SQLite knowledge graph                                                                                                                                                                                                           |
@@ -51,10 +51,6 @@ RushDino is a local AI workspace: a persistent agent team with one outward ident
 - macOS dev loop: `./scripts/dev-watch.sh` rebuilds and reloads the app when `macos/Sources` changes. Landing screenshots: `node scripts/landing-shots.mjs`.
 - Performance: `python3 scripts/benchmark.py` builds the release server, measures it on a disposable home against a mock LLM and writes `dist/benchmarks/<run>/`; run it before and after a change that can affect boot time, memory or per-turn latency, passing `--compare <earlier results.json>`.
 - macOS app: `./scripts/build-and-run.sh [smoke|release]`, unit tests `cd macos && swift test`. All shell scripts live in `scripts/` (`release.sh`, `install.sh`, `sign-and-notarize.sh`, `xcode-bundle-server.sh`, `prune-target.sh`).
-- Native animation benchmark: `swift build --package-path macos --product RushDinoMac`, then `RUSHDINO_ANIMATION_ARTIFACT="$PWD/dist/animation-review/results.json" macos/.build/debug/RushDinoMac`. Uses a synthetic 200-message chat and records main-actor wake-up gaps during panel toggles and streaming; run without concurrent builds. The JSON measures responsiveness, not display FPS.
-- Metrics chart snapshots: `RUSHDINO_METRICS_CHARTS_ARTIFACT_DIR="$PWD/dist/metrics-charts-review" dist/RushDino.app/Contents/MacOS/RushDino --smoke` renders empty, single-row and dense categorical charts at narrow/wide sizes in both appearances, without starting a backend.
-- Page layout smoke: `RUSHDINO_HOME="$(mktemp -d)" RUSHDINO_PAGES_ARTIFACT_DIR="$PWD/dist/page-panels-review" dist/RushDino.app/Contents/MacOS/RushDino --smoke` renders all pages and seeded states in both appearances, verifies shared `PagePanel` header/bottom clipping at narrow and wide widths, then runs the app smoke flows.
-- Settings smoke: after bundling the app, run `RUSHDINO_HOME="$(mktemp -d)" RUSHDINO_SETTINGS_ARTIFACT_DIR="$PWD/dist/settings-review" dist/RushDino.app/Contents/MacOS/RushDino --smoke`. Checks preference persistence, dock visibility, Settings navigation and real server recovery, and writes screenshots plus `results.json`; it does not change macOS login registration.
 
 ## Local runtime
 
@@ -71,13 +67,14 @@ RushDino is a local AI workspace: a persistent agent team with one outward ident
 
 ## Product constraints
 
-- UI-first: the desktop app is the operator surface and manages Telegram connections and approvals; the CLI is for bootstrap, service control, and hard repair.
+- UI-first: the desktop app is the operator surface and manages Telegram connections and answers the agent's questions; the CLI is for bootstrap, service control, and hard repair.
 - Workspace invariants (required files, schema) are enforced in code at request boundaries, not delegated to LLM instructions.
 - AGENTS.md describes only what exists now. Delete legacy and dead code instead of documenting it; no "X was removed" or "do not reintroduce" notes.
 
 ## Docs
 
 - The code is the reference; `ARCHITECTURE.md` holds the high-level model.
+- Known gaps we shipped with are in `docs/tech-debt.md`; delete an entry when you fix it.
 - Workspace templates live in `crates/common/templates/`, model prices in `crates/common/data/provider-model-prices.json`.
 - Brand and design system: `docs/brand/BRAND.md`; colour and type values live in `docs/brand/tokens.json`, mirrored by `macos/Sources/RushDinoMac/Theme.swift` and `landing/app/globals.css`. Run `python3 scripts/brand-preview.py` after changing tokens.
 - Bundled skills live in `crates/common/src/skills/<name>/` (`SKILL.md` plus `evals/suite.json`); embedded ones are listed in `crates/common/src/skills.rs`.

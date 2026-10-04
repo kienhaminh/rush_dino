@@ -144,7 +144,7 @@ async fn start_plan(client: &reqwest::Client, base: &str, plan: &Value) -> Strin
     plan_id
 }
 
-/// Waits for the Plan to settle and its run span to close.
+/// Waits for the Plan to settle and its run span to close with its failure class.
 async fn settled(client: &reqwest::Client, base: &str, plan_id: &str) -> (Value, Value) {
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
@@ -152,7 +152,10 @@ async fn settled(client: &reqwest::Client, base: &str, plan_id: &str) -> (Value,
             if matches!(detail["state"].as_str(), Some("failed" | "unknown")) {
                 let trace_id = detail["traceId"].as_str().expect("traceId");
                 let tree = get(client, format!("{base}/api/traces/{trace_id}")).await;
-                if tree["root"]["span"]["status"] != "running" {
+                let span = &tree["root"]["span"];
+                if span["status"] != "running"
+                    && (span["status"] != "error" || !span["failureClass"].is_null())
+                {
                     return (detail, tree);
                 }
             }

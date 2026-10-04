@@ -1,0 +1,61 @@
+{
+  "name": "Pocket Rex",
+  "species": "Pocket Rex the tyrannosaur",
+  "role": "main",
+  "temperament": {
+    "trait": "eager",
+    "signature": "ready-to-rush",
+    "sheet": {
+      "rest": "eager: one brow cocked up, a wide open grin with a tooth showing, lids open, head up",
+      "idle": "eager: a quick small breath every 40 frames and a light sway",
+      "gaze": "eager: eyes on the viewer, one quick glance aside and straight back",
+      "blink": "eager: a quick double blink",
+      "beat": "eager: the ready-to-rush lean, a hop with happy eyes, a brow flick, a wiggle and a nod, close together",
+      "emote": "eager: none; the grin carries it",
+      "followThrough": "eager: the body springs past each pose and settles; the bony crown lobes ride the head"
+    }
+  },
+  "body": {
+    "head": "head",
+    "headShape": "round",
+    "hue": 236,
+    "hueTolerance": 20,
+    "accessories": [
+      {
+        "id": "lobe-a",
+        "zone": "top",
+        "layer": "behind",
+        "material": "rigid",
+        "rides": "head"
+      },
+      {
+        "id": "lobe-b",
+        "zone": "top",
+        "layer": "behind",
+        "material": "rigid",
+        "rides": "head"
+      },
+      {
+        "id": "lobe-c",
+        "zone": "side",
+        "layer": "behind",
+        "material": "rigid",
+        "rides": "head"
+      },
+      {
+        "id": "lobe-d",
+        "zone": "side",
+        "layer": "behind",
+        "material": "rigid",
+        "rides": "head"
+      }
+    ],
+    "pairs": [],
+    "omit": [],
+    "aspect": [
+      0.9,
+      1.4
+    ]
+  },
+  "emotes": []
+}

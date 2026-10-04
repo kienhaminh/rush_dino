@@ -143,6 +143,23 @@ pub enum ToolSelection {
     Jev,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ModelSelection {
+    #[default]
+    Manual,
+    Auto,
+}
+
+impl ModelSelection {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Auto => "auto",
+        }
+    }
+}
+
 /// Agent runtime settings (e.g. context window size).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AgentSection {
@@ -150,6 +167,10 @@ pub struct AgentSection {
     pub tool_evaluation: bool,
     #[serde(default)]
     pub tool_selection: ToolSelection,
+    #[serde(default)]
+    pub model_selection: ModelSelection,
+    #[serde(default)]
+    pub thinking_level: Option<String>,
     pub max_context_tokens: Option<usize>,
     /// Maximum number of react-loop iterations per run. Defaults to 10.
     /// Increase this for long-running tasks that require many tool calls.
@@ -165,6 +186,8 @@ impl Default for AgentSection {
         Self {
             tool_evaluation: true,
             tool_selection: Default::default(),
+            model_selection: Default::default(),
+            thinking_level: None,
             max_context_tokens: None,
             max_iterations: None,
         }
@@ -213,9 +236,6 @@ pub struct CommandsConfig {
     pub task_artifact_max_bytes: u64,
     /// Larger result data is stored as a task artifact.
     pub inline_result_max_bytes: usize,
-    /// How long a command approval waits for the operator, capped by the
-    /// task deadline.
-    pub approval_ttl_secs: u64,
     pub process: ProcessConfig,
     /// Home folder `machine.*` measures and cleans; defaults to the user's home.
     pub machine_home: Option<PathBuf>,
@@ -229,7 +249,6 @@ impl Default for CommandsConfig {
             artifact_max_bytes: 20 << 20,
             task_artifact_max_bytes: 200 << 20,
             inline_result_max_bytes: 32 << 10,
-            approval_ttl_secs: 15 * 60,
             process: ProcessConfig::default(),
             machine_home: None,
             machine_scan_root: None,
@@ -279,15 +298,11 @@ pub struct CodingAgentsConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct LimitsConfig {
-    /// USD per local calendar day across all work; `None` disables the cap.
+    /// USD per local calendar day across all API-key calls to priced models;
+    /// `None` disables the cap.
     pub daily_usd_global: Option<f64>,
     /// USD per local calendar day for each Project without its own override.
     pub daily_usd_per_project: Option<f64>,
-    /// Tokens per local calendar day across calls under subscription/OAuth
-    /// auth or to unpriced models.
-    pub daily_tokens_global: Option<u64>,
-    /// Token cap for each Project without its own override.
-    pub daily_tokens_per_project: Option<u64>,
     /// Consecutive failed runs after which a cron job or Agent is paused.
     #[serde(default = "default_consecutive_failures_before_pause")]
     pub consecutive_failures_before_pause: u32,
@@ -304,8 +319,6 @@ impl Default for LimitsConfig {
         Self {
             daily_usd_global: None,
             daily_usd_per_project: None,
-            daily_tokens_global: None,
-            daily_tokens_per_project: None,
             consecutive_failures_before_pause: default_consecutive_failures_before_pause(),
             repeated_tool_calls: 3,
         }
@@ -317,10 +330,8 @@ impl Default for LimitsConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ExperimentsConfig {
-    /// USD per local calendar day for priced Trial calls; `None` disables the cap.
+    /// USD per local calendar day for priced API-key Trial calls; `None` disables the cap.
     pub daily_usd: Option<f64>,
-    /// Tokens per local calendar day for subscription or unpriced Trial calls.
-    pub daily_tokens: Option<u64>,
     /// Trials per input and Variant.
     pub repeats: u32,
     /// Trials of one input running at the same time.
@@ -336,7 +347,6 @@ impl Default for ExperimentsConfig {
     fn default() -> Self {
         Self {
             daily_usd: Some(5.0),
-            daily_tokens: Some(2_000_000),
             repeats: 3,
             max_parallel: 2,
             max_workspace_bytes: 1 << 30,
@@ -377,14 +387,29 @@ impl Default for CompactionConfig {
 pub struct PromptConfig {
     /// Local `HH:MM` after which conversations pick up pending changes on their next turn.
     pub epoch_window: String,
+    #[serde(default, deserialize_with = "deserialize_epoch_retention_days")]
+    pub epoch_retention_days: u32,
 }
 
 impl Default for PromptConfig {
     fn default() -> Self {
         Self {
             epoch_window: "04:00".to_owned(),
+            epoch_retention_days: 0,
         }
     }
+}
+
+fn deserialize_epoch_retention_days<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<u32, D::Error> {
+    let days = u32::deserialize(deserializer)?;
+    if days > 36_500 {
+        return Err(serde::de::Error::custom(
+            "epoch_retention_days must be between 0 and 36500",
+        ));
+    }
+    Ok(days)
 }
 
 /// Bootstrap file injection limits for the system prompt.
@@ -575,7 +600,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         let home = init::default_home_dir();
         Self {
-            host: "0.0.0.0".to_owned(),
+            host: "127.0.0.1".to_owned(),
             port: 28847,
             log_level: "info".to_owned(),
             active_provider: Provider::Ollama,

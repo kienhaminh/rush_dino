@@ -22,11 +22,11 @@ struct NewProjectSheet: View {
                 Button {
                     isPresented = false
                 } label: {
-                    AppIcon(.x, size: 12)
-                        .foregroundStyle(Theme.textMuted)
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close")
+                .buttonStyle(.icon)
+                .controlSize(.mini)
                 .hoverHint("Close")
             }
             .padding(.horizontal, 20)
@@ -48,7 +48,7 @@ struct NewProjectSheet: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Theme.textMuted)
                     TextField("e.g. RushDino Mobile, Data Pipeline", text: $name)
-                        .textFieldStyle(.well)
+                        .textFieldStyle(.field)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -56,7 +56,7 @@ struct NewProjectSheet: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Theme.textMuted)
                     TextField("Brief summary of what this project is for", text: $description)
-                        .textFieldStyle(.well)
+                        .textFieldStyle(.field)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -65,7 +65,7 @@ struct NewProjectSheet: View {
                         .foregroundStyle(Theme.textMuted)
                     HStack(spacing: 8) {
                         TextField("/path/to/project/folder", text: $path)
-                            .textFieldStyle(.well)
+                            .textFieldStyle(.field)
                         Button("Browse…") {
                             chooseDirectory()
                         }
@@ -176,11 +176,11 @@ struct EditProjectSheet: View {
                 Button {
                     isPresented = false
                 } label: {
-                    AppIcon(.x, size: 12)
-                        .foregroundStyle(Theme.textMuted)
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close")
+                .buttonStyle(.icon)
+                .controlSize(.mini)
                 .hoverHint("Close")
             }
             .padding(.horizontal, 20)
@@ -202,7 +202,7 @@ struct EditProjectSheet: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Theme.textMuted)
                     TextField("Project Name", text: $name)
-                        .textFieldStyle(.well)
+                        .textFieldStyle(.field)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -210,7 +210,7 @@ struct EditProjectSheet: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Theme.textMuted)
                     TextField("Description", text: $description)
-                        .textFieldStyle(.well)
+                        .textFieldStyle(.field)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -219,7 +219,7 @@ struct EditProjectSheet: View {
                         .foregroundStyle(Theme.textMuted)
                     HStack(spacing: 8) {
                         TextField("/path/to/project/folder", text: $path)
-                            .textFieldStyle(.well)
+                            .textFieldStyle(.field)
                         Button("Browse…") {
                             chooseDirectory()
                         }
@@ -371,11 +371,11 @@ struct LinkPlanSheet: View {
                 Button {
                     isPresented = false
                 } label: {
-                    AppIcon(.x, size: 12)
-                        .foregroundStyle(Theme.textMuted)
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close")
+                .buttonStyle(.icon)
+                .controlSize(.mini)
                 .hoverHint("Close")
             }
             .padding(.horizontal, 20)
@@ -384,17 +384,16 @@ struct LinkPlanSheet: View {
             Rectangle().fill(Theme.border).frame(height: 1)
 
             HStack(spacing: 8) {
-                AppIcon(.search, size: 16)
+                Image(systemName: "magnifyingglass")
                     .foregroundStyle(Theme.textMuted)
                 TextField("Search plans…", text: $query)
                     .textFieldStyle(.plain)
                 if !query.isEmpty {
                     Button { query = "" } label: {
-                        AppIcon(.xCircle, size: 16)
-                            .foregroundStyle(Theme.textMuted)
+                        Image(systemName: "xmark.circle.fill")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear search")
+                    .buttonStyle(.icon)
+                    .controlSize(.mini)
                     .hoverHint("Clear")
                 }
             }
@@ -407,7 +406,8 @@ struct LinkPlanSheet: View {
 
             if availablePlans.isEmpty {
                 VStack(spacing: 8) {
-                    AppIcon(.plans, size: 24)
+                    Image(systemName: "arrow.triangle.branch")
+                        .font(.system(size: 24))
                         .foregroundStyle(Theme.textMuted)
                     Text("No plans available to link")
                         .font(.system(size: Theme.secondary))

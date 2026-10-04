@@ -80,6 +80,8 @@ func launchRoundTrip() async throws {
     }
     print("smoke: conversation switches held the history loader until the load failed or landed (\(Int(historyLoaded * 1000)) ms)")
 
+    try await questionRoundTrip(store, api: api)
+    try await dinoPanelRoundTrip(store)
     let handoffs = try await chatHandoffsRoundTrip(store, api: api)
 
     if let path = environment["RUSHDINO_LAUNCH_ARTIFACT"] {

@@ -3,13 +3,16 @@ pub mod agent_message_store;
 pub mod agent_progress;
 mod agent_run_prompt;
 pub mod agent_task_memory;
+pub mod background_scope;
 pub mod compaction;
 pub mod context;
 pub mod conversation;
 mod conversation_mapper;
 pub mod cron_manager;
+pub mod danger;
 pub mod engine;
 mod engine_assistant_runs;
+mod engine_background;
 pub mod engine_bootstrap;
 mod engine_chat;
 mod engine_command_tasks;
@@ -17,6 +20,7 @@ mod engine_cron;
 pub mod engine_deps;
 mod engine_epoch;
 mod engine_experiments;
+mod engine_learning_reviews;
 mod engine_mgmt;
 mod engine_plan_nodes;
 mod engine_progress;
@@ -30,9 +34,17 @@ pub mod experiments;
 pub mod inbox_dispatcher;
 mod inbox_project;
 pub mod knowledge_graph;
+pub mod learning_lessons;
+mod learning_review_budget;
+mod learning_review_sources;
+pub mod learning_review_store;
+mod learning_review_validation;
+pub mod learning_reviews;
+mod learning_tool_sources;
 pub mod library;
 pub mod memory;
 pub mod memory_bootstrap;
+pub mod model_choice;
 mod project_checkpoint;
 pub mod project_requests;
 pub mod project_scope;
@@ -63,6 +75,7 @@ pub use agent_progress::{
     AgentProgressAgentIdentity, AgentProgressCard, AgentProgressCardStatus, AgentProgressColumns,
     AgentProgressEvent, AgentProgressLane, AgentProgressSummary,
 };
+pub use background_scope::BackgroundKind;
 pub use cron_manager::{
     CreateCronJobInput, CronJobRecord, CronJobState, CronManager, CronRunRecord, CronRunStatus,
     CronScheduleInput, CronTargetInput, UpdateCronJobInput,
@@ -74,6 +87,7 @@ pub use engine_trial_results::{VerdictSaved, WinnerOffer};
 pub use engine_trial_workspace::{sweep_trials, TRIAL_DISCARDED, TRIAL_INTERRUPTED, TRIAL_STOPPED};
 pub use engine_trials::TrialRun;
 pub use knowledge_graph::KnowledgeGraphAccess;
+pub use learning_reviews::{LearningEvidence, LearningFinding, LearningReview, LearningReviewList};
 pub use runtime::{
     AbortRunOutcome, AgentRuntime, RunCounts, RunDetail, RunEventRecord, RunKind, RunListFilter,
     RunOriginMetadata, RunPolicySnapshot, RunSnapshot, RunState,
@@ -89,6 +103,7 @@ pub use tool_registry::{Tool, ToolRegistry};
 pub use usage_metrics_store::{UsageMetricRow, UsageMetricSnapshot, UsageMetricsStore};
 
 pub use team_ops::{
-    assign_work, handoff, list_teammates, persist_teammate, teammate_is_data_capable,
-    AssignWorkInput, AssignmentRecord, HandoffInput, PersistTeammateInput, OPERATOR_ID,
+    assign_work, default_temperament, handoff, list_teammates, persist_teammate,
+    teammate_is_data_capable, AssignWorkInput, AssignmentRecord, HandoffInput,
+    PersistTeammateInput, DEFAULT_TEMPERAMENTS, OPERATOR_ID,
 };

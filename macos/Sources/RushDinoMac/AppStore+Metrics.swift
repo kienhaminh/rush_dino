@@ -9,17 +9,16 @@ extension AppStore {
         metricsRequestID = requestID
         let range = metricsRange
         metricsLoading = true
-        defer {
-            if requestID == metricsRequestID { metricsLoading = false }
-        }
         do {
             let offset = TimeZone.current.secondsFromGMT() / 60
             let report = try await api.getMetrics(range: range, tzOffsetMinutes: offset)
             guard !Task.isCancelled, requestID == metricsRequestID else { return }
             metricsReport = report
+            metricsLoading = false
             metricsError = nil
         } catch {
             guard !Task.isCancelled, requestID == metricsRequestID else { return }
+            metricsLoading = false
             metricsError = "Metrics could not be loaded. Check the connection and retry."
         }
         await loadTokenAnalytics()

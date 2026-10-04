@@ -35,7 +35,6 @@ pub struct SessionSummary {
     pub message_count: usize,
     pub last_role: Option<String>,
     pub last_message_preview: Option<String>,
-    pub pending_approval_count: usize,
     pub active_run_count: usize,
     pub queued_run_count: usize,
     pub last_run_id: Option<String>,
@@ -98,11 +97,6 @@ async fn build_session_summary(state: AppState, conversation_id: &str) -> Result
         .get_conversation_messages(conversation_id)
         .await
         .unwrap_or_default();
-    let pending = state.gate.list_pending().await;
-    let pending_approval_count = pending
-        .iter()
-        .filter(|request| request.conversation_id == conversation_id)
-        .count();
     let runs = engine
         .list_session_runs(conversation_id, 10)
         .await
@@ -158,8 +152,6 @@ async fn build_session_summary(state: AppState, conversation_id: &str) -> Result
         .any(|run| run.state == rushdino_agent::RunState::AwaitingInput)
     {
         "awaiting_input"
-    } else if pending_approval_count > 0 {
-        "awaiting_approval"
     } else if runs
         .iter()
         .any(|run| run.state == rushdino_agent::RunState::Blocked)
@@ -183,7 +175,6 @@ async fn build_session_summary(state: AppState, conversation_id: &str) -> Result
         message_count: messages.len(),
         last_role: last_message.map(|message| format!("{:?}", message.role).to_lowercase()),
         last_message_preview: last_message.map(|message| truncate_preview(&message.content)),
-        pending_approval_count,
         active_run_count,
         queued_run_count,
         last_run_id: latest_run.map(|run| run.id.clone()),

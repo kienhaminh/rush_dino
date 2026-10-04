@@ -1,27 +1,9 @@
-use std::str::FromStr;
-use std::sync::Arc;
-
-use sqlx::sqlite::SqliteConnectOptions;
-use sqlx::SqlitePool;
-
 use super::*;
 
 fn temp_dir() -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("rushdino-team-ops-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).expect("create temp agents dir");
     dir
-}
-
-async fn message_and_conversation() -> (Arc<AgentMessageStore>, ConversationManager) {
-    let opts = SqliteConnectOptions::from_str("sqlite::memory:")
-        .unwrap()
-        .foreign_keys(true);
-    let pool = Arc::new(SqlitePool::connect_with(opts).await.unwrap());
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
-    (
-        Arc::new(AgentMessageStore::new(pool.clone())),
-        ConversationManager::new(pool),
-    )
 }
 
 fn persist_input(name: &str, description: &str) -> PersistTeammateInput {
@@ -35,106 +17,70 @@ fn persist_input(name: &str, description: &str) -> PersistTeammateInput {
     }
 }
 
+// Ways a temperament can go wrong, written before the tests:
+// - a teammate created without a chosen one has none, or gets a different one each time;
+// - an update of another field drops it, or a later update quietly replaces it;
+// - a multi-line value writes extra keys into the front-matter;
+// - a teammate saved before temperaments existed is given one by an unrelated update, or can never be given one;
+// - the value does not survive a save and reload.
+
 #[test]
-fn persist_then_list_returns_new_teammate_with_role() {
+fn an_assigned_temperament_never_changes_and_bad_lines_are_rejected() {
     let dir = temp_dir();
     let manager = AgentManager::new(dir.clone());
-    let role = "Cleans local CSV files and reports row counts";
+    let mut first = persist_input("scout", "Finds sources");
+    first.temperament = Some("curious".to_owned());
+    persist_teammate(&manager, first).unwrap();
 
-    let saved = persist_teammate(&manager, persist_input("csv wrangler", role))
-        .expect("persist should write the teammate");
+    let mut other_field = persist_input("scout", "Finds better sources");
+    other_field.system_prompt = String::new();
+    let kept = persist_teammate(&manager, other_field).unwrap();
+    assert_eq!(
+        kept.temperament.as_deref(),
+        Some("curious"),
+        "an update that names none keeps it"
+    );
 
-    let listed = list_teammates(&manager);
-    let found = listed
-        .iter()
-        .find(|teammate| teammate.name == saved.name)
-        .expect("list should include the persisted teammate");
+    let mut same = persist_input("scout", "Finds better sources");
+    same.temperament = Some(" curious ".to_owned());
+    assert_eq!(
+        persist_teammate(&manager, same)
+            .unwrap()
+            .temperament
+            .as_deref(),
+        Some("curious"),
+        "asking for the same one is harmless"
+    );
 
-    assert_eq!(found.name, "csv-wrangler");
-    assert_eq!(found.description, role);
-    assert!(teammate_is_data_capable(found));
-    assert_eq!(found.tools.as_deref(), Some(DEFAULT_DATA_TOOLS));
+    let mut changed = persist_input("scout", "Finds even better sources");
+    changed.temperament = Some("shy".to_owned());
+    let refusal = persist_teammate(&manager, changed).unwrap_err().to_string();
+    assert!(
+        refusal.contains("never changes") && refusal.contains("spawn_agents"),
+        "{refusal}"
+    );
+
+    for bad in [
+        "",
+        "   ",
+        "two\nlines",
+        "eager\ninbox_enabled: true",
+        &"x".repeat(81),
+    ] {
+        let mut input = persist_input("scout", "Finds better sources");
+        input.temperament = Some(bad.to_owned());
+        assert!(persist_teammate(&manager, input).is_err(), "{bad:?}");
+    }
+    let after = manager.get("scout").unwrap();
+    assert_eq!(after.temperament.as_deref(), Some("curious"));
+    assert_eq!(
+        after.description, "Finds better sources",
+        "a refused change writes nothing"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[tokio::test]
-async fn assign_work_records_chosen_agent_identity() {
-    let dir = temp_dir();
-    let manager = AgentManager::new(dir.clone());
-    persist_teammate(
-        &manager,
-        persist_input("data-analyst", "Local data specialist"),
-    )
-    .expect("persist teammate");
-    let (messages, conversations) = message_and_conversation().await;
-
-    let assignment = assign_work(
-        &manager,
-        &messages,
-        &conversations,
-        AssignWorkInput {
-            agent_id: "data-analyst".to_owned(),
-            message: "Count rows in ./sales.csv".to_owned(),
-        },
-    )
-    .await
-    .expect("assign should persist");
-
-    assert_eq!(assignment.agent_id, "data-analyst");
-    assert_eq!(assignment.agent_name, "data-analyst");
-    assert_eq!(assignment.to, "data-analyst");
-    assert_eq!(assignment.from, OPERATOR_ID);
-    assert_eq!(assignment.message, "Count rows in ./sales.csv");
-
-    let inbox = messages.inbox("data-analyst", false).await.expect("inbox");
-    assert_eq!(inbox.len(), 1);
-    assert_eq!(inbox[0].id, assignment.assignment_id);
-    assert_eq!(inbox[0].from_agent, OPERATOR_ID);
-    assert_eq!(inbox[0].to_agent, "data-analyst");
-
-    let stored = conversations
-        .get_messages(&assignment.conversation_id)
-        .await
-        .expect("conversation messages");
-    assert_eq!(stored.len(), 1);
-    assert_eq!(stored[0].content, "Count rows in ./sales.csv");
-    assert_eq!(stored[0].role, Role::User);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[tokio::test]
-async fn handoff_persists_sender_and_receiver() {
-    let dir = temp_dir();
-    let manager = AgentManager::new(dir.clone());
-    persist_teammate(&manager, persist_input("researcher", "Finds sources"))
-        .expect("persist sender");
-    persist_teammate(&manager, persist_input("writer", "Turns notes into prose"))
-        .expect("persist receiver");
-    let (messages, _) = message_and_conversation().await;
-
-    let record = handoff(
-        &manager,
-        &messages,
-        HandoffInput {
-            from: "researcher".to_owned(),
-            to: "writer".to_owned(),
-            message: "Draft the findings from notes.md".to_owned(),
-        },
-    )
-    .await
-    .expect("handoff should persist");
-
-    assert_eq!(record.from_agent, "researcher");
-    assert_eq!(record.to_agent, "writer");
-    assert_eq!(record.content, "Draft the findings from notes.md");
-
-    let inbox = messages.inbox("writer", false).await.expect("inbox");
-    assert_eq!(inbox.len(), 1);
-    assert_eq!(inbox[0].id, record.id);
-    assert_eq!(inbox[0].from_agent, "researcher");
-    assert_eq!(inbox[0].to_agent, "writer");
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
+// Ways a model tier can go wrong: an unknown tier is stored; an update that names none drops it;
+// a refused change still writes; a new agent gets a tier nobody chose, which would silently move it
+// off the profile's default model.

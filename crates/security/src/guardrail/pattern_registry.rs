@@ -26,7 +26,7 @@ struct CompiledPattern {
     pattern_type: SecretType,
 }
 
-/// Registry of secret/PII detection patterns. Shared by DataRedactor and OutputScanner.
+/// Registry of secret/PII detection patterns. Shared by trace and command-output redaction.
 pub struct PatternRegistry {
     patterns: Vec<CompiledPattern>,
 }
@@ -119,15 +119,6 @@ impl PatternRegistry {
             .collect();
 
         Self { patterns }
-    }
-
-    pub fn add_pattern(&mut self, entry: PatternEntry) -> Result<(), regex::Error> {
-        let compiled = Regex::new(&entry.regex)?;
-        self.patterns.push(CompiledPattern {
-            regex: compiled,
-            pattern_type: entry.pattern_type,
-        });
-        Ok(())
     }
 
     /// Scan text and return all matches, deduplicating overlapping ranges.

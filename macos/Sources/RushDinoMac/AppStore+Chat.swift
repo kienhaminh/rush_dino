@@ -1,56 +1,32 @@
 import Foundation
 import RushDinoCore
 
-struct ChatFailure {
-    let message: String
-    let prompt: String
-    let projectID: String?
-    let partialReply: String
-    var runID: String?
-}
-
 /// Chat controls beyond sending: stop a live run and start over.
 extension AppStore {
     func openMainChat() {
         selectConversation(id: Self.defaultDesktopConversationID)
     }
 
-    func openSourceConversation(_ id: String) {
+    func openSourceConversation(_ id: String, title: String? = nil) {
         guard !id.isEmpty else { return }
-        sourceConversation = SourceConversationTarget(id: id)
+        sourceConversation = SourceConversationTarget(id: id, title: title)
+    }
+
+    /// One shortcut for the floating chat: wake it from its button, else open or shrink it.
+    func toggleDock() {
+        if dockCollapsed {
+            dockCollapsed = false
+        } else {
+            agentChatVisible.toggle()
+        }
     }
 
     func revealMainChat() {
-        if !preferences.floatingChatEnabled {
-            openMainChat()
-            return
-        }
         selectConversation(id: Self.defaultDesktopConversationID, navigate: false)
-        floatingChatExpanded = true
-    }
-
-    func askInMainChat(_ prompt: String, projectID: String? = nil) {
-        revealMainChat()
-        dictationController.cancel()
-        editedComposerProjectID = nil
-        pendingComposerProjectID = nil
-        pendingComposerProjectPrompt = nil
-        composerText = prompt
-        pendingComposerProjectID = projectID
-        pendingComposerProjectPrompt = projectID.map { _ in prompt }
-        let conversationID = selectedConversationID
-        Task { await sendChatPromptWhenReady(prompt, conversationID: conversationID, projectID: projectID) }
-    }
-
-    func sendChatPromptWhenReady(_ prompt: String, conversationID: String, projectID: String? = nil) async {
-        var attempts = 0
-        while socket == nil || chatBusy || isSending, attempts < 50 {
-            guard !Task.isCancelled, selectedConversationID == conversationID, composerText == prompt else { return }
-            attempts += 1
-            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+        if !showsChat {
+            dockCollapsed = false
+            agentChatVisible = true
         }
-        guard !Task.isCancelled, selectedConversationID == conversationID, composerText == prompt else { return }
-        sendMessage(projectID: projectID)
     }
 
     func refreshSelectedProjectAfterChatResult() {
@@ -58,70 +34,52 @@ extension AppStore {
         Task { await loadProjectDetail(projectID) }
     }
 
-    var hasWorkspaceSelection: Bool {
+    /// The detail area shows the chat transcript.
+    var showsChat: Bool {
         switch selection {
-        case .conversation, .workspace(.chat), .settings, nil: false
-        default: true
+        case .conversation, .telegramConversation, .workspace(.chat), nil: true
+        case .workspace, .project, .settings, .telegramChannel: false
         }
-    }
-
-    var showsFloatingChat: Bool {
-        hasWorkspaceSelection && workspaceSidebarVisible && preferences.floatingChatEnabled && !isShowingSettings
-    }
-
-    func toggleRightSidebar() {
-        guard !isShowingSettings else { return }
-        if hasWorkspaceSelection {
-            workspaceSidebarVisible.toggle()
-        } else { decisionsVisible.toggle() }
-    }
-
-    func showDecisions() {
-        openMainChat()
-        decisionsVisible = true
     }
 
     /// Stop is only possible once the server has named the run.
     var canStopRun: Bool { isSending && localRunId != nil && !chatBusy }
 
     var canStartNewChat: Bool {
-        booted && !isSending && !chatBusy
-            && !(messages.isEmpty && pendingApprovals.isEmpty && pendingInputRequests.isEmpty)
+        guard case .telegramConversation = selection else {
+            return booted && !isSending && !chatBusy
+            && !(messages.isEmpty && pendingInputRequests.isEmpty)
+        }
+        return false
     }
 
+    /// Aborts the local run and ends the turn here. A running run only stops
+    /// after its active step returns and sends no event when it does, so the
+    /// client cannot wait for one; late chunks are dropped as remote once
+    /// `localRunId` is cleared.
     func stopRun() {
         guard canStopRun, let runID = localRunId, let api else { return }
         chatBusy = true
-        stoppingRunID = runID
         Task {
-            defer {
-                if stoppingRunID == runID {
-                    stoppingRunID = nil
-                    chatBusy = false
-                }
-            }
+            defer { chatBusy = false }
             do {
-                let path = "/api/runs/\(APIClient.pathSegment(runID))"
-                let response = try await api.send("POST", "\(path)/abort")
-                var run = try JSONDecoder().decode(ChatRunSummary.self, from: JSONEncoder().encode(response))
-                while !run.isTerminal {
-                    guard localRunId == runID, !Task.isCancelled else { return }
-                    run = try await api.get("\(path)/wait?timeout_ms=1000&require_terminal=true", as: ChatRunSummary.self)
-                }
-                guard localRunId == runID else { return }
-                if let index = streamingIndex {
-                    if run.state == "aborted" { stoppedMessageIDs.insert(messages[index].id) }
-                    if let output = run.outputText, !output.isEmpty { messages[index].content = output }
-                    messages[index].traceId = run.traceId
-                }
-                if let traceID = run.traceId { chatRunsByTrace[traceID] = run }
-                pendingApprovals = []
-                pendingInputRequests = []
-                finishStreaming()
-                await loadDecisions()
+                try await api.send("POST", "/api/runs/\(APIClient.pathSegment(runID))/abort")
             } catch {
-                self.error = "Could not confirm the run has stopped: \(error.localizedDescription)"
+                self.error = "Could not stop the run: \(error.localizedDescription)"
+                return
             }
+            guard localRunId == runID else { return }
+            if let index = streamingIndex {
+                if messages[index].content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    messages.remove(at: index)
+                } else {
+                    stoppedMessageIDs.insert(messages[index].id)
+                }
+            }
+            // The server resolves the run's gates; drop their cards now.
+            pendingInputRequests = []
+            finishStreaming()
+            Task { await adoptStoppedTurnTraceID() }
         }
     }
 
@@ -144,11 +102,9 @@ extension AppStore {
             pendingComposerProjectID = nil
             pendingComposerProjectPrompt = nil
             editedComposerProjectID = nil
-            pendingApprovals = []
             pendingInputRequests = []
+            answeredQuestions.removeAll { $0.conversationId == nil || $0.conversationId == conversationID }
             stoppedMessageIDs = []
-            chatFailure = nil
-            chatRunsByTrace = [:]
             latestMetrics = nil
             error = nil
             await reloadHistory()
@@ -182,6 +138,40 @@ extension AppStore {
             provider = (try? await api.get("/healthz", as: HealthResponse.self))?.provider
             await loadProfiles()
             error = nil
+        }
+    }
+
+    /// Set model routing mode: "auto" (Jev decided) or "manual".
+    func setModelSelection(_ mode: String) {
+        guard let api, !profileSwitchPending else { return }
+        modelSelection = mode
+        profileSwitchPending = true
+        Task {
+            defer { profileSwitchPending = false }
+            do {
+                try await api.setModelSelection(mode == "auto" ? .auto : .manual)
+                await loadProfiles()
+                error = nil
+            } catch {
+                self.error = "Could not update model selection: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Set reasoning effort in manual mode (e.g. "low", "medium", "high").
+    func setChatThinkingLevel(_ level: String) {
+        guard let api, !profileSwitchPending else { return }
+        currentThinkingLevel = level
+        profileSwitchPending = true
+        Task {
+            defer { profileSwitchPending = false }
+            do {
+                try await api.setThinkingLevel(level)
+                await loadProfiles()
+                error = nil
+            } catch {
+                self.error = "Could not update thinking level: \(error.localizedDescription)"
+            }
         }
     }
 }

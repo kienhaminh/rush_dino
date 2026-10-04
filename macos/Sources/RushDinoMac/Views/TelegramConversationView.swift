@@ -6,54 +6,37 @@ import SwiftUI
 struct TelegramConversationView: View {
     @Bindable var store: AppStore
     let conversationID: String
+    @Environment(\.telegramConversationFixture) private var fixture
     @State private var messages: [ChatMessage] = []
     @State private var loadError: String?
     @State private var loading = true
     @State private var historyRequestID = UUID()
-    @Environment(\.workspaceContentWidth) private var contentWidth
-    private var narrow: Bool { contentWidth < 580 }
 
     private var conversation: ConversationSummary? {
         store.conversations.first { $0.id == conversationID }
     }
 
     var body: some View {
-        PagePanel {
-            (narrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))) {
-                HStack(spacing: 10) {
-                    AppIcon(.telegram)
-                        .foregroundStyle(Theme.accent)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(conversation?.displayTitle ?? "Telegram")
-                            .font(.system(size: Theme.body, weight: .semibold))
-                            .lineLimit(1)
-                        Meta(text: "Telegram · read-only history")
-                    }
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Text("Telegram · read-only history")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textSubtle)
+                Spacer()
+                Button {
+                    store.openTelegramChannel()
+                } label: {
+                    Label("Manage connection", systemImage: "gearshape")
                 }
-                HStack(spacing: 10) {
-                    Spacer(minLength: 0)
-                    Button {
-                        store.openTelegramChannel()
-                    } label: {
-                        Label("Manage connection", icon: .settings)
-                    }
-                    .controlSize(.small)
-                    if store.decisionCount > 0 {
-                        Label("\(store.decisionCount) pending", icon: .hand)
-                            .font(.system(size: Theme.micro, weight: .medium))
-                            .foregroundStyle(Theme.attentionFill)
-                    }
-                }
+                .buttonStyle(.settings(.link))
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 14)
+            .padding(.leading, 24)
+            .padding(.trailing, 16)
+            .frame(height: 32)
 
-            Rectangle().fill(Theme.border).frame(height: 1)
-
-        } content: {
             if let loadError, messages.isEmpty {
                 ContentUnavailableView {
-                    Label { Text("Telegram history unavailable") } icon: { AppIcon(.warning, size: 40) }
+                    Label("Telegram history unavailable", systemImage: "exclamationmark.triangle")
                 } description: {
                     Text(loadError)
                 } actions: {
@@ -64,9 +47,9 @@ struct TelegramConversationView: View {
             } else if loading && messages.isEmpty {
                 DinoLoader(label: "Loading conversation…")
             } else if messages.isEmpty {
-                AppUnavailableView(
+                ContentUnavailableView(
                     "No Telegram messages",
-                    icon: .chat,
+                    systemImage: "bubble.left.and.bubble.right",
                     description: Text("Messages from this conversation will appear here. Replies are sent by your Telegram bot.")
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -74,7 +57,7 @@ struct TelegramConversationView: View {
                 VStack(spacing: 0) {
                     if loadError != nil {
                         HStack(spacing: 8) {
-                            AppIcon(.warning)
+                            Image(systemName: "exclamationmark.triangle.fill")
                                 .foregroundStyle(Theme.attentionFill)
                             Text("History refresh failed. Showing the last loaded messages.")
                                 .font(.system(size: Theme.micro))
@@ -91,6 +74,12 @@ struct TelegramConversationView: View {
                 }
             }
         }
+        .onAppear {
+            if let fixture {
+                messages = fixture
+                loading = false
+            }
+        }
         .task(id: conversationID) {
             await reload()
             while !Task.isCancelled {
@@ -103,7 +92,7 @@ struct TelegramConversationView: View {
 
     private var transcript: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 28) {
+            LazyVStack(alignment: .leading, spacing: 10) {
                 ForEach(ChatTranscript.turns(messages)) { turn in
                     switch turn {
                     case .user(let message):
@@ -129,15 +118,16 @@ struct TelegramConversationView: View {
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.automatic)
-        .overlay(alignment: .bottom) {
-            Text("Replies are sent through Telegram.")
-                .font(.system(size: Theme.micro))
-                .foregroundStyle(Theme.textMuted)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Theme.surface, in: Capsule())
-                .padding(.bottom, 10)
-                .allowsHitTesting(false)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            HStack(spacing: 7) {
+                Image(systemName: "lock").font(.system(size: 11))
+                Text("Replies are sent through Telegram.")
+            }
+            .font(.system(size: 12.5))
+            .foregroundStyle(Theme.textSubtle)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 24)
+            .frame(height: 48)
         }
     }
 
@@ -175,6 +165,11 @@ struct TelegramConversationView: View {
 
     @MainActor
     private func reload() async {
+        if let fixture {
+            messages = fixture
+            loading = false
+            return
+        }
         let requestID = UUID()
         historyRequestID = requestID
         guard let api = store.api else {
@@ -197,4 +192,9 @@ struct TelegramConversationView: View {
             loading = false
         }
     }
+}
+
+extension EnvironmentValues {
+    /// Messages shown instead of the server's history; the pages smoke uses it.
+    @Entry var telegramConversationFixture: [ChatMessage]?
 }

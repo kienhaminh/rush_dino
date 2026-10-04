@@ -36,6 +36,12 @@ pub const EMBEDDED_SKILL_FILES: &[(&str, &str)] = embedded![
     "agent-generator/SKILL.md",
     "image-generator/SKILL.md",
     "image-generator/evals/suite.json",
+    "avatar/SKILL.md",
+    "avatar/evals/suite.json",
+    "avatar/references/temperament.md",
+    "avatar/references/body-kit.md",
+    "avatar/references/motion.md",
+    "avatar/scripts/anatomy_check.mjs",
     "code-review/SKILL.md",
     "code-review/evals/suite.json",
     "codebase-design/SKILL.md",
@@ -75,6 +81,7 @@ pub const EMBEDDED_SKILL_FILES: &[(&str, &str)] = embedded![
 /// Embedded skills that ship a Suite at `<name>/evals/suite.json`.
 pub const SUITE_SKILLS: &[&str] = &[
     "image-generator",
+    "avatar",
     "code-review",
     "codebase-design",
     "diagnosing-bugs",

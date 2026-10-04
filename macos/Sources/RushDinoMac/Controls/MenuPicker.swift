@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Pop-up choice drawn as a secondary key showing the current value.
+/// Pop-up choice drawn as a secondary button showing the current value.
 struct MenuPicker<Value: Hashable>: View {
     let label: String
     @Binding var selection: Value
@@ -23,30 +23,31 @@ struct MenuPicker<Value: Hashable>: View {
             .labelsHidden()
             .toggleStyle(.automatic)
         } label: {
-            MenuKeyLabel(text: title(selection))
+            MenuButtonLabel(text: title(selection))
         }
-        .keyMenu()
+        .menuButton()
         .accessibilityLabel(label)
         .accessibilityValue(title(selection))
     }
 }
 
-/// A menu's label on a key: the text and an up-down chevron.
-struct MenuKeyLabel: View {
+/// A menu's label: the text and a down chevron.
+struct MenuButtonLabel: View {
     let text: String
 
     var body: some View {
         HStack(spacing: 6) {
             Text(text).lineLimit(1).truncationMode(.tail)
-            AppIcon(.select, size: 9)
-                .foregroundStyle(Theme.textMuted)
+            Image(systemName: "chevron.down")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(Theme.icon)
         }
     }
 }
 
 extension View {
-    /// Draws a `Menu` as a secondary key.
-    func keyMenu() -> some View {
+    /// Draws a `Menu` as a secondary button.
+    func menuButton() -> some View {
         menuStyle(.button).buttonStyle(.secondary).menuIndicator(.hidden)
     }
 }

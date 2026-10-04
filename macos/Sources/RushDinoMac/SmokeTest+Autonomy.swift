@@ -24,15 +24,15 @@ func autonomyRoundTrip(_ api: APIClient) async throws {
     print("smoke: kill switch engage/release ok (\(engaged.changedBy ?? "?"))")
 
     let project = try await api.createProject(CreateProjectRequest(name: "Smoke caps"))
-    let capped = try await api.setProjectCaps(project.id, dailyUsdCap: 0.5, dailyTokensCap: 1000)
-    try check(capped.dailyUsdCap == 0.5 && capped.dailyTokensCap == 1000, "PATCH caps returned \(capped)")
+    let capped = try await api.setProjectCaps(project.id, dailyUsdCap: 0.5)
+    try check(capped.dailyUsdCap == 0.5, "PATCH caps returned \(capped)")
     let limits = try await api.getLimitsToday()
     try check(limits.caps.first?.scope == "global", "caps[0] is not global")
     guard let entry = limits.project(project.id) else { throw APIError(message: "autonomy: no cap entry for project") }
-    try check(entry.capUsd == 0.5 && entry.capTokens == 1000, "effective caps \(entry.capUsd as Any)/\(entry.capTokens as Any)")
+    try check(entry.capUsd == 0.5, "effective cap \(entry.capUsd as Any)")
     try check(entry.override?.dailyUsdCap == 0.5, "override not shown")
-    let cleared = try await api.setProjectCaps(project.id, dailyUsdCap: nil, dailyTokensCap: nil)
-    try check(cleared.dailyUsdCap == nil && cleared.dailyTokensCap == nil, "null did not clear the override")
+    let cleared = try await api.setProjectCaps(project.id, dailyUsdCap: nil)
+    try check(cleared.dailyUsdCap == nil, "null did not clear the override")
     let afterClear = try await api.getLimitsToday().project(project.id)
     try check(afterClear?.override?.dailyUsdCap == nil, "cleared override still listed")
     try await api.deleteProject(project.id)
@@ -41,7 +41,6 @@ func autonomyRoundTrip(_ api: APIClient) async throws {
         "usedUsd": .number(limits.usedUsd),
         "globalCapUsd": limits.global?.capUsd.map { .number($0) } ?? .null,
         "projectCapUsd": entry.capUsd.map { .number($0) } ?? .null,
-        "projectCapTokens": entry.capTokens.map { .number(Double($0)) } ?? .null,
     ])
     print("smoke: spend today ok ($\(limits.usedUsd), \(limits.caps.count) cap scopes); project cap set/clear ok")
 

@@ -1,243 +1,142 @@
 import RushDinoCore
 import SwiftUI
 
-struct TelegramMetricsBacklogCard: View {
-    let totals: ChannelMetricsTotals
-
-    private var items: [(String, Int)] {
-        [
-            ("Pending replies", totals.pendingReplies),
-            ("Retrying replies", totals.retryingReplies),
-            ("Working or queued", totals.runningRuns),
-            ("Awaiting approval", totals.awaitingApproval),
-            ("Awaiting input", totals.awaitingInput),
-        ]
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                SectionTitle(text: "Current backlog")
-                Spacer()
-                Meta(text: "Current queue · independent of range")
-            }
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                ForEach(items, id: \.0) { label, count in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(count, format: .number)
-                            .font(.system(size: 20, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                        Meta(text: label)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-        }
-        .padding(16)
-        .card(fill: Theme.surface)
-    }
-}
-
-struct TelegramMetricsReliabilityCard: View {
+/// What the bot did with each message it received.
+struct ReplyOutcomesSection: View {
     let totals: ChannelMetricsTotals
 
     var body: some View {
-        TelegramMetricsRowsCard(title: "Reply outcomes") {
-            TelegramMetricsValueRow(label: "Direct replies", value: totals.directReplies)
-            TelegramMetricsValueRow(label: "Proactive replies", value: totals.proactiveReplies)
-            TelegramMetricsValueRow(label: "Silent turns", value: totals.silentTurns)
-            TelegramMetricsValueRow(label: "Cooldown skips", value: totals.cooldownSkips)
-            TelegramMetricsValueRow(label: "Mentions-only skips", value: totals.mentionsOnlySkips)
-            TelegramMetricsValueRow(label: "Failed runs", value: totals.failedRuns, valueColor: totals.failedRuns > 0 ? Theme.danger : Theme.text)
-            TelegramMetricsValueRow(label: "Cancelled replies", value: totals.cancelledReplies)
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeading(title: "Reply outcomes")
+            LabelValueRow(label: "Direct replies", value: totals.directReplies.formatted())
+            LabelValueRow(label: "Proactive replies", value: totals.proactiveReplies.formatted())
+            LabelValueRow(label: "Silent turns", value: totals.silentTurns.formatted())
+            LabelValueRow(label: "Cooldown skips", value: totals.cooldownSkips.formatted())
+            LabelValueRow(label: "Mentions-only skips", value: totals.mentionsOnlySkips.formatted())
+            LabelValueRow(label: "Failed runs", value: totals.failedRuns.formatted(), tone: totals.failedRuns > 0 ? .danger : nil)
+            LabelValueRow(label: "Cancelled replies", value: totals.cancelledReplies.formatted())
         }
     }
 }
 
-struct TelegramMetricsParticipationCard: View {
+/// Connection times, then the queue that is waiting right now.
+struct ChannelStatusSection: View {
+    let connection: ChannelConnectionMetrics
     let totals: ChannelMetricsTotals
+    let conversationFiltered: Bool
 
     var body: some View {
-        TelegramMetricsRowsCard(title: "Participation") {
-            TelegramMetricsValueRow(label: "Active conversations", value: totals.activeConversations)
-            TelegramMetricsValueRow(label: "Active participants", value: totals.activeParticipants)
-            TelegramMetricsValueRow(label: "Accepted messages", value: totals.receivedMessages)
-            TelegramMetricsValueRow(label: "Logical replies sent", value: totals.replies)
-        }
-    }
-}
-
-struct TelegramMetricsModelsCard: View {
-    let models: [ChannelModelMetrics]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionTitle(text: "Model usage", count: models.count)
-            if models.isEmpty {
-                Meta(text: "No recorded model usage in this range.")
-                    .frame(maxWidth: .infinity, minHeight: 60, alignment: .center)
-            } else {
-                ForEach(models) { model in
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(model.model)
-                                    .font(.system(size: Theme.secondary, weight: .medium))
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Meta(text: model.provider)
-                            }
-                            Spacer(minLength: 8)
-                            Text(model.estimatedCostUsd.map(MetricsFormat.cost) ?? "Unavailable")
-                                .font(.system(size: Theme.secondary, weight: .semibold))
-                                .monospacedDigit()
-                        }
-                        Meta(text: "\(MetricsFormat.compact(model.calls)) calls · \(MetricsFormat.compact(model.totalTokens)) tokens · \(MetricsFormat.compact(model.promptTokens)) in / \(MetricsFormat.compact(model.completionTokens)) out")
-                            .lineLimit(1)
-                        if model.unpricedCalls > 0 || model.subscriptionCalls > 0 {
-                            Meta(text: costDetail(unpriced: model.unpricedCalls, subscription: model.subscriptionCalls))
-                                .lineLimit(1)
-                        }
-                    }
-                    .padding(.vertical, 5)
-                    if model.id != models.last?.id {
-                        Rectangle().fill(Theme.border).frame(height: 1)
-                    }
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeading(title: "Channel status")
+            LabelValueRow(label: "Last received", value: TelegramMetricsDate.display(connection.lastReceivedAt))
+            LabelValueRow(label: "Last sent", value: TelegramMetricsDate.display(connection.lastSentAt))
+            LabelValueRow(label: "Disconnects", value: connection.disconnects.formatted())
+            if let lastError = connection.lastError, !lastError.isEmpty {
+                RowNote(text: lastError, tone: .danger).textSelection(.enabled)
             }
+            if conversationFiltered {
+                RowNote(text: "Last message times are scoped to the selected conversation; connection state is channel-wide.")
+            }
+            SectionHeading(title: "Current backlog", caption: "independent of range", topPadding: 24)
+            LabelValueRow(label: "Pending replies", value: totals.pendingReplies.formatted())
+            LabelValueRow(label: "Retrying replies", value: totals.retryingReplies.formatted())
+            LabelValueRow(label: "Working or queued", value: totals.runningRuns.formatted())
+            LabelValueRow(label: "Awaiting approval", value: totals.awaitingApproval.formatted(), tone: totals.awaitingApproval > 0 ? .attention : nil)
+            LabelValueRow(label: "Awaiting input", value: totals.awaitingInput.formatted(), tone: totals.awaitingInput > 0 ? .attention : nil)
         }
-        .padding(16)
-        .card(fill: Theme.surface)
     }
 }
 
-struct TelegramMetricsConversationsCard: View {
+/// Every conversation with activity in the range; a row filters the page, Open shows its history.
+struct TelegramConversationsTable: View {
     let conversations: [ChannelConversationMetrics]
     @Binding var selectedID: String?
     let openHistory: (String) -> Void
 
+    private static let numberWidths: [CGFloat] = [84, 84, 104, 88]
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                SectionTitle(text: "Conversations", count: conversations.count)
-                Spacer()
-                Meta(text: "Select a row to filter")
-            }
-
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeading(
+                title: "Conversations",
+                caption: selectedID == nil ? "Select a row to filter" : "Select the row again to clear the filter"
+            )
             if conversations.isEmpty {
-                Meta(text: "No Telegram conversations have activity in this range.")
-                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .center)
+                RowNote(text: "No Telegram conversations have activity in this range.")
             } else {
+                header
                 ForEach(conversations) { conversation in
-                    HStack(spacing: 10) {
-                        Button {
-                            selectedID = selectedID == conversation.id ? nil : conversation.id
-                        } label: {
-                            HStack(spacing: 10) {
-                                AppIcon(selectedID == conversation.id ? .filter : .chat)
-                                    .foregroundStyle(selectedID == conversation.id ? Theme.accent : Theme.textMuted)
-                                    .frame(width: 18)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(conversation.title)
-                                        .font(.system(size: Theme.secondary, weight: .medium))
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                    Meta(text: "\(kindLabel(conversation.kind)) · \(conversation.totals.receivedMessages) received · \(conversation.totals.replies) replies\(conversation.totals.failedRuns > 0 ? " · \(conversation.totals.failedRuns) failed" : "")")
-                                        .lineLimit(1)
-                                    Meta(text: "Est. \(costSummary(conversation.totals)) · avg \(MetricsFormat.duration(conversation.totals.avgResponseMs))")
-                                        .lineLimit(2)
-                                }
-                                Spacer(minLength: 8)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help("Filter metrics to this conversation")
-
-                        if conversation.totals.failedRuns > 0 || conversation.lastError?.isEmpty == false {
-                            AppIcon(.warning)
-                                .foregroundStyle(Theme.danger)
-                                .help(conversation.lastError.flatMap { $0.isEmpty ? nil : $0 }
-                                    ?? "\(conversation.totals.failedRuns) failed requests in this range")
-                        }
-                        Button {
-                            openHistory(conversation.id)
-                        } label: {
-                            AppIcon(.arrowNE)
-                        }
-                        .buttonStyle(.icon)
-                        .help("Open conversation history")
-                        .accessibilityLabel("Open conversation history")
-                    }
-                    .padding(.vertical, 5)
-                    if conversation.id != conversations.last?.id {
-                        Rectangle().fill(Theme.border).frame(height: 1)
-                    }
+                    Rectangle().fill(Theme.border).frame(height: 1).padding(.horizontal, -8)
+                    row(conversation)
                 }
             }
         }
-        .padding(16)
-        .card(fill: Theme.surface)
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            Text("Conversation").frame(maxWidth: .infinity, alignment: .leading)
+            ForEach(Array(["Received", "Replies", "Avg response", "Est. cost"].enumerated()), id: \.offset) { index, title in
+                Text(title).frame(width: Self.numberWidths[index], alignment: .trailing)
+            }
+            Color.clear.frame(width: 56, height: 1)
+        }
+        .font(.system(size: 11.5))
+        .foregroundStyle(Theme.textSubtle)
+        .frame(height: 26)
+    }
+
+    private func row(_ conversation: ChannelConversationMetrics) -> some View {
+        let selected = selectedID == conversation.id
+        let totals = conversation.totals
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(conversation.title)
+                    .font(.system(size: Theme.secondary, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                HStack(spacing: 0) {
+                    Text("\(kindLabel(conversation.kind)) · \(totals.activeParticipants) \(totals.activeParticipants == 1 ? "participant" : "participants")")
+                    if totals.failedRuns > 0 {
+                        Text(" · \(totals.failedRuns) failed").foregroundStyle(Theme.danger)
+                    }
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.textSubtle)
+                .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            number(totals.receivedMessages.formatted(), 0)
+            number(totals.replies.formatted(), 1)
+            number(MetricsFormat.duration(totals.avgResponseMs), 2)
+            number(totals.estimatedCostUsd.map(MetricsFormat.cost) ?? "—", 3)
+            Button("Open") { openHistory(conversation.id) }
+                .buttonStyle(.settings(.link))
+                .frame(width: 56, alignment: .trailing)
+        }
+        .padding(.horizontal, 8)
+        .frame(minHeight: 54)
+        .background(selected ? Theme.hover : .clear, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
+        .padding(.horizontal, -8)
+        .contentShape(Rectangle())
+        .onTapGesture { selectedID = selected ? nil : conversation.id }
+        .help("Filter metrics to this conversation")
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private func number(_ text: String, _ column: Int) -> some View {
+        Text(text)
+            .font(.system(size: Theme.secondary))
+            .monospacedDigit()
+            .frame(width: Self.numberWidths[column], alignment: .trailing)
     }
 
     private func kindLabel(_ kind: String) -> String {
         switch kind {
-        case "private": "Private"
+        case "private": "Private chat"
         case "group": "Group"
-        case "topic": "Topic"
+        case "topic": "Group topic"
         default: kind.capitalized
         }
     }
-
-    private func costSummary(_ totals: ChannelMetricsTotals) -> String {
-        let unknown = [
-            totals.unpricedCalls > 0 ? "\(totals.unpricedCalls) unpriced" : nil,
-            totals.subscriptionCalls > 0 ? "\(totals.subscriptionCalls) subscription billed" : nil,
-        ].compactMap { $0 }.joined(separator: ", ")
-        if let cost = totals.estimatedCostUsd {
-            return unknown.isEmpty ? MetricsFormat.cost(cost) : "\(MetricsFormat.cost(cost)) partial · \(unknown)"
-        }
-        return unknown.isEmpty ? "unavailable" : "unavailable · \(unknown)"
-    }
-}
-
-struct TelegramMetricsRowsCard<Content: View>: View {
-    let title: String
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionTitle(text: title)
-            VStack(spacing: 8) { content }
-        }
-        .padding(16)
-        .card(fill: Theme.surface)
-    }
-}
-
-struct TelegramMetricsValueRow: View {
-    let label: String
-    let value: Int
-    var valueColor: Color = Theme.text
-
-    var body: some View {
-        HStack {
-            Text(label)
-                .font(.system(size: Theme.secondary))
-                .foregroundStyle(Theme.textMuted)
-            Spacer()
-            Text(value, format: .number)
-                .font(.system(size: Theme.secondary, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(valueColor)
-        }
-    }
-}
-
-private func costDetail(unpriced: Int, subscription: Int) -> String {
-    [
-        unpriced > 0 ? "\(unpriced) unpriced" : nil,
-        subscription > 0 ? "\(subscription) subscription billed" : nil,
-    ].compactMap { $0 }.joined(separator: " · ")
 }

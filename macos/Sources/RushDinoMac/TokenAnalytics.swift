@@ -12,7 +12,7 @@ final class TokenAnalytics {
         case breakdown = "Breakdown"
         case compare = "Compare"
         case bottlenecks = "Bottlenecks"
-        case epochs = "Changes"
+        case epochs = "Epochs"
 
         var id: String { rawValue }
     }
@@ -40,7 +40,6 @@ final class TokenAnalytics {
     var epochA: String?
     var epochB: String?
     var epochDiff: EpochDiffResponse?
-    var latestEpochDiff: EpochDiffResponse?
 
     @ObservationIgnored private var requestID = UUID()
 
@@ -75,12 +74,6 @@ final class TokenAnalytics {
                 let list = try await api.getEpochs(conversationID: epochConversationID).items
                 guard id == requestID else { return }
                 epochs = list
-                latestEpochDiff = nil
-                if !list.isEmpty {
-                    let latest = try await api.getPendingEpochDiff(conversationID: epochConversationID)
-                    guard id == requestID else { return }
-                    latestEpochDiff = latest.empty ? nil : latest
-                }
                 if epochA == nil || !list.contains(where: { $0.epochId == epochA }) {
                     epochA = list.dropLast().last?.epochId ?? list.first?.epochId
                 }

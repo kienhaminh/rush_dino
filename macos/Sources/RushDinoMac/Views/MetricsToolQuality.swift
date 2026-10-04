@@ -7,18 +7,18 @@ struct ToolQualityMetricsCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SectionTitle(text: "Tool call quality")
+            SectionHeading(title: "Tool call quality")
             Text("Execution outcomes and purpose estimates are separate. Jev estimates use redacted excerpts and do not prove task correctness.")
                 .font(.system(size: Theme.secondary))
                 .foregroundStyle(Theme.textMuted)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), alignment: .leading)], alignment: .leading, spacing: 12) {
+            HStack(spacing: 24) {
                 summary("Observed calls", quality.recordedCalls)
                 summary("Completed", quality.completedCalls)
                 summary("Jev assessed", quality.judgedCalls)
                 summary("Repeated arguments", quality.repeatedCalls)
             }
             if quality.judgedCalls > 0 {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), alignment: .leading)], alignment: .leading, spacing: 12) {
+                HStack(spacing: 24) {
                     summary("Likely unrelated tool", quality.likelyIrrelevant)
                     summary("Likely mismatched arguments", quality.likelyArgumentMismatch)
                     summary("Likely unhelpful result", quality.likelyUnhelpful)
@@ -34,7 +34,7 @@ struct ToolQualityMetricsCard: View {
                 Text(quality.judgeStatuses.map { "\(judgeLabel($0.label)): \($0.count)" }.joined(separator: " · "))
                     .font(.system(size: Theme.micro)).foregroundStyle(Theme.textMuted)
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 24, alignment: .topLeading)], alignment: .leading, spacing: 16) {
+            HStack(alignment: .top, spacing: 24) {
                 groups("By tool", quality.byTool)
                 groups("By agent", quality.byAgent)
                 groups("By selection source", quality.bySource)
@@ -43,7 +43,7 @@ struct ToolQualityMetricsCard: View {
                 Text("New tool calls will appear here. Historical totals remain in the charts above.")
                     .font(.system(size: Theme.secondary)).foregroundStyle(Theme.textMuted)
             } else {
-                SectionTitle(text: "Latest tool calls")
+                SectionHeading(title: "Latest tool calls")
                 ForEach(quality.recentCalls) { call in
                     DisclosureGroup {
                         VStack(alignment: .leading, spacing: 8) {
@@ -82,8 +82,7 @@ struct ToolQualityMetricsCard: View {
                 }
             }
         }
-        .padding(16)
-        .card()
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func summary(_ title: String, _ value: Int) -> some View {
@@ -95,7 +94,7 @@ struct ToolQualityMetricsCard: View {
 
     private func groups(_ title: String, _ items: [ToolQualityGroup]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            SectionTitle(text: title)
+            SectionHeading(title: title)
             ForEach(items.prefix(10)) { item in
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(label(item.label)) · \(item.calls) calls")

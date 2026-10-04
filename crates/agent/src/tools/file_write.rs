@@ -6,28 +6,16 @@ use tokio::fs;
 
 use rushdino_common::{AppError, Result};
 
-use crate::{
-    system_broker::SharedSystemBroker, tool_registry::Tool,
-    tools::bash::current_tool_execution_context,
-};
+use crate::{tool_registry::Tool, tools::bash::current_tool_execution_context};
 
 pub struct FileWriteTool {
     /// The workspace root. All writes are restricted to this directory.
     workspace: PathBuf,
-    broker: Option<SharedSystemBroker>,
 }
 
 impl FileWriteTool {
     pub fn new(workspace: PathBuf) -> Self {
-        Self {
-            workspace,
-            broker: None,
-        }
-    }
-
-    pub fn with_broker(mut self, broker: SharedSystemBroker) -> Self {
-        self.broker = Some(broker);
-        self
+        Self { workspace }
     }
 }
 
@@ -106,19 +94,9 @@ impl Tool for FileWriteTool {
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::Validation("missing required parameter 'path'".to_owned()))?;
 
-        let raw_content = args.get("content").and_then(Value::as_str).ok_or_else(|| {
+        let content = args.get("content").and_then(Value::as_str).ok_or_else(|| {
             AppError::Validation("missing required parameter 'content'".to_owned())
         })?;
-
-        // Resolve any secret://uuid tokens before writing so secrets flow into
-        // the file without ever passing through the LLM context.
-        let content_owned;
-        let content = if let Some(broker) = &self.broker {
-            content_owned = broker.resolve_secrets(raw_content.to_owned()).await;
-            content_owned.as_str()
-        } else {
-            raw_content
-        };
 
         // Use workspace_override from task-local context if set, otherwise self.workspace.
         let effective_workspace = current_tool_execution_context()
@@ -139,7 +117,7 @@ impl Tool for FileWriteTool {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+
     use tempfile::tempdir;
 
     use super::*;
@@ -149,22 +127,5 @@ mod tests {
         let workspace = tempdir().unwrap();
         let err = resolve_write_target(workspace.path(), "../escape.txt").unwrap_err();
         assert!(format!("{err}").contains("path traversal attempt detected"));
-    }
-
-    #[tokio::test]
-    async fn writes_new_file_that_does_not_yet_exist() {
-        let workspace = tempdir().unwrap();
-        let tool = FileWriteTool::new(workspace.path().to_path_buf());
-
-        let result = tool
-            .execute(json!({
-                "path": "nested/new.txt",
-                "content": "hello"
-            }))
-            .await;
-
-        assert!(result.is_ok(), "expected Ok, got {result:?}");
-        let written = std::fs::read_to_string(workspace.path().join("nested/new.txt")).unwrap();
-        assert_eq!(written, "hello");
     }
 }

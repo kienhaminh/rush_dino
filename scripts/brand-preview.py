@@ -10,17 +10,28 @@ OUT = ROOT / "docs/brand/preview.html"
 MODES = ("dark", "light")
 
 PAIRS = [
-    ("text", "canvas", 13.0),
-    ("text", "surface", 13.0),
-    ("text", "surfaceSunken", 13.0),
-    ("textMuted", "canvas", 6.0),
-    ("textMuted", "surface", 6.0),
+    ("text", "canvas", 15.0),
+    ("text", "fill", 12.0),
+    ("text", "selection", 12.0),
+    ("text", "accentSurface", 12.0),
+    ("text", "surface", 15.0),
+    ("text", "surfaceSunken", 15.0),
+    ("textMuted", "canvas", 7.0),
+    ("textMuted", "surface", 7.0),
+    ("textMuted", "fill", 5.5),
+    ("textMuted", "selection", 5.5),
+    ("textMuted", "chrome", 5.5),
+    ("textMuted", "accentSurface", 5.5),
     ("textSubtle", "canvas", 4.5),
     ("textSubtle", "surface", 4.5),
+    ("textSubtle", "fill", 3.5),
+    ("textSubtle", "selection", 3.5),
     ("accentText", "surface", 5.5),
     ("accentText", "accentSurface", 5.5),
     ("onAccent", "accent", 4.5),
+    ("onAccent", "accentHover", 4.5),
     ("accent", "canvas", 3.0),
+    ("accent", "attentionSurface", 3.0),
     ("onAttention", "attention", 4.5),
     ("attentionFill", "canvas", 3.0),
     ("attention", "surface", 5.5),
@@ -32,10 +43,8 @@ PAIRS = [
     ("syntaxString", "surfaceSunken", 5.5),
     ("syntaxNumber", "surfaceSunken", 5.5),
     ("borderStrong", "surface", 1.3),
-    ("text", "key", 4.5),
-    ("text", "keyHover", 4.5),
-    ("danger", "key", 4.5),
-    ("onAccent", "accentHover", 4.5),
+    ("icon", "surface", 3.0),
+    ("successFill", "canvas", 3.0),
     ("textMuted", "surfaceSunken", 3.0),
 ]
 SERIES_MIN = 3.0
@@ -48,8 +57,12 @@ def resolve(ref):
     return TOKENS["ramps"][ramp][step]
 
 
-def semantic(mode):
-    return {k: resolve(v[mode]) for k, v in TOKENS["semantic"].items()}
+def semantic(mode, native=False):
+    """Brand and web tokens; with `native`, the macOS app's overrides on top."""
+    tokens = {k: resolve(v[mode]) for k, v in TOKENS["semantic"].items()}
+    if native:
+        tokens.update({k: resolve(v[mode]) for k, v in TOKENS["nativeSemantic"].items()})
+    return tokens
 
 
 def luminance(hex_color):
@@ -66,8 +79,8 @@ def contrast(a, b):
     return (la + 0.05) / (lb + 0.05)
 
 
-def css_vars(mode):
-    return "".join(f"--{k}:{v};" for k, v in semantic(mode).items())
+def css_vars(mode, native=False):
+    return "".join(f"--{k}:{v};" for k, v in semantic(mode, native).items())
 
 
 def ramp_html():
@@ -83,25 +96,31 @@ def ramp_html():
 
 def contrast_rows():
     rows, failures = [], []
-    for fg, bg, target in PAIRS:
-        cells = []
-        for mode in MODES:
-            s = semantic(mode)
-            ratio = contrast(s[fg], s[bg])
-            ok = ratio >= target
-            if not ok:
-                failures.append(f"{mode}: {fg} on {bg} = {ratio:.2f} < {target}")
-            cells.append(
-                f'<td><span class="chip" style="background:{s[bg]};color:{s[fg]}">Aa</span> '
-                f'{ratio:.2f} {"✓" if ok else "✗"}</td>'
+    for native in (False, True):
+        palette = "macOS" if native else "brand"
+        for fg, bg, target in PAIRS:
+            cells = []
+            if bg not in semantic(MODES[0], native):
+                continue
+            for mode in MODES:
+                s = semantic(mode, native)
+                ratio = contrast(s[fg], s[bg])
+                ok = ratio >= target
+                if not ok:
+                    failures.append(f"{palette} {mode}: {fg} on {bg} = {ratio:.2f} < {target}")
+                cells.append(
+                    f'<td><span class="chip" style="background:{s[bg]};color:{s[fg]}">Aa</span> '
+                    f'{ratio:.2f} {"✓" if ok else "✗"}</td>'
+                )
+            rows.append(
+                f"<tr><td>{palette}</td><td><code>{fg}</code> / <code>{bg}</code></td><td>{target}</td>{''.join(cells)}</tr>"
             )
-        rows.append(f"<tr><td><code>{fg}</code> / <code>{bg}</code></td><td>{target}</td>{''.join(cells)}</tr>")
-    for mode in MODES:
-        surface = semantic(mode)["surface"]
-        for ref in TOKENS["series"][mode]:
-            ratio = contrast(resolve(ref), surface)
-            if ratio < SERIES_MIN:
-                failures.append(f"{mode}: series {ref} on surface = {ratio:.2f} < {SERIES_MIN}")
+        for mode in MODES:
+            surface = semantic(mode, native)["surface"]
+            for ref in TOKENS["series"][mode]:
+                ratio = contrast(resolve(ref), surface)
+                if ratio < SERIES_MIN:
+                    failures.append(f"{palette} {mode}: series {ref} on surface = {ratio:.2f} < {SERIES_MIN}")
     return "".join(rows), failures
 
 
@@ -111,11 +130,11 @@ def series_html(mode):
     )
 
 
-def specimen(mode):
+def specimen(mode, native=False):
     t = TOKENS["type"]
     return f"""
-<section class="mode" style="{css_vars(mode)}">
-  <div class="eyebrow">{mode} mode</div>
+<section class="mode" style="{css_vars(mode, native)}">
+  <div class="eyebrow">{"macOS " if native else ""}{mode} mode</div>
   <div class="row">
     <div>
       <div style="font:700 {t['display']['size']}px var(--display)">RushDino</div>
@@ -185,8 +204,9 @@ table{{margin:0 40px 40px;border-collapse:collapse;font-size:13px}} td,th{{paddi
 <header><h1>RushDino brand preview</h1><p class="meta">Generated by scripts/brand-preview.py from docs/brand/tokens.json</p></header>
 <h2>Ramps</h2><div class="ramps">{ramp_html()}</div>
 <h2>Semantic tokens in use</h2><div class="modes">{specimen("dark")}{specimen("light")}</div>
+<h2>macOS app palette</h2><div class="modes">{specimen("dark", True)}{specimen("light", True)}</div>
 <h2>Contrast (WCAG 2.x)</h2>
-<table><tr><th>Pair</th><th>Target</th><th>Dark</th><th>Light</th></tr>{rows}</table>
+<table><tr><th>Palette</th><th>Pair</th><th>Target</th><th>Dark</th><th>Light</th></tr>{rows}</table>
 </body></html>"""
     OUT.write_text(html)
     print(f"wrote {OUT.relative_to(ROOT)}")

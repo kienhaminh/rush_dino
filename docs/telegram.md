@@ -1,8 +1,8 @@
 # Telegram
 
 Telegram is an additional conversation surface for the local owner's main
-assistant. The macOS app remains the place to configure channels and resolve
-approvals. The gateway runs with the local server; keep RushDino running to
+assistant. The macOS app remains the place to configure channels and answer the
+assistant's questions. The gateway runs with the local server; keep RushDino running to
 receive messages.
 
 ## Connect
@@ -88,31 +88,10 @@ access stays within its own topic; desktop and authorized private Telegram chats
 can recall group transcripts. Shared memory is available in allowed groups,
 while general local file, execution and action tools remain unavailable there.
 
-Dangerous actions still wait for approval in the macOS app. Telegram messages
-cannot approve those actions.
-When the assistant needs an answer or approval, it sends a notice to Telegram.
-Open Decisions in the app to respond; each request identifies its conversation.
-
-## Typing and reactions
-
-The bot acknowledges an accepted request with a 👍 reaction to its incoming
-message. This confirms receipt, not agreement or successful completion. While
-the agent is actively running, the bot sends Telegram's typing status and
-refreshes it every four seconds. Queued requests and requests waiting for
-approval or input do not keep displaying typing. Telegram clears the status
-when a reply arrives or after its short expiry.
-
-These effects apply to authorized private chats and directly addressed messages
-in allowed groups, with typing routed to the originating topic. Passive group
-observations and unsolicited selective turns stay quiet. Replayed updates do
-not start a new acknowledgement; recovery can resume typing for an active run.
-
-Effects are temporary and best effort. Unsupported reactions, missing chat
-permissions, network errors and rate limits do not fail the request or hold up
-its reply. Feedback requests have a two-second timeout, and feedback respects
-Telegram's rate-limit delay. Disabling the gateway, revoking access or changing
-the bot connection prevents further effects from that connection. Effects are
-not stored as chat messages or counted as replies in channel metrics.
+In the owner's private chat the assistant runs tools and shell commands without
+asking, so a message from the authorized account can start anything an agent can
+run, except a shell command Jev rates risky, or the detector flags while Jev cannot answer, which waits for an answer in the app (ADR 0017). When the assistant needs an answer, it sends a notice to Telegram. Open the
+chat in the app to respond; each card names its conversation.
 
 ## Channel metrics
 
@@ -122,8 +101,8 @@ conversation to inspect its metrics or open its separate transcript. Connection
 setup and pairing remain under **Connection**.
 
 Incoming counts cover accepted text delivered to the gateway. Replies count
-completed logical responses: all chunks must be sent successfully, and approval
-or input notices do not inflate the reply count. Deliberate silence, cooldown and
+completed logical responses: all chunks must be sent successfully, and input
+notices do not inflate the reply count. Deliberate silence, cooldown and
 mentions-only skips are separate from failures. Pending replies, retries and
 running or waiting requests show the current backlog, including work older than
 the selected activity window.
@@ -171,7 +150,6 @@ cargo test -p rushdino-server --test it telegram_gateway:: -- --nocapture
 cargo test -p rushdino-server --test it telegram_groups:: -- --nocapture
 cargo test -p rushdino-server --test it telegram_pairing:: -- --nocapture
 cargo test -p rushdino-server --test it channel_metrics:: -- --nocapture
-cargo test -p rushdino-server --test it telegram_feedback:: -- --nocapture
 ```
 
 The scenario uses local Telegram and model fixtures, real server composition
@@ -188,6 +166,3 @@ are excluded from transcripts and model requests.
 The metrics scenario writes `target/tmp/channel_metrics.json`, covering channel
 and topic scope, date ranges, logical reply delivery, policy silence, current
 backlogs, cache pricing, unpriced usage and legacy timing coverage.
-The feedback scenario writes `target/tmp/telegram_feedback.json`, covering
-typing and acknowledgement routing, lifecycle, rate limits and reply delivery
-when optional feedback is unavailable.

@@ -9,6 +9,13 @@ use serde_json::Value;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShellExecRequest {
     pub command: String,
+    /// The directory the command may write in, and where it starts when `host_cwd` is unset.
+    pub workspace: PathBuf,
+    /// The runtime home, whose credentials and database the command cannot touch.
+    pub runtime_home: PathBuf,
+    /// Further directories the command may write in: the folders linked to the Project the
+    /// agent works for. The server drops any that is not a project directory.
+    pub writable: Vec<PathBuf>,
     pub host_cwd: Option<PathBuf>,
     pub timeout_secs: u64,
     pub session_id: Option<String>,
@@ -98,10 +105,6 @@ pub struct InputFieldSpec {
     pub max_length: Option<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<InputFieldOption>,
-    /// When true the UI renders this field as a password input (masked).
-    /// Set for API keys, passwords, tokens, or any other sensitive value.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub secret: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -167,8 +170,15 @@ impl InputRequestResult {
     }
 }
 
+/// Decides whether a coding agent may use a tool it asked permission for.
+/// `Err` carries the denial reason shown to the agent.
+#[async_trait]
+pub trait ToolPermission: Send + Sync {
+    async fn decide(&self, tool: &str, input: &Value) -> std::result::Result<(), String>;
+}
+
 /// A task handed to a local coding-agent CLI such as Claude Code.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct CodingAgentTask {
     pub agent: String,
     pub prompt: String,
@@ -179,6 +189,8 @@ pub struct CodingAgentTask {
     pub session_id: Option<String>,
     pub conversation_id: Option<String>,
     pub run_id: Option<String>,
+    /// When set, the agent asks it before each tool call it is not already allowed to make.
+    pub permission: Option<Arc<dyn ToolPermission>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -275,9 +287,6 @@ pub trait SystemBroker: Send + Sync {
             },
         ))
     }
-    /// Substitute any `secret://uuid` tokens in `input` with their stored values.
-    /// Used by file-writing tools so secrets flow into files without passing through the LLM.
-    async fn resolve_secrets(&self, input: String) -> String;
 }
 
 pub type SharedSystemBroker = Arc<dyn SystemBroker>;

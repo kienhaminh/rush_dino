@@ -41,13 +41,12 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
     public let updatedAt: String
     /// Per-Project overrides; nil falls back to the `[limits]` default.
     public let dailyUsdCap: Double?
-    public let dailyTokensCap: Int?
     public let pmAgentId: String?
     public let pmState: String?
 
     enum CodingKeys: String, CodingKey {
         case id, name, description, path, planCount, folders, createdAt, updatedAt
-        case dailyUsdCap, dailyTokensCap, pmAgentId, pmState
+        case dailyUsdCap, pmAgentId, pmState
     }
 }
 

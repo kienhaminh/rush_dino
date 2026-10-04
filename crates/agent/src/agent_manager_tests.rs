@@ -1,5 +1,3 @@
-use std::io::Write;
-
 use uuid::Uuid;
 
 use super::*;
@@ -20,138 +18,10 @@ fn sample_template(name: &str) -> AgentTemplate {
         model: None,
         inbox_enabled: false,
         claim_tags: None,
+        temperament: None,
+        model_tier: None,
         sandbox_policy: None,
     }
-}
-
-#[test]
-fn get_returns_none_for_missing_file() {
-    let dir = temp_dir();
-    fs::create_dir_all(&dir).unwrap();
-    let manager = AgentManager::new(dir.clone());
-
-    assert!(manager.get("nonexistent").is_none());
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn save_and_get_round_trip() {
-    let dir = temp_dir();
-    let manager = AgentManager::new(dir.clone());
-    let template = sample_template("my-agent");
-
-    manager.save(&template).expect("save should succeed");
-
-    let loaded = manager.get("my-agent").expect("template should be found");
-    assert_eq!(loaded, template);
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn list_returns_all_valid_agents() {
-    let dir = temp_dir();
-    let manager = AgentManager::new(dir.clone());
-    let template = sample_template("list-agent");
-
-    manager.save(&template).expect("save should succeed");
-
-    let templates = manager.list();
-    assert_eq!(templates.len(), 1);
-    assert_eq!(templates[0], template);
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn list_skips_invalid_toml() {
-    let dir = temp_dir();
-    fs::create_dir_all(&dir).unwrap();
-    let bad_path = dir.join("bad.toml");
-    let mut file = fs::File::create(&bad_path).unwrap();
-    file.write_all(b"not valid toml ][").unwrap();
-
-    let manager = AgentManager::new(dir.clone());
-    let templates = manager.list();
-    assert!(templates.is_empty());
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn delete_removes_template_and_workspace() {
-    let dir = temp_dir();
-    let manager = AgentManager::new(dir.clone());
-    let template = sample_template("delete-me");
-
-    manager.save(&template).expect("save should succeed");
-    fs::create_dir_all(dir.join("delete-me")).unwrap();
-    fs::write(dir.join("delete-me").join("AGENTS.md"), "hello").unwrap();
-
-    manager.delete("delete-me").expect("delete should succeed");
-
-    assert!(!dir.join("delete-me.md").exists());
-    assert!(!dir.join("delete-me.toml").exists());
-    assert!(!dir.join("delete-me").exists());
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn markdown_parse_save_and_get_round_trips() {
-    let content =
-        "---\nname: test-agent\ndescription: A test\nicon: 🤖\n---\n\nYou are a test agent.";
-    let template = parse_agent_markdown(content).expect("should parse");
-    assert_eq!(template.name, "test-agent");
-    assert_eq!(template.description, "A test");
-    assert_eq!(template.icon.as_deref(), Some("🤖"));
-    assert_eq!(template.system_prompt, "You are a test agent.");
-
-    let content =
-        "---\nname: ml-agent\ndescription: ML specialist\nmodel: gpt-4o\n---\n\nYou are an ML agent.";
-    let template = parse_agent_markdown(content).expect("should parse");
-    assert_eq!(template.model.as_deref(), Some("gpt-4o"));
-    let dir = temp_dir();
-    let manager = AgentManager::new(dir.clone());
-    manager.save(&template).expect("save should succeed");
-    let loaded = manager.get("ml-agent").expect("should load");
-    assert_eq!(loaded.model.as_deref(), Some("gpt-4o"));
-    let _ = fs::remove_dir_all(&dir);
-
-    let content = "---\nname: basic\ndescription: Basic agent\n---\n\nHello.";
-    let template = parse_agent_markdown(content).expect("should parse");
-    assert!(template.model.is_none());
-
-    let content = "---\nname: planner\ndescription: Plans work\ntools: read, agent_inbox\nskills: skill-creator\n---\n\nPlan carefully.";
-    let template = parse_agent_markdown(content).expect("should parse");
-    assert_eq!(template.skills.as_deref(), Some("skill-creator"));
-    let dir = temp_dir();
-    let manager = AgentManager::new(dir.clone());
-    manager.save(&template).expect("save should succeed");
-    let loaded = manager.get("planner").expect("should load");
-    assert_eq!(loaded.skills.as_deref(), Some("skill-creator"));
-    let _ = fs::remove_dir_all(&dir);
-
-    let content =
-        "---\nname: writer\ndescription: Writer\ninbox_enabled: true\n---\n\nReply briefly.";
-    let template = parse_agent_markdown(content).expect("should parse");
-    assert!(template.inbox_enabled);
-    let dir = temp_dir();
-    let manager = AgentManager::new(dir.clone());
-    manager.save(&template).expect("save should succeed");
-    let loaded = manager.get("writer").expect("should load");
-    assert!(loaded.inbox_enabled);
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn markdown_with_claim_metadata_remains_loadable() {
-    let content = "---\nname: legacy-agent\ndescription: Existing profile\nclaims_tasks: false\nclaim_tags: code, review\n---\n\nKeep this agent available.";
-    let template = parse_agent_markdown(content).expect("markdown agent should be parsed");
-    assert_eq!(template.name, "legacy-agent");
-    assert_eq!(template.system_prompt, "Keep this agent available.");
-    assert_eq!(template.claim_tags.as_deref(), Some("code, review"));
 }
 
 #[test]

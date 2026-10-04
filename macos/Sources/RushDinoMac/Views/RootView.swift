@@ -2,91 +2,105 @@ import AppKit
 import RushDinoCore
 import SwiftUI
 
-/// Workspace shell with a persistent conversation and floating chat dock.
+enum WorkspaceInput: Hashable {
+    case composer, search
+}
+
+/// Top-level window content: a flush sidebar (not the floating glass
+/// split-view column) beside the detail area, with an error banner.
+///
+/// Sidebar width follows the macOS HIG source-list range: 240pt by default,
+/// resizable between 200 and 320pt. The right-hand panels resize too.
 struct RootView: View {
     @Bindable var store: AppStore
     @State private var widths = PanelWidths()
-    @State private var compactChat = false
-    @State private var windowWidth: CGFloat = 1180
-    @State private var dockMinimized = false
-    @State private var dockWidth: CGFloat = 440
-    @State private var dockHeight: CGFloat = 400
-    @State private var brainSection: BrainSection = .memory
+    @FocusState private var inputFocus: WorkspaceInput?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("floatingChatEnabled") private var floatingChatEnabled = true
 
     private static let widthRange: ClosedRange<CGFloat> = 200...320
+    private static let panelWidthRange: ClosedRange<CGFloat> = 260...640
     /// Height of the title-bar band; traffic lights sit inside it.
     static let titleBarHeight: CGFloat = 44
+    static let windowCornerRadius: CGFloat = 16
+    /// Gap between the content panel and the window edge.
+    static let panelInset: CGFloat = 4
+    private static let panelCornerRadius: CGFloat = 12
+    /// Header inside the content panel: the band less the panel's inset above and
+    /// below, so its controls sit on the traffic lights' line.
+    static let headerHeight: CGFloat = titleBarHeight - 2 * panelInset
     /// Leading space the traffic lights and the toolbar navigation toggles occupy
     /// when the sidebar is hidden.
-    private static let collapsedTitleInset: CGFloat = 172
+    static let collapsedTitleInset: CGFloat = 172 - panelInset
 
     var body: some View {
-        workspace
-        .background(Theme.chrome)
-        .opacity(store.isShowingSettings ? 0 : 1)
-        .allowsHitTesting(!store.isShowingSettings)
-        .accessibilityHidden(store.isShowingSettings)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
+        HStack(spacing: 0) {
+            if store.sidebarVisible {
+                ResizablePanel(widths: widths, width: \.sidebar, range: Self.widthRange, edge: .trailing, showsLine: false) {
+                    if store.selection == .settings {
+                        SettingsSidebarView(store: store)
+                    } else {
+                        SidebarView(store: store)
+                    }
+                }
+                .transition(.move(edge: .leading))
+            }
+            contentPanel
+                .padding(EdgeInsets(
+                    top: Self.panelInset,
+                    leading: store.sidebarVisible ? 0 : Self.panelInset,
+                    bottom: Self.panelInset,
+                    trailing: Self.panelInset
+                ))
+        }
+        .background(Theme.chrome.ignoresSafeArea())
         .ignoresSafeArea()
         .background(WindowConfigurator())
+        .overlay(alignment: .topLeading) {
+            if !store.launching {
+                TitleBarHosted(content: HStack(spacing: 6) {
+                    SidebarToggle(store: store)
+                    if !store.sidebarVisible { SearchToggle(store: store) }
+                })
+                .fixedSize()
+                .padding(.leading, store.sidebarVisible ? widths.sidebar - 44 : 88)
+                .padding(.top, 9)
+            }
+        }
         .overlay {
-            if store.isShowingSettings {
-                SettingsView(store: store)
+            if store.searchVisible {
+                GeometryReader { geometry in
+                    ZStack(alignment: .top) {
+                        Color.black.opacity(0.55)
+                            .ignoresSafeArea()
+                            .onTapGesture { store.searchVisible = false }
+                        SearchView(store: store, focused: $inputFocus)
+                            .frame(width: min(640, geometry.size.width - 40))
+                            .padding(.top, min(110, geometry.size.height * 0.12))
+                    }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Theme.chrome)
+                }
+                .transition(.opacity)
+            }
+        }
+        .overlay {
+            if store.launching {
+                LaunchSplash(store: store)
                     .ignoresSafeArea()
-            }
-        }
-        .overlay {
-            Group {
-                if store.searchVisible {
-                    GeometryReader { geometry in
-                        ZStack(alignment: .top) {
-                            Color.black.opacity(0.25)
-                                .ignoresSafeArea()
-                                .onTapGesture { store.searchVisible = false }
-                            SearchView(store: store)
-                                .frame(width: min(640, geometry.size.width - 40))
-                                .padding(.top, min(110, geometry.size.height * 0.12))
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
                     .transition(.opacity)
-                }
             }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: store.searchVisible)
         }
-        .overlay {
-            Group {
-                if store.launching {
-                    LaunchSplash(store: store)
-                        .ignoresSafeArea()
-                        .transition(.opacity)
-                }
-            }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.32), value: store.launching)
-        }
-        // An empty unified toolbar gives the 52pt title band (traffic lights
-        // centered); its material is hidden so the content shows through.
-        .toolbar {
-            placeholderToolbarItem
-            if !store.launching && !store.isShowingSettings && !store.sidebarVisible {
-                ToolbarItem(placement: .navigation) {
-                    HStack(spacing: 14) {
-                        SidebarToggle(store: store)
-                    }
-                }
-                .sharedBackgroundVisibility(.hidden)
-            }
+        .overlay(alignment: .topLeading) {
+            WindowControls()
+                .frame(width: 52, height: 12)
+                .padding(.leading, 14)
+                .padding(.top, 16)
         }
         .confirmationDialog("Start a new chat?", isPresented: $store.confirmingNewChat) {
             Button("Start New Chat", role: .destructive) { store.startNewChat() }
         } message: {
             Text("This clears the current conversation and its run history. It cannot be undone.")
         }
-        .toolbar(removing: .title)
-        .toolbarBackground(.hidden, for: .windowToolbar)
         .tint(Theme.accent)
         .foregroundStyle(Theme.text)
         .environment(\.openURL, OpenURLAction { url in
@@ -100,10 +114,13 @@ struct RootView: View {
             }
             return .systemAction
         })
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: store.sidebarVisible)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: store.decisionsVisible)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: store.workspaceSidebarVisible)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: floatingChat)
+        .animation(.easeInOut(duration: 0.2), value: store.sidebarVisible)
+        .animation(.easeInOut(duration: 0.2), value: store.dinoPanelVisible)
+        .animation(.easeInOut(duration: 0.16), value: store.searchVisible)
+        .onChange(of: store.searchVisible, initial: true) { _, _ in
+            DispatchQueue.main.async { inputFocus = store.searchVisible ? .search : .composer }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.32), value: store.launching)
         .sheet(isPresented: $store.showingNewProjectSheet) {
             NewProjectSheet(store: store, isPresented: $store.showingNewProjectSheet)
                 .hintHost()
@@ -126,232 +143,125 @@ struct RootView: View {
             if let api = store.api {
                 SourceConversationView(
                     api: api, conversationID: target.id,
-                    title: store.conversations.first(where: { $0.id == target.id })?.displayTitle ?? "Source conversation"
+                    title: target.title ?? store.conversations.first(where: { $0.id == target.id })?.displayTitle ?? "Source conversation"
                 ) { store.sourceConversation = nil }
                 .id(target.id)
                 .hintHost()
                 .frame(minWidth: 760, idealWidth: 920, minHeight: 560, idealHeight: 720)
             }
         }
+        .sheet(isPresented: $store.showingBackgroundWork) {
+            BackgroundWorkSheet(store: store)
+                .hintHost()
+        }
+        .sheet(item: $store.dinoFileTarget) { kind in
+            DinoFileSheet(store: store, kind: kind)
+                .hintHost()
+        }
+        .environment(\.agentAvatars, store.agentAvatars)
+        .environment(\.workingAgents, store.workingAgentIDs)
         .hintHost()
         .controlKit()
+        .clipShape(RoundedRectangle(cornerRadius: Self.windowCornerRadius))
+        .overlay(RoundedRectangle(cornerRadius: Self.windowCornerRadius).strokeBorder(Theme.border))
         .enableHotReload()
     }
 
-    private var workspace: some View {
+    /// The rounded panel that floats on the window frame: header, page and the right-hand panel.
+    private var contentPanel: some View {
         HStack(spacing: 0) {
-            if store.sidebarVisible {
-                ResizablePanel(widths: widths, width: \.sidebar, range: Self.widthRange, edge: .trailing) {
-                    SidebarView(store: store)
-                }
-                .background(Theme.chrome)
-                .transition(.move(edge: .leading))
-            }
-            GeometryReader { geometry in
-                HStack(spacing: 0) {
-                    Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if !store.hasWorkspaceSelection && store.decisionsVisible {
-                        ResizablePanel(widths: widths, width: \.decisions, range: decisionsWidthRange, edge: .leading) {
-                            DecisionsPanel(store: store)
-                        }
-                    } else if store.hasWorkspaceSelection && store.workspaceSidebarVisible {
-                        MainAgentChatPanel(store: store, brainSection: $brainSection,
-                                           floatingChat: true) { detail }
-                            .frame(width: geometry.size.width)
-                            .simultaneousGesture(TapGesture().onEnded {
-                                if !store.isSending { store.floatingChatExpanded = false }
-                            })
-                    }
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    if !floatingChat || store.preferences.floatingChatEnabled {
-                        chat
-                            .frame(width: chatContentWidth)
-                            .animation(nil, value: chatContentWidth)
-                            .frame(width: floatingChat ? min(dockWidth, max(0, geometry.size.width - 32)) : max(0, geometry.size.width - rightPanelWidth),
-                                   height: floatingChat ? (store.floatingChatExpanded ? min(dockHeight, geometry.size.height - 84) : nil) : geometry.size.height)
-                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: floatingChat ? 26 : 0))
-                            .clipShape(RoundedRectangle(cornerRadius: floatingChat ? 26 : 0))
-                            .overlay {
-                                if floatingChat { RoundedRectangle(cornerRadius: 26).strokeBorder(Theme.border, lineWidth: 0.5) }
-                            }
-                            .shadow(color: .black.opacity(floatingChat ? 0.12 : 0), radius: 20, y: 8)
-                            .overlay(alignment: .topLeading) {
-                                if floatingChat && store.floatingChatExpanded {
-                                    DockResizeHandle(width: $dockWidth, height: $dockHeight,
-                                                     maximum: CGSize(width: geometry.size.width - 32, height: geometry.size.height - 84))
-                                        .frame(width: 18, height: 18)
-                                }
-                            }
-                            .opacity(floatingChat && (dockMinimized || !store.showsFloatingChat) ? 0 : 1)
-                            .allowsHitTesting(!floatingChat || (!dockMinimized && store.showsFloatingChat))
-                            .accessibilityHidden(floatingChat && (dockMinimized || !store.showsFloatingChat))
-                            .offset(x: floatingChat ? -16 : -rightPanelWidth, y: floatingChat ? -16 : 0)
-                    }
-                    if store.showsFloatingChat && dockMinimized {
-                        Button { dockMinimized = false } label: {
-                            AppIcon(.chat, size: 18)
-                                .frame(width: 48, height: 48)
-                                .background(Theme.surface, in: Circle())
-                                .overlay { Circle().strokeBorder(Theme.border, lineWidth: 0.5) }
-                                .shadow(color: .black.opacity(0.12), radius: 12, y: 5)
-                        }
-                        .buttonStyle(.plain).help("Open chat").accessibilityLabel("Open chat")
-                        .padding(16)
-                    }
-                }
-                .background(Theme.canvas)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border, lineWidth: 1) }
-            }
-            .padding(.vertical, 8)
-            .padding(.trailing, 8)
-            .padding(.leading, store.sidebarVisible ? 0 : 8)
-        }
-    }
-
-    private var floatingChat: Bool {
-        store.hasWorkspaceSelection && store.workspaceSidebarVisible
-    }
-
-    private var chatContentWidth: CGFloat {
-        let sidebar = store.sidebarVisible ? min(max(widths.sidebar, Self.widthRange.lowerBound), Self.widthRange.upperBound) : 0
-        let workspace = max(0, windowWidth - sidebar - (store.sidebarVisible ? 8 : 16))
-        return floatingChat ? min(dockWidth, max(0, workspace - 32)) : max(0, workspace - rightPanelWidth)
-    }
-
-    private var rightPanelWidth: CGFloat {
-        if store.hasWorkspaceSelection { return 0 }
-        return store.decisionsVisible ? min(widths.decisions, decisionsWidthRange.upperBound) : 0
-    }
-
-    private var chat: some View {
-        VStack(spacing: 0) {
-            header
-                .frame(height: floatingChat ? 0 : Self.titleBarHeight)
+            detail
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
-                .accessibilityHidden(floatingChat)
-            HStack {
-                Button {
-                    store.floatingChatExpanded = false
-                    dockMinimized = true
-                } label: { AppIcon(.minus) }
-                .buttonStyle(.icon).help("Minimize chat").accessibilityLabel("Minimize chat")
-                Text("RushDino").font(.system(size: 13, weight: .semibold))
-                Spacer()
-                if store.decisionCount > 0 {
-                    Button { store.showDecisions() } label: {
-                        Text("\(store.decisionCount)").font(.system(size: 11, weight: .semibold))
-                            .padding(.horizontal, 7).padding(.vertical, 3)
-                            .background(Theme.attentionSurface, in: Capsule())
-                            .foregroundStyle(Theme.attention)
-                    }.buttonStyle(.plain).help("Review pending decisions")
+            if store.showsChat && store.dinoPanelVisible {
+                ResizablePanel(widths: widths, width: \.dinoPanel, range: Self.panelWidthRange, edge: .leading) {
+                    DinoSettingsPanel(store: store)
                 }
-                Button { store.openMainChat() } label: {
-                    AppIcon(.expand)
-                }.buttonStyle(.icon).help("Open in Chat").accessibilityLabel("Open in Chat")
-                Button {
-                    store.floatingChatExpanded.toggle()
-                } label: {
-                    AppIcon(store.floatingChatExpanded ? .chevD : .chevU)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel(store.floatingChatExpanded ? "Collapse Main Agent chat" : "Show Main Agent chat")
-                .help(store.floatingChatExpanded ? "Collapse conversation" : "Show conversation")
+                .transition(.move(edge: .trailing))
             }
-            .padding(.horizontal, 16)
-            .frame(height: floatingChat && store.floatingChatExpanded ? 38 : 0)
-            .clipped()
-            .accessibilityHidden(!floatingChat || !store.floatingChatExpanded)
-            if store.killSwitchEngaged { MasterSwitchBanner(store: store) }
-            if let error = store.error { ErrorBanner(message: error) { store.dismissError() } }
-            ChatView(store: store, compact: compactChat, floating: floatingChat,
-                     visible: !store.isShowingSettings && (!floatingChat || (store.showsFloatingChat && !dockMinimized)))
-                .onGeometryChange(for: Bool.self) { $0.size.width < 600 } action: { compactChat = $0 }
-                .environment(\.accentYielded, !store.hasWorkspaceSelection && store.decisionsVisible && store.decisionCount > 0)
-                .frame(maxWidth: .infinity, maxHeight: floatingChat && !store.floatingChatExpanded ? nil : .infinity)
-                .clipped()
         }
-        .background(floatingChat ? Color.clear : Theme.canvas)
-        .onChange(of: floatingChat) { _, floating in
-            if floating && store.isSending { store.floatingChatExpanded = true }
-        }
-        .onChange(of: store.isSending) { _, sending in
-            if sending && floatingChat { dockMinimized = false; store.floatingChatExpanded = true }
-        }
-        .onChange(of: store.floatingChatExpanded) { _, expanded in
-            if expanded { dockMinimized = false }
-        }
-    }
-
-    private var decisionsWidthRange: ClosedRange<CGFloat> {
-        260...max(260, min(640, windowWidth - (store.sidebarVisible ? widths.sidebar : 0) - 360))
-    }
-
-    /// Invisible item that keeps the unified toolbar (and its 52pt band) alive.
-    private var placeholderToolbarItem: some ToolbarContent {
-        ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
-            .sharedBackgroundVisibility(.hidden)
-    }
-
-    private var header: some View {
-        HStack(spacing: 8) {
-            AppIcon(.chat)
-            Text("Chat").font(.system(size: 13, weight: .semibold))
-            if let conversation = store.selectedConversation {
-                Text("/").foregroundStyle(Theme.textSubtle)
-                Text(conversation.displayTitle)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.textSubtle)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+        .overlay {
+            if showsDock {
+                FloatingChatDock(store: store)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
-            Spacer(minLength: 8)
-            TitleBarHosted(content: MasterSwitchButton(store: store))
-                .fixedSize()
-            MainAgentChatToggle(store: store).padding(.trailing, 14)
         }
-        .padding(.leading, store.sidebarVisible ? 20 : Self.collapsedTitleInset)
-        .frame(height: Self.titleBarHeight)
         .background(Theme.canvas)
-
+        .clipShape(RoundedRectangle(cornerRadius: Self.panelCornerRadius))
+        .overlay(RoundedRectangle(cornerRadius: Self.panelCornerRadius).strokeBorder(Theme.border))
     }
 
     @ViewBuilder private var detail: some View {
         switch store.selection {
+        case .settings:
+            page("slider.horizontal.3", "Settings", subtitle: store.settingsSection.title, isName: true, showsStatus: false) {
+                SettingsView(store: store)
+            }
         case .telegramChannel:
-            TelegramChannelView(store: store)
+            page("paperplane", "Channels", showsTelegramLogo: true, subtitle: "Telegram", isName: true) { TelegramChannelView(store: store) }
         case .telegramConversation(let id):
-            TelegramConversationView(store: store, conversationID: id)
-                .id(id)
+            page("paperplane", "Telegram", showsTelegramLogo: true, subtitle: store.conversations.first { $0.id == id }?.displayTitle, isName: true) {
+                TelegramConversationView(store: store, conversationID: id)
+                    .id(id)
+            }
+        case .conversation:
+            chat
         case .project(let id):
-            ProjectWorkspaceView(store: store, projectID: id)
+            page("folder", "Projects", subtitle: store.projects.first { $0.id == id }?.name, isName: true) {
+                ProjectWorkspaceView(store: store, projectID: id)
+            }
         case .workspace(.plans):
             PlansView(store: store)
         case .workspace(.agents):
             AgentsView(store: store)
-        case .workspace(.metrics):
-            MetricsView(store: store)
+        case .workspace(.skills):
+            SkillsView(store: store)
+        case .workspace(.learning):
+            page(Destination.learning.symbol, Destination.learning.title) { SystemLearningView(store: store) }
         case .workspace(.experiments):
             ExperimentsView(store: store)
         case .workspace(.brain):
-            BrainView(store: store, section: $brainSection)
+            BrainView(store: store)
         case .workspace(.automations):
             AutomationsView(store: store)
         case .workspace(.machine):
             MachineView(store: store)
         case .workspace(let destination) where destination.apiPath != nil:
-            ResourceListView(destination: destination, value: store.resources[destination])
+            page(destination.symbol, destination.title) {
+                ResourceListView(destination: destination, value: store.resources[destination])
+            }
         default:
-            EmptyView()
+            chat
         }
+    }
+
+    private var showsDock: Bool {
+        floatingChatEnabled && !store.launching && !store.showsChat && store.selection != .settings
+    }
+
+    private var chat: some View {
+        page(Destination.chat.symbol, Mascot.name, showsBreadcrumb: false) { ChatView(store: store, focused: $inputFocus) }
+            .overlay(alignment: .top) {
+                if !store.messages.isEmpty {
+                    ChatMascotBadge()
+                        .padding(.top, 2)
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+
+    private func page<Content: View>(
+        _ symbol: String, _ title: String, showsTelegramLogo: Bool = false, subtitle: String? = nil, isName: Bool = false, showsStatus: Bool = true,
+        showsBreadcrumb: Bool = true, @ViewBuilder content: () -> Content
+    ) -> some View {
+        PageScaffold(store: store, symbol: symbol, title: title, showsTelegramLogo: showsTelegramLogo, subtitle: subtitle, subtitleIsName: isName, showsStatus: showsStatus, showsBreadcrumb: showsBreadcrumb, content: content)
     }
 }
 
 @Observable
 private final class PanelWidths {
-    var sidebar: CGFloat = 236
-    var decisions: CGFloat = 296
+    var sidebar: CGFloat = 240
+    var dinoPanel: CGFloat = 300
 }
 
 /// Fixed-width side panel with a resize handle on `edge`.
@@ -360,16 +270,18 @@ private struct ResizablePanel<Content: View>: View {
     let width: ReferenceWritableKeyPath<PanelWidths, CGFloat>
     let range: ClosedRange<CGFloat>
     let edge: HorizontalEdge
+    var showsLine = true
     @ViewBuilder let content: Content
 
     var body: some View {
         content
-            .frame(width: min(max(widths[keyPath: width], range.lowerBound), range.upperBound))
+            .frame(width: widths[keyPath: width])
             .overlay(alignment: edge == .trailing ? .trailing : .leading) {
                 ResizeHandle(
-                        width: Binding(get: { min(max(widths[keyPath: width], range.lowerBound), range.upperBound) }, set: { widths[keyPath: width] = $0 }),
-                        range: range,
-                        edge: edge
+                    width: Binding(get: { widths[keyPath: width] }, set: { widths[keyPath: width] = $0 }),
+                    range: range,
+                    edge: edge,
+                    showsLine: showsLine
                 )
             }
     }
@@ -381,10 +293,11 @@ private struct ResizeHandle: View {
     @Binding var width: CGFloat
     let range: ClosedRange<CGFloat>
     let edge: HorizontalEdge
+    var showsLine = true
 
     var body: some View {
         Rectangle()
-            .fill(Theme.border)
+            .fill(showsLine ? Theme.border : .clear)
             .frame(width: 1)
             .frame(maxHeight: .infinity)
             .overlay {
@@ -441,33 +354,27 @@ struct SidebarToggle: View {
         Button {
             store.sidebarVisible.toggle()
         } label: {
-            AppIcon(.side)
-                .foregroundStyle(Theme.icon)
-                .frame(width: 26, height: 26)
+            Image(systemName: "sidebar.left")
+                .font(.system(size: 14))
+                .offset(y: -0.5)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Toggle Sidebar")
+        .buttonStyle(WindowNavigationButtonStyle())
         .help("Toggle Sidebar (⌃⌘S)")
     }
 }
 
-/// Transparent 52pt title bar (empty unified toolbar) with content drawn
-/// underneath, so the sidebar runs flush to the top edge and the traffic
-/// lights sit centered in the header band.
-private struct WindowConfigurator: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { ConfiguringView() }
+struct SearchToggle: View {
+    @Bindable var store: AppStore
 
-    func updateNSView(_ nsView: NSView, context: Context) {}
-
-    /// Configures the window once the view is attached, so setup never
-    /// races window creation.
-    private final class ConfiguringView: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guard let window else { return }
-            window.titlebarAppearsTransparent = true
-            window.isMovableByWindowBackground = true
+    var body: some View {
+        Button {
+            store.searchVisible.toggle()
+        } label: {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14))
         }
+        .buttonStyle(WindowNavigationButtonStyle())
+        .help("Search (⌘K)")
     }
 }
 
@@ -476,21 +383,30 @@ struct ErrorBanner: View {
     let dismiss: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            Rectangle().fill(Theme.danger).frame(width: 3)
-            Eyebrow(text: "error", color: Theme.danger)
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.circle")
+                .font(.system(size: 14))
+                .foregroundStyle(Theme.danger)
+            Text("Error").font(.system(size: Theme.secondary, weight: .medium))
             Text(message)
                 .font(.system(size: Theme.secondary))
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button(action: dismiss) { AppIcon(.x) }
+            Button(action: dismiss) { Image(systemName: "xmark").font(.system(size: 11)) }
                 .buttonStyle(.icon)
+                .controlSize(.small)
                 .hoverHint("Dismiss")
-                .padding(.trailing, 16)
+                .accessibilityLabel("Dismiss error")
         }
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.vertical, 8)
-        // Stay out of the title-bar band; the default would paint over the header.
-        .background(Theme.dangerSurface, ignoresSafeAreaEdges: [])
+        .padding(.vertical, 6)
+        .padding(.leading, 14)
+        .padding(.trailing, 6)
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border))
+        .padding(.horizontal, 24)
+        .padding(.top, 2)
+        .padding(.bottom, 10)
+        .accessibilityElement(children: .contain)
     }
 }

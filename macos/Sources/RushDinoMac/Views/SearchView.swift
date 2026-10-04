@@ -6,7 +6,7 @@ struct SearchView: View {
     @Bindable var store: AppStore
     @State private var query = ""
     @State private var selectedIndex = 0
-    @FocusState private var searchFocused: Bool
+    var focused: FocusState<WorkspaceInput?>.Binding
 
     private var needle: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -22,12 +22,13 @@ struct SearchView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                AppIcon(.search, size: 18)
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 18))
                     .foregroundStyle(Theme.textMuted)
                 TextField("Search current chat…", text: $query)
                     .textFieldStyle(.plain)
                     .font(.system(size: 18))
-                    .focused($searchFocused)
+                    .focused(focused, equals: .search)
                     .onSubmit(openSelectedResult)
                     .onKeyPress(.downArrow) {
                         selectedIndex = min(selectedIndex + 1, max(matches.count - 1, 0))
@@ -38,11 +39,12 @@ struct SearchView: View {
                         return .handled
                     }
                 Button { store.searchVisible = false } label: {
-                    AppIcon(.x, size: 12)
-                        .foregroundStyle(Theme.textMuted)
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
                         .frame(width: 24, height: 24)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.icon)
+                .controlSize(.small)
                 .hoverHint("Close")
             }
             .padding(.horizontal, 20)
@@ -87,7 +89,6 @@ struct SearchView: View {
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
         .overlay(RoundedRectangle(cornerRadius: Theme.Radius.lg).strokeBorder(Theme.border))
         .shadow(color: .black.opacity(0.08), radius: 16, y: 4)
-        .onAppear { searchFocused = true }
         .onChange(of: query) { selectedIndex = 0 }
         .onExitCommand { store.searchVisible = false }
     }

@@ -104,14 +104,6 @@ struct SendMessageRequest<'a> {
     reply_parameters: Option<ReplyParameters>,
 }
 
-#[derive(Serialize)]
-struct ChatActionRequest {
-    chat_id: i64,
-    action: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    message_thread_id: Option<i64>,
-}
-
 impl TelegramClient {
     pub fn new(base_url: &str, token: &str) -> std::result::Result<Self, ApiFailure> {
         let client = reqwest::Client::builder()
@@ -238,65 +230,6 @@ impl TelegramClient {
         self.read_response::<serde_json::Value>(response)
             .await
             .map(|_| ())
-    }
-
-    pub async fn send_typing(
-        &self,
-        chat_id: i64,
-        message_thread_id: Option<i64>,
-    ) -> std::result::Result<(), ApiFailure> {
-        self.send_effect(
-            "sendChatAction",
-            &ChatActionRequest {
-                chat_id,
-                action: "typing",
-                message_thread_id,
-            },
-        )
-        .await
-    }
-
-    pub async fn acknowledge_message(
-        &self,
-        chat_id: i64,
-        message_id: i64,
-    ) -> std::result::Result<(), ApiFailure> {
-        self.send_effect(
-            "setMessageReaction",
-            &serde_json::json!({
-                "chat_id": chat_id,
-                "message_id": message_id,
-                "reaction": [{"type": "emoji", "emoji": "👍"}],
-                "is_big": false,
-            }),
-        )
-        .await
-    }
-
-    async fn send_effect(
-        &self,
-        method: &str,
-        body: &impl Serialize,
-    ) -> std::result::Result<(), ApiFailure> {
-        let response = self
-            .client
-            .post(self.method_url(method))
-            .json(body)
-            .timeout(Duration::from_secs(2))
-            .send()
-            .await
-            .map_err(|_| ApiFailure {
-                category: "telegram_unreachable",
-                retry_after_secs: None,
-            })?;
-        if self.read_response::<bool>(response).await? {
-            Ok(())
-        } else {
-            Err(ApiFailure {
-                category: "invalid_telegram_response",
-                retry_after_secs: None,
-            })
-        }
     }
 }
 

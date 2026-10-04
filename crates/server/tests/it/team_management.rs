@@ -107,7 +107,7 @@ async fn main_discovers_manages_and_deletes_a_teammate_through_chat() {
     let (app, state) =
         support::build_test_app_with_state(home.path(), config, CredentialsConfig::default()).await;
     let base = serve(app).await;
-    let created = turn(&base,&evidence,"spawn_agents",json!({"name":"pocket-rex","description":"Inspect local code","system_prompt":"Inspect changes carefully.","tools":"read, agent_inbox","inbox_enabled":false})).await;
+    let created = turn(&base,&evidence,"spawn_agents",json!({"name":"pocket-rex","description":"Inspect local code","system_prompt":"Inspect changes carefully.","tools":"read, agent_inbox","inbox_enabled":false,"temperament":"diligent"})).await;
     assert_eq!(created["status"], "created");
     let listing = turn(&base, &evidence, "agent_team", json!({"action":"list"})).await;
     assert!(listing["agents"]

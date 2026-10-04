@@ -14,9 +14,14 @@ struct ControlsGallery: View {
                 stateRow("Primary") { Button("Save changes") {}.buttonStyle(.primary) }
                 stateRow("Secondary") { Button("Cancel") {} }
                 stateRow("Destructive") { Button("Delete…", role: .destructive) {} }
-                stateRow("Ghost") { Button("Refresh", icon: .refresh) {}.buttonStyle(.ghost) }
-                stateRow("Icon") { Button("Settings", icon: .settings) {}.labelStyle(.iconOnly).buttonStyle(.icon) }
+                stateRow("Ghost") { Button("Refresh", systemImage: "arrow.clockwise") {}.buttonStyle(.ghost) }
+                stateRow("Icon") { Button("Settings", systemImage: "gearshape") {}.labelStyle(.iconOnly).buttonStyle(.icon) }
+                stateRow("Header icon") { Button {} label: { Image(systemName: "sidebar.right") }.buttonStyle(WindowNavigationButtonStyle(isSelected: true)) }
+                stateRow("Disclosure") { Button {} label: { Image(systemName: "chevron.right").font(.system(size: 9)) }.buttonStyle(.icon(size: 14)).controlSize(.mini) }
+                stateRow("Grid / List") { HerdViewModePicker(selection: .constant(.grid)) }
                 stateRow("Link") { Button("Show all") {}.buttonStyle(.textLink) }
+                stateRow("Send") { Button {} label: { Image(systemName: "arrow.up").fontWeight(.semibold) }.buttonStyle(.send) }
+                stateRow("Round ghost") { Button {} label: { Image(systemName: "plus") }.buttonStyle(.circleGhost) }
                 sizeRow("Sizes") { size in
                     HStack(spacing: 8) {
                         Button("Approve once") {}.buttonStyle(.primary)
@@ -24,21 +29,21 @@ struct ControlsGallery: View {
                     }
                     .controlSize(size)
                 }
-                row("Menu and square keys") {
+                row("Menu and square buttons") {
                     HStack(spacing: 12) {
                         MenuPicker("Source", selection: .constant("all"), options: ["all", "cron"]) {
                             $0 == "all" ? "All sources" : $0.capitalized
                         }
                         .fixedSize()
-                        Button {} label: { AppIcon(.plus) }.buttonStyle(.secondarySquare)
-                        Button {} label: { AppIcon(.up) }.buttonStyle(.primarySquare)
+                        Button {} label: { Image(systemName: "plus") }.buttonStyle(.secondarySquare)
+                        Button {} label: { Image(systemName: "arrow.up").fontWeight(.bold) }.buttonStyle(.primarySquare)
                     }
                 }
                 row("On a card") {
                     HStack(spacing: 8) {
-                        Button("Add member", icon: .plus) {}.buttonStyle(.primary)
+                        Button("Add member", systemImage: "plus") {}.buttonStyle(.primary)
                         Button("Browse…") {}
-                        Button("Refresh", icon: .refresh) {}.labelStyle(.iconOnly).buttonStyle(.icon)
+                        Button("Refresh", systemImage: "arrow.clockwise") {}.labelStyle(.iconOnly).buttonStyle(.icon)
                     }
                     .padding(16)
                     .card(fill: Theme.surface)
@@ -54,20 +59,13 @@ struct ControlsGallery: View {
                     }
                     .controlSize(size)
                 }
-                row("Master Switch") {
-                    HStack(spacing: 24) {
-                        masterSwitch(on: true)
-                        masterSwitch(on: false)
-                        masterSwitch(on: true).disabled(true)
-                    }
-                }
             }
             section("Tick boxes") {
                 stateRow("Off") { Toggle("web_search", isOn: .constant(false)).toggleStyle(.tickBox) }
                 stateRow("On") { Toggle("web_search", isOn: .constant(true)).toggleStyle(.tickBox) }
             }
             section("Segmented") {
-                row("Text") { Segmented(options: ["Overview", "Breakdown", "Compare", "Changes"], selected: "Compare") }
+                row("Text") { Segmented(options: ["Overview", "Breakdown", "Compare", "Epochs"], selected: "Compare") }
                 row("Symbols") {
                     SegmentedControl("View mode", selection: .constant(HerdViewMode.grid), title: \.title, symbol: \.symbol)
                         .controlSize(.small)
@@ -81,23 +79,26 @@ struct ControlsGallery: View {
                 row("Disabled") { field("Locked", placeholder: "").disabled(true) }
                 row("Secure") {
                     SecureField("Paste the new value", text: .constant("sk-ant-secret"))
-                        .textFieldStyle(.well)
+                        .textFieldStyle(.field)
                         .frame(width: 320)
                 }
             }
             section("In context") {
-                row("Approval gate") {
+                row("Request card") {
                     HStack(alignment: .top, spacing: 24) {
-                        ApprovalCard(
-                            tool: "exec.process",
-                            arguments: .object(["command": .string("cargo test --workspace"), "cwd": .string("~/Code/RushDino")]),
-                            source: "desktop",
-                            decide: { _ in }
-                        )
+                        DecisionCard(symbol: "bubble.left", title: "Input requested", source: "desktop") {
+                            Text("Name the release branch")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .padding(.top, 10)
+                            DecisionActions {
+                                Button("Skip") {}.buttonStyle(.ghost)
+                                Button("Submit") {}.buttonStyle(.primary)
+                            }
+                        }
                         .frame(width: 360)
                         VStack(alignment: .leading, spacing: 12) {
-                            DinoAvatar(size: 56)
-                            Button("Add member", icon: .plus) {}.buttonStyle(.primary)
+                            MascotAvatar(size: 56)
+                            Button("Add member", systemImage: "plus") {}.buttonStyle(.primary)
                             Text("A link to the trace").foregroundStyle(Theme.accentText)
                         }
                     }
@@ -165,17 +166,9 @@ struct ControlsGallery: View {
         }
     }
 
-    private func masterSwitch(on: Bool) -> some View {
-        Toggle("Master Switch", isOn: .constant(on))
-            .toggleStyle(.masterSwitch)
-            .controlSize(.large)
-            .font(.system(size: Theme.secondary, weight: .medium))
-            .foregroundStyle(Theme.textMuted)
-    }
-
     private func field(_ text: String, placeholder: String) -> some View {
         TextField(placeholder, text: .constant(text))
-            .textFieldStyle(.well)
+            .textFieldStyle(.field)
             .frame(width: 320)
     }
 }

@@ -1,49 +1,51 @@
 import AppKit
 import SwiftUI
 
-/// RushDino semantic tokens; values mirror docs/brand/tokens.json.
+/// RushDino semantic tokens; values mirror docs/brand/tokens.json
+/// (`semantic` with the `nativeSemantic` overrides).
 enum Theme {
+    /// The window frame: title-bar band and sidebar. The content panel floats on it.
     static let chrome = Color(dark: 0x141516, light: 0xF5F5F5)
-    static let controlFill = Color(dark: 0xF3F3F3, light: 0x17181C)
-    static let controlText = Color(dark: 0x0F1014, light: 0xFFFFFF)
-    static let icon = Color(dark: 0x8B8D93, light: 0x7E8085)
     static let canvas = Color(dark: 0x1B1C1E, light: 0xFCFCFC)
     static let surface = Color(dark: 0x222326, light: 0xFFFFFF)
-    static let raised = Color(dark: 0x222326, light: 0xFFFFFF)
+    static let raised = Color(dark: 0x28292C, light: 0xFFFFFF)
     static let sunken = Color(dark: 0x090A0E, light: 0xF3F3F3)
     static let fill = Color(dark: 0x252629, light: 0xF1F1F2)
-    static let sidebarSelection = Color(dark: 0x28292C, light: 0xE8E8EA)
-    static let statusDot = Color(dark: 0x59C174, light: 0x068E41)
     static let selection = Color(dark: 0x303134, light: 0xE8E8EA)
     static let border = Color(dark: 0x303134, light: 0xE3E3E5)
     static let borderStrong = Color(dark: 0x3A3B3F, light: 0xD6D6DA)
-    static let text = Color(dark: 0xF0F0F0, light: 0x27272A)
-    static let textMuted = Color(dark: 0xB0B1B5, light: 0x606064)
+    static let text = Color(dark: 0xFAFAFA, light: 0x1D1D20)
+    static let textMuted = Color(dark: 0xB0B1B5, light: 0x57575B)
     static let textSubtle = Color(dark: 0x98999F, light: 0x67686D)
+    static let icon = Color(dark: 0x8B8D93, light: 0x7E8085)
     static let accent = Color(dark: 0x929EFE, light: 0x4749B7)
     static let onAccent = Color(dark: 0x090A0E, light: 0xFFFFFF)
+    static let accentHover = Color(dark: 0xB1BCFF, light: 0x3C3CA1)
+    /// Tint under a hovered row or button.
+    static let hover = text.opacity(0.045)
     static let accentText = Color(dark: 0xB1BCFF, light: 0x3A3B99)
     static let accentSurface = Color(dark: 0x23295A, light: 0xE6EAFF)
     static let attention = Color(dark: 0xF2B361, light: 0x674103)
     static let onAttention = Color(dark: 0x090A0E, light: 0xFFFFFF)
     static let attentionSurface = Color(dark: 0x312008, light: 0xFFF5EA)
-    static let attentionFill = Color(dark: 0xF2B361, light: 0xC07D05)
+    static let attentionFill = Color(dark: 0xE19516, light: 0xC07D05)
     static let success = Color(dark: 0x86D797, light: 0x025A26)
+    static let successFill = Color(dark: 0x59C174, light: 0x068E41)
     static let danger = Color(dark: 0xFEA69E, light: 0xAE2228)
     static let dangerSurface = Color(dark: 0x391917, light: 0xFEF4F3)
 
-    static let teal = Color(dark: 0x10C1B2, light: 0x077067)
-    static let sky = Color(dark: 0x45B4ED, light: 0x046892)
-    static let rose = Color(dark: 0xEE7DAC, light: 0xBA457B)
-    static let amber = Color(dark: 0xE19516, light: 0xA16800)
-    static let series: [Color] = [accent, teal, amber, rose, sky]
-
-    static let key = Color(dark: 0x313236, light: 0xFFFFFF)
-    static let keyHover = Color(dark: 0x3C3D41, light: 0xF3F3F3)
-    static let accentHover = Color(dark: 0xB1BCFF, light: 0x3C3CA1)
-    static let thumb = Color(dark: 0xC6C6C6, light: 0xFFFFFF)
-    static let thumbHover = Color(dark: 0xE6E6E6, light: 0xFAFAFA)
-    static let thumbMark = Color(dark: 0x3C3D41, light: 0x4A4B50)
+    /// Chart series, in the order of the mock's `--s1`…`--s8`.
+    enum Series {
+        static let indigo = Color(dark: 0x929EFE, light: 0x5E60E8)
+        static let teal = Color(dark: 0x10C1B2, light: 0x09887D)
+        static let amber = Color(dark: 0xE19516, light: 0xC07D05)
+        static let sky = Color(dark: 0x45B4ED, light: 0x0880B1)
+        static let pink = Color(dark: 0xF07AA0, light: 0xC8416F)
+        static let green = Color(dark: 0x7CC35A, light: 0x4C9A2A)
+        static let purple = Color(dark: 0xB592EE, light: 0x8A55C7)
+        static let grey = Color(dark: 0x8B8D93, light: 0x80828A)
+        static let all: [Color] = [indigo, teal, amber, sky, pink, green, purple, grey]
+    }
 
     static let syntaxKeyword = Color(dark: 0xB1BCFF, light: 0x3A3B99)
     static let syntaxString = Color(dark: 0x86D797, light: 0x025A26)
@@ -59,7 +61,7 @@ enum Theme {
     /// Type scale (pt).
     static let title: CGFloat = 20
     static let headline: CGFloat = 17
-    static let body: CGFloat = 14
+    static let body: CGFloat = 15
     static let secondary: CGFloat = 13
     static let micro: CGFloat = 11
 
@@ -177,7 +179,7 @@ struct PageTitle: View {
 extension View {
     /// Standard gutter around a detail page.
     func pagePadding(_ edges: Edge.Set = .all) -> some View {
-        padding(edges.intersection(.horizontal), 24).padding(edges.intersection(.vertical), 16)
+        padding(edges.intersection(.horizontal), 32).padding(edges.intersection(.vertical), 16)
     }
 }
 
@@ -200,7 +202,7 @@ enum Tone {
         switch self {
         case .live: Theme.accent
         case .attention: Theme.attentionFill
-        case .success: Theme.success
+        case .success: Theme.successFill
         case .danger: Theme.danger
         case .neutral: Theme.borderStrong
         }
@@ -212,27 +214,23 @@ enum Tone {
         case .attention: Theme.attentionSurface
         case .danger: Theme.dangerSurface
         case .neutral: Theme.fill
-        case .success: .clear
+        case .success: Theme.successFill.opacity(0.12)
         }
     }
 }
 
-/// Mono caps status pill; success is outlined, other tones sit on their surface token.
+/// Sentence-case status tag: the tone's text on its surface tint.
 struct StatusBadge: View {
     let text: String
     let tone: Tone
 
     var body: some View {
-        Text(text.replacingOccurrences(of: "_", with: " ").capitalized)
-            .font(.system(size: 11.5, weight: .medium))
+        Text(text)
+            .font(.system(size: 11.5, weight: .semibold))
             .foregroundStyle(tone.text)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
+            .padding(.horizontal, 8)
+            .frame(height: 20)
             .background(tone.surface, in: Capsule())
-            .overlay {
-                if tone == .success {
-                    Capsule().strokeBorder(Theme.success.opacity(0.5))
-                }
-            }
+            .fixedSize()
     }
 }

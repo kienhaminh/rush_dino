@@ -9,7 +9,6 @@ public enum AutonomyAlert: Hashable, Sendable {
     case killSwitch(engaged: Bool)
     case capReached(name: String)
     case autoPaused(kind: PausedItemKind, name: String)
-    case configurationChanged(conversation: String)
 
     public var title: String {
         switch self {
@@ -17,7 +16,6 @@ public enum AutonomyAlert: Hashable, Sendable {
         case .capReached: "Daily spend cap reached"
         case .autoPaused(.cronJob, _): "Automation auto-paused"
         case .autoPaused(.agent, _): "Agent auto-paused"
-        case .configurationChanged: "Configuration updated"
         }
     }
 
@@ -27,8 +25,6 @@ public enum AutonomyAlert: Hashable, Sendable {
         case .killSwitch(false): "Autonomous work can run again."
         case .capReached(let name): "\(name): background work stops until the cap resets or is raised."
         case .autoPaused(_, let name): "\(name) failed repeatedly and was paused."
-        case .configurationChanged(let conversation):
-            "\(conversation): updates are saved and will be picked up automatically. View details in Metrics → Changes."
         }
     }
 }

@@ -35,7 +35,6 @@ struct Totals {
     released: i64,
     prompt_tokens: i64,
     completion_tokens: i64,
-    metered_tokens: i64,
 }
 
 impl Totals {
@@ -52,7 +51,6 @@ impl Totals {
             released: row.try_get("released")?,
             prompt_tokens: row.try_get("prompt_tokens")?,
             completion_tokens: row.try_get("completion_tokens")?,
-            metered_tokens: row.try_get("metered_tokens")?,
         })
     }
 }
@@ -60,7 +58,6 @@ impl Totals {
 #[derive(Clone, Copy, Default)]
 struct Caps {
     usd: Option<i64>,
-    tokens: Option<i64>,
 }
 
 impl Caps {
@@ -68,15 +65,8 @@ impl Caps {
         self.usd.is_some_and(|cap| totals.used() >= cap)
     }
 
-    fn tokens_exceeded(&self, totals: &Totals) -> bool {
-        self.tokens.is_some_and(|cap| totals.metered_tokens >= cap)
-    }
-
     fn exceeded(&self, metering: Metering, totals: &Totals) -> bool {
-        match metering {
-            Metering::Usd => self.usd_exceeded(totals),
-            Metering::Tokens => self.tokens_exceeded(totals),
-        }
+        metering == Metering::Usd && self.usd_exceeded(totals)
     }
 }
 
@@ -87,10 +77,7 @@ const TOTALS: &str = "\
     COALESCE(SUM(status IN ('reserved','unknown') OR (status='completed' AND actual_cost_micro_usd IS NULL)),0) AS pending, \
     COALESCE(SUM(status='released'),0) AS released, \
     COALESCE(SUM(prompt_tokens),0) AS prompt_tokens, \
-    COALESCE(SUM(completion_tokens),0) AS completion_tokens, \
-    COALESCE(SUM(CASE WHEN metering<>'tokens' OR status='released' THEN 0 \
-        WHEN status='completed' AND prompt_tokens IS NOT NULL THEN prompt_tokens + completion_tokens \
-        ELSE estimated_tokens END),0) AS metered_tokens";
+    COALESCE(SUM(completion_tokens),0) AS completion_tokens";
 
 impl SpendLedger {
     pub fn new(
@@ -119,7 +106,6 @@ impl SpendLedger {
     pub fn set_experiment_limits(&self, limits: &ExperimentsConfig) {
         *self.experiment.write().unwrap_or_else(|e| e.into_inner()) = Caps {
             usd: usd_cap(limits.daily_usd),
-            tokens: limits.daily_tokens.map(to_i64),
         };
     }
 
@@ -138,15 +124,12 @@ impl SpendLedger {
         let limits = self.limits();
         Caps {
             usd: usd_cap(limits.daily_usd_global),
-            tokens: limits.daily_tokens_global.map(to_i64),
         }
     }
 
-    fn project_caps(&self, usd: Option<f64>, tokens: Option<i64>) -> Caps {
-        let limits = self.limits();
+    fn project_caps(&self, usd: Option<f64>) -> Caps {
         Caps {
-            usd: usd_cap(usd.or(limits.daily_usd_per_project)),
-            tokens: tokens.or(limits.daily_tokens_per_project.map(to_i64)),
+            usd: usd_cap(usd.or(self.limits().daily_usd_per_project)),
         }
     }
 
@@ -185,9 +168,9 @@ impl SpendLedger {
         let mut exceeded = self
             .global_caps()
             .exceeded(metering, &totals(&mut tx, None).await?);
-        let (usd, tokens) = project_override(&mut tx, project).await?;
+        let usd = project_override(&mut tx, project).await?;
         exceeded |= self
-            .project_caps(usd, tokens)
+            .project_caps(usd)
             .exceeded(metering, &totals(&mut tx, Some(project)).await?);
         tx.commit().await?;
         Ok(verdict(origin, exceeded))
@@ -238,9 +221,9 @@ impl SpendLedger {
                 .exceeded(metering, &origin_totals(tx, Origin::Experiment).await?);
         }
         if let Some(project) = &project {
-            let (usd, tokens) = project_override(tx, project).await?;
+            let usd = project_override(tx, project).await?;
             exceeded |= self
-                .project_caps(usd, tokens)
+                .project_caps(usd)
                 .exceeded(metering, &totals(tx, Some(project)).await?);
         }
         let decision = verdict(request.origin, exceeded);
@@ -356,7 +339,7 @@ impl SpendLedger {
             );
         }
         let projects = sqlx::query(
-            "SELECT p.id, p.name, l.daily_usd, l.daily_tokens FROM projects p \
+            "SELECT p.id, p.name, l.daily_usd FROM projects p \
              LEFT JOIN project_limits l ON l.project_id = p.id ORDER BY p.name, p.id",
         )
         .fetch_all(&mut *tx)
@@ -372,16 +355,15 @@ impl SpendLedger {
         for project in projects {
             let id: String = project.try_get("id")?;
             let usd: Option<f64> = project.try_get("daily_usd")?;
-            let tokens: Option<i64> = project.try_get("daily_tokens")?;
             let totals = by_project.remove(&id).unwrap_or_default();
             caps.push(cap_entry(
                 json!({
                     "scope": "project",
                     "projectId": id,
                     "projectName": project.try_get::<String, _>("name")?,
-                    "override": {"dailyUsdCap": usd, "dailyTokensCap": tokens},
+                    "override": {"dailyUsdCap": usd},
                 }),
-                &self.project_caps(usd, tokens),
+                &self.project_caps(usd),
                 &totals,
             ));
         }
@@ -408,7 +390,6 @@ impl SpendLedger {
             "tokens": {
                 "prompt": totals.prompt_tokens,
                 "completion": totals.completion_tokens,
-                "metered": totals.metered_tokens,
             },
             "caps": caps,
         }))
@@ -418,7 +399,6 @@ impl SpendLedger {
 fn cap_entry(mut entry: Value, caps: &Caps, totals: &Totals) -> Value {
     let used = totals.used();
     let usd_exceeded = caps.usd_exceeded(totals);
-    let tokens_exceeded = caps.tokens_exceeded(totals);
     let fields = json!({
         "spentUsd": to_usd(totals.spent),
         "heldUsd": to_usd(totals.held),
@@ -426,11 +406,7 @@ fn cap_entry(mut entry: Value, caps: &Caps, totals: &Totals) -> Value {
         "usedUsd": to_usd(used),
         "remainingUsd": caps.usd.map(|cap| to_usd((cap - used).max(0))),
         "usdExceeded": usd_exceeded,
-        "capTokens": caps.tokens,
-        "usedTokens": totals.metered_tokens,
-        "remainingTokens": caps.tokens.map(|cap| (cap - totals.metered_tokens).max(0)),
-        "tokensExceeded": tokens_exceeded,
-        "exceeded": usd_exceeded || tokens_exceeded,
+        "exceeded": usd_exceeded,
     });
     if let (Some(entry), Value::Object(fields)) = (entry.as_object_mut(), fields) {
         entry.extend(fields);
@@ -494,6 +470,12 @@ async fn project_of(
             .fetch_one(&mut **tx)
             .await?
         }
+        Origin::LearningReview => {
+            sqlx::query_scalar("SELECT id FROM projects WHERE id = ?")
+                .bind(source)
+                .fetch_optional(&mut **tx)
+                .await?
+        }
         Origin::Task => {
             sqlx::query_scalar("SELECT project_id FROM command_tasks WHERE id = ?")
                 .bind(source)
@@ -504,16 +486,13 @@ async fn project_of(
     })
 }
 
-async fn project_override(
-    tx: &mut Transaction<'_, Sqlite>,
-    project: &str,
-) -> Result<(Option<f64>, Option<i64>)> {
+async fn project_override(tx: &mut Transaction<'_, Sqlite>, project: &str) -> Result<Option<f64>> {
     Ok(
-        sqlx::query_as("SELECT daily_usd, daily_tokens FROM project_limits WHERE project_id = ?")
+        sqlx::query_scalar("SELECT daily_usd FROM project_limits WHERE project_id = ?")
             .bind(project)
             .fetch_optional(&mut **tx)
             .await?
-            .unwrap_or((None, None)),
+            .flatten(),
     )
 }
 

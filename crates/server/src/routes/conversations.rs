@@ -159,18 +159,6 @@ pub async fn refresh_epoch(
     Ok(Json(engine.refresh_conversation_epoch(&id).await?))
 }
 
-/// GET /api/conversations/:id/epoch/diff — preview changes for the next Epoch.
-pub async fn epoch_diff(
-    Path(id): Path<String>,
-    State(state): State<AppState>,
-) -> Result<Json<rushdino_agent::epoch::diff::EpochDiff>> {
-    let engine = state.engine()?;
-    engine
-        .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &id)
-        .await?;
-    Ok(Json(engine.conversation_epoch_diff(&id).await?))
-}
-
 async fn build_latest_metrics(
     engine: &rushdino_agent::AgentEngine,
     conversation_id: &str,

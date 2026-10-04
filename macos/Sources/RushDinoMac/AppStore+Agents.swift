@@ -12,6 +12,29 @@ extension AppStore {
         }
     }
 
+    /// Fetches the avatar of each listed agent that is not cached yet; one that has none stays absent.
+    func loadAgentAvatars() async {
+        guard let api else { return }
+        let missing = agents.map(\.id).filter { agentAvatars[$0] == nil && !agentsWithoutAvatar.contains($0) }
+        for id in missing {
+            do {
+                if let data = try await api.getAgentAvatar(id) {
+                    agentAvatars[id] = data
+                } else {
+                    agentsWithoutAvatar.insert(id)
+                }
+            } catch {
+                continue
+            }
+        }
+        agentAvatars = agentAvatars.filter { entry in agents.contains { $0.id == entry.key } }
+    }
+
+    func loadAgentActivity() async {
+        guard let api, let working = try? await api.getWorkingAgentIDs(), working != workingAgentIDs else { return }
+        workingAgentIDs = working
+    }
+
     func loadAgents() async {
         guard let api else { return }
         let requestID = UUID()
@@ -29,6 +52,7 @@ extension AppStore {
                 availableSkills = skills
             }
             agents = response.items
+            await loadAgentAvatars()
             agentListLoading = false
             agentError = nil
             if selectedAgentID == nil {

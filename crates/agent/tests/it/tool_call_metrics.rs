@@ -188,8 +188,10 @@ async fn run_turn(
     session: SessionToolContext,
     task: &str,
 ) {
-    let mut config = AgentConfig::default();
-    config.turn_delay_ms = 0;
+    let config = AgentConfig {
+        turn_delay_ms: 0,
+        ..AgentConfig::default()
+    };
     run_react_loop(
         provider,
         registry,

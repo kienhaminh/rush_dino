@@ -5,7 +5,6 @@
 use std::{path::PathBuf, sync::Arc};
 
 use crate::{
-    approval_gate::ApprovalGate,
     chat_broadcast::ChatBroadcastHub,
     cron_runtime::spawn_cron_runtime,
     input_request_gate::InputRequestGate,
@@ -15,7 +14,6 @@ use crate::{
     resolve_hmac_auth,
     runtime_log_store::RuntimeLogStore,
     runtime_state::RuntimeState,
-    secret_vault::SharedSecretVault,
     state::{self, AppState, AppStateConfig},
     system_broker::LocalSystemBroker,
 };
@@ -36,10 +34,7 @@ pub(crate) struct ServerServices {
     runtime_state: Arc<RuntimeState>,
     runtime_logs: Arc<RuntimeLogStore>,
     chat_broadcast: Arc<ChatBroadcastHub>,
-    gate: Arc<ApprovalGate>,
     input_gate: Arc<InputRequestGate>,
-    secret_vault: SharedSecretVault,
-    guardrail_registry: Arc<state::GuardrailRegistry>,
     pending_oauth: Arc<state::PendingOAuthStore>,
     mcp_manager: Arc<McpManager>,
 }
@@ -58,9 +53,7 @@ impl ServerServices {
             pool.clone(),
             Some(chat_broadcast.clone()),
         ));
-        let gate = ApprovalGate::new();
         let input_gate = InputRequestGate::new();
-        let secret_vault = crate::secret_vault::SecretVault::new();
         let runtime = Arc::new(AgentRuntime::new(pool.clone()));
         let commands = Arc::new(crate::commands::CommandService::new(
             crate::commands::RuntimeFacts {
@@ -98,18 +91,11 @@ impl ServerServices {
                 ),
                 crate::commands::process::ExecutionStore::new(pool.clone()),
             ),
-            crate::commands::approvals::Approvals::new(
-                pool.clone(),
-                gate.clone(),
-                std::time::Duration::from_secs(config.commands.approval_ttl_secs),
-            ),
         )?);
         let system_broker = Arc::new(
             LocalSystemBroker::new(
-                gate.clone(),
                 input_gate.clone(),
                 runtime.clone(),
-                secret_vault.clone(),
                 orchestration.safety.clone(),
             )
             .with_plan(orchestration.clone())
@@ -132,7 +118,6 @@ impl ServerServices {
             orchestration.clone(),
         ));
 
-        let guardrail_registry = state::GuardrailRegistry::new();
         let pending_oauth = state::PendingOAuthStore::new();
         let mcp_manager = McpManager::new();
         Ok(Self {
@@ -145,10 +130,7 @@ impl ServerServices {
             runtime_state,
             runtime_logs,
             chat_broadcast,
-            gate,
             input_gate,
-            secret_vault,
-            guardrail_registry,
             pending_oauth,
             mcp_manager,
         })
@@ -168,10 +150,7 @@ impl ServerServices {
             runtime_state,
             runtime_logs,
             chat_broadcast,
-            gate,
             input_gate,
-            secret_vault,
-            guardrail_registry,
             pending_oauth,
             mcp_manager,
         } = self;
@@ -193,6 +172,17 @@ impl ServerServices {
         {
             tracing::warn!(%error, "skill suites not seeded");
         }
+        if let Err(error) = rushdino_agent::project_team::ProjectTeam::new(
+            runtime_state.pool(),
+            Arc::new(rushdino_agent::AgentManager::new(
+                config.data_dir.join("agents"),
+            )),
+        )
+        .restore_pms()
+        .await
+        {
+            tracing::warn!(%error, "Project PMs not restored");
+        }
         // Reconcile stale runs in the background so it doesn't block server startup.
         let runtime_bg = runtime_state.agent_runtime();
         let booted_at = chrono::Utc::now().to_rfc3339();
@@ -203,6 +193,7 @@ impl ServerServices {
         });
         spawn_cron_runtime(runtime_state.clone());
         crate::trace_retention::spawn_trace_retention(runtime_state.clone());
+        crate::epoch_retention::spawn_epoch_retention(runtime_state.clone());
         commands.start_artifact_retention().await;
         commands.recover_executions().await;
         commands.recover_integrations().await;
@@ -254,7 +245,6 @@ impl ServerServices {
             runtime: runtime_state.clone(),
             config_path,
             credentials_path,
-            gate,
             input_gate,
             hmac_auth,
             orchestration,
@@ -262,21 +252,17 @@ impl ServerServices {
             rate_limiters,
             runtime_logs: runtime_logs.clone(),
             chat_broadcast,
-            guardrail_registry,
             pending_oauth,
             mcp_manager: mcp_manager.clone(),
-            secret_vault,
         });
         crate::telegram::spawn(
             state.pool(),
             state.runtime.clone(),
-            state.gate.clone(),
             state.input_gate.clone(),
             state.config_path.clone(),
             state.credentials_path.clone(),
         );
         crate::suite_schedules::spawn_suite_scheduler(state.clone());
-        crate::routes::metrics_subscriptions::spawn_refresh(state.clone());
         Ok(state)
     }
 }

@@ -23,6 +23,9 @@ pub struct PersistTeammateRequest {
     #[serde(default)]
     pub data_capable: bool,
     pub claim_tags: Option<String>,
+    pub temperament: Option<String>,
+    /// fast, balanced or deep; omitted keeps the agent's current tier.
+    pub model_tier: Option<String>,
     /// True when creating: an existing agent with the same id is a conflict.
     #[serde(default)]
     pub create: bool,
@@ -87,11 +90,16 @@ pub async fn persist_agent(
             inbox_enabled: payload.inbox_enabled,
             data_capable: payload.data_capable,
             claim_tags: payload.claim_tags,
+            temperament: payload.temperament,
+            model_tier: payload.model_tier,
             create: payload.create,
         })
         .await?;
     let workspace = agent_workspace(&config.data_dir.join("agents"), &template.name);
+    let choice = engine.resolve_agent_model(&template);
     let mut item = agent_to_list_item(template, workspace);
+    item.resolved_model = Some(choice.model);
+    item.model_source = Some(choice.source);
     crate::routes::agents::project_owner(&mut item, state.pool().as_ref()).await?;
     Ok(Json(item))
 }

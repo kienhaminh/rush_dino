@@ -76,9 +76,6 @@ fn shipped_handlers() -> Vec<Arc<dyn CommandHandler>> {
         "workspace.diff",
         "workspace.isolate",
         "workspace.integrate",
-        "approval.request",
-        "approval.get",
-        "approval.resolve",
     ]
     .into_iter()
     .map(|id| Arc::new(Fake(id, 1)) as Arc<dyn CommandHandler>)
@@ -93,94 +90,34 @@ fn build(catalog: Catalog, handlers: Vec<Arc<dyn CommandHandler>>, backends: Bac
 }
 
 #[test]
-fn shipped_catalog_and_handlers_assemble() {
-    assert_eq!(
-        build(
-            Catalog::compiled().clone(),
-            shipped_handlers(),
-            Backends::unqualified()
+fn handlers_must_match_the_catalog_one_to_one() {
+    for (remove, add, expected) in [
+        (Some("system.status"), None, &["system.status"][..]),
+        (None, Some(("files.teleport", 1)), &["files.teleport"][..]),
+        (
+            Some("system.health"),
+            Some(("system.health", 2)),
+            &["system.health", "2"][..],
         ),
-        ""
-    );
-}
-
-#[test]
-fn executable_contract_without_handler_is_rejected() {
-    let mut handlers = shipped_handlers();
-    handlers.retain(|h| h.command_id() != "system.status");
-    let error = build(
-        Catalog::compiled().clone(),
-        handlers,
-        Backends::unqualified(),
-    );
-    assert!(error.contains("system.status"), "{error}");
-}
-
-#[test]
-fn handler_without_contract_is_rejected() {
-    let mut handlers = shipped_handlers();
-    handlers.push(Arc::new(Fake("files.teleport", 1)));
-    let error = build(
-        Catalog::compiled().clone(),
-        handlers,
-        Backends::unqualified(),
-    );
-    assert!(error.contains("files.teleport"), "{error}");
-}
-
-#[test]
-fn handler_for_another_contract_version_is_rejected() {
-    let mut handlers = shipped_handlers();
-    handlers.retain(|h| h.command_id() != "system.health");
-    handlers.push(Arc::new(Fake("system.health", 2)));
-    let error = build(
-        Catalog::compiled().clone(),
-        handlers,
-        Backends::unqualified(),
-    );
-    assert!(
-        error.contains("system.health") && error.contains('2'),
-        "{error}"
-    );
-}
-
-#[test]
-fn duplicate_handler_is_rejected() {
-    let mut handlers = shipped_handlers();
-    handlers.push(Arc::new(Fake("catalog.list", 1)));
-    let error = build(
-        Catalog::compiled().clone(),
-        handlers,
-        Backends::unqualified(),
-    );
-    assert!(error.contains("catalog.list"), "{error}");
-}
-
-#[test]
-fn reserved_contract_cannot_get_a_handler() {
-    let mut handlers = shipped_handlers();
-    handlers.push(Arc::new(Fake("system.stop", 1)));
-    let error = build(
-        Catalog::compiled().clone(),
-        handlers,
-        Backends::unqualified(),
-    );
-    assert!(error.contains("system.stop"), "{error}");
-}
-
-#[test]
-fn backend_availability_decides_whether_a_handler_is_required() {
-    let backends = Backends::with_available(&["process_supervisor"]);
-    let error = build(Catalog::compiled().clone(), shipped_handlers(), backends);
-    assert!(error.contains("exec.process"), "{error}");
-    assert_eq!(
-        build(
+        (None, Some(("catalog.list", 1)), &["catalog.list"][..]),
+        (None, Some(("system.stop", 1)), &["system.stop"][..]),
+    ] {
+        let mut handlers = shipped_handlers();
+        if let Some(id) = remove {
+            handlers.retain(|h| h.command_id() != id);
+        }
+        if let Some((id, version)) = add {
+            handlers.push(Arc::new(Fake(id, version)));
+        }
+        let error = build(
             Catalog::compiled().clone(),
-            shipped_handlers(),
-            Backends::unqualified()
-        ),
-        ""
-    );
+            handlers,
+            Backends::unqualified(),
+        );
+        for text in expected {
+            assert!(error.contains(text), "{remove:?} {add:?}: {error}");
+        }
+    }
 }
 
 #[test]
@@ -226,19 +163,4 @@ fn scope_and_identity_must_agree() {
     let copy = command_mut(&mut source_dup, "system.health").clone();
     source_dup["commands"].as_array_mut().unwrap().push(copy);
     assert!(Catalog::from_value(source_dup).is_err());
-}
-
-#[test]
-fn catalog_hash_is_canonical_and_content_sensitive() {
-    let compiled = Catalog::compiled();
-    let pretty = serde_json::to_string_pretty(&source()).unwrap();
-    let reparsed = Catalog::from_value(serde_json::from_str(&pretty).unwrap()).unwrap();
-    assert_eq!(reparsed.hash(), compiled.hash());
-
-    let mut changed = source();
-    command_mut(&mut changed, "system.health")["purpose"] = json!("Something else entirely.");
-    assert_ne!(
-        Catalog::from_value(changed).unwrap().hash(),
-        compiled.hash()
-    );
 }

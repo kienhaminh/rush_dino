@@ -1,53 +1,23 @@
-import Foundation
 import RushDinoCore
-
-enum SettingsConnection { case checking, connected, disconnected }
 
 /// Settings screen data and mutations. Every mutation reloads the screen in
 /// place so the groups keep their content instead of flashing a spinner.
 extension AppStore {
-    var isShowingSettings: Bool { selection == .settings }
-
-    func closeSettings() {
-        guard isShowingSettings else { return }
-        selection = settingsReturnSelection
-    }
-
     /// Open the settings screen and refresh its data from the server.
-    func openSettings() { openSettings(page: .general) }
-
-    func openSettings(page: SettingsPage) {
-        settingsPage = page
+    func openSettings(_ section: SettingsSection? = nil) {
+        if let section { settingsSection = section }
+        if selection != .settings { selectionBeforeSettings = selection }
         selection = .settings
-        searchVisible = false
         settingsError = nil
         Task { await reloadSettings() }
         Task { await refreshCodingAgents() }
-        Task { await checkSettingsConnection() }
     }
 
-    var settingsServerURL: String { api?.baseURL ?? "http://127.0.0.1:28847" }
-
-    func checkSettingsConnection() async {
-        guard !settingsConnectionBusy else { return }
-        settingsConnectionBusy = true
-        defer { settingsConnectionBusy = false }
-        guard let api, let url = URL(string: api.baseURL + "/healthz") else {
-            settingsConnection = .disconnected
-            return
-        }
-        let response = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 2))
-        settingsConnection = (response?.1 as? HTTPURLResponse)?.statusCode == 200 ? .connected : .disconnected
-    }
-
-    func retrySettingsConnection() async {
-        guard !settingsConnectionBusy else { return }
-        settingsConnectionBusy = true
-        settingsConnection = .checking
-        await restartStoppedSettingsServer()
-        settingsConnectionBusy = false
-        await checkSettingsConnection()
-        if settingsConnection == .connected { await reloadSettings() }
+    /// Leave Settings for the page that was open before it.
+    func closeSettings() {
+        let previous = selectionBeforeSettings
+        selectionBeforeSettings = nil
+        selection = (previous == .settings ? nil : previous) ?? .workspace(.chat)
     }
 
     func reloadSettings() async {
@@ -70,8 +40,16 @@ extension AppStore {
         if profiles.isEmpty { profilesLoading = true }
         async let fetched = try? api.getProfiles()
         async let config = try? api.getJSON("/api/config")
+        async let credentials = try? api.credentials()
         profiles = await fetched ?? []
-        defaultProfileID = await config?["default_profile_id"]?.stringValue
+        let loadedConfig = await config
+        if let loadedCredentials = await credentials {
+            hasTypeSafeKey = !(loadedCredentials[CredentialKey.typesafeAPIKey.rawValue]?.stringValue ?? "").isEmpty
+        }
+        defaultProfileID = loadedConfig?["default_profile_id"]?.stringValue
+        let agentConfig = loadedConfig?["agent"]
+        modelSelection = agentConfig?["model_selection"]?.stringValue ?? "manual"
+        currentThinkingLevel = agentConfig?["thinking_level"]?.stringValue ?? "medium"
         await loadAvailableModels()
         profilesLoading = false
     }
@@ -108,6 +86,16 @@ extension AppStore {
 
     func setToolSelection(_ selection: ToolSelection) async -> Bool {
         await runSettingsMutation { api in try await api.setToolSelection(selection) }
+    }
+
+    func setEpochRetentionDays(_ days: Int) async -> Bool {
+        guard !epochRetentionCleanupRunning else { return false }
+        let saved = await runSettingsMutation { api in try await api.setEpochRetentionDays(days) }
+        if saved {
+            epochRetentionStale = true
+            _ = await refreshEpochRetentionReport()
+        }
+        return saved
     }
 
     func setCredential(_ key: CredentialKey, value: String?) async -> Bool {

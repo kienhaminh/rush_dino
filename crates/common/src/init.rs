@@ -30,10 +30,37 @@ pub fn default_home_dir() -> PathBuf {
     canonical_home_dir()
 }
 
+/// Prepares the home directory the app and the CLI use.
 pub fn ensure_rushdino_dir() -> Result<PathBuf> {
     let home = canonical_home_dir();
-    ensure_rushdino_dir_at(&home)?;
+    ensure_app_home(&home)?;
     Ok(home)
+}
+
+/// Prepares `home` as [`ensure_rushdino_dir_at`] does, and gives a home with no teammates the
+/// starter team. A home with any teammate keeps its team as it is, so a teammate removed later
+/// stays removed.
+pub fn ensure_app_home(home: &Path) -> Result<()> {
+    ensure_rushdino_dir_at(home)?;
+    if !has_teammates(&home.join("agents"))? {
+        crate::starter_team::seed(home)?;
+    }
+    Ok(())
+}
+
+fn has_teammates(agents: &Path) -> Result<bool> {
+    for entry in fs::read_dir(agents)? {
+        let path = entry?.path();
+        if path.is_file()
+            && matches!(
+                path.extension().and_then(|e| e.to_str()),
+                Some("md" | "toml")
+            )
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub fn ensure_rushdino_dir_at(home: &Path) -> Result<()> {

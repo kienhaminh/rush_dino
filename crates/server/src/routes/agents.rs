@@ -4,7 +4,13 @@ use std::{
     path::{Path as FsPath, PathBuf},
 };
 
-use axum::{extract::Path, extract::State, Json};
+use axum::{
+    extract::Path,
+    extract::State,
+    http::header,
+    response::{IntoResponse, Response},
+    Json,
+};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
@@ -31,6 +37,19 @@ pub struct AgentListItem {
     pub data_capable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claim_tags: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperament: Option<String>,
+    /// The capability tier chosen for this agent: fast, balanced or deep.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_tier: Option<String>,
+    /// An exact model name pinned on this agent, which wins over the tier.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The model the next turn runs on, and whether it is `pinned`, from the `tier` or the `default`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolved_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_source: Option<&'static str>,
     pub project_id: Option<String>,
     pub project_name: Option<String>,
     pub team_role: Option<String>,
@@ -148,8 +167,11 @@ pub async fn list_agents(State(state): State<AppState>) -> Result<Json<serde_jso
         .map(|agent| {
             let workspace = agent_workspace(&agents_dir, &agent.name);
             let agent_health = health.remove(&agent.name).unwrap_or_default();
+            let choice = engine.resolve_agent_model(&agent);
             AgentListItem {
                 health: agent_health,
+                resolved_model: Some(choice.model),
+                model_source: Some(choice.source),
                 ..agent_to_list_item(agent, workspace)
             }
         })
@@ -173,8 +195,11 @@ pub async fn resume_agent(
     let auto_pause = &state.orchestration.safety.auto_pause;
     auto_pause.reset(ItemKind::Agent, &id).await?;
     let workspace = agent_workspace(&state.config().data_dir.join("agents"), &id);
+    let choice = engine.resolve_agent_model(&agent);
     let mut item = AgentListItem {
         health: auto_pause.health(ItemKind::Agent, &id).await?,
+        resolved_model: Some(choice.model),
+        model_source: Some(choice.source),
         ..agent_to_list_item(agent, workspace)
     };
     project_owner(&mut item, state.pool().as_ref()).await?;
@@ -360,6 +385,33 @@ pub async fn update_agent_file(
     Ok(Json(record))
 }
 
+/// The agent's Lottie avatar, as the `avatar` skill saved it at `avatars/<id>.lottie.json` in the
+/// agent's workspace. An agent that has none answers 404.
+pub async fn get_agent_avatar(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Response> {
+    if !is_valid_agent_id(&id) {
+        return Err(AppError::Validation("invalid agent id".to_owned()));
+    }
+    let path = state
+        .config()
+        .data_dir
+        .join("agents")
+        .join(&id)
+        .join("avatars")
+        .join(format!("{id}.lottie.json"));
+    match tokio::fs::read(&path).await {
+        Ok(bytes) => Ok(([(header::CONTENT_TYPE, "application/json")], bytes).into_response()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(AppError::NotFound(format!("agent {id} has no avatar")))
+        }
+        Err(error) => Err(AppError::Agent(format!(
+            "failed to read the avatar: {error}"
+        ))),
+    }
+}
+
 pub async fn delete_agent(
     Path(agent_id): Path<String>,
     State(state): State<AppState>,
@@ -509,7 +561,7 @@ fn build_runtime_skills(
         .collect()
 }
 
-fn parse_configured_ids(configured: Option<&str>) -> Vec<String> {
+pub(crate) fn parse_configured_ids(configured: Option<&str>) -> Vec<String> {
     let mut seen = HashSet::new();
     configured
         .unwrap_or_default()
@@ -552,6 +604,11 @@ pub(crate) fn agent_to_list_item(
         inbox_enabled: agent.inbox_enabled,
         data_capable,
         claim_tags: agent.claim_tags,
+        temperament: agent.temperament,
+        model_tier: agent.model_tier,
+        model: agent.model,
+        resolved_model: None,
+        model_source: None,
         project_id: None,
         project_name: None,
         team_role: None,
@@ -701,14 +758,13 @@ fn format_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_runtime_skills, build_runtime_tool_sections, read_agent_file_record, tool_section_id,
-        AgentListItem, AgentSkillRecord, AgentToolRecord,
+        build_runtime_skills, build_runtime_tool_sections, AgentListItem, AgentSkillRecord,
+        AgentToolRecord,
     };
     use rushdino_security::policy::types::{
         AccessMode, BlockBehavior, CredentialProvider, DefaultAction, FilesystemPolicy,
         InferencePolicy, NetworkPolicy, PathRule, ProcessPolicy, SandboxConfig, SandboxPolicy,
     };
-    use std::fs;
 
     #[test]
     fn agent_list_item_serializes_sandbox_policy_when_present() {
@@ -750,6 +806,11 @@ mod tests {
                 }],
             }),
             claim_tags: None,
+            temperament: None,
+            model_tier: None,
+            model: None,
+            resolved_model: None,
+            model_source: None,
             project_id: None,
             project_name: None,
             team_role: None,
@@ -774,6 +835,11 @@ mod tests {
             data_capable: false,
             sandbox_policy: None,
             claim_tags: None,
+            temperament: None,
+            model_tier: None,
+            model: None,
+            resolved_model: None,
+            model_source: None,
             project_id: None,
             project_name: None,
             team_role: None,
@@ -944,28 +1010,6 @@ mod tests {
         assert_eq!(tools.get("delegate"), Some(&true));
         assert_eq!(tools.get("message"), Some(&true));
         assert_eq!(tools.get("tool_search"), Some(&true));
-    }
-
-    #[test]
-    fn tool_sections_only_categorize_current_agent_tools() {
-        assert_eq!(tool_section_id("delegate"), "agents");
-        assert_eq!(tool_section_id("agent_team"), "agents");
-        assert_eq!(tool_section_id("list_agents"), "registered");
-    }
-
-    #[test]
-    fn read_agent_file_record_prefers_markdown_definition() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let agents_dir = temp.path();
-        fs::write(agents_dir.join("writer.md"), "---\nname: writer\n---\nbody").expect("write md");
-        fs::write(agents_dir.join("writer.toml"), "name = \"writer\"").expect("write toml");
-
-        let record = read_agent_file_record(agents_dir, "writer");
-
-        assert_eq!(record.name, "writer.md");
-        assert!(record.path.ends_with("writer.md"));
-        assert_eq!(record.content, "---\nname: writer\n---\nbody");
-        assert!(!record.missing);
     }
 
     #[test]

@@ -6,22 +6,52 @@ enum BrainSection: String, CaseIterable {
     case graph = "Knowledge Graph"
 }
 
+/// Pinned records a render starts from instead of loading them from the server.
+struct BrainPreview {
+    var memory: BrainMemoryState?
+    var facts: [BrainFact] = []
+    var section: BrainSection = .memory
+    var selectedPath: String?
+    var selectedFactID: String?
+    var selectedEntity: String?
+    var showsDetails = false
+}
+
 struct BrainView: View {
     @Bindable var store: AppStore
-    @Binding var section: BrainSection
+    @State private var section: BrainSection
     @State private var memory: BrainMemoryState?
     @State private var selectedPath: String?
-    @State private var facts: [BrainFact] = []
+    @State private var facts: [BrainFact]
+    @State private var allFacts: [BrainFact]
+    @State private var layout: BrainGraphLayout
+    @State private var viewport = BrainGraphViewport()
     @State private var selectedFactID: String?
+    @State private var selectedEntity: String?
+    @State private var hubTab: HubTab
+    @State private var hubOpen = true
+    @State private var confirmingForget = false
     @State private var factQuery = ""
-    @State private var graphPanelOpen = true
-    @State private var showingFactDetails = false
     @State private var loadingMemory = false
     @State private var loadingFacts = false
     @State private var graphEnabled = true
     @State private var saving = false
     @State private var error: String?
-    @State private var pendingDelete: BrainFact?
+
+    private enum HubTab { case facts, details }
+
+    init(store: AppStore, preview: BrainPreview? = nil) {
+        self.store = store
+        _section = State(initialValue: preview?.section ?? .memory)
+        _memory = State(initialValue: preview?.memory)
+        _selectedPath = State(initialValue: preview?.selectedPath)
+        _facts = State(initialValue: preview?.facts ?? [])
+        _allFacts = State(initialValue: preview?.facts ?? [])
+        _layout = State(initialValue: BrainGraphLayout.make(facts: preview?.facts ?? []))
+        _selectedFactID = State(initialValue: preview?.selectedFactID)
+        _selectedEntity = State(initialValue: preview?.selectedEntity)
+        _hubTab = State(initialValue: preview?.showsDetails == true ? .details : .facts)
+    }
 
     private var files: [BrainMemoryFile] {
         guard let memory else { return [] }
@@ -33,38 +63,36 @@ struct BrainView: View {
     }
 
     private var selectedFact: BrainFact? {
-        facts.first { $0.id == selectedFactID } ?? facts.first
+        allFacts.first { $0.id == selectedFactID } ?? facts.first { $0.id == selectedFactID }
+    }
+
+    /// Facts the search keeps, narrowed to the selected entity.
+    private var listedFacts: [BrainFact] {
+        guard let entity = selectedEntity else { return facts }
+        return facts.filter { $0.subject == entity || $0.object == entity }
+    }
+
+    private var matched: Set<String>? {
+        factQuery.trimmingCharacters(in: .whitespaces).isEmpty ? nil : Set(facts.map(\.id))
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let error {
-                HStack(spacing: 10) {
-                    AppIcon(.warning, size: 16)
-                        .foregroundStyle(Theme.danger)
-                    Text(error)
-                        .font(.system(size: Theme.secondary))
-                    Spacer()
-                    Button("Dismiss") { self.error = nil }
-                        .buttonStyle(.ghost)
+        PageScaffold(
+            store: store, symbol: Destination.brain.symbol, title: Destination.brain.title,
+            leading: { tabs }
+        ) {
+            VStack(spacing: 0) {
+                if let error {
+                    ErrorBanner(message: error) { self.error = nil }
                 }
-                .padding(12)
-                .card(fill: Theme.dangerSurface)
-                .padding(.bottom, 12)
-            }
-
-            Group {
                 switch section {
                 case .memory: memoryWorkspace
                 case .graph: graphWorkspace
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.sm).stroke(Theme.border))
         }
-        .pagePadding()
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task { await loadMemory() }
+        .task { if allFacts.isEmpty { await loadFacts() } }
         .task(id: factQuery) {
             guard section == .graph else { return }
             try? await Task.sleep(for: .milliseconds(250))
@@ -74,441 +102,598 @@ struct BrainView: View {
         .onChange(of: section) { _, newSection in
             if newSection == .graph { Task { await loadFacts() } }
         }
-        .confirmationDialog(
-            "Forget this fact?",
-            isPresented: Binding(
-                get: { pendingDelete != nil },
-                set: { if !$0 { pendingDelete = nil } }
-            ),
-            presenting: pendingDelete
-        ) { fact in
-            Button("Forget Fact", role: .destructive) {
-                Task { await deleteFact(fact) }
-            }
-        } message: { _ in
-            Text("This removes the fact and its evidence from the knowledge graph.")
+        .onChange(of: allFacts.map(\.id)) {
+            layout = BrainGraphLayout.make(facts: allFacts)
+            viewport = BrainGraphViewport()
         }
     }
 
+    // MARK: Tabs
+
+    private var tabs: some View {
+        OpsTabs(
+            label: "Section", selection: $section, options: BrainSection.allCases, title: \.rawValue,
+            count: { value in
+                let count = value == .memory ? files.count : allFacts.count
+                return count == 0 ? nil : count
+            },
+            height: RootView.headerControlHeight
+        )
+        .padding(.leading, 6)
+    }
+
+    // MARK: Memory
+
     private var memoryWorkspace: some View {
-        GeometryReader { geometry in
-            if geometry.size.width < 750 {
-                VStack(spacing: 0) {
-                    fileRail
-                        .frame(maxWidth: .infinity)
-                        .frame(height: min(220, max(150, geometry.size.height * 0.32)))
-                    Rectangle().fill(Theme.border).frame(height: 1)
-                    memoryEditor
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            } else {
-                HStack(spacing: 0) {
-                    fileRail
-                        .frame(width: geometry.size.width < 920 ? 250 : 280)
-                    Rectangle().fill(Theme.border).frame(width: 1)
-                    memoryEditor
-                        .frame(maxWidth: .infinity)
-                    if geometry.size.width >= 920 {
-                        Rectangle().fill(Theme.border).frame(width: 1)
-                        fileDetails
-                            .frame(width: 220)
-                    }
-                }
-            }
+        HStack(spacing: 0) {
+            fileRail
+                .frame(width: 236)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .overlay(alignment: .trailing) { Rectangle().fill(Theme.border).frame(width: 1) }
+            memoryEditor
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
     private var fileRail: some View {
-        PagePanel {
-            HStack {
-                Text("Memory Files")
-                    .font(.system(size: Theme.secondary, weight: .semibold))
-                Spacer()
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if loadingMemory && memory == nil {
+                    DinoLoader()
+                } else if let memory {
+                    railLabel("Core")
+                    fileRow(memory.memory)
+                    railLabel("Daily notes", count: memory.dailyFiles.count, addNote: true)
+                    ForEach(memory.dailyFiles) { fileRow($0) }
+                }
+            }
+            .padding(EdgeInsets(top: 4, leading: 10, bottom: 12, trailing: 10))
+        }
+        .scrollIndicators(.never)
+    }
+
+    private func railLabel(_ title: String, count: Int? = nil, addNote: Bool = false) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+            if let count { Text("\(count)").fontWeight(.regular) }
+            Spacer(minLength: 0)
+            if addNote {
                 Button {
                     Task { await createTodayNote() }
                 } label: {
-                    AppIcon(.plus, size: 16)
+                    Image(systemName: "plus").font(.system(size: 11, weight: .medium))
                 }
                 .buttonStyle(.icon)
+                .controlSize(.small)
                 .hoverHint("New note for today")
-                .accessibilityLabel("New note for today")
                 .disabled(saving || loadingMemory)
             }
-            .padding(.horizontal, 14)
-            .frame(height: 46)
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
+        }
+        .font(.system(size: 11.5, weight: .medium))
+        .foregroundStyle(Theme.textSubtle)
+        .frame(height: 24)
+        .padding(.horizontal, 8)
+        .padding(.top, title == "Core" ? 4 : 14)
+        .padding(.bottom, 2)
+    }
 
-        } content: {
-            if loadingMemory && memory == nil {
-                DinoLoader()
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 2) {
-                        ForEach(files) { file in
-                            Button {
-                                selectedPath = file.path
-                            } label: {
-                                HStack(alignment: .top, spacing: 10) {
-                                    AppIcon(file.isDaily ? .memory : .doc, size: 14)
-                                        .foregroundStyle(file.path == selectedFile?.path ? Theme.accent : Theme.textMuted)
-                                        .frame(width: 18)
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        HStack(spacing: 5) {
-                                            Text(file.isDaily ? String(file.name.dropFirst("memory/daily/".count)) : file.name)
-                                                .font(.system(size: Theme.secondary, weight: .medium))
-                                                .lineLimit(1)
-                                            if store.brainDrafts[file.path] != nil {
-                                                Circle().fill(Theme.attentionFill).frame(width: 5, height: 5)
-                                            }
-                                        }
-                                        Text(file.isDaily ? "Daily note" : "Core memory")
-                                            .font(.system(size: Theme.micro))
-                                            .foregroundStyle(Theme.textMuted)
-                                    }
-                                    Spacer(minLength: 0)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 10)
-                                .background(file.path == selectedFile?.path ? Theme.accentSurface : .clear,
-                                            in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(6)
+    private func fileRow(_ file: BrainMemoryFile) -> some View {
+        let selected = file.path == selectedFile?.path
+        return Button {
+            selectedPath = file.path
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: file.isDaily ? "list.bullet" : "doc.text")
+                    .font(.system(size: 13))
+                    .foregroundStyle(selected ? Theme.text : Theme.icon)
+                    .frame(width: 16)
+                    .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(displayName(file))
+                        .font(.system(size: Theme.secondary, weight: .medium))
+                        .lineLimit(1)
+                    Text("\(file.lineCount) lines · \(shortDate(file.updatedAt))")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.textSubtle)
+                }
+                Spacer(minLength: 0)
+                if store.brainDrafts[file.path] != nil {
+                    Circle().fill(Theme.attentionFill).frame(width: 6, height: 6)
+                        .padding(.top, 7)
+                        .accessibilityLabel("Unsaved changes")
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(selected ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 9))
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func displayName(_ file: BrainMemoryFile) -> String {
+        file.isDaily ? String(file.name.dropFirst("memory/daily/".count)) : file.name
     }
 
     private var memoryEditor: some View {
-        PagePanel {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    editorFileTitle
-                    Spacer(minLength: 4)
-                    unsavedStatus
-                    saveChangesButton
-                }
-                VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
+            if let file = selectedFile {
+                let dirty = store.brainDrafts[file.path] != nil
+                let text = store.brainDrafts[file.path] ?? file.content
+                VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 10) {
-                        editorFileTitle
-                        Spacer(minLength: 4)
-                        saveChangesButton
+                        Text(displayName(file))
+                            .font(.system(size: 17, weight: .semibold, design: .monospaced))
+                            .lineLimit(1)
+                        LabPill(text: file.isDaily ? "Daily note" : "Core memory")
+                        Spacer()
+                        if dirty {
+                            HStack(spacing: 7) {
+                                Circle().fill(Theme.attentionFill).frame(width: 6, height: 6)
+                                Text("Unsaved changes")
+                            }
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.textSubtle)
+                        }
+                        Button("Save Changes") {
+                            Task { await saveSelectedFile() }
+                        }
+                        .buttonStyle(.primary)
+                        .disabled(saving || !dirty)
                     }
-                    unsavedStatus
+                    .frame(minHeight: 30)
+                    Text(file.isDaily
+                        ? "Daily notes record recent events and decisions."
+                        : "Core memory stores information RushDino carries between conversations.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Theme.textMuted)
+                        .padding(.top, 6)
+                    Text("\(text.split(separator: "\n", omittingEmptySubsequences: false).count) lines · \(byteSize(text)) · Updated \(longDate(file.updatedAt))")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.textSubtle)
+                        .padding(.top, 2)
                 }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
-
-        } content: {
-            if let file = selectedFile {
-                TextEditor(text: Binding(
-                    get: { store.brainDrafts[file.path] ?? file.content },
-                    set: { newValue in
-                        store.brainDrafts[file.path] = newValue == file.content ? nil : newValue
-                    }
-                ))
-                .font(.system(size: 13, design: .monospaced))
-                .foregroundStyle(Theme.text)
-                .scrollContentBackground(.hidden)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .accessibilityLabel("Edit \(file.name)")
-                .disabled(saving)
+                .padding(EdgeInsets(top: 14, leading: 28, bottom: 0, trailing: 28))
+                MemoryEditor(
+                    text: Binding(
+                        get: { store.brainDrafts[file.path] ?? file.content },
+                        set: { newValue in store.brainDrafts[file.path] = newValue == file.content ? nil : newValue }
+                    ),
+                    isEditable: !saving,
+                    label: "Edit \(file.name)"
+                )
+                .id(file.path)
+            } else if loadingMemory {
+                DinoLoader()
             } else {
-                AppUnavailableView("No memory file", icon: .doc,
-                                   description: Text("Memory files will appear here when the server is ready."))
+                LabEmptyState(symbol: "doc.text", title: "No memory file", message: "Memory files will appear here when the server is ready.")
             }
         }
     }
 
-    private var editorFileTitle: some View {
-        Text(selectedFile?.name ?? "Memory")
-            .font(.system(size: Theme.secondary, weight: .semibold, design: .monospaced))
-            .lineLimit(1)
-            .truncationMode(.middle)
-    }
-
-    @ViewBuilder private var unsavedStatus: some View {
-        if let file = selectedFile, store.brainDrafts[file.path] != nil {
-            Label { Text("Unsaved changes") } icon: { AppIcon(.dot, size: Theme.micro) }
-                .labelStyle(.titleAndIcon)
-                .font(.system(size: Theme.micro))
-                .foregroundStyle(Theme.textMuted)
-        }
-    }
-
-    private var saveChangesButton: some View {
-        Button("Save Changes") {
-            Task { await saveSelectedFile() }
-        }
-        .font(.system(size: Theme.secondary, weight: .semibold))
-        .buttonStyle(.primary)
-        .disabled(selectedFile == nil || saving || selectedFile.map { store.brainDrafts[$0.path] == nil } == true)
-    }
-
-    private var fileDetails: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("File Details")
-                .font(.system(size: Theme.secondary, weight: .semibold))
-            if let file = selectedFile {
-                detailRow("Name", file.name)
-                detailRow("Lines", "\(file.lineCount)")
-                detailRow("Size", ByteCountFormatter.string(fromByteCount: Int64(file.sizeBytes), countStyle: .file))
-                detailRow("Updated", formattedDate(file.updatedAt))
-                Rectangle().fill(Theme.border).frame(height: 1)
-                Text(file.isDaily ? "Daily notes record recent events and decisions." : "Core memory stores information RushDino carries between conversations.")
-                    .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.textMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer()
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
+    // MARK: Knowledge graph
 
     private var graphWorkspace: some View {
-        GeometryReader { geometry in
-            knowledgeGraphCanvas
-                .overlay(alignment: .topTrailing) {
-                    VStack(spacing: 0) {
-                        HStack(spacing: 4) {
-                            graphPanelTab("Facts", details: false)
-                            graphPanelTab("Details", details: true)
-                            Spacer(minLength: 4)
-                            Button { graphPanelOpen.toggle() } label: {
-                                AppIcon(graphPanelOpen ? .chevU : .chevD, size: 16)
-                            }
-                            .buttonStyle(.icon)
-                            .accessibilityLabel(graphPanelOpen ? "Collapse facts panel" : "Expand facts panel")
-                        }
-                        .padding(8)
-                        if graphPanelOpen {
-                            Divider()
-                            Group {
-                                if showingFactDetails { factDetails } else { factRail }
-                            }
-                            .frame(maxHeight: .infinity, alignment: .top)
-                            .frame(height: max(180, min(420, geometry.size.height - 120)), alignment: .top)
-                        }
-                    }
-                    .frame(width: min(360, max(240, geometry.size.width - 28)))
-                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16))
-                    .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.border) }
-                    .padding(14)
+        ZStack(alignment: .topLeading) {
+            Theme.canvas
+            if !graphEnabled {
+                graphOff
+            } else if loadingFacts && allFacts.isEmpty {
+                DinoLoader()
+            } else if allFacts.isEmpty {
+                LabEmptyState(
+                    symbol: "point.3.connected.trianglepath.dotted", title: "No facts found",
+                    message: "Facts extracted from conversations will appear here."
+                )
+            } else {
+                BrainGraphCanvas(
+                    layout: layout, facts: allFacts, selectedFactID: selectedFactID, selectedEntity: selectedEntity,
+                    matched: matched, reserved: EdgeInsets(top: 72, leading: 32, bottom: 72, trailing: 384),
+                    viewport: $viewport, pickFact: pickFact, pickEntity: pickEntity
+                )
+            }
+            if graphEnabled {
+                searchField
+                    .padding(.leading, 16)
+                    .padding(.top, 12)
+                hub
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .padding(.trailing, 16)
+                    .padding(.top, 12)
+                if !allFacts.isEmpty {
+                    graphControls
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                        .padding(16)
                 }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+    }
+
+    private var graphOff: some View {
+        LabEmptyState(
+            symbol: "point.3.connected.trianglepath.dotted", title: "Knowledge Graph is off",
+            message: "Turn it on to capture facts from conversations."
+        ) {
+            Button("Enable Knowledge Graph") { Task { await enableGraph() } }
+                .buttonStyle(.primary)
         }
     }
 
-    private func graphPanelTab(_ title: String, details: Bool) -> some View {
-        Button {
-            showingFactDetails = details
-            graphPanelOpen = true
-        } label: {
-            Text(title)
-                .font(.system(size: Theme.secondary, weight: .medium))
-                .padding(.horizontal, 12)
+    private func floating<Content: View>(radius: CGFloat, @ViewBuilder content: () -> Content) -> some View {
+        content()
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: radius))
+            .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(Theme.border))
+            .shadow(color: .black.opacity(0.07), radius: 14, y: 4)
+    }
+
+    private var searchField: some View {
+        floating(radius: 14) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.icon)
+                TextField("Search \(allFacts.count) facts", text: $factQuery)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: Theme.secondary))
+                if !factQuery.isEmpty {
+                    Text("\(facts.count) of \(allFacts.count)")
+                        .font(.system(size: 11.5))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.textSubtle)
+                    Button { factQuery = "" } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .medium)) }
+                        .buttonStyle(.icon)
+                        .controlSize(.small)
+                        .hoverHint("Clear")
+                }
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 8)
+            .frame(width: 296, height: 40)
+        }
+    }
+
+    private var graphControls: some View {
+        HStack(spacing: 10) {
+            floating(radius: 15) {
+                HStack(spacing: 0) {
+                    zoomButton("minus", help: "Zoom out") { viewport.zoom = max(viewport.zoom / 1.2, BrainGraphViewport.zoomRange.lowerBound) }
+                    Text(BrainGraphCanvas.percent(viewport))
+                        .font(.system(size: 12))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.textMuted)
+                        .frame(minWidth: 40)
+                    zoomButton("plus", help: "Zoom in") { viewport.zoom = min(viewport.zoom * 1.2, BrainGraphViewport.zoomRange.upperBound) }
+                    zoomButton("arrow.up.left.and.arrow.down.right", help: "Fit to view") { viewport = BrainGraphViewport() }
+                }
+                .padding(.horizontal, 3)
                 .frame(height: 30)
-                .background(showingFactDetails == details ? Theme.fill : .clear, in: Capsule())
+            }
+            HStack(spacing: 14) {
+                legend("Confident", color: Theme.textSubtle.opacity(0.7))
+                legend("Low confidence", color: Theme.attentionFill)
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(Theme.textSubtle)
+        }
+    }
+
+    private func zoomButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 11, weight: .medium)).frame(width: 26, height: 26)
+        }
+        .buttonStyle(.icon)
+        .controlSize(.small)
+        .hoverHint(help)
+        .accessibilityLabel(help)
+    }
+
+    private func legend(_ title: String, color: Color) -> some View {
+        HStack(spacing: 6) {
+            Rectangle().fill(color).frame(width: 18, height: 1.5)
+            Text(title)
+        }
+    }
+
+    // MARK: Facts popup
+
+    private var hub: some View {
+        floating(radius: hubOpen ? 18 : 23) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 2) {
+                    hubTabButton(.facts, title: "Facts", count: allFacts.count)
+                    hubTabButton(.details, title: "Details", count: nil)
+                    Spacer()
+                    Button { hubOpen.toggle() } label: {
+                        Image(systemName: hubOpen ? "chevron.down" : "chevron.up").font(.system(size: 11, weight: .medium))
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.icon)
+                    .accessibilityLabel(hubOpen ? "Collapse" : "Expand")
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 46)
+                if hubOpen {
+                    ScrollView {
+                        Group {
+                            switch hubTab {
+                            case .facts: factsTab
+                            case .details: detailsTab
+                            }
+                        }
+                        .padding(EdgeInsets(top: 4, leading: 16, bottom: 16, trailing: 16))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .scrollIndicators(.never)
+                    .frame(maxHeight: 468)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(width: 336)
+        }
+    }
+
+    private func hubTabButton(_ value: HubTab, title: String, count: Int?) -> some View {
+        Button {
+            hubTab = value
+            hubOpen = true
+        } label: {
+            HStack(spacing: 6) {
+                Text(title)
+                if let count { Text("\(count)").fontWeight(.regular).foregroundStyle(Theme.textSubtle).monospacedDigit() }
+            }
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(hubOpen && hubTab == value ? Theme.text : Theme.textSubtle)
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(hubOpen && hubTab == value ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(RoundedRectangle(cornerRadius: 7))
         }
         .buttonStyle(.plain)
     }
 
-    private var knowledgeGraphCanvas: some View {
-        ZStack {
-            KnowledgeGraphView(facts: facts, selectedFactID: selectedFact?.id) {
-                selectedFactID = $0
-                showingFactDetails = true
-                graphPanelOpen = true
-            }
-            if !graphEnabled {
-                VStack(spacing: 8) {
-                    AppIcon(.plans, size: 26)
-                        .foregroundStyle(Theme.textMuted)
-                    Text("Knowledge Graph is off")
-                        .font(.system(size: Theme.secondary, weight: .semibold))
-                    Button("Enable Knowledge Graph") { Task { await enableGraph() } }
-                        .buttonStyle(.primary)
+    private var factsTab: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("What agents have learned about you from working with you. Derived from conversations, so it can be stale or wrong.")
+                .font(.system(size: 11.5))
+                .foregroundStyle(Theme.textSubtle)
+                .padding(.bottom, 10)
+            if let entity = selectedEntity {
+                HStack(spacing: 10) {
+                    HStack(spacing: 4) {
+                        Text(BrainGraphLayout.label(entity)).lineLimit(1)
+                        Button { selectedEntity = nil } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)) }
+                            .buttonStyle(.icon)
+                            .controlSize(.mini)
+                            .accessibilityLabel("Clear filter")
+                    }
+                    .font(.system(size: 11.5, weight: .medium))
+                    .padding(.horizontal, 8)
+                    .frame(height: 20)
+                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: 6))
+                    Text("\(listedFacts.count) \(listedFacts.count == 1 ? "fact" : "facts")")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.textSubtle)
                 }
-                .padding(18)
-                .card(fill: Theme.surface)
-            } else if facts.isEmpty && !loadingFacts {
-                AppUnavailableView("No facts found", icon: .plans,
-                                   description: Text("Facts extracted from conversations will appear here."))
-            } else if loadingFacts && facts.isEmpty {
-                DinoLoader()
+                .padding(.bottom, 8)
             }
-        }
-        .background(Theme.canvas)
-        .overlay(alignment: .bottomTrailing) {
-            HStack(spacing: 12) {
-                Label { Text("Confident") } icon: { AppIcon(.dot, size: Theme.micro) }
-                Label { Text("Low confidence") } icon: { AppIcon(.dot, size: Theme.micro) }
-                    .foregroundStyle(Theme.attention)
-            }
-            .font(.system(size: Theme.micro))
-            .padding(10)
-            .background(Theme.surface.opacity(0.92), in: Capsule())
-            .padding(12)
-        }
-    }
-
-    private var factRail: some View {
-        PagePanel {
-            HStack(spacing: 8) {
-                AppIcon(.search, size: 16).foregroundStyle(Theme.textMuted)
-                TextField("Search facts", text: $factQuery)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: Theme.secondary))
-                if !factQuery.isEmpty {
-                    Button { factQuery = "" } label: { AppIcon(.xCircle, size: 16) }
-                        .buttonStyle(.plain)
-                        .hoverHint("Clear")
-                        .foregroundStyle(Theme.textMuted)
-                        .accessibilityLabel("Clear fact search")
+            if listedFacts.isEmpty {
+                VStack(spacing: 4) {
+                    Text("No facts found").font(.system(size: Theme.secondary, weight: .semibold)).foregroundStyle(Theme.textMuted)
+                    Text("Facts extracted from conversations will appear here.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Theme.textSubtle)
+                        .multilineTextAlignment(.center)
                 }
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 46)
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
-        } content: {
-            if loadingFacts && facts.isEmpty {
-                DinoLoader()
-            } else if facts.isEmpty {
-                AppUnavailableView("No facts found", icon: .plans,
-                                   description: Text("Facts extracted from conversations will appear here."))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 40)
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(facts) { fact in
-                            Button {
-                                selectedFactID = fact.id
-                                showingFactDetails = true
-                            } label: {
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text(fact.subject)
-                                        .font(.system(size: Theme.secondary, weight: .medium))
-                                        .lineLimit(1)
-                                    Text("\(fact.predicate.replacingOccurrences(of: "_", with: " "))  ·  \(fact.object)")
-                                        .font(.system(size: Theme.secondary))
-                                        .foregroundStyle(Theme.textMuted)
-                                        .lineLimit(2)
-                                    HStack(spacing: 7) {
-                                        Text("\(Int((fact.confidence * 100).rounded()))% confidence")
-                                        Text("·")
-                                        Text("\(fact.supportCount) \(fact.supportCount == 1 ? "source" : "sources")")
-                                    }
-                                    .font(.system(size: Theme.micro))
-                                    .foregroundStyle(fact.confidence < 0.55 ? Theme.attention : Theme.textMuted)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 11)
-                                .background(fact.id == selectedFact?.id ? Theme.accentSurface : .clear)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            Rectangle().fill(Theme.border).frame(height: 1)
-                        }
-                    }
+                VStack(spacing: 0) {
+                    ForEach(listedFacts) { factRow($0) }
                 }
+                .padding(.horizontal, -10)
             }
         }
     }
 
-    private var factDetails: some View {
-        PagePanel(alignment: .leading, spacing: 20) {
-            HStack {
-                Text("Fact Details")
-                    .font(.system(size: Theme.secondary, weight: .semibold))
-                Spacer()
-                if let selectedFact {
-                    Button("Forget Fact", role: .destructive) { pendingDelete = selectedFact }
-                        .font(.system(size: Theme.secondary))
-                        .buttonStyle(.ghost)
-                        .foregroundStyle(Theme.danger)
+    private func factRow(_ fact: BrainFact) -> some View {
+        let low = fact.confidence < brainLowConfidence
+        return Button {
+            pickFact(fact.id)
+        } label: {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(fact.subject)
+                        .font(.system(size: Theme.secondary, weight: .medium))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text("\(Int((fact.confidence * 100).rounded()))%")
+                        .font(.system(size: 11.5))
+                        .monospacedDigit()
+                        .foregroundStyle(low ? Theme.attention : Theme.textSubtle)
                 }
+                Text("\(Text(predicate(fact)).foregroundStyle(Theme.accentText)) → \(fact.object)")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textMuted)
+                    .lineLimit(2)
             }
-            .frame(height: 46)
-            .padding(.horizontal, 18)
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(fact.id == selectedFactID ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(fact.id == selectedFactID ? .isSelected : [])
+    }
 
-        } content: {
-            if let fact = selectedFact {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(fact.subject)
-                                .font(.system(size: 22, weight: .semibold))
-                            HStack(spacing: 8) {
-                                Text(fact.predicate.replacingOccurrences(of: "_", with: " "))
-                                    .foregroundStyle(Theme.accentText)
-                                AppIcon(.arrowR, size: 16)
-                                    .foregroundStyle(Theme.textMuted)
-                                Text(fact.object)
-                            }
-                            .font(.system(size: 16))
-                            .textSelection(.enabled)
-                        }
-                        Rectangle().fill(Theme.border).frame(height: 1)
-                        HStack(spacing: 30) {
-                            detailColumn("Confidence", "\(Int((fact.confidence * 100).rounded()))%")
-                            detailColumn("Sources", "\(fact.supportCount)")
-                            detailColumn("Last seen", formattedDate(fact.lastSeenAt))
-                        }
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("Evidence")
-                                .font(.system(size: Theme.secondary, weight: .semibold))
-                            if fact.evidence.isEmpty {
-                                Text("No evidence snippet available.")
-                                    .foregroundStyle(Theme.textMuted)
-                            } else {
-                                ForEach(Array(fact.evidence.enumerated()), id: \.offset) { _, snippet in
-                                    Text(snippet)
-                                        .font(.system(size: Theme.secondary))
-                                        .textSelection(.enabled)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(12)
-                                        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
-                                }
-                            }
-                        }
+    @ViewBuilder private var detailsTab: some View {
+        if let fact = selectedFact {
+            let low = fact.confidence < brainLowConfidence
+            VStack(alignment: .leading, spacing: 0) {
+                if low {
+                    HStack(alignment: .top, spacing: 9) {
+                        Image(systemName: "hand.raised").font(.system(size: 12)).foregroundStyle(Theme.attentionFill).padding(.top, 2)
+                        Text("Low confidence · last seen \(shortDate(fact.lastSeenAt)). Check the evidence before relying on it.")
+                            .font(.system(size: 12.5))
                     }
-                    .padding(22)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.attentionSurface, in: RoundedRectangle(cornerRadius: 10))
+                    .padding(.bottom, 14)
                 }
-            } else {
-                AppUnavailableView("Select a fact", icon: .plans)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Text(fact.subject)
+                    .font(.system(size: 17, weight: .semibold))
+                    .textSelection(.enabled)
+                HStack(spacing: 6) {
+                    Text(predicate(fact)).foregroundStyle(Theme.accentText)
+                    Text("→").foregroundStyle(Theme.textSubtle)
+                    Text(fact.object)
+                }
+                .font(.system(size: Theme.secondary))
+                .textSelection(.enabled)
+                .padding(.top, 6)
+                HStack(alignment: .top, spacing: 20) {
+                    statColumn("Confidence", "\(Int((fact.confidence * 100).rounded()))%") {
+                        GeometryReader { geometry in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Theme.selection)
+                                Capsule().fill(low ? Theme.attentionFill : Theme.accent)
+                                    .frame(width: geometry.size.width * min(max(fact.confidence, 0), 1))
+                            }
+                        }
+                        .frame(width: 76, height: 3)
+                    }
+                    statColumn("Sources", "\(fact.supportCount)") { EmptyView() }
+                    statColumn("Last seen", longDate(fact.lastSeenAt)) { EmptyView() }
+                }
+                .padding(.top, 18)
+                .padding(.bottom, 20)
+                Text("Evidence")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.textSubtle)
+                    .padding(.bottom, 4)
+                if fact.evidence.isEmpty {
+                    Text("No evidence snippet available.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.textMuted)
+                } else {
+                    ForEach(Array(fact.evidence.enumerated()), id: \.offset) { _, snippet in
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "bubble.left").font(.system(size: 11)).foregroundStyle(Theme.icon).padding(.top, 2)
+                            Text(snippet).textSelection(.enabled)
+                        }
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.textMuted)
+                        .padding(.vertical, 4)
+                    }
+                }
+                forgetControls(fact)
             }
+        } else {
+            VStack(spacing: 4) {
+                Text("Select a fact").font(.system(size: Theme.secondary, weight: .semibold)).foregroundStyle(Theme.textMuted)
+                Text("Pick an edge in the graph or a row in Facts.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Theme.textSubtle)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 72)
         }
     }
 
-    private func detailRow(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label).font(.system(size: Theme.micro)).foregroundStyle(Theme.textMuted)
-            Text(value).font(.system(size: Theme.secondary)).textSelection(.enabled)
+    private func statColumn<Extra: View>(_ label: String, _ value: String, @ViewBuilder extra: () -> Extra) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(label).font(.system(size: 11.5)).foregroundStyle(Theme.textSubtle)
+            Text(value)
+                .font(.system(size: Theme.secondary, weight: .semibold))
+                .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.top, 1)
+                .padding(.bottom, 6)
+            extra()
         }
     }
 
-    private func detailColumn(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(label).font(.system(size: Theme.micro)).foregroundStyle(Theme.textMuted)
-            Text(value).font(.system(size: Theme.secondary, weight: .medium))
+    @ViewBuilder private func forgetControls(_ fact: BrainFact) -> some View {
+        if confirmingForget {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Forget this fact?").font(.system(size: Theme.secondary, weight: .semibold))
+                Text("This removes the fact and its evidence from the knowledge graph.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Theme.textMuted)
+                HStack(spacing: 8) {
+                    Spacer()
+                    Button("Cancel") { confirmingForget = false }.buttonStyle(.ghost)
+                    Button("Forget Fact") {
+                        confirmingForget = false
+                        Task { await deleteFact(fact) }
+                    }
+                    .buttonStyle(.secondary)
+                    .foregroundStyle(Theme.danger)
+                }
+                .padding(.top, 10)
+            }
+            .padding(EdgeInsets(top: 12, leading: 14, bottom: 10, trailing: 12))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.fill, in: RoundedRectangle(cornerRadius: 12))
+            .padding(.top, 18)
+        } else {
+            HStack {
+                Spacer()
+                Button("Forget Fact", role: .destructive) { confirmingForget = true }
+                    .buttonStyle(.secondary)
+            }
+            .padding(.top, 18)
         }
     }
 
-    private func formattedDate(_ raw: String?) -> String {
-        guard let raw else { return "—" }
-        let date = Self.fractionalDates.date(from: raw) ?? Self.wholeDates.date(from: raw)
-        guard let date else { return "—" }
-        return date.formatted(date: .abbreviated, time: .shortened)
+    // MARK: Selection
+
+    private func pickFact(_ id: String) {
+        selectedFactID = id
+        selectedEntity = nil
+        hubTab = .details
+        hubOpen = true
+        confirmingForget = false
+    }
+
+    private func pickEntity(_ entity: String) {
+        selectedEntity = selectedEntity == entity ? nil : entity
+        selectedFactID = nil
+        hubTab = .facts
+        hubOpen = true
+        confirmingForget = false
+    }
+
+    // MARK: Formatting
+
+    private func predicate(_ fact: BrainFact) -> String {
+        fact.predicate.replacingOccurrences(of: "_", with: " ")
+    }
+
+    private func date(_ raw: String?) -> Date? {
+        guard let raw else { return nil }
+        return Self.fractionalDates.date(from: raw) ?? Self.wholeDates.date(from: raw)
+    }
+
+    private func shortDate(_ raw: String?) -> String {
+        date(raw).map { $0.formatted(.dateTime.day().month(.abbreviated)) } ?? "—"
+    }
+
+    private func longDate(_ raw: String?) -> String {
+        guard let date = date(raw) else { return "—" }
+        return date.formatted(.dateTime.day().month(.abbreviated).year()) + ", " + date.formatted(date: .omitted, time: .shortened)
+    }
+
+    private func byteSize(_ text: String) -> String {
+        let bytes = text.utf8.count
+        return bytes >= 1024 ? String(format: "%.1f KB", Double(bytes) / 1024) : "\(bytes) B"
     }
 
     private static let wholeDates = ISO8601DateFormatter()
@@ -517,6 +702,8 @@ struct BrainView: View {
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter
     }()
+
+    // MARK: Loading
 
     private func loadMemory(selecting name: String? = nil) async {
         guard let api = store.api else { return }
@@ -579,6 +766,7 @@ struct BrainView: View {
             graphEnabled = config["knowledge_graph"]?["enabled"]?.boolValue ?? false
             if !graphEnabled {
                 facts = []
+                allFacts = []
                 selectedFactID = nil
                 error = nil
                 return
@@ -586,15 +774,22 @@ struct BrainView: View {
             let response = try await api.getBrainFacts(query: factQuery)
             guard !Task.isCancelled else { return }
             facts = response.items
-            if !facts.contains(where: { $0.id == selectedFactID }) {
-                selectedFactID = facts.first?.id
+            if factQuery.isEmpty {
+                allFacts = response.items
+            } else if allFacts.isEmpty {
+                allFacts = try await api.getBrainFacts(query: "").items
             }
+            if let id = selectedFactID, !allFacts.contains(where: { $0.id == id }) {
+                selectedFactID = nil
+            }
+            if selectedFactID == nil && selectedEntity == nil { selectedFactID = allFacts.first?.id }
             error = nil
         } catch {
             guard !Task.isCancelled else { return }
             facts = []
+            allFacts = []
             selectedFactID = nil
-            self.error = "Knowledge Graph could not be loaded. Check the connection and retry."
+            if section == .graph { self.error = "Knowledge Graph could not be loaded. Check the connection and retry." }
         }
     }
 
@@ -615,6 +810,7 @@ struct BrainView: View {
         guard let api = store.api else { return }
         do {
             try await api.deleteBrainFact(fact.id)
+            selectedFactID = nil
             await loadFacts()
         } catch {
             self.error = "Fact could not be removed. \(error.localizedDescription)"

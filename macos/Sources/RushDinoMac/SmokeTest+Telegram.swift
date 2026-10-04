@@ -3,9 +3,9 @@ import RushDinoCore
 
 /// Checks Telegram settings/status contracts and the desktop/channel selection boundary.
 func telegramRoundTrip(_ api: APIClient) async throws {
-    let decisions = try await api.getJSON("/api/approvals")
-    guard decisions["inputs"]?.arrayValue != nil else {
-        throw APIError(message: "telegram: Decisions input queue is missing")
+    let decisions = try await api.getJSON("/api/input-requests")
+    guard decisions["items"]?.arrayValue != nil else {
+        throw APIError(message: "telegram: pending input queue is missing")
     }
     let ids: [Int64] = [123_456_789, 987_654_321]
     let groupIDs: [Int64] = [-1_001_234_567_890, -1_009_876_543_210]
@@ -87,7 +87,7 @@ private func telegramSelectionIsolation(_ api: APIClient) async throws {
     store.messages = desktopMessages
     store.openTelegramChannel()
     guard store.selection == .telegramChannel,
-          store.hasWorkspaceSelection,
+          !store.showsChat,
           store.selectedConversationID == desktopID,
           store.messages == desktopMessages,
           store.conversationActivityCount["telegram-smoke"] == 1,
@@ -105,27 +105,26 @@ private func telegramSelectionIsolation(_ api: APIClient) async throws {
           store.selectedConversationID == desktopID,
           store.messages == desktopMessages,
           store.conversationActivityCount["telegram-smoke"] == nil,
-          store.hasWorkspaceSelection,
-          store.canStartNewChat,
-          store.decisionSource("telegram-smoke") == "Telegram",
-          store.decisionSource("desktop") == "This chat",
-          store.decisionSource(nil) == "Unknown conversation",
+          store.showsChat,
+          !store.canStartNewChat,
+          store.questionSource("telegram-smoke") == "This chat",
+          store.questionSource("desktop") == "Desktop chat",
+          store.questionSource(nil) == "Unknown conversation",
           store.inputRequestQueue.map(\.requestId) == ["telegram-input", "desktop-input"],
           store.pendingInputRequests == [desktopInput],
-          store.decisionInputRequests.map(\.requestId) == ["desktop-input", "telegram-input"],
-          store.decisionCount == 2,
-          store.decisionInputRequests.first(where: { $0.requestId == "telegram-input" })
-            .map({ store.decisionSource($0.conversationId) }) == "Telegram" else {
-        throw APIError(message: "telegram: selecting a channel changed desktop chat state or hid Decisions")
+          store.waitingQuestions.map(\.requestId) == ["desktop-input", "telegram-input"],
+          store.waitingQuestions.count == 2,
+          store.waitingQuestions.first(where: { $0.requestId == "telegram-input" })
+            .map({ store.questionSource($0.conversationId) }) == "This chat" else {
+        throw APIError(message: "telegram: selecting a channel changed desktop chat state or hid pending requests")
     }
 
     store.api = api
-    await store.loadDecisions()
+    await store.loadQuestions()
     guard store.pendingInputRequests.isEmpty,
           store.inputRequestQueue.isEmpty,
-          store.decisionInputRequests.isEmpty,
-          store.decisionCount == 0 else {
-        throw APIError(message: "telegram: refreshing an empty server input queue did not clear stale decisions")
+          store.waitingQuestions.isEmpty else {
+        throw APIError(message: "telegram: refreshing an empty server input queue did not clear stale questions")
     }
 
     store.openTelegramChannel()

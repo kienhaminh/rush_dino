@@ -12,6 +12,7 @@ use crate::state::AppState;
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentConfigView {
+    pub model_selection: rushdino_common::config::ModelSelection,
     pub thinking_level: ThinkingLevel,
     pub max_iterations: usize,
     pub max_context_tokens: usize,
@@ -32,29 +33,11 @@ pub struct SystemSummaryResponse {
     pub runtime_unavailable_error: Option<String>,
     pub profiles_count: usize,
     pub fallback_profile_ids: Vec<String>,
-    pub approvals: ApprovalSummaryView,
     pub runs: RunSummaryView,
     pub conversations: ConversationSummaryView,
     pub security: SecuritySummaryView,
     pub incidents: Vec<IncidentView>,
     pub agent_config: Option<AgentConfigView>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PendingApprovalView {
-    pub request_id: String,
-    pub session_id: String,
-    pub conversation_id: String,
-    pub run_id: Option<String>,
-    pub tool: String,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ApprovalSummaryView {
-    pub pending_count: usize,
-    pub pending: Vec<PendingApprovalView>,
 }
 
 #[derive(Debug, Serialize)]
@@ -82,9 +65,6 @@ pub struct ConversationSummaryView {
 pub struct SecuritySummaryView {
     pub hmac_auth_enabled: bool,
     pub allowed_origins_count: usize,
-    pub sandbox_enabled: bool,
-    pub sandbox_allow_network: bool,
-    pub sandbox_workspace_root: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -153,7 +133,6 @@ pub async fn get_system_summary(
             Vec::new(),
         )
     };
-    let pending = state.gate.list_pending().await;
     let logs = state
         .runtime_logs
         .list(None, None, None, None, RECENT_LOG_LIMIT)
@@ -179,7 +158,6 @@ pub async fn get_system_summary(
         .collect::<Vec<_>>();
 
     let degraded = runtime.unavailable_error.is_some()
-        || !pending.is_empty()
         || run_counts.blocked > 0
         || run_counts.failed > 0
         || incidents
@@ -205,19 +183,6 @@ pub async fn get_system_summary(
         runtime_unavailable_error: runtime.unavailable_error.clone(),
         profiles_count: config.profiles.len(),
         fallback_profile_ids: config.fallback_profile_ids.clone(),
-        approvals: ApprovalSummaryView {
-            pending_count: pending.len(),
-            pending: pending
-                .into_iter()
-                .map(|request| PendingApprovalView {
-                    request_id: request.request_id,
-                    session_id: request.session_id,
-                    conversation_id: request.conversation_id,
-                    run_id: request.run_id,
-                    tool: request.tool,
-                })
-                .collect(),
-        },
         runs: RunSummaryView {
             total_count: run_counts.total,
             active_count: run_counts.active,
@@ -235,20 +200,13 @@ pub async fn get_system_summary(
         security: SecuritySummaryView {
             hmac_auth_enabled: config.security.hmac_auth_enabled,
             allowed_origins_count: config.security.allowed_origins.len(),
-            sandbox_enabled: config.execution.shell_exec_sandbox.enabled,
-            sandbox_allow_network: config.execution.shell_exec_sandbox.allow_network,
-            sandbox_workspace_root: config
-                .execution
-                .shell_exec_sandbox
-                .workspace_root
-                .display()
-                .to_string(),
         },
         incidents,
         agent_config: state.engine_opt().map(|engine| {
             let cfg = engine.config();
             AgentConfigView {
-                thinking_level: cfg.thinking_level.clone(),
+                model_selection: cfg.model_selection,
+                thinking_level: engine.effective_thinking_level(),
                 max_iterations: cfg.max_iterations,
                 max_context_tokens: cfg.max_context_tokens,
             }
@@ -311,26 +269,6 @@ fn build_doctor_findings(
             title: "API auth is enabled without a secret".to_owned(),
             detail: "The server is configured to require HMAC authentication, but no api_secret is present in credentials.toml.".to_owned(),
             action: "Generate or set credentials.api_secret, or disable security.hmac_auth_enabled until the secret is available.".to_owned(),
-            fixable: true,
-        });
-    }
-
-    if !config.execution.shell_exec_sandbox.enabled {
-        findings.push(DoctorFindingView {
-            code: "shell_sandbox_disabled".to_owned(),
-            severity: "warn".to_owned(),
-            title: "Shell sandbox is disabled".to_owned(),
-            detail: "Dangerous shell operations can escape the mirrored workspace safeguards when the broker sandbox is off.".to_owned(),
-            action: "Re-enable execution.shell_exec_sandbox.enabled unless you intentionally need unrestricted recovery mode.".to_owned(),
-            fixable: true,
-        });
-    } else if config.execution.shell_exec_sandbox.allow_network {
-        findings.push(DoctorFindingView {
-            code: "shell_sandbox_network_enabled".to_owned(),
-            severity: "warn".to_owned(),
-            title: "Shell sandbox allows network egress".to_owned(),
-            detail: "Network-enabled shell execution increases risk for prompt-influenced tool runs.".to_owned(),
-            action: "Set execution.shell_exec_sandbox.allow_network = false for the default operator posture.".to_owned(),
             fixable: true,
         });
     }
@@ -448,6 +386,10 @@ pub async fn patch_thinking_level(
         .thinking_level_override
         .write()
         .unwrap_or_else(|e| e.into_inner()) = Some(body.level.clone());
+    if let Ok(mut config) = rushdino_common::AppConfig::load_from_path(&state.config_path) {
+        config.agent.thinking_level = Some(body.level.as_str().to_owned());
+        let _ = config.save_to_path(&state.config_path);
+    }
     Ok(axum::Json(PatchThinkingLevelResponse { level: body.level }))
 }
 
