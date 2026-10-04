@@ -13,12 +13,18 @@ const INTERPRETERS: [&str; 9] = [
     "sh", "bash", "zsh", "dash", "ksh", "python", "python3", "node", "ruby",
 ];
 const FETCHERS: [&str; 3] = ["curl", "wget", "fetch"];
-const SENSITIVE: [&str; 15] = [
+const SENSITIVE: [&str; 21] = [
     ".ssh/",
     "/.ssh",
     ".aws/",
     ".gnupg",
     ".netrc",
+    ".npmrc",
+    ".git-credentials",
+    ".docker/config.json",
+    ".config/gh/",
+    ".pypirc",
+    ".config/gcloud",
     ".kube/config",
     "library/keychains",
     "id_rsa",
@@ -87,13 +93,17 @@ fn read_only(name: &str, args: &[&str]) -> bool {
     let long = |prefix: &str| args.iter().any(|arg| arg.starts_with(prefix));
     match name {
         "cd" | "ls" | "pwd" | "echo" | "printf" | "cat" | "head" | "tail" | "wc" | "grep"
-        | "which" | "whoami" | "id" | "hostname" | "uname" | "basename" | "dirname"
-        | "realpath" | "stat" | "du" | "df" | "cut" | "tr" | "diff" | "cmp" | "true" | "false" => {
-            true
-        }
+        | "which" | "whoami" | "id" | "uname" | "basename" | "dirname" | "realpath" | "stat"
+        | "du" | "df" | "cut" | "tr" | "diff" | "cmp" | "true" | "false" => true,
         "rg" => !long("--pre"),
         "sort" => !short('o') && !long("--output") && !long("--compress-program"),
-        "date" => !short('s') && !long("--set"),
+        "date" => {
+            !short('s')
+                && !long("--set")
+                && args
+                    .iter()
+                    .all(|arg| arg.starts_with('+') || arg.starts_with('-'))
+        }
         "tree" => !short('o') && !long("--output"),
         "find" => !args.iter().any(|arg| {
             matches!(

@@ -86,6 +86,21 @@ fn flags_dangerous_commands_with_a_reason() {
         ),
         ("nc host 4444", "sends local data to another machine"),
         ("cat ~/.ssh/id_ed25519", "touches secrets or system files"),
+        ("cat ~/.npmrc", "touches secrets or system files"),
+        ("cat ~/.git-credentials", "touches secrets or system files"),
+        (
+            "cat ~/.docker/config.json",
+            "touches secrets or system files",
+        ),
+        (
+            "cat ~/.config/gh/hosts.yml",
+            "touches secrets or system files",
+        ),
+        ("cat ~/.pypirc", "touches secrets or system files"),
+        (
+            "cat ~/.config/gcloud/credentials.db",
+            "touches secrets or system files",
+        ),
         ("echo x >> ~/.zshrc", "touches secrets or system files"),
         (
             "security find-generic-password -s x",
@@ -168,6 +183,7 @@ fn plain_commands_are_read_only() {
         "find . -name '*.rs' | head",
         "rg foo -g '*.rs'",
         "git status",
+        "date +%s",
         "git log --oneline -5",
         "git diff HEAD~1",
         "git branch -a",
@@ -209,6 +225,8 @@ fn everything_else_is_not_plain() {
         "./ls",
         "/bin/ls",
         "date -s 2020",
+        "date 0101",
+        "hostname renamed",
         "tree -o x",
         "env ls",
         "sudo ls",
