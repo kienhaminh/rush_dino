@@ -74,6 +74,7 @@ RushDino is a local AI workspace: a persistent agent team with one outward ident
 ## Docs
 
 - The code is the reference; `ARCHITECTURE.md` holds the high-level model.
+- Known gaps we shipped with are in `docs/tech-debt.md`; delete an entry when you fix it.
 - Workspace templates live in `crates/common/templates/`, model prices in `crates/common/data/provider-model-prices.json`.
 - Brand and design system: `docs/brand/BRAND.md`; colour and type values live in `docs/brand/tokens.json`, mirrored by `macos/Sources/RushDinoMac/Theme.swift` and `landing/app/globals.css`. Run `python3 scripts/brand-preview.py` after changing tokens.
 - Bundled skills live in `crates/common/src/skills/<name>/` (`SKILL.md` plus `evals/suite.json`); embedded ones are listed in `crates/common/src/skills.rs`.
