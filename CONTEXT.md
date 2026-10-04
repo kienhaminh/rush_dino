@@ -29,6 +29,10 @@ _Avoid_: Employee, worker
 How much capability an Agent's work needs (`fast`, `balanced` or `deep`), resolved to a concrete model of the active provider profile when the Agent runs. A pinned model name wins over it; with neither, the Agent uses the profile's default model.
 _Avoid_: Model level, model size
 
+**Model selection**:
+How Main's chat turns choose a model and reasoning effort: `manual` uses the chat picker's choice, `auto` has Jev pick a Model tier and an effort for each message and falls back to the default model when it cannot.
+_Avoid_: Model routing mode
+
 **Temperament**:
 The personality an Agent is given once, when it is created: one primary trait and at most one secondary trait, stored on the Agent, written into its instructions as manner and never as lower quality, and drawn by its Avatar. It never changes; a different personality means removing the Agent and creating a new one.
 _Avoid_: Persona, mood
