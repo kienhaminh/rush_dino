@@ -39,8 +39,7 @@ pub async fn ws_chat(ws: WebSocketUpgrade, State(state): State<AppState>) -> imp
 
 async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
     let session_id = Uuid::new_v4().to_string();
-    let mut approval_rx = state.gate.register_session(&session_id).await;
-    let mut command_approval_rx = state.gate.subscribe_command_approvals();
+    let mut command_approval_rx = state.command_approval_events.subscribe();
     let mut command_event_rx = state.commands.subscribe_events();
     let mut input_request_rx = state.input_gate.register_session(&session_id).await;
     let mut broadcast_rx = state.chat_broadcast.subscribe();
@@ -75,32 +74,6 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                     let Some(payload) = filter_direct_event(payload, &selected, &allowed) else {
                         continue;
                     };
-                    drop(allowed);
-                    if ws_sink.send(Message::Text(payload.to_string())).await.is_err() {
-                        break;
-                    }
-                }
-                approval = approval_rx.recv() => {
-                    let Some(request) = approval else { break };
-                    let conversation_id = request.conversation_id.clone();
-                    let allowed = allowed_for_send.read().await;
-                    let source = allowed.get(&conversation_id).cloned();
-                    if source.is_none() { continue; }
-                    let selected = selected_for_send.read().await;
-                    let payload = if selected.as_str() == conversation_id {
-                        json!({
-                            "type": "approval_request",
-                            "request_id": request.request_id,
-                            "run_id": request.run_id,
-                            "conversation_id": conversation_id,
-                            "source": source,
-                            "tool": request.tool,
-                            "args": request.args,
-                        })
-                    } else {
-                        activity_payload(&conversation_id, source.as_deref().unwrap_or(""), "approval_request")
-                    };
-                    drop(selected);
                     drop(allowed);
                     if ws_sink.send(Message::Text(payload.to_string())).await.is_err() {
                         break;
@@ -184,8 +157,6 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
     });
 
     let runtime = state.runtime.clone();
-    let gate = state.gate.clone();
-    let runtime_logs = state.runtime_logs.clone();
     let state_for_overrides = state.clone();
     let state_for_conversations = state.clone();
     let allowed_for_recv = allowed_conversations.clone();
@@ -196,50 +167,6 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
             let Message::Text(text) = message else {
                 continue;
             };
-
-            if let Some((request_id, approved)) = parse_approval_response(&text) {
-                match gate.resolve(&session_id_clone, &request_id, approved).await {
-                    Ok(request) => {
-                        let conversation_id = request.conversation_id.clone();
-                        let source = allowed_for_recv.read().await.get(&conversation_id).cloned();
-                        let _ = runtime_logs
-                            .insert(
-                                "info",
-                                "approval",
-                                "approval decision recorded",
-                                Some(serde_json::json!({
-                                    "requestId": request_id,
-                                    "runId": request.run_id,
-                                    "sessionId": session_id_clone,
-                                    "tool": request.tool,
-                                    "status": if approved { "approved" } else { "denied" },
-                                })),
-                            )
-                            .await;
-                        let _ = outbound_tx
-                            .send(serde_json::json!({
-                                "type": "approval_result",
-                                "request_id": request.request_id,
-                                "run_id": request.run_id,
-                                "conversation_id": conversation_id,
-                                "source": source,
-                                "approved": approved,
-                            }))
-                            .await;
-                    }
-                    Err(err) => {
-                        let _ = outbound_tx
-                            .send(serde_json::json!({
-                                "type": "approval_result",
-                                "request_id": request_id,
-                                "approved": approved,
-                                "error": err.to_string(),
-                            }))
-                            .await;
-                    }
-                }
-                continue;
-            }
 
             let request = parse_chat_payload(&text);
             if request.frame_type.as_deref() == Some("select_conversation") {
@@ -437,18 +364,7 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
         _ = &mut recv_task => send_task.abort(),
     }
 
-    state.gate.unregister_session(&session_id).await;
     state.input_gate.unregister_session(&session_id).await;
-}
-
-fn parse_approval_response(text: &str) -> Option<(String, bool)> {
-    let payload: serde_json::Value = serde_json::from_str(text).ok()?;
-    if payload.get("type").and_then(|v| v.as_str()) != Some("approval_response") {
-        return None;
-    }
-    let request_id = payload.get("request_id").and_then(|v| v.as_str())?;
-    let approved = payload.get("approved").and_then(|v| v.as_bool())?;
-    Some((request_id.to_owned(), approved))
 }
 
 fn activity_payload(conversation_id: &str, source: &str, activity: &str) -> serde_json::Value {

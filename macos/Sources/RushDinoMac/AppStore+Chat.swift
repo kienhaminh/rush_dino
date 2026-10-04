@@ -48,7 +48,7 @@ extension AppStore {
     var canStartNewChat: Bool {
         guard case .telegramConversation = selection else {
             return booted && !isSending && !chatBusy
-            && !(messages.isEmpty && pendingApprovals.isEmpty && pendingInputRequests.isEmpty)
+            && !(messages.isEmpty && pendingInputRequests.isEmpty)
         }
         return false
     }
@@ -77,7 +77,6 @@ extension AppStore {
                 }
             }
             // The server resolves the run's gates; drop their cards now.
-            pendingApprovals = []
             pendingInputRequests = []
             finishStreaming()
             Task { await adoptStoppedTurnTraceID() }
@@ -103,7 +102,6 @@ extension AppStore {
             pendingComposerProjectID = nil
             pendingComposerProjectPrompt = nil
             editedComposerProjectID = nil
-            pendingApprovals = []
             pendingInputRequests = []
             answeredQuestions.removeAll { $0.conversationId == nil || $0.conversationId == conversationID }
             stoppedMessageIDs = []

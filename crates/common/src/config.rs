@@ -273,6 +273,17 @@ pub struct CodingAgentsConfig {
     /// Searched before `PATH` and the usual install directories.
     #[serde(default)]
     pub bin_dirs: Vec<PathBuf>,
+    /// Whether a coding agent runs without asking or asks in the chat before each tool call.
+    #[serde(default)]
+    pub permission_mode: CodingAgentPermissions,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CodingAgentPermissions {
+    #[default]
+    Bypass,
+    Ask,
 }
 
 /// Spend caps, failure limits and loop guards for autonomous work.

@@ -95,7 +95,6 @@ private func renderSeededScenes(_ output: URL) throws {
     let idle = try seededChat()
     let masterOff = try seededChat()
     masterOff.commandApprovals = [try SeedFixtures.commandApproval()]
-    masterOff.approvalQueue = [try SeedFixtures.toolApproval()]
     masterOff.killSwitch = KillSwitchState(engaged: true, changedBy: "operator:desktop", changedAt: "2026-09-28T09:15:00Z")
 
     let working = try seededChat()

@@ -192,6 +192,15 @@ struct SettingsView: View {
                 ) {}
             }
         }
+        SettingsGroup(title: "Permissions", loading: store.settings == nil) {
+            SettingsRow(label: "Tool calls", detail: "Don’t ask lets a coding agent run its tools on its own. Ask me turns each tool call into a question in the chat.") {
+                SegmentedControl("Coding agent permissions", selection: Binding(
+                    get: { CodingAgentPermissions(rawValue: store.settings?.config?["coding_agents"]?["permission_mode"]?.stringValue ?? "bypass") ?? .bypass },
+                    set: { mode in Task { _ = await store.setCodingAgentPermissions(mode) } }
+                ), title: \.title)
+                .fixedSize()
+            }
+        }
     }
 
     @ViewBuilder private func apiKeys(_ settings: SettingsData?) -> some View {

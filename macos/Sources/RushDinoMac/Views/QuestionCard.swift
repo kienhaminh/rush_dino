@@ -22,15 +22,6 @@ struct PendingRequests: View {
             }
             .requestWidth()
         }
-        ForEach(store.decisionApprovals) { approval in
-            ApprovalCard(
-                tool: approval.tool, arguments: approval.arguments,
-                source: store.decisionSource(approval.conversationId)
-            ) { approved in
-                store.decide(approval, approved: approved)
-            }
-            .requestWidth()
-        }
         ForEach(store.decisionInputRequests) { request in
             Group {
                 if let field = request.spec.choiceField {

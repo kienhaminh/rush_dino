@@ -47,7 +47,6 @@ rushdino start              # add --foreground to stay attached
 | `rushdino init` | Create the runtime home and config |
 | `rushdino start` / `stop` / `restart` / `status` | Control the local server |
 | `rushdino health`, `rushdino doctor` | Check the running system |
-| `rushdino approvals` | List, approve or deny pending requests |
 | `rushdino plan` | List, inspect, pause, resume, cancel or retry plans |
 | `rushdino kill-switch engage` / `release` / `status` | Halt or resume all autonomous work, even while the server is down |
 | `rushdino upgrade [--beta \| --version <v>]` | Upgrade to the latest stable, beta or a pinned release |

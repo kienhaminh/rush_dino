@@ -8,8 +8,6 @@ public enum ChatSocketEvent: Sendable, Equatable {
     /// The live assistant reply restarted; drop the partial text.
     case reset
     case tool(ToolStep, runId: String?)
-    case approval(PendingApproval)
-    case approvalResolved(requestId: String)
     /// A persisted command approval changed; reload the pending approvals.
     case commandApprovalChanged(approvalId: String)
     /// A command task has persisted events after `cursor`; fetch them.
@@ -80,14 +78,6 @@ public final class ChatSocket: @unchecked Sendable {
             frame["project_id"] = .string(projectID)
         }
         return frame
-    }
-
-    public func sendApproval(requestId: String, approved: Bool) async throws {
-        try await send([
-            "type": .string("approval_response"),
-            "request_id": .string(requestId),
-            "approved": .bool(approved),
-        ])
     }
 
     private func send(_ payload: [String: JSONValue]) async throws {
@@ -164,14 +154,6 @@ public final class ChatSocket: @unchecked Sendable {
                 state: failed ? .failed : .done
             )
             return .tool(step, runId: runId)
-        case "approval_request":
-            return .approval(PendingApproval(
-                requestId: requestId,
-                tool: payload["tool"]?.stringValue ?? "Tool",
-                arguments: payload["args"] ?? .null
-            ))
-        case "approval_result":
-            return .approvalResolved(requestId: requestId)
         case "command_approval":
             return payload["approval_id"]?.stringValue.map(ChatSocketEvent.commandApprovalChanged)
         case "command_event":

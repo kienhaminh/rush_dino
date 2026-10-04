@@ -35,7 +35,9 @@ func questionRoundTrip(_ store: AppStore, api: APIClient) async throws {
         let deadline = Date().addingTimeInterval(45)
         while !ready(), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
         guard ready() else {
-            let tail = store.messages.suffix(5).map { "\($0.role.rawValue): \($0.content.prefix(70))" }
+            let server = (try? await api.getConversation(ConversationSelection.desktopDefaultID))?.messages.suffix(6)
+                .map { "\($0.role.rawValue): \($0.content.prefix(60))" } ?? []
+            let tail = store.messages.suffix(5).map { "\($0.role.rawValue): \($0.content.prefix(70))" } + ["server:"] + server
             throw APIError(message: "question: \(what) timed out (sending=\(store.isSending), busy=\(store.chatBusy), run=\(store.localRunId ?? "none"), pending=\(store.decisionInputRequests.count), error=\(store.error ?? "none"), \(tail))")
         }
     }

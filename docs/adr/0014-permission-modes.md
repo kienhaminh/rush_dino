@@ -1,6 +1,6 @@
 # Permission modes: Manual, Auto and Danger
 
-Status: proposed
+Status: superseded by ADR 0016
 
 ## Context
 

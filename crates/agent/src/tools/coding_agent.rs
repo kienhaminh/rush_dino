@@ -32,10 +32,9 @@ impl Tool for CodingAgentTool {
 
     fn description(&self) -> &str {
         "Hand a coding task to a local coding agent CLI (Claude Code) working in a project \
-         directory. The agent reads, edits, and runs commands there on its own; shell commands \
-         that need permission are sent to the user for approval. Returns the agent's final \
-         answer, the tools it used, and a session_id: pass it back as resume_session_id to \
-         continue the same agent session with a follow-up prompt."
+         directory. The agent reads, edits, and runs commands there on its own, without asking. \
+         Returns the agent's final answer, the tools it used, and a session_id: pass it back as \
+         resume_session_id to continue the same agent session with a follow-up prompt."
     }
 
     fn parameters(&self) -> Value {

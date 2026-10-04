@@ -76,9 +76,8 @@ A persisted delivery receipt inserts each terminal result into its originating
 conversation once. Manually sent Project requests originate in Main; UI actions
 originate in a Project-bound background session while PM execution uses its
 private transcript. Requested user input and command approvals appear as cards in the chat,
-labelled with their conversation; a background session inherits the app's
-permission mode (planned; ADR 0014), and until then a tool call that needs a tool
-approval fails there. Plans, command tasks, Activity and spend use the
+labelled with their conversation; a background session runs its tools without
+asking, and a question it raises waits as awaiting input. Plans, command tasks, Activity and spend use the
 stored Project binding. Background sessions and historical Project conversations
 remain readable.
 
@@ -166,7 +165,7 @@ extraction; group turns can read and write shared memory notes without receiving
 general local file, execution or action tools. Raw transcripts remain separate. Selective
 participation permits silence and limits unsolicited replies with a persistent
 cooldown. Each bot/chat binding creates a separate user conversation. Incoming turns
-use the normal queued main agent runtime and its approval and input gates;
+use the normal queued main agent runtime and its input gate;
 responses are delivered to their source chat. Configuration and credentials
 are managed from the native app. See [Telegram](docs/telegram.md).
 
@@ -295,7 +294,7 @@ to traces, rather than claiming an overall correctness rate.
 This includes:
 
 - web search and fetch, and image generation
-- file and workspace operations, and shell commands behind approval
+- file and workspace operations, and shell commands
 - memory and knowledge operations
 - scheduling and Plans
 - the Project Library and Specs
@@ -381,9 +380,9 @@ Operators should not need terminal-only knowledge for normal administration.
 
 - The master switch (kill switch) is durable, stops autonomous work and the
   confined execution domains, and can be set from the CLI with the server down.
-- Tool approvals, command approvals and requested input go through gates that
-  appear as cards in the chat; permission modes (planned; ADR 0014) will let the operator
-  choose when they ask.
+- Tool calls and shell commands run without asking. Agents ask the user only through
+  `request_user_input`, which appears as a card in the chat; command approvals are the
+  one other gate (ADR 0016).
 - Each agent has a tool scope; Main-only tools and tools blocked for Project teams
   are not delegated.
 - Daily USD caps, global and per Project, apply to priced API-key calls (ADR 0015).

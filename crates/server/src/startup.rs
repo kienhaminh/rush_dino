@@ -5,8 +5,8 @@
 use std::{path::PathBuf, sync::Arc};
 
 use crate::{
-    approval_gate::ApprovalGate,
     chat_broadcast::ChatBroadcastHub,
+    command_approval_events::CommandApprovalEvents,
     cron_runtime::spawn_cron_runtime,
     input_request_gate::InputRequestGate,
     log_runtime,
@@ -35,7 +35,7 @@ pub(crate) struct ServerServices {
     runtime_state: Arc<RuntimeState>,
     runtime_logs: Arc<RuntimeLogStore>,
     chat_broadcast: Arc<ChatBroadcastHub>,
-    gate: Arc<ApprovalGate>,
+    command_approval_events: Arc<CommandApprovalEvents>,
     input_gate: Arc<InputRequestGate>,
     pending_oauth: Arc<state::PendingOAuthStore>,
     mcp_manager: Arc<McpManager>,
@@ -55,7 +55,7 @@ impl ServerServices {
             pool.clone(),
             Some(chat_broadcast.clone()),
         ));
-        let gate = ApprovalGate::new();
+        let command_approval_events = CommandApprovalEvents::new();
         let input_gate = InputRequestGate::new();
         let runtime = Arc::new(AgentRuntime::new(pool.clone()));
         let commands = Arc::new(crate::commands::CommandService::new(
@@ -96,13 +96,12 @@ impl ServerServices {
             ),
             crate::commands::approvals::Approvals::new(
                 pool.clone(),
-                gate.clone(),
+                command_approval_events.clone(),
                 std::time::Duration::from_secs(config.commands.approval_ttl_secs),
             ),
         )?);
         let system_broker = Arc::new(
             LocalSystemBroker::new(
-                gate.clone(),
                 input_gate.clone(),
                 runtime.clone(),
                 orchestration.safety.clone(),
@@ -110,9 +109,10 @@ impl ServerServices {
             .with_plan(orchestration.clone())
             .with_commands(commands.clone())
             .with_codex_images(config_path.clone(), credentials_path.clone())
-            .with_coding_agents(crate::coding_agents::CodingAgentProbe::from_config(
-                &config.coding_agents,
-            )),
+            .with_coding_agents(
+                crate::coding_agents::CodingAgentProbe::from_config(&config.coding_agents),
+                config_path.clone(),
+            ),
         ) as rushdino_agent::SharedSystemBroker;
         let runtime_state = Arc::new(RuntimeState::new(
             config.clone(),
@@ -139,7 +139,7 @@ impl ServerServices {
             runtime_state,
             runtime_logs,
             chat_broadcast,
-            gate,
+            command_approval_events,
             input_gate,
             pending_oauth,
             mcp_manager,
@@ -160,7 +160,7 @@ impl ServerServices {
             runtime_state,
             runtime_logs,
             chat_broadcast,
-            gate,
+            command_approval_events,
             input_gate,
             pending_oauth,
             mcp_manager,
@@ -256,7 +256,7 @@ impl ServerServices {
             runtime: runtime_state.clone(),
             config_path,
             credentials_path,
-            gate,
+            command_approval_events,
             input_gate,
             hmac_auth,
             orchestration,
@@ -270,7 +270,6 @@ impl ServerServices {
         crate::telegram::spawn(
             state.pool(),
             state.runtime.clone(),
-            state.gate.clone(),
             state.input_gate.clone(),
             state.config_path.clone(),
             state.credentials_path.clone(),

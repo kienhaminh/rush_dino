@@ -108,13 +108,6 @@ pub async fn abort_run(
     let snapshot = engine.abort_run(&run_id).await?;
     state.commands.abort_run(&run_id).await?;
 
-    if let Some(approval) = state.gate.find_pending_for_run(&run_id).await {
-        let _ = state
-            .gate
-            .resolve(&approval.session_id, &approval.request_id, false)
-            .await;
-    }
-
     if let Some(request) = state.input_gate.find_pending_for_run(&run_id).await {
         let _ = state
             .input_gate

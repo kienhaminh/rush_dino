@@ -1,11 +1,11 @@
 pub mod antigravity_images;
-pub mod approval_gate;
 mod chat_broadcast;
 mod codex_dictation;
 mod codex_image_service;
 mod codex_images;
 mod codex_oauth;
 pub mod coding_agents;
+pub mod command_approval_events;
 pub mod commands;
 pub mod cron_runtime;
 mod epoch_retention;
@@ -476,14 +476,6 @@ pub async fn build_app_with_state(
         .route(
             "/api/graph/facts/:id",
             axum::routing::delete(routes::graph::delete_fact),
-        )
-        .route(
-            "/api/approval/:request_id",
-            get(routes::approval::get_approval_status),
-        )
-        .route(
-            "/api/approval/:request_id",
-            post(routes::approval::resolve_approval),
         )
         .route(
             "/api/config",

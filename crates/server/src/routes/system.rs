@@ -32,29 +32,11 @@ pub struct SystemSummaryResponse {
     pub runtime_unavailable_error: Option<String>,
     pub profiles_count: usize,
     pub fallback_profile_ids: Vec<String>,
-    pub approvals: ApprovalSummaryView,
     pub runs: RunSummaryView,
     pub conversations: ConversationSummaryView,
     pub security: SecuritySummaryView,
     pub incidents: Vec<IncidentView>,
     pub agent_config: Option<AgentConfigView>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PendingApprovalView {
-    pub request_id: String,
-    pub session_id: String,
-    pub conversation_id: String,
-    pub run_id: Option<String>,
-    pub tool: String,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ApprovalSummaryView {
-    pub pending_count: usize,
-    pub pending: Vec<PendingApprovalView>,
 }
 
 #[derive(Debug, Serialize)]
@@ -150,7 +132,6 @@ pub async fn get_system_summary(
             Vec::new(),
         )
     };
-    let pending = state.gate.list_pending().await;
     let logs = state
         .runtime_logs
         .list(None, None, None, None, RECENT_LOG_LIMIT)
@@ -176,7 +157,6 @@ pub async fn get_system_summary(
         .collect::<Vec<_>>();
 
     let degraded = runtime.unavailable_error.is_some()
-        || !pending.is_empty()
         || run_counts.blocked > 0
         || run_counts.failed > 0
         || incidents
@@ -202,19 +182,6 @@ pub async fn get_system_summary(
         runtime_unavailable_error: runtime.unavailable_error.clone(),
         profiles_count: config.profiles.len(),
         fallback_profile_ids: config.fallback_profile_ids.clone(),
-        approvals: ApprovalSummaryView {
-            pending_count: pending.len(),
-            pending: pending
-                .into_iter()
-                .map(|request| PendingApprovalView {
-                    request_id: request.request_id,
-                    session_id: request.session_id,
-                    conversation_id: request.conversation_id,
-                    run_id: request.run_id,
-                    tool: request.tool,
-                })
-                .collect(),
-        },
         runs: RunSummaryView {
             total_count: run_counts.total,
             active_count: run_counts.active,

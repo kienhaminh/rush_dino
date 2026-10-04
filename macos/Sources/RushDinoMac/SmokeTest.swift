@@ -127,10 +127,12 @@ private func chatControlsRoundTrip(_ api: APIClient) async throws {
     guard remaining == 0 else { throw APIError(message: "chat: new chat left \(remaining) messages") }
     print("smoke: chat new-chat reset ok")
 
-    // The chat's approval cards read the server-wide approval queue.
-    let pending = try await api.getJSON("/api/approvals")["pending"] ?? .null
-    let queue = try JSONDecoder().decode([ApprovalQueueItem].self, from: JSONEncoder().encode(pending))
-    print("smoke: decisions queue ok (\(queue.count) pending)")
+    // The chat's cards read the questions and command approvals waiting on the operator.
+    let waiting = try await api.getJSON("/api/approvals")
+    guard waiting["inputs"]?.arrayValue != nil, waiting["commands"]?.arrayValue != nil else {
+        throw APIError(message: "chat: the approvals queue lost its inputs or commands")
+    }
+    print("smoke: waiting queue ok (\(waiting["inputs"]?.arrayValue?.count ?? 0) questions)")
 
     for range in MetricsRange.allCases {
         let report = try await api.getMetrics(range: range, tzOffsetMinutes: TimeZone.current.secondsFromGMT() / 60)

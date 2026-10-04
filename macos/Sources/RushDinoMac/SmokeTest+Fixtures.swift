@@ -52,13 +52,6 @@ enum SeedFixtures {
         """)
     }
 
-    static func toolApproval() throws -> ApprovalQueueItem {
-        try decode("""
-        {"requestId": "req-notes", "sessionId": "session-desktop", "conversationId": "\(conversationID)",
-         "tool": "write", "args": {"path": "docs/release-notes.md"}}
-        """)
-    }
-
     static let runningPlanID = "plan-release-notes"
 
     static func plans() throws -> [PlanSummary] {

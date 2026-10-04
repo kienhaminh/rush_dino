@@ -76,6 +76,10 @@ extension AppStore {
         await runSettingsMutation { api in try await api.setToolEvaluation(enabled) }
     }
 
+    func setCodingAgentPermissions(_ mode: CodingAgentPermissions) async -> Bool {
+        await runSettingsMutation { api in try await api.setCodingAgentPermissions(mode) }
+    }
+
     func setToolSelection(_ selection: ToolSelection) async -> Bool {
         await runSettingsMutation { api in try await api.setToolSelection(selection) }
     }

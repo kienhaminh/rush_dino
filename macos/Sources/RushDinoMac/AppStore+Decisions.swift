@@ -11,18 +11,6 @@ struct AnsweredQuestion: Identifiable {
     let afterMessageID: String?
 }
 
-/// One tool approval waiting in the chat: from the server queue (any
-/// conversation, resolved over REST) or only seen on this chat's socket so far.
-struct DecisionApproval: Identifiable {
-    let requestId: String
-    let tool: String
-    let arguments: JSONValue
-    let conversationId: String?
-    /// Owner session for `POST /api/approval/:id`; nil for socket-only items.
-    let sessionId: String?
-    var id: String { requestId }
-}
-
 /// Everything waiting on the operator across conversations and channels.
 extension AppStore {
     var decisionInputRequests: [InputRequest] {
@@ -30,21 +18,7 @@ extension AppStore {
         return (pendingInputRequests + inputRequestQueue).filter { seen.insert($0.requestId).inserted }
     }
 
-    var decisionApprovals: [DecisionApproval] {
-        let queued = approvalQueue.map {
-            DecisionApproval(requestId: $0.requestId, tool: $0.tool, arguments: $0.args ?? .null,
-                             conversationId: $0.conversationId, sessionId: $0.sessionId)
-        }
-        let socketOnly = pendingApprovals
-            .filter { local in !approvalQueue.contains { $0.requestId == local.requestId } }
-            .map {
-                DecisionApproval(requestId: $0.requestId, tool: $0.tool, arguments: $0.arguments,
-                                 conversationId: selectedConversationID, sessionId: nil)
-            }
-        return socketOnly + queued
-    }
-
-    var decisionCount: Int { commandApprovals.count + decisionApprovals.count + decisionInputRequests.count }
+    var decisionCount: Int { commandApprovals.count + decisionInputRequests.count }
 
     /// Where a decision came from, for its card.
     func decisionSource(_ conversationID: String?) -> String {
@@ -65,10 +39,6 @@ extension AppStore {
         guard let api else { return }
         let localInputIDsAtStart = Set(pendingInputRequests.map(\.requestId))
         guard let queue = try? await api.getJSON("/api/approvals") else { return }
-        if let pending = queue["pending"] {
-            let data = (try? JSONEncoder().encode(pending)) ?? Data()
-            approvalQueue = (try? JSONDecoder().decode([ApprovalQueueItem].self, from: data)) ?? approvalQueue
-        }
         if let commands = queue["commands"] {
             let data = (try? JSONEncoder().encode(commands)) ?? Data()
             commandApprovals = (try? JSONDecoder().decode([CommandApproval].self, from: data)) ?? commandApprovals
@@ -110,26 +80,6 @@ extension AppStore {
                 await self?.loadDecisions()
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
             }
-        }
-    }
-
-    func decide(_ approval: DecisionApproval, approved: Bool) {
-        guard let sessionId = approval.sessionId, let api else {
-            decideApproval(approval.requestId, approved: approved)
-            return
-        }
-        approvalQueue.removeAll { $0.requestId == approval.requestId }
-        pendingApprovals.removeAll { $0.requestId == approval.requestId }
-        Task {
-            do {
-                try await api.send(
-                    "POST", "/api/approval/\(APIClient.pathSegment(approval.requestId))",
-                    body: .object(["approved": .bool(approved), "session_id": .string(sessionId)])
-                )
-            } catch {
-                self.error = "Could not send the decision: \(error.localizedDescription)"
-            }
-            await loadDecisions()
         }
     }
 }

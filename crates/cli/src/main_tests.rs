@@ -26,11 +26,6 @@ fn invalid_command_argv_is_rejected() {
             &[],
         ),
         (
-            "approvals_approve_requires_session",
-            &["rushdino", "approvals", "approve", "req-1"],
-            &[],
-        ),
-        (
             "sessions_spawn_requires_agent_and_prompt",
             &["rushdino", "sessions", "spawn"],
             &[],

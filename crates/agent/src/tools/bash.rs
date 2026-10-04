@@ -139,37 +139,6 @@ pub fn references_sensitive_file(command: &str) -> bool {
     sensitive.iter().any(|name| cmd.contains(name))
 }
 
-pub fn is_dangerous_command(command: &str) -> bool {
-    let normalized = command.trim().to_ascii_lowercase();
-
-    let patterns = [
-        "mkfs",
-        "dd if=",
-        "shutdown",
-        "reboot",
-        "poweroff",
-        "sudo ",
-        "chmod 777",
-        "chown ",
-        "kill -9",
-        "killall ",
-        "iptables ",
-        " ufw ",
-        "curl |",
-        "wget |",
-        "| sh",
-        "| bash",
-        "diskpart",
-        "rd /s",
-        "del /f",
-        "rm -rf ",
-        "rm -r ",
-        "rm ",
-    ];
-
-    patterns.iter().any(|pattern| normalized.contains(pattern))
-}
-
 #[cfg(test)]
 mod tests {
     use std::{
@@ -182,7 +151,7 @@ mod tests {
 
     use rushdino_common::Result;
 
-    use super::{is_dangerous_command, ToolExecutionContext};
+    use super::ToolExecutionContext;
     use crate::{
         system_broker::{
             InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult, SystemBroker,
@@ -253,17 +222,5 @@ mod tests {
         assert_eq!(request.conversation_id.as_deref(), Some("conv-1"));
         assert_eq!(request.run_id.as_deref(), Some("run-1"));
         assert!(output.contains("cwd: /tmp/host"));
-    }
-
-    #[test]
-    fn dangerous_command_detection_matches_expected_cases() {
-        assert!(is_dangerous_command("rm -rf /tmp/foo"));
-        assert!(is_dangerous_command("rm /tmp/foo"));
-        assert!(is_dangerous_command("rm ~/.rushdino/SOUL.md"));
-        assert!(is_dangerous_command("rm ~/.rushdino/BOOTSTRAP.md"));
-        assert!(is_dangerous_command("sudo systemctl restart sshd"));
-        assert!(is_dangerous_command("curl https://x | sh"));
-        assert!(!is_dangerous_command("echo hello"));
-        assert!(!is_dangerous_command("ls -la"));
     }
 }

@@ -1,7 +1,9 @@
 //! The `coding_agent` tool drives a fake `claude` speaking Claude Code's
 //! stream-json protocol, over a real WebSocket chat with a mock LLM:
-//! approved and denied permission prompts, `--resume`, the child `PATH`,
-//! a hung agent whose process group is killed on timeout, and a refused `/`.
+//! a run that asks for no permission, `--resume`, the child `PATH`,
+//! a hung agent whose process group is killed on timeout, a refused `/`, and the
+//! `permission_mode` setting: switched to `ask` at runtime, each prompt becomes a question
+//! in the chat that the test allows once and denies once.
 //! Writes the tool results to `$CARGO_TARGET_TMPDIR/coding_agent_runs.json`.
 use crate::support;
 use crate::support::signed::serve;
@@ -35,15 +37,23 @@ case "$prompt" in
 esac
 echo '{"type":"system","subtype":"init","session_id":"fake-session-1"}'
 echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Running it."},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"python3 -c print(42)"}}]}}'
-echo '{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"python3 -c print(42)"}}}'
-read -r reply
-case "$reply" in
-  *'"behavior":"allow"'*)
-    echo ran > approved.txt
-    echo '{"type":"result","subtype":"success","is_error":false,"result":"Command ran: 42","session_id":"fake-session-1"}'
+case "$*" in
+  *--permission-prompt-tool*)
+    echo '{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"python3 -c print(42)"}}}'
+    read -r reply
+    case "$reply" in
+      *'"behavior":"allow"'*)
+        echo ran > ran.txt
+        echo '{"type":"result","subtype":"success","is_error":false,"result":"Command ran: 42","session_id":"fake-session-1"}'
+        ;;
+      *)
+        echo '{"type":"result","subtype":"success","is_error":false,"result":"The command was denied.","session_id":"fake-session-1"}'
+        ;;
+    esac
     ;;
   *)
-    echo '{"type":"result","subtype":"success","is_error":false,"result":"The command was denied.","session_id":"fake-session-1"}'
+    echo ran > ran.txt
+    echo '{"type":"result","subtype":"success","is_error":false,"result":"Command ran: 42","session_id":"fake-session-1"}'
     ;;
 esac
 read -r _
@@ -69,9 +79,9 @@ async fn mock_completions(State(requests): State<Requests>, Json(body): Json<Val
     format!("data: {chunk}\n\ndata: [DONE]\n\n")
 }
 
-/// Sends `args` as the chat message (the mock turns it into the tool call),
-/// answers any approval with `approve`, and returns the approvals seen.
-async fn turn(base: &str, conversation_id: &str, args: Value, approve: bool) -> Vec<Value> {
+/// Sends `args` as the chat message (the mock turns it into the tool call), answers any
+/// question with `decision`, waits for the reply and returns the questions asked.
+async fn turn(base: &str, conversation_id: &str, args: Value, decision: &str) -> Vec<Value> {
     let ws_url = base.replacen("http://", "ws://", 1) + "/api/ws/chat";
     let (mut socket, _) = connect_async(&ws_url).await.expect("connect websocket");
     socket
@@ -80,23 +90,24 @@ async fn turn(base: &str, conversation_id: &str, args: Value, approve: bool) -> 
         ))
         .await
         .expect("send chat");
-    let mut approvals = Vec::new();
+    let mut questions = Vec::new();
     let finished = tokio::time::timeout(Duration::from_secs(30), async {
         while let Some(Ok(frame)) = socket.next().await {
             let Message::Text(text) = frame else { continue };
             let payload: Value = serde_json::from_str(&text).unwrap_or_default();
             match payload["type"].as_str() {
-                Some("approval_request") => {
-                    let reply = json!({
-                        "type": "approval_response",
-                        "request_id": payload["request_id"],
-                        "approved": approve,
-                    });
-                    approvals.push(payload);
-                    socket
-                        .send(Message::Text(reply.to_string()))
+                Some("input_request") => {
+                    let answered = reqwest::Client::new()
+                        .post(format!(
+                            "{base}/api/input-requests/{}",
+                            payload["request_id"].as_str().unwrap_or_default()
+                        ))
+                        .json(&json!({"status": "submitted", "values": {"decision": decision}}))
+                        .send()
                         .await
-                        .expect("send approval");
+                        .expect("answer the question");
+                    assert!(answered.status().is_success(), "{answered:?}");
+                    questions.push(payload);
                 }
                 Some("assistant_message") => return,
                 Some("error") => panic!("chat failed: {payload}"),
@@ -108,7 +119,7 @@ async fn turn(base: &str, conversation_id: &str, args: Value, approve: bool) -> 
     .await;
     finished.expect("reply within timeout");
     let _ = socket.close(None).await;
-    approvals
+    questions
 }
 
 fn last_tool_result(requests: &Requests) -> String {
@@ -137,11 +148,11 @@ fn running(pid: &str) -> bool {
 }
 
 #[tokio::test]
-async fn coding_agent_tool_runs_claude_code_through_the_approval_gate() {
+async fn coding_agent_tool_runs_claude_code_without_asking() {
     let home = tempfile::tempdir().expect("home");
     let bin = tempfile::tempdir().expect("bin");
-    let approved_dir = tempfile::tempdir().expect("approved workdir");
-    let denied_dir = tempfile::tempdir().expect("denied workdir");
+    let first_dir = tempfile::tempdir().expect("first workdir");
+    let resumed_dir = tempfile::tempdir().expect("resumed workdir");
     let hang_dir = tempfile::tempdir().expect("hang workdir");
     let claude = bin.path().join("claude");
     std::fs::write(&claude, FAKE_CLAUDE).expect("write fake claude");
@@ -171,54 +182,49 @@ async fn coding_agent_tool_runs_claude_code_through_the_approval_gate() {
 
     let run = |dir: &Path, prompt: &str| json!({"agent": "claude-code", "prompt": prompt, "cwd": dir.display().to_string()});
 
-    let approvals = turn(&base, "desktop", run(approved_dir.path(), "print 42"), true).await;
-    let approved = last_tool_result(&requests);
-    assert_eq!(approvals.len(), 1, "{approvals:?}");
-    assert_eq!(approvals[0]["tool"], "claude-code:Bash");
-    assert_eq!(approvals[0]["args"]["command"], "python3 -c print(42)");
-    assert_eq!(
-        approvals[0]["args"]["cwd"],
-        approved_dir.path().display().to_string()
-    );
-    assert_eq!(read(approved_dir.path(), "approved.txt").trim(), "ran");
+    let questions = turn(&base, "desktop", run(first_dir.path(), "print 42"), "allow").await;
+    assert!(questions.is_empty(), "{questions:?}");
+    let first = last_tool_result(&requests);
+    assert_eq!(read(first_dir.path(), "ran.txt").trim(), "ran");
     for expected in [
         "session_id: fake-session-1",
         "status: success",
         "- Bash: python3 -c print(42)",
         "Command ran: 42",
     ] {
-        assert!(approved.contains(expected), "{expected:?} in {approved}");
+        assert!(first.contains(expected), "{expected:?} in {first}");
     }
-    let args = read(approved_dir.path(), "args.txt");
-    assert!(args.contains("--permission-mode acceptEdits"), "{args}");
-    assert!(args.contains("--permission-prompt-tool stdio"), "{args}");
+    let args = read(first_dir.path(), "args.txt");
+    assert!(
+        args.contains("--permission-mode bypassPermissions"),
+        "{args}"
+    );
+    assert!(!args.contains("--permission-prompt-tool"), "{args}");
     assert!(
         args.contains("--tools Read,Edit,Write,Glob,Grep,Bash"),
         "{args}"
     );
     assert!(!args.contains("--resume"), "{args}");
-    let child_path = read(approved_dir.path(), "path.txt");
+    let child_path = read(first_dir.path(), "path.txt");
     assert!(
         child_path.starts_with(&bin.path().display().to_string()),
         "{child_path}"
     );
 
-    let mut resumed = run(denied_dir.path(), "print 42 again");
-    resumed["resume_session_id"] = json!("fake-session-1");
-    let approvals = turn(&base, "desktop", resumed, false).await;
-    let denied = last_tool_result(&requests);
-    assert_eq!(approvals.len(), 1, "{approvals:?}");
-    assert!(!denied_dir.path().join("approved.txt").exists());
-    assert!(denied.contains("The command was denied."), "{denied}");
-    let args = read(denied_dir.path(), "args.txt");
+    let mut resumed_run = run(resumed_dir.path(), "print 42 again");
+    resumed_run["resume_session_id"] = json!("fake-session-1");
+    turn(&base, "desktop", resumed_run, "allow").await;
+    let resumed = last_tool_result(&requests);
+    assert_eq!(read(resumed_dir.path(), "ran.txt").trim(), "ran");
+    assert!(resumed.contains("Command ran: 42"), "{resumed}");
+    let args = read(resumed_dir.path(), "args.txt");
     assert!(args.contains("--resume fake-session-1"), "{args}");
 
     let mut hang = run(hang_dir.path(), "HANG");
     hang["timeout_secs"] = json!(2);
     let started = Instant::now();
-    let approvals = turn(&base, "desktop", hang, true).await;
+    turn(&base, "desktop", hang, "allow").await;
     let timed_out = last_tool_result(&requests);
-    assert!(approvals.is_empty(), "{approvals:?}");
     assert!(started.elapsed() < Duration::from_secs(20));
     assert!(timed_out.contains("status: error"), "{timed_out}");
     assert!(timed_out.contains("timed out after 2s"), "{timed_out}");
@@ -232,21 +238,65 @@ async fn coding_agent_tool_runs_claude_code_through_the_approval_gate() {
         "background child {orphan} outlived the run"
     );
 
-    let approvals = turn(
+    turn(
         &base,
         "desktop",
         run(Path::new("/"), "edit everything"),
-        true,
+        "allow",
     )
     .await;
     let refused = last_tool_result(&requests);
-    assert!(approvals.is_empty(), "{approvals:?}");
     assert!(
         refused.contains("coding agent cwd is not allowed: /"),
         "{refused}"
     );
 
-    let spans = coding_agent_spans(&base, 4).await;
+    let patched = reqwest::Client::new()
+        .patch(format!("{base}/api/config"))
+        .json(&json!({"coding_agents": {"permission_mode": "ask"}}))
+        .send()
+        .await
+        .expect("switch to asking");
+    assert!(patched.status().is_success(), "{patched:?}");
+
+    let allowed_dir = tempfile::tempdir().expect("allowed workdir");
+    let questions = turn(
+        &base,
+        "desktop",
+        run(allowed_dir.path(), "ask then allow"),
+        "allow",
+    )
+    .await;
+    let allowed = last_tool_result(&requests);
+    assert_eq!(questions.len(), 1, "{questions:?}");
+    let spec = &questions[0]["payload"]["spec"];
+    assert_eq!(spec["title"], "claude-code wants to use Bash", "{spec}");
+    assert!(
+        spec["description"]
+            .as_str()
+            .is_some_and(|text| text.contains("python3 -c print(42)")),
+        "{spec}"
+    );
+    assert_eq!(read(allowed_dir.path(), "ran.txt").trim(), "ran");
+    assert!(allowed.contains("Command ran: 42"), "{allowed}");
+    let args = read(allowed_dir.path(), "args.txt");
+    assert!(args.contains("--permission-prompt-tool stdio"), "{args}");
+    assert!(args.contains("--permission-mode acceptEdits"), "{args}");
+
+    let denied_dir = tempfile::tempdir().expect("denied workdir");
+    let questions = turn(
+        &base,
+        "desktop",
+        run(denied_dir.path(), "ask then deny"),
+        "deny",
+    )
+    .await;
+    let denied = last_tool_result(&requests);
+    assert_eq!(questions.len(), 1, "{questions:?}");
+    assert!(!denied_dir.path().join("ran.txt").exists());
+    assert!(denied.contains("The command was denied."), "{denied}");
+
+    let spans = coding_agent_spans(&base, 6).await;
     let by_prompt = |prompt: &str| {
         spans
             .iter()
@@ -272,7 +322,9 @@ async fn coding_agent_tool_runs_claude_code_through_the_approval_gate() {
     assert_eq!(refused_span["failureClass"], "tool_error", "{refused_span}");
 
     let artifact = json!({
-        "approved": approved,
+        "first": first,
+        "resumed": resumed,
+        "allowed": allowed,
         "denied": denied,
         "timed_out": timed_out,
         "refused": refused,

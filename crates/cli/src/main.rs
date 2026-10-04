@@ -43,7 +43,6 @@ enum Command {
     Agents(commands::agents::AgentsArgs),
     Plan(commands::plan::PlanArgs),
     Cron(commands::cron::CronArgs),
-    Approvals(commands::approval::ApprovalsArgs),
     /// Halt or resume all autonomous work; works while the server is down
     KillSwitch(commands::kill_switch::KillSwitchArgs),
 }
@@ -90,7 +89,6 @@ async fn run() -> Result<()> {
         Command::Agents(args) => commands::agents::run(args).await,
         Command::Plan(args) => commands::plan::run(args).await,
         Command::Cron(args) => commands::cron::run(args).await,
-        Command::Approvals(args) => commands::approval::run(args).await,
         Command::KillSwitch(args) => commands::kill_switch::run(args).await,
     }
 }

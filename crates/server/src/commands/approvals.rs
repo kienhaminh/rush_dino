@@ -19,14 +19,14 @@ use super::{
     tasks::{self, now, Access, NewInvocation, Release, TaskBinding},
     workspaces, Caller, CommandHandler, Invocation, AGENT_CAPABILITIES,
 };
-use crate::approval_gate::{ApprovalGate, CommandApprovalEvent};
+use crate::command_approval_events::{CommandApprovalEvent, CommandApprovalEvents};
 
 const OPEN_MAX: i64 = 8;
 const OPERATOR: &str = "operator";
 
 pub struct Approvals {
     pool: Arc<SqlitePool>,
-    gate: Arc<ApprovalGate>,
+    events: Arc<CommandApprovalEvents>,
     ttl: Duration,
 }
 
@@ -218,8 +218,8 @@ pub(super) struct RequestArgs {
 }
 
 impl Approvals {
-    pub fn new(pool: Arc<SqlitePool>, gate: Arc<ApprovalGate>, ttl: Duration) -> Self {
-        Self { pool, gate, ttl }
+    pub fn new(pool: Arc<SqlitePool>, events: Arc<CommandApprovalEvents>, ttl: Duration) -> Self {
+        Self { pool, events, ttl }
     }
 
     async fn load(&self, id: &str) -> Result<Option<Record>, CommandError> {
@@ -247,7 +247,7 @@ impl Approvals {
 
     async fn announce(&self, id: &str) {
         if let Ok(Some(record)) = self.load(id).await {
-            self.gate.notify_command_approval(CommandApprovalEvent {
+            self.events.notify(CommandApprovalEvent {
                 approval_id: record.id,
                 task_id: record.task_id,
                 state: record.state,

@@ -1,8 +1,8 @@
 # Telegram
 
 Telegram is an additional conversation surface for the local owner's main
-assistant. The macOS app remains the place to configure channels and resolve
-approvals. The gateway runs with the local server; keep RushDino running to
+assistant. The macOS app remains the place to configure channels and answer the
+assistant's questions. The gateway runs with the local server; keep RushDino running to
 receive messages.
 
 ## Connect
@@ -88,10 +88,10 @@ access stays within its own topic; desktop and authorized private Telegram chats
 can recall group transcripts. Shared memory is available in allowed groups,
 while general local file, execution and action tools remain unavailable there.
 
-Dangerous actions still wait for approval in the macOS app. Telegram messages
-cannot approve those actions.
-When the assistant needs an answer or approval, it sends a notice to Telegram.
-Open the chat in the app to respond; each card names its conversation.
+In the owner's private chat the assistant runs tools and shell commands without
+asking, so a message from the authorized account can start anything the agent can
+run. When the assistant needs an answer, it sends a notice to Telegram. Open the
+chat in the app to respond; each card names its conversation.
 
 ## Channel metrics
 
@@ -101,8 +101,8 @@ conversation to inspect its metrics or open its separate transcript. Connection
 setup and pairing remain under **Connection**.
 
 Incoming counts cover accepted text delivered to the gateway. Replies count
-completed logical responses: all chunks must be sent successfully, and approval
-or input notices do not inflate the reply count. Deliberate silence, cooldown and
+completed logical responses: all chunks must be sent successfully, and input
+notices do not inflate the reply count. Deliberate silence, cooldown and
 mentions-only skips are separate from failures. Pending replies, retries and
 running or waiting requests show the current backlog, including work older than
 the selected activity window.

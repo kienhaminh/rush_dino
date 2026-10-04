@@ -8,7 +8,7 @@
 //! - a linked Telegram conversation cannot search desktop history, or desktop cannot search that Telegram conversation;
 //! - the bot token appears in an API response;
 //! - a rejected send is lost instead of retried, or disabling/re-enabling the gateway loses pending updates;
-//! - user-input notices or approval waits are disconnected from the correct Telegram chat, or Telegram can execute a gated command without operator review;
+//! - user-input notices are disconnected from the correct Telegram chat;
 //! - a server restart loses the acknowledged update offset and replays completed work.
 
 use crate::support;
@@ -326,39 +326,7 @@ async fn recorded_completions(
             .ok()
             .is_some_and(|result| result["status"] == "submitted")
     });
-    let bash_discovered = body["tools"]
-        .as_array()
-        .is_some_and(|tools| tools.iter().any(|tool| tool["function"]["name"] == "bash"));
-    let approval_denied = tool_outputs
-        .iter()
-        .any(|output| output.to_ascii_lowercase().contains("denied"));
-    let approval_request = latest_user_text
-        .rfind("REQUEST_APPROVAL_MARKER ")
-        .map(|start| {
-            let mut args = latest_user_text[start + "REQUEST_APPROVAL_MARKER ".len()..]
-                .split_whitespace()
-                .take(2);
-            (
-                args.next().unwrap_or_default().to_owned(),
-                args.next().unwrap_or_default().to_owned(),
-            )
-        });
-    let chunk = if let Some((path, cwd)) = approval_request.filter(|_| !approval_denied) {
-        if bash_discovered {
-            tool_call(
-                "bash",
-                json!({"command": format!("rm -f {path}"), "cwd": cwd}),
-            )
-        } else {
-            tool_call("tool_search", json!({"query": "bash", "limit": 1}))
-        }
-    } else if latest_user_text.contains("REQUEST_APPROVAL_MARKER") {
-        json!({
-            "id": "telegram-e2e-approval-denied",
-            "object": "chat.completion.chunk",
-            "choices": [{"index": 0, "delta": {"content": "The command was denied."}, "finish_reason": "stop"}]
-        })
-    } else if latest_user_text.contains("ASK_OPERATOR_INPUT_MARKER") && !input_submitted {
+    let chunk = if latest_user_text.contains("ASK_OPERATOR_INPUT_MARKER") && !input_submitted {
         tool_call(
             "request_user_input",
             json!({
@@ -567,23 +535,6 @@ async fn wait_for_input_request(api: &support::signed::Signed, conversation_id: 
                 .iter()
                 .find(|request| {
                     request["payload"]["spec"]["title"] == "OPERATOR_INPUT_QUESTION_MARKER"
-                })
-                .cloned()
-        },
-    )
-    .await
-}
-
-async fn wait_for_approval(api: &support::signed::Signed, conversation_id: &str) -> Value {
-    support::server::wait_until(
-        "dangerous Telegram command pending operator approval",
-        || async {
-            let approvals = api.get("/api/approvals").await;
-            approvals["pending"]
-                .as_array()?
-                .iter()
-                .find(|approval| {
-                    approval["conversationId"] == conversation_id && approval["tool"] == "bash"
                 })
                 .cloned()
         },
@@ -890,55 +841,6 @@ async fn telegram_gateway_filters_deduplicates_replies_recalls_and_recovers() {
         );
     }
 
-    let approval_workspace =
-        tempfile::tempdir().expect("create approval workspace outside runtime home");
-    let approval_sentinel = approval_workspace
-        .path()
-        .join("telegram-approval-must-not-run");
-    std::fs::write(&approval_sentinel, "still here").expect("write approval sentinel");
-    telegram.push_update(telegram_update(
-        8,
-        AUTHORIZED_USER,
-        AUTHORIZED_USER,
-        "private",
-        &format!(
-            "REQUEST_APPROVAL_MARKER {} {}",
-            approval_sentinel.display(),
-            approval_workspace.path().display()
-        ),
-    ));
-    let approval = wait_for_approval(&server.api, &telegram_conversation_id).await;
-    assert!(approval["args"]["command"]
-        .as_str()
-        .is_some_and(|command| command.starts_with("rm -f ")));
-    let approval_notice = wait_for_sent_count(&telegram, 6).await;
-    assert_eq!(approval_notice[5]["chat_id"], AUTHORIZED_USER);
-    assert!(approval_notice[5]["text"]
-        .as_str()
-        .is_some_and(|text| text.to_ascii_lowercase().contains("approval")));
-    let approval_id = approval["requestId"].as_str().expect("approval request id");
-    let session_id = approval["sessionId"].as_str().expect("approval session id");
-    let (deny_status, denied) = server
-        .api
-        .call(
-            reqwest::Method::POST,
-            &format!("/api/approval/{approval_id}"),
-            Some(json!({"approved": false, "session_id": session_id})),
-        )
-        .await;
-    assert_eq!(deny_status, StatusCode::OK, "{denied}");
-    assert_eq!(denied["status"], "denied");
-    let approval_reply = wait_for_sent_count(&telegram, 7).await;
-    assert_eq!(approval_reply[6]["chat_id"], AUTHORIZED_USER);
-    assert!(approval_reply[6]["text"]
-        .as_str()
-        .is_some_and(|text| text.to_ascii_lowercase().contains("denied")));
-    assert_eq!(
-        std::fs::read_to_string(&approval_sentinel).expect("approval sentinel remains"),
-        "still here",
-        "the dangerous command must wait for and obey operator denial"
-    );
-
     telegram.fail_next_sends(1);
     telegram.block_next_send.store(true, Ordering::SeqCst);
     let send_started = telegram.send_started.notified();
@@ -971,7 +873,7 @@ async fn telegram_gateway_filters_deduplicates_replies_recalls_and_recovers() {
         (telegram.failed_sends.load(Ordering::SeqCst) >= 2).then_some(())
     })
     .await;
-    assert_eq!(telegram.sent_messages().len(), 7);
+    assert_eq!(telegram.sent_messages().len(), 5);
     let unexpected_send_while_disabled =
         tokio::time::timeout(Duration::from_secs(2), send_events.recv()).await;
     let outbox_paused_while_disabled = unexpected_send_while_disabled.is_err();
@@ -982,9 +884,9 @@ async fn telegram_gateway_filters_deduplicates_replies_recalls_and_recovers() {
     telegram.hold_all_sends.store(false, Ordering::SeqCst);
     patch_config(&server.api, json!({"telegram": {"enabled": true}})).await;
     let _ = wait_for_status(&server.api, "connected").await;
-    let sent_after_resume = wait_for_sent_count(&telegram, 8).await;
-    assert_eq!(sent_after_resume[7]["chat_id"], AUTHORIZED_USER);
-    assert_eq!(sent_after_resume[7]["text"], "Fixture answer.");
+    let sent_after_resume = wait_for_sent_count(&telegram, 6).await;
+    assert_eq!(sent_after_resume[5]["chat_id"], AUTHORIZED_USER);
+    assert_eq!(sent_after_resume[5]["text"], "Fixture answer.");
     let final_telegram_detail = server
         .api
         .get(&format!("/api/conversations/{telegram_conversation_id}"))
@@ -995,7 +897,7 @@ async fn telegram_gateway_filters_deduplicates_replies_recalls_and_recovers() {
         .iter()
         .filter(|message| message["role"] == "user")
         .collect();
-    assert_eq!(final_telegram_users.len(), 6);
+    assert_eq!(final_telegram_users.len(), 5);
     for marker in [
         TELEGRAM_MARKER,
         "RECALL_DESKTOP_SEED_MARKER",
@@ -1012,16 +914,6 @@ async fn telegram_gateway_filters_deduplicates_replies_recalls_and_recovers() {
             "Telegram turn {marker} should be stored exactly once"
         );
     }
-    assert_eq!(
-        final_telegram_users
-            .iter()
-            .filter(|message| message["content"]
-                .as_str()
-                .is_some_and(|text| text.starts_with("REQUEST_APPROVAL_MARKER ")))
-            .count(),
-        1,
-        "the approval Telegram turn should be stored exactly once"
-    );
 
     support::server::wait_until(
         "Telegram update offset persisted before restart",
@@ -1174,9 +1066,8 @@ async fn telegram_gateway_filters_deduplicates_replies_recalls_and_recovers() {
         "inputRequestAvailableInDesktopDecisions": true,
         "inputResultResumedToTelegramChat": sent[3]["chat_id"] == AUTHORIZED_USER && sent[3]["text"].as_str().is_some_and(|text| text.contains("fixture-input-answer")),
         "pendingUpdateProcessedAfterReenable": true,
-        "approvalDeniedWithoutExecutingCommand": denied["status"] == "denied" && approval_sentinel.exists(),
         "outboxPausedWhileDisabled": outbox_paused_while_disabled,
-        "outboxResumedAfterReenable": sent_after_resume[7]["chat_id"] == AUTHORIZED_USER,
+        "outboxResumedAfterReenable": sent_after_resume[5]["chat_id"] == AUTHORIZED_USER,
         "allRepliesAndNoticesWentToBoundChat": telegram.sent_messages().iter().all(|message| message["chat_id"] == AUTHORIZED_USER),
         "restartKeptTelegramMessages": restarted_detail["messages"] == messages_before_restart,
         "restartDidNotRepeatProviderOrReply": provider.requests().len() == provider_requests_before_restart && telegram.sent_messages().len() == sent_before_restart,

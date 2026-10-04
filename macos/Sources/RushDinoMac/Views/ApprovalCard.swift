@@ -95,30 +95,3 @@ struct DecisionActions<Leading: View>: View {
         .padding(.top, 12)
     }
 }
-
-/// Pending tool approval in the chat: where the agent asks the operator to trust it.
-struct ApprovalCard: View {
-    let tool: String
-    let arguments: JSONValue
-    let source: String
-    let decide: (Bool) -> Void
-
-    @State private var expanded = false
-
-    var body: some View {
-        DecisionCard(symbol: "hand.raised", title: "Tool request", source: source) {
-            Text(tool)
-                .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
-                .lineLimit(1)
-                .padding(.top, 10)
-            DecisionCode(text: arguments.pretty, expanded: expanded)
-            DecisionDisclosure(expanded: $expanded)
-            DecisionActions {
-                Button("Deny", role: .destructive) { decide(false) }
-                    .buttonStyle(.ghost)
-                Button("Approve") { decide(true) }
-                    .buttonStyle(.primary)
-            }
-        }
-    }
-}

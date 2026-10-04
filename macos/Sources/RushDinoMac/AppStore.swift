@@ -104,13 +104,11 @@ final class AppStore {
     /// Drives the "New Chat" confirmation, from the toolbar or ⌘N.
     var confirmingNewChat = false
     var chatBusy = false
-    /// Server-wide pending approvals, shown inline in the chat.
-    var approvalQueue: [ApprovalQueueItem] = []
+    /// Command approvals waiting on the operator, shown inline in the chat.
     var commandApprovals: [CommandApproval] = []
     var dinoPanelVisible = true
     @ObservationIgnored var decisionsPollingTask: Task<Void, Never>?
 
-    var pendingApprovals: [PendingApproval] = []
     var pendingInputRequests: [InputRequest] = []
     /// Questions answered or skipped this session, kept in the transcript as one line each.
     var answeredQuestions: [AnsweredQuestion] = []
@@ -472,7 +470,6 @@ final class AppStore {
         pendingComposerProjectPrompt = nil
         editedComposerProjectID = nil
         error = nil
-        pendingApprovals = []
         pendingInputRequests = []
         stoppedMessageIDs = []
         messages = []
@@ -601,17 +598,6 @@ final class AppStore {
 
     func dismissPlanError() {
         planError = nil
-    }
-
-    func decideApproval(_ requestId: String, approved: Bool) {
-        guard let socket else { return }
-        Task {
-            do {
-                try await socket.sendApproval(requestId: requestId, approved: approved)
-            } catch {
-                self.error = error.localizedDescription
-            }
-        }
     }
 
     /// Answer a structured input request; `values == nil` cancels it. `answer` is the one-line
@@ -776,14 +762,6 @@ final class AppStore {
                 let message = ChatMessage(role: .tool, content: "", liveStep: step)
                 messages.insert(message, at: streamingIndex ?? messages.endIndex)
             }
-        case .approval(let approval):
-            if !pendingApprovals.contains(where: { $0.requestId == approval.requestId }) {
-                pendingApprovals.append(approval)
-            }
-            Task { await loadDecisions() }
-        case .approvalResolved(let requestId):
-            pendingApprovals.removeAll { $0.requestId == requestId }
-            approvalQueue.removeAll { $0.requestId == requestId }
         case .commandApprovalChanged:
             Task { await loadDecisions() }
         case .commandEvent(let taskId, let cursor):

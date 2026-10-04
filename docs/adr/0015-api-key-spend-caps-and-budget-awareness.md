@@ -15,7 +15,7 @@ Built:
 
 Planned (not built):
 
-- **Estimate before a run.** Before a UI action starts, the server estimates its API-key cost from earlier runs of the same kind in the ledger, or a conservative default. If the estimate exceeds what is left of the day, the action does not start and the operator is asked in Decisions.
+- **Estimate before a run.** Before a UI action starts, the server estimates its API-key cost from earlier runs of the same kind in the ledger, or a conservative default. If the estimate exceeds what is left of the day, the action does not start and the operator is asked in the chat.
 - **Tell the agent.** Each turn of a background session states the remaining budget. Near a threshold (80% of its share) the agent is told to wrap up and return a partial result.
 - **The hard denial stays** as the last guard.
 

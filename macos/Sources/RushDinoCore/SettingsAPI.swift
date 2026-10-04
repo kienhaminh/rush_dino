@@ -32,6 +32,19 @@ public enum ToolSelection: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Whether a coding agent runs without asking or asks in the chat before each tool call.
+public enum CodingAgentPermissions: String, CaseIterable, Identifiable, Sendable {
+    case bypass, ask
+
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .bypass: "Don’t ask"
+        case .ask: "Ask me"
+        }
+    }
+}
+
 /// Top-level secret fields in `credentials.toml`.
 public enum CredentialKey: String, CaseIterable, Identifiable, Sendable {
     case openaiAPIKey = "openai_api_key"
@@ -234,6 +247,12 @@ extension APIClient {
     public func setToolSelection(_ selection: ToolSelection) async throws {
         try await send("PATCH", "/api/config", body: .object([
             "agent": .object(["tool_selection": .string(selection.rawValue)])
+        ]))
+    }
+
+    public func setCodingAgentPermissions(_ mode: CodingAgentPermissions) async throws {
+        try await send("PATCH", "/api/config", body: .object([
+            "coding_agents": .object(["permission_mode": .string(mode.rawValue)])
         ]))
     }
 

@@ -20,10 +20,12 @@ pub trait PermissionHandler: Send + Sync {
     async fn decide(&self, tool: &str, input: &Value) -> std::result::Result<(), String>;
 }
 
+/// Runs the task. With a `permissions` handler the agent asks before each tool call it is not
+/// already allowed; without one it runs without asking.
 pub async fn run(
     probe: &CodingAgentProbe,
     task: &CodingAgentTask,
-    permissions: std::sync::Arc<dyn PermissionHandler>,
+    permissions: Option<std::sync::Arc<dyn PermissionHandler>>,
 ) -> Result<CodingAgentOutcome> {
     let cwd = allowed_cwd(&task.cwd, &probe.home)?;
     let binary = probe.locate(&task.agent).ok_or_else(|| {
