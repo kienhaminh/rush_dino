@@ -596,12 +596,10 @@ impl crate::engine::AgentEngine {
             .await;
         let (response, all_messages, _timing) = result?;
         let _ = forwarder.await;
-        if crate::epoch::history_compacted(&history_ids, &all_messages) {
+        let compacted = crate::epoch::history_compacted(&history_ids, &all_messages);
+        if compacted {
             self.persist_compaction(&conversation_id, &history_ids, &user_msg_id, &all_messages)
                 .await?;
-            if !is_telegram_group {
-                self.rebind_epoch(&conversation_id).await;
-            }
         }
         crate::tracing::scope::within(
             Some(&trace),
@@ -615,6 +613,10 @@ impl crate::engine::AgentEngine {
             ),
         )
         .await?;
+        if epoch_id.is_some() {
+            self.settle_conversation_epoch(&conversation_id, compacted)
+                .await;
+        }
         Ok(response)
     }
 

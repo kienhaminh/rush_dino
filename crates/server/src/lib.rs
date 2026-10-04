@@ -352,10 +352,6 @@ pub async fn build_app_with_state(
             "/api/conversations/:id",
             get(routes::conversations::get_conversation),
         )
-        .route(
-            "/api/conversations/:id/epoch/refresh",
-            post(routes::conversations::refresh_epoch),
-        )
         .route("/api/epochs", get(routes::epochs::list_epochs))
         .route(
             "/api/epochs/retention",

@@ -3,10 +3,7 @@ use serde::Serialize;
 use sqlx::Row;
 use tracing::debug;
 
-use rushdino_agent::{
-    epoch::{EpochRefresh, EpochStatus},
-    InputRequest, RunSnapshot, RunState,
-};
+use rushdino_agent::{epoch::EpochStatus, InputRequest, RunSnapshot, RunState};
 use rushdino_common::{
     models::{Conversation, LOCAL_CONVERSATION_OWNER_ID},
     AppError, Result,
@@ -145,18 +142,6 @@ pub async fn get_conversation(
         active_run,
         epoch,
     }))
-}
-
-/// POST /api/conversations/:id/epoch/refresh — apply pending changes now.
-pub async fn refresh_epoch(
-    Path(id): Path<String>,
-    State(state): State<AppState>,
-) -> Result<Json<EpochRefresh>> {
-    let engine = state.engine()?;
-    engine
-        .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &id)
-        .await?;
-    Ok(Json(engine.refresh_conversation_epoch(&id).await?))
 }
 
 async fn build_latest_metrics(

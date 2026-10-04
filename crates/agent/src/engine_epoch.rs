@@ -5,7 +5,7 @@ use rushdino_common::Result;
 
 use crate::{
     agent_manager::AgentTemplate,
-    epoch::{prompt_snapshot, Epoch, EpochRefresh, EpochSnapshot, EpochStatus, PromptVariant},
+    epoch::{prompt_snapshot, Epoch, EpochSnapshot, EpochStatus, PromptVariant},
     tool_registry::SessionToolContext,
 };
 
@@ -115,29 +115,17 @@ impl crate::engine::AgentEngine {
             .await
     }
 
-    /// Applies pending changes to a conversation now.
-    pub async fn refresh_conversation_epoch(&self, conversation_id: &str) -> Result<EpochRefresh> {
-        self.conversation.get_conversation(conversation_id).await?;
-        let binding = self.epochs.conversation_binding(conversation_id).await?;
-        let variant = binding
-            .as_ref()
-            .map_or(PromptVariant::Operator, |binding| binding.variant);
-        let fresh = self.conversation_snapshot(conversation_id, variant).await;
-        let epoch = self
-            .epochs
-            .rebind_conversation(conversation_id, variant, fresh)
-            .await?;
-        Ok(EpochRefresh {
-            epoch_id: epoch.id,
-            previous_epoch_id: binding.map(|binding| binding.epoch.id),
-            pending_changes: false,
-        })
-    }
-
-    pub(crate) async fn rebind_epoch(&self, conversation_id: &str) {
-        if let Err(error) = self.refresh_conversation_epoch(conversation_id).await {
-            tracing::warn!(conversation_id, "epoch rebind: {error}");
+    /// Records the prompt a turn of the conversation ended with; after compaction the next
+    /// message takes up any change, since the cached history is gone anyway.
+    pub(crate) async fn settle_conversation_epoch(&self, conversation_id: &str, compacted: bool) {
+        if compacted {
+            self.epochs.forget_settled(conversation_id);
+            return;
         }
+        let fresh = self
+            .conversation_snapshot(conversation_id, PromptVariant::Operator)
+            .await;
+        self.epochs.settle(conversation_id, fresh.digest());
     }
 
     pub async fn conversation_epoch_status(&self, conversation_id: &str) -> Result<EpochStatus> {
@@ -151,7 +139,9 @@ impl crate::engine::AgentEngine {
             .conversation_snapshot(conversation_id, binding.variant)
             .await;
         Ok(EpochStatus {
-            pending_changes: fresh.digest() != binding.epoch.digest,
+            pending_changes: !self
+                .epochs
+                .keeps(conversation_id, &binding, binding.variant, &fresh),
             epoch_id: Some(binding.epoch.id),
         })
     }

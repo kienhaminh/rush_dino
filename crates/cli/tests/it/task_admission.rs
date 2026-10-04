@@ -795,17 +795,21 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         "operator without taskId sees only its admissions: {not_own}"
     );
 
-    // Epoch pin (#83): the task keeps its Epoch across a refresh.
+    // Epoch pin (#83): the task keeps its Epoch while the prompt changes under it.
     let pinned = receipt["data"]["pinned"].clone();
     assert!(pinned["epochId"].is_string(), "{pinned}");
     assert!(pinned["catalogHash"].is_string(), "{pinned}");
-    let (status, refreshed) = http
+    let (status, skill) = http
         .post(
-            &format!("/api/conversations/{c1}/epoch/refresh"),
-            &json!({}),
+            "/api/skills",
+            &json!({
+                "name": "admission-probe",
+                "description": "Probe skill that changes the prompt after admission",
+                "instructions": "Probe.",
+            }),
         )
         .await;
-    assert_eq!(status, 200, "{refreshed}");
+    assert_eq!(status, 200, "{skill}");
     let (_, after) = t1_http
         .invoke("exec.task", 1, json!({"mode": "reasoning"}))
         .await;
@@ -816,14 +820,14 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
             &admission(&uuid::Uuid::new_v4().to_string(), quiet.clone()),
         )
         .await;
-    assert_eq!(
-        next["data"]["pinned"]["epochId"], refreshed["epochId"],
-        "{next}"
+    assert_ne!(
+        next["data"]["pinned"]["epochId"], pinned["epochId"],
+        "a task admitted after the edit pins the new prompt: {next}"
     );
     ev.record(
         "A28.epoch",
         "http",
-        json!({"pinned": pinned, "refreshed": refreshed, "next": next["data"]["pinned"]}),
+        json!({"pinned": pinned, "next": next["data"]["pinned"]}),
     );
 
     // Atomic admission limit.

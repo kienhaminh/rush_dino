@@ -130,10 +130,10 @@ pub fn build_engine_deps(
     } = input;
     let usage_store = Arc::new(ServiceUsageStore::new(pool.clone()));
     let jev = jev.map(|client| Arc::new((*client).clone().with_usage_store(usage_store.clone())));
-    let epochs = Arc::new(crate::epoch::EpochStore::new(
-        pool.clone(),
-        crate::epoch::parse_window(&prompt_config.epoch_window),
-    ));
+    let epochs = Arc::new(
+        crate::epoch::EpochStore::new(pool.clone())
+            .with_cache_ttl(std::time::Duration::from_secs(prompt_config.cache_ttl_secs)),
+    );
     let tool_metrics = Arc::new(crate::tool_call_metrics::ToolCallMetricsStore::new(
         pool.clone(),
         jev.clone().filter(|_| config.tool_evaluation),

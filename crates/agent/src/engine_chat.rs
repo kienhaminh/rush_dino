@@ -171,9 +171,8 @@ impl crate::engine::AgentEngine {
         // of IDENTITY.md (written by the agent during the onboarding ritual).
         // This keeps BOOTSTRAP.md injected across the full multi-turn onboarding
         // conversation rather than removing it after just the first response.
-        if self.memory.read_named("IDENTITY.md").is_ok() && self.memory.delete_named("BOOTSTRAP.md")
-        {
-            self.rebind_epoch(conversation_id).await;
+        if self.memory.read_named("IDENTITY.md").is_ok() {
+            self.memory.delete_named("BOOTSTRAP.md");
         }
 
         // Persist compaction: if any previously-saved message ID is absent from
@@ -189,7 +188,6 @@ impl crate::engine::AgentEngine {
             self.conversation
                 .delete_messages_by_ids(conversation_id, &dropped)
                 .await?;
-            self.rebind_epoch(conversation_id).await;
         }
 
         // Save every message that is not already in the DB and not an ephemeral
@@ -238,6 +236,8 @@ impl crate::engine::AgentEngine {
         }
 
         self.persist_usage_metric(conversation_id, &response).await;
+        self.settle_conversation_epoch(conversation_id, !dropped.is_empty())
+            .await;
 
         Ok(response)
     }

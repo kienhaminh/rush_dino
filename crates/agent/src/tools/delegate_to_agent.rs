@@ -555,7 +555,7 @@ mod tests {
             conversation: Arc::new(ConversationManager::new(pool.clone())),
             home_dir: dir.to_owned(),
             safety: crate::safety::test_safety().await,
-            epochs: Arc::new(EpochStore::new(pool, None)),
+            epochs: Arc::new(EpochStore::new(pool)),
         }
     }
 
@@ -618,7 +618,7 @@ mod tests {
             conversation: Arc::new(ConversationManager::new(pool.clone())),
             home_dir: dir.clone(),
             safety: crate::safety::test_safety().await,
-            epochs: Arc::new(EpochStore::new(pool, None)),
+            epochs: Arc::new(EpochStore::new(pool)),
         };
 
         // Set the context to the maximum depth already reached.

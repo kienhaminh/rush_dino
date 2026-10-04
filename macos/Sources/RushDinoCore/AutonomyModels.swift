@@ -311,10 +311,3 @@ public enum PauseReason {
         }
     }
 }
-
-/// `POST /api/conversations/:id/epoch/refresh`.
-public struct EpochRefresh: Decodable, Sendable {
-    public let epochId: String
-    public let previousEpochId: String?
-    public let pendingChanges: Bool
-}

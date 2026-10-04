@@ -313,12 +313,6 @@ public final class APIClient: Sendable {
         return try JSONDecoder().decode(ProjectSummary.self, from: data)
     }
 
-    public func refreshEpoch(conversationID: String) async throws -> EpochRefresh {
-        let path = "/api/conversations/\(Self.pathSegment(conversationID))/epoch/refresh"
-        let data = try await request("POST", path, body: Data("{}".utf8))
-        return try JSONDecoder().decode(EpochRefresh.self, from: data)
-    }
-
     public static func pathSegment(_ value: String) -> String {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
