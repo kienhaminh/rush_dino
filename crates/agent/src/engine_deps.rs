@@ -225,7 +225,7 @@ pub fn build_engine_deps(
         ));
         r.register(CommandTaskGate::wrap(
             LibraryGuard::wrap(
-                FileWriteTool::new(home_c.clone()).with_broker(broker.clone()),
+                FileWriteTool::new(home_c.clone()),
                 library.clone(),
                 home_c.clone(),
             ),
@@ -233,7 +233,7 @@ pub fn build_engine_deps(
         ));
         r.register(CommandTaskGate::wrap(
             LibraryGuard::wrap(
-                FileEditTool::new(home_c.clone()).with_broker(broker.clone()),
+                FileEditTool::new(home_c.clone()),
                 library.clone(),
                 home_c.clone(),
             ),

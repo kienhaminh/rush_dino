@@ -6,7 +6,7 @@ extension InputRequestSpec {
     var choiceField: InputFieldSpec? {
         guard fields.count == 1, let field = fields.first,
               field.type == .select || field.type == .multiselect,
-              field.options.count >= 2, !field.secret else { return nil }
+              field.options.count >= 2 else { return nil }
         return field
     }
 }

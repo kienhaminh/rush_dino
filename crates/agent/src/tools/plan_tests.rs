@@ -34,10 +34,6 @@ impl SystemBroker for MockBroker {
         self.plan_calls.lock().unwrap().push((context, args));
         Ok(json!({"receipt": "receipt-1", "state": "draft"}))
     }
-
-    async fn resolve_secrets(&self, input: String) -> String {
-        input
-    }
 }
 
 fn context(delegation_depth: u8) -> ToolExecutionContext {

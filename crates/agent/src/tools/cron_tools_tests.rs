@@ -71,10 +71,6 @@ impl SystemBroker for MockBroker {
         }
         Ok(json!({"planId":"launched-work", "state":"executing"}))
     }
-
-    async fn resolve_secrets(&self, input: String) -> String {
-        input
-    }
 }
 
 fn execution_context(conversation_id: &str) -> ToolExecutionContext {

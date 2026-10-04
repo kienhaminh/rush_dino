@@ -10,7 +10,6 @@ use crate::mcp_manager::McpManager;
 use crate::middleware::HmacAuthState;
 use crate::runtime_log_store::RuntimeLogStore;
 use crate::runtime_state::{RuntimeState, RuntimeStatus};
-use crate::secret_vault::SharedSecretVault;
 use rushdino_agent::AgentEngine;
 use rushdino_auth::oauth_pkce::PendingOAuthLogin;
 use rushdino_common::{AppConfig, Result};
@@ -97,9 +96,6 @@ pub struct AppState {
     pub pending_oauth: Arc<PendingOAuthStore>,
     /// MCP server manager — manages connections and discovered tools.
     pub mcp_manager: Arc<McpManager>,
-    /// In-memory vault for sensitive values collected via secret input fields.
-    /// Agent receives opaque tokens; real values are resolved server-side before execution.
-    pub secret_vault: SharedSecretVault,
 }
 
 /// All services needed to construct an `AppState`.
@@ -117,7 +113,6 @@ pub struct AppStateConfig {
     pub chat_broadcast: Arc<ChatBroadcastHub>,
     pub pending_oauth: Arc<PendingOAuthStore>,
     pub mcp_manager: Arc<McpManager>,
-    pub secret_vault: SharedSecretVault,
 }
 
 impl AppState {
@@ -138,7 +133,6 @@ impl AppState {
             chat_broadcast: cfg.chat_broadcast,
             pending_oauth: cfg.pending_oauth,
             mcp_manager: cfg.mcp_manager,
-            secret_vault: cfg.secret_vault,
         }
     }
 

@@ -32,9 +32,6 @@ impl SystemBroker for Broker {
     async fn request_user_input(&self, _: InputRequest) -> Result<InputRequestResult> {
         unreachable!()
     }
-    async fn resolve_secrets(&self, input: String) -> String {
-        input
-    }
     async fn generate_antigravity_image(&self, request: ImageGenerationRequest) -> Result<Vec<u8>> {
         rushdino_server::antigravity_images::generate(&self.binary, &self.auth, &request).await
     }

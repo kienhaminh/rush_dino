@@ -101,7 +101,7 @@ impl Tool for ShellExecTool {
         if references_sensitive_file(command) {
             return Err(AppError::Validation(
                 "Access denied: bash commands may not reference credential files. \
-                 Use the `secret_get` tool to obtain a secure token instead."
+                 Enter keys in Settings → API Keys instead."
                     .to_owned(),
             ));
         }
@@ -133,7 +133,6 @@ impl Tool for ShellExecTool {
 
 /// Returns `true` if the command appears to reference a credential file.
 /// This is best-effort — it blocks naive attempts but is not exhaustive.
-/// Agents should use `secret_get` to obtain tokens for credentials.
 pub fn references_sensitive_file(command: &str) -> bool {
     let cmd = command.to_lowercase();
     let sensitive = ["credentials.toml", ".env"];
@@ -214,10 +213,6 @@ mod tests {
 
         async fn request_user_input(&self, _request: InputRequest) -> Result<InputRequestResult> {
             Ok(InputRequestResult::cancelled())
-        }
-
-        async fn resolve_secrets(&self, input: String) -> String {
-            input
         }
     }
 

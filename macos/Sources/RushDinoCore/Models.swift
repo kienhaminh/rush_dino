@@ -212,11 +212,10 @@ public struct InputFieldSpec: Decodable, Identifiable, Hashable, Sendable {
     public let placeholder: String?
     public let defaultValue: JSONValue?
     public let options: [InputFieldOption]
-    public let secret: Bool
     public var id: String { name }
 
     enum CodingKeys: String, CodingKey {
-        case name, label, description, type, required, placeholder, defaultValue, options, secret
+        case name, label, description, type, required, placeholder, defaultValue, options
     }
 
     public init(from decoder: Decoder) throws {
@@ -229,7 +228,6 @@ public struct InputFieldSpec: Decodable, Identifiable, Hashable, Sendable {
         placeholder = try container.decodeIfPresent(String.self, forKey: .placeholder)
         defaultValue = try container.decodeIfPresent(JSONValue.self, forKey: .defaultValue)
         options = try container.decodeIfPresent([InputFieldOption].self, forKey: .options) ?? []
-        secret = try container.decodeIfPresent(Bool.self, forKey: .secret) ?? false
     }
 }
 

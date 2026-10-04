@@ -32,25 +32,9 @@ pub async fn resolve_input_request(
 ) -> Result<Json<InputRequestResponse>> {
     let result = match body.status {
         InputRequestStatus::Submitted => {
-            let mut values = body.values.ok_or_else(|| {
+            let values = body.values.ok_or_else(|| {
                 AppError::Validation("submitted input request requires values".to_owned())
             })?;
-
-            // Replace secret field values with opaque vault tokens so the agent
-            // never sees the raw value — only a `secret://uuid` reference.
-            if let Some(spec) = state.input_gate.get_spec(&request_id).await {
-                if let Some(obj) = values.as_object_mut() {
-                    for field in &spec.fields {
-                        if field.secret {
-                            if let Some(Value::String(raw)) = obj.get(&field.name).cloned() {
-                                let token = state.secret_vault.store(raw).await;
-                                obj.insert(field.name.clone(), Value::String(token));
-                            }
-                        }
-                    }
-                }
-            }
-
             InputRequestResult::submitted(values)
         }
         InputRequestStatus::Cancelled => {

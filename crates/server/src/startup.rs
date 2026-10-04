@@ -15,7 +15,6 @@ use crate::{
     resolve_hmac_auth,
     runtime_log_store::RuntimeLogStore,
     runtime_state::RuntimeState,
-    secret_vault::SharedSecretVault,
     state::{self, AppState, AppStateConfig},
     system_broker::LocalSystemBroker,
 };
@@ -38,7 +37,6 @@ pub(crate) struct ServerServices {
     chat_broadcast: Arc<ChatBroadcastHub>,
     gate: Arc<ApprovalGate>,
     input_gate: Arc<InputRequestGate>,
-    secret_vault: SharedSecretVault,
     pending_oauth: Arc<state::PendingOAuthStore>,
     mcp_manager: Arc<McpManager>,
 }
@@ -59,7 +57,6 @@ impl ServerServices {
         ));
         let gate = ApprovalGate::new();
         let input_gate = InputRequestGate::new();
-        let secret_vault = crate::secret_vault::SecretVault::new();
         let runtime = Arc::new(AgentRuntime::new(pool.clone()));
         let commands = Arc::new(crate::commands::CommandService::new(
             crate::commands::RuntimeFacts {
@@ -108,7 +105,6 @@ impl ServerServices {
                 gate.clone(),
                 input_gate.clone(),
                 runtime.clone(),
-                secret_vault.clone(),
                 orchestration.safety.clone(),
             )
             .with_plan(orchestration.clone())
@@ -145,7 +141,6 @@ impl ServerServices {
             chat_broadcast,
             gate,
             input_gate,
-            secret_vault,
             pending_oauth,
             mcp_manager,
         })
@@ -167,7 +162,6 @@ impl ServerServices {
             chat_broadcast,
             gate,
             input_gate,
-            secret_vault,
             pending_oauth,
             mcp_manager,
         } = self;
@@ -272,7 +266,6 @@ impl ServerServices {
             chat_broadcast,
             pending_oauth,
             mcp_manager: mcp_manager.clone(),
-            secret_vault,
         });
         crate::telegram::spawn(
             state.pool(),

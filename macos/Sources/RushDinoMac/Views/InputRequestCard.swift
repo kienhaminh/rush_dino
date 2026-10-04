@@ -50,11 +50,7 @@ struct InputRequestCard: View {
             }
             switch field.type {
             case .text, .number:
-                if field.secret {
-                    SecureField(field.placeholder ?? "", text: textBinding(field.name))
-                } else {
-                    TextField(field.placeholder ?? "", text: textBinding(field.name))
-                }
+                TextField(field.placeholder ?? "", text: textBinding(field.name))
             case .textarea:
                 TextField(field.placeholder ?? "", text: textBinding(field.name), axis: .vertical)
                     .lineLimit(3...8)

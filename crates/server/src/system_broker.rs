@@ -15,13 +15,11 @@ use rushdino_common::{init, AppError, Result};
 use crate::approval_gate::ApprovalGate;
 use crate::coding_agents::{self, CodingAgentProbe, PermissionHandler};
 use crate::input_request_gate::InputRequestGate;
-use crate::secret_vault::SharedSecretVault;
 
 pub struct LocalSystemBroker {
     approval_gate: Arc<ApprovalGate>,
     input_request_gate: Arc<InputRequestGate>,
     runtime: Arc<AgentRuntime>,
-    secret_vault: SharedSecretVault,
     work: Option<Arc<crate::orchestration::OrchestrationService>>,
     commands: Option<Arc<crate::commands::CommandService>>,
     safety: Arc<rushdino_agent::safety::Safety>,
@@ -35,14 +33,12 @@ impl LocalSystemBroker {
         approval_gate: Arc<ApprovalGate>,
         input_request_gate: Arc<InputRequestGate>,
         runtime: Arc<AgentRuntime>,
-        secret_vault: SharedSecretVault,
         safety: Arc<rushdino_agent::safety::Safety>,
     ) -> Self {
         Self {
             approval_gate,
             input_request_gate,
             runtime,
-            secret_vault,
             work: None,
             commands: None,
             safety,
@@ -319,14 +315,10 @@ impl SystemBroker for LocalSystemBroker {
         self.refuse_command_task(request.run_id.as_deref(), "bash")
             .await?;
         let cwd = resolve_cwd(request.host_cwd.as_deref())?;
-        // Approval check uses the original command (tokens visible, not raw secrets).
         self.ensure_approval(&request, &cwd).await?;
 
-        // Resolve any secret://uuid tokens to their real values before execution.
-        let resolved_command = self.secret_vault.resolve_in_string(&request.command).await;
-
         let mut cmd = Command::new("sh");
-        cmd.args(["-c", &resolved_command]).current_dir(&cwd);
+        cmd.args(["-c", &request.command]).current_dir(&cwd);
 
         let output = tokio::time::timeout(
             std::time::Duration::from_secs(request.timeout_secs),
@@ -407,10 +399,6 @@ impl SystemBroker for LocalSystemBroker {
                 crate::antigravity_images::generate(&binary, &auth, &request).await
             })
             .await
-    }
-
-    async fn resolve_secrets(&self, input: String) -> String {
-        self.secret_vault.resolve_in_string(&input).await
     }
 
     async fn request_user_input(&self, request: InputRequest) -> Result<InputRequestResult> {
@@ -494,8 +482,7 @@ mod tests {
                 .expect("safety should load"),
         );
         let runtime = Arc::new(AgentRuntime::new(pool));
-        let vault = crate::secret_vault::SecretVault::new();
-        let broker = LocalSystemBroker::new(gate.clone(), input_gate, runtime, vault, safety);
+        let broker = LocalSystemBroker::new(gate.clone(), input_gate, runtime, safety);
         let mut rx = gate.register_session("session-1").await;
 
         let approval_task = tokio::spawn(async move {

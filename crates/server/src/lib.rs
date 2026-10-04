@@ -20,7 +20,6 @@ mod provider_runtime;
 pub mod routes;
 mod runtime_log_store;
 mod runtime_state;
-pub mod secret_vault;
 mod startup;
 pub mod state;
 pub mod suite_schedules;
