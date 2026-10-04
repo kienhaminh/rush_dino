@@ -90,7 +90,7 @@ while general local file, execution and action tools remain unavailable there.
 
 In the owner's private chat the assistant runs tools and shell commands without
 asking, so a message from the authorized account can start anything an agent can
-run, except a dangerous shell command, which waits for an answer in the app (ADR 0017). When the assistant needs an answer, it sends a notice to Telegram. Open the
+run, except a dangerous shell command, which Jev blocks or, when Jev cannot answer, waits for an answer in the app (ADR 0017). When the assistant needs an answer, it sends a notice to Telegram. Open the
 chat in the app to respond; each card names its conversation.
 
 ## Channel metrics

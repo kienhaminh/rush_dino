@@ -1,4 +1,5 @@
-//! A dangerous shell command waits for the user's OK, asked in the chat with Main.
+//! A shell command is judged before it runs: by Jev when it answers, else by the detector,
+//! which asks the user in the chat with Main.
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -57,7 +58,7 @@ pub struct Guard {
 }
 
 impl Guard {
-    /// With `jev`, a command the detector passes also gets Jev's opinion, sent with `secrets` redacted.
+    /// With `jev`, every command goes to Jev with `secrets` redacted.
     pub fn new(
         broker: SharedSystemBroker,
         jev: Option<Arc<JevClient>>,
@@ -69,21 +70,19 @@ impl Guard {
         })
     }
 
-    async fn reason(&self, command: &str, workspace: Option<&Path>) -> Option<&'static str> {
-        if let Some(reason) = dangerous(command) {
-            return Some(reason);
-        }
+    /// Jev's chance that `command` does lasting harm; none when it cannot say in time.
+    async fn jev_risk(
+        &self,
+        command: &str,
+        flagged: Option<&str>,
+        workspace: Option<&Path>,
+    ) -> Option<f64> {
         let (client, redactor) = self.jev.as_ref()?;
         let command = redactor.redact(command);
         let workspace = workspace.map(|path| redactor.redact(&path.display().to_string()));
-        match tokio::time::timeout(
-            JEV_BUDGET,
-            client.command_risk(&command, workspace.as_deref()),
-        )
-        .await
-        {
-            Ok(Ok(risk)) if risk >= JEV_RISK => Some(JEV_REASON),
-            Ok(Ok(_)) => None,
+        let risk = client.command_risk(&command, workspace.as_deref(), flagged);
+        match tokio::time::timeout(JEV_BUDGET, risk).await {
+            Ok(Ok(risk)) => Some(risk),
             Ok(Err(error)) => {
                 tracing::warn!(%error, "Jev could not judge a shell command");
                 None
@@ -95,7 +94,8 @@ impl Guard {
         }
     }
 
-    /// Lets a safe command run; asks about a dangerous one. Errors carry what the model is told.
+    /// Jev, when it answers, decides. Without an answer the detector decides: a flagged command
+    /// asks the user, any other runs. Errors carry what the model is told.
     pub async fn authorize(
         &self,
         agent: &str,
@@ -103,7 +103,17 @@ impl Guard {
         command: &str,
         workspace: Option<&Path>,
     ) -> Result<()> {
-        let Some(reason) = self.reason(command, workspace).await else {
+        let flagged = dangerous(command);
+        if let Some(risk) = self.jev_risk(command, flagged, workspace).await {
+            return if risk >= JEV_RISK {
+                Err(AppError::Agent(format!(
+                    "Blocked: this command {JEV_REASON}. Do not run it; use a safer way or tell the user what you need."
+                )))
+            } else {
+                Ok(())
+            };
+        }
+        let Some(reason) = flagged else {
             return Ok(());
         };
         let Some(chat) = chat else {

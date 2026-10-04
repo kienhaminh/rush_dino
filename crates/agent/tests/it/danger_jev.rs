@@ -1,12 +1,13 @@
-//! Jev is a second opinion on shell commands the detector passes.
+//! Jev judges every shell command; the user is asked only when Jev cannot answer.
 //!
 //! Failure modes this guards:
-//! - Jev is asked about a command the detector already flags, so the answer cannot matter and the call costs time;
-//! - a command Jev rates risky runs without asking, or a command Jev rates safe asks anyway;
-//! - Jev down (HTTP 500) or slower than its budget fails or delays the command instead of leaving the detector's verdict;
+//! - a command Jev rates risky runs, or asks the user instead of being blocked with a reason for the model;
+//! - a command Jev rates safe still asks, including one the detector flags (so the user keeps answering false alarms);
+//! - Jev down (HTTP 500) or slower than its budget lets a flagged command run unasked, or fails an unflagged one;
+//! - Jev is not told why the detector flagged a command, or which directory it runs in;
 //! - a credential in the command reaches Jev unredacted;
 //! - the coding agent's `Bash` calls skip Jev, or its other tools are sent to Jev;
-//! - Jev is not told which directory the command runs in, or the request is not a Noul question.
+//! - the request is not a Noul question.
 //!
 //! Writes `danger_jev.json` to `$CARGO_TARGET_TMPDIR`.
 use std::{
@@ -41,7 +42,7 @@ type Seen = Arc<Mutex<Vec<Value>>>;
 async fn jev(State(seen): State<Seen>, Json(request): Json<Value>) -> (StatusCode, Json<Value>) {
     seen.lock().unwrap().push(request.clone());
     let command = request["state"]["command"].as_str().unwrap_or_default();
-    let risk = if command.contains("shutil.rmtree") {
+    let risk = if command.contains("shutil.rmtree") || command.contains("wipe-everything") {
         0.93
     } else {
         0.02
@@ -132,7 +133,7 @@ fn questions(chat: &Chat) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn jev_is_a_second_opinion_on_commands_the_detector_passes() {
+async fn jev_judges_shell_commands_and_the_user_is_asked_only_without_it() {
     let seen = Seen::default();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}/jev", listener.local_addr().unwrap());
@@ -143,7 +144,7 @@ async fn jev_is_a_second_opinion_on_commands_the_detector_passes() {
 
     let chat = Arc::new(Chat {
         asked: Mutex::default(),
-        answers: Mutex::new(vec!["allow", "deny", "allow", "deny"]),
+        answers: Mutex::new(vec!["allow", "deny"]),
     });
     let client = JevClient::with_endpoint("jev-key", endpoint).unwrap();
     let guard = Guard::new(
@@ -161,9 +162,10 @@ async fn jev_is_a_second_opinion_on_commands_the_detector_passes() {
         }
     };
     let jev_calls = || seen.lock().unwrap().len();
+    let ran_it = |command: &str| ran.lock().unwrap().iter().any(|c| c == command);
     let mut outcomes = Vec::new();
 
-    // Safe command: Jev says low, it runs, nobody is asked.
+    // Jev rates it safe: it runs, nobody is asked.
     assert_eq!(run("echo hello".into()).await.unwrap(), "ran");
     assert_eq!(jev_calls(), 1);
     assert!(questions(&chat).is_empty());
@@ -172,44 +174,53 @@ async fn jev_is_a_second_opinion_on_commands_the_detector_passes() {
     assert_eq!(request["questions"]["risky"]["type"], "noul");
     assert_eq!(request["state"]["command"], "echo hello");
     assert_eq!(request["state"]["workspace"], "/work/app");
-    outcomes.push(json!({"command": "echo hello", "jev_asked": true, "user_asked": false}));
+    assert!(request["state"]["flagged"].is_null());
+    outcomes.push(json!({"command": "echo hello", "jev": "safe", "ran": true}));
 
-    // The detector already flags it: the user is asked, Jev is not.
+    // The detector flags it, Jev rates it safe: Jev is told why, and it runs without a question.
     assert_eq!(run("rm -rf build".into()).await.unwrap(), "ran");
-    assert_eq!(jev_calls(), 1, "a flagged command must not be sent to Jev");
+    assert_eq!(jev_calls(), 2);
+    assert_eq!(
+        seen.lock().unwrap()[1]["state"]["flagged"],
+        "deletes files recursively"
+    );
+    assert!(questions(&chat).is_empty());
+    outcomes.push(json!({"command": "rm -rf build", "flagged": true, "jev": "safe", "ran": true}));
+
+    // The detector passes it, Jev rates it risky: blocked with a reason, nobody is asked.
+    let blocked = run(HIDDEN_DELETE.into()).await.unwrap_err().to_string();
+    assert!(blocked.contains("Blocked:"), "{blocked}");
+    assert!(
+        blocked.contains("could do harm that cannot be undone"),
+        "{blocked}"
+    );
+    assert!(!ran_it(HIDDEN_DELETE));
+    assert!(questions(&chat).is_empty());
+    outcomes.push(json!({"command": HIDDEN_DELETE, "jev": "risky", "ran": false}));
+
+    // The detector flags it and Jev rates it risky: blocked as well.
+    let wipe = "rm -rf wipe-everything";
+    assert!(run(wipe.into()).await.is_err());
+    assert!(!ran_it(wipe));
+    assert!(questions(&chat).is_empty());
+    outcomes.push(json!({"command": wipe, "flagged": true, "jev": "risky", "ran": false}));
+
+    // Jev fails (HTTP 500): an unflagged command runs; a flagged one asks the user.
+    assert_eq!(run("echo broken".into()).await.unwrap(), "ran");
+    assert!(questions(&chat).is_empty());
+    assert_eq!(run("rm -rf broken".into()).await.unwrap(), "ran");
     assert_eq!(questions(&chat).len(), 1);
     assert!(questions(&chat)[0].contains("it deletes files recursively"));
-    outcomes.push(json!({"command": "rm -rf build", "jev_asked": false, "user_asked": true}));
+    outcomes.push(json!({"command": "rm -rf broken", "jev": "http 500", "user_asked": true, "decision": "allow"}));
 
-    // The detector passes it, Jev rates it risky: the user is asked, Deny stops it.
-    let denied = run(HIDDEN_DELETE.into()).await.unwrap_err().to_string();
-    assert!(
-        denied.contains("The user did not allow this command."),
-        "{denied}"
-    );
-    assert_eq!(jev_calls(), 2);
-    assert!(questions(&chat)[1].contains("could do harm that cannot be undone"));
-    assert!(questions(&chat)[1].starts_with(HIDDEN_DELETE));
-    assert!(!ran.lock().unwrap().iter().any(|c| c == HIDDEN_DELETE));
-    outcomes.push(json!({"command": HIDDEN_DELETE, "jev_asked": true, "user_asked": true, "decision": "deny"}));
-
-    // Allow runs it.
-    assert_eq!(run(HIDDEN_DELETE.into()).await.unwrap(), "ran");
-    assert!(ran.lock().unwrap().iter().any(|c| c == HIDDEN_DELETE));
-
-    // Jev fails (HTTP 500): the command runs, nobody is asked.
-    let before = questions(&chat).len();
-    assert_eq!(run("echo broken".into()).await.unwrap(), "ran");
-    assert_eq!(questions(&chat).len(), before);
-    outcomes.push(json!({"command": "echo broken", "jev": "http 500", "user_asked": false}));
-
-    // Jev is slower than its budget: the command runs in about the budget, nobody is asked.
+    // Jev is slower than its budget: the detector decides after about the budget.
     let started = Instant::now();
-    assert_eq!(run("echo slow".into()).await.unwrap(), "ran");
+    assert!(run("rm -rf slow".into()).await.is_err());
     let waited = started.elapsed();
     assert!(waited < Duration::from_millis(3200), "waited {waited:?}");
-    assert_eq!(questions(&chat).len(), before);
-    outcomes.push(json!({"command": "echo slow", "jev": "slower than budget", "waited_ms": waited.as_millis() as u64, "user_asked": false}));
+    assert_eq!(questions(&chat).len(), 2);
+    assert!(!ran_it("rm -rf slow"));
+    outcomes.push(json!({"command": "rm -rf slow", "jev": "slower than budget", "waited_ms": waited.as_millis() as u64, "user_asked": true, "decision": "deny"}));
 
     // A credential in the command never reaches Jev.
     assert_eq!(run(format!("echo {SECRET}")).await.unwrap(), "ran");
@@ -234,8 +245,9 @@ async fn jev_is_a_second_opinion_on_commands_the_detector_passes() {
         .decide("Bash", &json!({"command": HIDDEN_DELETE}))
         .await
         .unwrap_err();
-    assert!(refused.contains("did not allow"), "{refused}");
-    outcomes.push(json!({"path": "coding agent Bash", "jev_asked": true, "decision": "deny"}));
+    assert!(refused.contains("Blocked:"), "{refused}");
+    outcomes.push(json!({"path": "coding agent Bash", "jev": "risky", "ran": false}));
+    assert_eq!(questions(&chat).len(), 2);
 
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
     std::fs::write(

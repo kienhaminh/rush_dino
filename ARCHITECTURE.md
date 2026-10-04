@@ -379,11 +379,10 @@ Operators should not need terminal-only knowledge for normal administration.
 
 - The master switch (kill switch) is durable, stops autonomous work and the
   confined execution domains, and can be set from the CLI with the server down.
-- Tool calls and command tasks run without asking. A shell command the system flags as
-  dangerous (a recursive delete, a download piped into a shell, a force push, ...) waits
-  for the user: the question is a card in Main's chat, whichever agent runs it (ADR 0017).
-  A command the detector passes also gets Jev's opinion when a TypeSafe key is set.
-  Agents otherwise ask the user only through `request_user_input` (ADR 0016).
+- Tool calls and command tasks run without asking. When a TypeSafe key is set, Jev
+  judges every shell command: it blocks one that could do lasting harm and lets the rest run.
+  When Jev cannot answer, a command the rule-based detector flags waits for the user in a card in Main's chat
+  (ADR 0017). Agents otherwise ask the user only through `request_user_input` (ADR 0016).
 - Each agent has a tool scope; Main-only tools and tools blocked for Project teams
   are not delegated.
 - Daily USD caps, global and per Project, apply to priced API-key calls (ADR 0015).
