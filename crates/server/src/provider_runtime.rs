@@ -26,8 +26,43 @@ use crate::{
     runtime_state::{RuntimeState, RuntimeStatus},
 };
 
-pub(crate) static OPENAI_OAUTH_REFRESH_LOCK: tokio::sync::Mutex<()> =
-    tokio::sync::Mutex::const_new(());
+/// Held while an OAuth token is refreshed and the credentials are rewritten, for every provider.
+pub(crate) static OAUTH_REFRESH_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// What storing a refreshed token pair did.
+#[derive(Debug, PartialEq, Eq)]
+enum Stored {
+    /// The pair is now stored for the profile.
+    Refreshed,
+    /// The stored refresh token had changed while this refresh ran, so another refresh won and
+    /// its access token is used instead.
+    Adopted(String),
+}
+
+/// Stores `tokens`, got by spending `used_refresh_token`, for `profile_id` in `credentials`.
+fn store_refreshed_tokens(
+    credentials: &mut CredentialsConfig,
+    profile_id: &str,
+    used_refresh_token: &str,
+    tokens: &rushdino_auth::OAuthTokens,
+) -> Result<Stored> {
+    let changed = || AppError::Provider("OAuth credentials changed during refresh".into());
+    let entry = credentials
+        .profiles
+        .get_mut(profile_id)
+        .ok_or_else(changed)?;
+    if entry.refresh_token.as_deref() != Some(used_refresh_token) {
+        return entry
+            .access_token
+            .clone()
+            .map(Stored::Adopted)
+            .ok_or_else(changed);
+    }
+    entry.access_token = Some(tokens.access_token.clone());
+    entry.refresh_token = Some(tokens.refresh_token.clone());
+    entry.token_expires_at = Some(tokens.expires_at);
+    Ok(Stored::Refreshed)
+}
 
 #[derive(Debug)]
 pub struct ResolvedRuntimeProvider {
@@ -685,14 +720,9 @@ async fn resolve_openai_oauth_api_key(
     credentials_path: &Path,
     profile: &ProviderProfile,
 ) -> Result<String> {
-    let _lock = OPENAI_OAUTH_REFRESH_LOCK.lock().await;
+    let _lock = OAUTH_REFRESH_LOCK.lock().await;
     if credentials_path.exists() {
-        let latest = CredentialsConfig::load_from_path(credentials_path)?;
-        if let Some(secret) = latest.profiles.get(&profile.id) {
-            credentials
-                .profiles
-                .insert(profile.id.clone(), secret.clone());
-        }
+        *credentials = CredentialsConfig::load_from_path(credentials_path)?;
     }
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -732,13 +762,16 @@ async fn resolve_openai_oauth_api_key(
                     } else {
                         credentials.clone()
                     };
-                    let entry = latest.profiles.entry(profile.id.clone()).or_default();
-                    entry.access_token = Some(new_tokens.access_token.clone());
-                    entry.refresh_token = Some(new_tokens.refresh_token);
-                    entry.token_expires_at = Some(new_tokens.expires_at);
-                    latest.save_to_path(credentials_path)?;
+                    let stored =
+                        store_refreshed_tokens(&mut latest, &profile.id, &ref_token, &new_tokens)?;
+                    if stored == Stored::Refreshed {
+                        latest.save_to_path(credentials_path)?;
+                    }
                     *credentials = latest;
-                    return Ok(new_tokens.access_token);
+                    return Ok(match stored {
+                        Stored::Refreshed => new_tokens.access_token,
+                        Stored::Adopted(token) => token,
+                    });
                 }
                 Err(err) => {
                     tracing::warn!(
@@ -762,6 +795,10 @@ async fn resolve_anthropic_oauth_api_key(
     credentials_path: &Path,
     profile: &ProviderProfile,
 ) -> Result<String> {
+    let _lock = OAUTH_REFRESH_LOCK.lock().await;
+    if credentials_path.exists() {
+        *credentials = CredentialsConfig::load_from_path(credentials_path)?;
+    }
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -789,15 +826,24 @@ async fn resolve_anthropic_oauth_api_key(
             .map(str::to_owned);
 
         if let Some(ref_token) = refresh_token {
-            let client = reqwest::Client::new();
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(15))
+                .build()
+                .map_err(|_| AppError::Provider("OAuth refresh is unavailable".to_owned()))?;
             match refresh_anthropic_token(&client, &ref_token).await {
                 Ok(new_tokens) => {
-                    let entry = credentials.profiles.entry(profile.id.clone()).or_default();
-                    entry.access_token = Some(new_tokens.access_token.clone());
-                    entry.refresh_token = Some(new_tokens.refresh_token);
-                    entry.token_expires_at = Some(new_tokens.expires_at);
-                    credentials.save_to_path(credentials_path)?;
-                    return Ok(new_tokens.access_token);
+                    if credentials_path.exists() {
+                        *credentials = CredentialsConfig::load_from_path(credentials_path)?;
+                    }
+                    let stored =
+                        store_refreshed_tokens(credentials, &profile.id, &ref_token, &new_tokens)?;
+                    if stored == Stored::Refreshed {
+                        credentials.save_to_path(credentials_path)?;
+                    }
+                    return Ok(match stored {
+                        Stored::Refreshed => new_tokens.access_token,
+                        Stored::Adopted(token) => token,
+                    });
                 }
                 Err(err) => {
                     tracing::warn!(
