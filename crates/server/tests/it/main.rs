@@ -69,6 +69,7 @@ mod prompt_caching_e2e;
 mod prompt_epochs;
 mod provider_errors;
 mod provider_routes;
+mod provider_secrets;
 mod reasoning_persistence;
 mod runtime_clock;
 mod service_metrics;

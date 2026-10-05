@@ -6,7 +6,7 @@ use figment::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::ProfileSecrets;
+use super::{AuthMethod, ProfileSecrets, Provider, ProviderProfile};
 use crate::{error::Result, init};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -26,87 +26,38 @@ pub struct CredentialsConfig {
 }
 
 impl CredentialsConfig {
-    pub fn effective_openai_key(&self) -> Option<&str> {
-        if let Some(key) = self
-            .openai_api_key
-            .as_deref()
-            .map(str::trim)
-            .filter(|k| !k.is_empty())
-        {
-            return Some(key);
-        }
-        for secret in self.profiles.values() {
-            if let Some(key) = secret
-                .api_key
-                .as_deref()
-                .map(str::trim)
-                .filter(|k| !k.is_empty())
-            {
-                if key.starts_with("sk-proj-")
-                    || (key.starts_with("sk-") && !key.starts_with("sk-ant-"))
-                {
-                    return Some(key);
-                }
-            }
-        }
-        None
+    /// The secret `method` uses for `kind`: the top-level API key, else the first matching profile's.
+    pub fn secret_for<'a>(
+        &'a self,
+        profiles: &[ProviderProfile],
+        kind: &Provider,
+        method: &AuthMethod,
+    ) -> Option<&'a str> {
+        let top_level = match (kind, method) {
+            (Provider::OpenAI, AuthMethod::ApiKey) => self.openai_api_key.as_ref(),
+            (Provider::Anthropic, AuthMethod::ApiKey) => self.anthropic_api_key.as_ref(),
+            _ => None,
+        };
+        non_empty(top_level).or_else(|| {
+            profiles
+                .iter()
+                .filter(|profile| profile.provider_kind == *kind && profile.auth_method == *method)
+                .find_map(|profile| {
+                    let secrets = self.profiles.get(&profile.id)?;
+                    non_empty(match method {
+                        AuthMethod::ApiKey => secrets.api_key.as_ref(),
+                        AuthMethod::OAuth => secrets.access_token.as_ref(),
+                        AuthMethod::None => None,
+                    })
+                })
+        })
     }
+}
 
-    pub fn effective_anthropic_key(&self) -> Option<&str> {
-        if let Some(key) = self
-            .anthropic_api_key
-            .as_deref()
-            .map(str::trim)
-            .filter(|k| !k.is_empty())
-        {
-            return Some(key);
-        }
-        for secret in self.profiles.values() {
-            if let Some(key) = secret
-                .api_key
-                .as_deref()
-                .map(str::trim)
-                .filter(|k| !k.is_empty())
-            {
-                if key.starts_with("sk-ant-") {
-                    return Some(key);
-                }
-            }
-        }
-        None
-    }
-
-    pub fn effective_openai_oauth(&self) -> Option<&str> {
-        for secret in self.profiles.values() {
-            if let Some(token) = secret
-                .access_token
-                .as_deref()
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-            {
-                if token.split('.').count() == 3 {
-                    return Some(token);
-                }
-            }
-        }
-        None
-    }
-
-    pub fn effective_anthropic_oauth(&self) -> Option<&str> {
-        for secret in self.profiles.values() {
-            if let Some(token) = secret
-                .access_token
-                .as_deref()
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-            {
-                if token.starts_with("sk-ant-oat") {
-                    return Some(token);
-                }
-            }
-        }
-        None
-    }
+fn non_empty(value: Option<&String>) -> Option<&str> {
+    value
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
 }
 
 impl CredentialsConfig {

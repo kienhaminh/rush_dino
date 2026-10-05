@@ -440,7 +440,9 @@ async fn try_resolve_openai(
     credentials: &mut CredentialsConfig,
     credentials_path: &Path,
 ) -> Result<Option<ResolvedRuntimeProvider>> {
-    if let Some(api_key) = credentials.effective_openai_key() {
+    if let Some(api_key) =
+        credentials.secret_for(&config.profiles, &Provider::OpenAI, &AuthMethod::ApiKey)
+    {
         let model = if !config.openai.model.trim().is_empty() {
             config.openai.model.clone()
         } else {
@@ -482,20 +484,6 @@ async fn try_resolve_openai(
         }
     }
 
-    if let Some(access_token) = credentials.effective_openai_oauth() {
-        return Ok(Some(ResolvedRuntimeProvider {
-            profile_id: "openai".to_owned(),
-            provider_kind: Provider::OpenAI,
-            provider_config: ProviderConfig::OpenAI {
-                auth: OpenAIAuth::Codex {
-                    access_token: access_token.to_owned(),
-                },
-                model: config.openai.model.clone(),
-                base_url: None,
-            },
-        }));
-    }
-
     Ok(None)
 }
 
@@ -504,7 +492,9 @@ async fn try_resolve_anthropic(
     credentials: &mut CredentialsConfig,
     credentials_path: &Path,
 ) -> Result<Option<ResolvedRuntimeProvider>> {
-    if let Some(api_key) = credentials.effective_anthropic_key() {
+    if let Some(api_key) =
+        credentials.secret_for(&config.profiles, &Provider::Anthropic, &AuthMethod::ApiKey)
+    {
         let model = if !config.anthropic.model.trim().is_empty() {
             config.anthropic.model.clone()
         } else {
@@ -545,20 +535,6 @@ async fn try_resolve_anthropic(
                 }));
             }
         }
-    }
-
-    if let Some(access_token) = credentials.effective_anthropic_oauth() {
-        return Ok(Some(ResolvedRuntimeProvider {
-            profile_id: "anthropic".to_owned(),
-            provider_kind: Provider::Anthropic,
-            provider_config: ProviderConfig::Anthropic {
-                auth: AnthropicAuth::OAuth {
-                    access_token: access_token.to_owned(),
-                },
-                model: config.anthropic.model.clone(),
-                base_url: None,
-            },
-        }));
     }
 
     Ok(None)

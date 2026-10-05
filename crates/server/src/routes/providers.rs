@@ -80,12 +80,9 @@ pub async fn list_profiles(State(state): State<AppState>) -> Result<Json<Vec<Pro
     if !profiles
         .iter()
         .any(|profile| profile.provider_kind == Provider::OpenAI)
-        && (credentials
-            .openai_api_key
-            .as_deref()
-            .is_some_and(|key| !key.trim().is_empty())
-            || (config.profiles.is_empty() && credentials.effective_openai_key().is_some())
-            || credentials.effective_openai_oauth().is_some())
+        && credentials
+            .secret_for(&config.profiles, &Provider::OpenAI, &AuthMethod::ApiKey)
+            .is_some()
     {
         profiles.push(ProviderProfile {
             id: "openai".to_owned(),
@@ -100,8 +97,9 @@ pub async fn list_profiles(State(state): State<AppState>) -> Result<Json<Vec<Pro
     if !profiles
         .iter()
         .any(|profile| profile.provider_kind == Provider::Anthropic)
-        && (credentials.effective_anthropic_key().is_some()
-            || credentials.effective_anthropic_oauth().is_some())
+        && credentials
+            .secret_for(&config.profiles, &Provider::Anthropic, &AuthMethod::ApiKey)
+            .is_some()
     {
         profiles.push(ProviderProfile {
             id: "anthropic".to_owned(),
