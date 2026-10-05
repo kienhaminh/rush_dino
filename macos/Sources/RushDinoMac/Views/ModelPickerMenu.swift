@@ -157,12 +157,42 @@ struct ModelPickerMenu: View {
             } label: {
                 HStack {
                     Text(model.displayName)
+                    ModelMetadataBadges(model: model)
                     if store.chatModelChoice == ProviderModelChoice(profileID: profile.id, model: model.id) {
                         Image(systemName: "checkmark")
                     }
                 }
             }
         }
+    }
+}
+
+struct ModelMetadataBadges: View {
+    let model: AvailableModel
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if model.isNewFree {
+                badge("New", text: Theme.accentText, fill: Theme.accentSurface)
+            }
+            if model.isFree {
+                badge("Free", text: Theme.success, fill: Theme.successFill.opacity(0.12))
+            }
+            if model.isStealth {
+                badge("Stealth", text: Theme.textMuted, fill: Theme.fill)
+            }
+        }
+        .fixedSize()
+        .help("New marks free models first detected within seven days. Stealth is a heuristic based on the model namespace or description, not verified model identity.")
+    }
+
+    private func badge(_ title: String, text: Color, fill: Color) -> some View {
+        Text(title)
+            .font(.system(size: 9.5, weight: .semibold))
+            .foregroundStyle(text)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(fill, in: Capsule())
     }
 }
 

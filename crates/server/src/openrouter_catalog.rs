@@ -14,6 +14,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
 
+#[path = "openrouter_discovery.rs"]
+mod discovery;
+use discovery::RemoteCatalog;
+
 const REFRESH_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const RETRY_EVERY: Duration = Duration::from_secs(5 * 60);
 const DEFAULT_BASE_URL: &str = "https://openrouter.ai/api/v1";
@@ -23,6 +27,10 @@ struct Snapshot {
     base_url: String,
     synced_at: i64,
     models: Vec<ModelInfo>,
+    #[serde(default)]
+    discovery_initialized: bool,
+    #[serde(default)]
+    free_history: HashMap<String, i64>,
 }
 
 #[derive(Default)]
@@ -115,7 +123,7 @@ impl OpenRouterCatalog {
             let age = chrono::Utc::now()
                 .timestamp()
                 .saturating_sub(snapshot.synced_at);
-            age >= 0 && age < REFRESH_EVERY.as_secs() as i64
+            snapshot.discovery_initialized && age >= 0 && age < REFRESH_EVERY.as_secs() as i64
         });
         let retry_pending = status
             .attempted_at
@@ -137,11 +145,26 @@ impl OpenRouterCatalog {
         }
         status.attempted_at = Some(Instant::now());
         match self.fetch(&base).await {
-            Ok(models) => {
+            Ok(mut models) => {
+                let now = chrono::Utc::now().timestamp();
+                let mut history = cached
+                    .as_ref()
+                    .map(|snapshot| snapshot.free_history.clone())
+                    .unwrap_or_default();
+                discovery::annotate(
+                    &mut models,
+                    &mut history,
+                    cached
+                        .as_ref()
+                        .is_some_and(|snapshot| snapshot.discovery_initialized),
+                    now,
+                );
                 let snapshot = Snapshot {
                     base_url: base.clone(),
-                    synced_at: chrono::Utc::now().timestamp(),
+                    synced_at: now,
                     models: models.clone(),
+                    discovery_initialized: true,
+                    free_history: history,
                 };
                 let path = cache_path(&self.data_dir, &base);
                 let persist = async {
@@ -211,60 +234,8 @@ impl OpenRouterCatalog {
             .json()
             .await
             .map_err(|_| AppError::Provider("Invalid OpenRouter model catalog response".into()))?;
-        let mut models: Vec<_> = catalog
-            .data
-            .into_iter()
-            .filter(|model| {
-                !model.id.trim().is_empty()
-                    && !model.id.contains(char::is_whitespace)
-                    && model.architecture.as_ref().is_none_or(|architecture| {
-                        architecture
-                            .output_modalities
-                            .iter()
-                            .any(|modality| modality == "text")
-                    })
-            })
-            .map(|model| ModelInfo {
-                id: model.id,
-                name: model.name,
-                description: model.description,
-                context_window: model.context_length,
-                is_reasoning: Some(model.supported_parameters.iter().any(|parameter| {
-                    matches!(parameter.as_str(), "reasoning" | "reasoning_effort")
-                })),
-            })
-            .collect();
-        models.sort_by(|left, right| left.id.cmp(&right.id));
-        models.dedup_by(|left, right| left.id == right.id);
-        if models.is_empty() {
-            return Err(AppError::Provider(
-                "OpenRouter returned an empty text model catalog".into(),
-            ));
-        }
-        Ok(models)
+        catalog.into_models()
     }
-}
-
-#[derive(Deserialize)]
-struct RemoteCatalog {
-    data: Vec<RemoteModel>,
-}
-
-#[derive(Deserialize)]
-struct RemoteModel {
-    id: String,
-    name: Option<String>,
-    description: Option<String>,
-    context_length: Option<u32>,
-    #[serde(default)]
-    supported_parameters: Vec<String>,
-    architecture: Option<Architecture>,
-}
-
-#[derive(Deserialize)]
-struct Architecture {
-    #[serde(default)]
-    output_modalities: Vec<String>,
 }
 
 pub(crate) fn spawn_sync(catalog: &Arc<OpenRouterCatalog>, config_path: PathBuf) {

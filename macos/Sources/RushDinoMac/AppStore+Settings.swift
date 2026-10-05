@@ -104,6 +104,48 @@ extension AppStore {
         availableModels = catalogs
     }
 
+    func refreshOpenRouterCatalogsWhileVisible() async {
+        while !Task.isCancelled {
+            do {
+                try await Task.sleep(for: .seconds(60))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled,
+                  selection == .settings,
+                  settingsSection == .providers else { return }
+            await refreshOpenRouterCatalogs()
+        }
+    }
+
+    private func refreshOpenRouterCatalogs() async {
+        guard let api,
+              selection == .settings,
+              settingsSection == .providers else { return }
+        let requestID = profilesRequestID
+        let openRouterProfiles = profiles.filter { $0.providerKind == ProviderKind.openrouter.rawValue }
+        guard !openRouterProfiles.isEmpty else { return }
+
+        var catalogs: [String: [AvailableModel]] = [:]
+        await withTaskGroup(of: (String, [AvailableModel]?).self) { group in
+            for profile in openRouterProfiles {
+                group.addTask {
+                    (profile.id, try? await api.profileModelInfos(id: profile.id))
+                }
+            }
+            for await (id, models) in group {
+                if let models { catalogs[id] = models }
+            }
+        }
+        guard !Task.isCancelled,
+              profilesRequestID == requestID,
+              selection == .settings,
+              settingsSection == .providers else { return }
+        var merged = availableModels
+        for (id, models) in catalogs { merged[id] = models }
+        availableModels = merged
+    }
+
     private static func initialChatProfile(
         _ profiles: [ProviderProfileSummary],
         credentials: JSONValue?,

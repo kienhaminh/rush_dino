@@ -198,6 +198,7 @@ struct SettingsView: View {
                         } label: {
                             HStack {
                                 Text(model.displayName)
+                                ModelMetadataBadges(model: model)
                                 if store.backgroundModelChoice == ProviderModelChoice(profileID: profile.id, model: model.id) {
                                     Image(systemName: "checkmark")
                                 }

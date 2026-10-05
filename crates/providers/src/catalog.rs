@@ -10,6 +10,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Most capable model for complex reasoning and coding".into()),
             context_window: Some(1_050_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "gpt-6-sol".into(),
@@ -17,6 +18,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("GPT-6 model for complex coding and agentic workflows".into()),
             context_window: Some(1_050_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "gpt-6-luna".into(),
@@ -24,6 +26,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Most efficient GPT-6 model for high-volume tasks".into()),
             context_window: Some(1_050_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         // --- GPT-5.6 family ---
         ModelInfo {
@@ -32,6 +35,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Flagship model for complex professional work".into()),
             context_window: Some(1_050_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "gpt-5.6-terra".into(),
@@ -39,6 +43,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Balanced intelligence and cost".into()),
             context_window: Some(1_050_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "gpt-5.6-luna".into(),
@@ -46,6 +51,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Cost-sensitive, high-volume workloads".into()),
             context_window: Some(1_050_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "gpt-5.6-cyber".into(),
@@ -55,6 +61,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             ),
             context_window: Some(1_050_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         // --- GPT-5.5 family ---
         ModelInfo {
@@ -63,6 +70,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Flagship model for coding and professional work".into()),
             context_window: Some(1_050_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "gpt-5.5-pro".into(),
@@ -70,6 +78,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Professional model for coding and professional work".into()),
             context_window: Some(1_050_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         // --- GPT-5.4 family ---
         ModelInfo {
@@ -78,6 +87,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Extended-context frontier reasoning model".into()),
             context_window: Some(1_050_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "gpt-5.4".into(),
@@ -85,6 +95,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Frontier reasoning model".into()),
             context_window: Some(272_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "gpt-5.4-mini".into(),
@@ -92,6 +103,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Fast frontier reasoning model".into()),
             context_window: Some(400_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "gpt-5.4-nano".into(),
@@ -99,6 +111,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Lightweight frontier reasoning model".into()),
             context_window: Some(400_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         // --- GPT-5.x family ---
         ModelInfo {
@@ -107,6 +120,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Strong reasoning model".into()),
             context_window: Some(400_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "gpt-5.2-pro".into(),
@@ -114,6 +128,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Pro-tier reasoning model".into()),
             context_window: Some(400_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "gpt-5.1".into(),
@@ -121,6 +136,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Solid general-purpose reasoning model".into()),
             context_window: Some(400_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         // --- GPT-5 family ---
         ModelInfo {
@@ -129,6 +145,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Flagship reasoning model".into()),
             context_window: Some(400_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "gpt-5-pro".into(),
@@ -136,6 +153,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Professional reasoning model".into()),
             context_window: Some(400_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "gpt-5-mini".into(),
@@ -143,6 +161,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Lightweight flagship reasoning model".into()),
             context_window: Some(400_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "gpt-5-nano".into(),
@@ -150,6 +169,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Smallest flagship reasoning model".into()),
             context_window: Some(400_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         // --- GPT-4.1 family ---
         ModelInfo {
@@ -158,6 +178,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Large-context non-reasoning model".into()),
             context_window: Some(1_047_576),
             is_reasoning: Some(false),
+            openrouter: None,
         },
         ModelInfo {
             id: "gpt-4.1-mini".into(),
@@ -165,6 +186,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Fast, efficient non-reasoning model".into()),
             context_window: Some(1_047_576),
             is_reasoning: Some(false),
+            openrouter: None,
         },
         ModelInfo {
             id: "gpt-4.1-nano".into(),
@@ -172,6 +194,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Cheapest non-reasoning model".into()),
             context_window: Some(1_047_576),
             is_reasoning: Some(false),
+            openrouter: None,
         },
         // --- o-series reasoning ---
         ModelInfo {
@@ -180,6 +203,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Compact reasoning model".into()),
             context_window: Some(200_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "o3".into(),
@@ -187,6 +211,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Strong reasoning model".into()),
             context_window: Some(200_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "o3-pro".into(),
@@ -194,6 +219,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Pro-tier reasoning model".into()),
             context_window: Some(200_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "o3-mini".into(),
@@ -201,6 +227,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Fast reasoning model for coding/math".into()),
             context_window: Some(200_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         // --- Legacy ---
         ModelInfo {
@@ -209,6 +236,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Omni model (Legacy)".into()),
             context_window: Some(128_000),
             is_reasoning: Some(false),
+            openrouter: None,
         },
         ModelInfo {
             id: "gpt-4o-mini".into(),
@@ -216,6 +244,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Small omni model (Legacy)".into()),
             context_window: Some(128_000),
             is_reasoning: Some(false),
+            openrouter: None,
         },
         ModelInfo {
             id: "o1".into(),
@@ -223,6 +252,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             description: Some("Reasoning model (Legacy)".into()),
             context_window: Some(200_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
     ]
 }
@@ -236,6 +266,7 @@ fn openai_codex_only_models() -> Vec<ModelInfo> {
             description: Some("Codex model — requires Codex (OAuth) authentication".into()),
             context_window: Some(1_050_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "gpt-5.3-codex".into(),
@@ -243,6 +274,7 @@ fn openai_codex_only_models() -> Vec<ModelInfo> {
             description: Some("Codex model — requires Codex (OAuth) authentication".into()),
             context_window: Some(400_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "gpt-5.3-codex-spark".into(),
@@ -252,6 +284,7 @@ fn openai_codex_only_models() -> Vec<ModelInfo> {
             ),
             context_window: Some(128_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "gpt-5.2-codex".into(),
@@ -259,6 +292,7 @@ fn openai_codex_only_models() -> Vec<ModelInfo> {
             description: Some("Codex model — requires Codex (OAuth) authentication".into()),
             context_window: Some(400_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "gpt-5.1-codex".into(),
@@ -266,6 +300,7 @@ fn openai_codex_only_models() -> Vec<ModelInfo> {
             description: Some("Codex model — requires Codex (OAuth) authentication".into()),
             context_window: Some(400_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "gpt-5.1-codex-max".into(),
@@ -275,6 +310,7 @@ fn openai_codex_only_models() -> Vec<ModelInfo> {
             ),
             context_window: Some(400_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "gpt-5.1-codex-mini".into(),
@@ -282,6 +318,7 @@ fn openai_codex_only_models() -> Vec<ModelInfo> {
             description: Some("Compact Codex model — requires Codex (OAuth) authentication".into()),
             context_window: Some(400_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "gpt-5-codex".into(),
@@ -289,6 +326,7 @@ fn openai_codex_only_models() -> Vec<ModelInfo> {
             description: Some("Codex model — requires Codex (OAuth) authentication".into()),
             context_window: Some(400_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
     ]
 }
@@ -302,6 +340,7 @@ fn anthropic_models() -> Vec<ModelInfo> {
             description: Some("Demanding reasoning and long-horizon agentic work".into()),
             context_window: Some(1_000_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "claude-opus-5-5".into(),
@@ -309,6 +348,7 @@ fn anthropic_models() -> Vec<ModelInfo> {
             description: Some("Long-running agentic coding and knowledge work".into()),
             context_window: Some(1_000_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "claude-sonnet-5".into(),
@@ -316,6 +356,7 @@ fn anthropic_models() -> Vec<ModelInfo> {
             description: Some("Best combination of speed and intelligence".into()),
             context_window: Some(1_000_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         // --- Claude 4.6 family ---
         ModelInfo {
@@ -324,6 +365,7 @@ fn anthropic_models() -> Vec<ModelInfo> {
             description: Some("Flagship Claude model for complex reasoning and tool use".into()),
             context_window: Some(1_000_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "claude-sonnet-4-6".into(),
@@ -331,6 +373,7 @@ fn anthropic_models() -> Vec<ModelInfo> {
             description: Some("High-intelligence model for fast, strong reasoning".into()),
             context_window: Some(1_000_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         // --- Claude 4.5 family ---
         ModelInfo {
@@ -339,6 +382,7 @@ fn anthropic_models() -> Vec<ModelInfo> {
             description: Some("Powerful reasoning model with extended thinking".into()),
             context_window: Some(200_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "claude-sonnet-4-5-20250514".into(),
@@ -346,6 +390,7 @@ fn anthropic_models() -> Vec<ModelInfo> {
             description: Some("Balanced intelligence and speed with extended thinking".into()),
             context_window: Some(200_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "claude-haiku-4-5-20251001".into(),
@@ -353,6 +398,7 @@ fn anthropic_models() -> Vec<ModelInfo> {
             description: Some("Fast, cost-effective model for lightweight tasks".into()),
             context_window: Some(200_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         // --- Legacy ---
         ModelInfo {
@@ -361,6 +407,7 @@ fn anthropic_models() -> Vec<ModelInfo> {
             description: Some("Extended thinking model with hybrid reasoning (Legacy)".into()),
             context_window: Some(200_000),
             is_reasoning: Some(true),
+            openrouter: None,
         },
         ModelInfo {
             id: "claude-3-5-sonnet-20241022".into(),
@@ -368,6 +415,7 @@ fn anthropic_models() -> Vec<ModelInfo> {
             description: Some("High-intelligence model (Legacy 2024 version)".into()),
             context_window: Some(200_000),
             is_reasoning: Some(false),
+            openrouter: None,
         },
         ModelInfo {
             id: "claude-3-5-haiku-20241022".into(),
@@ -375,6 +423,7 @@ fn anthropic_models() -> Vec<ModelInfo> {
             description: Some("Fastest, most cost-effective model".into()),
             context_window: Some(200_000),
             is_reasoning: Some(false),
+            openrouter: None,
         },
         ModelInfo {
             id: "claude-3-opus-20240229".into(),
@@ -382,6 +431,7 @@ fn anthropic_models() -> Vec<ModelInfo> {
             description: Some("Powerful model for highly complex tasks".into()),
             context_window: Some(200_000),
             is_reasoning: Some(false),
+            openrouter: None,
         },
     ]
 }
