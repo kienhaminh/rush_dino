@@ -30,7 +30,10 @@ pub async fn refresh_access_token(client: &Client, refresh_token: &str) -> Resul
     ];
 
     let res = client
-        .post(TOKEN_URL)
+        .post(super::token_url(
+            "RUSHDINO_OPENAI_OAUTH_TOKEN_URL",
+            TOKEN_URL,
+        ))
         .form(&params)
         .send()
         .await
@@ -74,7 +77,10 @@ pub async fn exchange_code(client: &Client, code: &str, verifier: &str) -> Resul
     ];
 
     let res = client
-        .post(TOKEN_URL)
+        .post(super::token_url(
+            "RUSHDINO_OPENAI_OAUTH_TOKEN_URL",
+            TOKEN_URL,
+        ))
         .form(&params)
         .send()
         .await

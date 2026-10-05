@@ -47,6 +47,7 @@ mod metrics_compare;
 mod model_routing;
 mod model_switch_context;
 mod model_tiers;
+mod oauth_refresh;
 mod openrouter;
 mod openrouter_discovery;
 mod openrouter_oauth;

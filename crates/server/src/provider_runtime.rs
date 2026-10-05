@@ -11,6 +11,7 @@ use rushdino_auth::{refresh_access_token, refresh_anthropic_token};
 use rushdino_common::jev::JevClient;
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    provider_failure::{ProviderErrorKind, ProviderFailure},
     service_usage::ServiceUsageStore,
     AppConfig, AppError, CredentialsConfig, Result,
 };
@@ -325,8 +326,9 @@ pub async fn resolve_chat_provider(
     credentials: &mut CredentialsConfig,
     credentials_path: &Path,
 ) -> Result<ResolvedRuntimeProvider> {
+    let mut first_error = None;
     if let Some(choice) = &config.background_model {
-        if let Ok(resolved) = resolve_selected_provider(
+        match resolve_selected_provider(
             config,
             credentials,
             credentials_path,
@@ -335,14 +337,14 @@ pub async fn resolve_chat_provider(
         )
         .await
         {
-            return Ok(resolved);
+            Ok(resolved) => return Ok(resolved),
+            Err(err) => first_error = Some(err),
         }
     }
     for profile in &config.profiles {
-        if let Ok(resolved) =
-            resolve_profile_provider(config, credentials, credentials_path, &profile.id).await
-        {
-            return Ok(resolved);
+        match resolve_profile_provider(config, credentials, credentials_path, &profile.id).await {
+            Ok(resolved) => return Ok(resolved),
+            Err(err) => first_error = first_error.or(Some(err)),
         }
     }
     if let Some(resolved) = try_resolve_openai(config, credentials, credentials_path).await? {
@@ -351,7 +353,7 @@ pub async fn resolve_chat_provider(
     if let Some(resolved) = try_resolve_anthropic(config, credentials, credentials_path).await? {
         return Ok(resolved);
     }
-    Err(AppError::Provider("Connect a provider to start".to_owned()))
+    Err(first_error.unwrap_or_else(|| AppError::Provider("Connect a provider to start".to_owned())))
 }
 
 pub async fn resolve_selected_provider(
@@ -698,11 +700,8 @@ async fn resolve_openai_oauth_api_key(
                     });
                 }
                 Err(err) => {
-                    tracing::warn!(
-                        "OAuth token refresh failed for profile '{}': {err}; falling back to cached access token",
-                        profile.id
-                    );
-                    return Ok(token);
+                    tracing::warn!("OAuth refresh failed for profile '{}': {err}", profile.id);
+                    return Err(sign_in_again(profile));
                 }
             }
         }
@@ -770,11 +769,8 @@ async fn resolve_anthropic_oauth_api_key(
                     });
                 }
                 Err(err) => {
-                    tracing::warn!(
-                        "Anthropic OAuth token refresh failed for profile '{}': {err}; falling back to cached access token",
-                        profile.id
-                    );
-                    return Ok(token);
+                    tracing::warn!("OAuth refresh failed for profile '{}': {err}", profile.id);
+                    return Err(sign_in_again(profile));
                 }
             }
         }
@@ -784,6 +780,17 @@ async fn resolve_anthropic_oauth_api_key(
         "provider '{}' is connected with Anthropic OAuth but no valid credentials were found — please log in again",
         profile.id
     )))
+}
+
+fn sign_in_again(profile: &ProviderProfile) -> AppError {
+    AppError::ProviderFailed(ProviderFailure {
+        kind: ProviderErrorKind::Rejected,
+        http_status: Some(401),
+        message: format!(
+            "the sign-in for '{}' has expired. Sign in again in Settings → Providers.",
+            profile.name
+        ),
+    })
 }
 
 fn normalize_ollama_base_url(base_url: Option<&str>) -> String {

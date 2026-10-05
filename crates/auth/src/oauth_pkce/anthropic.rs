@@ -64,7 +64,10 @@ pub fn extract_anthropic_code(input: &str, verifier: &str) -> Result<String> {
 
 async fn post_token_request(client: &Client, body: serde_json::Value) -> Result<OAuthTokens> {
     let res = client
-        .post(TOKEN_URL)
+        .post(super::token_url(
+            "RUSHDINO_ANTHROPIC_OAUTH_TOKEN_URL",
+            TOKEN_URL,
+        ))
         // Anthropic token endpoint requires JSON body, not form-encoded (unlike standard OAuth 2.0)
         .json(&body)
         .send()

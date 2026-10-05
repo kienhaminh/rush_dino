@@ -62,6 +62,13 @@ pub fn parse_redirect_input(input: &str) -> RedirectInput {
     }
 }
 
+fn token_url(override_var: &str, default: &str) -> String {
+    std::env::var(override_var)
+        .ok()
+        .filter(|url| !url.trim().is_empty())
+        .unwrap_or_else(|| default.to_owned())
+}
+
 pub fn build_authorize_url(challenge: &str, state: &str) -> String {
     let mut url = url::Url::parse(AUTHORIZE_URL).expect("static URL is valid");
     url.query_pairs_mut()
