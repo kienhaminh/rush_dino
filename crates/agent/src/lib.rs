@@ -63,9 +63,11 @@ pub mod system_broker;
 pub mod system_prompt;
 pub mod team_ops;
 pub mod tool_call_metrics;
+mod tool_dispatch;
 pub mod tool_registry;
 pub mod tools;
 pub mod tracing;
+mod usage_accounting;
 pub mod usage_metrics_store;
 pub mod workspace_fork;
 

@@ -11,10 +11,11 @@ use rushdino_providers::{
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use super::{accumulate_usage, estimate_turn_usage, StreamingEvent};
+use super::StreamingEvent;
 use crate::{
     context::estimate_tokens,
     tracing::{LlmCall, TraceContext},
+    usage_accounting::{accumulate_usage, estimate_turn_usage},
 };
 
 /// How a model reply reaches the caller: whole, or streamed as it is generated.
