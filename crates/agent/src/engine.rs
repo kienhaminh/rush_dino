@@ -450,6 +450,58 @@ impl AgentEngine {
         );
         Some((resolved.model, effort))
     }
+
+    pub fn trace_store(&self) -> &Arc<crate::tracing::TraceStore> {
+        &self.tracer
+    }
+
+    pub fn trace_identity(&self) -> crate::tracing::ModelIdentity {
+        crate::tracing::ModelIdentity {
+            provider: self.provider_name.clone(),
+            model: self.provider.model().to_owned(),
+            auth_method: match self.auth_method {
+                rushdino_common::config::AuthMethod::ApiKey => "apikey",
+                rushdino_common::config::AuthMethod::OAuth => "oauth",
+                rushdino_common::config::AuthMethod::None => "none",
+            }
+            .to_owned(),
+        }
+    }
+
+    pub fn config(&self) -> &crate::engine::AgentConfig {
+        &self.config
+    }
+
+    /// Effective thinking level: override if set, otherwise static config.
+    pub fn effective_thinking_level(&self) -> ThinkingLevel {
+        self.thinking_level_override
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .unwrap_or_else(|| self.config.thinking_level.clone())
+    }
+
+    /// Replace the override Arc with an externally-managed shared one.
+    /// Call immediately after construction to link the engine to RuntimeState.
+    pub fn set_thinking_level_override_arc(&mut self, arc: Arc<RwLock<Option<ThinkingLevel>>>) {
+        self.thinking_level_override = arc;
+    }
+
+    pub fn memory(&self) -> &MemoryManager {
+        &self.memory
+    }
+
+    pub fn skill_manager(&self) -> &crate::skill_manager::SkillManager {
+        &self.skill_manager
+    }
+
+    pub fn tool_registry(&self) -> &ToolRegistry {
+        &self.tool_registry
+    }
+
+    pub fn session_ctx(&self) -> &SessionToolContext {
+        &self.session_ctx
+    }
 }
 
 impl Drop for AgentEngine {
