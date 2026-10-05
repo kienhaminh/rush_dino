@@ -28,6 +28,7 @@ pub mod metrics_prompt_cache;
 pub mod metrics_services;
 pub mod metrics_subscriptions;
 pub mod metrics_tool_quality;
+pub mod openrouter_oauth;
 pub mod project_limits;
 pub mod projects;
 pub mod promotions;

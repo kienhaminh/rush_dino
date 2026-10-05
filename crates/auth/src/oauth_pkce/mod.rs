@@ -2,6 +2,7 @@ mod pkce;
 mod token;
 
 pub mod anthropic;
+pub mod openrouter;
 
 use std::collections::HashMap;
 

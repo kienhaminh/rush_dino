@@ -4,6 +4,7 @@ import SwiftUI
 struct OpenRouterProfilesSection: View {
     @Bindable var store: AppStore
     @State private var showingAddProfile = false
+    @State private var showingOpenRouterSignIn = false
     @State private var profileToRemove: ProviderProfileSummary?
     @State private var syncResults: [String: ProviderCatalogSync] = [:]
     @State private var syncingProfiles: Set<String> = []
@@ -20,11 +21,13 @@ struct OpenRouterProfilesSection: View {
             if profiles.isEmpty {
                 SettingsRow(
                     label: "OpenRouter profile",
-                    detail: "Connect an OpenRouter API key to use models from its catalog.",
+                    detail: "Sign in with OpenRouter or add an API key to use models from its catalog.",
                     status: StatusLine(dot: .idle, text: "Not configured")
                 ) {
-                    Button("Add profile…") { showingAddProfile = true }
+                    Button("Sign in with OpenRouter") { showingOpenRouterSignIn = true }
                         .buttonStyle(.settings(.tint))
+                    Button("Add profile…") { showingAddProfile = true }
+                        .buttonStyle(.settings(.soft))
                 }
             } else {
                 ForEach(profiles) { profile in
@@ -32,6 +35,9 @@ struct OpenRouterProfilesSection: View {
                     newFreeModels(profile)
                 }
                 SettingsRow(label: "Add another profile") {
+                    Button("Sign in…") { showingOpenRouterSignIn = true }
+                        .buttonStyle(.settings(.soft))
+                        .accessibilityLabel("Sign in with OpenRouter")
                     Button("Add profile…") { showingAddProfile = true }
                         .buttonStyle(.settings(.soft))
                 }
@@ -39,6 +45,9 @@ struct OpenRouterProfilesSection: View {
         }
         .sheet(isPresented: $showingAddProfile) {
             OpenRouterProfileSheet(store: store)
+        }
+        .sheet(isPresented: $showingOpenRouterSignIn) {
+            OpenRouterSignInSheet(store: store)
         }
         .confirmationDialog(
             "Remove \(profileToRemove?.name ?? "OpenRouter profile")?",

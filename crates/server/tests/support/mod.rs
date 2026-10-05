@@ -74,6 +74,19 @@ pub async fn build_test_app_with_state(
     .expect("build app")
 }
 
+pub async fn build_test_app_with_openrouter_oauth_endpoint(
+    home: &Path,
+    config: AppConfig,
+    credentials: CredentialsConfig,
+    endpoint: &str,
+) -> (axum::Router, rushdino_server::AppState) {
+    let (app, state) = build_test_app_with_state(home, config, credentials).await;
+    state
+        .set_openrouter_oauth_endpoint_for_tests(endpoint)
+        .await;
+    (app, state)
+}
+
 pub async fn build_test_app(
     home: &Path,
     config: AppConfig,
