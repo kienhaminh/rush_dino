@@ -56,7 +56,7 @@ base_url = "http://127.0.0.1:{provider.server_port}/v1"
 [security]
 hmac_auth_enabled = true
 ''');(home/'credentials.toml').write_text('api_secret = "'+secret.hex()+'"\n')
-env={k:v for k,v in os.environ.items() if not k.startswith(('RUSHDINO_','RUSH_DINO_'))};env.update(RUSHDINO_HOME=str(home),RUSHDINO_BACKGROUND='1')
+env={k:v for k,v in os.environ.items() if not k.startswith(('RUSHDINO_','RUSH_DINO_'))};env.update(RUSHDINO_HOME=str(home))
 log=open(home/'server.log','wb');process=subprocess.Popen([str(pathlib.Path(__file__).resolve().parents[1]/'target/debug/rushdino-server')],env=env,stdout=log,stderr=log)
 def auth(path,method='GET',body=b''):
  ts=str(int(time.time()));nonce=secrets.token_hex(16);canonical=':'.join([ts,nonce,method,path,hashlib.sha256(body).hexdigest()]);sig=base64.urlsafe_b64encode(hmac.new(secret,canonical.encode(),hashlib.sha256).digest()).decode().rstrip('=');return f'HMAC-SHA256 {ts}.{nonce}.{sig}'
