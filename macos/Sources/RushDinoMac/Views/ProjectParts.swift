@@ -1,4 +1,3 @@
-import RushDinoCore
 import SwiftUI
 
 enum ProjectTab: String, CaseIterable, Identifiable {
@@ -73,12 +72,6 @@ struct PageSectionHeader<Trailing: View>: View {
         }
         .frame(minHeight: 24)
         .accessibilityAddTraits(.isHeader)
-    }
-}
-
-extension PageSectionHeader where Trailing == EmptyView {
-    init(_ title: String, count: Int? = nil, note: String? = nil) {
-        self.init(title: title, count: count, note: note) { EmptyView() }
     }
 }
 

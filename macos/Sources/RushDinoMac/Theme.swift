@@ -68,7 +68,6 @@ enum Theme {
     /// Readable column width for the transcript and composer.
     static let column: CGFloat = 768
     /// Max width of a user message bubble inside the column.
-    static let turnWidth: CGFloat = 672
 }
 
 extension Color {

@@ -30,7 +30,7 @@ struct ProjectWorkspaceView: View {
 
             if let project {
                 header(project)
-                tabs(project)
+                tabs
                 content(project)
             } else if store.projectDetailLoading {
                 DinoLoader()
@@ -187,7 +187,7 @@ struct ProjectWorkspaceView: View {
         .foregroundStyle(Theme.textSubtle)
     }
 
-    private func tabs(_ project: ProjectSummary) -> some View {
+    private var tabs: some View {
         VStack(spacing: 0) {
             ProjectTabBar(selection: $tab, counts: [.plans: plans.count])
                 .padding(.horizontal, 24)

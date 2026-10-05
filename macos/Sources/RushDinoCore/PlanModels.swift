@@ -77,12 +77,6 @@ public struct PlanSpecRef: Codable, Hashable, Sendable {
     public var revision: Int
     public var outOfScope: [String]
 
-    public init(slug: String, revision: Int, outOfScope: [String] = []) {
-        self.slug = slug
-        self.revision = revision
-        self.outOfScope = outOfScope
-    }
-
     enum CodingKeys: String, CodingKey {
         case slug, revision, outOfScope
     }

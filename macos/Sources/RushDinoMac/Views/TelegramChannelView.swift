@@ -22,7 +22,6 @@ struct TelegramChannelView: View {
     @State private var refreshGeneration = 0
     @State private var activeRequestID: UUID?
     @State private var didApplyPreviewSection = false
-    @State private var metricColumnCount = 3
 
     private var timezoneOffsetMinutes: Int { TimeZone.current.secondsFromGMT() / 60 }
     private var currentQuery: TelegramMetricsQuery {

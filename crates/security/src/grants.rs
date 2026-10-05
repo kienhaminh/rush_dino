@@ -28,10 +28,6 @@ impl Grant {
     pub fn holds(&self, capability: &str) -> bool {
         self.capabilities.contains(capability)
     }
-
-    pub fn capabilities(&self) -> impl Iterator<Item = &str> {
-        self.capabilities.iter().map(String::as_str)
-    }
 }
 
 pub struct TaskCredential {
