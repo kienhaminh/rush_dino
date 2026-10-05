@@ -42,7 +42,7 @@ Không nên sao chép nguyên mọi giả định. `sanitizeEvidence` bỏ kiể
 Các điểm mã nguồn đã đối chiếu:
 
 - [SpanRecord](../../crates/agent/src/tracing/types.rs), [TraceStore](../../crates/agent/src/tracing/store.rs).
-- [Issue schema](../../crates/common/migrations/20260928060003_issues.sql), [spec drift producer](../../crates/server/src/orchestration/plan_specs.rs).
+- [Issue schema](../../crates/common/migrations/20261005151817_specs.sql), [spec drift producer](../../crates/server/src/orchestration/plan_specs.rs).
 - [EpochSnapshot](../../crates/agent/src/epoch/mod.rs), [project pins at Epoch](../../crates/agent/src/engine_epoch.rs).
 - [SkillManager](../../crates/agent/src/skill_manager.rs), [prompt composition](../../crates/agent/src/system_prompt.rs).
 - [VariantSpec / PromptOverrides](../../crates/agent/src/experiments/mod.rs), [Trial home](../../crates/agent/src/experiments/trial_home.rs), [Trial execution](../../crates/agent/src/engine_trials.rs).
