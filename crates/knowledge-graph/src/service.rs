@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use rushdino_common::digest::sha256_hex;
+use rushdino_common::text::truncate_chars;
 use serde_json::json;
 use sqlx::SqlitePool;
 
@@ -72,8 +73,8 @@ impl KnowledgeGraphService {
             return Ok(stats);
         }
 
-        let clipped = truncate_text(trimmed, self.config.max_extraction_chars as usize);
-        let hash = sha256_hex(&clipped);
+        let clipped = truncate_chars(trimmed, self.config.max_extraction_chars as usize);
+        let hash = sha256_hex(clipped);
 
         let (source_id, changed) = self
             .repository
@@ -86,7 +87,7 @@ impl KnowledgeGraphService {
         }
 
         if let Some(jev) = &self.jev {
-            match jev.has_durable_fact(&clipped).await {
+            match jev.has_durable_fact(clipped).await {
                 Ok(false) => {
                     stats.skipped = 1;
                     return Ok(stats);
@@ -105,7 +106,7 @@ impl KnowledgeGraphService {
         let triples = extract_triples(
             &self.provider,
             self.chat_hook.as_ref(),
-            &clipped,
+            clipped,
             self.config.max_extraction_chars as usize,
         )
         .await;
@@ -234,11 +235,4 @@ fn format_fact(fact: &GraphFact) -> String {
             fact.evidence[0]
         )
     }
-}
-
-fn truncate_text(input: &str, max_chars: usize) -> String {
-    if input.chars().count() <= max_chars {
-        return input.to_owned();
-    }
-    input.chars().take(max_chars).collect::<String>()
 }

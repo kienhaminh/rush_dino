@@ -302,12 +302,11 @@ async fn read_tail(mut stderr: impl AsyncRead + Unpin) -> String {
 }
 
 fn truncate(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
+    let cut = rushdino_common::text::truncate_chars(text, max_chars);
+    if cut.len() == text.len() {
         return text.to_owned();
     }
-    let mut out: String = text.chars().take(max_chars).collect();
-    out.push_str(" …(truncated)");
-    out
+    format!("{cut} …(truncated)")
 }
 
 /// Kills the agent and every process it started when the run ends or is aborted.

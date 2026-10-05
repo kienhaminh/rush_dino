@@ -6,7 +6,6 @@ use rushdino_providers::types::ToolDefinition;
 use crate::{
     engine::AgentConfig,
     memory::MemoryManager,
-    memory_bootstrap::clamp_to_char_boundary,
     skill_manager::SkillManager,
     system_prompt::{build_prompt_layers, PromptLayers, SkillEntry, SystemPromptParams},
     tool_registry::SessionToolContext,
@@ -40,7 +39,7 @@ pub fn title_from(input: &str) -> &str {
     if input.len() <= 60 {
         return input;
     }
-    &input[..clamp_to_char_boundary(input, 60)]
+    &input[..input.floor_char_boundary(60)]
 }
 
 /// Derive a human-readable title from a structured session ID.

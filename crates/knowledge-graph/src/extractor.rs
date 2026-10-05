@@ -23,11 +23,7 @@ pub async fn extract_triples(
     if trimmed.is_empty() {
         return Ok(Vec::new());
     }
-    let clipped_owned = if trimmed.chars().count() > max_chars {
-        trimmed.chars().take(max_chars).collect::<String>()
-    } else {
-        trimmed.to_owned()
-    };
+    let clipped_owned = rushdino_common::text::truncate_chars(trimmed, max_chars).to_owned();
 
     let request = ChatRequest {
         messages: vec![

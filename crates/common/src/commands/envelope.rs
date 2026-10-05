@@ -216,8 +216,7 @@ impl CommandError {
     pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         let mut message: String = message.into();
         if message.len() > 512 {
-            let cut = (0..=512).rev().find(|i| message.is_char_boundary(*i));
-            message.truncate(cut.unwrap_or(0));
+            message.truncate(message.floor_char_boundary(512));
         }
         Self {
             code,
