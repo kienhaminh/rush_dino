@@ -5,6 +5,7 @@ use rushdino_common::{
     AppError, Result, RichContent,
 };
 use rushdino_providers::{
+    estimate_tokens,
     types::{ChatChunk, ChatRequest, ChatResponse, Usage},
     Provider,
 };
@@ -13,7 +14,6 @@ use uuid::Uuid;
 
 use super::StreamingEvent;
 use crate::{
-    context::estimate_tokens,
     tracing::{LlmCall, TraceContext},
     usage_accounting::{accumulate_usage, estimate_turn_usage},
 };

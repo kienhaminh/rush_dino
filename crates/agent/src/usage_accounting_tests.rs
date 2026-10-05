@@ -8,7 +8,7 @@ use super::{accumulate_usage, estimate_turn_usage};
 
 #[test]
 fn context_token_estimate_is_sum_of_message_char_counts_divided_by_4() {
-    use crate::context::estimate_tokens;
+    use rushdino_providers::estimate_tokens;
 
     let messages = [
         Message {

@@ -26,10 +26,6 @@ pub struct PinnedInputs {
     pub specs: Vec<PinnedSpec>,
 }
 
-pub fn estimate_tokens(text: &str) -> usize {
-    text.chars().count().div_ceil(4)
-}
-
 fn changed_sections(spec: &PinnedSpec) -> Vec<String> {
     let Some(previous) = &spec.previous else {
         return Vec::new();
@@ -115,7 +111,7 @@ pub fn workflow(managed: &Path, linked: &[String]) -> String {
 }
 
 pub fn check_cap(rendered: &str) -> Result<()> {
-    let tokens = estimate_tokens(rendered);
+    let tokens = rushdino_providers::estimate_tokens(rendered);
     if tokens > PINNED_TOKEN_CAP {
         return Err(AppError::Conflict(format!(
             "Pinned Documents would take about {tokens} tokens, over the {PINNED_TOKEN_CAP} token \

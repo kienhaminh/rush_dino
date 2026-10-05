@@ -15,6 +15,11 @@ pub use openai::completions::CompletionsProvider;
 pub use openai::OpenAIHybridProvider;
 pub use tier::{ModelTier, ResolvedModel};
 
+/// Rough token count used wherever no tokenizer runs: a quarter of the characters, at least one.
+pub fn estimate_tokens(text: &str) -> usize {
+    (text.chars().count() / 4).max(1)
+}
+
 /// Backward-compat alias — other crates import `rushdino_providers::Provider`.
 pub type Provider = ProviderService;
 

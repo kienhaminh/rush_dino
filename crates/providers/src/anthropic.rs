@@ -382,10 +382,6 @@ fn sanitize_surrogates(s: &str) -> String {
         .collect()
 }
 
-fn estimate_tokens(s: &str) -> usize {
-    (s.chars().count() / 4).max(1)
-}
-
 fn to_anthropic_body(request: ChatRequest, model: String, stream: bool, is_oauth: bool) -> Value {
     let mut breakpoints_count = 0;
 
@@ -444,7 +440,7 @@ fn to_anthropic_body(request: ChatRequest, model: String, stream: bool, is_oauth
         } else {
             format!("{pending}\n\n{layer}")
         };
-        if estimate_tokens(&combined) >= min_cacheable {
+        if crate::estimate_tokens(&combined) >= min_cacheable {
             merged_layers.push(combined);
             pending.clear();
         } else {
@@ -457,7 +453,7 @@ fn to_anthropic_body(request: ChatRequest, model: String, stream: bool, is_oauth
 
     let breakpoint_idx = merged_layers
         .iter()
-        .rposition(|l| estimate_tokens(l) >= min_cacheable)
+        .rposition(|l| crate::estimate_tokens(l) >= min_cacheable)
         .or_else(|| {
             if system_has_breakpoint && !merged_layers.is_empty() {
                 Some(merged_layers.len() - 1)

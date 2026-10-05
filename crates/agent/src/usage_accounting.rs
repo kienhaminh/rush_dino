@@ -1,7 +1,7 @@
 use rushdino_common::models::{Message, ToolCall};
 use rushdino_providers::types::Usage;
 
-use crate::context::estimate_tokens;
+use rushdino_providers::estimate_tokens;
 
 pub(crate) fn accumulate_usage(total: &mut Option<Usage>, usage: &Usage) {
     let context_tokens = Some(usage.prompt_tokens.saturating_add(usage.completion_tokens));

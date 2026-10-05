@@ -16,7 +16,7 @@ use rushdino_providers::{
     Provider,
 };
 
-use crate::context::estimate_tokens;
+use rushdino_providers::estimate_tokens;
 
 /// Maximum output tokens for the compaction LLM call.
 const SUMMARY_MAX_TOKENS: u32 = 2048;

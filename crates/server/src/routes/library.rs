@@ -36,7 +36,7 @@ pub async fn list(Path(id): Path<String>, State(state): State<AppState>) -> Resu
     let pinned = rushdino_agent::library::pins::render(&pins.inputs(&id).await?);
     Ok(Json(json!({
         "items": pins.list(&id).await?,
-        "estimatedTokens": rushdino_agent::library::pins::estimate_tokens(&pinned),
+        "estimatedTokens": rushdino_providers::estimate_tokens(&pinned),
         "capTokens": rushdino_agent::library::pins::PINNED_TOKEN_CAP,
     })))
 }

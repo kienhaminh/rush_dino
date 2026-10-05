@@ -1,4 +1,5 @@
 use rushdino_common::models::{Message, Role};
+use rushdino_providers::estimate_tokens;
 
 pub(crate) fn completed_tool_history(messages: &[Message]) -> Vec<Message> {
     let results: std::collections::HashMap<&str, &Message> = messages
@@ -29,10 +30,6 @@ pub(crate) fn completed_tool_history(messages: &[Message]) -> Vec<Message> {
         }
     }
     context
-}
-
-pub fn estimate_tokens(text: &str) -> usize {
-    (text.chars().count() / 4).max(1)
 }
 
 /// Group messages into atomic blocks that must be kept or dropped together.

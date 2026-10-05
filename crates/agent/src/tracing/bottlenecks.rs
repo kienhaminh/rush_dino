@@ -337,7 +337,7 @@ async fn epoch_skill_entries(
         let entries = layers
             .skill_index()
             .into_iter()
-            .map(|(name, line)| (name, crate::context::estimate_tokens(&line) as i64))
+            .map(|(name, line)| (name, rushdino_providers::estimate_tokens(&line) as i64))
             .collect();
         out.insert(id.to_owned(), entries);
     }
