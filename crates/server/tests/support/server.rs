@@ -57,7 +57,7 @@ pub async fn start_server_without_sandbox_exec(
     port: u16,
     secret: &str,
 ) -> ServerProcess {
-    let mut command = tokio::process::Command::new("/usr/bin/sandbox-exec");
+    let mut command = tokio::process::Command::new(rushdino_security::confinement::SANDBOX_EXEC);
     command.args([
         "-p",
         "(version 1)(allow default)(deny process-exec* (literal \"/usr/bin/sandbox-exec\"))",
