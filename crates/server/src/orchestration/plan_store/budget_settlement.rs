@@ -1,6 +1,7 @@
 //! Resolve held resources only from trusted completion/no-launch evidence.
 use super::{
-    budget_accounting::*, events, now, stamp, BudgetReservation, ReservationSettlement, StoreError,
+    budget_accounting::*, events, now_rfc3339_millis, BudgetReservation, ReservationSettlement,
+    StoreError,
 };
 use serde_json::json;
 use sqlx::{Row, Sqlite, Transaction};
@@ -93,7 +94,7 @@ pub(super) async fn settle_tx(
         }
     };
 
-    let updated_at = stamp(now());
+    let updated_at = now_rfc3339_millis();
     sqlx::query(
         "UPDATE work_budget_ledger \
          SET status = ?, launched = ?, actual_tokens = ?, actual_cost_micro_usd = ?, \

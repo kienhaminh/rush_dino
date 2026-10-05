@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{Sqlite, Transaction};
 
-use super::{budget_accounting::parse_date, events, now, stamp, StoreError};
+use super::{budget_accounting::parse_date, events, now_rfc3339_millis, stamp, StoreError};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -107,7 +107,7 @@ async fn set_state(
     state: &str,
     reason: &str,
 ) -> Result<(), StoreError> {
-    let at = now();
+    let at = chrono::Utc::now();
     if state == "waiting_for_input" && is_paused_reason(reason) {
         sqlx::query("UPDATE works SET state=?,reason=?,paused_at=COALESCE(paused_at,?) WHERE owner_id=? AND work_id=?")
             .bind(state)
@@ -150,7 +150,7 @@ async fn set_state(
         work,
         "workflow_state",
         &serde_json::json!({"state":state,"reason":reason,"revisionId":revision}),
-        &stamp(now()),
+        &now_rfc3339_millis(),
     )
     .await?;
     Ok(())

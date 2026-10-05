@@ -9,7 +9,7 @@ use std::{
     sync::Arc,
 };
 
-use chrono::{SecondsFormat, Utc};
+use chrono::Utc;
 use rushdino_common::{
     commands::{CommandError, CommandRequest, CommandResult, ErrorCode},
     config::CommandsConfig,
@@ -220,8 +220,9 @@ impl ArtifactStore {
             .map_err(store_error)?;
         let id = format!("art_{}", uuid::Uuid::new_v4().simple());
         let created = now();
-        let expires = (Utc::now() + chrono::Duration::days(i64::from(self.retention_days)))
-            .to_rfc3339_opts(SecondsFormat::Millis, true);
+        let expires = rushdino_common::time::rfc3339_millis(
+            Utc::now() + chrono::Duration::days(i64::from(self.retention_days)),
+        );
         let mut tx = self
             .pool
             .begin_with("BEGIN IMMEDIATE")

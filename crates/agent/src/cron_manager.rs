@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
-use rushdino_common::{AppError, Result};
+use rushdino_common::{time::parse_rfc3339, AppError, Result};
 
 use crate::cron_expr::CronExpr;
 
@@ -861,12 +861,6 @@ fn parse_run_status(value: &str) -> Result<CronRunStatus> {
             "invalid cron run status: {value}"
         ))),
     }
-}
-
-fn parse_rfc3339(value: &str) -> Result<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value)
-        .map(|dt| dt.with_timezone(&Utc))
-        .map_err(|e| AppError::Validation(format!("invalid timestamp {value}: {e}")))
 }
 
 fn json_err(error: serde_json::Error) -> AppError {

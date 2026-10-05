@@ -23,7 +23,7 @@ impl PlanStore {
             let cursor: i64 = row.get("cursor");
             let conversation: String = row.get("conversation_id");
             let message = format!("plan-result-{work}-{cursor}");
-            let at = stamp(now());
+            let at = now_rfc3339_millis();
             let mut content = format!(
                 "[Plan: {}](rushdino://plans/{work})\nStatus: {state} — {}",
                 row.get::<Option<String>, _>("objective")

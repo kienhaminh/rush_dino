@@ -68,7 +68,7 @@ pub(super) async fn close_killed_tx(
     attempt: &str,
     node: &str,
 ) -> Result<(), StoreError> {
-    let at = stamp(now());
+    let at = now_rfc3339_millis();
     let changed = sqlx::query("UPDATE workflow_attempts SET status='failed',error=?,completed_at=? WHERE attempt_id=? AND owner_id=? AND status='running'")
         .bind(KILLED)
         .bind(&at)

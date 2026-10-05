@@ -1,7 +1,4 @@
-use std::{
-    path::Path,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{path::Path, time::Duration};
 
 use reqwest::Client;
 use rushdino_common::{
@@ -76,10 +73,7 @@ pub async fn valid_access_token(
         .and_then(|secrets| non_empty(secrets.access_token.as_deref()))
         .ok_or_else(|| not_signed_in(profile))?
         .to_owned();
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
+    let now = rushdino_common::time::unix_secs() as i64;
     if secrets
         .and_then(|secrets| secrets.token_expires_at)
         .is_none_or(|expires_at| expires_at > now)

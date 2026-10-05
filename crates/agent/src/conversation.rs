@@ -316,7 +316,7 @@ impl ConversationManager {
 
         let archived_at = row
             .try_get::<Option<String>, _>("archived_at")?
-            .map(|value| crate::conversation_mapper::parse_ts(value.as_str()))
+            .map(|value| rushdino_common::time::parse_rfc3339(value.as_str()))
             .transpose()?;
         let conversation = map_conversation(row)?;
 

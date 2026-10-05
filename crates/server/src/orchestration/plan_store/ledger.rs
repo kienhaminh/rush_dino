@@ -1,6 +1,7 @@
 //! Admit idempotent reservations against the Plan's immutable limits.
 use super::{
-    budget_accounting::*, events, now, stamp, BudgetReservation, ReservationRequest, StoreError,
+    budget_accounting::*, events, now_rfc3339_millis, stamp, BudgetReservation, ReservationRequest,
+    StoreError,
 };
 use rushdino_common::PilotBudget;
 use serde_json::json;
@@ -59,7 +60,7 @@ pub(super) async fn reserve_tx(
     ) {
         return Err(StoreError::conflict("work_terminal"));
     }
-    if reservation_deadline <= now() || plan_deadline <= now() {
+    if reservation_deadline <= chrono::Utc::now() || plan_deadline <= chrono::Utc::now() {
         return Err(StoreError::budget("deadline_expired"));
     }
 
@@ -110,7 +111,7 @@ pub(super) async fn reserve_tx(
         }
     }
 
-    let created_at = stamp(now());
+    let created_at = now_rfc3339_millis();
     let deadline_at = stamp(reservation_deadline);
     sqlx::query(
         "INSERT INTO work_budget_ledger \

@@ -1,5 +1,3 @@
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use reqwest::Client;
 use serde::Deserialize;
 
@@ -55,10 +53,7 @@ pub async fn refresh_access_token(client: &Client, refresh_token: &str) -> Resul
         .await
         .map_err(|e| AppError::Provider(format!("token refresh parse error: {e}")))?;
 
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
+    let now = rushdino_common::time::unix_secs() as i64;
 
     Ok(OAuthTokens {
         access_token: token.access_token,
@@ -102,10 +97,7 @@ pub async fn exchange_code(client: &Client, code: &str, verifier: &str) -> Resul
         .await
         .map_err(|e| AppError::Provider(format!("token parse error: {e}")))?;
 
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
+    let now = rushdino_common::time::unix_secs() as i64;
 
     Ok(OAuthTokens {
         access_token: token.access_token,
