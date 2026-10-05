@@ -2255,7 +2255,6 @@ dependencies = [
  "rand 0.9.2",
  "reqwest",
  "rushdino-agent",
- "rushdino-auth",
  "rushdino-common",
  "rushdino-security",
  "rushdino-server",

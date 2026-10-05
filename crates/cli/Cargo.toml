@@ -27,7 +27,6 @@ uuid.workspace = true
 rushdino-agent = { path = "../agent" }
 rushdino-common = { path = "../common" }
 rushdino-server = { path = "../server" }
-rushdino-auth = { path = "../auth" }
 rushdino-security = { path = "../security" }
 rushdino-supervisor = { path = "../supervisor" }
 rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }

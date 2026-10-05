@@ -62,17 +62,6 @@ pub fn parse_redirect_input(input: &str) -> RedirectInput {
     }
 }
 
-pub fn is_remote() -> bool {
-    if std::env::var("SSH_TTY").is_ok() || std::env::var("SSH_CONNECTION").is_ok() {
-        return true;
-    }
-    #[cfg(target_os = "linux")]
-    if std::env::var("DISPLAY").is_err() && std::env::var("WAYLAND_DISPLAY").is_err() {
-        return true;
-    }
-    false
-}
-
 pub fn build_authorize_url(challenge: &str, state: &str) -> String {
     let mut url = url::Url::parse(AUTHORIZE_URL).expect("static URL is valid");
     url.query_pairs_mut()
