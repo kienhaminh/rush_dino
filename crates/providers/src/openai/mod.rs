@@ -1,5 +1,7 @@
 pub mod codex_responses;
 pub mod completions;
+mod completions_body;
+mod completions_stream;
 pub mod responses;
 pub mod responses_shared;
 
