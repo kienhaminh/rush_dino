@@ -9,14 +9,14 @@ use rushdino_security::workspace_fs::{
 };
 use serde_json::{json, Value};
 
-use super::workspace_git::{blob_oid, Repo};
+use crate::commands::workspace::git::{blob_oid, Repo};
 
-pub(super) const MAX_ENTRIES: usize = 20_000;
+pub(crate) const MAX_ENTRIES: usize = 20_000;
 const MAX_TOTAL_BYTES: u64 = 1 << 30;
 const BINARY_SNIFF: usize = 8000;
 
 #[derive(Clone)]
-pub(super) struct FileState {
+pub(crate) struct FileState {
     pub mode: u32,
     pub digest: String,
     pub oid: String,
@@ -25,20 +25,20 @@ pub(super) struct FileState {
 }
 
 #[derive(Clone)]
-pub(super) enum Now {
+pub(crate) enum Now {
     File(FileState),
     Unsupported(&'static str),
 }
 
 #[derive(Clone)]
-pub(super) struct Base {
+pub(crate) struct Base {
     pub mode: u32,
     pub digest: Option<String>,
     pub oid: Option<String>,
     pub size: u64,
 }
 
-pub(super) struct Change {
+pub(crate) struct Change {
     pub path: String,
     pub kind: &'static str,
     pub base: Option<Base>,
@@ -58,7 +58,7 @@ impl Change {
     }
 }
 
-pub(super) struct Scan {
+pub(crate) struct Scan {
     pub head: Option<String>,
     pub branch: Option<String>,
     pub base: BTreeMap<String, Base>,
@@ -66,7 +66,7 @@ pub(super) struct Scan {
     pub excluded: Vec<(String, &'static str)>,
 }
 
-pub(super) fn git_mode(mode: u32) -> &'static str {
+pub(crate) fn git_mode(mode: u32) -> &'static str {
     if mode & 0o111 != 0 {
         "100755"
     } else {
@@ -74,11 +74,11 @@ pub(super) fn git_mode(mode: u32) -> &'static str {
     }
 }
 
-pub(super) fn is_binary(bytes: &[u8]) -> bool {
+pub(crate) fn is_binary(bytes: &[u8]) -> bool {
     bytes[..bytes.len().min(BINARY_SNIFF)].contains(&0) || std::str::from_utf8(bytes).is_err()
 }
 
-pub(super) fn limit(message: &str) -> CommandError {
+pub(crate) fn limit(message: &str) -> CommandError {
     CommandError::new(ErrorCode::LimitExceeded, message.to_owned()).with_details(json!({
         "maxEntries": MAX_ENTRIES,
         "maxTotalBytes": MAX_TOTAL_BYTES,
@@ -87,12 +87,12 @@ pub(super) fn limit(message: &str) -> CommandError {
 }
 
 fn io_failed(error: FsError) -> CommandError {
-    super::files::fs_error(error)
+    crate::commands::files::fs_error(error)
 }
 
 /// Tracks bytes read so a scan stays bounded.
 #[derive(Default)]
-pub(super) struct Budget {
+pub(crate) struct Budget {
     read: u64,
 }
 
@@ -108,7 +108,7 @@ impl Budget {
 
 /// The file at `path` now, `None` when absent. Links, special files,
 /// protected and oversize paths are unsupported and never read.
-pub(super) fn current(
+pub(crate) fn current(
     root: &WorkspaceRoot,
     path: &str,
     oid_len: usize,
@@ -162,7 +162,7 @@ pub(super) fn current(
 
 /// HEAD and the current files a project folder's repository tracks or
 /// would add; ignored files are outside the snapshot.
-pub(super) fn scan_git(root: &WorkspaceRoot, repo: &Repo) -> Result<Scan, CommandError> {
+pub(crate) fn scan_git(root: &WorkspaceRoot, repo: &Repo) -> Result<Scan, CommandError> {
     let head = repo.head()?;
     let branch = repo.branch()?;
     let oid_len = head.as_ref().map_or(40, String::len);
@@ -250,7 +250,7 @@ pub(super) fn scan_git(root: &WorkspaceRoot, repo: &Repo) -> Result<Scan, Comman
 }
 
 /// Every visible entry under an isolated root.
-pub(super) fn scan_tree(
+pub(crate) fn scan_tree(
     root: &WorkspaceRoot,
     base: BTreeMap<String, Base>,
 ) -> Result<Scan, CommandError> {
@@ -281,7 +281,7 @@ pub(super) fn scan_tree(
 }
 
 /// Paths whose current state differs from the base, sorted.
-pub(super) fn compare(scan: &Scan) -> Vec<Change> {
+pub(crate) fn compare(scan: &Scan) -> Vec<Change> {
     let paths: BTreeSet<&String> = scan.base.keys().chain(scan.now.keys()).collect();
     let mut changes = Vec::new();
     for path in paths {
@@ -320,7 +320,7 @@ pub(super) fn compare(scan: &Scan) -> Vec<Change> {
 }
 
 /// A content identity for the compared state.
-pub(super) fn identity(anchor: &Value, changes: &[Change]) -> String {
+pub(crate) fn identity(anchor: &Value, changes: &[Change]) -> String {
     let listed: Vec<Value> = changes
         .iter()
         .map(|c| {
@@ -340,7 +340,7 @@ pub(super) fn identity(anchor: &Value, changes: &[Change]) -> String {
 }
 
 /// Base digests for changed paths whose base is a HEAD blob.
-pub(super) fn fill_head_digests(
+pub(crate) fn fill_head_digests(
     repo: &Repo,
     changes: &mut [Change],
 ) -> Result<Vec<Option<Vec<u8>>>, CommandError> {
@@ -365,7 +365,7 @@ pub(super) fn fill_head_digests(
     Ok(out)
 }
 
-pub(super) fn change_json(change: &Change) -> Value {
+pub(crate) fn change_json(change: &Change) -> Value {
     let (digest, size, mode, binary) = match &change.now {
         Some(Now::File(file)) => (
             json!(file.digest),

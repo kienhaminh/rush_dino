@@ -3,6 +3,8 @@
 //! task with a runtime-assigned request ID, and records each child before
 //! and after admission. The outcome `execution.get` reports is built from
 //! these records, not from what the script chose to return.
+pub(super) mod commands;
+
 use std::sync::Arc;
 
 use rushdino_common::commands::{CommandError, CommandResult, ErrorCode, PROTOCOL_VERSION};
@@ -12,7 +14,7 @@ use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 
 use super::{
     channel::{read_frame, write_frame, Origin},
-    tasks::now,
+    task::now,
     CommandService,
 };
 

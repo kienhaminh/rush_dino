@@ -5,7 +5,8 @@ use std::{sync::Arc, time::Duration};
 
 use sqlx::Row;
 
-use super::{process::reason, tasks::passed, CommandService};
+use super::reason;
+use crate::commands::{task::passed, CommandService};
 
 const SWEEP: Duration = Duration::from_millis(250);
 
@@ -27,7 +28,7 @@ impl CommandService {
 
     /// Checks live executions against their task, grant, deadlines and the
     /// kill switch; engaging the switch wakes it at once.
-    pub(super) fn start_stop_sweeper(self: &Arc<Self>) {
+    pub(crate) fn start_stop_sweeper(self: &Arc<Self>) {
         let service = self.clone();
         let mut engaged = self.runtime.kill_switch.subscribe();
         tokio::spawn(async move {

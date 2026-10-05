@@ -10,11 +10,11 @@ use serde_json::{json, Value};
 
 use super::{copies_root, store_error};
 use crate::commands::{
-    artifact_store::{Encoding, NewArtifact},
+    artifact::{Encoding, NewArtifact},
     files::fs_error,
-    tasks::{now, TaskBinding},
-    workspace_git::Repo,
-    workspace_state::{scan_git, scan_tree, Now},
+    task::{now, TaskBinding},
+    workspace::git::Repo,
+    workspace::state::{scan_git, scan_tree, Now},
     CommandService,
 };
 
@@ -156,7 +156,7 @@ impl CommandService {
                 .map_err(store_error)?;
         let source = path
             .and_then(|p| Path::new(&p).canonicalize().ok())
-            .ok_or_else(|| crate::commands::workspaces::not_found(workspace_id))?;
+            .ok_or_else(|| crate::commands::workspace::not_found(workspace_id))?;
         let snapshot_id = format!("wss_{}", uuid::Uuid::new_v4().simple());
         let copy = copies_root().join(id).join(workspace_id).join("tree");
         let protected = self.runtime.protected_dirs.clone();

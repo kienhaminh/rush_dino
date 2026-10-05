@@ -20,7 +20,7 @@ use sqlx::Row;
 use super::{
     files::fs_error,
     parse_arguments,
-    tasks::{now, task_not_found, version_conflict, TaskBinding, ADMITTING},
+    task::{now, task_not_found, version_conflict, TaskBinding, ADMITTING},
     CommandHandler, CommandService, Invocation,
 };
 use snapshot::{manifest_sha, scan, Snapshot};
@@ -334,12 +334,12 @@ impl CommandService {
         let state: String = row.get("state");
         let current: i64 = row.get("version");
         if !ADMITTING.contains(&state.as_str()) {
-            return Err(super::tasks::inactive(&task.task_id, &state));
+            return Err(super::task::inactive(&task.task_id, &state));
         }
         if row.get::<Option<String>, _>("interrupted_at").is_some() {
             drop(tx);
             self.tasks.check_continuable(&task.task_id).await?;
-            return Err(super::tasks::inactive(&task.task_id, "awaiting_agent"));
+            return Err(super::task::inactive(&task.task_id, "awaiting_agent"));
         }
         if current != expected {
             return Err(version_conflict(&task.task_id, &state, current));

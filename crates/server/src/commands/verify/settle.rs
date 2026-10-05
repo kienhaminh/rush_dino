@@ -7,9 +7,9 @@ use sqlx::Row;
 
 use super::{snapshot::Snapshot, store_error, Outcome, EVALUATOR};
 use crate::commands::{
-    artifact_store::{Encoding, NewArtifact},
+    artifact::{Encoding, NewArtifact},
     process::{self, reason},
-    tasks::{now, passed, TaskBinding},
+    task::{now, passed, TaskBinding},
     CommandService,
 };
 

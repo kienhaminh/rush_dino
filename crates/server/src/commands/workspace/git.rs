@@ -15,12 +15,12 @@ use sha1::Digest as _;
 const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_LISTING: usize = 64 * 1024 * 1024;
 
-pub(super) struct Repo {
+pub(crate) struct Repo {
     git_dir: PathBuf,
     work_tree: PathBuf,
 }
 
-pub(super) struct TreeEntry {
+pub(crate) struct TreeEntry {
     pub mode: String,
     pub oid: String,
     pub size: Option<u64>,
@@ -32,7 +32,7 @@ fn failed(message: &str) -> CommandError {
 }
 
 /// The Git object id of `bytes` in a repository using `oid_len` hex digits.
-pub(super) fn blob_oid(bytes: &[u8], oid_len: usize) -> String {
+pub(crate) fn blob_oid(bytes: &[u8], oid_len: usize) -> String {
     let header = format!("blob {}\0", bytes.len());
     if oid_len == 64 {
         let mut hasher = sha2::Sha256::new();

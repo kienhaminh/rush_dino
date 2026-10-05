@@ -1,6 +1,8 @@
 //! Immutable task artifacts: content-addressed blobs under the runtime home
 //! and one metadata row per owning task. Writes go temp file, fsync, rename,
 //! then metadata; the sweep removes what an interruption left behind.
+pub(super) mod commands;
+
 use std::{
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -18,7 +20,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use tokio::sync::RwLock;
 
-use super::{redaction::Redactor, tasks::now, TaskBinding};
+use super::{redaction::Redactor, task::now, TaskBinding};
 
 const COLUMNS: &str =
     "rowid, id, task_id, project_id, invocation_id, producer, sha256, size_bytes, \

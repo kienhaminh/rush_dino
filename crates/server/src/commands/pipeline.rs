@@ -6,8 +6,7 @@ use rushdino_common::commands::{
 use serde_json::{json, Value};
 
 use super::{
-    artifact_store, tasks, Availability, Caller, CommandHandler, CommandService, Invocation,
-    TaskBinding,
+    artifact, task, Availability, Caller, CommandHandler, CommandService, Invocation, TaskBinding,
 };
 
 const MAX_ARGUMENT_BYTES: usize = 64 * 1024;
@@ -48,9 +47,9 @@ impl CommandService {
             )
         };
         let access = if OBSERVE_AFTER_ADMISSION.contains(&parsed.command_id.as_str()) {
-            tasks::Access::Observe
+            task::Access::Observe
         } else {
-            tasks::Access::Admit
+            task::Access::Admit
         };
         let task = match self
             .bind_task(caller, parsed.task_id.as_deref(), access)
@@ -92,17 +91,17 @@ impl CommandService {
         &self,
         caller: &Caller,
         requested: Option<&str>,
-        access: tasks::Access,
+        access: task::Access,
     ) -> Result<Option<TaskBinding>, CommandError> {
         let binding = match (caller.own_task(), requested) {
             (Some(own), Some(requested)) if own.task_id != requested => {
-                return Err(tasks::task_not_found(requested))
+                return Err(task::task_not_found(requested))
             }
             (Some(own), _) => Some(own.clone()),
             (None, Some(requested)) if matches!(caller, Caller::Operator) => {
                 Some(self.tasks.for_operator(requested).await?)
             }
-            (None, Some(requested)) => return Err(tasks::task_not_found(requested)),
+            (None, Some(requested)) => return Err(task::task_not_found(requested)),
             (None, None) => None,
         };
         if let Some(binding) = &binding {
@@ -243,7 +242,7 @@ impl CommandService {
             contract,
             handler.as_ref(),
             request,
-            tasks::NewInvocation {
+            task::NewInvocation {
                 task_id: &task.task_id,
                 request_id: &request.request_id,
                 command: (&contract.id, contract.contract_version),
@@ -273,13 +272,13 @@ async fn execute(
     contract: &CommandContract,
     handler: &dyn CommandHandler,
     request: &CommandRequest,
-    new: tasks::NewInvocation<'_>,
+    new: task::NewInvocation<'_>,
 ) -> Result<CommandResult, CommandError> {
     let task_id = new.task_id;
     let digest = new.digest;
     let invocation = match call.tasks.begin_invocation(new).await? {
-        tasks::Begin::Replay(result) => return Ok(*result),
-        tasks::Begin::Fresh(invocation) => invocation,
+        task::Begin::Replay(result) => return Ok(*result),
+        task::Begin::Fresh(invocation) => invocation,
     };
     let call = Invocation {
         invocation_id: Some(&invocation),
@@ -333,19 +332,19 @@ async fn bounded(
     };
     let stored = call
         .artifacts
-        .put(artifact_store::NewArtifact {
+        .put(artifact::NewArtifact {
             task,
             invocation_id: invocation,
             producer: &contract.id,
             bytes: data.to_string().into_bytes(),
             mime_type: "application/json",
-            encoding: artifact_store::Encoding::Utf8,
+            encoding: artifact::Encoding::Utf8,
             display_name: Some(&format!("{} result", contract.id)),
         })
         .await;
     result.data = match stored {
         Ok(stored) => {
-            let reference = artifact_store::reference(&stored.row);
+            let reference = artifact::reference(&stored.row);
             result.artifacts.push(reference.clone());
             json!({"truncated": true, "originalBytes": size, "artifact": reference})
         }

@@ -6,12 +6,12 @@ use rushdino_common::commands::{CommandError, ErrorCode};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{
-    artifact_store::{reference, Encoding, NewArtifact},
+use crate::commands::{
+    artifact::{reference, Encoding, NewArtifact},
     parse_arguments,
+    process::commands::{fenced, task_deadline},
     process::{Launch, ScriptIntent},
-    process_commands::{fenced, task_deadline},
-    tasks::task_not_found,
+    task::task_not_found,
     CommandHandler, Invocation,
 };
 
@@ -24,7 +24,7 @@ const MEMORY_MAX: u64 = 64 * 1024 * 1024;
 const CALLS_MAX: u64 = 64;
 const OUTPUT_MAX: u64 = 32 * 1024;
 
-pub(super) struct Script;
+pub(crate) struct Script;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

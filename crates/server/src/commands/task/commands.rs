@@ -3,7 +3,7 @@ use rushdino_common::commands::{CommandError, ErrorCode};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{
+use crate::commands::{
     admission::Mode, parse_arguments, verify::store_error, CommandHandler, CommandService,
     Invocation,
 };

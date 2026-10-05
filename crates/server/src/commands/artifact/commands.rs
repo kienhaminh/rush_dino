@@ -7,17 +7,15 @@ use rushdino_common::commands::{CommandError, ErrorCode};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{
-    artifact_store::{reference, ArtifactStore, Encoding, NewArtifact, Stored},
-    parse_arguments, CommandHandler, Invocation, TaskBinding,
-};
+use super::{reference, ArtifactStore, Encoding, NewArtifact, Stored};
+use crate::commands::{parse_arguments, CommandHandler, Invocation, TaskBinding};
 
 const MAX_PAGE: usize = 100;
 const DEFAULT_PAGE: usize = 50;
 
-pub(super) struct Put;
-pub(super) struct Get;
-pub(super) struct List;
+pub(crate) struct Put;
+pub(crate) struct Get;
+pub(crate) struct List;
 
 /// Artifacts always belong to a task; an unbound caller cannot own one.
 fn owner<'a>(call: &'a Invocation<'_>) -> Result<&'a TaskBinding, CommandError> {

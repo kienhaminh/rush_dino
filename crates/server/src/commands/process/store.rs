@@ -8,7 +8,7 @@ use rushdino_common::commands::{CommandError, ErrorCode};
 use serde_json::{json, Value};
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 
-use crate::commands::tasks::{now, MAY_ACT};
+use crate::commands::task::{now, MAY_ACT};
 
 pub(crate) const TERMINAL: [&str; 5] = ["succeeded", "failed", "expired", "cancelled", "unknown"];
 const OBSERVED: [&str; 2] = ["running", "cancel_requested"];

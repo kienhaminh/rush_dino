@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use tokio::sync::broadcast;
 
-use super::{artifact_commands::content_page, tasks::task_not_found, CommandService};
+use super::{artifact::commands::content_page, task::task_not_found, CommandService};
 
 const PAGE_DEFAULT: i64 = 50;
 const PAGE_MAX: i64 = 100;

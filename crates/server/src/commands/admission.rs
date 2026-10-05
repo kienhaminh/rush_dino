@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use sqlx::Row;
 
 use super::{
-    tasks::{self, conflict, deadline_after, now},
+    task::{self, conflict, deadline_after, now},
     CommandService, AGENT_CAPABILITIES,
 };
 
@@ -93,12 +93,12 @@ fn validate_limits(limits: Option<Limits>) -> Result<(i64, i64), CommandError> {
     });
     let admissions = limits
         .max_admissions
-        .unwrap_or(tasks::DEFAULT_MAX_ADMISSIONS);
-    let deadline = limits.deadline_ms.unwrap_or(tasks::DEFAULT_DEADLINE_MS);
-    if !(1..=tasks::DEFAULT_MAX_ADMISSIONS).contains(&admissions) {
+        .unwrap_or(task::DEFAULT_MAX_ADMISSIONS);
+    let deadline = limits.deadline_ms.unwrap_or(task::DEFAULT_DEADLINE_MS);
+    if !(1..=task::DEFAULT_MAX_ADMISSIONS).contains(&admissions) {
         return Err(CommandError::invalid("limits.maxAdmissions must be 1-64"));
     }
-    if !(1_000..=tasks::DEFAULT_DEADLINE_MS).contains(&deadline) {
+    if !(1_000..=task::DEFAULT_DEADLINE_MS).contains(&deadline) {
         return Err(CommandError::invalid(
             "limits.deadlineMs must be 1000-1800000",
         ));
@@ -415,7 +415,7 @@ impl CommandService {
         let binding = self.tasks.for_operator(&task_id).await?;
         let live = self
             .tasks
-            .check_live(&binding, tasks::Access::Observe)
+            .check_live(&binding, task::Access::Observe)
             .await
             .is_ok()
             && self.tasks.is_live(&task_id).await?;
@@ -440,18 +440,18 @@ impl CommandService {
     ) -> Result<CommandResult, CommandError> {
         if caller.own_task().is_some() || task_id.is_some() {
             let binding = self
-                .bind_task(caller, task_id, tasks::Access::Observe)
+                .bind_task(caller, task_id, task::Access::Observe)
                 .await?
-                .ok_or_else(|| tasks::receipt_not_found(request_id))?;
+                .ok_or_else(|| task::receipt_not_found(request_id))?;
             return self
                 .tasks
                 .invocation_receipt(&binding.task_id, request_id)
                 .await;
         }
-        let principal = operator.ok_or_else(|| tasks::receipt_not_found(request_id))?;
+        let principal = operator.ok_or_else(|| task::receipt_not_found(request_id))?;
         self.admission_receipt(principal, request_id, None)
             .await?
-            .ok_or_else(|| tasks::receipt_not_found(request_id))
+            .ok_or_else(|| task::receipt_not_found(request_id))
     }
 }
 

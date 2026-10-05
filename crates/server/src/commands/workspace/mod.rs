@@ -1,5 +1,12 @@
 //! Workspace ids a task may name: a folder of its project, or a workspace
 //! the task itself isolated under the runtime's state.
+pub(super) mod commands;
+pub(super) mod git;
+pub(super) mod integrate;
+pub(super) mod isolate;
+pub(super) mod journal;
+pub(super) mod state;
+
 use std::path::PathBuf;
 
 use rushdino_common::commands::{CommandError, ErrorCode};
@@ -7,7 +14,7 @@ use rushdino_security::workspace_fs::{FsResult, WorkspaceRoot};
 use serde_json::json;
 use sqlx::Row;
 
-use super::{tasks::TaskBinding, Invocation};
+use super::{task::TaskBinding, Invocation};
 
 pub(super) const ISOLATED_PREFIX: &str = "iws_";
 

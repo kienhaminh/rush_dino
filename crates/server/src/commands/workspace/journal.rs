@@ -8,12 +8,12 @@ use rushdino_security::workspace_fs::{FsError, WorkspaceRoot};
 use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
 
-use super::{tasks::now, TaskStore};
+use crate::commands::{task::now, TaskStore};
 
 const MAX_LISTED: usize = 200;
 
 #[derive(Clone)]
-pub(super) struct Step {
+pub(crate) struct Step {
     pub path: String,
     pub change: String,
     pub base_digest: Option<String>,
@@ -79,7 +79,7 @@ impl Step {
     }
 }
 
-pub(super) struct Header {
+pub(crate) struct Header {
     pub task_id: String,
     pub request_id: String,
     pub invocation_id: String,
@@ -89,7 +89,7 @@ pub(super) struct Header {
     pub diff_artifact_id: String,
 }
 
-pub(super) struct Journal {
+pub(crate) struct Journal {
     pool: std::sync::Arc<SqlitePool>,
     pub id: String,
     pub header: Header,
@@ -357,7 +357,7 @@ fn state_label(state: &str) -> &'static str {
 }
 
 /// The failure an interrupted integration settles with.
-pub(super) fn interrupted(summary: Value) -> CommandError {
+pub(crate) fn interrupted(summary: Value) -> CommandError {
     CommandError::new(
         ErrorCode::ExecutionFailed,
         "the integration was interrupted; details list the files it wrote, nothing was rolled back",
@@ -368,7 +368,7 @@ pub(super) fn interrupted(summary: Value) -> CommandError {
 /// Integrations a previous server left applying: each unfinished step is
 /// resolved from the target's bytes, nothing is written again, and an
 /// unsettled receipt settles with the applied prefix.
-pub(super) async fn recover(
+pub(crate) async fn recover(
     pool: std::sync::Arc<SqlitePool>,
     tasks: &TaskStore,
     protected: &[PathBuf],

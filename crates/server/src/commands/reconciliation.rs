@@ -12,10 +12,10 @@ use sha2::{Digest, Sha256};
 use sqlx::Row;
 
 use super::{
-    artifact_store::{Encoding, NewArtifact},
+    artifact::{Encoding, NewArtifact},
     parse_arguments,
     process::page,
-    tasks::{conflict, now},
+    task::{conflict, now},
     CommandHandler, CommandService, Invocation,
 };
 

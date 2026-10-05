@@ -10,16 +10,19 @@ use serde_json::{json, Value};
 use sqlx::Row;
 
 use super::{
-    artifact_store::{reference, Encoding, NewArtifact},
-    files::fs_error,
-    parse_arguments,
-    tasks::now,
-    workspace_git::Repo,
-    workspace_state::{
+    git::Repo,
+    lookup_failed, resolve,
+    state::{
         change_json, compare, fill_head_digests, git_mode, identity, is_binary, scan_git,
         scan_tree, Base, Change, Now, MAX_ENTRIES,
     },
-    workspaces::{lookup_failed, resolve, Kind, Target},
+    Kind, Target,
+};
+use crate::commands::{
+    artifact::{reference, Encoding, NewArtifact},
+    files::fs_error,
+    parse_arguments,
+    task::now,
     CommandHandler, Invocation,
 };
 
@@ -29,11 +32,11 @@ const MAX_TEXT_SIDE: u64 = 1024 * 1024;
 const MAX_DIFF_TEXT: usize = 8 * 1024 * 1024;
 const MAX_SELECTED: usize = 256;
 
-pub(super) struct Status;
-pub(super) struct Diff;
+pub(crate) struct Status;
+pub(crate) struct Diff;
 
 /// An isolation snapshot: its manifest and the store holding its bytes.
-pub(super) struct Snapshot {
+pub(crate) struct Snapshot {
     pub id: String,
     pub source_workspace_id: String,
     pub head_commit: Option<String>,
@@ -59,7 +62,7 @@ impl Snapshot {
     }
 }
 
-pub(super) async fn load_snapshot(
+pub(crate) async fn load_snapshot(
     call: &Invocation<'_>,
     task_id: &str,
     id: &str,
@@ -122,7 +125,7 @@ fn bounded_limit(limit: Option<i64>) -> Result<usize, CommandError> {
 }
 
 /// Lexically checked, de-duplicated relative paths.
-pub(super) fn selections(
+pub(crate) fn selections(
     root: &WorkspaceRoot,
     paths: &[String],
 ) -> Result<Vec<String>, CommandError> {

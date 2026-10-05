@@ -5,10 +5,9 @@ use rushdino_common::commands::Catalog;
 use sqlx::Row;
 
 use super::{
-    artifact_commands, catalog_commands, events, files, machine, process, process_commands,
-    reconciliation, script_commands, system_commands, task_commands, verify, workspace_commands,
-    workspace_integrate, workspace_isolate, workspace_journal, ArtifactStore, Backends, Caller,
-    CommandHandler, Observations, Registry, TaskStore, AGENT_CAPABILITIES,
+    artifact, catalog_commands, events, files, machine, process, reconciliation, script,
+    system_commands, task, verify, workspace, ArtifactStore, Backends, Caller, CommandHandler,
+    Observations, Registry, TaskStore, AGENT_CAPABILITIES,
 };
 
 /// Runtime facts the system commands report.
@@ -54,25 +53,25 @@ impl CommandService {
             Arc::new(machine::Cleanup),
             Arc::new(machine::Usage(scanner.clone())),
             Arc::new(machine::Scan(scanner)),
-            Arc::new(task_commands::Task),
-            Arc::new(artifact_commands::Put),
-            Arc::new(artifact_commands::Get),
-            Arc::new(artifact_commands::List),
+            Arc::new(task::commands::Task),
+            Arc::new(artifact::commands::Put),
+            Arc::new(artifact::commands::Get),
+            Arc::new(artifact::commands::List),
             Arc::new(files::Find),
             Arc::new(files::Search),
             Arc::new(files::Read),
             Arc::new(files::Write),
             Arc::new(files::Patch),
-            Arc::new(workspace_commands::Status),
-            Arc::new(workspace_commands::Diff),
-            Arc::new(workspace_isolate::Isolate),
-            Arc::new(workspace_integrate::Integrate),
-            Arc::new(process_commands::Launch),
-            Arc::new(script_commands::Script),
-            Arc::new(process_commands::Get),
-            Arc::new(process_commands::Wait),
-            Arc::new(process_commands::Input),
-            Arc::new(process_commands::Cancel),
+            Arc::new(workspace::commands::Status),
+            Arc::new(workspace::commands::Diff),
+            Arc::new(workspace::isolate::Isolate),
+            Arc::new(workspace::integrate::Integrate),
+            Arc::new(process::commands::Launch),
+            Arc::new(script::commands::Script),
+            Arc::new(process::commands::Get),
+            Arc::new(process::commands::Wait),
+            Arc::new(process::commands::Input),
+            Arc::new(process::commands::Cancel),
             Arc::new(reconciliation::Reconcile),
             Arc::new(verify::Verify),
         ];
@@ -115,7 +114,7 @@ impl CommandService {
     /// Settles integrations a previous server left applying, from the
     /// target's bytes, before any new request is admitted.
     pub async fn recover_integrations(&self) {
-        match workspace_journal::recover(
+        match workspace::journal::recover(
             self.tasks.shared_pool(),
             &self.tasks,
             &self.runtime.protected_dirs,

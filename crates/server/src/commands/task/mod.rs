@@ -1,5 +1,7 @@
 //! Persisted command tasks: bindings, credentials, live checks, admission
 //! slots and invocation receipts.
+pub(super) mod commands;
+
 use std::{sync::Arc, time::Duration};
 
 use chrono::{DateTime, SecondsFormat, Utc};
