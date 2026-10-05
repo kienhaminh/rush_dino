@@ -217,9 +217,9 @@ impl ServerServices {
         if let Some(unavailable_error) = runtime_state.status().unavailable_error.clone() {
             let _ = log_runtime(
                 &runtime_logs,
-                "warn",
+                "info",
                 "provider",
-                "default profile runtime unavailable",
+                "provider connection required",
                 Some(serde_json::json!({ "error": unavailable_error })),
             )
             .await;

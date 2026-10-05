@@ -294,6 +294,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     let port = free_port();
     let mut config = write_home(home, port, true, SECRET, Some(&llm_base));
     config.profiles[0].default_model = PRICED_MODEL.to_owned();
+    config.background_model.as_mut().unwrap().model = PRICED_MODEL.to_owned();
     config
         .save_to_path(&home.join("config.toml"))
         .expect("save config");

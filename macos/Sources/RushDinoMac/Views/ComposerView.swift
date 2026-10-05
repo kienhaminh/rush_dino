@@ -16,7 +16,7 @@ struct ComposerView: View {
 
     private var canSend: Bool {
         !store.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !store.isSending && !store.dictationController.isActive && store.booted
+            && !store.isSending && !store.dictationController.isActive && store.canSendChat
     }
 
     var body: some View {

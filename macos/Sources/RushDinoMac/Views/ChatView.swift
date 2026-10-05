@@ -46,12 +46,23 @@ struct ChatTranscriptView: View {
             DinoLoader(label: "Loading conversation…")
         } else if isEmpty {
             // Outside the scroll view: nothing to scroll, so no scrollbar.
-            EmptyChatState(compact: compact) {
-                store.composerText = $0
-                focusComposer()
+            if store.needsProviderConnection {
+                VStack(spacing: 14) {
+                    MascotAvatar(size: compact ? 56 : 88)
+                    Text(AppStore.executionOfflineMessage)
+                        .font(.system(size: compact ? Theme.headline : Theme.title + 2, weight: .semibold))
+                    Button("Connect provider") { store.openSettings(.providers) }
+                        .buttonStyle(.primary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                EmptyChatState(compact: compact) {
+                    store.composerText = $0
+                    focusComposer()
+                }
+                .padding(.horizontal, gutter)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding(.horizontal, gutter)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             messageScroll
         }
@@ -297,7 +308,7 @@ private struct EmptyChatState: View {
                     .font(.system(size: compact ? Theme.secondary : Theme.body))
                     .foregroundStyle(Theme.text)
                 if !compact {
-                    Text("Pick a suggestion or type below. Messages go only to the model provider you choose in Settings.")
+                    Text("Pick a suggestion or choose a provider and model in the composer.")
                         .font(.system(size: Theme.secondary))
                         .foregroundStyle(Theme.textMuted)
                         .multilineTextAlignment(.center)

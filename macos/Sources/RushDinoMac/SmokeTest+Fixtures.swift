@@ -137,3 +137,11 @@ enum SeedFixtures {
         try JSONDecoder().decode(T.self, from: Data(json.utf8))
     }
 }
+
+func smokeSetBackgroundModel(_ api: APIClient, id: String) async throws {
+    let profiles = try await api.getProfiles()
+    guard let profile = profiles.first(where: { $0.id == id }) else {
+        throw APIError(message: "smoke: background provider missing")
+    }
+    try await api.setBackgroundModel(ProviderModelChoice(profileID: id, model: profile.defaultModel))
+}

@@ -92,7 +92,10 @@ async fn the_server_asks_when_jev_rates_a_command_risky() {
         default_model: "recorded".to_owned(),
         base_url: Some(llm_server.base.clone()),
     }];
-    config.default_profile_id = Some("recorded".to_owned());
+    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+        "recorded".to_owned(),
+        "recorded".to_owned(),
+    ));
     config.security.hmac_auth_enabled = true;
     config.knowledge_graph.enabled = false;
     let port = std::net::TcpListener::bind("127.0.0.1:0")

@@ -218,7 +218,10 @@ async fn start(home: &Path, mock: Mock, configure: impl FnOnce(&mut AppConfig)) 
         default_model: "gpt-5.4".to_owned(),
         base_url: Some(mock_base),
     }];
-    config.default_profile_id = Some("analytics-mock".to_owned());
+    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+        "analytics-mock".to_owned(),
+        "gpt-5.4".to_owned(),
+    ));
     configure(&mut config);
     let app = support::build_test_app(home, config, CredentialsConfig::default()).await;
     serve(app).await

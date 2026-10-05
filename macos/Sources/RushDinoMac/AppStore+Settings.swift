@@ -1,3 +1,4 @@
+import Foundation
 import RushDinoCore
 
 /// Settings screen data and mutations. Every mutation reloads the screen in
@@ -33,31 +34,58 @@ extension AppStore {
         await loadProfiles()
     }
 
-    /// Typed profiles for the chat picker, plus the current default.
+    /// Typed provider profiles and model catalogs for the chat picker.
     /// Reloaded at boot and after every settings mutation.
     func loadProfiles() async {
         guard let api else { return }
+        let requestID = UUID()
+        profilesRequestID = requestID
         if profiles.isEmpty { profilesLoading = true }
         async let fetched = try? api.getProfiles()
         async let config = try? api.getJSON("/api/config")
         async let credentials = try? api.credentials()
-        profiles = await fetched ?? []
+        async let health = try? api.get("/healthz", as: HealthResponse.self)
+        let previousChoice = chatModelChoice
+        let loadedProfiles = await fetched ?? []
         let loadedConfig = await config
-        if let loadedCredentials = await credentials {
+        let loadedHealth = await health
+        let loadedCredentials = await credentials
+        guard profilesRequestID == requestID else { return }
+        profiles = loadedProfiles
+        if let loadedHealth {
+            chatReady = loadedHealth.chatReady ?? loadedHealth.connectionRequired.map { !$0 } ?? chatReady
+        }
+        backgroundModelChoice = Self.modelChoice(from: loadedConfig?["background_model"])
+        if let loadedCredentials {
             hasTypeSafeKey = !(loadedCredentials[CredentialKey.typesafeAPIKey.rawValue]?.stringValue ?? "").isEmpty
         }
-        defaultProfileID = loadedConfig?["default_profile_id"]?.stringValue
         let agentConfig = loadedConfig?["agent"]
         modelSelection = agentConfig?["model_selection"]?.stringValue ?? "manual"
         currentThinkingLevel = agentConfig?["thinking_level"]?.stringValue ?? "medium"
-        await loadAvailableModels()
+        let choiceToKeep = chatModelChoice ?? previousChoice
+        if chatModelChoiceWasPicked,
+           let choiceToKeep,
+           profiles.contains(where: { $0.id == choiceToKeep.profileID }) {
+            chatModelChoice = choiceToKeep
+        } else if let profile = Self.initialChatProfile(profiles, credentials: loadedCredentials, chatReady: chatReady) {
+            chatModelChoice = ProviderModelChoice(
+                profileID: profile.id,
+                model: profile.defaultModel
+            )
+            chatModelChoiceWasPicked = false
+        } else {
+            chatModelChoice = nil
+            chatModelChoiceWasPicked = false
+        }
+        await loadAvailableModels(for: loadedProfiles, requestID: requestID)
+        guard profilesRequestID == requestID else { return }
         profilesLoading = false
     }
 
     /// Fetches each profile's model catalog for the chat picker menu.
     /// A profile keeps its single default-model row when its catalog
     /// cannot be loaded, so the menu never breaks on a fetch failure.
-    func loadAvailableModels() async {
+    func loadAvailableModels(for profiles: [ProviderProfileSummary], requestID: UUID) async {
         guard let api else { return }
         var catalogs: [String: [AvailableModel]] = [:]
         await withTaskGroup(of: (String, [AvailableModel]?).self) { group in
@@ -72,12 +100,52 @@ extension AppStore {
                 }
             }
         }
+        guard profilesRequestID == requestID else { return }
         availableModels = catalogs
     }
 
-    /// Profile the chat picker treats as active.
+    private static func initialChatProfile(
+        _ profiles: [ProviderProfileSummary],
+        credentials: JSONValue?,
+        chatReady: Bool?
+    ) -> ProviderProfileSummary? {
+        if let configured = profiles.first(where: { profileHasCredentials($0, credentials: credentials) }) {
+            return configured
+        }
+        guard chatReady == true else { return nil }
+        return profiles.first(where: { $0.providerKind == "ollama" }) ?? profiles.first
+    }
+
+    private static func profileHasCredentials(_ profile: ProviderProfileSummary, credentials: JSONValue?) -> Bool {
+        let secrets = credentials?["profiles"]?[profile.id]
+        let fields = ["api_key", "access_token", "refresh_token"]
+        if fields.contains(where: { hasSecret(secrets?[$0]) }) { return true }
+        let legacyKey: String? = switch profile.providerKind {
+        case "openai": "openai_api_key"
+        case "anthropic": "anthropic_api_key"
+        default: nil
+        }
+        return legacyKey.map { hasSecret(credentials?[$0]) } ?? false
+    }
+
+    private static func hasSecret(_ value: JSONValue?) -> Bool {
+        guard let value = value?.stringValue else { return false }
+        return !value.isEmpty
+    }
+
+    /// Profile selected for chat turns.
     var currentProfile: ProviderProfileSummary? {
-        profiles.first(where: { $0.id == defaultProfileID }) ?? profiles.first
+        guard chatReady != false, let chatModelChoice else { return nil }
+        return profiles.first(where: { $0.id == chatModelChoice.profileID })
+    }
+
+    var currentChatModel: String? {
+        guard chatReady != false else { return nil }
+        return chatModelChoice?.model
+    }
+
+    func setBackgroundModel(_ selection: ProviderModelChoice?) async -> Bool {
+        await runSettingsMutation { api in try await api.setBackgroundModel(selection) }
     }
 
     func createOpenRouterProfile(name: String, apiKey: String, defaultModel: String, baseURL: String) async -> Bool {
@@ -124,6 +192,13 @@ extension AppStore {
             await reloadSettings()
             return nil
         }
+    }
+
+    private static func modelChoice(from value: JSONValue?) -> ProviderModelChoice? {
+        guard let profileID = value?["profile_id"]?.stringValue,
+              let model = value?["model"]?.stringValue,
+              !profileID.isEmpty, !model.isEmpty else { return nil }
+        return ProviderModelChoice(profileID: profileID, model: model)
     }
 
     func setToolEvaluation(_ enabled: Bool) async -> Bool {

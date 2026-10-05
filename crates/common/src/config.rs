@@ -556,6 +556,22 @@ pub fn validate_telegram_bot_token(token: &str) -> crate::Result<()> {
     Ok(())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackgroundModel {
+    pub profile_id: String,
+    #[serde(default)]
+    pub model: String,
+}
+
+impl BackgroundModel {
+    pub fn new(profile_id: impl Into<String>, model: impl Into<String>) -> Self {
+        Self {
+            profile_id: profile_id.into(),
+            model: model.into(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub host: String,
@@ -563,8 +579,8 @@ pub struct AppConfig {
     pub log_level: String,
     pub active_provider: Provider,
     pub profiles: Vec<ProviderProfile>,
-    #[serde(default, deserialize_with = "deserialize_optional_nonempty_string")]
-    pub default_profile_id: Option<String>,
+    #[serde(default)]
+    pub background_model: Option<BackgroundModel>,
     pub fallback_profile_ids: Vec<String>,
     pub data_dir: PathBuf,
     pub db_path: PathBuf,
@@ -612,7 +628,7 @@ impl Default for AppConfig {
             log_level: "info".to_owned(),
             active_provider: Provider::Ollama,
             profiles: Vec::new(),
-            default_profile_id: None,
+            background_model: None,
             fallback_profile_ids: Vec::new(),
             db_path: home.join("data.db"),
             data_dir: home,
@@ -873,7 +889,43 @@ fn copy_dir_if_missing(src: &Path, dst: &Path) -> Result<()> {
 }
 
 fn normalize_legacy_config_toml(raw: &str) -> String {
-    raw.replace("\n[codex]\n", "\n[openai_codex]\n")
+    let normalized = raw.replace("\n[codex]\n", "\n[openai_codex]\n");
+    let Ok(mut value) = normalized.parse::<toml::Value>() else {
+        return normalized;
+    };
+    let Some(table) = value.as_table_mut() else {
+        return normalized;
+    };
+    let Some(previous) = table.remove("default_profile_id") else {
+        return normalized;
+    };
+    if !table.contains_key("background_model") {
+        if let Some(id) = previous.as_str().map(str::trim).filter(|id| !id.is_empty()) {
+            let model = table
+                .get("profiles")
+                .and_then(toml::Value::as_array)
+                .and_then(|profiles| {
+                    profiles
+                        .iter()
+                        .find(|profile| profile.get("id").and_then(toml::Value::as_str) == Some(id))
+                })
+                .and_then(|profile| profile.get("default_model"))
+                .and_then(toml::Value::as_str)
+                .or_else(|| {
+                    table
+                        .get(id)
+                        .and_then(|provider| provider.get("model"))
+                        .and_then(toml::Value::as_str)
+                })
+                .unwrap_or("")
+                .to_owned();
+            let mut choice = toml::Table::new();
+            choice.insert("profile_id".into(), toml::Value::String(id.to_owned()));
+            choice.insert("model".into(), toml::Value::String(model));
+            table.insert("background_model".into(), toml::Value::Table(choice));
+        }
+    }
+    toml::to_string(&value).unwrap_or(normalized)
 }
 
 impl CredentialsConfig {
@@ -947,21 +999,4 @@ impl CredentialsConfig {
         fs::rename(tmp_path, path)?;
         Ok(())
     }
-}
-
-fn deserialize_optional_nonempty_string<'de, D>(
-    deserializer: D,
-) -> std::result::Result<Option<String>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let value = Option::<String>::deserialize(deserializer)?;
-    Ok(value.and_then(|s| {
-        let trimmed = s.trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_owned())
-        }
-    }))
 }

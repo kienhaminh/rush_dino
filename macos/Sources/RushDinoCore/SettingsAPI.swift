@@ -188,6 +188,16 @@ public struct ProviderCatalogSync: Decodable, Sendable {
     }
 }
 
+public struct ProviderModelChoice: Hashable, Sendable {
+    public let profileID: String
+    public let model: String
+
+    public init(profileID: String, model: String) {
+        self.profileID = profileID
+        self.model = model
+    }
+}
+
 // MARK: - Requests
 
 extension APIClient {
@@ -229,26 +239,11 @@ extension APIClient {
         try await send("DELETE", "/api/profiles/\(Self.pathSegment(id))")
     }
 
-    /// Switching the default provider resets every chat session server-side.
-    public func setDefaultProfile(id: String) async throws {
-        try await send("PATCH", "/api/config", body: .object(["default_profile_id": .string(id)]))
-    }
-
-    /// Changes only a profile's default model, keeping its name, auth
-    /// method, and base URL untouched.
-    public func setProfileModel(id: String, model: String) async throws {
-        let list = try await getJSON("/api/profiles")
-        guard let raw = list.arrayValue?.first(where: { $0["id"]?.stringValue == id }) else {
-            throw APIError(message: "Profile no longer exists.")
-
-        }
-        let body: [String: JSONValue] = [
-            "name": raw["name"] ?? .string(""),
-            "auth_method": raw["auth_method"] ?? .string("apikey"),
-            "default_model": .string(model),
-            "base_url": raw["base_url"] ?? .null,
-        ]
-        try await send("PUT", "/api/profiles/\(Self.pathSegment(id))", body: .object(body))
+    public func setBackgroundModel(_ selection: ProviderModelChoice?) async throws {
+        let value: JSONValue = selection.map {
+            .object(["profile_id": .string($0.profileID), "model": .string($0.model)])
+        } ?? .null
+        try await send("PATCH", "/api/config", body: .object(["background_model": value]))
     }
 
     /// Model catalog for a saved profile.

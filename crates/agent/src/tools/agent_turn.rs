@@ -47,12 +47,16 @@ pub(crate) async fn run_agent_turn(
     origin: crate::spend::Origin,
     span: SpanStart<'_>,
 ) -> Result<ChatResponse> {
+    let ctx = AgentTurnCtx {
+        provider: crate::model_choice::current_provider().unwrap_or_else(|| ctx.provider.clone()),
+        ..ctx.clone()
+    };
     let conversation = ctx.conversation.get_conversation(conversation_id).await?;
     crate::project_scope::within(
         Some(crate::project_scope::of_conversation(
             conversation.project_id,
         )),
-        run_scoped_agent_turn(ctx, conversation_id, input, origin, span),
+        run_scoped_agent_turn(&ctx, conversation_id, input, origin, span),
     )
     .await
 }

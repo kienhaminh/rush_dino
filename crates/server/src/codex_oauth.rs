@@ -52,11 +52,7 @@ impl CodexOAuthSource {
                         .is_some_and(|token| !token.trim().is_empty())
             })
             .collect();
-        profiles.sort_by(|a, b| {
-            let a_default = config.default_profile_id.as_deref() == Some(&a.id);
-            let b_default = config.default_profile_id.as_deref() == Some(&b.id);
-            b_default.cmp(&a_default).then_with(|| a.id.cmp(&b.id))
-        });
+        profiles.sort_by(|a, b| a.id.cmp(&b.id));
         Ok(profiles
             .first()
             .map(|profile| ((*profile).clone(), credentials)))

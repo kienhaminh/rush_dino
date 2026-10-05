@@ -139,7 +139,10 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
         default_model: DEFAULT_MODEL.to_owned(),
         base_url: Some(format!("{mock_base}/v1")),
     }];
-    config.default_profile_id = Some("tiers-mock".to_owned());
+    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+        "tiers-mock".to_owned(),
+        DEFAULT_MODEL.to_owned(),
+    ));
     config.security.hmac_auth_enabled = true;
     let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.to_owned()),

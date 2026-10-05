@@ -18,7 +18,7 @@ use rushdino_common::{
 use rushdino_providers::{types::ThinkingLevel, ProviderService};
 
 use crate::{
-    provider_runtime::{provider_kind_label, resolve_profile_provider},
+    provider_runtime::{provider_kind_label, resolve_selected_provider},
     state::AppState,
 };
 
@@ -30,6 +30,7 @@ struct WsChatRequest {
     conversation_id: Option<String>,
     project_id: Option<String>,
     profile_id: Option<String>,
+    model: Option<String>,
     thinking_mode: Option<ThinkingLevel>,
 }
 
@@ -208,7 +209,11 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
 
             let (event_tx, mut event_rx) = mpsc::channel::<WsStreamEvent>(128);
 
-            let engine = match runtime.engine() {
+            let engine = match if request.project_id.is_some() {
+                runtime.background_engine()
+            } else {
+                runtime.engine()
+            } {
                 Ok(engine) => engine,
                 Err(err) => {
                     let _ = outbound_tx
@@ -249,6 +254,7 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
             let overrides = match resolve_run_overrides(
                 &state_for_overrides,
                 request.profile_id,
+                request.model,
                 request.thinking_mode,
             )
             .await
@@ -513,6 +519,7 @@ struct ParsedChatPayload {
     conversation_id: Option<String>,
     project_id: Option<String>,
     profile_id: Option<String>,
+    model: Option<String>,
     thinking_mode: Option<ThinkingLevel>,
 }
 
@@ -524,6 +531,7 @@ fn parse_chat_payload(text: &str) -> ParsedChatPayload {
             conversation_id: request.conversation_id,
             project_id: request.project_id,
             profile_id: request.profile_id,
+            model: request.model,
             thinking_mode: request.thinking_mode,
         };
     }
@@ -533,6 +541,7 @@ fn parse_chat_payload(text: &str) -> ParsedChatPayload {
         conversation_id: None,
         project_id: None,
         profile_id: None,
+        model: None,
         thinking_mode: None,
     }
 }
@@ -540,6 +549,7 @@ fn parse_chat_payload(text: &str) -> ParsedChatPayload {
 pub(crate) async fn resolve_run_overrides(
     state: &AppState,
     profile_id: Option<String>,
+    model: Option<String>,
     thinking_mode: Option<ThinkingLevel>,
 ) -> rushdino_common::Result<AssistantRunOverrides> {
     let mut overrides = AssistantRunOverrides {
@@ -547,15 +557,39 @@ pub(crate) async fn resolve_run_overrides(
         ..AssistantRunOverrides::default()
     };
 
-    let Some(profile_id) = profile_id.filter(|value| !value.trim().is_empty()) else {
-        return Ok(overrides);
-    };
+    let config = state.config();
+    let requested_profile = profile_id.filter(|value| !value.trim().is_empty());
+    overrides.model_selection = requested_profile.as_ref().map(|_| {
+        if model.is_some() {
+            rushdino_common::config::ModelSelection::Manual
+        } else {
+            rushdino_common::config::ModelSelection::Auto
+        }
+    });
+    let use_background_model = requested_profile.is_none();
+    let profile_id = requested_profile
+        .or_else(|| {
+            config
+                .background_model
+                .as_ref()
+                .map(|choice| choice.profile_id.clone())
+        })
+        .or_else(|| state.runtime_status().effective_profile_id)
+        .ok_or_else(|| rushdino_common::AppError::Provider("Connect a provider to start".into()))?;
+    let model = model.or_else(|| {
+        config
+            .background_model
+            .as_ref()
+            .filter(|choice| use_background_model && choice.profile_id == profile_id)
+            .map(|choice| choice.model.clone())
+    });
 
     let config = state.config();
     let profile_overrides = resolve_profile_override(
         config.as_ref(),
         &state.credentials_path,
         &profile_id,
+        model.as_deref(),
         thinking_mode,
     )
     .await?;
@@ -570,15 +604,23 @@ async fn resolve_profile_override(
     config: &rushdino_common::AppConfig,
     credentials_path: &std::path::Path,
     profile_id: &str,
+    model: Option<&str>,
     thinking_mode: Option<ThinkingLevel>,
 ) -> rushdino_common::Result<AssistantRunOverrides> {
     let mut credentials = CredentialsConfig::load_from_path(credentials_path)?;
-    let resolved =
-        resolve_profile_provider(config, &mut credentials, credentials_path, profile_id).await?;
+    let resolved = resolve_selected_provider(
+        config,
+        &mut credentials,
+        credentials_path,
+        profile_id,
+        model,
+    )
+    .await?;
     let provider = ProviderService::from_config(&resolved.provider_config)?;
     let model = provider.model().to_owned();
 
     Ok(AssistantRunOverrides {
+        model_selection: None,
         provider: Some(std::sync::Arc::new(provider)),
         provider_name: Some(provider_kind_label(&resolved.provider_kind).to_owned()),
         model: Some(model),
@@ -692,6 +734,7 @@ mod tests {
             &config,
             credentials_path.as_path(),
             "secondary",
+            None,
             Some(ThinkingLevel::Low),
         )
         .await
@@ -720,6 +763,7 @@ mod tests {
             &AppConfig::default(),
             credentials_path.as_path(),
             "missing",
+            None,
             Some(ThinkingLevel::Medium),
         )
         .await

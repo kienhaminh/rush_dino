@@ -87,7 +87,10 @@ async fn stop_ends_running_and_queued_trials() {
     let mut config =
         AppConfig::load_from_path(&home.path().join("config.toml")).expect("default config");
     config.profiles = vec![profile("fast", FAST, &base), profile("slow", SLOW, &base)];
-    config.default_profile_id = Some("fast".to_owned());
+    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+        "fast".to_owned(),
+        FAST.to_owned(),
+    ));
     config.knowledge_graph.enabled = false;
     config.experiments.max_parallel = 1;
     let mut credentials = CredentialsConfig::default();

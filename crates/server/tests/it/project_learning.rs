@@ -144,7 +144,10 @@ fn test_config(home: &Path, llm: &str) -> AppConfig {
         default_model: MODEL.to_owned(),
         base_url: Some(format!("{llm}/v1")),
     }];
-    config.default_profile_id = Some("learning-mock".to_owned());
+    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+        "learning-mock".to_owned(),
+        MODEL.to_owned(),
+    ));
     config.security.hmac_auth_enabled = true;
     config
 }

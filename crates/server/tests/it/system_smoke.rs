@@ -38,7 +38,10 @@ async fn create_operator_test_app(home: &Path) -> axum::Router {
         default_model: "llama3.2".to_owned(),
         base_url: Some("http://127.0.0.1:11434".to_owned()),
     };
-    config.default_profile_id = Some(profile.id.clone());
+    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+        profile.id.clone(),
+        profile.default_model.clone(),
+    ));
     config.profiles = vec![profile];
     config.security.hmac_auth_enabled = true;
     support::build_test_app(
@@ -200,7 +203,7 @@ async fn startup_reconciles_stale_runs_and_provider_reload_preserves_history() {
             &app,
             Method::PATCH,
             "/api/config",
-            json!({ "default_profile_id": profile }),
+            json!({ "background_model": if profile.is_null() { Value::Null } else { json!({"profile_id": profile, "model": "llama3.2"}) } }),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
@@ -262,7 +265,9 @@ async fn startup_without_provider_keeps_setup_services_available() {
     let app = support::create_test_app(home.path(), vec![]).await;
     let (status, health) = send_empty(&app, Method::GET, "/healthz").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(health["status"], "degraded");
+    assert_eq!(health["status"], "ok");
+    assert_eq!(health["connection_required"], true);
+    assert_eq!(health["chat_ready"], false);
     assert_eq!(health["provider"], "unavailable");
     let (status, config) = send_empty(&app, Method::GET, "/api/config").await;
     assert_eq!(status, StatusCode::OK);

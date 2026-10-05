@@ -105,17 +105,6 @@ pub async fn list_profiles(State(state): State<AppState>) -> Result<Json<Vec<Pro
         });
     }
 
-    if config.profiles.is_empty() && !config.ollama.base_url.trim().is_empty() {
-        profiles.push(ProviderProfile {
-            id: "ollama".to_owned(),
-            name: "Ollama".to_owned(),
-            provider_kind: Provider::Ollama,
-            auth_method: AuthMethod::None,
-            default_model: config.ollama.model.clone(),
-            base_url: Some(config.ollama.base_url.clone()),
-        });
-    }
-
     Ok(Json(profiles))
 }
 
@@ -144,9 +133,6 @@ pub async fn create_profile(
     }
 
     config.profiles.push(profile.clone());
-    if config.default_profile_id.is_none() {
-        config.default_profile_id = Some(id.clone());
-    }
 
     if let Some(api_key) = payload.api_key {
         let secrets = ProfileSecrets {
@@ -407,17 +393,16 @@ pub async fn delete_profile(
     let mut config = AppConfig::load_from_path(&state.config_path)?;
     let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
 
-    if config.default_profile_id.as_deref() == Some(id.as_str()) {
-        config.default_profile_id = None;
+    if config
+        .background_model
+        .as_ref()
+        .is_some_and(|choice| choice.profile_id == id)
+    {
+        config.background_model = None;
     }
     config.fallback_profile_ids.retain(|fid| fid != &id);
     config.profiles.retain(|p| p.id != id);
     credentials.profiles.remove(&id);
-
-    // If default profile was deleted, pick the first available one as default
-    if config.default_profile_id.is_none() {
-        config.default_profile_id = config.profiles.first().map(|p| p.id.clone());
-    }
 
     config.save_to_path(&state.config_path)?;
     credentials.save_to_path(&state.credentials_path)?;

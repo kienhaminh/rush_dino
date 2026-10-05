@@ -109,7 +109,7 @@ impl TelegramGateway {
             .await?;
             return Ok(());
         }
-        let engine = self.runtime.engine()?;
+        let engine = self.runtime.background_engine()?;
         let conversation_id = self
             .bind_conversation(&engine, update.bot_id, update.chat_id, update.user_id)
             .await?;
@@ -247,7 +247,7 @@ impl TelegramGateway {
             "proactive"
         };
 
-        let engine = self.runtime.engine()?;
+        let engine = self.runtime.background_engine()?;
         let conversation_id = self.bind_group_conversation(&engine, &update).await?;
         match self.dispatch_admission(&update).await {
             Admission::Paused => return Ok(()),
@@ -348,7 +348,7 @@ impl TelegramGateway {
             }
             Admission::Allowed => {}
         }
-        let engine = self.runtime.engine()?;
+        let engine = self.runtime.background_engine()?;
         let conversation_id = self.bind_group_conversation(&engine, &update).await?;
         match self.dispatch_admission(&update).await {
             Admission::Paused => return Ok(()),

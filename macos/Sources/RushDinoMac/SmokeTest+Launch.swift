@@ -54,8 +54,8 @@ func launchRoundTrip() async throws {
         throw APIError(message: "launch: retry did not walk the boot steps to a lifted splash: \(steps.map(\.0))")
     }
     print("smoke: launch retry reached ready and lifted the splash in \(Int(lifted * 1000)) ms")
-    guard store.error == AppStore.executionOfflineMessage else {
-        throw APIError(message: "launch: a home without a default profile did not say how to enable chats: \(store.error ?? "no error")")
+    guard store.needsProviderConnection, store.currentProfile == nil, store.chatModelChoice == nil, store.error == nil else {
+        throw APIError(message: "launch: a home without a connected provider did not say how to enable chats: \(store.error ?? "no error")")
     }
 
     // Quick switches through a stale load: the loader must clear whether the
@@ -63,15 +63,22 @@ func launchRoundTrip() async throws {
     store.selectConversation(id: "launch-smoke-a", navigate: false)
     store.selectConversation(id: "launch-smoke-b", navigate: false)
     _ = try await historyLoaderSettles(store, on: "launch-smoke-b")
-    guard store.error == AppStore.executionOfflineMessage, store.messages.isEmpty else {
-        throw APIError(message: "launch: offline history without a default profile showed \(store.error ?? "no error")")
+    guard store.needsProviderConnection, store.error == nil, store.messages.isEmpty else {
+        throw APIError(message: "launch: offline history without a connected provider showed \(store.error ?? "no error")")
     }
     guard let api = store.api else { throw APIError(message: "launch: booted store has no API client") }
     let profile = try await api.createProfile(ProfileDraft(
         name: "Launch smoke", providerKind: .ollama, defaultModel: "smoke", baseURL: "http://127.0.0.1:9"
     ))
     guard let profileID = profile["id"]?.stringValue else { throw APIError(message: "launch: profile has no id") }
-    try await api.setDefaultProfile(id: profileID)
+    let connectedHealth = try await api.getJSON("/healthz")
+    guard connectedHealth["status"]?.stringValue == "ok", connectedHealth["chat_ready"]?.boolValue == true, connectedHealth["background_ready"]?.boolValue == false else {
+        throw APIError(message: "launch: connecting a provider did not enable independent chat")
+    }
+    await store.loadProfiles()
+    guard !store.needsProviderConnection, store.currentProfile?.id == profileID else {
+        throw APIError(message: "launch: connected provider was not selected")
+    }
     store.selectConversation(id: "launch-smoke-c", navigate: false)
     store.selectConversation(id: ConversationSelection.desktopDefaultID, navigate: false)
     let historyLoaded = try await historyLoaderSettles(store, on: ConversationSelection.desktopDefaultID)
@@ -80,6 +87,7 @@ func launchRoundTrip() async throws {
     }
     print("smoke: conversation switches held the history loader until the load failed or landed (\(Int(historyLoaded * 1000)) ms)")
 
+    let modelRouting = try await perRunModelsRoundTrip(store, api: api)
     try await questionRoundTrip(store, api: api)
     try await dinoPanelRoundTrip(store)
     let handoffs = try await chatHandoffsRoundTrip(store, api: api)
@@ -93,6 +101,7 @@ func launchRoundTrip() async throws {
             "liftedMs": .number(Double(Int(lifted * 1000))),
             "historyLoadedMs": .number(Double(Int(historyLoaded * 1000))),
             "chatHandoffs": handoffs,
+            "modelRouting": modelRouting,
         ]
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

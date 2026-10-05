@@ -58,6 +58,41 @@ impl crate::engine::AgentEngine {
         RunSnapshot,
         oneshot::Receiver<std::result::Result<crate::engine::AssistantRunOutput, String>>,
     )> {
+        self.submit_http_run_selected(
+            session_id,
+            conversation_id,
+            user_input,
+            background,
+            AssistantRunOverrides::default(),
+        )
+        .await
+    }
+
+    pub async fn submit_http_run_with_overrides(
+        self: &Arc<Self>,
+        session_id: &str,
+        conversation_id: &str,
+        user_input: &str,
+        overrides: AssistantRunOverrides,
+    ) -> Result<(
+        RunSnapshot,
+        oneshot::Receiver<std::result::Result<crate::engine::AssistantRunOutput, String>>,
+    )> {
+        self.submit_http_run_selected(session_id, conversation_id, user_input, false, overrides)
+            .await
+    }
+
+    async fn submit_http_run_selected(
+        self: &Arc<Self>,
+        session_id: &str,
+        conversation_id: &str,
+        user_input: &str,
+        background: bool,
+        overrides: AssistantRunOverrides,
+    ) -> Result<(
+        RunSnapshot,
+        oneshot::Receiver<std::result::Result<crate::engine::AssistantRunOutput, String>>,
+    )> {
         let conversation_id = conversation_id.to_owned();
         let conversation = self
             .conversation
@@ -74,19 +109,27 @@ impl crate::engine::AgentEngine {
                 "Historical chats are read-only; send work through Main".into(),
             ));
         }
-        let (model, thinking_level_override) = if self.config.model_selection
+        let provider = overrides.provider.as_ref().unwrap_or(&self.provider);
+        let provider_name = overrides
+            .provider_name
+            .clone()
+            .unwrap_or_else(|| self.provider_name.clone());
+        let selected_model = overrides
+            .model
+            .clone()
+            .unwrap_or_else(|| provider.model().to_owned());
+        let (model, thinking_level_override) = if overrides
+            .model_selection
+            .unwrap_or(self.config.model_selection)
             == rushdino_common::config::ModelSelection::Auto
             && !background
         {
-            if let Some((routed_model, routed_effort)) =
-                self.route_model_effort_with_jev(user_input).await
-            {
-                (routed_model, Some(routed_effort))
-            } else {
-                (self.provider.model().to_owned(), None)
-            }
+            self.route_model_effort_with_jev(user_input, provider)
+                .await
+                .map(|(model, effort)| (model, Some(effort)))
+                .unwrap_or((selected_model, overrides.thinking_level))
         } else {
-            (self.provider.model().to_owned(), None)
+            (selected_model, overrides.thinking_level)
         };
         let (snapshot, start_now) = self
             .runtime
@@ -99,9 +142,9 @@ impl crate::engine::AgentEngine {
                     title_from(user_input)
                 },
                 input_text: user_input,
-                provider: &self.provider_name,
+                provider: &provider_name,
                 model: &model,
-                fallback_profile_id: None,
+                fallback_profile_id: overrides.profile_id.as_deref(),
                 origin: RunOriginMetadata {
                     source: background.then(|| "ui_action".into()),
                 },
@@ -116,8 +159,8 @@ impl crate::engine::AgentEngine {
                 session_id: session_id.to_owned(),
                 conversation_id,
                 user_input: user_input.to_owned(),
-                provider_override: None,
-                provider_name: self.provider_name.clone(),
+                provider_override: overrides.provider,
+                provider_name,
                 model,
                 thinking_level_override,
                 ws_event_tx: None,
@@ -168,20 +211,19 @@ impl crate::engine::AgentEngine {
         let provider_name = overrides
             .provider_name
             .unwrap_or_else(|| self.provider_name.clone());
-        let (model, thinking_level_override) =
-            if self.config.model_selection == rushdino_common::config::ModelSelection::Auto {
-                if let Some((routed_model, routed_effort)) =
-                    self.route_model_effort_with_jev(user_input).await
-                {
-                    (routed_model, Some(routed_effort))
-                } else {
-                    (
-                        overrides
-                            .model
-                            .unwrap_or_else(|| self.provider.model().to_owned()),
-                        overrides.thinking_level,
-                    )
-                }
+        let (model, thinking_level_override) = if overrides
+            .model_selection
+            .unwrap_or(self.config.model_selection)
+            == rushdino_common::config::ModelSelection::Auto
+        {
+            if let Some((routed_model, routed_effort)) = self
+                .route_model_effort_with_jev(
+                    user_input,
+                    overrides.provider.as_ref().unwrap_or(&self.provider),
+                )
+                .await
+            {
+                (routed_model, Some(routed_effort))
             } else {
                 (
                     overrides
@@ -189,7 +231,15 @@ impl crate::engine::AgentEngine {
                         .unwrap_or_else(|| self.provider.model().to_owned()),
                     overrides.thinking_level,
                 )
-            };
+            }
+        } else {
+            (
+                overrides
+                    .model
+                    .unwrap_or_else(|| self.provider.model().to_owned()),
+                overrides.thinking_level,
+            )
+        };
         let (snapshot, start_now) = self
             .runtime
             .submit_assistant_run_with_origin(AssistantRunParams {
@@ -458,7 +508,8 @@ impl crate::engine::AgentEngine {
         thinking_level_override: Option<rushdino_providers::types::ThinkingLevel>,
         ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
     ) -> Result<ChatResponse> {
-        let auth_method_db = match self.auth_method {
+        let provider = provider_override.unwrap_or_else(|| self.provider.clone());
+        let auth_method_db = match provider.kind_and_auth().1 {
             rushdino_common::config::AuthMethod::ApiKey => "apikey",
             rushdino_common::config::AuthMethod::OAuth => "oauth",
             rushdino_common::config::AuthMethod::None => "none",
@@ -544,7 +595,6 @@ impl crate::engine::AgentEngine {
             },
             ..self.config.clone()
         };
-        let provider = provider_override.unwrap_or_else(|| self.provider.clone());
         let (tool_registry, session_ctx) = if is_telegram_group {
             self.telegram_group_tooling()
         } else if let Some(kind) = background {

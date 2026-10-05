@@ -40,12 +40,12 @@ fn profile(id: &str, model: &str, base_url: &str) -> ProviderProfile {
     }
 }
 
-async fn chat(client: &reqwest::Client, base: &str, text: &str) {
+async fn chat(client: &reqwest::Client, base: &str, text: &str, profile: &str) {
     // /api/chat allows a burst of 10, then 2 per second.
     for _ in 0..20 {
         let response = client
             .post(format!("{base}/api/chat"))
-            .json(&json!({ "message": text }))
+            .json(&json!({ "message": text, "profile_id": profile, "model": profile }))
             .send()
             .await
             .expect("send chat");
@@ -103,20 +103,12 @@ async fn run(home: &Path) -> Value {
     let client = reqwest::Client::new();
 
     for i in 1..=10 {
-        chat(&client, &base, &format!("question {i}")).await;
+        chat(&client, &base, &format!("question {i}"), "model-a").await;
     }
     let before_switch = captured.lock().unwrap().last().cloned().expect("request");
     assert_eq!(user_texts(&before_switch).len(), 10);
 
-    let response = client
-        .patch(format!("{base}/api/config"))
-        .json(&json!({ "default_profile_id": "model-b" }))
-        .send()
-        .await
-        .expect("switch model");
-    assert!(response.status().is_success());
-
-    chat(&client, &base, "question 11").await;
+    chat(&client, &base, "question 11", "model-b").await;
     let first_after = captured.lock().unwrap().last().cloned().expect("request");
     assert_eq!(first_after["model"], "model-b");
     let first_role = first_after["messages"][0]["role"].as_str();
@@ -133,7 +125,7 @@ async fn run(home: &Path) -> Value {
         "new model sees the last 8 exchanges plus the new question"
     );
 
-    chat(&client, &base, "question 12").await;
+    chat(&client, &base, "question 12", "model-b").await;
     let second_after = captured.lock().unwrap().last().cloned().expect("request");
     assert_eq!(
         user_texts(&second_after).first().map(String::as_str),

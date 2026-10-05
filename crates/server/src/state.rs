@@ -147,6 +147,10 @@ impl AppState {
         self.runtime.engine_opt()
     }
 
+    pub fn background_engine(&self) -> Result<Arc<AgentEngine>> {
+        self.runtime.background_engine()
+    }
+
     pub fn knowledge_graph(&self) -> Option<Arc<rushdino_knowledge_graph::KnowledgeGraphService>> {
         self.runtime.knowledge_graph()
     }

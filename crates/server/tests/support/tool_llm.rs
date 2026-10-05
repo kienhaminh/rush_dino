@@ -282,7 +282,10 @@ impl ToolHarness {
             default_model: "recorded".to_owned(),
             base_url: Some(llm_server.base.clone()),
         }];
-        config.default_profile_id = Some("recorded".to_owned());
+        config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+            "recorded".to_owned(),
+            "recorded".to_owned(),
+        ));
         config.security.hmac_auth_enabled = true;
         configure(&mut config);
         let mut secrets = CredentialsConfig {

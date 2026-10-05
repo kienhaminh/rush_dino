@@ -119,40 +119,33 @@ extension AppStore {
         editedComposerProjectID = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : projectID
     }
 
-    /// Switch the chat to another model: set the profile's default model and
-    /// make it the default profile. The conversation stays; the server sends
-    /// the new model only the recent exchanges.
+    /// Selects a provider and model for subsequent chat turns in this app.
     func switchChatModel(profileID: String, model: String) {
-        guard let api, !profileSwitchPending else { return }
-        if profileID == defaultProfileID, currentProfile?.defaultModel == model { return }
-        profileSwitchPending = true
-        Task {
-            defer { profileSwitchPending = false }
-            do {
-                try await api.setProfileModel(id: profileID, model: model)
-                try await api.setDefaultProfile(id: profileID)
-            } catch {
-                self.error = "Could not switch model: \(error.localizedDescription)"
-                return
-            }
-            provider = (try? await api.get("/healthz", as: HealthResponse.self))?.provider
-            await loadProfiles()
-            error = nil
-        }
+        guard !chatPreferencePending,
+              profiles.contains(where: { $0.id == profileID }) else { return }
+        guard chatModelChoice != ProviderModelChoice(profileID: profileID, model: model) else { return }
+        chatModelChoice = ProviderModelChoice(profileID: profileID, model: model)
+        chatModelChoiceWasPicked = true
+        chatModelModeOverride = "manual"
+        error = nil
     }
 
     /// Set model routing mode: "auto" (Jev decided) or "manual".
     func setModelSelection(_ mode: String) {
-        guard let api, !profileSwitchPending else { return }
-        modelSelection = mode
-        profileSwitchPending = true
+        guard let api, !chatPreferencePending else { return }
+        let previousOverride = chatModelModeOverride
+        chatModelModeOverride = mode
+        chatPreferencePending = true
         Task {
-            defer { profileSwitchPending = false }
+            defer { chatPreferencePending = false }
             do {
                 try await api.setModelSelection(mode == "auto" ? .auto : .manual)
+                modelSelection = mode
+                chatModelModeOverride = nil
                 await loadProfiles()
                 error = nil
             } catch {
+                chatModelModeOverride = previousOverride
                 self.error = "Could not update model selection: \(error.localizedDescription)"
             }
         }
@@ -160,11 +153,11 @@ extension AppStore {
 
     /// Set reasoning effort in manual mode (e.g. "low", "medium", "high").
     func setChatThinkingLevel(_ level: String) {
-        guard let api, !profileSwitchPending else { return }
+        guard let api, !chatPreferencePending else { return }
         currentThinkingLevel = level
-        profileSwitchPending = true
+        chatPreferencePending = true
         Task {
-            defer { profileSwitchPending = false }
+            defer { chatPreferencePending = false }
             do {
                 try await api.setThinkingLevel(level)
                 await loadProfiles()

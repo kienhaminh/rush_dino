@@ -146,7 +146,10 @@ async fn provider_model_routes_report_catalog_metadata_without_provider_or_crede
     };
 
     let config = AppConfig {
-        default_profile_id: Some("offline-ollama".to_owned()),
+        background_model: Some(rushdino_common::config::BackgroundModel::new(
+            "offline-ollama".to_owned(),
+            "llama3.2".to_owned(),
+        )),
         profiles: profiles.clone(),
         ..AppConfig::default()
     };
@@ -163,10 +166,26 @@ async fn provider_model_routes_report_catalog_metadata_without_provider_or_crede
         "anthropic-refresh-failure-fixture-secret",
     ];
 
-    let (status, _, listed_profiles) = get_json(&app, "/api/profiles").await;
+    let (status, _, listed_profiles_json) = get_json(&app, "/api/profiles").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(listed_profiles.as_array().unwrap().len(), profiles.len());
-    let serialized_profiles = listed_profiles.to_string();
+    let listed_profiles = listed_profiles_json.as_array().unwrap();
+    assert_eq!(listed_profiles.len(), profiles.len() + 1);
+    for profile in &profiles {
+        assert!(listed_profiles
+            .iter()
+            .any(|listed| listed["id"].as_str() == Some(profile.id.as_str())));
+    }
+    let extra_profiles: Vec<_> = listed_profiles
+        .iter()
+        .filter(|listed| {
+            !profiles
+                .iter()
+                .any(|profile| listed["id"].as_str() == Some(profile.id.as_str()))
+        })
+        .collect();
+    assert_eq!(extra_profiles.len(), 1);
+    assert_eq!(extra_profiles[0]["id"], "openai");
+    let serialized_profiles = listed_profiles_json.to_string();
     for secret in expected_secrets {
         assert!(
             !serialized_profiles.contains(secret),

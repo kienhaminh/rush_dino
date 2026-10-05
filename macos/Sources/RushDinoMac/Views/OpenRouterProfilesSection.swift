@@ -62,7 +62,7 @@ struct OpenRouterProfilesSection: View {
     private func profileRow(_ profile: ProviderProfileSummary) -> some View {
         let catalog = store.availableModels[profile.id]
         let models = profile.modelOptions(catalog: catalog)
-        let selected = store.defaultProfileID == profile.id
+        let selected = store.chatModelChoice?.profileID == profile.id
         let syncResult = syncResults[profile.id]
         let sourceStatus: String
         if let syncResult {
@@ -77,7 +77,7 @@ struct OpenRouterProfilesSection: View {
         return SettingsRow(
             label: profile.name,
             detail: syncResult?.message
-                ?? (selected ? "Chat is using \(store.currentProfile?.defaultModel ?? profile.defaultModel)." : "Default model \(profile.defaultModel)"),
+                ?? (selected ? "Chat is using \(store.chatModelChoice?.model ?? profile.defaultModel)." : "Default model \(profile.defaultModel)"),
             status: StatusLine(
                 dot: catalog?.isEmpty == false ? .ok : .attention,
                 text: "\(sourceStatus) · \(syncResult?.modelCount ?? catalog?.count ?? 0) models"
@@ -90,14 +90,14 @@ struct OpenRouterProfilesSection: View {
                     } label: {
                         HStack {
                             Text(model.displayName)
-                            if store.defaultProfileID == profile.id && store.currentProfile?.defaultModel == model.id {
+                            if store.chatModelChoice == ProviderModelChoice(profileID: profile.id, model: model.id) {
                                 Image(systemName: "checkmark")
                             }
                         }
                     }
                 }
             } label: {
-                Text(selected ? "\(store.currentProfile?.defaultModel ?? "Selected")" : "Choose model…")
+                Text(selected ? "\(store.chatModelChoice?.model ?? "Selected")" : "Choose model…")
                     .lineLimit(1)
             }
             .menuStyle(.button)

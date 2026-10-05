@@ -327,7 +327,10 @@ async fn write_process_config(home: &Path, port: u16, api_base: &str) {
         default_model: "fixture-model".to_owned(),
         base_url: Some(format!("{api_base}/v1")),
     }];
-    config.default_profile_id = Some("telegram-pairing-e2e-provider".to_owned());
+    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+        "telegram-pairing-e2e-provider".to_owned(),
+        "fixture-model".to_owned(),
+    ));
     config.security.hmac_auth_enabled = true;
     let mut value = serde_json::to_value(config).expect("serialize config");
     value["telegram"] = json!({

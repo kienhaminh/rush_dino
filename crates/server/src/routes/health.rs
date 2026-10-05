@@ -7,7 +7,10 @@ use crate::state::AppState;
 pub async fn healthz(State(state): State<AppState>) -> Json<serde_json::Value> {
     let runtime = state.runtime_status();
     Json(json!({
-        "status": if runtime.unavailable_error.is_some() { "degraded" } else { "ok" },
+        "status": "ok",
+        "chat_ready": runtime.chat_ready,
+        "background_ready": runtime.background_ready,
+        "connection_required": !runtime.chat_ready,
         "uptime_secs": state.start_time.elapsed().as_secs(),
         "provider": runtime
             .effective_provider_kind

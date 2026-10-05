@@ -183,6 +183,7 @@ pub(crate) struct AssistantRunJob {
 
 #[derive(Default)]
 pub struct AssistantRunOverrides {
+    pub model_selection: Option<rushdino_common::config::ModelSelection>,
     pub provider: Option<Arc<Provider>>,
     pub provider_name: Option<String>,
     pub model: Option<String>,
@@ -410,6 +411,7 @@ impl AgentEngine {
     pub async fn route_model_effort_with_jev(
         &self,
         user_input: &str,
+        provider: &Provider,
     ) -> Option<(String, ThinkingLevel)> {
         let jev = self.jev.as_ref()?;
         let query: String = user_input.chars().take(4000).collect();
@@ -439,7 +441,7 @@ impl AgentEngine {
             );
             return None;
         };
-        let resolved = self.provider.resolve_tier(tier);
+        let resolved = provider.resolve_tier(tier);
         tracing::info!(
             model = %resolved.model,
             tier = %tier.as_str(),

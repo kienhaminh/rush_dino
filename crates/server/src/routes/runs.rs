@@ -19,6 +19,11 @@ pub struct CreateRunRequest {
     pub session_id: Option<String>,
     pub conversation_id: Option<String>,
     pub project_id: Option<String>,
+    #[serde(alias = "profile_id")]
+    pub profile_id: Option<String>,
+    pub model: Option<String>,
+    #[serde(alias = "thinking_mode")]
+    pub thinking_mode: Option<rushdino_providers::types::ThinkingLevel>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -43,7 +48,11 @@ pub async fn create_run(
     State(state): State<AppState>,
     Json(payload): Json<CreateRunRequest>,
 ) -> Result<Json<RunSnapshot>> {
-    let engine = state.engine()?;
+    let engine = if payload.project_id.is_some() {
+        state.background_engine()?
+    } else {
+        state.engine()?
+    };
     let session_id = payload
         .session_id
         .unwrap_or_else(|| format!("ui-run-{}", Uuid::new_v4()));
@@ -67,8 +76,15 @@ pub async fn create_run(
         .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, conversation_id)
         .await?
         .admit_project(payload.project_id.as_deref())?;
+    let overrides = crate::ws::resolve_run_overrides(
+        &state,
+        payload.profile_id,
+        payload.model,
+        payload.thinking_mode,
+    )
+    .await?;
     let (run, _result_rx) = engine
-        .submit_http_run(&session_id, conversation_id, &payload.message)
+        .submit_http_run_with_overrides(&session_id, conversation_id, &payload.message, overrides)
         .await?;
     Ok(Json(run))
 }

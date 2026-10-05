@@ -63,7 +63,7 @@ def auth_from(home):
     config = tomllib.loads((home / 'config.toml').read_text())
     credentials = tomllib.loads((home / 'credentials.toml').read_text())
     profiles = [profile for profile in config.get('profiles', []) if profile.get('provider_kind') == 'openai' and profile.get('auth_method') == 'oauth' and credentials.get('profiles', {}).get(profile['id'], {}).get('access_token')]
-    profiles.sort(key=lambda profile: (profile['id'] != config.get('default_profile_id'), profile['id']))
+    profiles.sort(key=lambda profile: profile['id'])
     if not profiles:
         raise RuntimeError('No connected RushDino OpenAI OAuth profile')
     secret = credentials['profiles'][profiles[0]['id']]

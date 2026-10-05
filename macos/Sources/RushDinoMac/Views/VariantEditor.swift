@@ -50,7 +50,7 @@ struct VariantEditor: View {
     }
 
     private var models: [String] {
-        guard let profile = draft.profileId ?? options.defaultProfileID else { return [] }
+        guard let profile = draft.profileId ?? options.initialProfileID else { return [] }
         return options.models[profile] ?? []
     }
 
@@ -103,7 +103,7 @@ struct VariantEditor: View {
     }
 
     private var profileName: String {
-        let id = draft.profileId ?? options.defaultProfileID
+        let id = draft.profileId ?? options.initialProfileID
         return options.profiles.first { $0.id == id }?.name ?? "Profile"
     }
 

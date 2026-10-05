@@ -26,7 +26,12 @@ pub async fn create_test_app(home: &Path, profiles: Vec<ProviderProfile>) -> axu
     init::ensure_rushdino_dir_at(home).expect("create rushdino home");
     let mut config =
         AppConfig::load_from_path(&home.join("config.toml")).expect("load default config");
-    config.default_profile_id = profiles.first().map(|profile| profile.id.clone());
+    config.background_model = profiles.first().map(|profile| {
+        rushdino_common::config::BackgroundModel::new(
+            profile.id.clone(),
+            profile.default_model.clone(),
+        )
+    });
     config.profiles = profiles;
     build_test_app(home, config, CredentialsConfig::default()).await
 }

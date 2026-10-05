@@ -6,6 +6,24 @@ use serde::Serialize;
 
 use crate::agent_manager::AgentTemplate;
 
+tokio::task_local! {
+    static TURN_PROVIDER: std::sync::Arc<Provider>;
+}
+
+pub(crate) async fn with_provider<F: std::future::Future>(
+    provider: Option<std::sync::Arc<Provider>>,
+    future: F,
+) -> F::Output {
+    match provider {
+        Some(provider) => TURN_PROVIDER.scope(provider, future).await,
+        None => future.await,
+    }
+}
+
+pub(crate) fn current_provider() -> Option<std::sync::Arc<Provider>> {
+    TURN_PROVIDER.try_with(Clone::clone).ok()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AgentModel {
     pub model: String,

@@ -26,11 +26,11 @@ A worker definition (prompt, model tier, tools, claim tags) that PMs delegate ta
 _Avoid_: Employee, worker
 
 **Model tier**:
-How much capability an Agent's work needs (`fast`, `balanced` or `deep`), resolved to a concrete model of the active provider profile when the Agent runs. A pinned model name wins over it; with neither, the Agent uses the profile's default model.
+How much capability an Agent's work needs (`fast`, `balanced` or `deep`), resolved to a concrete model of the provider selected for the run when the Agent runs. A pinned model name wins over it; with neither, the Agent uses the run's model.
 _Avoid_: Model level, model size
 
 **Model selection**:
-How Main's chat turns choose a model and reasoning effort: `manual` uses the chat picker's choice, `auto` has Jev pick a Model tier and an effort for each message and falls back to the default model when it cannot.
+How Main's chat turns choose a model and reasoning effort: `manual` uses the chat picker's choice, `auto` has Jev pick a Model tier and an effort for each message and falls back to that provider's seed model when it cannot.
 _Avoid_: Model routing mode
 
 **Temperament**:

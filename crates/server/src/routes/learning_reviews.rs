@@ -30,7 +30,7 @@ pub async fn analyze(
     Json(_request): Json<AnalyzeRequest>,
 ) -> Result<(StatusCode, Json<LearningReview>)> {
     let config = state.config();
-    let identity = serde_json::to_string(&(config.default_profile_id.clone(), &config.profiles))
+    let identity = serde_json::to_string(&(config.background_model.clone(), &config.profiles))
         .map_err(|error| rushdino_common::AppError::Agent(error.to_string()))?;
     let review = state
         .engine()?
@@ -50,7 +50,7 @@ pub async fn analyze_system(
     Json(_request): Json<AnalyzeRequest>,
 ) -> Result<(StatusCode, Json<LearningReview>)> {
     let config = state.config();
-    let identity = serde_json::to_string(&(config.default_profile_id.clone(), &config.profiles))
+    let identity = serde_json::to_string(&(config.background_model.clone(), &config.profiles))
         .map_err(|error| rushdino_common::AppError::Agent(error.to_string()))?;
     Ok((
         StatusCode::CREATED,

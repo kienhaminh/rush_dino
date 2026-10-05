@@ -61,19 +61,42 @@ public final class ChatSocket: @unchecked Sendable {
         }
     }
 
-    public func sendChat(_ message: String, thinkingMode: String = "medium", projectID: String? = nil) async throws {
-        try await send(Self.chatFrame(message, thinkingMode: thinkingMode, projectID: projectID))
+    public func sendChat(
+        _ message: String,
+        thinkingMode: String = "medium",
+        projectID: String? = nil,
+        profileID: String? = nil,
+        model: String? = nil
+    ) async throws {
+        try await send(Self.chatFrame(
+            message,
+            thinkingMode: thinkingMode,
+            projectID: projectID,
+            profileID: profileID,
+            model: model
+        ))
     }
 
     /// Project context routes this Main chat request to the assigned Project Manager.
-    static func chatFrame(_ message: String, thinkingMode: String, projectID: String?) -> [String: JSONValue] {
+    static func chatFrame(
+        _ message: String,
+        thinkingMode: String,
+        projectID: String?,
+        profileID: String? = nil,
+        model: String? = nil
+    ) -> [String: JSONValue] {
         var frame: [String: JSONValue] = [
             "message": .string(message),
-            "profile_id": .null,
             "thinking_mode": .string(thinkingMode),
         ]
         if let projectID {
             frame["project_id"] = .string(projectID)
+        }
+        if let profileID {
+            frame["profile_id"] = .string(profileID)
+        }
+        if let model {
+            frame["model"] = .string(model)
         }
         return frame
     }
@@ -114,7 +137,6 @@ public final class ChatSocket: @unchecked Sendable {
             return nil
         }
         let runId = payload["run_id"]?.stringValue
-        let requestId = payload["request_id"]?.stringValue ?? ""
         let toolName = payload["tool_name"]?.stringValue ?? "Tool"
 
         switch kind {

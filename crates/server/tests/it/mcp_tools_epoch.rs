@@ -316,7 +316,10 @@ async fn mcp_tool_changes_cross_an_epoch_boundary() {
         default_model: "gpt-6-astra".to_owned(),
         base_url: Some(format!("{provider_base}/v1")),
     }];
-    config.default_profile_id = Some("mcp-mock".to_owned());
+    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+        "mcp-mock".to_owned(),
+        "gpt-6-astra".to_owned(),
+    ));
     config.security.hmac_auth_enabled = true;
     config.mcp_servers = vec![McpServerConfig {
         name: "probe".to_owned(),

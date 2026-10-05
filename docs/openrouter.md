@@ -3,7 +3,7 @@
 In the desktop app, open Settings → Providers and add an OpenRouter connection
 with an API key. The key is saved in `credentials.toml`; the profile and chosen
 default model are saved in `config.toml`. Select this connection and a model in
-the chat model picker.
+the chat model picker, or select it for background work.
 
 OpenRouter uses `https://openrouter.ai/api/v1/chat/completions`. Model IDs retain
 their vendor namespace, for example `openrouter/auto`. Authentication uses an
@@ -27,7 +27,7 @@ The integration test uses a disposable home and a mock OpenRouter API:
 cargo test -p rushdino-server --test it openrouter::
 ```
 
-It exercises catalog synchronization, profile selection and inference, invalid
+It exercises catalog synchronization, model admission and inference, invalid
 authentication methods, catalog replacement, malformed responses, failed
 requests and recovery from the persisted snapshot. The repeatable receipt is
 `target/tmp/openrouter-sync.json`.
