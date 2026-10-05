@@ -18,7 +18,7 @@ pub struct PinRequest {
 
 async fn pins(state: &AppState, project: &str) -> Result<Pins> {
     let pool = state.pool();
-    super::projects::ensure_project(pool.as_ref(), project).await?;
+    crate::project_store::ensure_project(pool.as_ref(), project).await?;
     Ok(Pins::new(
         pool.as_ref().clone(),
         state.config().data_dir.clone(),

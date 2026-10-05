@@ -196,7 +196,7 @@ impl CommandService {
             return Ok(receipt);
         }
 
-        if !crate::routes::projects::project_exists(pool, &args.project_id)
+        if !crate::project_store::project_exists(pool, &args.project_id)
             .await
             .map_err(internal)?
         {
