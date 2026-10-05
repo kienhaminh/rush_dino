@@ -2,8 +2,12 @@
 //! system and toolchain roots, one workspace that is writable or read-only
 //! with granted output subtrees, writable scratch, and
 //! protected runtime state denied everywhere, including names nested inside
-//! granted roots. Later SBPL rules win, so protected denials come last.
-use std::path::{Path, PathBuf};
+//! granted roots. Later SBPL rules win, so protected denials come last;
+//! `Allowances` add executables, network and services after them.
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -32,6 +36,50 @@ pub struct DomainGrant {
     pub outputs: Option<Vec<PathBuf>>,
 }
 
+/// What a domain may do beyond files; the default allows any executable and nothing else.
+#[derive(Debug, Clone, Default)]
+pub struct Allowances {
+    /// Executables the domain may run; `None` allows any.
+    pub exec_only: Option<Vec<PathBuf>>,
+    pub network: Network,
+    /// Reading user preferences of these domains; `Some` allows the preferences daemon.
+    pub preferences: Option<Vec<String>>,
+    /// Global Mach services beyond those `network` and `preferences` need.
+    pub mach_services: Vec<String>,
+    /// Trees inside granted roots that stay read-only.
+    pub write_denied: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Network {
+    #[default]
+    None,
+    /// Outbound TCP to port 443 and DNS.
+    Https,
+    /// `Https`, plus listening on and connecting to loopback ports.
+    HttpsAndLoopback,
+}
+
+pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+
+/// `sandbox-exec` set up to run `program` under `profile`; add its arguments.
+pub fn sandbox_command(profile: &str, program: &Path) -> Command {
+    let mut command = Command::new(SANDBOX_EXEC);
+    command.arg("-p").arg(profile).arg(program);
+    command
+}
+
+/// `text` as an SBPL string literal; quotes, backslashes and control characters are refused.
+pub fn sbpl_string(text: &str) -> Result<String, String> {
+    if text
+        .chars()
+        .any(|c| c.is_control() || c == '"' || c == '\\')
+    {
+        return Err(format!("{text:?} cannot be quoted for Seatbelt"));
+    }
+    Ok(format!("\"{text}\""))
+}
+
 #[derive(Debug, Clone)]
 pub struct CompiledPolicy {
     pub profile: String,
@@ -42,18 +90,13 @@ fn literal(path: &Path) -> Result<String, String> {
     let text = path
         .to_str()
         .ok_or_else(|| format!("{} is not UTF-8", path.display()))?;
-    if !path.is_absolute()
-        || text == "/"
-        || text
-            .chars()
-            .any(|c| c.is_control() || c == '"' || c == '\\')
-    {
+    if !path.is_absolute() || text == "/" {
         return Err(format!("{text} cannot be granted"));
     }
     if path.components().any(|c| c.as_os_str() == "..") {
         return Err(format!("{text} is not normalized"));
     }
-    Ok(format!("\"{text}\""))
+    sbpl_string(text).map_err(|_| format!("{text} cannot be granted"))
 }
 
 fn protected_name(path: &Path) -> bool {
@@ -61,9 +104,14 @@ fn protected_name(path: &Path) -> bool {
         .any(|c| PROTECTED_NAMES.iter().any(|name| c.as_os_str() == *name))
 }
 
+/// Compiles `grant` with the default `Allowances`.
+pub fn compile(grant: &DomainGrant) -> Result<CompiledPolicy, String> {
+    compile_with(grant, &Allowances::default())
+}
+
 /// Compiles `grant`; roots must already be canonical. A writable root
 /// inside protected state is refused rather than silently emptied.
-pub fn compile(grant: &DomainGrant) -> Result<CompiledPolicy, String> {
+pub fn compile_with(grant: &DomainGrant, allow: &Allowances) -> Result<CompiledPolicy, String> {
     let outputs = grant.outputs.as_deref().unwrap_or_default();
     for output in outputs {
         if !output.starts_with(&grant.workspace) || output == &grant.workspace {
@@ -81,9 +129,12 @@ pub fn compile(grant: &DomainGrant) -> Result<CompiledPolicy, String> {
             ));
         }
     }
-    let mut profile = String::from(
-        "(version 1)\n(deny default)\n(allow process-fork)\n(allow process-exec*)\n\
-         (allow sysctl-read)\n(allow signal (target same-sandbox))\n(allow file-read-metadata)\n\
+    let mut profile = String::from("(version 1)\n(deny default)\n(allow process-fork)\n");
+    if allow.exec_only.is_none() {
+        profile.push_str("(allow process-exec*)\n");
+    }
+    profile.push_str(
+        "(allow sysctl-read)\n(allow signal (target same-sandbox))\n(allow file-read-metadata)\n\
          (allow file-read-data (literal \"/\"))\n(allow file-write* file-ioctl (literal \"/dev/null\"))\n",
     );
     profile.push_str("(allow file-read* file-map-executable");
@@ -125,6 +176,7 @@ pub fn compile(grant: &DomainGrant) -> Result<CompiledPolicy, String> {
             "(deny file-read* file-write* (regex #\"/{escaped}(/|$)\"))\n"
         ));
     }
+    push_allowances(&mut profile, allow)?;
     let mut canonical = json!({
         "workspace": grant.workspace,
         "scratch": grant.scratch,
@@ -139,4 +191,54 @@ pub fn compile(grant: &DomainGrant) -> Result<CompiledPolicy, String> {
         profile,
         grant_sha256: format!("{:x}", Sha256::digest(canonical.to_string().as_bytes())),
     })
+}
+
+fn push_allowances(profile: &mut String, allow: &Allowances) -> Result<(), String> {
+    for program in allow.exec_only.iter().flatten() {
+        profile.push_str(&format!(
+            "(allow process-exec* (literal {}))\n",
+            literal(program)?
+        ));
+    }
+    for root in &allow.write_denied {
+        profile.push_str(&format!(
+            "(deny file-write* (subpath {}))\n",
+            literal(root)?
+        ));
+    }
+    if allow.network != Network::None {
+        profile.push_str("(allow network-outbound (remote tcp \"*:443\"))\n");
+        if allow.network == Network::HttpsAndLoopback {
+            profile.push_str(
+                "(allow network-outbound (remote tcp \"localhost:*\"))\n\
+                 (allow network-bind (local tcp \"localhost:*\"))\n\
+                 (allow network-inbound (local tcp \"localhost:*\"))\n",
+            );
+        }
+        profile.push_str(
+            "(allow network-outbound (literal \"/private/var/run/mDNSResponder\"))\n\
+             (allow mach-lookup (global-name \"com.apple.mDNSResponder\"))\n",
+        );
+    }
+    if let Some(domains) = &allow.preferences {
+        profile.push_str(
+            "(allow mach-lookup (global-name \"com.apple.cfprefsd.daemon\") \
+             (global-name \"com.apple.cfprefsd.agent\") (local-name \"com.apple.cfprefsd.agent\"))\n",
+        );
+        for domain in domains {
+            profile.push_str(&format!(
+                "(allow user-preference-read (preference-domain {}))\n",
+                sbpl_string(domain)?
+            ));
+        }
+        profile
+            .push_str("(allow ipc-posix-shm-read* (ipc-posix-name-prefix \"apple.cfprefs.\"))\n");
+    }
+    for service in &allow.mach_services {
+        profile.push_str(&format!(
+            "(allow mach-lookup (global-name {}))\n",
+            sbpl_string(service)?
+        ));
+    }
+    Ok(())
 }

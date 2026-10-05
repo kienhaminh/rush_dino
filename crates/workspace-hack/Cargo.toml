@@ -31,10 +31,8 @@ futures-sink = { version = "0.3", default-features = false, features = ["std"] }
 futures-util = { version = "0.3", default-features = false, features = ["async-await-macro", "channel", "io", "sink"] }
 getrandom = { version = "0.2", default-features = false, features = ["std"] }
 log = { version = "0.4", default-features = false, features = ["std"] }
-memchr = { version = "2" }
 miniz_oxide = { version = "0.8", features = ["simd"] }
 num-traits = { version = "0.2" }
-once_cell = { version = "1" }
 percent-encoding = { version = "2" }
 portable-atomic = { version = "1", features = ["require-cas"] }
 regex-automata = { version = "0.4", default-features = false, features = ["dfa-build", "dfa-onepass", "hybrid", "meta", "nfa-backtrack", "perf-inline", "perf-literal", "std", "unicode"] }
@@ -70,9 +68,7 @@ futures-sink = { version = "0.3", default-features = false, features = ["std"] }
 futures-util = { version = "0.3", default-features = false, features = ["async-await-macro", "channel", "io", "sink"] }
 getrandom = { version = "0.2", default-features = false, features = ["std"] }
 log = { version = "0.4", default-features = false, features = ["std"] }
-memchr = { version = "2" }
 num-traits = { version = "0.2" }
-once_cell = { version = "1" }
 percent-encoding = { version = "2" }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-webpki = { version = "0.103", default-features = false, features = ["ring", "std"] }

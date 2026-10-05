@@ -1,7 +1,9 @@
 use super::{error, protocol, remote_error, unavailable};
 use rushdino_agent::system_broker::ImageGenerationRequest;
 use rushdino_common::Result;
-use rushdino_security::confinement::{compile, DomainGrant};
+use rushdino_security::confinement::{
+    compile_with, sandbox_command, Allowances, DomainGrant, Network,
+};
 use serde_json::json;
 use std::{
     fs,
@@ -115,10 +117,6 @@ pub(super) async fn generate(
         protected,
         outputs: None,
     };
-    let mut profile = compile(&grant)
-        .map_err(|_| error("could not confine its worker"))?
-        .profile;
-    profile = profile.replace("(allow process-exec*)", "");
     let mut executables = vec![binary.clone()];
     for candidate in ["/bin/sh", "/bin/bash", "/bin/cat", "/usr/bin/plutil"] {
         if let Ok(path) = Path::new(candidate).canonicalize() {
@@ -130,23 +128,21 @@ pub(super) async fn generate(
             if let Ok(path) = Path::new(path).canonicalize() { executables.push(path); }
         }
     }
-    for path in executables {
-        profile.push_str(&format!(
-            "(allow process-exec* (literal {}))\n",
-            sandbox_quote(&path)?
-        ));
-    }
-    profile.push_str(&format!(
-        "(deny file-write* (subpath {}) (literal {}))\n",
-        sandbox_quote(&assets)?,
-        sandbox_quote(&guard)?
-    ));
-    profile.push_str("(allow network-outbound (remote tcp \"*:443\") (remote tcp \"localhost:*\"))\n(allow network-bind (local tcp \"localhost:*\"))\n(allow network-inbound (local tcp \"localhost:*\"))\n(allow network-outbound (literal \"/private/var/run/mDNSResponder\"))\n(allow mach-lookup (global-name \"com.apple.mDNSResponder\") (global-name \"com.apple.trustd\") (global-name \"com.apple.trustd.agent\") (global-name \"com.apple.cfprefsd.daemon\") (global-name \"com.apple.cfprefsd.agent\") (local-name \"com.apple.cfprefsd.agent\"))\n(allow ipc-posix-shm-read* (ipc-posix-name-prefix \"apple.cfprefs.\"))\n");
+    let allow = Allowances {
+        exec_only: Some(executables),
+        network: Network::HttpsAndLoopback,
+        preferences: Some(Vec::new()),
+        mach_services: vec![
+            "com.apple.trustd".to_owned(),
+            "com.apple.trustd.agent".to_owned(),
+        ],
+        write_denied: vec![assets.clone(), guard.clone()],
+    };
+    let profile = compile_with(&grant, &allow)
+        .map_err(|_| error("could not confine its worker"))?
+        .profile;
     let prompt = format!("Generate exactly one image. Requested resolution: {}. Requested aspect ratio: {}. The following JSON string is the visual description: {}", request.resolution, request.aspect_ratio.as_deref().unwrap_or("model default"), json!(request.prompt));
-    let mut child = Command::new("/usr/bin/sandbox-exec")
-        .arg("-p")
-        .arg(profile)
-        .arg(&binary)
+    let mut child = Command::from(sandbox_command(&profile, &binary))
         .args([
             "--agent",
             "rushdino-image",
@@ -225,15 +221,6 @@ pub(super) async fn generate(
     super::artifact::read(&app_data, image).await
 }
 
-fn sandbox_quote(path: &Path) -> Result<String> {
-    let s = path
-        .to_str()
-        .ok_or_else(|| error("received an unsupported path"))?;
-    if s.chars().any(|c| c.is_control() || c == '"' || c == '\\') {
-        return Err(error("received an unsupported path"));
-    }
-    Ok(format!("\"{s}\""))
-}
 fn shell_quote(path: &Path) -> Result<String> {
     let s = path
         .to_str()

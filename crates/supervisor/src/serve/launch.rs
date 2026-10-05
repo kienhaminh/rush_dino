@@ -12,6 +12,7 @@ use std::{
     thread,
 };
 
+use rushdino_security::confinement::sbpl_string;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -48,11 +49,15 @@ impl Supervisor {
         if fs::create_dir_all(&dir).is_err() {
             return json!({"error": "sandbox_unavailable", "detail": "domain directory"});
         }
+        let (Ok(label), Some(Ok(home))) = (
+            sbpl_string(&Label::name(&request.domain)),
+            self.options.home.to_str().map(sbpl_string),
+        ) else {
+            return json!({"error": "sandbox_unavailable", "detail": "policy quoting"});
+        };
         let profile = format!(
-            "{}\n(allow mach-lookup (global-name {}))\n(deny file-read* file-write* (subpath {}))\n",
+            "{}\n(allow mach-lookup (global-name {label}))\n(deny file-read* file-write* (subpath {home}))\n",
             request.profile,
-            serde_json::to_string(&Label::name(&request.domain)).expect("string"),
-            quote(&self.options.home),
         );
         let policy = dir.join("policy.sb");
         if fs::write(&policy, &profile).is_err() {
@@ -329,10 +334,6 @@ fn errno_name(errno: i32) -> &'static str {
 
 fn hex_id(value: &str) -> bool {
     value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
-fn quote(path: &Path) -> String {
-    serde_json::to_string(&path.display().to_string()).expect("string")
 }
 
 /// A pipe whose ends close on exec unless handed on explicitly.

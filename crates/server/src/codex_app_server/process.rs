@@ -7,7 +7,9 @@ use std::{
 };
 
 use rushdino_common::{AppError, Result};
-use rushdino_security::confinement::{compile, DomainGrant};
+use rushdino_security::confinement::{
+    compile_with, sandbox_command, Allowances, DomainGrant, Network, SANDBOX_EXEC,
+};
 use tokio::{
     io::AsyncReadExt,
     process::{Child, ChildStdin, ChildStdout, Command},
@@ -15,8 +17,6 @@ use tokio::{
 };
 
 use super::config::{isolated_config, protected_homes, Features};
-
-const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
 /// How one caller launches `codex app-server`: its scratch directory prefix, features and
 /// the error it reports when the worker cannot start.
@@ -93,24 +93,17 @@ pub(crate) async fn launch(binary: &Path, launch: &Launch) -> Result<AppServer> 
         protected,
         outputs: None,
     };
-    let mut profile = compile(&grant).map_err(|_| unavailable())?.profile;
-    profile.push_str(
-        "(allow network-outbound (remote tcp \"*:443\"))\n\
-         (allow network-outbound (literal \"/private/var/run/mDNSResponder\"))\n\
-         (allow mach-lookup\n\
-           (global-name \"com.apple.mDNSResponder\")\n\
-           (global-name \"com.apple.cfprefsd.daemon\")\n\
-           (global-name \"com.apple.cfprefsd.agent\")\n\
-           (local-name \"com.apple.cfprefsd.agent\"))\n\
-         (allow user-preference-read (preference-domain \"com.openai.codex\"))\n\
-         (allow ipc-posix-shm-read* (ipc-posix-name-prefix \"apple.cfprefs.\"))\n",
-    );
+    let allow = Allowances {
+        network: Network::Https,
+        preferences: Some(vec!["com.openai.codex".to_owned()]),
+        ..Allowances::default()
+    };
+    let profile = compile_with(&grant, &allow)
+        .map_err(|_| unavailable())?
+        .profile;
     let search_path = format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", binary_dir.display());
-    let mut command = Command::new(SANDBOX_EXEC);
+    let mut command = Command::from(sandbox_command(&profile, &binary));
     command
-        .arg("-p")
-        .arg(profile)
-        .arg(&binary)
         .arg("app-server")
         .arg("--stdio")
         .current_dir(&scratch)

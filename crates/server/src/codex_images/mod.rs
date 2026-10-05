@@ -23,7 +23,7 @@ pub(crate) async fn generate(
 
     const WALL_TIME_LIMIT: Duration = Duration::from_secs(300);
 
-    if !Path::new("/usr/bin/sandbox-exec").is_file() {
+    if !Path::new(rushdino_security::confinement::SANDBOX_EXEC).is_file() {
         return Err(unsupported());
     }
     if prompt.trim().is_empty()

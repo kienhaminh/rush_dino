@@ -10,8 +10,7 @@ use std::{
 use tokio::io::AsyncReadExt;
 
 use rushdino_common::{AppError, Result};
-
-const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+use rushdino_security::confinement::{sandbox_command, sbpl_string, SANDBOX_EXEC};
 
 #[derive(Debug, Clone)]
 pub struct Confinement {
@@ -116,15 +115,18 @@ impl Fence {
 }
 
 /// `sandbox-exec` set up to run `program` with writes confined to `fence`; add its arguments.
+/// A fence that cannot be expressed yields a profile that denies everything.
 pub fn fenced_command(program: &Path, fence: &Fence) -> tokio::process::Command {
-    let mut command = tokio::process::Command::new(SANDBOX_EXEC);
-    command.arg("-p").arg(fence_profile(fence)).arg(program);
-    command
+    let profile = fence_profile(fence).unwrap_or_else(|error| {
+        tracing::warn!(%error, "shell fence cannot be expressed; the command is denied");
+        "(version 1)\n(deny default)\n".to_owned()
+    });
+    sandbox_command(&profile, program).into()
 }
 
 fn regex_escaped(path: &Path) -> Option<String> {
     let text = path.to_str()?;
-    if text.contains('"') {
+    if text.chars().any(|c| c.is_control() || c == '"') {
         return None;
     }
     Some(
@@ -137,13 +139,8 @@ fn regex_escaped(path: &Path) -> Option<String> {
     )
 }
 
-fn fence_profile(fence: &Fence) -> String {
-    let writable = fence
-        .writable
-        .iter()
-        .map(|root| format!("(subpath {})", quote(root)))
-        .collect::<Vec<_>>()
-        .join(" ");
+fn fence_profile(fence: &Fence) -> std::result::Result<String, String> {
+    let writable = subpaths(&fence.writable)?;
     let mut rules = vec![
         "(version 1)".to_owned(),
         "(allow default)".to_owned(),
@@ -156,35 +153,26 @@ fn fence_profile(fence: &Fence) -> String {
         rules.push(format!("(allow file-write* (regex #\"^{prefix}\"))"));
     }
     if !fence.protected.is_empty() {
-        let protected = fence
-            .protected
-            .iter()
-            .map(|path| format!("(subpath {})", quote(path)))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let protected = subpaths(&fence.protected)?;
         rules.push(format!("(deny file-read* file-write* {protected})"));
     }
-    rules.join("\n") + "\n"
+    Ok(rules.join("\n") + "\n")
 }
 
-fn quote(path: &Path) -> String {
-    format!(
-        "\"{}\"",
-        path.display()
-            .to_string()
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"")
-    )
+fn subpaths(roots: &[PathBuf]) -> std::result::Result<String, String> {
+    roots
+        .iter()
+        .map(|root| {
+            let text = root
+                .to_str()
+                .ok_or_else(|| format!("{} is not UTF-8", root.display()))?;
+            Ok(format!("(subpath {})", sbpl_string(text)?))
+        })
+        .collect::<std::result::Result<Vec<_>, String>>()
+        .map(|subpaths| subpaths.join(" "))
 }
 
-fn profile(confinement: &Confinement) -> String {
-    let subpaths = |roots: &[PathBuf]| {
-        roots
-            .iter()
-            .map(|root| format!("(subpath {})", quote(root)))
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
+fn profile(confinement: &Confinement) -> std::result::Result<String, String> {
     let mut rules = vec![
         "(version 1)".to_owned(),
         "(deny default)".to_owned(),
@@ -197,17 +185,17 @@ fn profile(confinement: &Confinement) -> String {
     if !confinement.unreadable.is_empty() {
         rules.push(format!(
             "(deny file-read* {})",
-            subpaths(&confinement.unreadable)
+            subpaths(&confinement.unreadable)?
         ));
     }
-    let writable = subpaths(&confinement.writable);
+    let writable = subpaths(&confinement.writable)?;
     rules.push(format!("(allow file-read* {writable})"));
     rules.push(format!("(allow file-write* {writable})"));
     rules.push(
         "(allow file-write-data file-ioctl (literal \"/dev/null\") (literal \"/dev/zero\"))"
             .to_owned(),
     );
-    rules.join("\n") + "\n"
+    Ok(rules.join("\n") + "\n")
 }
 
 pub struct Output {
@@ -239,16 +227,16 @@ pub async fn run_fenced(
 }
 
 async fn run_profile(
-    profile: String,
+    profile: std::result::Result<String, String>,
     command: &str,
     cwd: &Path,
     env: &[(&str, &Path)],
     timeout: Duration,
 ) -> Result<Output> {
-    let mut child = tokio::process::Command::new(SANDBOX_EXEC)
-        .arg("-p")
-        .arg(profile)
-        .args(["/bin/sh", "-c", command])
+    let profile =
+        profile.map_err(|error| AppError::Agent(format!("shell confinement failed: {error}")))?;
+    let mut child = tokio::process::Command::from(sandbox_command(&profile, Path::new("/bin/sh")))
+        .args(["-c", command])
         .current_dir(cwd)
         .envs(env.iter().map(|(k, v)| (*k, v.as_os_str())))
         .stdin(Stdio::null())
