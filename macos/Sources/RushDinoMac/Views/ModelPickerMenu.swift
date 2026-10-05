@@ -123,7 +123,7 @@ struct ModelPickerMenu: View {
     /// Ollama instead of one flat list. Known providers keep a fixed order;
     /// anything else sorts alphabetically after them.
     private var groupedProfiles: [(title: String, profiles: [ProviderProfileSummary])] {
-        let order = ["openai", "anthropic", "ollama"]
+        let order = ["openai", "anthropic", "openrouter", "ollama"]
         let groups = Dictionary(grouping: store.profiles, by: \.providerKind)
         var result: [(String, [ProviderProfileSummary])] = order.compactMap { key in
             guard let items = groups[key] else { return nil }
@@ -140,8 +140,7 @@ struct ModelPickerMenu: View {
     /// All models of one profile: the live catalog when loaded, otherwise
     /// the profile's own default model so the menu still works cold.
     @ViewBuilder private func modelRows(for profile: ProviderProfileSummary) -> some View {
-        let models = store.availableModels[profile.id]
-            ?? [AvailableModel(id: profile.defaultModel, name: nil)]
+        let models = profile.modelOptions(catalog: store.availableModels[profile.id])
         ForEach(models) { model in
             Button {
                 if store.isAutoModel {

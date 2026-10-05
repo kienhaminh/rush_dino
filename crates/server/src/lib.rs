@@ -14,6 +14,7 @@ pub mod input_request_gate;
 mod knowledge_graph_bridge;
 pub mod mcp_manager;
 pub mod middleware;
+mod openrouter_catalog;
 pub mod orchestration;
 mod provider_runtime;
 pub mod routes;

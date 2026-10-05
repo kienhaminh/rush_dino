@@ -216,6 +216,11 @@ pub enum ProviderConfig {
         model: String,
         base_url: Option<String>,
     },
+    OpenRouter {
+        model: String,
+        api_key: String,
+        base_url: Option<String>,
+    },
     Anthropic {
         auth: AnthropicAuth,
         model: String,

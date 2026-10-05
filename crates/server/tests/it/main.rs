@@ -46,6 +46,7 @@ mod metrics_compare;
 mod model_routing;
 mod model_switch_context;
 mod model_tiers;
+mod openrouter;
 mod pause_deadline;
 mod plan_run_admission_epoch;
 mod project_caps;

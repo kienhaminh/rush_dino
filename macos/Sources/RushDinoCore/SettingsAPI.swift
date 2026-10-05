@@ -4,7 +4,7 @@ import Foundation
 
 /// Provider kinds as serialized by the server (`rename_all = "lowercase"`).
 public enum ProviderKind: String, CaseIterable, Identifiable, Sendable {
-    case anthropic, openai, ollama
+    case anthropic, openai, openrouter, ollama
 
     public var id: String { rawValue }
 
@@ -12,6 +12,7 @@ public enum ProviderKind: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .anthropic: "Anthropic"
         case .openai: "OpenAI"
+        case .openrouter: "OpenRouter"
         case .ollama: "Ollama"
         }
     }
@@ -149,6 +150,14 @@ public struct ProviderProfileSummary: Decodable, Identifiable, Hashable, Sendabl
     public var providerTitle: String {
         ProviderKind(rawValue: providerKind)?.title ?? providerKind.capitalized
     }
+
+    public func modelOptions(catalog: [AvailableModel]?) -> [AvailableModel] {
+        var options = catalog ?? []
+        if !options.contains(where: { $0.id == defaultModel }) {
+            options.insert(AvailableModel(id: defaultModel, name: nil), at: 0)
+        }
+        return options
+    }
 }
 
 /// One entry of a profile's model catalog (`GET /api/providers/:id/models`).
@@ -162,6 +171,21 @@ public struct AvailableModel: Decodable, Identifiable, Hashable, Sendable {
     }
 
     public var displayName: String { name?.isEmpty == false ? name! : id }
+}
+
+public struct ProviderCatalogSync: Decodable, Sendable {
+    public let ok: Bool
+    public let source: String
+    public let verification: String
+    public let remoteVerified: Bool
+    public let message: String
+    public let modelCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case ok, source, verification, message
+        case remoteVerified
+        case modelCount
+    }
 }
 
 // MARK: - Requests
@@ -235,6 +259,12 @@ extension APIClient {
     /// Model catalog entries (id + display name) for a saved profile.
     public func profileModelInfos(id: String) async throws -> [AvailableModel] {
         try await get("/api/providers/\(Self.pathSegment(id))/models")
+    }
+
+    /// Forces a provider catalog refresh and reports whether the server used
+    /// the remote API or its durable cache. This does not verify credentials.
+    public func syncProviderCatalog(id: String) async throws -> ProviderCatalogSync {
+        try await get("/api/providers/\(Self.pathSegment(id))/verify")
     }
 
     public func setToolEvaluation(_ enabled: Bool) async throws {

@@ -15,6 +15,7 @@ pub enum Provider {
     /// Accepts legacy "openai_codex" / "codex" values from older configs.
     #[serde(alias = "openai_codex", alias = "codex")]
     OpenAI,
+    OpenRouter,
     Anthropic,
 }
 

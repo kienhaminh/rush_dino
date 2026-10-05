@@ -248,6 +248,7 @@ pub(super) async fn model_provider(
     match &mut provider_config {
         ProviderConfig::Ollama { model: slot, .. }
         | ProviderConfig::OpenAI { model: slot, .. }
+        | ProviderConfig::OpenRouter { model: slot, .. }
         | ProviderConfig::Anthropic { model: slot, .. } => {
             *slot = model.to_owned();
         }

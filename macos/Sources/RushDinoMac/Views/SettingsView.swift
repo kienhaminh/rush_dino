@@ -138,6 +138,7 @@ struct SettingsView: View {
                 status: StatusLine(dot: .idle, text: "No key required", detail: modelDetail(kind: "ollama") ?? "Runs at http://localhost:11434")
             ) {}
         }
+        OpenRouterProfilesSection(store: store)
     }
 
     private func providerRow(

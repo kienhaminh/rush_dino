@@ -80,6 +80,52 @@ extension AppStore {
         profiles.first(where: { $0.id == defaultProfileID }) ?? profiles.first
     }
 
+    func createOpenRouterProfile(name: String, apiKey: String, defaultModel: String, baseURL: String) async -> Bool {
+        guard let api, !settingsBusy else { return false }
+        settingsBusy = true
+        settingsError = nil
+        defer { settingsBusy = false }
+        do {
+            let profile = try await api.createProfile(ProfileDraft(
+                name: name,
+                providerKind: .openrouter,
+                defaultModel: defaultModel,
+                baseURL: baseURL,
+                apiKey: apiKey
+            ))
+            guard let profileID = profile["id"]?.stringValue else {
+                throw APIError(message: "The server did not return the new provider profile.")
+            }
+            await reloadSettings()
+            switchChatModel(profileID: profileID, model: defaultModel)
+            return true
+        } catch {
+            settingsError = Self.settingsMessage(for: error)
+            await reloadSettings()
+            return false
+        }
+    }
+
+    func deleteOpenRouterProfile(id: String) async -> Bool {
+        await runSettingsMutation { api in try await api.deleteProfile(id: id) }
+    }
+
+    func syncOpenRouterCatalog(id: String) async -> ProviderCatalogSync? {
+        guard let api, !settingsBusy else { return nil }
+        settingsBusy = true
+        settingsError = nil
+        defer { settingsBusy = false }
+        do {
+            let result = try await api.syncProviderCatalog(id: id)
+            await reloadSettings()
+            return result
+        } catch {
+            settingsError = Self.settingsMessage(for: error)
+            await reloadSettings()
+            return nil
+        }
+    }
+
     func setToolEvaluation(_ enabled: Bool) async -> Bool {
         await runSettingsMutation { api in try await api.setToolEvaluation(enabled) }
     }

@@ -180,6 +180,16 @@ pub fn validate_default_profile_execution(
 
         match profile.provider_kind {
             Provider::Ollama => return Ok((profile.id.clone(), profile.provider_kind.clone())),
+            Provider::OpenRouter => {
+                if profile.auth_method != AuthMethod::ApiKey {
+                    return Err(AppError::Validation(
+                        "OpenRouter requires API-key authentication".into(),
+                    ));
+                }
+                require_api_key(credentials.profiles.get(&profile.id), &profile.id)?;
+                crate::openrouter_catalog::base_url(profile)?;
+                return Ok((profile.id.clone(), profile.provider_kind.clone()));
+            }
             Provider::OpenAI | Provider::Anthropic => {
                 if profile.auth_method == AuthMethod::OAuth {
                     if !has_openai_oauth_runtime_credentials(secrets) {
@@ -306,6 +316,7 @@ pub async fn refresh_runtime_from_disk(
             });
 
             let auth_method = match &resolved.provider_config {
+                ProviderConfig::OpenRouter { .. } => AuthMethod::ApiKey,
                 ProviderConfig::OpenAI { auth, .. } => match auth {
                     OpenAIAuth::ApiKey { .. } => AuthMethod::ApiKey,
                     OpenAIAuth::Codex { .. } => AuthMethod::OAuth,
@@ -653,6 +664,18 @@ pub(crate) async fn provider_config_from_profile(
     }
 
     match profile.provider_kind {
+        Provider::OpenRouter => {
+            if profile.auth_method != AuthMethod::ApiKey {
+                return Err(AppError::Validation(
+                    "OpenRouter requires API-key authentication".into(),
+                ));
+            }
+            Ok(ProviderConfig::OpenRouter {
+                api_key: require_api_key(credentials.profiles.get(&profile.id), &profile.id)?,
+                model: profile.default_model.clone(),
+                base_url: Some(crate::openrouter_catalog::base_url(profile)?),
+            })
+        }
         Provider::Ollama => Ok(ProviderConfig::Ollama {
             base_url: normalize_ollama_base_url(profile.base_url.as_deref()),
             model: profile.default_model.clone(),
@@ -879,6 +902,7 @@ pub fn provider_kind_label(kind: &Provider) -> &'static str {
         Provider::Ollama => "ollama",
         Provider::OpenAI => "openai",
         Provider::Anthropic => "anthropic",
+        Provider::OpenRouter => "openrouter",
     }
 }
 

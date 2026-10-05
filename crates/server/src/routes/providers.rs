@@ -74,15 +74,12 @@ fn profile_supports_oauth_connect(profile: &ProviderProfile) -> bool {
 
 pub async fn list_profiles(State(state): State<AppState>) -> Result<Json<Vec<ProviderProfile>>> {
     let config = AppConfig::load_from_path(&state.config_path)?;
-    if !config.profiles.is_empty() {
-        return Ok(Json(config.profiles.clone()));
-    }
-
     let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
-    let mut profiles = Vec::new();
+    let mut profiles = config.profiles.clone();
 
-    if credentials.effective_openai_key().is_some()
-        || credentials.effective_openai_oauth().is_some()
+    if !profiles.iter().any(|profile| profile.id == "openai")
+        && (credentials.effective_openai_key().is_some()
+            || credentials.effective_openai_oauth().is_some())
     {
         profiles.push(ProviderProfile {
             id: "openai".to_owned(),
@@ -94,8 +91,9 @@ pub async fn list_profiles(State(state): State<AppState>) -> Result<Json<Vec<Pro
         });
     }
 
-    if credentials.effective_anthropic_key().is_some()
-        || credentials.effective_anthropic_oauth().is_some()
+    if !profiles.iter().any(|profile| profile.id == "anthropic")
+        && (credentials.effective_anthropic_key().is_some()
+            || credentials.effective_anthropic_oauth().is_some())
     {
         profiles.push(ProviderProfile {
             id: "anthropic".to_owned(),
@@ -107,7 +105,7 @@ pub async fn list_profiles(State(state): State<AppState>) -> Result<Json<Vec<Pro
         });
     }
 
-    if !config.ollama.base_url.trim().is_empty() {
+    if config.profiles.is_empty() && !config.ollama.base_url.trim().is_empty() {
         profiles.push(ProviderProfile {
             id: "ollama".to_owned(),
             name: "Ollama".to_owned(),
@@ -141,6 +139,10 @@ pub async fn create_profile(
         base_url: payload.base_url,
     };
 
+    if profile.provider_kind == Provider::OpenRouter {
+        crate::openrouter_catalog::base_url(&profile)?;
+    }
+
     config.profiles.push(profile.clone());
     if config.default_profile_id.is_none() {
         config.default_profile_id = Some(id.clone());
@@ -160,6 +162,8 @@ pub async fn create_profile(
     // Refresh engine with new config
     let _ = crate::refresh_engine_provider(&state).await;
 
+    sync_openrouter_profile(&state, &profile);
+
     Ok(Json(profile))
 }
 
@@ -169,6 +173,20 @@ fn validate_create_profile_request(payload: &CreateProfileRequest) -> Result<()>
     }
 
     match payload.provider_kind {
+        Provider::OpenRouter => {
+            if payload.auth_method != AuthMethod::ApiKey
+                || payload
+                    .api_key
+                    .as_deref()
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .is_empty()
+            {
+                return Err(AppError::Validation(
+                    "OpenRouter requires an API key".into(),
+                ));
+            }
+        }
         Provider::Ollama => {
             if payload.auth_method == AuthMethod::OAuth {
                 return Err(AppError::Validation(
@@ -211,6 +229,15 @@ pub async fn update_profile(
         .find(|p| p.id == id)
         .ok_or_else(|| AppError::Validation(format!("Profile not found: {}", id)))?;
 
+    if profile.provider_kind == Provider::OpenRouter && payload.auth_method != AuthMethod::ApiKey {
+        return Err(AppError::Validation(
+            "OpenRouter requires API-key authentication".into(),
+        ));
+    }
+    if payload.default_model.trim().is_empty() {
+        return Err(AppError::Validation("default_model is required".into()));
+    }
+
     profile.name = payload.name;
     profile.auth_method = payload.auth_method;
     profile.default_model = payload.default_model;
@@ -228,13 +255,29 @@ pub async fn update_profile(
 
     let updated_profile = profile.clone();
 
+    if updated_profile.provider_kind == Provider::OpenRouter {
+        crate::openrouter_catalog::base_url(&updated_profile)?;
+    }
+
     config.save_to_path(&state.config_path)?;
     credentials.save_to_path(&state.credentials_path)?;
 
     // Refresh engine with new config
     let _ = crate::refresh_engine_provider(&state).await;
 
+    sync_openrouter_profile(&state, &updated_profile);
+
     Ok(Json(updated_profile))
+}
+
+fn sync_openrouter_profile(state: &AppState, profile: &ProviderProfile) {
+    if profile.provider_kind == Provider::OpenRouter {
+        let catalog = state.openrouter_catalog.clone();
+        let profile = profile.clone();
+        tokio::spawn(async move {
+            let _ = catalog.models(&profile, false).await;
+        });
+    }
 }
 
 fn get_oauth_profile(config: &AppConfig, profile_id: &str) -> Result<ProviderProfile> {
@@ -390,8 +433,12 @@ pub async fn list_provider_models(
     Path(profile_id): Path<String>,
 ) -> Result<Response> {
     let config = AppConfig::load_from_path(&state.config_path)?;
-    let (_, models) = load_profile_catalog(&config, &profile_id)?;
-    Ok(catalog_response(models))
+    let (profile, models) = load_profile_catalog(&config, &profile_id)?;
+    if profile.provider_kind == Provider::OpenRouter {
+        let result = state.openrouter_catalog.models(&profile, false).await?;
+        return Ok(catalog_response(result.models, result.source));
+    }
+    Ok(catalog_response(models, "static_catalog"))
 }
 
 pub async fn verify_provider_connection(
@@ -399,16 +446,26 @@ pub async fn verify_provider_connection(
     Path(profile_id): Path<String>,
 ) -> Result<Json<VerifyProviderResponse>> {
     let config = AppConfig::load_from_path(&state.config_path)?;
-    let (_, models) = load_profile_catalog(&config, &profile_id)?;
+    let (profile, mut models) = load_profile_catalog(&config, &profile_id)?;
+    let mut source = "static_catalog";
+    if profile.provider_kind == Provider::OpenRouter {
+        let result = state.openrouter_catalog.models(&profile, true).await?;
+        models = result.models;
+        source = result.source;
+    }
 
     Ok(Json(VerifyProviderResponse {
         // `ok` remains false for compatibility with callers that used it as a
         // readiness signal. Loading a local catalog does not verify a provider.
         ok: false,
-        source: "static_catalog".to_owned(),
+        source: source.to_owned(),
         verification: "not_performed".to_owned(),
         remote_verified: false,
-        message: "The local model catalog is available. No provider request or credential validation was performed; catalog entries do not establish remote availability, account entitlement, or inference readiness.".to_owned(),
+        message: if profile.provider_kind == Provider::OpenRouter {
+            "OpenRouter model catalog is available. Catalog sync does not verify API-key validity or inference readiness."
+        } else {
+            "The local model catalog is available. No provider request or credential validation was performed; catalog entries do not establish remote availability, account entitlement, or inference readiness."
+        }.to_owned(),
         model_count: models.len(),
     }))
 }
@@ -470,19 +527,23 @@ pub(crate) fn load_profile_catalog(
         .cloned()
         .ok_or_else(|| AppError::Validation(format!("Profile not found: {}", profile_id)))?;
 
-    let defaults = rushdino_providers::catalog::get_static_models_for_auth(
-        profile.provider_kind.clone(),
-        &profile.auth_method,
-    );
+    let defaults = if profile.provider_kind == Provider::OpenRouter {
+        crate::openrouter_catalog::cached_models(&config.data_dir, &profile)
+    } else {
+        rushdino_providers::catalog::get_static_models_for_auth(
+            profile.provider_kind.clone(),
+            &profile.auth_method,
+        )
+    };
 
     Ok((profile, defaults))
 }
 
-fn catalog_response(models: Vec<ModelInfo>) -> Response {
+fn catalog_response(models: Vec<ModelInfo>, source: &'static str) -> Response {
     let mut response = Json(models).into_response();
     response.headers_mut().insert(
         MODEL_SOURCE_HEADER.clone(),
-        HeaderValue::from_static("static_catalog"),
+        HeaderValue::from_static(source),
     );
     response.headers_mut().insert(
         REMOTE_VERIFIED_HEADER.clone(),
