@@ -19,13 +19,22 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 
 - **Auto adds up to two seconds to each Main chat message.** Jev's tier choice was checked on four messages with the real API (greetings to `fast`/`low`, hard tasks to `deep`/`high`); how it splits the middle between `balanced` and the ends is unmeasured. Add cases to `jev_calibration::jev_routes_easy_and_hard_messages_to_different_tiers` and read `jev_routing.json`.
 - **Auto covers Main's chat turns only**, not Project PM inbox turns, Plan nodes or Agents with a pinned model or tier.
-- **The routing block is written twice** in `engine_assistant_runs.rs` (`submit_http_run` and `submit_ws_run`) and the two copies differ in their fallbacks. Extract one helper.
 - **The missing-key warning is untested in the app.** `hasTypeSafeKey` is compiled but no test or smoke step asserts the picker or the panel text.
+
+## Agent runs
+
+- **A streamed turn drops the text the model writes before a tool call.** `stream_reply` in `crates/agent/src/react_loop/model_turn.rs` clears that text when the first tool call arrives (sending `AssistantReset` so the app retracts it) and ignores text after it, so the saved assistant message carrying the tool calls has no content. The blocking path keeps the provider's text. The retraction dates from the first streamed loop (`a436c9f5`); no test or ADR says history should lose the text. Keep it in `response.content` and retract only the display.
+- **`cron_manage` `run_now` skips the scheduler's gates.** In `crates/agent/src/tools/cron_tools.rs` it checks neither the kill switch nor the spend precheck, and its turn is a span under the calling run instead of a cron trace root. Only settling the run (`cron_runs::settle`, which counts toward auto-pause) is shared with `AgentEngine::run_cron_job`. Route `run_now` through `run_cron_job`.
+
+## Providers and auth
+
+- **OpenRouter sign-in is outside `rushdino_auth::sign_in`.** `routes/openrouter_oauth.rs` drives `oauth_pkce::openrouter` itself and stores the API key it returns, while OpenAI and Anthropic go through `sign_in::start` and `complete`. Give `complete` an outcome that is a key rather than tokens and route OpenRouter through it.
 
 ## Tests and tooling
 
 - **Flaky under a full parallel run.** `spend_cap::global_daily_cap_pauses_plans_skips_cron_and_warns_interactive_turns` and the CLI tests `desktop_traces::desktop_inspects_nested_executions_and_their_evidence` and `execution_recovery::interrupted_executions_recover_and_reconcile_without_replay` each failed once on a loaded machine and pass alone.
 - **`jev_memory` sets `TYPESAFE_ENDPOINT` on the test process**, against the rule in `AGENTS.md`. Move it to `start_server_with_env`, as `jev_shell` and `model_routing` do.
+- **Untested paths.** The streamed ReAct loop's Project checkpoint flush, auto-pause inside a Trial home, and the shell fence's deny-all profile when a path cannot be written into Seatbelt (`seatbelt::fenced_command`) have no test.
 - **The window-chrome smoke is outside the gate.** `RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR` runs `windowChromeRoundTrip`, which opens a real window and takes focus, so `./scripts/build-and-run.sh smoke` does not run it.
 
 ## Left in the dev snapshot
