@@ -8,7 +8,7 @@ use rushdino_agent::{experiments::SkillEvals, Skill};
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    routes::agents::{humanize_agent_name, parse_configured_ids},
+    routes::agent_view::{humanize_agent_name, parse_configured_ids},
     state::AppState,
 };
 
