@@ -483,17 +483,14 @@ private struct DiffList: View {
 }
 
 enum ExperimentTime {
-    private static let parser = ISO8601DateFormatter()
-
     /// "Today, 17:48", "Yesterday, 17:20" or "3 Oct, 17:48" from an RFC 3339 timestamp.
     static func label(_ timestamp: String, now: Date = Date(), calendar: Calendar = .current) -> String {
-        let whole = timestamp.replacingOccurrences(of: #"\.\d+"#, with: "", options: .regularExpression)
-        guard let date = parser.date(from: whole) else { return timestamp }
-        let time = date.formatted(date: .omitted, time: .shortened)
+        guard let date = ServerDate.parse(timestamp, fraction: .dropped) else { return timestamp }
+        let time = ServerDate.time(date)
         if calendar.isDate(date, inSameDayAs: now) { return "Today, \(time)" }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
             return "Yesterday, \(time)"
         }
-        return date.formatted(.dateTime.day().month(.abbreviated)) + ", " + time
+        return ServerDate.dayMonth(date) + ", " + time
     }
 }

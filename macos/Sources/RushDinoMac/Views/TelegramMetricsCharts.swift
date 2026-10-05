@@ -66,24 +66,15 @@ enum TelegramMetricsDate {
             "yyyy-MM-dd",
         ]
         for format in formats {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = .current
-            formatter.dateFormat = format
-            if let date = formatter.date(from: value) { return date }
+            if let date = ServerDate.localParser(format).date(from: value) { return date }
         }
-        if hourly, let date = ISO8601DateFormatter().date(from: value) { return date }
+        if hourly, let date = ServerDate.parse(value, fraction: .rejected) { return date }
         return nil
     }
 
     static func display(_ value: String?) -> String {
         guard let value else { return "Not recorded" }
-        let fractionalFormatter = ISO8601DateFormatter()
-        fractionalFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let standardFormatter = ISO8601DateFormatter()
-        guard let date = fractionalFormatter.date(from: value) ?? standardFormatter.date(from: value) else {
-            return value
-        }
+        guard let date = ServerDate.parse(value) else { return value }
         let displayFormatter = DateFormatter()
         displayFormatter.locale = Locale(identifier: "en_US_POSIX")
         displayFormatter.timeZone = .current

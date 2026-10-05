@@ -58,9 +58,6 @@ struct SubscriptionMetricsCard: View {
     }
 
     private func date(_ value: String?) -> Date? {
-        guard let value else { return nil }
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.date(from: value) ?? ISO8601DateFormatter().date(from: value)
+        ServerDate.parse(value)
     }
 }

@@ -364,14 +364,11 @@ private struct CopyButton: View {
     }
 }
 
-private let rfc3339 = ISO8601DateFormatter()
-
 /// RFC3339 timestamps become local HH:MM; other RFC3339-ish text keeps its
 /// own HH:MM; anything else passes through.
 func shortTime(_ timestamp: String) -> String {
-    let wholeSeconds = timestamp.replacingOccurrences(of: #"\.\d+"#, with: "", options: .regularExpression)
-    if let date = rfc3339.date(from: wholeSeconds) {
-        return date.formatted(date: .omitted, time: .shortened)
+    if let date = ServerDate.parse(timestamp, fraction: .dropped) {
+        return ServerDate.time(date)
     }
     let chars = Array(timestamp)
     if chars.count >= 16, chars[4] == "-", chars[7] == "-", chars[10] == "T" || chars[10] == " " {
@@ -382,9 +379,8 @@ func shortTime(_ timestamp: String) -> String {
 
 /// "Today", "Yesterday" or a short date for the day a timestamp falls on; nil when it does not parse.
 func dayLabel(_ timestamp: String) -> String? {
-    let wholeSeconds = timestamp.replacingOccurrences(of: #"\.\d+"#, with: "", options: .regularExpression)
-    guard let date = rfc3339.date(from: wholeSeconds) else { return nil }
+    guard let date = ServerDate.parse(timestamp, fraction: .dropped) else { return nil }
     if Calendar.current.isDateInToday(date) { return "Today" }
     if Calendar.current.isDateInYesterday(date) { return "Yesterday" }
-    return date.formatted(.dateTime.day().month(.abbreviated))
+    return ServerDate.dayMonth(date)
 }

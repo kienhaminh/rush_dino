@@ -164,12 +164,8 @@ struct PlanGraphModel {
         values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
     }
 
-    private static let iso = ISO8601DateFormatter()
-
     private static func date(_ raw: String?) -> Date? {
-        guard let raw else { return nil }
-        let whole = raw.replacingOccurrences(of: #"\.\d+"#, with: "", options: .regularExpression)
-        return iso.date(from: whole)
+        ServerDate.parse(raw, fraction: .dropped)
     }
 
     private static func seconds(_ attempt: PlanAttempt?, until end: Date?) -> Int? {

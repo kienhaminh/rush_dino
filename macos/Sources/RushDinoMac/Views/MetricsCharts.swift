@@ -241,10 +241,7 @@ struct TimelinePoint: Identifiable {
     }
 
     static func parse(_ report: MetricsResponse) -> [TimelinePoint] {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = .current
-        formatter.dateFormat = report.bucketUnit == "hour" ? "yyyy-MM-dd'T'HH:mm" : "yyyy-MM-dd"
+        let formatter = ServerDate.localParser(report.bucketUnit == "hour" ? "yyyy-MM-dd'T'HH:mm" : "yyyy-MM-dd")
         return report.timeline.compactMap { bucket in
             formatter.date(from: bucket.bucket).map { TimelinePoint(date: $0, bucket: bucket) }
         }

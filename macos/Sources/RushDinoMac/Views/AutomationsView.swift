@@ -937,12 +937,8 @@ private struct CompactLabelStyle: LabelStyle {
 }
 
 enum AutomationDates {
-    private static let iso = ISO8601DateFormatter()
-
     static func date(_ raw: String?) -> Date? {
-        guard let raw else { return nil }
-        let whole = raw.replacingOccurrences(of: #"\.\d+"#, with: "", options: .regularExpression)
-        return iso.date(from: whole)
+        ServerDate.parse(raw, fraction: .dropped)
     }
 
     private static let stampFormat: DateFormatter = {

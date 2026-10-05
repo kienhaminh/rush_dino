@@ -212,7 +212,7 @@ public final class APIClient: Sendable {
     }
 
     public func createTodayBrainNote() async throws -> BrainMemoryFile {
-        let date = Date().formatted(.iso8601.year().month().day().dateSeparator(.dash))
+        let date = ServerDate.utcDay(Date())
         let path = "/api/system/soul-memory/daily/\(date)"
         let body = try JSONEncoder().encode(BrainFileRequest(filename: nil, content: ""))
         let data = try await request("PUT", path, body: body)

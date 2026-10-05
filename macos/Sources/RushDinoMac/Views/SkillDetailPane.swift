@@ -144,7 +144,7 @@ struct SkillDetailPane: View {
     private func evalsSummary(_ evals: SkillEvals) -> String {
         let inputs = "\(evals.inputs) \(evals.inputs == 1 ? "input" : "inputs")"
         guard let run = evals.lastRun else { return "\(inputs) · never run" }
-        let when = run.date.map { $0.formatted(.dateTime.day().month(.abbreviated)) }
+        let when = run.date.map(ServerDate.dayMonth)
         return ["\(inputs)", "last run \(run.status)", when].compactMap { $0 }.joined(separator: " · ")
     }
 

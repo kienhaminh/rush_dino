@@ -131,9 +131,8 @@ struct MachineView: View {
     }
 
     private static func measuredLine(_ collectedAt: String) -> String {
-        let whole = collectedAt.replacingOccurrences(of: #"\.\d+"#, with: "", options: .regularExpression)
-        guard let date = ISO8601DateFormatter().date(from: whole) else { return "Measured \(collectedAt)" }
-        let day = date.formatted(.dateTime.day().month(.abbreviated).year())
+        guard let date = ServerDate.parse(collectedAt, fraction: .dropped) else { return "Measured \(collectedAt)" }
+        let day = ServerDate.dayMonthYear(date)
         let time = date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute().timeZone(.localizedGMT(.short)))
         return "Measured \(day) at \(time)"
     }

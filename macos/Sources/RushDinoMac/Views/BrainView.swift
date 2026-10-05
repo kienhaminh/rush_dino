@@ -677,31 +677,19 @@ struct BrainView: View {
         fact.predicate.replacingOccurrences(of: "_", with: " ")
     }
 
-    private func date(_ raw: String?) -> Date? {
-        guard let raw else { return nil }
-        return Self.fractionalDates.date(from: raw) ?? Self.wholeDates.date(from: raw)
-    }
-
     private func shortDate(_ raw: String?) -> String {
-        date(raw).map { $0.formatted(.dateTime.day().month(.abbreviated)) } ?? "—"
+        ServerDate.parse(raw).map(ServerDate.dayMonth) ?? "—"
     }
 
     private func longDate(_ raw: String?) -> String {
-        guard let date = date(raw) else { return "—" }
-        return date.formatted(.dateTime.day().month(.abbreviated).year()) + ", " + date.formatted(date: .omitted, time: .shortened)
+        guard let date = ServerDate.parse(raw) else { return "—" }
+        return ServerDate.dayMonthYear(date) + ", " + ServerDate.time(date)
     }
 
     private func byteSize(_ text: String) -> String {
         let bytes = text.utf8.count
         return bytes >= 1024 ? String(format: "%.1f KB", Double(bytes) / 1024) : "\(bytes) B"
     }
-
-    private static let wholeDates = ISO8601DateFormatter()
-    private static let fractionalDates: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
 
     // MARK: Loading
 
@@ -740,7 +728,7 @@ struct BrainView: View {
     }
 
     private func createTodayNote() async {
-        let date = Date().formatted(.iso8601.year().month().day().dateSeparator(.dash))
+        let date = ServerDate.utcDay(Date())
         let name = "memory/daily/\(date).md"
         if let file = files.first(where: { $0.name == name }) {
             selectedPath = file.path
