@@ -1,9 +1,24 @@
 # OpenRouter
 
-In the desktop app, open Settings → Providers and add an OpenRouter connection
-with an API key. The key is saved in `credentials.toml`; the profile and chosen
-default model are saved in `config.toml`. Select this connection and a model in
+In the desktop app, open Settings → Providers and choose **Sign in with OpenRouter**
+and press **Open sign-in page**, or add a connection with an API key. The key is
+saved in `credentials.toml`; the profile and chosen default model are saved in
+`config.toml`. Select this connection and a model in
 the chat model picker, or select it for background work.
+
+Browser sign-in uses OpenRouter's PKCE S256 flow. RushDino starts a loopback
+callback listener on a free localhost port before opening the browser. OpenRouter
+returns an authorization code and state; the server checks the callback and state,
+then exchanges the code at `/api/v1/auth/keys` for a user-controlled API key.
+The profile uses API-key authentication after connection, with `openrouter/auto`
+as its default model. No API key is returned to the desktop client.
+
+Sign-in sessions are single-use and expire after five minutes. Cancel closes the
+callback listener and discards the pending server session, then returns the
+popup to **Open sign-in page**. Cancel from that initial state closes the popup.
+Opening the sign-in page again starts a new session. Failed sign-in does not
+create a profile. Existing manual-key profiles and their custom base URLs
+continue to use the manual connection form.
 
 OpenRouter uses `https://openrouter.ai/api/v1/chat/completions`. Model IDs retain
 their vendor namespace, for example `openrouter/auto`. Authentication uses an
@@ -45,11 +60,27 @@ and its discovery history.
 The integration test uses a disposable home and a mock OpenRouter API:
 
 ```sh
+cargo test -p rushdino-server --test it openrouter_oauth::
 cargo test -p rushdino-server --test it openrouter::
 cargo test -p rushdino-server --test it openrouter_discovery::
 ```
 
-It exercises catalog synchronization, model admission and inference, invalid
+The sign-in test exercises PKCE exchange, callback/state rejection, expiry,
+replay, cancellation during exchange, missing keys and upstream errors. Its
+receipt is `target/tmp/openrouter-oauth.json`. The Swift checks exercise the
+API contract and a real loopback callback receiver:
+
+```sh
+cd macos
+swift test --disable-sandbox --filter OpenRouterOAuthAPITests
+```
+
+The mock provides `#screen=settings&sec=providers&sheet=openrouter-signin` with
+`smorlogin=idle|preparing|waiting|connecting|error`; `smorlogin=success` simulates
+completion after pressing **Open sign-in page**. It never opens OpenRouter or
+stores a key.
+
+The catalog tests exercise synchronization, model admission and inference, invalid
 authentication methods, catalog replacement, malformed responses, failed
 requests and recovery from the persisted snapshot. The repeatable receipt is
 `target/tmp/openrouter-sync.json`.
@@ -59,3 +90,5 @@ migration. Its receipt is `target/tmp/openrouter-discovery.json`.
 
 API contracts follow the [OpenRouter model catalog](https://openrouter.ai/docs/api/api-reference/models/get-models)
 and [chat completions](https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion).
+
+Browser sign-in follows the [OpenRouter OAuth PKCE guide](https://openrouter.ai/docs/guides/overview/auth/oauth).

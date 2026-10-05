@@ -1,4 +1,9 @@
-use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Instant};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use rushdino_security::rate_limit::EndpointLimiters;
 use tokio::sync::RwLock;
@@ -37,6 +42,106 @@ impl PendingOAuthSession {
 #[derive(Default)]
 pub struct PendingOAuthStore {
     sessions: RwLock<HashMap<String, PendingOAuthSession>>,
+}
+
+const OPENROUTER_PENDING_LIMIT: usize = 128;
+pub(crate) const OPENROUTER_OAUTH_TTL: Duration = Duration::from_secs(300);
+
+#[derive(Clone, Debug)]
+pub struct PendingOpenRouterOAuthSession {
+    pub profile_id: String,
+    pub verifier: String,
+    pub state: String,
+    pub callback_url: String,
+    pub created_at: Instant,
+    pub(crate) completing: bool,
+}
+
+#[derive(Default)]
+pub struct PendingOpenRouterOAuthStore {
+    sessions: RwLock<HashMap<String, PendingOpenRouterOAuthSession>>,
+}
+
+impl PendingOpenRouterOAuthStore {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    pub async fn insert(&self, session_id: String, session: PendingOpenRouterOAuthSession) {
+        let mut sessions = self.sessions.write().await;
+        let now = Instant::now();
+        sessions.retain(|_, pending| {
+            now.checked_duration_since(pending.created_at)
+                .unwrap_or_default()
+                < OPENROUTER_OAUTH_TTL
+        });
+        if sessions.len() >= OPENROUTER_PENDING_LIMIT {
+            if let Some(oldest) = sessions
+                .iter()
+                .min_by_key(|(_, pending)| pending.created_at)
+                .map(|(session_id, _)| session_id.clone())
+            {
+                sessions.remove(&oldest);
+            }
+        }
+        sessions.insert(session_id, session);
+    }
+
+    pub async fn get(&self, session_id: &str) -> Option<PendingOpenRouterOAuthSession> {
+        self.sessions.read().await.get(session_id).cloned()
+    }
+
+    pub async fn begin_completion(
+        &self,
+        session_id: &str,
+        max_age: Duration,
+        now: Instant,
+    ) -> Option<PendingOpenRouterOAuthSession> {
+        let mut sessions = self.sessions.write().await;
+        let fresh = sessions.get(session_id).is_some_and(|session| {
+            now.checked_duration_since(session.created_at)
+                .unwrap_or_default()
+                < max_age
+        });
+        if !fresh {
+            sessions.remove(session_id);
+            return None;
+        }
+        let session = sessions.get_mut(session_id)?;
+        if session.completing {
+            return None;
+        }
+        session.completing = true;
+        Some(session.clone())
+    }
+
+    pub async fn cancel(&self, session_id: &str) {
+        self.sessions.write().await.remove(session_id);
+    }
+
+    pub async fn finish_if_active<T>(
+        &self,
+        session_id: &str,
+        commit: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let mut sessions = self.sessions.write().await;
+        let active = sessions.get(session_id).is_some_and(|session| {
+            session.completing
+                && Instant::now()
+                    .checked_duration_since(session.created_at)
+                    .unwrap_or_default()
+                    < OPENROUTER_OAUTH_TTL
+        });
+        if !active {
+            sessions.remove(session_id);
+            return Err(rushdino_common::AppError::Validation(
+                "OpenRouter connect session was cancelled or expired. Start again.".into(),
+            ));
+        }
+        let result = commit();
+        sessions.remove(session_id);
+        result
+    }
 }
 
 impl PendingOAuthStore {
@@ -92,6 +197,8 @@ pub struct AppState {
     pub chat_broadcast: Arc<ChatBroadcastHub>,
     /// Temporary OAuth PKCE sessions for UI-driven headless login.
     pub pending_oauth: Arc<PendingOAuthStore>,
+    pub pending_openrouter_oauth: Arc<PendingOpenRouterOAuthStore>,
+    openrouter_oauth_endpoint: Arc<RwLock<String>>,
     /// MCP server manager — manages connections and discovered tools.
     pub mcp_manager: Arc<McpManager>,
 }
@@ -131,8 +238,20 @@ impl AppState {
             runtime_logs: cfg.runtime_logs,
             chat_broadcast: cfg.chat_broadcast,
             pending_oauth: cfg.pending_oauth,
+            pending_openrouter_oauth: PendingOpenRouterOAuthStore::new(),
+            openrouter_oauth_endpoint: Arc::new(RwLock::new(
+                rushdino_auth::oauth_pkce::openrouter::TOKEN_URL.to_owned(),
+            )),
             mcp_manager: cfg.mcp_manager,
         }
+    }
+
+    pub async fn set_openrouter_oauth_endpoint_for_tests(&self, endpoint: &str) {
+        *self.openrouter_oauth_endpoint.write().await = endpoint.to_owned();
+    }
+
+    pub(crate) async fn openrouter_oauth_endpoint(&self) -> String {
+        self.openrouter_oauth_endpoint.read().await.clone()
     }
 
     pub fn config(&self) -> Arc<AppConfig> {

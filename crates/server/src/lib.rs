@@ -533,6 +533,18 @@ pub async fn build_app_with_state(
             "/api/providers/:profile_id/connect-oauth/complete",
             post(routes::providers::connect_profile_oauth_complete),
         )
+        .route(
+            "/api/providers/openrouter/connect/start",
+            post(routes::openrouter_oauth::connect_start),
+        )
+        .route(
+            "/api/providers/openrouter/connect/complete",
+            post(routes::openrouter_oauth::connect_complete),
+        )
+        .route(
+            "/api/providers/openrouter/connect/cancel",
+            post(routes::openrouter_oauth::connect_cancel),
+        )
         // Version update API
         .route("/api/version/check", get(routes::version::check_version))
         .route(

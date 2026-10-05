@@ -264,7 +264,7 @@ pub async fn update_profile(
     Ok(Json(updated_profile))
 }
 
-fn sync_openrouter_profile(state: &AppState, profile: &ProviderProfile) {
+pub(crate) fn sync_openrouter_profile(state: &AppState, profile: &ProviderProfile) {
     if profile.provider_kind == Provider::OpenRouter {
         let catalog = state.openrouter_catalog.clone();
         let profile = profile.clone();
