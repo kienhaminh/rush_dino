@@ -1,8 +1,5 @@
 use chrono::Utc;
-use rushdino_common::{
-    models::{ConversationKind, DESKTOP_CONVERSATION_ID},
-    AppError, Result,
-};
+use rushdino_common::{AppError, Result};
 
 use crate::cron_manager::{
     CompletePlanRunParams, CompleteRunParams, CreateCronJobInput, CronJobRecord, CronRunRecord,
@@ -35,38 +32,10 @@ impl crate::engine::AgentEngine {
     }
 
     async fn validate_cron_target(&self, target: &CronTargetInput) -> Result<()> {
-        match target {
-            CronTargetInput::PlanRun { plan_id, .. } => {
-                let _ = self.plan_broker.inspect_plan(plan_id).await?;
-                Ok(())
-            }
-            CronTargetInput::AgentTurn {
-                conversation_id, ..
-            } => {
-                if let Some(conversation_id) = conversation_id {
-                    self.validate_agent_turn_conversation(conversation_id)
-                        .await?;
-                }
-                Ok(())
-            }
-        }
-    }
-
-    async fn validate_agent_turn_conversation(&self, conversation_id: &str) -> Result<()> {
-        if conversation_id == DESKTOP_CONVERSATION_ID {
-            return Err(AppError::Validation(
-                "scheduled agent turns cannot target the desktop conversation".into(),
-            ));
-        }
-        match self.conversation.get_conversation(conversation_id).await {
-            Ok(conversation) if conversation.kind == ConversationKind::User => {
-                Err(AppError::Validation(
-                    "scheduled agent turns cannot target user conversations".into(),
-                ))
-            }
-            Ok(_) | Err(AppError::NotFound(_)) => Ok(()),
-            Err(error) => Err(error),
-        }
+        crate::cron_runs::validate_target(&self.conversation, target, |plan_id| async move {
+            self.plan_broker.inspect_plan(&plan_id).await
+        })
+        .await
     }
 
     pub async fn pause_cron_job(&self, id: &str) -> Result<CronJobRecord> {
@@ -230,7 +199,8 @@ impl crate::engine::AgentEngine {
                 conversation_id, ..
             } => {
                 if let Some(id) = conversation_id {
-                    self.validate_agent_turn_conversation(id).await?;
+                    crate::cron_runs::validate_agent_turn_conversation(&self.conversation, id)
+                        .await?;
                 }
                 None
             }

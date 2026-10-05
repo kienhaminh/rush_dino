@@ -5,16 +5,14 @@ use chrono::Utc;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use rushdino_common::{
-    models::{ConversationKind, DESKTOP_CONVERSATION_ID},
-    AppError, Result,
-};
+use rushdino_common::{AppError, Result};
 
 use crate::{
     cron_manager::{
         CompleteRunParams, CreateCronJobInput, CronManager, CronRunStatus, CronTargetInput,
         UpdateCronJobInput,
     },
+    cron_runs::validate_agent_turn_conversation,
     system_broker::{PlanToolContext, SharedSystemBroker},
     tool_registry::Tool,
     tools::{
@@ -30,24 +28,14 @@ async fn run_cron_agent_turn(
     input: &str,
     span: SpanStart<'_>,
 ) -> Result<String> {
-    if conversation_id == DESKTOP_CONVERSATION_ID {
-        return Err(AppError::Validation(
-            "scheduled agent turns cannot target the desktop conversation".to_owned(),
-        ));
-    }
     match ctx.conversation.get_conversation(conversation_id).await {
-        Ok(conversation) if conversation.kind == ConversationKind::User => {
-            return Err(AppError::Validation(
-                "scheduled agent turns cannot target user conversations".to_owned(),
-            ));
-        }
-        Ok(_) => {}
         Err(AppError::NotFound(_)) => {
             ctx.conversation
                 .create_agent_conversation_with_id(conversation_id, input)
                 .await?;
         }
         Err(error) => return Err(error),
+        Ok(_) => {}
     }
     let response = run_agent_turn(
         ctx,
@@ -223,7 +211,7 @@ pub fn cron_manage_tool(
                                 }
                                 CronTargetInput::AgentTurn { message, conversation_id, title, .. } => {
                                     let session_id = if let Some(existing_id) = conversation_id.clone() {
-                                        validate_agent_turn_conversation(&ctx, &existing_id).await?;
+                                        validate_agent_turn_conversation(&ctx.conversation, &existing_id).await?;
                                         existing_id
                                     } else {
                                         let id = Uuid::new_v4().to_string();
@@ -318,20 +306,10 @@ async fn validate_target(
     plan_broker: &dyn crate::system_broker::SystemBroker,
     target: &CronTargetInput,
 ) -> Result<()> {
-    match target {
-        CronTargetInput::PlanRun { plan_id, .. } => {
-            let _ = inspect_plan_from_tool_context(plan_broker, plan_id).await?;
-            Ok(())
-        }
-        CronTargetInput::AgentTurn {
-            conversation_id, ..
-        } => {
-            if let Some(conversation_id) = conversation_id {
-                validate_agent_turn_conversation(ctx, conversation_id).await?;
-            }
-            Ok(())
-        }
-    }
+    crate::cron_runs::validate_target(&ctx.conversation, target, |plan_id| async move {
+        inspect_plan_from_tool_context(plan_broker, &plan_id).await
+    })
+    .await
 }
 
 async fn inspect_plan_from_tool_context(
@@ -365,23 +343,6 @@ async fn inspect_plan_from_tool_context(
             json!({"action": "get", "planId": plan_id}),
         )
         .await
-}
-
-async fn validate_agent_turn_conversation(ctx: &AgentTurnCtx, conversation_id: &str) -> Result<()> {
-    if conversation_id == DESKTOP_CONVERSATION_ID {
-        return Err(AppError::Validation(
-            "scheduled agent turns cannot target the desktop conversation".to_owned(),
-        ));
-    }
-    match ctx.conversation.get_conversation(conversation_id).await {
-        Ok(conversation) if conversation.kind == ConversationKind::User => {
-            Err(AppError::Validation(
-                "scheduled agent turns cannot target user conversations".to_owned(),
-            ))
-        }
-        Ok(_) | Err(AppError::NotFound(_)) => Ok(()),
-        Err(error) => Err(error),
-    }
 }
 
 #[cfg(test)]
