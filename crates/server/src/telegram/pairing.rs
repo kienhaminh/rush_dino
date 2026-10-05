@@ -10,7 +10,6 @@ use rushdino_common::{
 };
 use serde::Serialize;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{orchestration::AuthenticatedOperator, state::AppState};
@@ -94,7 +93,7 @@ async fn create_pairing_inner(state: &AppState) -> Result<CreatePairingResponse>
     .chars()
     .take(40)
     .collect::<String>();
-    let code_hash = hash_code(&code);
+    let code_hash = rushdino_common::digest::sha256_hex(&code);
     let expires_at = (Utc::now() + PAIRING_TTL).to_rfc3339();
     let session_id = pairing_storage::start_pairing_session(
         state.pool().as_ref(),
@@ -312,8 +311,4 @@ pub(super) fn pairing_control(
 fn normalize_code(code: &str) -> Option<String> {
     (code.len() == 40 && code.bytes().all(|byte| byte.is_ascii_hexdigit()))
         .then(|| code.to_ascii_lowercase())
-}
-
-pub(super) fn hash_code(code: &str) -> String {
-    hex::encode(Sha256::digest(code.as_bytes()))
 }

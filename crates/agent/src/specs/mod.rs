@@ -7,8 +7,8 @@ pub mod format;
 use std::path::{Path, PathBuf};
 
 use chrono::Utc;
+use rushdino_common::digest::sha256_hex;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 
 use rushdino_common::{AppError, Result};
@@ -94,10 +94,6 @@ pub struct SpecStore {
 
 const REVISION_COLUMNS: &str = "id, number, base_number, state, content, author, note, \
                                 submitted_at, decided_by, decided_at, created_at";
-
-fn hash(content: &str) -> String {
-    format!("{:x}", Sha256::digest(content.as_bytes()))
-}
 
 fn now() -> String {
     Utc::now().to_rfc3339()
@@ -279,7 +275,7 @@ impl SpecStore {
         let mut restored = false;
         if let Some(current) = revisions.iter().find(|r| r.state == "approved") {
             let on_disk = tokio::fs::read_to_string(&file).await.ok();
-            if on_disk.as_deref().map(hash) != Some(hash(&current.content)) {
+            if on_disk.as_deref().map(sha256_hex) != Some(sha256_hex(&current.content)) {
                 write_file(&file, &current.content).await?;
                 tracing::warn!(
                     project,
@@ -385,7 +381,7 @@ impl SpecStore {
                      submitted_at = NULL WHERE id = ?",
                 )
                 .bind(content)
-                .bind(hash(content))
+                .bind(sha256_hex(content))
                 .bind(&id)
                 .execute(&mut *tx)
                 .await?;
@@ -407,7 +403,7 @@ impl SpecStore {
                 .bind(&spec_id)
                 .bind(base)
                 .bind(content)
-                .bind(hash(content))
+                .bind(sha256_hex(content))
                 .bind(author)
                 .bind(now())
                 .execute(&mut *tx)
@@ -451,7 +447,7 @@ impl SpecStore {
              submitted_at = ?, note = NULL WHERE id = ?",
         )
         .bind(&content)
-        .bind(hash(&content))
+        .bind(sha256_hex(&content))
         .bind(now())
         .bind(&id)
         .execute(&self.pool)

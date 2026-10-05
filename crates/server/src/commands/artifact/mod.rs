@@ -16,7 +16,6 @@ use rushdino_common::{
     AppConfig,
 };
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use tokio::sync::RwLock;
 
@@ -211,7 +210,7 @@ impl ArtifactStore {
         if stored as u64 + size > self.limits.task_artifact_max_bytes {
             return Err(self.quota_error(stored, size));
         }
-        let sha256 = format!("{:x}", Sha256::digest(&bytes));
+        let sha256 = rushdino_common::digest::sha256_hex(&bytes);
         let _writer = self.lock.read().await;
         let blob = self.blob(&sha256);
         let tmp = self.tmp();

@@ -2,7 +2,6 @@ use async_trait::async_trait;
 use rushdino_common::commands::{canonical_json, CommandContract, CommandError, ErrorCode};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 use super::{parse_arguments, unsupported_version, Availability, CommandHandler, Invocation};
 
@@ -110,8 +109,8 @@ impl CommandHandler for List {
             "items": items,
         });
         let view_hash = format!(
-            "sha256:{:x}",
-            Sha256::digest(canonical_json(&view).as_bytes())
+            "sha256:{}",
+            rushdino_common::digest::sha256_hex(canonical_json(&view))
         );
         let tag = &view_hash[7..23];
         let offset = match &arguments.cursor {

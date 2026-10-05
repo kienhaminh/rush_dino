@@ -4,13 +4,13 @@ mod learning;
 pub mod retention;
 mod store;
 
+use rushdino_common::digest::sha256_hex;
 use rushdino_common::{
     models::{Message, Role},
     AppError, Result,
 };
 use rushdino_providers::types::ToolDefinition;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::{
     agent_manager::AgentTemplate,
@@ -108,7 +108,7 @@ impl EpochSnapshot {
     pub fn digest(&self) -> String {
         let bytes = serde_json::to_vec(&(&self.layers, &self.agents, &self.tool_digest))
             .expect("epoch snapshot serializes");
-        format!("{:x}", Sha256::digest(bytes))
+        sha256_hex(bytes)
     }
 }
 
@@ -159,7 +159,7 @@ pub fn tool_digest(defs: &[ToolDefinition]) -> String {
         .collect();
     sorted.sort_by(|a, b| a.0.cmp(b.0));
     let bytes = serde_json::to_vec(&("tool_search", sorted)).expect("tool definitions serialize");
-    format!("{:x}", Sha256::digest(bytes))
+    sha256_hex(bytes)
 }
 
 /// Ids of persisted history in a prepared request: everything but the system

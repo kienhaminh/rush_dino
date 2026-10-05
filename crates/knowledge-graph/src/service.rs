@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
+use rushdino_common::digest::sha256_hex;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 
 use rushdino_common::{config::KnowledgeGraphConfig, jev::JevClient, Result};
@@ -73,7 +73,7 @@ impl KnowledgeGraphService {
         }
 
         let clipped = truncate_text(trimmed, self.config.max_extraction_chars as usize);
-        let hash = hash_content(&clipped);
+        let hash = sha256_hex(&clipped);
 
         let (source_id, changed) = self
             .repository
@@ -234,12 +234,6 @@ fn format_fact(fact: &GraphFact) -> String {
             fact.evidence[0]
         )
     }
-}
-
-fn hash_content(content: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(content.as_bytes());
-    hex::encode(hasher.finalize())
 }
 
 fn truncate_text(input: &str, max_chars: usize) -> String {

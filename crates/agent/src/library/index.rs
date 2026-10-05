@@ -5,7 +5,7 @@ use std::{
 };
 
 use chrono::Utc;
-use sha2::{Digest, Sha256};
+use rushdino_common::digest::sha256_hex;
 use sqlx::{Row, SqlitePool};
 use walkdir::WalkDir;
 
@@ -118,7 +118,7 @@ pub(super) async fn refresh(pool: &SqlitePool, root: &Root) -> Result<()> {
         let Ok(bytes) = tokio::fs::read(&file.path).await else {
             continue;
         };
-        let hash = format!("{:x}", Sha256::digest(&bytes));
+        let hash = sha256_hex(&bytes);
         let unchanged = known_file.is_some_and(|(_, _, known_hash)| *known_hash == hash);
         if !unchanged {
             let Ok(content) = String::from_utf8(bytes) else {

@@ -9,7 +9,6 @@ use std::{
 
 use rushdino_common::commands::{CommandError, CommandRequest, ErrorCode};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 pub enum Recorded {
     New,
@@ -31,7 +30,7 @@ pub fn record(
 ) -> Result<Recorded, CommandError> {
     let dir = root.join("command-journal");
     fs::create_dir_all(&dir).map_err(failure)?;
-    let name = format!("{:x}", Sha256::digest(request.request_id.as_bytes()));
+    let name = rushdino_common::digest::sha256_hex(&request.request_id);
     let path = dir.join(format!("{name}.json"));
     let entry = json!({
         "requestId": request.request_id,

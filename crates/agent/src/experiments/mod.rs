@@ -11,8 +11,8 @@ pub mod trial_tools;
 mod trials;
 mod verdicts;
 
+use rushdino_common::digest::sha256_hex;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use rushdino_common::{AppError, RefusalKind, Result};
 
@@ -125,7 +125,7 @@ impl VariantSpec {
     /// Covers the spec and the prompt snapshot it resolved to.
     pub fn digest(&self, snapshot_digest: &str) -> String {
         let bytes = serde_json::to_vec(&(self, snapshot_digest)).expect("variant spec serializes");
-        format!("{:x}", Sha256::digest(bytes))
+        sha256_hex(bytes)
     }
 }
 

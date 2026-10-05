@@ -3,6 +3,7 @@ pub mod cleanup_manifests;
 pub mod commands;
 pub mod config;
 pub mod db;
+pub mod digest;
 pub mod error;
 pub mod init;
 pub mod jev;

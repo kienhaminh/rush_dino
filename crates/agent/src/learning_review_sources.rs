@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 
 use chrono::{Duration, Utc};
+use rushdino_common::digest::sha256_hex;
 use rushdino_common::{AppError, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use sqlx::Row;
 
 use crate::{engine::AgentEngine, learning_reviews::LearningEvidence};
@@ -196,7 +196,7 @@ impl AgentEngine {
                     conversation_id: row.conversation_id.clone(),
                     epoch_id: row.epoch_id.clone(),
                     source_id: source_id.clone(),
-                    source_hash: sha256(&source_text),
+                    source_hash: sha256_hex(&source_text),
                     quote: String::new(),
                     source_text: source_text.clone(),
                     trace_id: Some(row.trace_id.clone()),
@@ -213,7 +213,7 @@ impl AgentEngine {
             self.collect_learning_tool_sources(&row, &mut sources, &mut prompt_sources)
                 .await?;
             for source in &prompt_sources {
-                hash_parts.push((source.source_id.clone(), sha256(&source.source_text)));
+                hash_parts.push((source.source_id.clone(), sha256_hex(&source.source_text)));
             }
             if prompt_sources.is_empty() {
                 continue;
@@ -233,7 +233,7 @@ impl AgentEngine {
         let skipped_episodes = usize::try_from(total)
             .unwrap_or_default()
             .saturating_sub(episodes.len());
-        let corpus_hash = sha256(
+        let corpus_hash = sha256_hex(
             &serde_json::to_string(&(project_id, total, hash_parts))
                 .map_err(|error| AppError::Agent(format!("learning review corpus: {error}")))?,
         );
@@ -253,9 +253,4 @@ fn bounded_redacted(
     max_bytes: usize,
 ) -> (String, bool) {
     redactor.redact_with_limit(text, max_bytes)
-}
-
-pub(crate) fn sha256(text: &str) -> String {
-    let digest = Sha256::digest(text.as_bytes());
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }

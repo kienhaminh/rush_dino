@@ -5,6 +5,7 @@ use std::{
 };
 
 use chrono::Utc;
+use rushdino_common::digest::sha256_hex;
 use rushdino_common::{
     models::{Message, Role},
     AppError, Result,
@@ -13,7 +14,6 @@ use rushdino_providers::types::{ChatRequest, ThinkingLevel};
 use uuid::Uuid;
 
 use crate::{
-    learning_review_sources::sha256,
     learning_review_store::{cached_review, save_review},
     learning_reviews::{LearningReview, LearningScope},
     spend::{Origin, SpendScope},
@@ -73,7 +73,7 @@ impl crate::engine::AgentEngine {
             .min(48_000);
         corpus.limit_prompt_bytes(budget)?;
         let model = (!corpus.episodes.is_empty()).then(|| self.provider.model().to_owned());
-        let cache_key = sha256(
+        let cache_key = sha256_hex(
             &serde_json::to_string(&(RUBRIC, provider_identity, &model, &corpus.corpus_hash))
                 .map_err(|error| AppError::Agent(error.to_string()))?,
         );

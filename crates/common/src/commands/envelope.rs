@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
@@ -29,7 +28,7 @@ impl CommandRequest {
             "taskId": self.task_id,
             "arguments": self.arguments,
         });
-        format!("{:x}", Sha256::digest(canonical.to_string().as_bytes()))
+        crate::digest::sha256_hex(canonical.to_string())
     }
 }
 

@@ -2303,13 +2303,11 @@ name = "rushdino-knowledge-graph"
 version = "0.1.1"
 dependencies = [
  "chrono",
- "hex",
  "rushdino-common",
  "rushdino-providers",
  "rushdino-workspace-hack",
  "serde",
  "serde_json",
- "sha2",
  "sqlx",
  "tokio",
  "tracing",

@@ -3,7 +3,6 @@ use std::{collections::HashMap, sync::Arc};
 
 use rushdino_common::commands::{CommandError, ErrorCode};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use sqlx::{sqlite::SqliteRow, Row};
 
 use super::{reason, ProcessService, TaskBinding, TERMINAL};
@@ -145,7 +144,7 @@ impl ProcessService {
             )
             .await?;
         }
-        let sha256 = format!("{:x}", Sha256::digest(&data));
+        let sha256 = rushdino_common::digest::sha256_hex(&data);
         let sequence = self
             .store
             .reserve_input(execution_id, request_id, &data, &sha256, close)
