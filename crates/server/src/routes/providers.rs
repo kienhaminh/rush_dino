@@ -77,8 +77,14 @@ pub async fn list_profiles(State(state): State<AppState>) -> Result<Json<Vec<Pro
     let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
     let mut profiles = config.profiles.clone();
 
-    if !profiles.iter().any(|profile| profile.id == "openai")
-        && (credentials.effective_openai_key().is_some()
+    if !profiles
+        .iter()
+        .any(|profile| profile.provider_kind == Provider::OpenAI)
+        && (credentials
+            .openai_api_key
+            .as_deref()
+            .is_some_and(|key| !key.trim().is_empty())
+            || (config.profiles.is_empty() && credentials.effective_openai_key().is_some())
             || credentials.effective_openai_oauth().is_some())
     {
         profiles.push(ProviderProfile {
@@ -91,7 +97,9 @@ pub async fn list_profiles(State(state): State<AppState>) -> Result<Json<Vec<Pro
         });
     }
 
-    if !profiles.iter().any(|profile| profile.id == "anthropic")
+    if !profiles
+        .iter()
+        .any(|profile| profile.provider_kind == Provider::Anthropic)
         && (credentials.effective_anthropic_key().is_some()
             || credentials.effective_anthropic_oauth().is_some())
     {
