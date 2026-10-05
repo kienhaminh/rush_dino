@@ -155,7 +155,10 @@ async fn prompt_caching_e2e_full_verification() {
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("init home");
     let mut config =
         AppConfig::load_from_path(&home.path().join("config.toml")).expect("load config");
-    config.default_profile_id = Some(profile_id.clone());
+    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+        profile_id.clone(),
+        profile.default_model.clone(),
+    ));
     config.profiles = vec![profile];
 
     let (app, state) = support::build_test_app_with_state(home.path(), config, credentials).await;
@@ -447,7 +450,10 @@ async fn openai_prompt_cache_key_e2e() {
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("init home");
     let mut config =
         AppConfig::load_from_path(&home.path().join("config.toml")).expect("load config");
-    config.default_profile_id = Some(profile_id);
+    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+        profile_id,
+        profile.default_model.clone(),
+    ));
     config.profiles = vec![profile];
 
     let app = support::build_test_app(home.path(), config, CredentialsConfig::default()).await;

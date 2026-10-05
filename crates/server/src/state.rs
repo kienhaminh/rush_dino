@@ -70,6 +70,7 @@ impl PendingOAuthStore {
 
 #[derive(Clone)]
 pub struct AppState {
+    pub(crate) openrouter_catalog: Arc<crate::openrouter_catalog::OpenRouterCatalog>,
     pub(crate) dictation_slots: Arc<tokio::sync::Semaphore>,
     pub runtime: Arc<RuntimeState>,
     pub start_time: Instant,
@@ -114,6 +115,9 @@ pub struct AppStateConfig {
 impl AppState {
     pub fn new(cfg: AppStateConfig) -> Self {
         Self {
+            openrouter_catalog: Arc::new(crate::openrouter_catalog::OpenRouterCatalog::new(
+                cfg.runtime.config().data_dir.clone(),
+            )),
             runtime: cfg.runtime,
             start_time: Instant::now(),
             dictation_slots: Arc::new(tokio::sync::Semaphore::new(2)),
@@ -141,6 +145,10 @@ impl AppState {
 
     pub fn engine_opt(&self) -> Option<Arc<AgentEngine>> {
         self.runtime.engine_opt()
+    }
+
+    pub fn background_engine(&self) -> Result<Arc<AgentEngine>> {
+        self.runtime.background_engine()
     }
 
     pub fn knowledge_graph(&self) -> Option<Arc<rushdino_knowledge_graph::KnowledgeGraphService>> {

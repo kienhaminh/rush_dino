@@ -61,8 +61,7 @@ final class AppStore {
     var sidebarVisible = true
     var searchVisible = false
     static let defaultDesktopConversationID = ConversationSelection.desktopDefaultID
-    /// The server keeps conversations offline until a default model profile works.
-    static let executionOfflineMessage = "Chats are unavailable until a default model profile works. Set one in Settings → Providers."
+    static let executionOfflineMessage = "Connect a provider to start"
     /// The desktop has one writable chat; source histories open separately.
     private(set) var selectedConversationID = AppStore.defaultDesktopConversationID
     var conversations: [ConversationSummary] = []
@@ -141,14 +140,25 @@ final class AppStore {
     /// Model profiles for the chat picker, loaded at boot and after every
     /// settings mutation (credentials decide which profiles exist).
     var profiles: [ProviderProfileSummary] = []
-    var defaultProfileID: String?
+    var chatModelChoice: ProviderModelChoice?
+    @ObservationIgnored var chatModelChoiceWasPicked = false
+    var backgroundModelChoice: ProviderModelChoice?
     /// Available models per profile id, for the chat picker menu.
     var availableModels: [String: [AvailableModel]] = [:]
     var profilesLoading = false
-    /// A profile switch is in flight; the picker is disabled meanwhile.
-    var profileSwitchPending = false
+    /// A chat-wide preference update is in flight; model picks remain local and immediate.
+    var chatPreferencePending = false
     var modelSelection: String = "manual"
-    var isAutoModel: Bool { modelSelection == "auto" }
+    var chatModelModeOverride: String?
+    var isAutoModel: Bool { (chatModelModeOverride ?? modelSelection) == "auto" }
+    var chatReady: Bool?
+    var needsProviderConnection: Bool {
+        chatReady == false || (!profilesLoading && profiles.isEmpty)
+    }
+    var canSendChat: Bool {
+        booted && !profilesLoading && !needsProviderConnection
+            && chatReady != false && chatModelChoice != nil
+    }
     /// Whether shell commands run in the Seatbelt sandbox; nil until the server has answered.
     var shellSandbox: Bool?
     /// Whether a TypeSafe key is set; nil until the credentials have loaded.
@@ -270,6 +280,7 @@ final class AppStore {
     @ObservationIgnored var metricsRequestID = UUID()
     @ObservationIgnored var projectListRequestID = UUID()
     @ObservationIgnored var projectDetailRequestID = UUID()
+    @ObservationIgnored var profilesRequestID = UUID()
 
     @ObservationIgnored private var backend: BackendProcess?
     @ObservationIgnored var api: APIClient?
@@ -299,6 +310,9 @@ final class AppStore {
             let health = try? await api.get("/healthz", as: HealthResponse.self)
             provider = health?.provider
             shellSandbox = health?.shellSandbox
+            if let health {
+                chatReady = health.chatReady ?? health.connectionRequired.map { !$0 }
+            }
             booted = true
             bootStep = .conversations
             await reloadConversations()
@@ -375,6 +389,7 @@ final class AppStore {
         }
         let text = (override ?? composerText).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isSending, !chatBusy, booted, let socket else { return }
+        guard canSendChat else { return }
         let conversationID = selectedConversationID
         let draftProjectID = override == nil
             ? editedComposerProjectID
@@ -402,10 +417,18 @@ final class AppStore {
         streamingStartedAt = Date()
         isSending = true
         localRunId = nil
+        let modelChoice = chatModelChoice
+        let model = isAutoModel ? nil : modelChoice?.model
 
         Task {
             do {
-                try await socket.sendChat(text, thinkingMode: currentThinkingLevel, projectID: projectID)
+                try await socket.sendChat(
+                    text,
+                    thinkingMode: currentThinkingLevel,
+                    projectID: projectID,
+                    profileID: modelChoice?.profileID,
+                    model: model
+                )
             } catch {
                 guard selectedConversationID == conversationID else { return }
                 handle(.failure(error.localizedDescription))
@@ -702,11 +725,17 @@ final class AppStore {
                 pendingInputRequests.append(request)
             }
         } catch {
-            let executionOffline = (try? await api.get("/healthz", as: HealthResponse.self))?.status == "degraded"
+            let health = try? await api.get("/healthz", as: HealthResponse.self)
+            if let health {
+                chatReady = health.chatReady ?? health.connectionRequired.map { !$0 } ?? chatReady
+            }
+            let executionOffline = health?.connectionRequired == true
+                || health?.chatReady == false
+                || health?.status == "degraded"
             guard !Task.isCancelled,
                   selectedConversationID == conversationID,
                   conversationSocketRequestID == requestID else { return }
-            self.error = executionOffline ? Self.executionOfflineMessage : error.localizedDescription
+            self.error = executionOffline ? nil : error.localizedDescription
         }
     }
 

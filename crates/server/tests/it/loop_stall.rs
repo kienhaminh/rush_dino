@@ -252,7 +252,10 @@ async fn start_app(home: &Path, config_toml: &str) -> (String, AppConfig) {
         default_model: MODEL.to_owned(),
         base_url: Some(format!("{mock}/v1")),
     }];
-    config.default_profile_id = Some("loop-mock".to_owned());
+    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+        "loop-mock".to_owned(),
+        MODEL.to_owned(),
+    ));
     config.security.hmac_auth_enabled = true;
     let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.to_owned()),

@@ -49,7 +49,10 @@ async fn fixture(mode: &str) -> (tempfile::TempDir, String) {
     config.coding_agents.bin_dirs = vec![bin];
     config.agent.tool_evaluation = false;
     config.security.hmac_auth_enabled = true;
-    config.default_profile_id = Some("dictation-oauth".into());
+    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+        "dictation-oauth",
+        "fixture",
+    ));
     config.profiles = vec![ProviderProfile {
         id: "dictation-oauth".into(),
         name: "Dictation".into(),

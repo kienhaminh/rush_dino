@@ -28,6 +28,25 @@ pub async fn patch_config(
     State(state): State<AppState>,
     Json(patch): Json<Value>,
 ) -> Result<Json<Value>> {
+    if patch.get("default_profile_id").is_some() {
+        return Err(AppError::Validation(
+            "Select the chat model per request, or configure background_model".into(),
+        ));
+    }
+    if let Some(choice) = patch
+        .get("background_model")
+        .filter(|choice| !choice.is_null())
+    {
+        let choice: rushdino_common::config::BackgroundModel =
+            serde_json::from_value(choice.clone()).map_err(|error| {
+                AppError::Validation(format!("invalid background model: {error}"))
+            })?;
+        if choice.profile_id.trim().is_empty() || choice.model.trim().is_empty() {
+            return Err(AppError::Validation(
+                "Background provider and model are required".into(),
+            ));
+        }
+    }
     // Load the current config from disk, then merge the patch on top.
     let current = AppConfig::load_from_path(&state.config_path)?;
     let mut current_value = serde_json::to_value(&current)
@@ -39,6 +58,18 @@ pub async fn patch_config(
         .map_err(|e| AppError::Validation(format!("invalid config: {e}")))?;
     let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
     validate_telegram_configuration(&updated, &credentials)?;
+    if current.background_model != updated.background_model {
+        if let Some(choice) = &updated.background_model {
+            crate::provider_runtime::resolve_selected_provider(
+                &updated,
+                &mut credentials.with_env_fallbacks(),
+                &state.credentials_path,
+                &choice.profile_id,
+                Some(&choice.model),
+            )
+            .await?;
+        }
+    }
     updated.save_to_path(&state.config_path)?;
     state.orchestration.spend.set_limits(updated.limits.clone());
     state
@@ -212,7 +243,7 @@ fn execution_runtime_reload_required_from_config(current: &AppConfig, updated: &
         || current.agent.tool_selection != updated.agent.tool_selection
         || current.agent.model_selection != updated.agent.model_selection
         || current.agent.thinking_level != updated.agent.thinking_level
-        || current.default_profile_id != updated.default_profile_id
+        || current.background_model != updated.background_model
         || current.knowledge_graph.enabled != updated.knowledge_graph.enabled
 }
 

@@ -220,6 +220,7 @@ pub async fn run_react_loop(
             &mut guard,
             trace,
             tool_observer.as_ref(),
+            Some(provider.clone()),
         )
         .await;
         crate::project_checkpoint::flush(&messages).await?;
@@ -518,6 +519,7 @@ pub async fn run_react_loop_streaming(
             &mut guard,
             trace,
             tool_observer.as_ref(),
+            Some(provider.clone()),
         )
         .await;
         all_timing.extend(timing);
@@ -785,6 +787,7 @@ async fn append_tool_outputs(
     guard: &mut TurnGuard,
     trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
     observer: Option<&crate::tool_call_metrics::ToolCallObserver>,
+    provider: Option<Arc<Provider>>,
 ) -> (Option<RichContent>, Vec<ToolTimingRecord>) {
     let mut refused: Vec<(ToolCall, crate::react_loop_guard::Refusal)> = Vec::new();
     let mut allowed: Vec<ToolCall> = Vec::new();
@@ -809,6 +812,7 @@ async fn append_tool_outputs(
         .collect();
     let futures = allowed.into_iter().map(|call| {
         let registry = registry.clone();
+        let provider = provider.clone();
         let base_taint = base_taint.clone();
         let event_tx = event_tx.cloned();
         let observer = observer.cloned();
@@ -897,7 +901,10 @@ async fn append_tool_outputs(
                     let start = Instant::now();
                     let execution = std::panic::AssertUnwindSafe(with_tool_call_id(
                         call.id.clone(),
-                        tool.execute(call.arguments.clone()),
+                        crate::model_choice::with_provider(
+                            provider,
+                            tool.execute(call.arguments.clone()),
+                        ),
                     ))
                     .catch_unwind();
                     let finished = match tool.timeout() {
@@ -1314,6 +1321,7 @@ mod tests {
             &mut TurnGuard::new(0),
             None,
             None,
+            None,
         )
         .await;
         let rich_content =
@@ -1389,6 +1397,7 @@ mod tests {
             TaintLevel::Clean,
             None,
             &mut TurnGuard::new(0),
+            None,
             None,
             None,
         )

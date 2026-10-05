@@ -174,7 +174,8 @@ struct FloatingChatDock: View {
     private func clampHeight(_ value: CGFloat) -> CGFloat { min(max(value, Self.heightRange.lowerBound), Self.heightRange.upperBound) }
 
     private var canSend: Bool {
-        !store.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !store.isSending && store.booted
+        !store.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !store.isSending && store.canSendChat
     }
 
     private func send() {

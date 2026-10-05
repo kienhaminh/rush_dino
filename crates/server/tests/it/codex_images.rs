@@ -43,7 +43,10 @@ async fn fixture(mode: &str, expired: bool) -> (tempfile::TempDir, rushdino_serv
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).unwrap();
     config.coding_agents.bin_dirs = vec![bin];
-    config.default_profile_id = Some("offline".to_owned());
+    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+        "offline".to_owned(),
+        "fixture".to_owned(),
+    ));
     config.agent.tool_evaluation = false;
     config.profiles = vec![
         ProviderProfile {
@@ -338,7 +341,9 @@ async fn live_rushdino_image_tool_generates_using_openai_oauth() {
     let home = dir.path().join("runtime");
     init::ensure_rushdino_dir_at(&home).unwrap();
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).unwrap();
-    config.default_profile_id = Some("offline".into());
+    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+        "offline", "fixture",
+    ));
     config.agent.tool_evaluation = false;
     config.profiles = vec![
         ProviderProfile {

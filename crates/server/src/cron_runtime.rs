@@ -11,7 +11,7 @@ pub fn spawn_cron_runtime(runtime_state: Arc<RuntimeState>) {
         loop {
             let engaged = *kill_switch.borrow_and_update();
             if !engaged {
-                if let Some(engine) = runtime_state.engine_opt() {
+                if let Ok(engine) = runtime_state.background_engine() {
                     tick(&engine).await;
                 }
             }

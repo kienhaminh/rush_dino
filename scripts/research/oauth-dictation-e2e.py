@@ -48,7 +48,10 @@ async def run(args, result):
         (home / 'config.toml').write_text(f'''host = "127.0.0.1"
 port = {port}
 active_provider = "openai"
-default_profile_id = "dictation-e2e"
+[background_model]
+profile_id = "dictation-e2e"
+model = "gpt-6-luna"
+
 [[profiles]]
 id = "dictation-e2e"
 name = "Dictation E2E"

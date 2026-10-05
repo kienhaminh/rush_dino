@@ -28,14 +28,18 @@ impl crate::engine::AgentEngine {
     }
 
     async fn live_state(&self, config: &AppConfig) -> LiveState {
-        let model = config.default_profile_id.as_ref().and_then(|id| {
+        let model = config.background_model.as_ref().and_then(|choice| {
             config
                 .profiles
                 .iter()
-                .find(|profile| &profile.id == id)
+                .find(|profile| profile.id == choice.profile_id)
                 .map(|profile| VariantModel {
-                    profile_id: profile.id.clone(),
-                    model: profile.default_model.clone(),
+                    profile_id: choice.profile_id.clone(),
+                    model: if choice.model.trim().is_empty() {
+                        profile.default_model.clone()
+                    } else {
+                        choice.model.clone()
+                    },
                 })
         });
         LiveState {

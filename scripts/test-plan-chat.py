@@ -42,7 +42,10 @@ with socket.socket() as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]
 home=pathlib.Path(tempfile.mkdtemp(prefix='rushdino-plan-e2e-'));secret=secrets.token_bytes(32)
 (home/'config.toml').write_text(f'''host = "127.0.0.1"
 port = {port}
-default_profile_id = "fixture"
+[background_model]
+profile_id = "fixture"
+model = "fixture-model"
+
 [[profiles]]
 id = "fixture"
 name = "Fixture"

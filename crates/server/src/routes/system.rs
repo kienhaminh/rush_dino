@@ -6,7 +6,7 @@ use rushdino_agent::{RunCounts, RunListFilter};
 use rushdino_common::{AppConfig, CredentialsConfig, Result};
 use rushdino_providers::types::ThinkingLevel;
 
-use crate::provider_runtime::{provider_kind_label, validate_default_profile_execution};
+use crate::provider_runtime::provider_kind_label;
 use crate::state::AppState;
 
 #[derive(Debug, Serialize)]
@@ -29,7 +29,7 @@ pub struct SystemSummaryResponse {
     pub uptime_secs: u64,
     pub active_provider: String,
     pub effective_profile_id: Option<String>,
-    pub default_profile_id: Option<String>,
+    pub background_model: Option<rushdino_common::config::BackgroundModel>,
     pub runtime_unavailable_error: Option<String>,
     pub profiles_count: usize,
     pub fallback_profile_ids: Vec<String>,
@@ -157,8 +157,7 @@ pub async fn get_system_summary(
         })
         .collect::<Vec<_>>();
 
-    let degraded = runtime.unavailable_error.is_some()
-        || run_counts.blocked > 0
+    let degraded = run_counts.blocked > 0
         || run_counts.failed > 0
         || incidents
             .iter()
@@ -179,7 +178,7 @@ pub async fn get_system_summary(
             .unwrap_or("unavailable")
             .to_owned(),
         effective_profile_id: runtime.effective_profile_id.clone(),
-        default_profile_id: config.default_profile_id.clone(),
+        background_model: config.background_model.clone(),
         runtime_unavailable_error: runtime.unavailable_error.clone(),
         profiles_count: config.profiles.len(),
         fallback_profile_ids: config.fallback_profile_ids.clone(),
@@ -273,47 +272,52 @@ fn build_doctor_findings(
         });
     }
 
-    if let Some(default_profile_id) = config.default_profile_id.as_ref() {
+    if let Some(choice) = &config.background_model {
         if !config
             .profiles
             .iter()
-            .any(|profile| profile.id == *default_profile_id)
+            .any(|profile| profile.id == choice.profile_id)
+            && !matches!(
+                choice.profile_id.as_str(),
+                "openai" | "anthropic" | "ollama"
+            )
         {
             findings.push(DoctorFindingView {
-                code: "default_profile_missing".to_owned(),
-                severity: "error".to_owned(),
-                title: "Default profile reference is invalid".to_owned(),
+                code: "background_model_missing".into(),
+                severity: "error".into(),
+                title: "Background provider is unavailable".into(),
                 detail: format!(
-                    "default_profile_id points to '{default_profile_id}', but that profile does not exist."
+                    "The selected background provider '{}' does not exist",
+                    choice.profile_id
                 ),
-                action: "Pick an existing default profile or clear default_profile_id in the UI.".to_owned(),
+                action: "Choose a background model in Settings → Providers".into(),
                 fixable: true,
             });
-        } else if !profile_has_secret(credentials, default_profile_id) {
+        } else if !profile_has_secret(credentials, &choice.profile_id)
+            && !config.profiles.iter().any(|profile| {
+                profile.id == choice.profile_id
+                    && profile.provider_kind == rushdino_common::config::Provider::Ollama
+            })
+        {
             findings.push(DoctorFindingView {
-                code: "default_profile_uncredentialed".to_owned(),
-                severity: "warn".to_owned(),
-                title: "Default profile has no credentials".to_owned(),
+                code: "background_model_uncredentialed".into(),
+                severity: "warn".into(),
+                title: "Background provider needs a connection".into(),
                 detail: format!(
-                    "Profile '{default_profile_id}' exists, but no API key or OAuth tokens were found for it."
+                    "Connect '{}' before running background work",
+                    choice.profile_id
                 ),
-                action: "Add credentials for the default profile in the Config UI.".to_owned(),
+                action: "Connect the provider in Settings → Providers".into(),
                 fixable: true,
             });
         }
-    } else if config.profiles.is_empty()
-        && credentials.effective_openai_key().is_none()
-        && credentials.effective_openai_oauth().is_none()
-        && credentials.effective_anthropic_key().is_none()
-        && credentials.effective_anthropic_oauth().is_none()
-    {
+    } else if !runtime_status.chat_ready {
         findings.push(DoctorFindingView {
-            code: "ai_credentials_missing".to_owned(),
-            severity: "warn".to_owned(),
-            title: "No AI provider credentials configured".to_owned(),
-            detail: "No active OpenAI, Anthropic, or Ollama credentials were found.".to_owned(),
-            action: "Add an OpenAI or Anthropic API key in Settings to enable assistant runs."
-                .to_owned(),
+            code: "ai_credentials_missing".into(),
+            severity: "info".into(),
+            title: "Connect a provider to start".into(),
+            detail: "The server is running; no AI provider is connected".into(),
+            action: "Connect a provider in Settings → Providers".into(),
             fixable: true,
         });
     }
@@ -337,29 +341,13 @@ fn build_doctor_findings(
         }
     }
 
-    if config.default_profile_id.is_some() {
-        if let Err(err) = validate_default_profile_execution(config, credentials) {
-            findings.push(DoctorFindingView {
-                code: "default_profile_execution_invalid".to_owned(),
-                severity: "error".to_owned(),
-                title: "Default profile cannot execute".to_owned(),
-                detail: err.to_string(),
-                action: "Update the default profile credentials or select a valid default profile."
-                    .to_owned(),
-                fixable: true,
-            });
-        }
-    }
-
     if let Some(error) = runtime_status.unavailable_error.as_ref() {
         findings.push(DoctorFindingView {
             code: "runtime_execution_unavailable".to_owned(),
-            severity: "error".to_owned(),
-            title: "Execution runtime is unavailable".to_owned(),
+            severity: "info".to_owned(),
+            title: "Connect a provider to start".to_owned(),
             detail: error.clone(),
-            action:
-                "Fix the default profile configuration, then trigger a runtime refresh from the UI."
-                    .to_owned(),
+            action: "Connect a provider in Settings → Providers.".to_owned(),
             fixable: true,
         });
     }
@@ -431,7 +419,10 @@ mod tests {
     #[test]
     fn doctor_flags_invalid_default_profile_execution() {
         let config = AppConfig {
-            default_profile_id: Some("primary".to_owned()),
+            background_model: Some(rushdino_common::config::BackgroundModel::new(
+                "primary".to_owned(),
+                "gpt-4.1-mini".to_owned(),
+            )),
             profiles: vec![rushdino_common::config::ProviderProfile {
                 id: "primary".to_owned(),
                 name: "Primary".to_owned(),
@@ -447,6 +438,6 @@ mod tests {
         let findings = build_doctor_findings(&config, &credentials, &RuntimeStatus::default());
         assert!(findings
             .iter()
-            .any(|finding| finding.code == "default_profile_execution_invalid"));
+            .any(|finding| finding.code == "background_model_uncredentialed"));
     }
 }

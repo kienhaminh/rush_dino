@@ -197,10 +197,14 @@ impl AgentTeamTool {
     }
 
     fn model_choice(&self, agent: &crate::agent_manager::AgentTemplate) -> Value {
-        self.provider
+        self.run_provider()
             .as_ref()
             .map(|provider| json!(crate::model_choice::resolve_agent_model(agent, provider)))
             .unwrap_or(Value::Null)
+    }
+
+    fn run_provider(&self) -> Option<Arc<Provider>> {
+        crate::model_choice::current_provider().or_else(|| self.provider.clone())
     }
 }
 
@@ -358,7 +362,7 @@ impl Tool for AgentTeamTool {
                     value
                 })
                 .collect();
-            let model_tiers = self.provider.as_ref().map(|provider| {
+            let model_tiers = self.run_provider().map(|provider| {
                 ModelTier::ALL
                     .into_iter()
                     .map(|tier| (tier.as_str().to_owned(), json!(provider.resolve_tier(tier))))
@@ -430,7 +434,7 @@ impl Tool for AgentTeamTool {
                     }
                 }
                 if let (Some(provider), Some(Value::String(pinned))) =
-                    (&self.provider, object.get("model"))
+                    (self.run_provider(), object.get("model"))
                 {
                     provider
                         .check_pinned_model(pinned)

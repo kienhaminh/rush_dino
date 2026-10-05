@@ -55,14 +55,14 @@ struct DinoSettingsPanel: View {
         group("Model") {
             HStack(spacing: 8) {
                 if let profile = store.currentProfile {
-                    Text(store.isAutoModel ? "Auto" : profile.defaultModel)
+                    Text(store.isAutoModel ? "Auto" : store.currentChatModel ?? profile.defaultModel)
                         .font(.system(size: 13.5, weight: .semibold))
                         .lineLimit(1)
                 } else {
-                    Text("None set").font(.system(size: 13.5, weight: .semibold))
+                    Text("Connect a provider").font(.system(size: 13.5, weight: .semibold))
                 }
                 Spacer(minLength: 8)
-                Button(store.currentProfile == nil ? "Set up…" : "Change") { store.openSettings(.providers) }
+                Button(store.currentProfile == nil ? "Connect" : "Change") { store.openSettings(.providers) }
                     .buttonStyle(.textLink)
                     .font(.system(size: 12.5))
             }

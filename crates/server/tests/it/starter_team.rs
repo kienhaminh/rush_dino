@@ -38,7 +38,10 @@ async fn app(home: &Path) -> axum::Router {
         default_model: "llama3.2".to_owned(),
         base_url: Some("http://127.0.0.1:11434".to_owned()),
     }];
-    config.default_profile_id = Some("offline-ollama".to_owned());
+    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+        "offline-ollama".to_owned(),
+        "llama3.2".to_owned(),
+    ));
     support::build_test_app(home, config, CredentialsConfig::default()).await
 }
 

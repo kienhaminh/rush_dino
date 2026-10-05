@@ -8,6 +8,7 @@ RushDino is a local AI workspace: a persistent agent team with one outward ident
 - If you must test a system in isolation, first write down all the ways it could fail, then write the code.
 - Keep comments rare and short. Don't add comments that explain why the code was written this way, what it replaced, or workarounds (e.g. `// Custom disclosure: the system one floats at the far right on hover.`); the code and commit message carry that.
 - Clean legacy or dead code you found while doing tasks.
+- Every UI change must update `docs/design/mock.html` in the same task, including the affected screens, interactions and states, so the mock reflects the implemented UI.
 
 ## Layout
 

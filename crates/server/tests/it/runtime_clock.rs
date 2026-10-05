@@ -283,7 +283,10 @@ async fn run_provider(provider: Provider, id: &str) -> Value {
     );
     let mut config =
         AppConfig::load_from_path(&home.path().join("config.toml")).unwrap_or_default();
-    config.default_profile_id = Some(profile_id);
+    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+        profile_id,
+        profile.default_model.clone(),
+    ));
     config.profiles = vec![profile];
     let (app, state) = support::build_test_app_with_state(home.path(), config, credentials).await;
     let base = serve(app).await;

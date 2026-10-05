@@ -237,7 +237,9 @@ impl Tool for DelegateToAgentTool {
         });
 
         // --- Per-agent model override ---
-        let child_config = match crate::model_choice::model_override(&template, &self.provider) {
+        let provider =
+            crate::model_choice::current_provider().unwrap_or_else(|| self.provider.clone());
+        let child_config = match crate::model_choice::model_override(&template, &provider) {
             Some(model) => AgentConfig {
                 model_override: Some(model),
                 ..self.config.clone()
@@ -432,7 +434,7 @@ impl Tool for DelegateToAgentTool {
                 crate::tracing::purpose::within(
                     crate::tracing::Purpose::Delegation,
                     Box::pin(run_react_loop(
-                        self.provider.clone(),
+                        provider.clone(),
                         registry,
                         scoped_ctx,
                         messages,

@@ -156,7 +156,10 @@ async fn create_live_app(home: &Path, provider: &LiveProvider) -> (axum::Router,
         }
     };
 
-    config.default_profile_id = Some(profile_id);
+    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+        profile_id,
+        profile.default_model.clone(),
+    ));
     config.profiles = vec![profile];
     config.save_to_path(&config_path).expect("save config");
     credentials

@@ -22,6 +22,7 @@ pub type Provider = ProviderService;
 pub enum ProviderService {
     Ollama(CompletionsProvider),
     OpenAI(OpenAIHybridProvider),
+    OpenRouter(CompletionsProvider),
     Anthropic(AnthropicProvider),
 }
 
@@ -55,6 +56,25 @@ impl ProviderService {
                     auth.clone(),
                 )))
             }
+            ProviderConfig::OpenRouter {
+                model,
+                api_key,
+                base_url,
+            } => {
+                let base_url = base_url
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("https://openrouter.ai/api/v1")
+                    .trim_end_matches('/')
+                    .to_owned();
+                Ok(Self::OpenRouter(CompletionsProvider::new(
+                    base_url,
+                    model.clone(),
+                    Some(api_key.clone()),
+                    Some("openrouter".to_owned()),
+                )))
+            }
             ProviderConfig::Anthropic {
                 model,
                 auth,
@@ -83,6 +103,7 @@ impl ProviderService {
         let response = match self {
             Self::Ollama(p) => p.chat(request).await,
             Self::OpenAI(p) => p.chat(request).await,
+            Self::OpenRouter(p) => p.chat(request).await,
             Self::Anthropic(p) => p.chat(request).await,
         }?;
 
@@ -106,6 +127,21 @@ impl ProviderService {
                 .await
             }
             Self::OpenAI(p) => p.stream_chat(request).await,
+            Self::OpenRouter(p) => {
+                let reasoning_effort = request
+                    .thinking_level
+                    .as_ref()
+                    .and_then(|level| level.openai_reasoning_effort())
+                    .map(str::to_owned);
+                p.stream_chat(
+                    request,
+                    openai::completions::CompletionsStreamOptions {
+                        reasoning_effort,
+                        ..Default::default()
+                    },
+                )
+                .await
+            }
             Self::Anthropic(p) => p.stream_chat(request).await,
         }
     }
@@ -115,6 +151,7 @@ impl ProviderService {
         match self {
             Self::Ollama(_) => false,
             Self::OpenAI(p) => p.is_codex(),
+            Self::OpenRouter(_) => false,
             Self::Anthropic(p) => p.is_oauth(),
         }
     }
@@ -137,6 +174,7 @@ impl ProviderService {
                     AuthMethod::ApiKey
                 },
             ),
+            Self::OpenRouter(_) => (Kind::OpenRouter, AuthMethod::ApiKey),
             Self::Anthropic(p) => (
                 Kind::Anthropic,
                 if p.is_oauth() {
@@ -164,6 +202,7 @@ impl ProviderService {
         match self {
             Self::Ollama(p) => &p.model,
             Self::OpenAI(p) => p.model(),
+            Self::OpenRouter(p) => &p.model,
             Self::Anthropic(p) => &p.model,
         }
     }

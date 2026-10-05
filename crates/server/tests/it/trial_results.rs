@@ -289,7 +289,10 @@ async fn trial_results_verdicts_and_blind_comparison() {
         profile("mock-b", MODEL_B, &base),
         profile("mock-judge", MODEL_JUDGE, &base),
     ];
-    config.default_profile_id = Some("mock-a".to_owned());
+    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+        "mock-a".to_owned(),
+        MODEL_A.to_owned(),
+    ));
     config.knowledge_graph.enabled = false;
     let mut credentials = CredentialsConfig::default();
     for id in ["mock-a", "mock-b", "mock-judge"] {

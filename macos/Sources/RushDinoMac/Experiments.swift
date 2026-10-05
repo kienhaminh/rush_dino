@@ -17,7 +17,7 @@ final class Experiments {
         var compaction = CompactionSettings(maxContextTokens: 200_000, threshold: 0.75, keepRecent: 0.4)
         var agentPrompt: String?
         var userPreferences: String?
-        var defaultProfileID: String?
+        var initialProfileID: String?
     }
 
     /// How many Variants and inputs an Experiment holds, for the list.
@@ -120,8 +120,8 @@ final class Experiments {
         next.profiles = await profiles ?? []
         if let config = await config {
             next.compaction = CompactionSettings(config: config)
-            next.defaultProfileID = config["default_profile_id"]?.stringValue
         }
+        next.initialProfileID = next.profiles.first?.id
         next.skills = (await skills?.items.map(\.name) ?? []).sorted()
         next.tools = VariantDraft.offeredTools(await tools?.tools.map(\.name) ?? [])
         let files = await soul?["identityFiles"]?.arrayValue ?? []

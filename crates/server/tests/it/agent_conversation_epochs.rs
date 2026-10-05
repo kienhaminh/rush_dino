@@ -139,7 +139,10 @@ impl Harness {
             default_model: "gpt-6-astra".to_owned(),
             base_url: Some(format!("{mock_base}/v1")),
         }];
-        config.default_profile_id = Some("agent-epoch-mock".to_owned());
+        config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+            "agent-epoch-mock".to_owned(),
+            "gpt-6-astra".to_owned(),
+        ));
         config.security.hmac_auth_enabled = true;
         let mut credentials = CredentialsConfig {
             api_secret: Some(SECRET.to_owned()),

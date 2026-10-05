@@ -102,7 +102,10 @@ async fn main_discovers_manages_and_deletes_a_teammate_through_chat() {
     };
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).unwrap();
     let mut config = AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
-    config.default_profile_id = Some(profile.id.clone());
+    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+        profile.id.clone(),
+        profile.default_model.clone(),
+    ));
     config.profiles = vec![profile];
     let (app, state) =
         support::build_test_app_with_state(home.path(), config, CredentialsConfig::default()).await;

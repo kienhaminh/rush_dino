@@ -54,8 +54,7 @@ pub struct ResolvedModel {
     pub reason: String,
 }
 
-/// `[fast, balanced, deep]` for a provider and sign-in method, or `None` when the provider has no
-/// catalog to choose from (a local model).
+/// `[fast, balanced, deep]` for providers with a bundled tier catalog.
 fn row(kind: &ProviderKind, auth: &AuthMethod) -> Option<[&'static str; 3]> {
     match (kind, auth) {
         (ProviderKind::OpenAI, AuthMethod::OAuth) => {
@@ -68,6 +67,7 @@ fn row(kind: &ProviderKind, auth: &AuthMethod) -> Option<[&'static str; 3]> {
             "claude-fable-5-1",
         ]),
         (ProviderKind::Ollama, _) => None,
+        (ProviderKind::OpenRouter, _) => None,
     }
 }
 
@@ -80,7 +80,7 @@ pub fn resolve_tier(
     let Some(models) = row(kind, auth) else {
         return ResolvedModel {
             model: default_model.to_owned(),
-            reason: "a local profile has one model, so every tier uses it".to_owned(),
+            reason: "this provider uses the profile's default model for every tier".to_owned(),
         };
     };
     let id = models[tier.index()];
@@ -100,7 +100,7 @@ pub fn resolve_tier(
     }
 }
 
-/// A pinned name must be one the provider's catalog lists. A local profile can run any model.
+/// Bundled providers validate pinned names against their catalog.
 pub fn check_pinned_model(
     kind: &ProviderKind,
     auth: &AuthMethod,
@@ -109,7 +109,7 @@ pub fn check_pinned_model(
     if model.trim().is_empty() || model.contains(['\n', '\r']) {
         return Err("a model name is one non-empty line".to_owned());
     }
-    if *kind == ProviderKind::Ollama {
+    if matches!(kind, ProviderKind::Ollama | ProviderKind::OpenRouter) {
         return Ok(());
     }
     let models = get_static_models_for_auth(kind.clone(), auth);

@@ -123,7 +123,10 @@ async fn start(auto: bool, with_key: bool) -> Instance {
         default_model: DEFAULT_MODEL.to_owned(),
         base_url: Some(format!("{}/v1", llm_server.base)),
     }];
-    config.default_profile_id = Some("recorded".to_owned());
+    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+        "recorded".to_owned(),
+        DEFAULT_MODEL.to_owned(),
+    ));
     config.security.hmac_auth_enabled = true;
     config.knowledge_graph.enabled = false;
     if auto {
@@ -289,6 +292,38 @@ async fn jev_picks_the_model_and_effort_of_each_message_in_auto_mode() {
         assert_eq!(model, DEFAULT_MODEL, "{message} guessed a model");
         outcomes.push(json!({"message": message, "model": model, "fallback": true}));
     }
+    let before_explicit = auto.routed.lock().unwrap().len();
+    let (status, explicit) = auto.server.api.call(
+        Method::POST,
+        "/api/chat",
+        Some(json!({"message": "deep-please but keep my manual pick", "profile_id": "recorded", "model": "gpt-4.1-mini"})),
+    ).await;
+    assert!(status.is_success(), "{explicit}");
+    assert_eq!(
+        auto.llm.requests.lock().unwrap().last().unwrap()["model"],
+        "gpt-4.1-mini"
+    );
+    assert_eq!(
+        auto.routed.lock().unwrap().len(),
+        before_explicit,
+        "manual pick was sent to Auto"
+    );
+    let (status, explicit_auto) = auto
+        .server
+        .api
+        .call(
+            Method::POST,
+            "/api/chat",
+            Some(json!({"message": "fast-please on this provider", "profile_id": "recorded"})),
+        )
+        .await;
+    assert!(status.is_success(), "{explicit_auto}");
+    assert_eq!(
+        auto.llm.requests.lock().unwrap().last().unwrap()["model"],
+        "gpt-6-luna"
+    );
+    outcomes
+        .push(json!({"manualPickInAuto": "gpt-4.1-mini", "explicitProviderAuto": "gpt-6-luna"}));
     auto.server.kill().await;
 
     let keyless = start(true, false).await;

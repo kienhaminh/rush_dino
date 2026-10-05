@@ -201,15 +201,17 @@ pub fn apply_to_config(changes: &[Change], config: &mut AppConfig) -> Result<()>
     for change in changes {
         match change {
             Change::Model { to, .. } => {
-                let profile = config
+                config
                     .profiles
-                    .iter_mut()
+                    .iter()
                     .find(|profile| profile.id == to.profile_id)
                     .ok_or_else(|| {
                         unknown_reference("profile", std::slice::from_ref(&to.profile_id))
                     })?;
-                profile.default_model = to.model.clone();
-                config.default_profile_id = Some(to.profile_id.clone());
+                config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+                    to.profile_id.clone(),
+                    to.model.clone(),
+                ));
             }
             Change::Compaction { to, .. } => {
                 config.agent.max_context_tokens = Some(to.max_context_tokens);

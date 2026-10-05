@@ -129,7 +129,10 @@ async fn start(home: &Path, usage: Usage) -> Signed {
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("config");
     config.profiles = vec![profile("alpha", ALPHA, &mock), profile("beta", BETA, &mock)];
-    config.default_profile_id = Some("alpha".to_owned());
+    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+        "alpha".to_owned(),
+        ALPHA.to_owned(),
+    ));
     let mut credentials = CredentialsConfig::default();
     for id in ["alpha", "beta"] {
         credentials.profiles.insert(

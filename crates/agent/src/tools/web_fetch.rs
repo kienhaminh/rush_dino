@@ -169,8 +169,10 @@ impl Tool for WebFetchTool {
             // Extract <main> or <body> content first, then strip HTML tags.
             let scoped = extract_main_content(&extracted);
             let plain = strip_html(&scoped);
-            extracted = if let Some(provider) = &self.provider {
-                match extract_with_llm(provider, url_str, &plain).await {
+            let provider =
+                crate::model_choice::current_provider().or_else(|| self.provider.clone());
+            extracted = if let Some(provider) = provider {
+                match extract_with_llm(&provider, url_str, &plain).await {
                     Ok(summary) => summary,
                     Err(e) => {
                         tracing::warn!(url = url_str, error = %e, "LLM extraction failed, falling back to stripped text");

@@ -221,7 +221,7 @@ judge is advisory only. From a winning Trial, two separate actions follow:
 applying its file diff to the real Project with a three-way merge that reports
 conflicts, or promoting its Variant to the live configuration through ADR 0004's
 risk tiers. Skill switches and `USER.md` apply at once with a changelog entry and
-revert; Main's prompt, tools, default model and compaction wait for approval.
+revert; Main's prompt, tools, background model and compaction wait for approval.
 Promotions take effect for new turns at their next Epoch boundary (ADR 0005).
 
 ### Skills
@@ -239,9 +239,9 @@ agents reach every skill through the skill index.
 An Agent's front-matter carries a `temperament` (given once, never changed) and
 optionally a `model_tier` (`fast`, `balanced` or `deep`) or a pinned `model`.
 When an Agent's delegated or inbox turn starts, `model_choice` resolves the model
-against the provider profile that is active then: the pinned name (checked against
+against the provider selected for that run: the pinned name (checked against
 the catalog when it is written), else the tier's model from `crates/providers/src/tier.rs`, else the
-profile's default. A tier never crosses providers, and a local profile uses its own
+run's model. Synchronous delegates inherit their parent run's provider. A tier never crosses providers, and a local profile uses its own
 model for every tier. A Project PM's inbox turns use its pinned model, else the
 request's model, and ignore the tier. Plan nodes run on the engine's model and do
 not read the Agent's tier.
@@ -250,9 +250,15 @@ Main's chat turns choose their model another way. `agent.model_selection = "manu
 default) uses the model and reasoning effort picked in the chat picker. With `"auto"` and a
 TypeSafe key, Jev answers two choice questions about the message (tier: `fast`, `balanced`
 or `deep`; effort: `low`, `medium` or `high`) within two seconds, the tier resolves to a model
-of the default profile as above, and the effort applies to that turn only. No key, an error, a
-timeout or an answer outside those values uses the default model and effort, and background
-runs always do (ADR 0019). The app shows Auto, and a warning when the key is missing.
+of the provider chosen in the chat picker, and the effort applies to that turn only. No key, an
+error, a timeout or an answer outside those values uses that provider's seed model and effort
+(ADR 0019). The app shows Auto, and a warning when the key is missing.
+
+Each chat request carries its provider profile and optional model; the picker never writes
+to shared configuration. Background work (inbox, cron, Plans and Telegram) uses the explicit
+`background_model = { profile_id, model }` choice in Providers settings and waits until it
+is configured. A fresh installation has no synthetic local model: the server stays healthy
+and the app asks the operator to connect a provider (ADR 0020).
 
 ## 3. Shared Soul, Identity, and Memory
 
@@ -422,6 +428,13 @@ database, the workspace files (`SOUL.md`, `IDENTITY.md`, `USER.md`, `TOOLS.md`,
 `AGENTS.md`, `MEMORY.md`, and daily notes under `memory/daily/`), `agents/`,
 `skills/`, `documents/`, `workspaces/`, `logs/` and `projects/<id>/library/`, the
 managed Library of each Project.
+
+Provider sign-in starts a short-lived PKCE session on the local server. For
+ChatGPT/Codex, the app binds loopback port `1455` before opening the browser,
+validates the callback state, and sends the accepted callback to the server
+over its authenticated API for token exchange and credential storage. The
+listener closes on completion, cancellation, or timeout. Claude's hosted
+callback supplies a code the operator pastes into the sign-in sheet.
 
 ## Reference Architecture
 

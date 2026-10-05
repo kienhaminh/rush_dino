@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     @Bindable var store: AppStore
     @State private var secret: SecretTarget?
+    @State private var oauthProvider: ProviderKind?
     @State private var pendingClear: CredentialKey?
     @AppStorage(Appearance.storageKey) private var appearance: Appearance = .system
     @AppStorage(AutonomyNotifier.enabledKey) private var notifications = true
@@ -23,6 +24,7 @@ struct SettingsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(item: $secret) { SecretEntrySheet(store: store, key: $0.key, context: $0.context).hintHost() }
+        .sheet(item: $oauthProvider) { ProviderOAuthSheet(store: store, kind: $0).hintHost() }
         .confirmationDialog(
             "Clear \(pendingClear?.title ?? "this key")?",
             isPresented: presented($pendingClear),
@@ -64,7 +66,7 @@ struct SettingsView: View {
     // MARK: Sections
 
     @ViewBuilder private var general: some View {
-        let live = store.booted && store.error == nil
+        let live = store.booted && store.bootFailure == nil
         SettingsGroup {
             SettingsRow(
                 label: "Server",
@@ -130,7 +132,15 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private func aiProviders(_ settings: SettingsData?) -> some View {
-        SettingsGroup(loading: settings == nil, footer: "Keys are stored in credentials.toml and never shown again. Models are picked in the chat window.") {
+        ProviderOAuthSection(store: store, settings: settings) { oauthProvider = $0 }
+        SettingsGroup(
+            title: "Background work",
+            loading: settings == nil,
+            footer: "Used for scheduled jobs, agent inbox, Plans and Telegram. Chat uses the model selected in its composer."
+        ) {
+            backgroundModelRow
+        }
+        SettingsGroup(title: "API keys", loading: settings == nil, footer: "Keys are stored in credentials.toml and never shown again. Pick a provider and model in the chat composer for each turn.") {
             providerRow("OpenAI", key: .openaiAPIKey, kind: "openai", settings, context: "Enter your OpenAI API key (sk-...). Saved in credentials.toml.")
             providerRow("Anthropic", key: .anthropicAPIKey, kind: "anthropic", settings, context: "Enter your Anthropic API key (sk-ant-...). Saved in credentials.toml.")
             SettingsRow(
@@ -138,6 +148,74 @@ struct SettingsView: View {
                 status: StatusLine(dot: .idle, text: "No key required", detail: modelDetail(kind: "ollama") ?? "Runs at http://localhost:11434")
             ) {}
         }
+        OpenRouterProfilesSection(store: store)
+    }
+
+    private var backgroundModelRow: some View {
+        let choice = store.backgroundModelChoice
+        let profile = choice.flatMap { choice in store.profiles.first { $0.id == choice.profileID } }
+        let detail = if let choice {
+            "\(profile?.name ?? choice.profileID) · \(choice.model)"
+        } else {
+            "Choose a provider and model for background work."
+        }
+        return SettingsRow(
+            label: "Background model",
+            detail: detail,
+            status: StatusLine(
+                dot: choice == nil ? .attention : .ok,
+                text: choice == nil ? "Not selected" : "Configured"
+            )
+        ) {
+            if store.profiles.isEmpty {
+                Text(store.profilesLoading ? "Loading providers…" : "Connect a provider below")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Theme.textMuted)
+            } else {
+                backgroundModelMenu
+            }
+            if choice != nil {
+                Button("Clear") {
+                    Task { _ = await store.setBackgroundModel(nil) }
+                }
+                .buttonStyle(.settings(.destructiveLink))
+                .disabled(store.settingsBusy)
+            }
+        }
+    }
+
+    private var backgroundModelMenu: some View {
+        Menu {
+            ForEach(store.profiles) { profile in
+                Menu(profile.name) {
+                    ForEach(backgroundModels(for: profile)) { model in
+                        Button {
+                            Task {
+                                _ = await store.setBackgroundModel(
+                                    ProviderModelChoice(profileID: profile.id, model: model.id)
+                                )
+                            }
+                        } label: {
+                            HStack {
+                                Text(model.displayName)
+                                if store.backgroundModelChoice == ProviderModelChoice(profileID: profile.id, model: model.id) {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } label: {
+            Text("Choose model…")
+        }
+        .menuStyle(.button)
+        .buttonStyle(.settings(.soft))
+        .disabled(store.settingsBusy || store.profilesLoading)
+    }
+
+    private func backgroundModels(for profile: ProviderProfileSummary) -> [AvailableModel] {
+        profile.modelOptions(catalog: store.availableModels[profile.id])
     }
 
     private func providerRow(

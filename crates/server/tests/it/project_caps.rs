@@ -174,7 +174,10 @@ async fn run_projects(home: &Path) -> Value {
         default_model: PRICED_MODEL.to_owned(),
         base_url: Some(format!("{mock}/v1")),
     }];
-    config.default_profile_id = Some("caps-mock".to_owned());
+    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+        "caps-mock".to_owned(),
+        PRICED_MODEL.to_owned(),
+    ));
     config.security.hmac_auth_enabled = true;
     config.limits = LimitsConfig {
         daily_usd_per_project: Some(100.0),
@@ -398,7 +401,10 @@ async fn run_uncapped(home: &Path, model: &str) -> Value {
         default_model: model.to_owned(),
         base_url: Some(mock),
     }];
-    config.default_profile_id = Some("oauth-mock".to_owned());
+    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
+        "oauth-mock".to_owned(),
+        model.to_owned(),
+    ));
     config.security.hmac_auth_enabled = true;
     config.limits = LimitsConfig {
         daily_usd_global: Some(0.0),

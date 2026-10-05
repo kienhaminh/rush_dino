@@ -12,8 +12,9 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
         baseURL: "http://127.0.0.1:\(port)/v1", apiKey: "sk-smoke"
     ))
     guard let profileID = profile["id"]?.stringValue else { throw APIError(message: "main chat: missing profile") }
-    try await api.setDefaultProfile(id: profileID)
+    try await smokeSetBackgroundModel(api, id: profileID)
     await store.loadProfiles()
+    store.switchChatModel(profileID: profileID, model: "gpt-4.1-mini")
     let main = AppStore.defaultDesktopConversationID
     guard store.selectedConversationID == main else { throw APIError(message: "main chat: launch selected another session") }
     store.selectConversation(id: "background-smoke-profile-switch", navigate: false)
@@ -28,6 +29,7 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
         store.messages.contains { $0.role == .user && $0.content == typedMain } && !store.isSending
     }
     let originalMain = try await api.getConversation(main)
+    store.adoptLatestTraceID(from: originalMain.messages)
     let originalMessages = store.messages
     guard originalMain.messages.contains(where: { $0.role == .user && $0.content == typedMain }) else {
         throw APIError(message: "main chat: manually typed request was not persisted")
@@ -55,7 +57,7 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
           store.messages == originalMessages, store.composerText == "Keep this Main draft",
           store.socket === mainSocket, !store.isSending,
           mainAfterGeneral.messages == originalMain.messages else {
-        throw APIError(message: "main chat: general action changed Main state or failed ((generalFinished))")
+        throw APIError(message: "main chat: general action state=\(generalFinished["state"]?.stringValue ?? "missing"), selection=\(String(describing: store.selection)), conversation=\(store.selectedConversationID), messagesSame=\(store.messages == originalMessages), draft=\(store.composerText), socketSame=\(store.socket === mainSocket), sending=\(store.isSending), historySame=\(mainAfterGeneral.messages == originalMain.messages)")
     }
     let conversationList = try await api.getConversations()
     guard let generalSummary = conversationList.items.first(where: { $0.id == generalSession }),

@@ -240,6 +240,7 @@ async fn usd_cap_denies_a_background_session_and_only_warns_a_typed_main_turn() 
             profile.provider_kind = Provider::OpenAI;
             profile.auth_method = AuthMethod::ApiKey;
             profile.default_model = "gpt-6-astra".to_owned();
+            config.background_model.as_mut().unwrap().model = "gpt-6-astra".to_owned();
             profile.base_url = profile.base_url.take().map(|base| format!("{base}/v1"));
             config.limits = LimitsConfig {
                 daily_usd_global: Some(0.0),

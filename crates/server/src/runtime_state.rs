@@ -12,6 +12,8 @@ use rushdino_knowledge_graph::KnowledgeGraphService;
 use rushdino_providers::types::ThinkingLevel;
 #[derive(Debug, Clone, Default)]
 pub struct RuntimeStatus {
+    pub chat_ready: bool,
+    pub background_ready: bool,
     pub effective_profile_id: Option<String>,
     pub effective_provider_kind: Option<Provider>,
     pub unavailable_error: Option<String>,
@@ -27,6 +29,7 @@ pub struct RuntimeState {
     // Held by every background owner, so dispatch ownership outlives the HTTP router.
     orchestration: Arc<crate::orchestration::OrchestrationService>,
     engine: Arc<ArcSwapOption<AgentEngine>>,
+    background_engine: ArcSwapOption<AgentEngine>,
     config: Arc<ArcSwap<AppConfig>>,
     knowledge_graph: Arc<ArcSwapOption<KnowledgeGraphService>>,
     status: Arc<ArcSwap<RuntimeStatus>>,
@@ -67,6 +70,7 @@ impl RuntimeState {
             refresh_lock: tokio::sync::Mutex::new(()),
             orchestration,
             engine: Arc::new(ArcSwapOption::new(None)),
+            background_engine: ArcSwapOption::empty(),
             config: Arc::new(ArcSwap::new(initial_config.clone())),
             knowledge_graph: Arc::new(ArcSwapOption::new(None)),
             status: Arc::new(ArcSwap::new(Arc::new(RuntimeStatus::default()))),
@@ -93,14 +97,22 @@ impl RuntimeState {
     pub fn engine(&self) -> Result<Arc<AgentEngine>> {
         self.engine.load_full().ok_or_else(|| {
             let status = self.status();
-            AppError::Provider(status.unavailable_error.unwrap_or_else(|| {
-                "execution is unavailable because no valid default profile is configured".to_owned()
-            }))
+            AppError::Provider(
+                status
+                    .unavailable_error
+                    .unwrap_or_else(|| "Connect a provider to start".to_owned()),
+            )
         })
     }
 
     pub fn engine_opt(&self) -> Option<Arc<AgentEngine>> {
         self.engine.load_full()
+    }
+
+    pub fn background_engine(&self) -> Result<Arc<AgentEngine>> {
+        self.background_engine.load_full().ok_or_else(|| {
+            AppError::Provider("Choose a background model in Settings → Providers".to_owned())
+        })
     }
 
     pub fn knowledge_graph(&self) -> Option<Arc<KnowledgeGraphService>> {
@@ -143,6 +155,8 @@ impl RuntimeState {
         status: RuntimeStatus,
     ) {
         self.config.store(config);
+        self.background_engine
+            .store(status.background_ready.then(|| engine.clone()));
         self.engine.store(Some(engine));
         self.knowledge_graph.store(knowledge_graph);
         self.status.store(Arc::new(status));
@@ -150,6 +164,7 @@ impl RuntimeState {
 
     pub(crate) fn update_unavailable(&self, config: Arc<AppConfig>, status: RuntimeStatus) {
         self.config.store(config);
+        self.background_engine.store(None);
         self.engine.store(None);
         self.knowledge_graph.store(None);
         self.status.store(Arc::new(status));

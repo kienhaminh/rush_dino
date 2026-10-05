@@ -112,7 +112,7 @@ impl GraphDispatcher {
         let Some(runtime) = runtime.upgrade() else {
             return Tick::Stop;
         };
-        let Some(engine) = runtime.engine_opt() else {
+        let Ok(engine) = runtime.background_engine() else {
             return Tick::Wait(Duration::from_millis(500));
         };
         let profile = runtime.status().effective_profile_id;

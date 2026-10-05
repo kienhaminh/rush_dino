@@ -26,7 +26,7 @@ func tokenAnalyticsRoundTrip(_ api: APIClient) async throws {
     }
     for round in 1...2 {
         for (index, id) in profileIDs.enumerated() {
-            try await api.setDefaultProfile(id: id)
+            try await smokeSetBackgroundModel(api, id: id)
             let reply = try await api.postJSON("/api/chat", body: .object([
                 "message": .string("Analytics question \(round) for model \(index)."),
             ]))

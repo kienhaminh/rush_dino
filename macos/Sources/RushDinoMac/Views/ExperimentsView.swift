@@ -130,7 +130,7 @@ struct ExperimentsView: View {
             HStack(spacing: 4) {
                 Button {
                     var draft = VariantDraft(name: "Variant \(view.variants.count + 1)")
-                    draft.profileId = model.options.defaultProfileID
+                    draft.profileId = model.options.initialProfileID
                     editing = EditingDraft(draft: draft)
                 } label: {
                     Label("Add variant", systemImage: "plus")

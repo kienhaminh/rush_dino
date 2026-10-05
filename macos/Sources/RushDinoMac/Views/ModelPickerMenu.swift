@@ -1,8 +1,7 @@
 import RushDinoCore
 import SwiftUI
 
-/// Model picker: the active profile's model, or a pointer to Settings when no provider key is
-/// configured yet. `chip` shows the model name; `icon` only the glyph, with the name in its tooltip.
+/// Per-turn model picker. `chip` shows the model name; `icon` only the glyph, with the name in its tooltip.
 struct ModelPickerMenu: View {
     enum Style { case chip, icon }
 
@@ -13,19 +12,29 @@ struct ModelPickerMenu: View {
     @State private var hovering = false
 
     var body: some View {
-        if store.profiles.isEmpty {
-            Button(store.profilesLoading ? "Loading models…" : "Set up an AI key…") {
+        if store.needsProviderConnection {
+            Button {
                 store.openSettings(.providers)
+            } label: {
+                switch style {
+                case .chip:
+                    Text(store.profilesLoading ? "Loading models…" : "Connect a provider to start")
+                        .font(.system(size: 12))
+                case .icon:
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 14))
+                }
             }
-            .buttonStyle(.textLink)
-            .font(.system(size: 12))
+            .modifier(ProviderConnectButtonStyle(style: style, diameter: diameter))
             .disabled(store.profilesLoading || !store.booted)
+            .help("Connect a provider to start")
+            .accessibilityLabel("Connect a provider to start")
         } else {
             menu
         }
     }
 
-    private var model: String { store.currentProfile?.defaultModel ?? "none" }
+    private var model: String { store.currentChatModel ?? "No model selected" }
 
     private var summary: String {
         if store.autoModelUnavailable { return "Model: Auto needs a TypeSafe key, so \(model) runs instead" }
@@ -84,7 +93,7 @@ struct ModelPickerMenu: View {
             switch style {
             case .chip:
                 HStack(spacing: 6) {
-                    if store.profileSwitchPending {
+                    if store.chatPreferencePending {
                         ProgressView().controlSize(.mini)
                     } else if store.autoModelUnavailable {
                         Image(systemName: "exclamationmark.triangle").font(.system(size: 11))
@@ -114,16 +123,16 @@ struct ModelPickerMenu: View {
         .modifier(PickerButtonStyle(style: style, diameter: diameter))
         .menuIndicator(.hidden)
         .fixedSize()
-        .disabled(store.isSending || store.profileSwitchPending || !store.booted)
+        .disabled(store.isSending || store.chatPreferencePending || !store.booted)
         .help(summary)
         .accessibilityLabel(summary)
     }
 
     /// Profiles grouped by provider so the menu reads OpenAI / Anthropic /
-    /// Ollama instead of one flat list. Known providers keep a fixed order;
+    /// OpenRouter / Ollama instead of one flat list. Known providers keep a fixed order;
     /// anything else sorts alphabetically after them.
     private var groupedProfiles: [(title: String, profiles: [ProviderProfileSummary])] {
-        let order = ["openai", "anthropic", "ollama"]
+        let order = ["openai", "anthropic", "openrouter", "ollama"]
         let groups = Dictionary(grouping: store.profiles, by: \.providerKind)
         var result: [(String, [ProviderProfileSummary])] = order.compactMap { key in
             guard let items = groups[key] else { return nil }
@@ -138,20 +147,17 @@ struct ModelPickerMenu: View {
     }
 
     /// All models of one profile: the live catalog when loaded, otherwise
-    /// the profile's own default model so the menu still works cold.
+    /// the profile's own default model so the menu still works cold. Keep the
+    /// default visible when a remote catalog omits it (for example, openrouter/auto).
     @ViewBuilder private func modelRows(for profile: ProviderProfileSummary) -> some View {
-        let models = store.availableModels[profile.id]
-            ?? [AvailableModel(id: profile.defaultModel, name: nil)]
+        let models = profile.modelOptions(catalog: store.availableModels[profile.id])
         ForEach(models) { model in
             Button {
-                if store.isAutoModel {
-                    store.setModelSelection("manual")
-                }
                 store.switchChatModel(profileID: profile.id, model: model.id)
             } label: {
                 HStack {
                     Text(model.displayName)
-                    if !store.isAutoModel, profile.id == store.defaultProfileID, model.id == profile.defaultModel {
+                    if store.chatModelChoice == ProviderModelChoice(profileID: profile.id, model: model.id) {
                         Image(systemName: "checkmark")
                     }
                 }
@@ -168,6 +174,20 @@ private struct PickerButtonStyle: ViewModifier {
         switch style {
         case .chip: content.buttonStyle(.plain)
         case .icon: content.buttonStyle(.circleGhost(diameter: diameter))
+        }
+    }
+}
+
+private struct ProviderConnectButtonStyle: ViewModifier {
+    let style: ModelPickerMenu.Style
+    let diameter: CGFloat
+
+    func body(content: Content) -> some View {
+        switch style {
+        case .chip:
+            content.buttonStyle(.textLink)
+        case .icon:
+            content.buttonStyle(.circleGhost(diameter: diameter))
         }
     }
 }

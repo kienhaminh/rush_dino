@@ -296,6 +296,7 @@ impl SessionToolContext {
             provider: match provider {
                 rushdino_providers::ProviderService::Ollama(_) => "ollama",
                 rushdino_providers::ProviderService::OpenAI(_) => "openai",
+                rushdino_providers::ProviderService::OpenRouter(_) => "openrouter",
                 rushdino_providers::ProviderService::Anthropic(_) => "anthropic",
             }
             .to_owned(),

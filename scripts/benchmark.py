@@ -167,9 +167,12 @@ def make_home(parent, port, llm_base):
         f'''host = "127.0.0.1"
 port = {port}
 log_level = "info"
-default_profile_id = "benchmark"
 data_dir = "{home}"
 db_path = "{home / 'data.db'}"
+
+[background_model]
+profile_id = "benchmark"
+model = "benchmark"
 
 [[profiles]]
 id = "benchmark"

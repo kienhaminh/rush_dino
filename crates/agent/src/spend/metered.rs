@@ -50,6 +50,7 @@ pub fn provider_label(provider: &Provider) -> &'static str {
     match provider {
         ProviderService::Ollama(_) => "ollama",
         ProviderService::OpenAI(_) => "openai",
+        ProviderService::OpenRouter(_) => "openrouter",
         ProviderService::Anthropic(_) => "anthropic",
     }
 }
