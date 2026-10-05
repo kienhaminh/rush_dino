@@ -3,6 +3,8 @@
 //! task with a runtime-assigned request ID, and records each child before
 //! and after admission. The outcome `execution.get` reports is built from
 //! these records, not from what the script chose to return.
+pub(super) mod commands;
+
 use std::sync::Arc;
 
 use rushdino_common::commands::{CommandError, CommandResult, ErrorCode, PROTOCOL_VERSION};
@@ -12,16 +14,17 @@ use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 
 use super::{
     channel::{read_frame, write_frame, Origin},
-    tasks::now,
+    errors,
+    task::now,
     CommandService,
 };
 
 const FAILED_STATES: [&str; 4] = ["failed", "expired", "cancelled", "unknown"];
 
 fn store_error(error: sqlx::Error) -> CommandError {
-    tracing::error!(%error, "script persistence failed");
-    CommandError::new(
-        ErrorCode::ExecutionFailed,
+    errors::store_error(
+        error,
+        "script persistence failed",
         "script persistence is unavailable",
     )
 }

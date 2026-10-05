@@ -12,19 +12,21 @@ use serde_json::{json, Value};
 use sqlx::Row;
 
 use super::{
-    artifact_store::{reference, Encoding, NewArtifact},
+    commands::{load_snapshot, Snapshot},
+    journal::{Header, Journal, Step},
+    lookup_failed, resolve,
+    state::{current, Budget, Now},
+    Kind, RootSpec,
+};
+use crate::commands::{
+    artifact::{reference, Encoding, NewArtifact},
     files::fs_error,
-    parse_arguments,
-    workspace_commands::{load_snapshot, Snapshot},
-    workspace_journal::{Header, Journal, Step},
-    workspace_state::{current, Budget, Now},
-    workspaces::{lookup_failed, resolve, Kind, RootSpec},
-    CommandHandler, Invocation,
+    parse_arguments, CommandHandler, Invocation,
 };
 
 const MAX_LISTED: usize = 200;
 
-pub(super) struct Integrate;
+pub(crate) struct Integrate;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

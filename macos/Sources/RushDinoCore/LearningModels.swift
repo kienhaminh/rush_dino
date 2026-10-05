@@ -51,21 +51,6 @@ public struct LearningReview: Codable, Identifiable, Hashable, Sendable {
         case id, scope, projectId, createdAt, model, analyzedEpisodes, skippedEpisodes, rejectedFindings, findings
     }
 
-    public init(
-        id: String, projectId: String?, scope: LearningReviewScope = .project, createdAt: String, model: String?,
-        analyzedEpisodes: Int, skippedEpisodes: Int, rejectedFindings: Int, findings: [LearningFinding]
-    ) {
-        self.id = id
-        self.scope = scope
-        self.projectId = projectId
-        self.createdAt = createdAt
-        self.model = model
-        self.analyzedEpisodes = analyzedEpisodes
-        self.skippedEpisodes = skippedEpisodes
-        self.rejectedFindings = rejectedFindings
-        self.findings = findings
-    }
-
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
@@ -94,23 +79,6 @@ public struct LearningFinding: Codable, Identifiable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, category, target, targetName, title, explanation, suggestion, occurrences, eligible, evidence
-    }
-
-    public init(
-        id: String, category: String, target: LearningFindingTarget = .general, targetName: String? = nil,
-        title: String, explanation: String, suggestion: String, occurrences: Int, eligible: Bool,
-        evidence: [LearningEvidence]
-    ) {
-        self.id = id
-        self.category = category
-        self.target = target
-        self.targetName = targetName
-        self.title = title
-        self.explanation = explanation
-        self.suggestion = suggestion
-        self.occurrences = occurrences
-        self.eligible = eligible
-        self.evidence = evidence
     }
 
     public init(from decoder: Decoder) throws {
@@ -148,26 +116,6 @@ public struct LearningEvidence: Codable, Hashable, Sendable {
         case projectId, agentId, spanId, sourceKind
     }
 
-    public init(
-        runId: String, conversationId: String, epochId: String, sourceId: String,
-        sourceHash: String, quote: String, sourceText: String, sourceTruncated: Bool = false, traceId: String?,
-        projectId: String? = nil, agentId: String? = nil, spanId: String? = nil, sourceKind: String = "run"
-    ) {
-        self.runId = runId
-        self.conversationId = conversationId
-        self.epochId = epochId
-        self.sourceId = sourceId
-        self.sourceHash = sourceHash
-        self.quote = quote
-        self.sourceText = sourceText
-        self.sourceTruncated = sourceTruncated
-        self.traceId = traceId
-        self.projectId = projectId
-        self.agentId = agentId
-        self.spanId = spanId
-        self.sourceKind = sourceKind
-    }
-
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         runId = try container.decode(String.self, forKey: .runId)
@@ -200,19 +148,4 @@ public struct LearningLesson: Codable, Identifiable, Hashable, Sendable {
     public let active: Bool
     public let createdAt: String
     public let revokedAt: String?
-
-    public init(
-        id: String, reviewId: String, findingId: String, target: LearningFindingTarget, targetName: String?,
-        instruction: String, active: Bool, createdAt: String, revokedAt: String?
-    ) {
-        self.id = id
-        self.reviewId = reviewId
-        self.findingId = findingId
-        self.target = target
-        self.targetName = targetName
-        self.instruction = instruction
-        self.active = active
-        self.createdAt = createdAt
-        self.revokedAt = revokedAt
-    }
 }

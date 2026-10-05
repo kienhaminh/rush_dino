@@ -1,0 +1,240 @@
+//! The command service: its parts, startup recovery and the agent principal.
+use std::sync::Arc;
+
+use rushdino_common::commands::Catalog;
+use sqlx::Row;
+
+use super::{
+    artifact, catalog_commands, events, files, machine, process, reconciliation, script,
+    system_commands, task, verify, workspace, ArtifactStore, Backends, Caller, CommandHandler,
+    Observations, Registry, TaskStore, AGENT_CAPABILITIES,
+};
+
+/// Runtime facts the system commands report.
+pub struct RuntimeFacts {
+    pub started_at: String,
+    pub listen: String,
+    pub hmac_auth: bool,
+    pub kill_switch: Arc<rushdino_agent::safety::KillSwitch>,
+    /// Runtime state no file command may expose, even inside a project root.
+    pub protected_dirs: Vec<std::path::PathBuf>,
+    /// Where `workspace.isolate` creates task-owned workspaces.
+    pub workspaces_dir: std::path::PathBuf,
+    /// The home folder `machine.*` measures and cleans.
+    pub machine_home: std::path::PathBuf,
+    /// The folder `machine.scan` walks: the data volume on macOS.
+    pub machine_scan_root: std::path::PathBuf,
+}
+
+pub struct CommandService {
+    pub(super) registry: Registry,
+    pub(super) runtime: RuntimeFacts,
+    pub(super) tasks: TaskStore,
+    pub(super) artifacts: ArtifactStore,
+    pub(super) processes: Arc<process::ProcessService>,
+    pub(super) observations: Observations,
+    pub(super) notices: tokio::sync::broadcast::Sender<events::EventNotice>,
+}
+
+impl CommandService {
+    pub fn new(
+        runtime: RuntimeFacts,
+        pool: Arc<sqlx::SqlitePool>,
+        artifacts: ArtifactStore,
+        processes: process::ProcessService,
+    ) -> rushdino_common::Result<Self> {
+        let scanner = machine::DiskScanner::new(runtime.machine_scan_root.clone());
+        let handlers: Vec<Arc<dyn CommandHandler>> = vec![
+            Arc::new(catalog_commands::List),
+            Arc::new(catalog_commands::Describe),
+            Arc::new(system_commands::Health),
+            Arc::new(system_commands::Status),
+            Arc::new(machine::Status),
+            Arc::new(machine::Cleanup),
+            Arc::new(machine::Usage(scanner.clone())),
+            Arc::new(machine::Scan(scanner)),
+            Arc::new(task::commands::Task),
+            Arc::new(artifact::commands::Put),
+            Arc::new(artifact::commands::Get),
+            Arc::new(artifact::commands::List),
+            Arc::new(files::Find),
+            Arc::new(files::Search),
+            Arc::new(files::Read),
+            Arc::new(files::Write),
+            Arc::new(files::Patch),
+            Arc::new(workspace::commands::Status),
+            Arc::new(workspace::commands::Diff),
+            Arc::new(workspace::isolate::Isolate),
+            Arc::new(workspace::integrate::Integrate),
+            Arc::new(process::commands::Launch),
+            Arc::new(script::commands::Script),
+            Arc::new(process::commands::Get),
+            Arc::new(process::commands::Wait),
+            Arc::new(process::commands::Input),
+            Arc::new(process::commands::Cancel),
+            Arc::new(reconciliation::Reconcile),
+            Arc::new(verify::Verify),
+        ];
+        let registry = Registry::build(
+            Arc::new(Catalog::compiled().clone()),
+            handlers,
+            Backends::qualified(&processes.backend),
+        )
+        .map_err(rushdino_common::AppError::Agent)?;
+        Ok(Self {
+            registry,
+            runtime,
+            tasks: TaskStore::new(pool),
+            artifacts,
+            processes: Arc::new(processes),
+            observations: Observations::default(),
+            notices: tokio::sync::broadcast::channel(256).0,
+        })
+    }
+
+    pub fn tasks(&self) -> &TaskStore {
+        &self.tasks
+    }
+
+    /// Revokes credentials issued before this start and settles executions
+    /// a previous server left unacknowledged before any new launch is
+    /// admitted, then keeps every stop trigger enforced and every open
+    /// recovery's evidence pinned.
+    pub async fn recover_executions(self: &Arc<Self>) {
+        self.processes.attach(Arc::downgrade(self));
+        match self.tasks.revoke_credentials().await {
+            Ok(revoked) => tracing::info!(revoked, "pre-start task credentials revoked"),
+            Err(error) => tracing::error!(%error, "task credentials were not revoked"),
+        }
+        self.processes.recover().await;
+        self.start_stop_sweeper();
+        self.start_recovery_pins();
+    }
+
+    /// Settles integrations a previous server left applying, from the
+    /// target's bytes, before any new request is admitted.
+    pub async fn recover_integrations(&self) {
+        match workspace::journal::recover(
+            self.tasks.shared_pool(),
+            &self.tasks,
+            &self.runtime.protected_dirs,
+        )
+        .await
+        {
+            Ok(0) => {}
+            Ok(count) => tracing::warn!(count, "recovered interrupted workspace integrations"),
+            Err(error) => tracing::error!(%error, "workspace integration recovery failed"),
+        }
+    }
+
+    /// A run bound to a command task reaches processes only through
+    /// `exec.process`.
+    pub async fn run_is_command_task(&self, run_id: &str) -> rushdino_common::Result<bool> {
+        Ok(
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM command_tasks WHERE run_id = ?")
+                .bind(run_id)
+                .fetch_one(self.tasks.pool())
+                .await?
+                > 0,
+        )
+    }
+
+    /// Sweeps artifact residue before the server serves, then keeps
+    /// enforcing retention in the background.
+    pub async fn start_artifact_retention(self: &Arc<Self>) {
+        match self.artifacts.sweep(true).await {
+            Ok(report) => tracing::info!(%report, "artifact sweep finished"),
+            Err(error) => tracing::warn!(%error, "artifact sweep failed"),
+        }
+        let service = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(60 * 60)).await;
+                if let Err(error) = service.artifacts.sweep(false).await {
+                    tracing::warn!(%error, "artifact sweep failed");
+                }
+            }
+        });
+    }
+
+    /// The agent principal, attributed to its persisted run Project when
+    /// present, with conversation ownership retained for legacy runs.
+    pub async fn agent_caller(
+        &self,
+        context: rushdino_agent::CommandCallContext,
+    ) -> rushdino_common::Result<Caller> {
+        let run_project = sqlx::query(
+            "SELECT p.project_id,p.origin_conversation_id,r.conversation_id AS run_conversation_id,r.source \
+             FROM runtime_runs r LEFT JOIN runtime_run_projects p ON p.run_id=r.id WHERE r.id=?",
+        )
+        .bind(&context.run_id)
+        .fetch_optional(self.tasks.pool())
+        .await?;
+        let project_id: Option<String> = match run_project {
+            Some(row) => match row.get::<Option<String>, _>("project_id") {
+                Some(project) => {
+                    let origin: Option<String> = row.get("origin_conversation_id");
+                    let run_conversation: Option<String> = row.get("run_conversation_id");
+                    let matches = origin.as_deref() == context.conversation_id.as_deref()
+                        || run_conversation.as_deref() == context.conversation_id.as_deref();
+                    if !matches {
+                        return Err(rushdino_common::AppError::Validation(
+                            "command requires the bound Project run conversation".into(),
+                        ));
+                    }
+                    Some(project)
+                }
+                None if row.get::<Option<String>, _>("source").as_deref() == Some("project_pm") => {
+                    return Err(rushdino_common::AppError::Validation(
+                        "Project PM run has no persisted Project binding".into(),
+                    ));
+                }
+                None => match &context.conversation_id {
+                    Some(conversation) => {
+                        sqlx::query_scalar("SELECT project_id FROM conversations WHERE id = ?")
+                            .bind(conversation)
+                            .fetch_optional(self.tasks.pool())
+                            .await?
+                            .flatten()
+                    }
+                    None => None,
+                },
+            },
+            None => match &context.conversation_id {
+                Some(conversation) => {
+                    sqlx::query_scalar("SELECT project_id FROM conversations WHERE id = ?")
+                        .bind(conversation)
+                        .fetch_optional(self.tasks.pool())
+                        .await?
+                        .flatten()
+                }
+                None => None,
+            },
+        };
+        let task = match (&project_id, &context.conversation_id, context.delegated) {
+            (Some(project), Some(conversation), false) => {
+                let catalog = self.registry.catalog();
+                Some(
+                    self.tasks
+                        .for_run(
+                            &context.run_id,
+                            conversation,
+                            project,
+                            &AGENT_CAPABILITIES,
+                            (catalog.catalog_version, catalog.hash()),
+                        )
+                        .await?,
+                )
+            }
+            _ => None,
+        };
+        Ok(Caller::AgentRun {
+            run_id: context.run_id,
+            tool_call_id: context.tool_call_id,
+            delegated: context.delegated,
+            project_id,
+            task,
+            trace: context.trace,
+        })
+    }
+}

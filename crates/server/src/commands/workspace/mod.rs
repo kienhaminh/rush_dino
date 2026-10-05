@@ -1,13 +1,19 @@
 //! Workspace ids a task may name: a folder of its project, or a workspace
 //! the task itself isolated under the runtime's state.
+pub(super) mod commands;
+pub(super) mod git;
+pub(super) mod integrate;
+pub(super) mod isolate;
+pub(super) mod journal;
+pub(super) mod state;
+
 use std::path::PathBuf;
 
 use rushdino_common::commands::{CommandError, ErrorCode};
 use rushdino_security::workspace_fs::{FsResult, WorkspaceRoot};
-use serde_json::json;
 use sqlx::Row;
 
-use super::{tasks::TaskBinding, Invocation};
+use super::{errors, task::TaskBinding, Invocation};
 
 pub(super) const ISOLATED_PREFIX: &str = "iws_";
 
@@ -45,11 +51,11 @@ pub(super) struct Target {
 }
 
 pub(super) fn not_found(id: &str) -> CommandError {
-    CommandError::new(
-        ErrorCode::NotFound,
+    errors::not_found(
         "no workspace with this id belongs to the task's project",
+        "workspaceId",
+        id,
     )
-    .with_details(json!({"workspaceId": id}))
 }
 
 pub(super) fn task_of<'a>(call: &Invocation<'a>) -> Result<&'a TaskBinding, CommandError> {

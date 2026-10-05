@@ -6,11 +6,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;
 
-use super::{
-    parse_arguments,
-    process::{reason, Launch as Validated, TERMINAL},
-    tasks::task_not_found,
-    CommandHandler, Invocation, TaskBinding,
+use super::{reason, Launch as Validated, TERMINAL};
+use crate::commands::{
+    parse_arguments, task::task_not_found, CommandHandler, Invocation, TaskBinding,
 };
 
 const MAX_ARGV: usize = 1024;
@@ -21,11 +19,11 @@ const WAIT_MAX_MS: u64 = 30_000;
 const RESERVED_ENV: [&str; 3] = ["HOME", "TMPDIR", "PATH"];
 const RESERVED_ENV_PREFIXES: [&str; 3] = ["DYLD_", "LD_", "RUSHDINO_"];
 
-pub(super) struct Launch;
-pub(super) struct Get;
-pub(super) struct Wait;
-pub(super) struct Input;
-pub(super) struct Cancel;
+pub(crate) struct Launch;
+pub(crate) struct Get;
+pub(crate) struct Wait;
+pub(crate) struct Input;
+pub(crate) struct Cancel;
 
 const CANCEL_NOTE_MAX: usize = 200;
 
@@ -64,7 +62,7 @@ fn valid_env_name(name: &str) -> bool {
 }
 
 /// Checks argv, environment overrides and timeout; returns the timeout.
-pub(super) fn validate(
+pub(crate) fn validate(
     argv: &[String],
     env: &BTreeMap<String, String>,
     timeout_ms: Option<u64>,
@@ -164,7 +162,7 @@ impl CommandHandler for Launch {
     }
 }
 
-pub(super) async fn task_deadline(
+pub(crate) async fn task_deadline(
     call: &Invocation<'_>,
     task: &TaskBinding,
 ) -> Result<chrono::DateTime<chrono::Utc>, CommandError> {
@@ -183,13 +181,13 @@ pub(super) async fn task_deadline(
 
 /// A stop trigger that fired while a launch was in flight: the launch is
 /// stopped rather than left outside the stop.
-pub(super) async fn fenced(call: &Invocation<'_>, task: &TaskBinding) -> Option<&'static str> {
+pub(crate) async fn fenced(call: &Invocation<'_>, task: &TaskBinding) -> Option<&'static str> {
     if call.runtime.kill_switch.engaged() {
         return Some(reason::KILL_SWITCH);
     }
     let error = call
         .tasks
-        .check_live(task, super::tasks::Access::Admit)
+        .check_live(task, crate::commands::task::Access::Admit)
         .await
         .err()?;
     Some(if error.details["state"] == "expired" {

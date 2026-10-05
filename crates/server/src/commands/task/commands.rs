@@ -1,9 +1,12 @@
 use async_trait::async_trait;
 use rushdino_common::commands::{CommandError, ErrorCode};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 
-use super::{admission::Mode, parse_arguments, CommandHandler, Invocation};
+use crate::commands::{
+    admission::Mode, parse_arguments, verify::store_error, CommandHandler, CommandService,
+    Invocation,
+};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -51,5 +54,40 @@ impl CommandHandler for Task {
             .with_details(serde_json::json!({"taskId": task.task_id})));
         }
         call.tasks.snapshot(&task.task_id).await
+    }
+}
+
+impl CommandService {
+    /// The task as an execution: lifecycle, consumption, the latest
+    /// verification in full and every earlier one in summary.
+    pub(crate) async fn task_view(&self, task_id: &str) -> Result<Value, CommandError> {
+        let mut view = self.tasks.snapshot(task_id).await?;
+        let ids: Vec<String> = sqlx::query_scalar(
+            "SELECT id FROM command_verifications WHERE task_id = ? ORDER BY created_at, rowid",
+        )
+        .bind(task_id)
+        .fetch_all(self.tasks.pool())
+        .await
+        .map_err(store_error)?;
+        let mut history = Vec::new();
+        for id in &ids {
+            let v = self.verification_view(id).await?;
+            history.push(json!({
+                "verificationId": v["verificationId"],
+                "state": v["state"],
+                "outcome": v["outcome"],
+                "taskState": v["taskState"],
+                "createdAt": v["createdAt"],
+                "settledAt": v["settledAt"],
+            }));
+        }
+        view["executionId"] = json!(task_id);
+        view["kind"] = json!("task");
+        view["verification"] = match ids.last() {
+            Some(id) => self.verification_view(id).await?,
+            None => Value::Null,
+        };
+        view["verifications"] = json!(history);
+        Ok(view)
     }
 }

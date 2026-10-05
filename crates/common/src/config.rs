@@ -152,14 +152,6 @@ pub enum ModelSelection {
     Auto,
 }
 
-impl ModelSelection {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Manual => "manual",
-            Self::Auto => "auto",
-        }
-    }
-}
 
 /// Agent runtime settings (e.g. context window size).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

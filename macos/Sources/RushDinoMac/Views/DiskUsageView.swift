@@ -21,7 +21,7 @@ struct DiskUsageView: View {
                 breadcrumb(listing)
                 summary(listing)
                 let children = visibleChildren(listing)
-                sizeBar(listing, children)
+                sizeBar(children)
                 RowBlock {
                     ForEach(Array(children.enumerated()), id: \.element.id) { index, entry in
                         DiskUsageRow(
@@ -134,7 +134,7 @@ struct DiskUsageView: View {
     }
 
     /// One bar of the folder's items, each segment as wide as the item is large.
-    private func sizeBar(_ listing: DiskUsageListing, _ children: [DiskUsageEntry]) -> some View {
+    private func sizeBar(_ children: [DiskUsageEntry]) -> some View {
         let total = Double(max(children.reduce(Int64(0)) { $0 + $1.sizeBytes }, 1))
         return GeometryReader { geometry in
             let gaps = CGFloat(max(children.count - 1, 0)) * 2

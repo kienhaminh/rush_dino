@@ -78,11 +78,6 @@ public struct AgentTurn: Identifiable, Hashable, Sendable {
         }
     }
 
-    public var endsWithText: Bool {
-        if case .text = segments.last { return true }
-        return false
-    }
-
     mutating func append(_ step: ToolStep) {
         if case .steps(var steps) = segments.last {
             steps.append(step)

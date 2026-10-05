@@ -1,4 +1,3 @@
-import RushDinoCore
 import SwiftUI
 
 /// A request waiting in the chat: a grey card with a titled header and the actions at the foot.

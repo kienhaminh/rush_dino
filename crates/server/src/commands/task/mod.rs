@@ -1,5 +1,7 @@
 //! Persisted command tasks: bindings, credentials, live checks, admission
 //! slots and invocation receipts.
+pub(super) mod commands;
+
 use std::{sync::Arc, time::Duration};
 
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -7,6 +9,8 @@ use rushdino_common::commands::{CommandError, CommandResult, ErrorCode};
 use rushdino_security::grants::{issue_task_credential, token_digest, Grant};
 use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
+
+use super::errors;
 
 pub(crate) const DEFAULT_MAX_ADMISSIONS: i64 = 64;
 pub(crate) const DEFAULT_DEADLINE_MS: i64 = 30 * 60 * 1000;
@@ -86,9 +90,9 @@ pub(crate) fn now() -> String {
 }
 
 fn store_error(error: sqlx::Error) -> CommandError {
-    tracing::error!(%error, "command task persistence failed");
-    CommandError::new(
-        ErrorCode::ExecutionFailed,
+    errors::store_error(
+        error,
+        "command task persistence failed",
         "task persistence is unavailable",
     )
 }
@@ -782,4 +786,12 @@ pub(crate) fn receipt_not_found(request_id: &str) -> CommandError {
         "no receipt for this requestId is visible to the caller",
     )
     .with_details(json!({"requestId": request_id}))
+}
+
+pub(crate) fn version_conflict(task_id: &str, state: &str, version: i64) -> CommandError {
+    CommandError::new(
+        ErrorCode::VersionConflict,
+        "the task changed since expectedVersion; read its current version and retry",
+    )
+    .with_details(json!({"taskId": task_id, "state": state, "version": version}))
 }

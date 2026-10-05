@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
-use super::{files::fs_error, parse_arguments, process_commands};
+use super::{files::fs_error, parse_arguments, process};
 
 const MAX_CHECKS: usize = 16;
 const MAX_CRITERION: usize = 500;
@@ -85,9 +85,9 @@ async fn folder(
             .bind(project_id)
             .fetch_optional(pool)
             .await
-            .map_err(super::workspaces::lookup_failed)?;
+            .map_err(super::workspace::lookup_failed)?;
     path.map(PathBuf::from)
-        .ok_or_else(|| super::workspaces::not_found(workspace_id))
+        .ok_or_else(|| super::workspace::not_found(workspace_id))
 }
 
 /// Validates `raw` against the task's project and pins it.
@@ -178,7 +178,7 @@ async fn deterministic(
         )));
     };
     let env = check.env.clone().unwrap_or_default();
-    let timeout_ms = process_commands::validate(argv, &env, check.timeout_ms)?;
+    let timeout_ms = process::commands::validate(argv, &env, check.timeout_ms)?;
     let cwd = check
         .cwd
         .as_deref()

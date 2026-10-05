@@ -12,10 +12,6 @@ struct TelegramConversationView: View {
     @State private var loading = true
     @State private var historyRequestID = UUID()
 
-    private var conversation: ConversationSummary? {
-        store.conversations.first { $0.id == conversationID }
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {

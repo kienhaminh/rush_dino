@@ -14,21 +14,24 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{
-    artifact_store::{reference, Encoding, NewArtifact},
+    commands::selections,
+    git::Repo,
+    lookup_failed, resolve,
+    state::{compare, git_mode, scan_git, Now},
+    Kind, ISOLATED_PREFIX,
+};
+use crate::commands::{
+    artifact::{reference, Encoding, NewArtifact},
     files::fs_error,
     parse_arguments,
-    tasks::{self, now},
-    workspace_commands::selections,
-    workspace_git::Repo,
-    workspace_state::{compare, git_mode, scan_git, Now},
-    workspaces::{lookup_failed, resolve, Kind, ISOLATED_PREFIX},
+    task::{self, now},
     CommandHandler, Invocation,
 };
 
 const BLOB_BATCH: usize = 256;
 const MAX_LISTED: usize = 200;
 
-pub(super) struct Isolate;
+pub(crate) struct Isolate;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -327,7 +330,7 @@ impl CommandHandler for Isolate {
             let selected = paths.map(|p| selections(&open, &p)).transpose()?;
             let plan = plan(&open, &repo, selected)?;
             runtime
-                .block_on(tasks::record_effect(&pool, &task_id, &request_id, &effect))
+                .block_on(task::record_effect(&pool, &task_id, &request_id, &effect))
                 .map_err(|error| {
                     tracing::error!(%error, "isolation intent was not recorded");
                     CommandError::new(ErrorCode::ExecutionFailed, "the isolation was not recorded")

@@ -2,7 +2,9 @@
 //! their observation, session input and the one stop path every trigger
 //! uses.
 mod backend;
+pub(super) mod commands;
 mod sessions;
+mod stops;
 mod store;
 
 use std::{
@@ -32,7 +34,7 @@ pub(crate) mod reason {
     pub const VERIFICATION: &str = "verification";
 }
 
-use super::TaskBinding;
+use super::{workspace, TaskBinding};
 
 /// A script's host bridge is a channel the server held; it cannot be
 /// reopened, so a worker that outlived its server is stopped.
@@ -147,7 +149,7 @@ impl ProcessService {
             }
             self.store.interrupt(&task_id).await;
             if let Err(error) =
-                super::scripts::reconcile_calls(self.store.pool(), &id, &task_id).await
+                super::script::reconcile_calls(self.store.pool(), &id, &task_id).await
             {
                 tracing::warn!(%error, id, "script host calls were not reconciled");
             }
@@ -563,7 +565,7 @@ impl ProcessService {
     ) -> Result<Value, CommandError> {
         let mut snapshot = self.snapshot(row, offsets, max)?;
         if row.get::<String, _>("kind") == "script" {
-            snapshot["script"] = super::scripts::outcome(self.store.pool(), row).await?;
+            snapshot["script"] = super::script::outcome(self.store.pool(), row).await?;
         }
         Ok(snapshot)
     }
@@ -665,20 +667,11 @@ impl ProcessService {
                 .bind(&task.project_id)
                 .fetch_optional(self.store.pool())
                 .await
-                .map_err(|error| {
-                    tracing::error!(%error, "workspace lookup failed");
-                    CommandError::new(ErrorCode::ExecutionFailed, "workspace lookup failed")
-                })?;
+                .map_err(workspace::lookup_failed)?;
         let root = path
             .and_then(|p| Path::new(&p).canonicalize().ok())
             .filter(|p| p.is_dir())
-            .ok_or_else(|| {
-                CommandError::new(
-                    ErrorCode::NotFound,
-                    "no workspace with this id belongs to the task's project",
-                )
-                .with_details(json!({"workspaceId": workspace_id}))
-            })?;
+            .ok_or_else(|| workspace::not_found(workspace_id))?;
         let relative = cwd.unwrap_or("");
         let candidate = Path::new(relative);
         if candidate.is_absolute()

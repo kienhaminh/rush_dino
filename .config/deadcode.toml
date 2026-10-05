@@ -10,7 +10,9 @@ ignore = [
   "unused-swift:macos/Sources/RushDinoCore/APIClient.swift var.parameter type",
   "unused-swift:macos/Tests/RushDinoCoreTests/ExperimentModelsTests.swift var.parameter type",
   "unused-swift:macos/Sources/RushDinoMac/Controls/FieldStyle.swift function.method.instance _body(configuration:)",
-  "unused-swift:macos/Sources/RushDinoMac/Controls/FieldStyle.swift struct WellField",
+  "unused-swift:macos/Sources/RushDinoMac/Controls/FieldStyle.swift struct Field",
+  # Brand token mirrored from docs/brand/tokens.json and checked by scripts/brand-preview.py.
+  "unused-swift:macos/Sources/RushDinoMac/Theme.swift var.static onAttention",
   # Debug-only hot reload used by scripts/dev-watch.sh.
   "unused-swift:macos/Sources/RushDinoMac/HotReload.swift class InjectionObserver",
   "unused-swift:macos/Sources/RushDinoMac/HotReload.swift struct ObserveInjection",

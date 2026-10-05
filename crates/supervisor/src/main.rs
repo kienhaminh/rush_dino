@@ -2,6 +2,8 @@
 //! serves one task. `exec`, `script`, `drain` and `check-policy` are
 //! internal modes the Supervisor runs itself.
 #[cfg(target_os = "macos")]
+mod child;
+#[cfg(target_os = "macos")]
 mod journal;
 #[cfg(target_os = "macos")]
 mod label;
@@ -21,12 +23,12 @@ fn flag(args: &[String], name: &str) -> Option<String> {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let code = match args.get(1).map(String::as_str) {
-        Some("exec") => serve::trampoline(&args[2..]),
+        Some("exec") => child::trampoline(&args[2..]),
         Some("script") => script::run(&args[2..]),
-        Some("drain") => serve::drain(&args[2..]),
+        Some("drain") => child::drain(&args[2..]),
         Some("check-policy") => args
             .get(2)
-            .map_or(2, |path| serve::check_policy(std::path::Path::new(path))),
+            .map_or(2, |path| child::check_policy(std::path::Path::new(path))),
         Some("serve") => {
             let (Some(home), Some(task)) = (flag(&args, "--home"), flag(&args, "--task")) else {
                 eprintln!(

@@ -258,10 +258,6 @@ public final class APIClient: Sendable {
         return try JSONDecoder().decode(CronJob.self, from: data)
     }
 
-    public func getCronJob(_ id: String) async throws -> CronJobDetail {
-        try await get("/api/cron/\(Self.pathSegment(id))")
-    }
-
     public func getCronRuns(_ id: String, limit: Int) async throws -> [CronRun] {
         let response: CronRunListResponse = try await get("/api/cron/\(Self.pathSegment(id))/runs?limit=\(limit)")
         return response.items

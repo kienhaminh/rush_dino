@@ -120,7 +120,6 @@ struct PlanHub: View {
 
     @ViewBuilder private var nodeTab: some View {
         if let item = selected {
-            let downstream = model.items.filter { $0.node.dependsOn.contains(item.id) }
             HStack(spacing: 8) {
                 PlanStateIcon(state: item.state)
                 Text(item.title).font(.system(size: 13.5, weight: .bold)).help(item.node.id)
@@ -163,7 +162,7 @@ struct PlanHub: View {
                     }
                 }
             }
-            exchange(item, downstream: downstream)
+            exchange(item)
             attempts(item)
         } else {
             Text("This revision has no nodes.")
@@ -209,7 +208,7 @@ struct PlanHub: View {
         }
     }
 
-    private func exchange(_ item: PlanNodeItem, downstream: [PlanNodeItem]) -> some View {
+    private func exchange(_ item: PlanNodeItem) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HubLabel("Takes in")
             if item.node.dependsOn.isEmpty {

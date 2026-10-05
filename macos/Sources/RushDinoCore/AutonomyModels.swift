@@ -230,12 +230,6 @@ extension CronJob {
     }
 }
 
-/// `GET /api/cron/:id`: the job and its most recent runs.
-public struct CronJobDetail: Decodable, Sendable {
-    public let job: CronJob
-    public let runs: [CronRun]
-}
-
 public struct CronRunListResponse: Decodable, Sendable {
     public let items: [CronRun]
 }
