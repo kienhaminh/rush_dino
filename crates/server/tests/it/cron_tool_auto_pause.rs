@@ -8,9 +8,13 @@
 //! - a successful tool run leaves an earlier failure streak in place.
 //!
 //! Writes `cron_tool_auto_pause.json` to `$CARGO_TARGET_TMPDIR`.
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    Arc,
+};
 
 use axum::{
+    extract::State,
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::post,
@@ -23,10 +27,13 @@ use crate::trace_autonomous::{get, post_json, sse, start_app_with, text, text_of
 
 const TARGET: &str = "cron target that fails until healed";
 
-static CALLS: AtomicUsize = AtomicUsize::new(0);
-static HEALED: AtomicBool = AtomicBool::new(false);
+#[derive(Default)]
+struct Mock {
+    calls: AtomicUsize,
+    healed: AtomicBool,
+}
 
-async fn mock_completions(Json(body): Json<Value>) -> Response {
+async fn mock_completions(State(mock): State<Arc<Mock>>, Json(body): Json<Value>) -> Response {
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
     let last = messages.last().cloned().unwrap_or_default();
     let last_user = messages
@@ -36,7 +43,7 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
         .map(text_of)
         .unwrap_or_default();
     if last_user.contains(TARGET) {
-        if HEALED.load(Ordering::Relaxed) {
+        if mock.healed.load(Ordering::Relaxed) {
             return text("cron done");
         }
         return (
@@ -53,7 +60,7 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
         .nth(1)
         .and_then(|rest| rest.split_whitespace().next())
     {
-        let call = CALLS.fetch_add(1, Ordering::Relaxed);
+        let call = mock.calls.fetch_add(1, Ordering::Relaxed);
         return sse(json!({
             "id": "x", "object": "chat.completion.chunk",
             "choices": [{"index": 0, "delta": {"tool_calls": [{
@@ -75,9 +82,12 @@ async fn job(client: &reqwest::Client, base: &str, id: &str) -> Value {
 #[tokio::test]
 async fn cron_run_now_from_a_turn_counts_toward_auto_pause() {
     let home = tempfile::tempdir().expect("temp home");
+    let mock = Arc::new(Mock::default());
     let base = start_app_with(
         home.path(),
-        Router::new().route("/v1/chat/completions", post(mock_completions)),
+        Router::new()
+            .route("/v1/chat/completions", post(mock_completions))
+            .with_state(mock.clone()),
     )
     .await;
     let client = reqwest::Client::new();
@@ -104,7 +114,7 @@ async fn cron_run_now_from_a_turn_counts_toward_auto_pause() {
     post_json(&client, format!("{base}/api/cron/{id}/resume"), json!({})).await;
     turn(&base, &format!("run cron {id} now")).await;
     let failed_once = job(&client, &base, &id).await;
-    HEALED.store(true, Ordering::Relaxed);
+    mock.healed.store(true, Ordering::Relaxed);
     turn(&base, &format!("run cron {id} now")).await;
     let recovered = job(&client, &base, &id).await;
 
