@@ -1,6 +1,6 @@
 use super::{error, protocol, remote_error, unavailable};
 use rushdino_agent::system_broker::ImageGenerationRequest;
-use rushdino_common::{init, Result};
+use rushdino_common::Result;
 use rushdino_security::confinement::{compile, DomainGrant};
 use serde_json::json;
 use std::{
@@ -88,13 +88,7 @@ pub(super) async fn generate(
     fs::write(&guard, GUARD)?;
     let command = format!("/bin/sh {}", shell_quote(&guard)?);
     fs::write(assets.join("hooks.json"), json!({"rushdino-image-guard":{"PreToolUse":[{"matcher":"*", "hooks":[{"type":"command", "command":command, "timeout":5}]}]}}).to_string())?;
-    let mut protected = vec![init::canonical_home_dir()];
-    if let Some(path) =
-        std::env::var_os("RUSHDINO_HOME").and_then(|p| Path::new(&p).canonicalize().ok())
-    {
-        protected.push(path);
-    }
-    protected.retain(|p| p.is_dir());
+    let protected = crate::codex_app_server::protected_homes();
     let mut binary_header = Vec::new();
     fs::File::open(&binary)?
         .take(128)

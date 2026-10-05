@@ -1,179 +1,57 @@
 use std::collections::VecDeque;
 
 use super::{DictationEvent, MAX_TEXT_BYTES};
+use crate::codex_app_server::Dialect;
 use rushdino_common::{
     provider_failure::{ProviderErrorKind, ProviderFailure},
     AppError, Result,
 };
-use serde_json::{json, Value};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    process::{ChildStdin, ChildStdout},
-    sync::mpsc,
-};
+use serde_json::Value;
+use tokio::sync::mpsc;
 
-const MAX_LINE_BYTES: usize = 512 * 1024;
-const MAX_QUEUED_BYTES: usize = 128 * 1024;
-const MAX_QUEUED_MESSAGES: usize = 128;
 const MAX_DONE_IDS: usize = 128;
 
-pub(super) struct Client {
-    stdin: ChildStdin,
-    stdout: Lines,
-    next_id: u64,
-    queued: VecDeque<(Value, usize)>,
-    queued_bytes: usize,
-}
+pub(super) struct Dictation;
 
-impl Client {
-    pub(super) fn new(stdin: ChildStdin, stdout: ChildStdout) -> Self {
-        Self {
-            stdin,
-            stdout: Lines::new(stdout),
-            next_id: 1,
-            queued: VecDeque::new(),
-            queued_bytes: 0,
-        }
-    }
+impl Dialect for Dictation {
+    const MAX_LINE_BYTES: usize = 512 * 1024;
+    const MAX_QUEUED_MESSAGES: usize = 128;
+    const MAX_QUEUED_BYTES: usize = 128 * 1024;
+    const QUEUED: &'static [&'static str] = &[
+        "thread/realtime/sdp",
+        "thread/realtime/transcript/delta",
+        "thread/realtime/transcript/done",
+    ];
+    const ANSWERS_REQUESTS: bool = true;
 
-    pub(super) async fn notify(&mut self, method: &str, params: Value) -> Result<()> {
-        self.write(json!({"method": method, "params": params}))
-            .await
-    }
-
-    pub(super) async fn request(&mut self, method: &str, params: Value) -> Result<Value> {
-        let id = self.next_id;
-        self.next_id = self.next_id.checked_add(1).ok_or_else(protocol_error)?;
-        self.write(json!({"id": id, "method": method, "params": params}))
-            .await?;
-        loop {
-            let message = self.stdout.next().await?;
-            if let Some(incoming_method) = message
-                .get("method")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-            {
-                if message.get("id").is_some() {
-                    return Err(self.reject_request(&message).await);
-                }
-                inspect_notification(&message)?;
-                self.queue(message)?;
-                if incoming_method == "error" {
-                    return Err(reconnect_error());
-                }
-                continue;
-            }
-            if message.get("id") != Some(&json!(id)) {
-                return Err(protocol_error());
-            }
-            if message.get("error").is_some() {
-                let error = &message["error"];
-                if error["code"] == 401 || error["status"] == 401 {
-                    return Err(reconnect_error());
-                }
-                return Err(protocol_error());
-            }
-            return message.get("result").cloned().ok_or_else(protocol_error);
-        }
-    }
-
-    pub(super) async fn next_notification(&mut self) -> Result<Value> {
-        if let Some((message, size)) = self.queued.pop_front() {
-            self.queued_bytes = self.queued_bytes.saturating_sub(size);
-            return Ok(message);
-        }
-        let message = self.stdout.next().await?;
-        if message.get("method").and_then(Value::as_str).is_some() {
-            if message.get("id").is_some() {
-                return Err(self.reject_request(&message).await);
-            }
-            inspect_notification(&message)?;
-            return Ok(message);
-        }
-        Err(protocol_error())
-    }
-
-    pub(super) fn pop_queued(&mut self) -> Option<Value> {
-        let (message, size) = self.queued.pop_front()?;
-        self.queued_bytes = self.queued_bytes.saturating_sub(size);
-        Some(message)
-    }
-
-    pub(super) async fn next_answer(&mut self, thread_id: &str) -> Result<String> {
-        loop {
-            if let Some(index) = self.queued.iter().position(|(message, _)| {
-                message["method"] == "thread/realtime/sdp"
-                    && message["params"]["threadId"].as_str() == Some(thread_id)
-            }) {
-                let (message, size) = self.queued.remove(index).ok_or_else(protocol_error)?;
-                self.queued_bytes = self.queued_bytes.saturating_sub(size);
-                return answer_from(&message, thread_id);
-            }
-            let message = self.stdout.next().await?;
-            if message.get("method").and_then(Value::as_str).is_some() {
-                if message.get("id").is_some() {
-                    return Err(self.reject_request(&message).await);
-                }
-                inspect_notification(&message)?;
-                if message["method"] == "thread/realtime/sdp"
-                    && message["params"]["threadId"].as_str() == Some(thread_id)
-                {
-                    return answer_from(&message, thread_id);
-                }
-                self.queue(message)?;
-                continue;
-            }
-            return Err(protocol_error());
-        }
-    }
-
-    async fn reject_request(&mut self, message: &Value) -> AppError {
-        if let Some(id) = message.get("id") {
-            let _ = self
-                .write(
-                    json!({"id": id, "error": {"code": -32601, "message": "Unsupported request"}}),
-                )
-                .await;
-        }
+    fn failed() -> AppError {
         protocol_error()
     }
-
-    fn queue(&mut self, message: Value) -> Result<()> {
-        let method = message["method"].as_str().ok_or_else(protocol_error)?;
-        if !matches!(
-            method,
-            "thread/realtime/sdp"
-                | "thread/realtime/transcript/delta"
-                | "thread/realtime/transcript/done"
-        ) {
-            return Ok(());
-        }
-        let size = serde_json::to_vec(&message)
-            .map_err(|_| protocol_error())?
-            .len();
-        if size > MAX_LINE_BYTES
-            || self.queued.len() >= MAX_QUEUED_MESSAGES
-            || self.queued_bytes.saturating_add(size) > MAX_QUEUED_BYTES
-        {
-            return Err(protocol_error());
-        }
-        self.queued_bytes += size;
-        self.queued.push_back((message, size));
-        Ok(())
+    fn request_error(_: &Value) -> AppError {
+        protocol_error()
     }
-
-    async fn write(&mut self, value: Value) -> Result<()> {
-        let mut line = serde_json::to_vec(&value).map_err(|_| protocol_error())?;
-        if line.len() > MAX_LINE_BYTES {
-            return Err(protocol_error());
+    fn response_error(error: &Value) -> AppError {
+        if error["code"] == 401 || error["status"] == 401 {
+            reconnect_error()
+        } else {
+            protocol_error()
         }
-        line.push(b'\n');
-        self.stdin
-            .write_all(&line)
-            .await
-            .map_err(|_| protocol_error())?;
-        self.stdin.flush().await.map_err(|_| protocol_error())
     }
+    fn inspect(notification: &Value) -> Result<()> {
+        inspect_notification(notification)
+    }
+}
+
+pub(super) type Client = crate::codex_app_server::Client<Dictation>;
+
+pub(super) async fn next_answer(client: &mut Client, thread_id: &str) -> Result<String> {
+    let message = client
+        .wait_for(|message| {
+            message["method"] == "thread/realtime/sdp"
+                && message["params"]["threadId"].as_str() == Some(thread_id)
+        })
+        .await?;
+    answer_from(&message, thread_id)
 }
 
 fn answer_from(message: &Value, thread_id: &str) -> Result<String> {
@@ -314,56 +192,6 @@ impl TranscriptDraft {
             .send(DictationEvent::Transcript { text, is_final })
             .await
             .map_err(|_| protocol_error())
-    }
-}
-
-struct Lines {
-    stdout: ChildStdout,
-    pending: Vec<u8>,
-    scanned: usize,
-}
-impl Lines {
-    fn new(stdout: ChildStdout) -> Self {
-        Self {
-            stdout,
-            pending: Vec::new(),
-            scanned: 0,
-        }
-    }
-    async fn next(&mut self) -> Result<Value> {
-        let mut chunk = [0; 16 * 1024];
-        loop {
-            if let Some(end) = self.pending[self.scanned..]
-                .iter()
-                .position(|byte| *byte == b'\n')
-                .map(|end| end + self.scanned)
-            {
-                if end > MAX_LINE_BYTES {
-                    return Err(protocol_error());
-                }
-                let mut line: Vec<u8> = self.pending.drain(..=end).collect();
-                self.scanned = 0;
-                line.pop();
-                if line.is_empty() {
-                    return Err(protocol_error());
-                }
-                return serde_json::from_slice(&line).map_err(|_| protocol_error());
-            }
-            if self.pending.len() > MAX_LINE_BYTES {
-                return Err(protocol_error());
-            }
-            let read = self
-                .stdout
-                .read(&mut chunk)
-                .await
-                .map_err(|_| protocol_error())?;
-            if read == 0 || self.pending.len().saturating_add(read) > MAX_LINE_BYTES + chunk.len() {
-                return Err(protocol_error());
-            }
-            let previous = self.pending.len();
-            self.pending.extend_from_slice(&chunk[..read]);
-            self.scanned = previous;
-        }
     }
 }
 

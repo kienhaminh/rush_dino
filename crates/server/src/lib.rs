@@ -1,5 +1,7 @@
 pub mod antigravity_images;
 mod chat_broadcast;
+#[cfg(target_os = "macos")]
+mod codex_app_server;
 mod codex_dictation;
 mod codex_image_service;
 mod codex_images;
