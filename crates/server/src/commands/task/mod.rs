@@ -6,6 +6,7 @@ use std::{sync::Arc, time::Duration};
 
 use chrono::{DateTime, Utc};
 use rushdino_common::commands::{CommandError, CommandResult, ErrorCode};
+pub(crate) use rushdino_common::time::now_rfc3339_millis as now;
 use rushdino_common::time::rfc3339_millis;
 use rushdino_security::grants::{issue_task_credential, token_digest, Grant};
 use serde_json::{json, Value};
@@ -85,8 +86,6 @@ pub(crate) struct NewInvocation<'a> {
     /// The trace and parent span the caller runs under, if it carries one.
     pub trace: Option<(&'a str, &'a str)>,
 }
-
-pub(crate) use rushdino_common::time::now_rfc3339_millis as now;
 
 fn store_error(error: sqlx::Error) -> CommandError {
     errors::store_error(
