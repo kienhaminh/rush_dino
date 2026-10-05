@@ -8,8 +8,10 @@ struct ProviderOAuthSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var session: ProviderOAuthSession?
     @State private var redirect = ""
-    @State private var browserError: String?
-    @State private var needsRestart = false
+    @State private var signInError: String?
+    @State private var preparing = false
+    @State private var loginTask: Task<Void, Never>?
+    @State private var failed = false
     @State private var active = true
     @State private var connection: ProviderOAuthConnection?
     @State private var attempt = UUID()
@@ -20,35 +22,38 @@ struct ProviderOAuthSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Sign in to \(title)")
                 .font(.system(size: Theme.headline, weight: .semibold))
-            if let session {
-                Text(kind == .openai
-                     ? "Sign in in your browser. RushDino will receive the callback and connect automatically."
-                     : "Sign in in your browser, then paste the authorization code shown there.")
-                    .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.textMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("Open sign-in page") { openBrowser(session) }
-                    .buttonStyle(.settings(.soft))
-                    .disabled(store.settingsBusy || needsRestart || kind == .openai && connection?.phase != .waiting)
-                if kind == .openai, !needsRestart {
+            Text(kind == .openai
+                 ? "Sign in in your browser. RushDino will receive the callback and connect automatically."
+                 : "Sign in in your browser, then paste the authorization code shown there.")
+                .font(.system(size: Theme.secondary))
+                .foregroundStyle(Theme.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+            if preparing {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Preparing sign-in…").font(.system(size: Theme.secondary))
+                }
+            } else if session != nil, !failed {
+                if kind == .openai {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
                         Text(connection?.phase == .connecting ? "Connecting…" : "Waiting for browser sign-in…")
                             .font(.system(size: Theme.secondary))
                             .foregroundStyle(Theme.textMuted)
                     }
-                } else if kind == .anthropic {
+                } else {
                     SecureField("Paste authorization code", text: $redirect)
                         .textFieldStyle(.field)
-                        .disabled(store.settingsBusy || needsRestart)
+                        .disabled(store.settingsBusy)
                 }
-            } else if store.settingsBusy {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Preparing sign-in…").font(.system(size: Theme.secondary))
+            } else if !failed {
+                Button("Open sign-in page") {
+                    loginTask = Task { await startLogin() }
                 }
+                .buttonStyle(.settings(.soft))
+                .disabled(store.settingsBusy)
             }
-            if let error = browserError ?? connection?.error ?? store.settingsError {
+            if let error = signInError ?? connection?.error {
                 Text(error)
                     .font(.system(size: Theme.secondary))
                     .foregroundStyle(Theme.danger)
@@ -56,42 +61,38 @@ struct ProviderOAuthSheet: View {
             }
             HStack {
                 Button("Cancel") {
-                    active = false
-                    attempt = UUID()
-                    connection?.cancel()
-                    dismiss()
+                    if preparing || session != nil || failed {
+                        cancelLogin()
+                    } else {
+                        dismiss()
+                    }
                 }
-                    .keyboardShortcut(.cancelAction)
+                .keyboardShortcut(.cancelAction)
                 Spacer()
-                if needsRestart || session == nil && !store.settingsBusy {
-                    Button("Start again") { Task { await startLogin() } }
-                        .buttonStyle(.primary)
-                        .disabled(store.settingsBusy)
-                } else if kind == .anthropic {
+                if kind == .anthropic, session != nil, !preparing, !failed {
                     Button(store.settingsBusy ? "Connecting…" : "Connect") {
-                        Task { await completeLogin() }
+                        loginTask = Task { await completeLogin() }
                     }
                     .buttonStyle(.primary)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(session == nil || redirect.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.settingsBusy)
+                    .disabled(redirect.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.settingsBusy)
                 }
             }
         }
         .padding(24)
         .frame(width: 460)
-        .task { await startLogin() }
         .onChange(of: connection?.phase) { _, phase in
             if phase == .connected {
                 NSApp.activate()
                 dismiss()
             } else if phase == .failed {
-                needsRestart = true
+                signInError = connection?.error ?? store.settingsError
+                failed = true
             }
         }
         .onDisappear {
             active = false
-            attempt = UUID()
-            connection?.cancel()
+            cancelLogin()
         }
     }
 
@@ -100,14 +101,20 @@ struct ProviderOAuthSheet: View {
         connection = nil
         let currentAttempt = UUID()
         attempt = currentAttempt
-        browserError = nil
+        signInError = nil
+        preparing = true
+        defer { if attempt == currentAttempt { preparing = false } }
         redirect = ""
         session = nil
-        needsRestart = false
+        failed = false
         let started = await store.beginProviderOAuth(kind)
         guard active, attempt == currentAttempt, !Task.isCancelled else { return }
         session = started
-        guard let started else { return }
+        guard let started else {
+            signInError = store.settingsError
+            failed = true
+            return
+        }
         if kind == .openai {
             do {
                 let pending = try ProviderOAuthConnection(session: started)
@@ -126,26 +133,43 @@ struct ProviderOAuthSheet: View {
                 return
             } catch {
                 guard active, attempt == currentAttempt else { return }
-                browserError = (error as? LocalizedError)?.errorDescription
-                    ?? "Could not start the sign-in callback listener. Start again."
-                needsRestart = true
+                signInError = (error as? LocalizedError)?.errorDescription
+                    ?? "Could not start the sign-in callback listener. Cancel and try again."
+                failed = true
                 return
             }
         }
-        openBrowser(started)
+        if !NSWorkspace.shared.open(started.authURL) {
+            connection?.cancel()
+            signInError = "The browser could not open. Cancel and try again."
+            failed = true
+        }
     }
 
-    private func openBrowser(_ session: ProviderOAuthSession) {
-        browserError = NSWorkspace.shared.open(session.authURL) ? nil : "The browser could not open. Try opening the sign-in page again."
+    private func cancelLogin() {
+        attempt = UUID()
+        loginTask?.cancel()
+        loginTask = nil
+        connection?.cancel()
+        connection = nil
+        preparing = false
+        session = nil
+        redirect = ""
+        signInError = nil
+        failed = false
     }
 
     private func completeLogin() async {
         guard let session else { return }
-        browserError = nil
-        if await store.finishProviderOAuth(session, redirect: redirect) {
+        signInError = nil
+        let currentAttempt = attempt
+        let connected = await store.finishProviderOAuth(session, redirect: redirect)
+        guard active, attempt == currentAttempt, !Task.isCancelled else { return }
+        if connected {
             dismiss()
         } else {
-            needsRestart = true
+            signInError = store.settingsError
+            failed = true
             redirect = ""
         }
     }
