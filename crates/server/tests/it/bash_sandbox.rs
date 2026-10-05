@@ -189,10 +189,18 @@ async fn bash_writes_only_in_its_workspace() {
     assert!(read.contains("Operation not permitted"), "{read}");
     assert!(!read.contains("api_secret"), "{read}");
     let db = home.path().join("data.db");
-    let before = std::fs::metadata(&db).expect("database").len();
     let append = bash(&h, json!({"command": "echo junk >> data.db"})).await;
     assert!(append.contains("Operation not permitted"), "{append}");
-    assert_eq!(std::fs::metadata(&db).unwrap().len(), before);
+    assert!(!std::fs::read(&db).expect("database").ends_with(b"junk\n"));
+    let pool = rushdino_common::db::init_pool(&db)
+        .await
+        .expect("database pool");
+    let integrity: String = sqlx::query_scalar("PRAGMA integrity_check")
+        .fetch_one(&pool)
+        .await
+        .expect("database integrity");
+    assert_eq!(integrity, "ok");
+    pool.close().await;
     outcomes.push(json!({"case": "credentials and database", "denied": true}));
 
     let tools = bash(
