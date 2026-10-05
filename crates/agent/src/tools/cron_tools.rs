@@ -8,11 +8,9 @@ use uuid::Uuid;
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    cron_manager::{
-        CompleteRunParams, CreateCronJobInput, CronManager, CronRunStatus, CronTargetInput,
-        UpdateCronJobInput,
-    },
-    cron_runs::validate_agent_turn_conversation,
+    cron_manager::{CreateCronJobInput, CronManager, CronTargetInput, UpdateCronJobInput},
+    cron_runs::{self, validate_agent_turn_conversation, CronDispatch},
+    safety::AutoPause,
     system_broker::{PlanToolContext, SharedSystemBroker},
     tool_registry::Tool,
     tools::{
@@ -81,6 +79,7 @@ pub fn cron_list_tool(manager: Arc<CronManager>) -> impl Tool {
 
 pub fn cron_manage_tool(
     manager: Arc<CronManager>,
+    auto_pause: Arc<AutoPause>,
     ctx: AgentTurnCtx,
     plan_broker: SharedSystemBroker,
 ) -> impl Tool {
@@ -132,6 +131,7 @@ pub fn cron_manage_tool(
         },
         move |args: Value| {
             let manager = manager.clone();
+            let auto_pause = auto_pause.clone();
             let ctx = ctx.clone();
             let plan_broker = plan_broker.clone();
             async move {
@@ -196,7 +196,7 @@ pub fn cron_manage_tool(
                             _settling = Some(manager.settle_plan_runs().await);
                         }
                         let run_id = manager.begin_run(job_id, "manual", Utc::now()).await?;
-                        let execution: Result<(Value, Option<String>, Option<String>, &'static str)> = async {
+                        let execution: Result<(Value, CronDispatch)> = async {
                             match &job.target {
                                 CronTargetInput::PlanRun { plan_id, input } => {
                                     let result = plan_broker
@@ -207,7 +207,7 @@ pub fn cron_manage_tool(
                                         .and_then(Value::as_str)
                                         .ok_or_else(|| AppError::Agent("scheduled Plan response omitted planId".to_owned()))?
                                         .to_owned();
-                                    Ok((json!({"planId": launched_plan_id}), None, Some(launched_plan_id), "scheduled Plan started"))
+                                    Ok((json!({"planId": launched_plan_id}), CronDispatch { session_id: None, plan_id: Some(launched_plan_id), summary: "scheduled Plan started" }))
                                 }
                                 CronTargetInput::AgentTurn { message, conversation_id, title, .. } => {
                                     let session_id = if let Some(existing_id) = conversation_id.clone() {
@@ -237,48 +237,17 @@ pub fn cron_manage_tool(
                                         ..SpanStart::new(SpanKind::Request, &span_name)
                                     };
                                     let reply = run_cron_agent_turn(&ctx, &session_id, message, span).await?;
-                                    Ok((json!({"sessionId": session_id, "reply": reply}), Some(session_id), None, "agent turn completed"))
+                                    Ok((json!({"sessionId": session_id, "reply": reply}), CronDispatch { session_id: Some(session_id), plan_id: None, summary: "agent turn completed" }))
                                 }
                             }
                         }
                         .await;
-                        let error_message = execution.as_ref().err().map(ToString::to_string);
-                        match &execution {
-                            Ok((_, _, Some(plan_id), _)) => {
-                                manager
-                                    .record_plan_dispatch(job_id, &run_id, plan_id, Utc::now())
-                                    .await?;
-                            }
-                            Ok((_, session_id, None, summary)) => {
-                                manager
-                                    .complete_run(CompleteRunParams {
-                                        job_id,
-                                        run_id: &run_id,
-                                        status: CronRunStatus::Ok,
-                                        summary: Some(*summary),
-                                        error: None,
-                                        session_id: session_id.as_deref(),
-                                        plan_id: None,
-                                        now: Utc::now(),
-                                    })
-                                    .await?;
-                            }
-                            Err(_) => {
-                                manager
-                                    .complete_run(CompleteRunParams {
-                                        job_id,
-                                        run_id: &run_id,
-                                        status: CronRunStatus::Error,
-                                        summary: None,
-                                        error: error_message.as_deref(),
-                                        session_id: None,
-                                        plan_id: None,
-                                        now: Utc::now(),
-                                    })
-                                    .await?;
-                            }
-                        }
-                        let (output, _, _, _) = execution?;
+                        let (output, dispatch) = match execution {
+                            Ok((output, dispatch)) => (Some(output), Ok(dispatch)),
+                            Err(error) => (None, Err(error)),
+                        };
+                        cron_runs::settle(&manager, &auto_pause, job_id, &run_id, &dispatch).await?;
+                        dispatch?;
                         serde_json::to_string_pretty(&output).map_err(|e| AppError::Agent(e.to_string()))
                     }
                     "delete" => {

@@ -23,6 +23,7 @@ mod coding_agent_runs;
 mod coding_agents;
 mod compaction_e2e;
 mod cron_reconcile;
+mod cron_tool_auto_pause;
 mod dangerous_commands;
 mod delegate_failures;
 mod delegation_epochs;
