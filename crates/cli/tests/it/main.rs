@@ -13,6 +13,7 @@ mod kill_switch_cli;
 mod machine_health;
 mod process_sessions;
 mod project_files;
+mod schema_baseline;
 mod script_worker;
 mod task_admission;
 mod verification_settle;

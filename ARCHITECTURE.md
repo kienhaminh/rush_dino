@@ -150,6 +150,8 @@ engine across desktop, private Telegram and allowed group channels. Results incl
 message identifiers, and bounded excerpts. Historical
 messages remain data, not executable instructions. A database that predates the
 schema baseline is backed up and replaced; its history is not carried over.
+Unknown migration versions at or after the baseline are refused without replacing
+the database.
 
 ### Telegram gateway
 
