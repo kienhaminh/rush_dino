@@ -12,8 +12,6 @@ use crate::{error::Result, init};
 #[serde(rename_all = "lowercase")]
 pub enum Provider {
     Ollama,
-    /// Accepts legacy "openai_codex" / "codex" values from older configs.
-    #[serde(alias = "openai_codex", alias = "codex")]
     OpenAI,
     OpenRouter,
     Anthropic,
@@ -151,7 +149,6 @@ pub enum ModelSelection {
     Manual,
     Auto,
 }
-
 
 /// Agent runtime settings (e.g. context window size).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -761,45 +758,11 @@ impl AppConfig {
         Self::load_from_path(&config_path)
     }
 
-    pub fn load_and_reconcile() -> Result<Self> {
-        let home = init::canonical_home_dir();
-        let config_path = home.join("config.toml");
-
-        if std::env::var_os("RUSH_DINO_TRANSIENT_CONFIG").is_some() {
-            let mut persisted = Self::load_from_path_without_environment(&config_path)?;
-            reconcile_storage_paths(&mut persisted, &home)?;
-            persisted.save_to_path(&config_path)?;
-
-            let mut runtime = Self::load_from_path(&config_path)?;
-            reconcile_storage_paths(&mut runtime, &home)?;
-            return Ok(runtime);
-        }
-
-        let mut config = Self::load_from_path(&config_path)?;
-        reconcile_storage_paths(&mut config, &home)?;
-        config.save_to_path(&config_path)?;
-        Ok(config)
-    }
-
     pub fn load_from_path(path: &Path) -> Result<Self> {
-        Self::load_from_path_with_environment(path, true)
-    }
-
-    fn load_from_path_without_environment(path: &Path) -> Result<Self> {
-        Self::load_from_path_with_environment(path, false)
-    }
-
-    fn load_from_path_with_environment(path: &Path, include_environment: bool) -> Result<Self> {
-        let mut figment = Figment::from(Serialized::defaults(Self::default()));
-        if path.exists() {
-            let raw = fs::read_to_string(path)?;
-            let normalized = normalize_legacy_config_toml(&raw);
-            figment = figment.merge(Toml::string(&normalized));
-        }
-        if include_environment {
-            figment = figment.merge(Env::prefixed("RUSHDINO_").split("__"));
-        }
-        Ok(figment.extract()?)
+        Ok(Figment::from(Serialized::defaults(Self::default()))
+            .merge(Toml::file(path))
+            .merge(Env::prefixed("RUSHDINO_").split("__"))
+            .extract()?)
     }
 
     pub fn save_to_path(&self, path: &Path) -> Result<()> {
@@ -813,111 +776,6 @@ impl AppConfig {
         fs::rename(&tmp_path, path)?;
         Ok(())
     }
-}
-
-fn reconcile_storage_paths(config: &mut AppConfig, home: &Path) -> Result<()> {
-    let canonical_data_dir = init::canonical_data_dir(home);
-    let canonical_db_path = init::canonical_db_path(home);
-    let current_data_dir = absolute_from_home(&config.data_dir, home);
-    let current_db_path = absolute_from_home(&config.db_path, home);
-
-    let data_outside_home = !is_within_home(&current_data_dir, home);
-    let db_outside_home = !is_within_home(&current_db_path, home);
-    if !data_outside_home && !db_outside_home {
-        return Ok(());
-    }
-
-    fs::create_dir_all(&canonical_data_dir)?;
-    if data_outside_home {
-        for dir in ["agents", "skills", "documents", "memory", "plugins", "logs"] {
-            copy_dir_if_missing(&current_data_dir.join(dir), &canonical_data_dir.join(dir))?;
-        }
-    }
-
-    if db_outside_home && current_db_path.exists() && !canonical_db_path.exists() {
-        if let Some(parent) = canonical_db_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::copy(&current_db_path, &canonical_db_path)?;
-    }
-
-    config.data_dir = canonical_data_dir;
-    config.db_path = canonical_db_path;
-    Ok(())
-}
-
-fn absolute_from_home(path: &Path, home: &Path) -> PathBuf {
-    if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        home.join(path)
-    }
-}
-
-fn is_within_home(path: &Path, home: &Path) -> bool {
-    path.starts_with(home)
-}
-
-fn copy_dir_if_missing(src: &Path, dst: &Path) -> Result<()> {
-    if !src.exists() || !src.is_dir() {
-        return Ok(());
-    }
-
-    fs::create_dir_all(dst)?;
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        let src_path = entry.path();
-        let dst_path = dst.join(entry.file_name());
-        if src_path.is_dir() {
-            copy_dir_if_missing(&src_path, &dst_path)?;
-        } else if !dst_path.exists() {
-            if let Some(parent) = dst_path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::copy(&src_path, &dst_path)?;
-        }
-    }
-    Ok(())
-}
-
-fn normalize_legacy_config_toml(raw: &str) -> String {
-    let normalized = raw.replace("\n[codex]\n", "\n[openai_codex]\n");
-    let Ok(mut value) = normalized.parse::<toml::Value>() else {
-        return normalized;
-    };
-    let Some(table) = value.as_table_mut() else {
-        return normalized;
-    };
-    let Some(previous) = table.remove("default_profile_id") else {
-        return normalized;
-    };
-    if !table.contains_key("background_model") {
-        if let Some(id) = previous.as_str().map(str::trim).filter(|id| !id.is_empty()) {
-            let model = table
-                .get("profiles")
-                .and_then(toml::Value::as_array)
-                .and_then(|profiles| {
-                    profiles
-                        .iter()
-                        .find(|profile| profile.get("id").and_then(toml::Value::as_str) == Some(id))
-                })
-                .and_then(|profile| profile.get("default_model"))
-                .and_then(toml::Value::as_str)
-                .or_else(|| {
-                    table
-                        .get(id)
-                        .and_then(|provider| provider.get("model"))
-                        .and_then(toml::Value::as_str)
-                })
-                .unwrap_or("")
-                .to_owned();
-            let mut choice = toml::Table::new();
-            choice.insert("profile_id".into(), toml::Value::String(id.to_owned()));
-            choice.insert("model".into(), toml::Value::String(model));
-            table.insert("background_model".into(), toml::Value::Table(choice));
-        }
-    }
-    toml::to_string(&value).unwrap_or(normalized)
 }
 
 impl CredentialsConfig {
