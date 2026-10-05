@@ -334,12 +334,18 @@ async fn project_activity(pool: &sqlx::SqlitePool, project_id: &str) -> Result<V
         .collect())
 }
 
-async fn ensure_project(pool: &sqlx::SqlitePool, id: &str) -> Result<()> {
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)")
-        .bind(id)
-        .fetch_one(pool)
-        .await?;
-    if exists {
+pub(crate) async fn project_exists(pool: &sqlx::SqlitePool, id: &str) -> Result<bool> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)")
+            .bind(id)
+            .fetch_one(pool)
+            .await?,
+    )
+}
+
+/// Fails with `NotFound` unless project `id` exists.
+pub(crate) async fn ensure_project(pool: &sqlx::SqlitePool, id: &str) -> Result<()> {
+    if project_exists(pool, id).await? {
         Ok(())
     } else {
         Err(AppError::NotFound(format!("project {id} not found")))
@@ -510,13 +516,7 @@ pub async fn list_project_folders(
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
     let pool = state.pool();
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)")
-        .bind(&id)
-        .fetch_one(pool.as_ref())
-        .await?;
-    if !exists {
-        return Err(AppError::NotFound(format!("project {id} not found")));
-    }
+    ensure_project(pool.as_ref(), &id).await?;
 
     let rows = sqlx::query(
         "SELECT id, project_id, path, name, created_at
@@ -548,13 +548,7 @@ pub async fn add_project_folder(
     Json(payload): Json<AddFolderRequest>,
 ) -> Result<(StatusCode, Json<ProjectFolder>)> {
     let pool = state.pool();
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)")
-        .bind(&id)
-        .fetch_one(pool.as_ref())
-        .await?;
-    if !exists {
-        return Err(AppError::NotFound(format!("project {id} not found")));
-    }
+    ensure_project(pool.as_ref(), &id).await?;
 
     let path = payload.path.trim().to_string();
     if path.is_empty() {
@@ -649,13 +643,7 @@ pub async fn list_project_plans(
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
     let pool = state.pool();
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)")
-        .bind(&id)
-        .fetch_one(pool.as_ref())
-        .await?;
-    if !exists {
-        return Err(AppError::NotFound(format!("project {id} not found")));
-    }
+    ensure_project(pool.as_ref(), &id).await?;
 
     let rows = sqlx::query(
         "SELECT w.work_id, w.conversation_id, w.state, w.reason, w.work_version,
@@ -698,14 +686,7 @@ pub async fn link_project_plan(
     Json(payload): Json<LinkPlanRequest>,
 ) -> Result<Json<Value>> {
     let pool = state.pool();
-    let project_exists: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)")
-            .bind(&id)
-            .fetch_one(pool.as_ref())
-            .await?;
-    if !project_exists {
-        return Err(AppError::NotFound(format!("project {id} not found")));
-    }
+    ensure_project(pool.as_ref(), &id).await?;
 
     let plan_exists: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM works WHERE work_id = ?)")

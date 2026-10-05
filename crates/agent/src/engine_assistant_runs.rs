@@ -1,12 +1,10 @@
 //! Assistant run submission, execution, and runtime event forwarding.
-//!
-//! Extracted from `engine.rs` to keep the main file focused on struct
-//! definitions and construction.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, Mutex};
 
 use rushdino_common::{
     models::{Message, Role},
@@ -25,6 +23,25 @@ use crate::{
     },
     tools::bash::{with_tool_execution_context, ToolExecutionContext},
 };
+
+/// Assistant runs queued in a conversation lane and not yet executing, by run ID.
+#[derive(Default)]
+pub(crate) struct PendingAssistantRuns(Mutex<HashMap<String, AssistantRunJob>>);
+
+impl PendingAssistantRuns {
+    pub(crate) async fn hold(&self, job: AssistantRunJob) {
+        self.0.lock().await.insert(job.run_id.clone(), job);
+    }
+
+    pub(crate) async fn take(&self, run_id: &str) -> Option<AssistantRunJob> {
+        self.0.lock().await.remove(run_id)
+    }
+}
+
+enum RunReply {
+    Completion(oneshot::Sender<std::result::Result<crate::engine::AssistantRunOutput, String>>),
+    Stream(mpsc::Sender<WsStreamEvent>),
+}
 
 struct PreparedTurn {
     messages: Vec<Message>,
@@ -93,10 +110,53 @@ impl crate::engine::AgentEngine {
         RunSnapshot,
         oneshot::Receiver<std::result::Result<crate::engine::AssistantRunOutput, String>>,
     )> {
-        let conversation_id = conversation_id.to_owned();
+        let (result_tx, result_rx) = oneshot::channel();
+        let snapshot = self
+            .admit_assistant_run(
+                session_id,
+                conversation_id,
+                user_input,
+                background,
+                overrides,
+                RunReply::Completion(result_tx),
+            )
+            .await?;
+        Ok((snapshot, result_rx))
+    }
+
+    pub async fn submit_ws_run(
+        self: &Arc<Self>,
+        session_id: &str,
+        conversation_id: &str,
+        user_input: &str,
+        overrides: AssistantRunOverrides,
+        event_tx: mpsc::Sender<WsStreamEvent>,
+    ) -> Result<RunSnapshot> {
+        self.admit_assistant_run(
+            session_id,
+            conversation_id,
+            user_input,
+            false,
+            overrides,
+            RunReply::Stream(event_tx),
+        )
+        .await
+    }
+
+    /// Checks the conversation accepts new work, picks the model, queues the
+    /// run in its conversation lane and starts it when the lane is free.
+    async fn admit_assistant_run(
+        self: &Arc<Self>,
+        session_id: &str,
+        conversation_id: &str,
+        user_input: &str,
+        background: bool,
+        overrides: AssistantRunOverrides,
+        reply: RunReply,
+    ) -> Result<RunSnapshot> {
         let conversation = self
             .conversation
-            .get_owned_conversation("local", &conversation_id)
+            .get_owned_conversation("local", conversation_id)
             .await?;
         if conversation.project_id.is_some()
             || (conversation.source == "background" && !background)
@@ -135,7 +195,7 @@ impl crate::engine::AgentEngine {
             .runtime
             .submit_assistant_run_with_origin(AssistantRunParams {
                 session_id,
-                conversation_id: &conversation_id,
+                conversation_id,
                 title: if background {
                     &conversation.title
                 } else {
@@ -151,141 +211,37 @@ impl crate::engine::AgentEngine {
             })
             .await?;
 
-        let (result_tx, result_rx) = oneshot::channel();
-        self.pending_assistant_runs.lock().await.insert(
-            snapshot.id.clone(),
-            AssistantRunJob {
+        let (ws_event_tx, completion_tx) = match reply {
+            RunReply::Completion(tx) => (None, Some(tx)),
+            RunReply::Stream(tx) => (Some(tx), None),
+        };
+        self.pending_assistant_runs
+            .hold(AssistantRunJob {
                 run_id: snapshot.id.clone(),
                 session_id: session_id.to_owned(),
-                conversation_id,
+                conversation_id: conversation_id.to_owned(),
                 user_input: user_input.to_owned(),
                 provider_override: overrides.provider,
                 provider_name,
                 model,
                 thinking_level_override,
-                ws_event_tx: None,
-                completion_tx: Some(result_tx),
+                ws_event_tx,
+                completion_tx,
                 task_id: None,
-            },
-        );
-
+            })
+            .await;
         if start_now {
-            if let Some(job) = self
-                .pending_assistant_runs
-                .lock()
-                .await
-                .remove(&snapshot.id)
-            {
-                let engine = self.clone();
-                tokio::spawn(async move {
-                    engine.execute_assistant_run(job).await;
-                });
-            }
+            self.launch_held_run(&snapshot.id).await;
         }
-
-        Ok((snapshot, result_rx))
+        Ok(snapshot)
     }
 
-    pub async fn submit_ws_run(
-        self: &Arc<Self>,
-        session_id: &str,
-        conversation_id: &str,
-        user_input: &str,
-        overrides: AssistantRunOverrides,
-        event_tx: mpsc::Sender<WsStreamEvent>,
-    ) -> Result<RunSnapshot> {
-        let conversation_id = conversation_id.to_owned();
-        let conversation = self
-            .conversation
-            .get_owned_conversation("local", &conversation_id)
-            .await?;
-        if conversation.project_id.is_some()
-            || conversation.source == "background"
-            || (conversation.source == "desktop"
-                && conversation.id != rushdino_common::models::DESKTOP_CONVERSATION_ID)
-        {
-            return Err(rushdino_common::AppError::Validation(
-                "Historical chats are read-only; send work through Main".into(),
-            ));
+    /// Spawns a held run; a run its lane has already taken is left alone.
+    pub(crate) async fn launch_held_run(self: &Arc<Self>, run_id: &str) {
+        if let Some(job) = self.pending_assistant_runs.take(run_id).await {
+            let engine = self.clone();
+            tokio::spawn(async move { engine.execute_assistant_run(job).await });
         }
-        let provider_name = overrides
-            .provider_name
-            .unwrap_or_else(|| self.provider_name.clone());
-        let (model, thinking_level_override) = if overrides
-            .model_selection
-            .unwrap_or(self.config.model_selection)
-            == rushdino_common::config::ModelSelection::Auto
-        {
-            if let Some((routed_model, routed_effort)) = self
-                .route_model_effort_with_jev(
-                    user_input,
-                    overrides.provider.as_ref().unwrap_or(&self.provider),
-                )
-                .await
-            {
-                (routed_model, Some(routed_effort))
-            } else {
-                (
-                    overrides
-                        .model
-                        .unwrap_or_else(|| self.provider.model().to_owned()),
-                    overrides.thinking_level,
-                )
-            }
-        } else {
-            (
-                overrides
-                    .model
-                    .unwrap_or_else(|| self.provider.model().to_owned()),
-                overrides.thinking_level,
-            )
-        };
-        let (snapshot, start_now) = self
-            .runtime
-            .submit_assistant_run_with_origin(AssistantRunParams {
-                session_id,
-                conversation_id: &conversation_id,
-                title: title_from(user_input),
-                input_text: user_input,
-                provider: &provider_name,
-                model: &model,
-                fallback_profile_id: overrides.profile_id.as_deref(),
-                origin: RunOriginMetadata::default(),
-            })
-            .await?;
-
-        self.pending_assistant_runs.lock().await.insert(
-            snapshot.id.clone(),
-            AssistantRunJob {
-                run_id: snapshot.id.clone(),
-                session_id: session_id.to_owned(),
-                conversation_id,
-                user_input: user_input.to_owned(),
-                provider_override: overrides.provider,
-                provider_name,
-                model,
-                thinking_level_override,
-                ws_event_tx: Some(event_tx),
-                completion_tx: None,
-                task_id: None,
-            },
-        );
-
-        if start_now {
-            if let Some(job) = self
-                .pending_assistant_runs
-                .lock()
-                .await
-                .remove(&snapshot.id)
-            {
-                let engine = self.clone();
-                tokio::spawn(async move {
-                    engine.execute_assistant_run(job).await;
-                });
-            }
-        }
-
-        Ok(snapshot)
     }
 
     pub async fn list_runs(&self, filter: RunListFilter) -> Result<Vec<RunSnapshot>> {
@@ -314,7 +270,7 @@ impl crate::engine::AgentEngine {
     pub async fn abort_run(&self, run_id: &str) -> Result<RunSnapshot> {
         let outcome = self.runtime.abort_run(run_id).await?;
         if outcome.removed_from_queue {
-            if let Some(job) = self.pending_assistant_runs.lock().await.remove(run_id) {
+            if let Some(job) = self.pending_assistant_runs.take(run_id).await {
                 if let Some(tx) = job.completion_tx {
                     let _ = tx.send(Err("run aborted before execution started".to_owned()));
                 }
@@ -476,11 +432,7 @@ impl crate::engine::AgentEngine {
 
             match self.runtime.finish_assistant_run(&run_id).await {
                 Ok(Some(next_run_id)) => {
-                    let Some(next_job) = self
-                        .pending_assistant_runs
-                        .lock()
-                        .await
-                        .remove(&next_run_id)
+                    let Some(next_job) = self.pending_assistant_runs.take(&next_run_id).await
                     else {
                         return;
                     };

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use rushdino_agent::{AssignWorkInput, AssignmentRecord, HandoffInput, PersistTeammateInput};
 use rushdino_common::{AppError, Result};
 
-use crate::routes::agents::{agent_to_list_item, agent_workspace, AgentListItem};
+use crate::routes::agent_view::{agent_to_list_item, agent_workspace, AgentListItem};
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -100,7 +100,7 @@ pub async fn persist_agent(
     let mut item = agent_to_list_item(template, workspace);
     item.resolved_model = Some(choice.model);
     item.model_source = Some(choice.source);
-    crate::routes::agents::project_owner(&mut item, state.pool().as_ref()).await?;
+    crate::routes::agent_view::project_owner(&mut item, state.pool().as_ref()).await?;
     Ok(Json(item))
 }
 

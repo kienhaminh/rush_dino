@@ -6,7 +6,7 @@ use tokio::time::{sleep, Duration};
 use crate::runtime_state::RuntimeState;
 
 pub fn spawn_cron_runtime(runtime_state: Arc<RuntimeState>) {
-    let mut kill_switch = runtime_state.safety().kill_switch.subscribe();
+    let mut kill_switch = runtime_state.orchestration().safety.kill_switch.subscribe();
     tokio::spawn(async move {
         loop {
             let engaged = *kill_switch.borrow_and_update();

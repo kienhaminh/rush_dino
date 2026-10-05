@@ -1,12 +1,14 @@
 use std::sync::Arc;
 
-use chrono::{DateTime, Datelike, Duration, Local, Timelike, Utc};
+use chrono::{DateTime, Duration, Local, Utc};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
 use rushdino_common::{AppError, Result};
+
+use crate::cron_expr::CronExpr;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -498,7 +500,7 @@ impl CronManager {
         let job = self.get_job(job_id).await?;
         let timezone = job.timezone.as_deref().unwrap_or("UTC");
         let next_run_at = if job.enabled && job.reentrant {
-            compute_next_run_after(&job.schedule, timezone, now)?
+            compute_next_run_at(&job.schedule, timezone, now)?
         } else {
             None
         };
@@ -571,7 +573,7 @@ impl CronManager {
         } else if other_open_runs {
             None
         } else if job.enabled {
-            compute_next_run_after(&job.schedule, timezone, p.now)?
+            compute_next_run_at(&job.schedule, timezone, p.now)?
         } else {
             None
         };
@@ -603,7 +605,7 @@ impl CronManager {
         let job = self.get_job(p.job_id).await?;
         let timezone = job.timezone.as_deref().unwrap_or("UTC");
         let next_run_at = if job.enabled {
-            compute_next_run_after(&job.schedule, timezone, p.now)?
+            compute_next_run_at(&job.schedule, timezone, p.now)?
         } else {
             None
         };
@@ -719,7 +721,7 @@ fn validate_schedule(schedule: &CronScheduleInput) -> Result<()> {
             Ok(())
         }
         CronScheduleInput::Cron { expr } => {
-            parse_cron_expression(expr)?;
+            CronExpr::parse(expr)?;
             Ok(())
         }
     }
@@ -750,22 +752,12 @@ fn parse_timezone(tz: &str) -> Result<Tz> {
         .map_err(|_| AppError::Validation(format!("invalid timezone: {tz}")))
 }
 
-/// Detect the system's IANA timezone name, falling back to UTC offset.
+/// The system's IANA time zone, else a fixed `Etc/GMT` zone for the current UTC offset.
 fn detect_system_timezone() -> String {
-    // Try iana-time-zone crate-style detection via chrono
-    let local_now = Local::now();
-    let offset = local_now.offset().local_minus_utc();
-    // Try to match the offset against known IANA timezones.
-    // For a reliable result, use the TZ env var or platform detection.
-    if let Ok(tz_name) = std::env::var("TZ") {
-        if !tz_name.is_empty() {
-            if let Ok(_tz) = tz_name.parse::<Tz>() {
-                return tz_name;
-            }
-        }
+    if let Some((name, _)) = crate::runtime_context::system_time_zone() {
+        return name;
     }
-    // Fallback: map UTC offset to a fixed Etc/GMT timezone
-    let hours = offset / 3600;
+    let hours = Local::now().offset().local_minus_utc() / 3600;
     if hours == 0 {
         "UTC".to_owned()
     } else {
@@ -788,16 +780,8 @@ fn compute_next_run_at(
             let at = parse_rfc3339(run_at)?;
             Ok((at > now).then_some(at))
         }
-        CronScheduleInput::Cron { expr } => next_cron_occurrence(expr, now, tz).map(Some),
+        CronScheduleInput::Cron { expr } => CronExpr::parse(expr)?.next_after(now, tz).map(Some),
     }
-}
-
-fn compute_next_run_after(
-    schedule: &CronScheduleInput,
-    timezone: &str,
-    after: DateTime<Utc>,
-) -> Result<Option<DateTime<Utc>>> {
-    compute_next_run_at(schedule, timezone, after)
 }
 
 fn map_cron_job(row: sqlx::sqlite::SqliteRow) -> Result<CronJobRecord> {
@@ -887,99 +871,6 @@ fn parse_rfc3339(value: &str) -> Result<DateTime<Utc>> {
 
 fn json_err(error: serde_json::Error) -> AppError {
     AppError::Validation(format!("invalid json payload: {error}"))
-}
-
-#[derive(Debug)]
-struct ParsedCron {
-    minute: CronField,
-    hour: CronField,
-    day_of_month: CronField,
-    month: CronField,
-    day_of_week: CronField,
-}
-
-#[derive(Debug)]
-enum CronField {
-    Any,
-    Step(u32),
-    Exact(u32),
-}
-
-fn parse_cron_expression(expr: &str) -> Result<ParsedCron> {
-    let parts = expr.split_whitespace().collect::<Vec<_>>();
-    if parts.len() != 5 {
-        return Err(AppError::Validation(
-            "cron schedule requires 5 fields".to_owned(),
-        ));
-    }
-    Ok(ParsedCron {
-        minute: parse_field(parts[0], 0, 59)?,
-        hour: parse_field(parts[1], 0, 23)?,
-        day_of_month: parse_field(parts[2], 1, 31)?,
-        month: parse_field(parts[3], 1, 12)?,
-        day_of_week: parse_field(parts[4], 0, 6)?,
-    })
-}
-
-fn parse_field(raw: &str, min: u32, max: u32) -> Result<CronField> {
-    if raw == "*" {
-        return Ok(CronField::Any);
-    }
-    if let Some(step) = raw.strip_prefix("*/") {
-        let value = step
-            .parse::<u32>()
-            .map_err(|_| AppError::Validation(format!("invalid cron step: {raw}")))?;
-        if value == 0 {
-            return Err(AppError::Validation(format!("invalid cron step: {raw}")));
-        }
-        return Ok(CronField::Step(value));
-    }
-    let value = raw
-        .parse::<u32>()
-        .map_err(|_| AppError::Validation(format!("invalid cron field: {raw}")))?;
-    if value < min || value > max {
-        return Err(AppError::Validation(format!(
-            "cron field out of range: {raw}"
-        )));
-    }
-    Ok(CronField::Exact(value))
-}
-
-fn next_cron_occurrence(expr: &str, now: DateTime<Utc>, tz: Tz) -> Result<DateTime<Utc>> {
-    let parsed = parse_cron_expression(expr)?;
-    let mut cursor = now + Duration::minutes(1);
-    cursor = cursor
-        .with_second(0)
-        .and_then(|dt| dt.with_nanosecond(0))
-        .ok_or_else(|| AppError::Validation("unable to align cron cursor".to_owned()))?;
-
-    for _ in 0..(366 * 24 * 60) {
-        if cron_matches_in_tz(&parsed, cursor, tz) {
-            return Ok(cursor);
-        }
-        cursor += Duration::minutes(1);
-    }
-
-    Err(AppError::Validation(
-        "could not compute next cron occurrence".to_owned(),
-    ))
-}
-
-fn cron_matches_in_tz(parsed: &ParsedCron, dt: DateTime<Utc>, tz: Tz) -> bool {
-    let local = dt.with_timezone(&tz);
-    field_matches(&parsed.minute, local.minute())
-        && field_matches(&parsed.hour, local.hour())
-        && field_matches(&parsed.day_of_month, local.day())
-        && field_matches(&parsed.month, local.month())
-        && field_matches(&parsed.day_of_week, local.weekday().num_days_from_sunday())
-}
-
-fn field_matches(field: &CronField, value: u32) -> bool {
-    match field {
-        CronField::Any => true,
-        CronField::Step(step) => value.is_multiple_of(*step),
-        CronField::Exact(exact) => value == *exact,
-    }
 }
 
 #[cfg(test)]

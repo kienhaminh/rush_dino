@@ -461,7 +461,7 @@ impl TraceContext {
         attributes.insert("resultBytes".into(), result.len().into());
         attributes.insert(
             "resultTokens".into(),
-            crate::context::estimate_tokens(result).into(),
+            rushdino_providers::estimate_tokens(result).into(),
         );
         let status = if failure_kind.is_some() {
             SpanStatus::Error

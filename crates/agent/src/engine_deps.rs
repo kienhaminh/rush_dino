@@ -366,6 +366,7 @@ pub fn build_engine_deps(
         });
         registry.register(cron_manage_tool(
             cron_manager.clone(),
+            safety.auto_pause.clone(),
             turn_ctx,
             system_broker.clone(),
         ));

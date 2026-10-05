@@ -66,34 +66,8 @@ impl CodexResponsesProvider {
     }
 
     pub async fn chat(&self, request: ChatRequest) -> Result<ChatResponse> {
-        let mut rx = self.stream_chat(request).await?;
-        let mut content = String::new();
-        let mut tool_calls = Vec::new();
-        let mut usage = None;
-
-        while let Some(chunk) = rx.recv().await {
-            if let Some(error) = chunk.error {
-                return Err(AppError::ProviderFailed(error));
-            }
-            content.push_str(&chunk.delta);
-            tool_calls.extend(chunk.tool_calls);
-            if chunk.usage.is_some() {
-                usage = chunk.usage;
-            }
-            if chunk.done {
-                break;
-            }
-        }
-
-        Ok(ChatResponse {
-            content,
-            tool_calls,
-            rich_content: None,
-            usage,
-            finish_reason: "stop".to_owned(),
-            ttft_ms: None,
-            total_ms: None,
-        })
+        let rx = self.stream_chat(request).await?;
+        ChatResponse::collect(rx).await
     }
 
     pub async fn stream_chat(&self, request: ChatRequest) -> Result<mpsc::Receiver<ChatChunk>> {

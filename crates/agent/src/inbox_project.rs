@@ -266,6 +266,7 @@ impl InboxDispatcher {
                     finish_reason: "stop".into(),
                     ttft_ms: None,
                     total_ms: None,
+                    thinking: last.thinking.clone(),
                 });
             }
         }

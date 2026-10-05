@@ -25,7 +25,7 @@ fn tokens(text: &str) -> u64 {
     if text.is_empty() {
         0
     } else {
-        crate::context::estimate_tokens(text) as u64
+        rushdino_providers::estimate_tokens(text) as u64
     }
 }
 

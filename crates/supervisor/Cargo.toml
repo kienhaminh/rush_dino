@@ -16,6 +16,7 @@ path = "src/main.rs"
 hex.workspace = true
 hmac = "0.12"
 libc = "0.2"
+rushdino-security = { path = "../security" }
 serde_json.workspace = true
 sha2.workspace = true
 rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }

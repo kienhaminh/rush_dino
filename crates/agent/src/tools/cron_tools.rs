@@ -5,16 +5,12 @@ use chrono::Utc;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use rushdino_common::{
-    models::{ConversationKind, DESKTOP_CONVERSATION_ID},
-    AppError, Result,
-};
+use rushdino_common::{AppError, Result};
 
 use crate::{
-    cron_manager::{
-        CompleteRunParams, CreateCronJobInput, CronManager, CronRunStatus, CronTargetInput,
-        UpdateCronJobInput,
-    },
+    cron_manager::{CreateCronJobInput, CronManager, CronTargetInput, UpdateCronJobInput},
+    cron_runs::{self, validate_agent_turn_conversation, CronDispatch},
+    safety::AutoPause,
     system_broker::{PlanToolContext, SharedSystemBroker},
     tool_registry::Tool,
     tools::{
@@ -30,24 +26,14 @@ async fn run_cron_agent_turn(
     input: &str,
     span: SpanStart<'_>,
 ) -> Result<String> {
-    if conversation_id == DESKTOP_CONVERSATION_ID {
-        return Err(AppError::Validation(
-            "scheduled agent turns cannot target the desktop conversation".to_owned(),
-        ));
-    }
     match ctx.conversation.get_conversation(conversation_id).await {
-        Ok(conversation) if conversation.kind == ConversationKind::User => {
-            return Err(AppError::Validation(
-                "scheduled agent turns cannot target user conversations".to_owned(),
-            ));
-        }
-        Ok(_) => {}
         Err(AppError::NotFound(_)) => {
             ctx.conversation
                 .create_agent_conversation_with_id(conversation_id, input)
                 .await?;
         }
         Err(error) => return Err(error),
+        Ok(_) => {}
     }
     let response = run_agent_turn(
         ctx,
@@ -93,6 +79,7 @@ pub fn cron_list_tool(manager: Arc<CronManager>) -> impl Tool {
 
 pub fn cron_manage_tool(
     manager: Arc<CronManager>,
+    auto_pause: Arc<AutoPause>,
     ctx: AgentTurnCtx,
     plan_broker: SharedSystemBroker,
 ) -> impl Tool {
@@ -144,6 +131,7 @@ pub fn cron_manage_tool(
         },
         move |args: Value| {
             let manager = manager.clone();
+            let auto_pause = auto_pause.clone();
             let ctx = ctx.clone();
             let plan_broker = plan_broker.clone();
             async move {
@@ -208,7 +196,7 @@ pub fn cron_manage_tool(
                             _settling = Some(manager.settle_plan_runs().await);
                         }
                         let run_id = manager.begin_run(job_id, "manual", Utc::now()).await?;
-                        let execution: Result<(Value, Option<String>, Option<String>, &'static str)> = async {
+                        let execution: Result<(Value, CronDispatch)> = async {
                             match &job.target {
                                 CronTargetInput::PlanRun { plan_id, input } => {
                                     let result = plan_broker
@@ -219,11 +207,11 @@ pub fn cron_manage_tool(
                                         .and_then(Value::as_str)
                                         .ok_or_else(|| AppError::Agent("scheduled Plan response omitted planId".to_owned()))?
                                         .to_owned();
-                                    Ok((json!({"planId": launched_plan_id}), None, Some(launched_plan_id), "scheduled Plan started"))
+                                    Ok((json!({"planId": launched_plan_id}), CronDispatch { session_id: None, plan_id: Some(launched_plan_id), summary: "scheduled Plan started" }))
                                 }
                                 CronTargetInput::AgentTurn { message, conversation_id, title, .. } => {
                                     let session_id = if let Some(existing_id) = conversation_id.clone() {
-                                        validate_agent_turn_conversation(&ctx, &existing_id).await?;
+                                        validate_agent_turn_conversation(&ctx.conversation, &existing_id).await?;
                                         existing_id
                                     } else {
                                         let id = Uuid::new_v4().to_string();
@@ -249,48 +237,17 @@ pub fn cron_manage_tool(
                                         ..SpanStart::new(SpanKind::Request, &span_name)
                                     };
                                     let reply = run_cron_agent_turn(&ctx, &session_id, message, span).await?;
-                                    Ok((json!({"sessionId": session_id, "reply": reply}), Some(session_id), None, "agent turn completed"))
+                                    Ok((json!({"sessionId": session_id, "reply": reply}), CronDispatch { session_id: Some(session_id), plan_id: None, summary: "agent turn completed" }))
                                 }
                             }
                         }
                         .await;
-                        let error_message = execution.as_ref().err().map(ToString::to_string);
-                        match &execution {
-                            Ok((_, _, Some(plan_id), _)) => {
-                                manager
-                                    .record_plan_dispatch(job_id, &run_id, plan_id, Utc::now())
-                                    .await?;
-                            }
-                            Ok((_, session_id, None, summary)) => {
-                                manager
-                                    .complete_run(CompleteRunParams {
-                                        job_id,
-                                        run_id: &run_id,
-                                        status: CronRunStatus::Ok,
-                                        summary: Some(*summary),
-                                        error: None,
-                                        session_id: session_id.as_deref(),
-                                        plan_id: None,
-                                        now: Utc::now(),
-                                    })
-                                    .await?;
-                            }
-                            Err(_) => {
-                                manager
-                                    .complete_run(CompleteRunParams {
-                                        job_id,
-                                        run_id: &run_id,
-                                        status: CronRunStatus::Error,
-                                        summary: None,
-                                        error: error_message.as_deref(),
-                                        session_id: None,
-                                        plan_id: None,
-                                        now: Utc::now(),
-                                    })
-                                    .await?;
-                            }
-                        }
-                        let (output, _, _, _) = execution?;
+                        let (output, dispatch) = match execution {
+                            Ok((output, dispatch)) => (Some(output), Ok(dispatch)),
+                            Err(error) => (None, Err(error)),
+                        };
+                        cron_runs::settle(&manager, &auto_pause, job_id, &run_id, &dispatch).await?;
+                        dispatch?;
                         serde_json::to_string_pretty(&output).map_err(|e| AppError::Agent(e.to_string()))
                     }
                     "delete" => {
@@ -318,20 +275,10 @@ async fn validate_target(
     plan_broker: &dyn crate::system_broker::SystemBroker,
     target: &CronTargetInput,
 ) -> Result<()> {
-    match target {
-        CronTargetInput::PlanRun { plan_id, .. } => {
-            let _ = inspect_plan_from_tool_context(plan_broker, plan_id).await?;
-            Ok(())
-        }
-        CronTargetInput::AgentTurn {
-            conversation_id, ..
-        } => {
-            if let Some(conversation_id) = conversation_id {
-                validate_agent_turn_conversation(ctx, conversation_id).await?;
-            }
-            Ok(())
-        }
-    }
+    crate::cron_runs::validate_target(&ctx.conversation, target, |plan_id| async move {
+        inspect_plan_from_tool_context(plan_broker, &plan_id).await
+    })
+    .await
 }
 
 async fn inspect_plan_from_tool_context(
@@ -365,23 +312,6 @@ async fn inspect_plan_from_tool_context(
             json!({"action": "get", "planId": plan_id}),
         )
         .await
-}
-
-async fn validate_agent_turn_conversation(ctx: &AgentTurnCtx, conversation_id: &str) -> Result<()> {
-    if conversation_id == DESKTOP_CONVERSATION_ID {
-        return Err(AppError::Validation(
-            "scheduled agent turns cannot target the desktop conversation".to_owned(),
-        ));
-    }
-    match ctx.conversation.get_conversation(conversation_id).await {
-        Ok(conversation) if conversation.kind == ConversationKind::User => {
-            Err(AppError::Validation(
-                "scheduled agent turns cannot target user conversations".to_owned(),
-            ))
-        }
-        Ok(_) | Err(AppError::NotFound(_)) => Ok(()),
-        Err(error) => Err(error),
-    }
 }
 
 #[cfg(test)]

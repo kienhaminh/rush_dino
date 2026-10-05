@@ -81,7 +81,7 @@ async fn admit(provider: &Provider, request: &ChatRequest) -> Result<Option<Rese
     let prompt_tokens = request
         .messages
         .iter()
-        .map(|message| crate::context::estimate_tokens(&message.content) as u64)
+        .map(|message| rushdino_providers::estimate_tokens(&message.content) as u64)
         .sum();
     let spend = SpendRequest {
         reservation_id: uuid::Uuid::new_v4().to_string(),

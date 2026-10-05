@@ -1,490 +1,23 @@
 use std::{sync::Arc, time::Duration};
 
-use serde_json::json;
 use tokio::sync::oneshot;
 
 use rushdino_agent::{AssistantRunOutput, InputRequest};
-use rushdino_common::{
-    config::{CredentialsConfig, TelegramGroupResponseMode},
-    models::LOCAL_CONVERSATION_OWNER_ID,
-    AppError, Result,
-};
-use rushdino_security::{
-    taint::TaintLevel,
-    validation::{check_body_size, scan_prompt_injection},
-};
+use rushdino_common::{config::CredentialsConfig, Result};
 
 use super::{
     connection_fingerprint, pairing_storage,
-    storage::{self, InboxRecord},
+    storage::{self, InboxRecord, UpdateReceipt},
     valid_telegram_group_id as valid_group_chat_id, Admission, TelegramGateway,
 };
 
-struct RunReceivers {
-    result_rx: oneshot::Receiver<std::result::Result<AssistantRunOutput, String>>,
-    input_rx: tokio::sync::mpsc::Receiver<InputRequest>,
+pub(super) struct RunReceivers {
+    pub result_rx: oneshot::Receiver<std::result::Result<AssistantRunOutput, String>>,
+    pub input_rx: tokio::sync::mpsc::Receiver<InputRequest>,
 }
 
 impl TelegramGateway {
-    pub(super) async fn process_inbox(self: &Arc<Self>, bot_id: i64) -> Result<()> {
-        for update in storage::inbox_to_process(self.pool.as_ref(), bot_id).await? {
-            let update_active = self
-                .active_updates
-                .lock()
-                .expect("Telegram active update lock poisoned")
-                .contains(&(bot_id, update.update_id));
-            let topic_active = update.group_topic_key().is_some_and(|key| {
-                self.active_group_topics
-                    .lock()
-                    .expect("Telegram group active topic lock poisoned")
-                    .contains(&key)
-            });
-            if update_active || topic_active {
-                continue;
-            }
-            match update.state.as_str() {
-                "dispatching" => {
-                    if update.run_id.is_none() {
-                        self.recover_ambiguous(update).await?;
-                    }
-                }
-                "running" => {
-                    let Some(run_id) = update.run_id.clone() else {
-                        self.recover_ambiguous(update).await?;
-                        continue;
-                    };
-                    self.mark_active(&update);
-                    let gateway = self.clone();
-                    tokio::spawn(async move {
-                        gateway.recover_run(update, run_id).await;
-                    });
-                }
-                "received" => self.dispatch(update).await?,
-                "observing" if update.is_group() => {
-                    self.observe_group_and_finish(update, "completed", None)
-                        .await?;
-                }
-                _ => {}
-            }
-        }
-        Ok(())
-    }
-
-    async fn dispatch(self: &Arc<Self>, update: InboxRecord) -> Result<()> {
-        match self.dispatch_admission(&update).await {
-            Admission::Paused => return Ok(()),
-            Admission::Revoked => {
-                storage::finish_update_with_reason(
-                    self.pool.as_ref(),
-                    update.bot_id,
-                    update.update_id,
-                    "ignored",
-                    Some("filtered"),
-                )
-                .await?;
-                return Ok(());
-            }
-            Admission::Allowed => {}
-        }
-        if update.is_group() {
-            return self.dispatch_group(update).await;
-        }
-        if check_body_size(update.text.len()).is_err()
-            || scan_prompt_injection(&update.text).taint >= TaintLevel::Malicious
-        {
-            self.enqueue_if_allowed(
-                &update,
-                "result",
-                "I could not process that message because it did not pass the safety checks.",
-                None,
-            )
-            .await?;
-            storage::finish_update_with_reason(
-                self.pool.as_ref(),
-                update.bot_id,
-                update.update_id,
-                "failed",
-                Some("filtered"),
-            )
-            .await?;
-            return Ok(());
-        }
-        let engine = self.runtime.background_engine()?;
-        let conversation_id = self
-            .bind_conversation(&engine, update.bot_id, update.chat_id, update.user_id)
-            .await?;
-        match self.dispatch_admission(&update).await {
-            Admission::Paused => return Ok(()),
-            Admission::Revoked => {
-                storage::finish_update_with_reason(
-                    self.pool.as_ref(),
-                    update.bot_id,
-                    update.update_id,
-                    "ignored",
-                    Some("filtered"),
-                )
-                .await?;
-                return Ok(());
-            }
-            Admission::Allowed => {}
-        }
-        storage::set_update_dispatching(
-            self.pool.as_ref(),
-            update.bot_id,
-            update.update_id,
-            &conversation_id,
-            "direct",
-        )
-        .await?;
-
-        let session_id = format!("telegram:{}:{}", update.bot_id, update.update_id);
-        let input_rx = self.input_gate.register_session(&session_id).await;
-        let (run, result_rx) = match engine
-            .submit_http_run(&session_id, &conversation_id, &update.text)
-            .await
-        {
-            Ok(result) => result,
-            Err(_) => {
-                self.input_gate.unregister_session(&session_id).await;
-                self.enqueue_if_allowed(
-                    &update,
-                    "result",
-                    "The request could not be started. Check RushDino desktop for details.",
-                    None,
-                )
-                .await?;
-                storage::finish_update(
-                    self.pool.as_ref(),
-                    update.bot_id,
-                    update.update_id,
-                    "failed",
-                )
-                .await?;
-                return Ok(());
-            }
-        };
-        let feedback = self.start_feedback(&update, &run.id, true).await;
-        self.mark_active(&update);
-        if let Err(error) = storage::set_update_running(
-            self.pool.as_ref(),
-            update.bot_id,
-            update.update_id,
-            &run.id,
-        )
-        .await
-        {
-            tracing::warn!(error = %error, update_id = update.update_id, "failed to persist Telegram run receipt");
-        }
-        let gateway = self.clone();
-        let run_id = run.id.clone();
-        let run_token = self.current_token();
-        tokio::spawn(async move {
-            let _feedback = feedback;
-            gateway
-                .wait_new_run(
-                    update,
-                    run_id,
-                    session_id,
-                    engine,
-                    RunReceivers {
-                        result_rx,
-                        input_rx,
-                    },
-                    run_token,
-                )
-                .await;
-        });
-        Ok(())
-    }
-
-    async fn dispatch_group(self: &Arc<Self>, update: InboxRecord) -> Result<()> {
-        if check_body_size(update.text.len()).is_err() {
-            storage::finish_update_with_reason(
-                self.pool.as_ref(),
-                update.bot_id,
-                update.update_id,
-                "ignored",
-                Some("filtered"),
-            )
-            .await?;
-            return Ok(());
-        }
-        if scan_prompt_injection(&update.text).taint >= TaintLevel::Malicious {
-            return self
-                .observe_group_and_finish(update, "ignored", Some("filtered"))
-                .await;
-        }
-
-        let Ok((config, _)) = self.load_settings() else {
-            return Ok(());
-        };
-        let thread_id = update.message_thread_id.unwrap_or_default();
-        let proactive = !update.direct_addressed
-            && config.telegram.group_response_mode == TelegramGroupResponseMode::Selective
-            && !storage::group_cooldown_active(
-                self.pool.as_ref(),
-                update.bot_id,
-                update.chat_id,
-                thread_id,
-                config.telegram.group_cooldown_secs,
-            )
-            .await?;
-        if !update.direct_addressed && !proactive {
-            let response_reason =
-                if config.telegram.group_response_mode == TelegramGroupResponseMode::MentionsOnly {
-                    "mentions_only"
-                } else {
-                    "cooldown"
-                };
-            return self
-                .observe_group_and_finish(update, "completed", Some(response_reason))
-                .await;
-        }
-
-        let response_reason = if update.direct_addressed {
-            "direct"
-        } else {
-            "proactive"
-        };
-
-        let engine = self.runtime.background_engine()?;
-        let conversation_id = self.bind_group_conversation(&engine, &update).await?;
-        match self.dispatch_admission(&update).await {
-            Admission::Paused => return Ok(()),
-            Admission::Revoked => {
-                storage::finish_update_with_reason(
-                    self.pool.as_ref(),
-                    update.bot_id,
-                    update.update_id,
-                    "ignored",
-                    Some("filtered"),
-                )
-                .await?;
-                return Ok(());
-            }
-            Admission::Allowed => {}
-        }
-        storage::set_update_dispatching(
-            self.pool.as_ref(),
-            update.bot_id,
-            update.update_id,
-            &conversation_id,
-            response_reason,
-        )
-        .await?;
-
-        let session_id = format!("telegram:{}:{}", update.bot_id, update.update_id);
-        let input_rx = self.input_gate.register_session(&session_id).await;
-        let user_input = group_user_input(&update);
-        let (run, result_rx) = match engine
-            .submit_http_run(&session_id, &conversation_id, &user_input)
-            .await
-        {
-            Ok(result) => result,
-            Err(_) => {
-                self.input_gate.unregister_session(&session_id).await;
-                storage::finish_update(
-                    self.pool.as_ref(),
-                    update.bot_id,
-                    update.update_id,
-                    "failed",
-                )
-                .await?;
-                return Ok(());
-            }
-        };
-        let feedback = self.start_feedback(&update, &run.id, true).await;
-        self.mark_active(&update);
-        if let Err(error) = storage::set_update_running(
-            self.pool.as_ref(),
-            update.bot_id,
-            update.update_id,
-            &run.id,
-        )
-        .await
-        {
-            tracing::warn!(error = %error, update_id = update.update_id, "failed to persist Telegram run receipt");
-        }
-        let gateway = self.clone();
-        let run_id = run.id.clone();
-        let run_token = self.current_token();
-        tokio::spawn(async move {
-            let _feedback = feedback;
-            gateway
-                .wait_new_run(
-                    update,
-                    run_id,
-                    session_id,
-                    engine,
-                    RunReceivers {
-                        result_rx,
-                        input_rx,
-                    },
-                    run_token,
-                )
-                .await;
-        });
-        Ok(())
-    }
-
-    async fn observe_group_and_finish(
-        &self,
-        update: InboxRecord,
-        final_state: &str,
-        response_reason: Option<&str>,
-    ) -> Result<()> {
-        match self.dispatch_admission(&update).await {
-            Admission::Paused => return Ok(()),
-            Admission::Revoked => {
-                storage::finish_update_with_reason(
-                    self.pool.as_ref(),
-                    update.bot_id,
-                    update.update_id,
-                    "ignored",
-                    Some("filtered"),
-                )
-                .await?;
-                return Ok(());
-            }
-            Admission::Allowed => {}
-        }
-        let engine = self.runtime.background_engine()?;
-        let conversation_id = self.bind_group_conversation(&engine, &update).await?;
-        match self.dispatch_admission(&update).await {
-            Admission::Paused => return Ok(()),
-            Admission::Revoked => {
-                storage::finish_update_with_reason(
-                    self.pool.as_ref(),
-                    update.bot_id,
-                    update.update_id,
-                    "ignored",
-                    Some("filtered"),
-                )
-                .await?;
-                return Ok(());
-            }
-            Admission::Allowed => {}
-        }
-        storage::set_update_observing(
-            self.pool.as_ref(),
-            update.bot_id,
-            update.update_id,
-            &conversation_id,
-            response_reason,
-        )
-        .await?;
-        let user_input = group_user_input(&update);
-        let message_id = format!(
-            "telegram-observation:{}:{}",
-            update.bot_id, update.update_id
-        );
-        engine
-            .observe_telegram_group_message(&conversation_id, &user_input, &message_id)
-            .await?;
-        storage::finish_update(
-            self.pool.as_ref(),
-            update.bot_id,
-            update.update_id,
-            final_state,
-        )
-        .await?;
-        Ok(())
-    }
-
-    async fn bind_group_conversation(
-        &self,
-        engine: &rushdino_agent::AgentEngine,
-        update: &InboxRecord,
-    ) -> Result<String> {
-        let thread_id = update.message_thread_id.unwrap_or_default();
-        if let Some((conversation_id, _)) = storage::find_group_binding(
-            self.pool.as_ref(),
-            update.bot_id,
-            update.chat_id,
-            thread_id,
-        )
-        .await?
-        {
-            let conversation = engine
-                .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &conversation_id)
-                .await?;
-            if conversation.source != "telegram" {
-                return Err(AppError::Validation(
-                    "Telegram group binding points to a non-Telegram conversation".to_owned(),
-                ));
-            }
-            return Ok(conversation_id);
-        }
-
-        let group_title = update
-            .chat_title
-            .as_deref()
-            .filter(|title| !title.trim().is_empty())
-            .unwrap_or("Telegram group");
-        let title = if thread_id == 0 {
-            format!("Telegram · {group_title}")
-        } else {
-            format!("Telegram · {group_title} · topic {thread_id}")
-        };
-        let conversation = engine
-            .create_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, "telegram", &title)
-            .await?;
-        storage::insert_group_binding(
-            self.pool.as_ref(),
-            update.bot_id,
-            update.chat_id,
-            thread_id,
-            &conversation.id,
-            &title,
-        )
-        .await
-    }
-
-    async fn bind_conversation(
-        &self,
-        engine: &rushdino_agent::AgentEngine,
-        bot_id: i64,
-        chat_id: i64,
-        user_id: i64,
-    ) -> Result<String> {
-        if let Some((bound_user, conversation_id)) =
-            storage::find_binding(self.pool.as_ref(), bot_id, chat_id).await?
-        {
-            if bound_user != user_id {
-                return Err(AppError::Validation(
-                    "Telegram chat identity does not match its saved binding".to_owned(),
-                ));
-            }
-            let conversation = engine
-                .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &conversation_id)
-                .await?;
-            if conversation.source != "telegram" {
-                return Err(AppError::Validation(
-                    "Telegram binding points to a non-Telegram conversation".to_owned(),
-                ));
-            }
-            return Ok(conversation_id);
-        }
-
-        let conversation = engine
-            .create_owned_conversation(
-                LOCAL_CONVERSATION_OWNER_ID,
-                "telegram",
-                &format!("Telegram chat {chat_id}"),
-            )
-            .await?;
-        storage::insert_binding(
-            self.pool.as_ref(),
-            bot_id,
-            chat_id,
-            user_id,
-            &conversation.id,
-        )
-        .await?;
-        Ok(conversation.id)
-    }
-
-    async fn wait_new_run(
+    pub(super) async fn wait_new_run(
         self: Arc<Self>,
         update: InboxRecord,
         run_id: String,
@@ -567,23 +100,18 @@ impl TelegramGateway {
         if update.is_group()
             && (response.trim().is_empty() || response.trim() == "[TELEGRAM_SILENT]")
         {
-            if let Err(error) = storage::finish_update_with_reason(
-                self.pool.as_ref(),
-                update.bot_id,
-                update.update_id,
-                state,
-                Some("silent"),
-            )
-            .await
+            if let Err(error) = UpdateReceipt::new(self.pool.as_ref(), update)
+                .finish_with_reason(state, Some("silent"))
+                .await
             {
                 tracing::warn!(error = %error, update_id = update.update_id, "failed to finish silent Telegram group run");
             }
             return;
         }
         if update.is_group() && state == "failed" && !update.direct_addressed {
-            if let Err(error) =
-                storage::finish_update(self.pool.as_ref(), update.bot_id, update.update_id, state)
-                    .await
+            if let Err(error) = UpdateReceipt::new(self.pool.as_ref(), update)
+                .finish(state)
+                .await
             {
                 tracing::warn!(error = %error, update_id = update.update_id, "failed to finish failed Telegram group run");
             }
@@ -606,14 +134,15 @@ impl TelegramGateway {
             tracing::warn!(error = %error, update_id = update.update_id, "failed to queue Telegram run result");
             return;
         }
-        if let Err(error) =
-            storage::finish_update(self.pool.as_ref(), update.bot_id, update.update_id, state).await
+        if let Err(error) = UpdateReceipt::new(self.pool.as_ref(), update)
+            .finish(state)
+            .await
         {
             tracing::warn!(error = %error, update_id = update.update_id, "failed to finish Telegram inbox record");
         }
     }
 
-    async fn recover_run(self: Arc<Self>, update: InboxRecord, run_id: String) {
+    pub(super) async fn recover_run(self: Arc<Self>, update: InboxRecord, run_id: String) {
         let Some(engine) = self.runtime.engine_opt() else {
             self.clear_active(&update);
             return;
@@ -626,13 +155,9 @@ impl TelegramGateway {
                     self.clear_active(&update);
                     return;
                 }
-                if let Err(error) = storage::finish_update(
-                    self.pool.as_ref(),
-                    update.bot_id,
-                    update.update_id,
-                    "ambiguous",
-                )
-                .await
+                if let Err(error) = UpdateReceipt::new(self.pool.as_ref(), &update)
+                    .finish("ambiguous")
+                    .await
                 {
                     tracing::warn!(error = %error, update_id = update.update_id, "failed to mark missing Telegram runtime receipt");
                 }
@@ -678,17 +203,13 @@ impl TelegramGateway {
         self.clear_active(&update);
     }
 
-    async fn recover_ambiguous(&self, update: InboxRecord) -> Result<()> {
+    pub(super) async fn recover_ambiguous(&self, update: InboxRecord) -> Result<()> {
         if !update.is_group() {
             self.notify_ambiguous(&update).await?;
         }
-        storage::finish_update(
-            self.pool.as_ref(),
-            update.bot_id,
-            update.update_id,
-            "ambiguous",
-        )
-        .await?;
+        UpdateReceipt::new(self.pool.as_ref(), &update)
+            .finish("ambiguous")
+            .await?;
         Ok(())
     }
 
@@ -702,7 +223,7 @@ impl TelegramGateway {
             .await
     }
 
-    async fn enqueue_if_allowed(
+    pub(super) async fn enqueue_if_allowed(
         &self,
         update: &InboxRecord,
         kind: &str,
@@ -845,13 +366,13 @@ impl TelegramGateway {
         .await
     }
 
-    fn current_token(&self) -> Option<String> {
+    pub(super) fn current_token(&self) -> Option<String> {
         CredentialsConfig::load_from_path(&self.credentials_path)
             .ok()
             .and_then(|credentials| credentials.with_env_fallbacks().telegram_bot_token)
     }
 
-    fn mark_active(&self, update: &InboxRecord) {
+    pub(super) fn mark_active(&self, update: &InboxRecord) {
         self.active_updates
             .lock()
             .expect("Telegram active update lock poisoned")
@@ -876,32 +397,4 @@ impl TelegramGateway {
                 .remove(&key);
         }
     }
-}
-
-fn group_user_input(update: &InboxRecord) -> String {
-    json!({
-        "chat": {
-            "id": update.chat_id,
-            "title": update.chat_title,
-            "type": update.chat_type,
-            "thread_id": update.message_thread_id,
-        },
-        "sender": {
-            "id": update.user_id,
-            "name": update.author_display_name,
-            "username": update.author_username,
-        },
-        "message_id": update.message_id,
-        "date": update.message_date,
-        "direct_addressed": update.direct_addressed,
-        "reply_to": update.reply_to_message_id.map(|message_id| json!({
-            "message_id": message_id,
-            "sender_id": update.reply_to_author_id,
-            "sender_name": update.reply_to_author_display_name,
-            "sender_username": update.reply_to_author_username,
-            "text": update.reply_to_text,
-        })),
-        "text": update.text,
-    })
-    .to_string()
 }

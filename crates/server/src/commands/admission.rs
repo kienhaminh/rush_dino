@@ -196,13 +196,10 @@ impl CommandService {
             return Ok(receipt);
         }
 
-        let project_exists: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)")
-                .bind(&args.project_id)
-                .fetch_one(pool)
-                .await
-                .map_err(internal)?;
-        if !project_exists {
+        if !crate::routes::projects::project_exists(pool, &args.project_id)
+            .await
+            .map_err(internal)?
+        {
             return Err(CommandError::new(
                 ErrorCode::ProjectMismatch,
                 "the requested Project does not exist",

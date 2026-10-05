@@ -1,49 +1,60 @@
-use std::collections::VecDeque;
-
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use serde_json::{json, Value};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    process::{ChildStdin, ChildStdout},
-};
+use serde_json::Value;
+use tokio::process::{ChildStdin, ChildStdout};
 
+use crate::codex_app_server::Dialect;
 use rushdino_common::{
     provider_failure::{ProviderErrorKind, ProviderFailure},
     AppError, Result,
 };
 
-const MAX_JSON_LINE_BYTES: usize = 64 * 1024 * 1024;
-const MAX_BUFFERED_NOTIFICATIONS: usize = 1024;
 const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_IMAGE_DIMENSION: u32 = 32_768;
 const MAX_IMAGE_PIXELS: u64 = 100_000_000;
 
-pub(super) struct Client {
-    stdin: ChildStdin,
-    stdout: Lines,
-    next_id: u64,
-    notifications: VecDeque<(Value, usize)>,
-    notification_bytes: usize,
+struct Images;
+
+impl Dialect for Images {
+    const MAX_LINE_BYTES: usize = 64 * 1024 * 1024;
+    const MAX_QUEUED_MESSAGES: usize = 1024;
+    const MAX_QUEUED_BYTES: usize = 64 * 1024 * 1024;
+    const QUEUED: &'static [&'static str] =
+        &["item/completed", "item/started", "turn/completed", "error"];
+    const ANSWERS_REQUESTS: bool = false;
+
+    fn failed() -> AppError {
+        failed()
+    }
+    fn request_error(request: &Value) -> AppError {
+        if is_auth_refresh_request(request) {
+            reconnect()
+        } else {
+            failed()
+        }
+    }
+    fn response_error(error: &Value) -> AppError {
+        if is_unauthorized(error) {
+            reconnect()
+        } else {
+            failed()
+        }
+    }
 }
+
+pub(super) struct Client(crate::codex_app_server::Client<Images>);
 
 impl Client {
     pub(super) fn new(stdin: ChildStdin, stdout: ChildStdout) -> Self {
-        Self {
-            stdin,
-            stdout: Lines::new(stdout),
-            next_id: 1,
-            notifications: VecDeque::new(),
-            notification_bytes: 0,
-        }
+        Self(crate::codex_app_server::Client::new(stdin, stdout))
     }
 
     pub(super) async fn notify(&mut self, method: &str, params: Value) -> Result<()> {
-        self.write(json!({"method": method, "params": params}))
-            .await
+        self.0.notify(method, params).await
     }
 
     pub(super) async fn request(&mut self, method: &str, params: Value) -> Result<Value> {
-        self.request_inner(method, params)
+        self.0
+            .request(method, params)
             .await
             .map_err(|error| match error {
                 AppError::ProviderFailed(mut failure) => {
@@ -54,54 +65,10 @@ impl Client {
             })
     }
 
-    async fn request_inner(&mut self, method: &str, params: Value) -> Result<Value> {
-        let id = self.next_id;
-        self.next_id = self.next_id.checked_add(1).ok_or_else(failed)?;
-        self.write(json!({"id": id, "method": method, "params": params}))
-            .await?;
-
-        loop {
-            let message = self.stdout.next().await?.ok_or_else(failed)?;
-            if message.get("method").and_then(Value::as_str).is_some() {
-                if message.get("id").is_some() {
-                    return Err(if is_auth_refresh_request(&message) {
-                        reconnect()
-                    } else {
-                        failed()
-                    });
-                }
-                self.buffer_notification(message)?;
-                continue;
-            }
-
-            let Some(response_id) = message.get("id") else {
-                return Err(failed());
-            };
-            if response_id != id {
-                return Err(failed());
-            }
-            if message.get("error").is_some() {
-                return Err(if is_unauthorized(&message["error"]) {
-                    reconnect()
-                } else {
-                    failed()
-                });
-            }
-            return message.get("result").cloned().ok_or_else(failed);
-        }
-    }
-
     pub(super) async fn image_result(&mut self, thread_id: &str, turn_id: &str) -> Result<Vec<u8>> {
         let mut image: Option<String> = None;
         loop {
-            let message = self.next_notification().await?.ok_or_else(failed)?;
-            if message.get("id").is_some() {
-                return if is_auth_refresh_request(&message) {
-                    Err(reconnect())
-                } else {
-                    Err(failed())
-                };
-            }
+            let message = self.0.next_notification().await?;
             let Some(method) = message.get("method").and_then(Value::as_str) else {
                 return Err(failed());
             };
@@ -191,100 +158,6 @@ impl Client {
                 _ => {}
             }
         }
-    }
-
-    async fn write(&mut self, value: Value) -> Result<()> {
-        let mut line = serde_json::to_vec(&value).map_err(|_| failed())?;
-        if line.len() > MAX_JSON_LINE_BYTES {
-            return Err(failed());
-        }
-        line.push(b'\n');
-        self.stdin.write_all(&line).await.map_err(|_| failed())?;
-        self.stdin.flush().await.map_err(|_| failed())
-    }
-}
-
-struct Lines {
-    stdout: ChildStdout,
-    pending: Vec<u8>,
-    scanned: usize,
-}
-
-impl Lines {
-    fn new(stdout: ChildStdout) -> Self {
-        Self {
-            stdout,
-            pending: Vec::new(),
-            scanned: 0,
-        }
-    }
-
-    async fn next(&mut self) -> Result<Option<Value>> {
-        let mut chunk = [0; 16 * 1024];
-        loop {
-            if let Some(end) = self.pending[self.scanned..]
-                .iter()
-                .position(|byte| *byte == b'\n')
-                .map(|end| end + self.scanned)
-            {
-                if end > MAX_JSON_LINE_BYTES {
-                    return Err(failed());
-                }
-                let mut line: Vec<u8> = self.pending.drain(..=end).collect();
-                self.scanned = 0;
-                line.pop();
-                if line.is_empty() {
-                    return Err(failed());
-                }
-                return serde_json::from_slice(&line)
-                    .map(Some)
-                    .map_err(|_| failed());
-            }
-            if self.pending.len() > MAX_JSON_LINE_BYTES {
-                return Err(failed());
-            }
-            let read = self.stdout.read(&mut chunk).await.map_err(|_| failed())?;
-            if read == 0 {
-                return if self.pending.is_empty() {
-                    Ok(None)
-                } else {
-                    Err(failed())
-                };
-            }
-            let previous_len = self.pending.len();
-            self.pending.extend_from_slice(&chunk[..read]);
-            self.scanned = previous_len;
-        }
-    }
-}
-
-impl Client {
-    fn buffer_notification(&mut self, message: Value) -> Result<()> {
-        let method = message["method"].as_str().ok_or_else(failed)?;
-        if !matches!(
-            method,
-            "item/completed" | "item/started" | "turn/completed" | "error"
-        ) {
-            return Ok(());
-        }
-        let size = serde_json::to_vec(&message).map_err(|_| failed())?.len();
-        if size > MAX_JSON_LINE_BYTES
-            || self.notifications.len() >= MAX_BUFFERED_NOTIFICATIONS
-            || self.notification_bytes.saturating_add(size) > MAX_JSON_LINE_BYTES
-        {
-            return Err(failed());
-        }
-        self.notification_bytes += size;
-        self.notifications.push_back((message, size));
-        Ok(())
-    }
-
-    async fn next_notification(&mut self) -> Result<Option<Value>> {
-        if let Some((message, size)) = self.notifications.pop_front() {
-            self.notification_bytes = self.notification_bytes.saturating_sub(size);
-            return Ok(Some(message));
-        }
-        self.stdout.next().await
     }
 }
 

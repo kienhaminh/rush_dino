@@ -1,5 +1,6 @@
 mod client;
 mod delivery;
+mod dispatch;
 mod feedback;
 pub(crate) mod metrics;
 pub(crate) mod pairing;

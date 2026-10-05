@@ -21,13 +21,7 @@ pub struct DecisionRequest {
 
 async fn store(state: &AppState, project: &str) -> Result<SpecStore> {
     let pool = state.pool();
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)")
-        .bind(project)
-        .fetch_one(pool.as_ref())
-        .await?;
-    if !exists {
-        return Err(AppError::NotFound(format!("project {project} not found")));
-    }
+    super::projects::ensure_project(pool.as_ref(), project).await?;
     Ok(SpecStore::new(
         pool.as_ref().clone(),
         state.config().data_dir.clone(),

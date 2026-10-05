@@ -103,11 +103,19 @@ impl AnthropicProvider {
             .map_err(|e| AppError::Provider(format!("anthropic parse error: {e}")))?;
 
         let mut content = String::new();
+        let mut thinking: Option<String> = None;
         let mut tool_calls = Vec::new();
         if let Some(arr) = payload.get("content").and_then(Value::as_array) {
             for item in arr {
                 if item.get("type").and_then(Value::as_str) == Some("text") {
                     content.push_str(item.get("text").and_then(Value::as_str).unwrap_or_default());
+                }
+                if item.get("type").and_then(Value::as_str) == Some("thinking") {
+                    thinking.get_or_insert_default().push_str(
+                        item.get("thinking")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default(),
+                    );
                 }
                 if item.get("type").and_then(Value::as_str) == Some("tool_use") {
                     tool_calls.push(ToolCall {
@@ -142,6 +150,7 @@ impl AnthropicProvider {
                 .to_owned(),
             total_ms,
             ttft_ms: None,
+            thinking,
         })
     }
 
@@ -269,35 +278,13 @@ impl AnthropicProvider {
                                 if ttft_ms.is_none() {
                                     ttft_ms = Some(call_start.elapsed().as_millis() as i64);
                                 }
-                                let _ = tx
-                                    .send(ChatChunk {
-                                        delta: text.to_owned(),
-                                        tool_calls: Vec::new(),
-                                        done: false,
-                                        usage: None,
-                                        thinking_delta: None,
-                                        total_ms: None,
-                                        ttft_ms: None,
-                                        error: None,
-                                    })
-                                    .await;
+                                let _ = tx.send(ChatChunk::text(text.to_owned())).await;
                             }
                             // Thinking delta (extended thinking)
                             if let Some(thinking) =
                                 value.pointer("/delta/thinking").and_then(Value::as_str)
                             {
-                                let _ = tx
-                                    .send(ChatChunk {
-                                        delta: String::new(),
-                                        tool_calls: Vec::new(),
-                                        done: false,
-                                        usage: None,
-                                        thinking_delta: Some(thinking.to_owned()),
-                                        total_ms: None,
-                                        ttft_ms: None,
-                                        error: None,
-                                    })
-                                    .await;
+                                let _ = tx.send(ChatChunk::thinking(thinking.to_owned())).await;
                             }
                             // Tool input delta — append partial JSON string
                             if let Some(partial) =
@@ -328,18 +315,7 @@ impl AnthropicProvider {
                             // Emit accumulated tool calls once the message is finishing.
                             if !pending_tools.is_empty() {
                                 let calls = std::mem::take(&mut pending_tools);
-                                let _ = tx
-                                    .send(ChatChunk {
-                                        delta: String::new(),
-                                        tool_calls: calls,
-                                        done: false,
-                                        usage: None,
-                                        thinking_delta: None,
-                                        total_ms: None,
-                                        ttft_ms: None,
-                                        error: None,
-                                    })
-                                    .await;
+                                let _ = tx.send(ChatChunk::calls(calls)).await;
                             }
                         }
                         _ => {}
@@ -349,18 +325,7 @@ impl AnthropicProvider {
 
             // Flush any remaining tool calls in case message_delta was not received.
             if !pending_tools.is_empty() {
-                let _ = tx
-                    .send(ChatChunk {
-                        delta: String::new(),
-                        tool_calls: pending_tools,
-                        done: false,
-                        usage: None,
-                        thinking_delta: None,
-                        total_ms: None,
-                        ttft_ms: None,
-                        error: None,
-                    })
-                    .await;
+                let _ = tx.send(ChatChunk::calls(pending_tools)).await;
             }
 
             let final_usage = if input_tokens > 0 || output_tokens > 0 {
@@ -378,14 +343,10 @@ impl AnthropicProvider {
 
             let _ = tx
                 .send(ChatChunk {
-                    delta: String::new(),
-                    tool_calls: Vec::new(),
-                    done: true,
                     usage: final_usage,
-                    thinking_delta: None,
                     total_ms: Some(call_start.elapsed().as_millis() as i64),
                     ttft_ms,
-                    error: None,
+                    ..ChatChunk::end()
                 })
                 .await;
         });
@@ -419,10 +380,6 @@ fn sanitize_surrogates(s: &str) -> String {
             !(0xD800..=0xDFFF).contains(&code)
         })
         .collect()
-}
-
-fn estimate_tokens(s: &str) -> usize {
-    (s.chars().count() / 4).max(1)
 }
 
 fn to_anthropic_body(request: ChatRequest, model: String, stream: bool, is_oauth: bool) -> Value {
@@ -483,7 +440,7 @@ fn to_anthropic_body(request: ChatRequest, model: String, stream: bool, is_oauth
         } else {
             format!("{pending}\n\n{layer}")
         };
-        if estimate_tokens(&combined) >= min_cacheable {
+        if crate::estimate_tokens(&combined) >= min_cacheable {
             merged_layers.push(combined);
             pending.clear();
         } else {
@@ -496,7 +453,7 @@ fn to_anthropic_body(request: ChatRequest, model: String, stream: bool, is_oauth
 
     let breakpoint_idx = merged_layers
         .iter()
-        .rposition(|l| estimate_tokens(l) >= min_cacheable)
+        .rposition(|l| crate::estimate_tokens(l) >= min_cacheable)
         .or_else(|| {
             if system_has_breakpoint && !merged_layers.is_empty() {
                 Some(merged_layers.len() - 1)

@@ -449,98 +449,95 @@ pub(super) async fn group_cooldown_active(
         < Duration::seconds(cooldown_secs.min(i64::MAX as u64) as i64))
 }
 
-pub(super) async fn set_update_dispatching(
-    pool: &SqlitePool,
+/// The stored state of one inbox update.
+pub(super) struct UpdateReceipt<'a> {
+    pool: &'a SqlitePool,
     bot_id: i64,
     update_id: i64,
-    conversation_id: &str,
-    response_reason: &str,
-) -> Result<()> {
-    sqlx::query(
-        "UPDATE telegram_updates SET state='dispatching', conversation_id=?3, updated_at=?4, \
-         dispatched_at=?4, response_reason=?5 \
-         WHERE bot_id=?1 AND update_id=?2 AND state='received'",
-    )
-    .bind(bot_id)
-    .bind(update_id)
-    .bind(conversation_id)
-    .bind(Utc::now().to_rfc3339())
-    .bind(response_reason)
-    .execute(pool)
-    .await?;
-    Ok(())
 }
 
-pub(super) async fn set_update_observing(
-    pool: &SqlitePool,
-    bot_id: i64,
-    update_id: i64,
-    conversation_id: &str,
-    response_reason: Option<&str>,
-) -> Result<()> {
-    sqlx::query(
-        "UPDATE telegram_updates SET state='observing', conversation_id=?3, updated_at=?4, \
-         response_reason=COALESCE(response_reason, ?5) \
-         WHERE bot_id=?1 AND update_id=?2 AND state IN ('received','observing')",
-    )
-    .bind(bot_id)
-    .bind(update_id)
-    .bind(conversation_id)
-    .bind(Utc::now().to_rfc3339())
-    .bind(response_reason)
-    .execute(pool)
-    .await?;
-    Ok(())
-}
+impl<'a> UpdateReceipt<'a> {
+    pub fn new(pool: &'a SqlitePool, update: &InboxRecord) -> Self {
+        Self {
+            pool,
+            bot_id: update.bot_id,
+            update_id: update.update_id,
+        }
+    }
 
-pub(super) async fn set_update_running(
-    pool: &SqlitePool,
-    bot_id: i64,
-    update_id: i64,
-    run_id: &str,
-) -> Result<()> {
-    sqlx::query(
-        "UPDATE telegram_updates SET state='running', run_id=?3, updated_at=?4 \
-         WHERE bot_id=?1 AND update_id=?2 AND state='dispatching'",
-    )
-    .bind(bot_id)
-    .bind(update_id)
-    .bind(run_id)
-    .bind(Utc::now().to_rfc3339())
-    .execute(pool)
-    .await?;
-    Ok(())
-}
+    pub async fn dispatching(&self, conversation_id: &str, response_reason: &str) -> Result<()> {
+        sqlx::query(
+            "UPDATE telegram_updates SET state='dispatching', conversation_id=?3, updated_at=?4, \
+             dispatched_at=?4, response_reason=?5 \
+             WHERE bot_id=?1 AND update_id=?2 AND state='received'",
+        )
+        .bind(self.bot_id)
+        .bind(self.update_id)
+        .bind(conversation_id)
+        .bind(Utc::now().to_rfc3339())
+        .bind(response_reason)
+        .execute(self.pool)
+        .await?;
+        Ok(())
+    }
 
-pub(super) async fn finish_update(
-    pool: &SqlitePool,
-    bot_id: i64,
-    update_id: i64,
-    state: &str,
-) -> Result<()> {
-    finish_update_with_reason(pool, bot_id, update_id, state, None).await
-}
+    pub async fn observing(
+        &self,
+        conversation_id: &str,
+        response_reason: Option<&str>,
+    ) -> Result<()> {
+        sqlx::query(
+            "UPDATE telegram_updates SET state='observing', conversation_id=?3, updated_at=?4, \
+             response_reason=COALESCE(response_reason, ?5) \
+             WHERE bot_id=?1 AND update_id=?2 AND state IN ('received','observing')",
+        )
+        .bind(self.bot_id)
+        .bind(self.update_id)
+        .bind(conversation_id)
+        .bind(Utc::now().to_rfc3339())
+        .bind(response_reason)
+        .execute(self.pool)
+        .await?;
+        Ok(())
+    }
 
-pub(super) async fn finish_update_with_reason(
-    pool: &SqlitePool,
-    bot_id: i64,
-    update_id: i64,
-    state: &str,
-    response_reason: Option<&str>,
-) -> Result<()> {
-    sqlx::query(
-        "UPDATE telegram_updates SET state=?3, updated_at=?4, completed_at=?4, \
-         response_reason=COALESCE(?5, response_reason) \
-         WHERE bot_id=?1 AND update_id=?2 AND state<>?3",
-    )
-    .bind(bot_id)
-    .bind(update_id)
-    .bind(state)
-    .bind(Utc::now().to_rfc3339())
-    .bind(response_reason)
-    .execute(pool)
-    .await?;
-    Ok(())
+    pub async fn running(&self, run_id: &str) -> Result<()> {
+        sqlx::query(
+            "UPDATE telegram_updates SET state='running', run_id=?3, updated_at=?4 \
+             WHERE bot_id=?1 AND update_id=?2 AND state='dispatching'",
+        )
+        .bind(self.bot_id)
+        .bind(self.update_id)
+        .bind(run_id)
+        .bind(Utc::now().to_rfc3339())
+        .execute(self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn finish(&self, state: &str) -> Result<()> {
+        self.finish_with_reason(state, None).await
+    }
+
+    pub async fn finish_with_reason(
+        &self,
+        state: &str,
+        response_reason: Option<&str>,
+    ) -> Result<()> {
+        sqlx::query(
+            "UPDATE telegram_updates SET state=?3, updated_at=?4, completed_at=?4, \
+             response_reason=COALESCE(?5, response_reason) \
+             WHERE bot_id=?1 AND update_id=?2 AND state<>?3",
+        )
+        .bind(self.bot_id)
+        .bind(self.update_id)
+        .bind(state)
+        .bind(Utc::now().to_rfc3339())
+        .bind(response_reason)
+        .execute(self.pool)
+        .await?;
+        Ok(())
+    }
 }
 
 pub(super) async fn enqueue_text(pool: &SqlitePool, entry: OutboxEntry<'_>) -> Result<()> {

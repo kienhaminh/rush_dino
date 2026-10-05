@@ -34,7 +34,8 @@ pub(crate) async fn available(config_path: &Path, credentials_path: &Path) -> Re
     }
     let config = AppConfig::load_from_path(config_path)?;
     let source = CodexOAuthSource::new(config_path.to_path_buf(), credentials_path.to_path_buf());
-    if !source.has_connected_profile("dictation")? || !Path::new("/usr/bin/sandbox-exec").is_file()
+    if !source.has_connected_profile("dictation")?
+        || !Path::new(rushdino_security::confinement::SANDBOX_EXEC).is_file()
     {
         return Ok(false);
     }

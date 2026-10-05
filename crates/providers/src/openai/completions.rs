@@ -11,7 +11,7 @@ use reqwest::Client;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use rushdino_common::{models::ToolCall, AppError, ProviderFailure, Result};
+use rushdino_common::{models::ToolCall, ProviderFailure, Result};
 
 use crate::types::{ChatChunk, ChatRequest, ChatResponse, ToolDefinition, Usage};
 
@@ -401,36 +401,8 @@ impl CompletionsProvider {
             reasoning_effort,
             ..Default::default()
         };
-        let mut rx = self.stream_chat(request, stream_opts).await?;
-        let mut content = String::new();
-        let mut tool_calls = Vec::new();
-        let mut usage = None;
-        let mut ttft_ms = None;
-        let mut total_ms = None;
-
-        while let Some(chunk) = rx.recv().await {
-            if let Some(error) = chunk.error {
-                return Err(AppError::ProviderFailed(error));
-            }
-            content.push_str(&chunk.delta);
-            tool_calls.extend(chunk.tool_calls);
-            if chunk.done {
-                usage = chunk.usage;
-                ttft_ms = chunk.ttft_ms;
-                total_ms = chunk.total_ms;
-                break;
-            }
-        }
-
-        Ok(ChatResponse {
-            content,
-            tool_calls,
-            rich_content: None,
-            usage,
-            finish_reason: "stop".to_owned(),
-            ttft_ms,
-            total_ms,
-        })
+        let rx = self.stream_chat(request, stream_opts).await?;
+        ChatResponse::collect(rx).await
     }
 
     pub async fn stream_chat(
@@ -627,14 +599,10 @@ impl CompletionsProvider {
                     if data == "[DONE]" {
                         let _ = tx
                             .send(ChatChunk {
-                                delta: String::new(),
-                                tool_calls: vec![],
-                                done: true,
                                 usage: pending_usage,
-                                thinking_delta: None,
                                 total_ms: Some(call_start.elapsed().as_millis() as i64),
                                 ttft_ms,
-                                error: None,
+                                ..ChatChunk::end()
                             })
                             .await;
                         return;
@@ -781,13 +749,7 @@ impl CompletionsProvider {
                         let _ = tx
                             .send(ChatChunk {
                                 delta: delta_text,
-                                tool_calls: finished_tool_calls,
-                                done: false,
-                                usage: None,
-                                thinking_delta: None,
-                                total_ms: None,
-                                ttft_ms: None,
-                                error: None,
+                                ..ChatChunk::calls(finished_tool_calls)
                             })
                             .await;
                     }
@@ -805,14 +767,10 @@ impl CompletionsProvider {
             }
             let _ = tx
                 .send(ChatChunk {
-                    delta: String::new(),
-                    tool_calls: vec![],
-                    done: true,
                     usage: pending_usage,
-                    thinking_delta: None,
                     total_ms: Some(call_start.elapsed().as_millis() as i64),
                     ttft_ms,
-                    error: None,
+                    ..ChatChunk::end()
                 })
                 .await;
         });

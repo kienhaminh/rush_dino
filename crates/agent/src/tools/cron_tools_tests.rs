@@ -164,12 +164,16 @@ async fn invoke(
 
 #[tokio::test]
 async fn broker_rejection_settles_the_receipt() {
-    let (manager, _, ctx) = setup().await;
+    let (manager, pool, ctx) = setup().await;
     let broker = Arc::new(MockBroker {
         reject_start: true,
         ..Default::default()
     });
-    let tool = cron_manage_tool(manager.clone(), ctx, broker);
+    let auto_pause = Arc::new(crate::safety::AutoPause::new(
+        pool.as_ref().clone(),
+        rushdino_common::config::LimitsConfig::default().consecutive_failures_before_pause,
+    ));
+    let tool = cron_manage_tool(manager.clone(), auto_pause, ctx, broker);
     let job_id = add_plan_job(&manager).await;
 
     let error = invoke(

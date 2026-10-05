@@ -55,6 +55,10 @@ impl AutoPause {
         }
     }
 
+    pub fn threshold(&self) -> u32 {
+        self.threshold.load(Ordering::Relaxed)
+    }
+
     /// Zero disables auto-pause.
     pub fn set_threshold(&self, threshold: u32) {
         self.threshold.store(threshold, Ordering::Relaxed);
