@@ -10,6 +10,7 @@ mod contained_process;
 mod desktop_traces;
 mod execution_recovery;
 mod kill_switch_cli;
+mod legacy_config;
 mod machine_health;
 mod process_sessions;
 mod project_files;

@@ -19,7 +19,8 @@ impl AppConfig {
         Ok(Figment::from(Serialized::defaults(Self::default()))
             .merge(Toml::file(path))
             .merge(Env::prefixed("RUSHDINO_").split("__"))
-            .extract()?)
+            .extract()
+            .map_err(|error| with_recovery_hint(error, path))?)
     }
 
     pub fn save_to_path(&self, path: &Path) -> Result<()> {
@@ -33,4 +34,21 @@ impl AppConfig {
         fs::rename(&tmp_path, path)?;
         Ok(())
     }
+}
+
+fn with_recovery_hint(error: figment::Error, path: &Path) -> figment::Error {
+    let from_file = matches!(
+        error
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.source.as_ref()),
+        Some(figment::Source::File(_))
+    );
+    if !from_file {
+        return error;
+    }
+    figment::Error::from(format!(
+        "{error}. Fix {} by hand, or move it aside and run `rushdino init` to write a fresh one",
+        path.display()
+    ))
 }
