@@ -285,10 +285,6 @@ fn mock_config(home: &Path, kind: Provider, base_url: String) -> (AppConfig, Cre
         default_model: MODEL.to_owned(),
         base_url: Some(base_url),
     }];
-    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
-        "mock".to_owned(),
-        MODEL.to_owned(),
-    ));
     config.security.hmac_auth_enabled = true;
     config.knowledge_graph.enabled = false;
     config.data_dir = home.to_path_buf();

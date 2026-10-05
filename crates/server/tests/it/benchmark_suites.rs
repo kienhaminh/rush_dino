@@ -337,10 +337,6 @@ async fn suites_run_against_variants_and_drift_on_schedule() {
         profile("mock-a", MODEL_A, &base),
         profile("mock-b", MODEL_B, &base),
     ];
-    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
-        "mock-a".to_owned(),
-        MODEL_A.to_owned(),
-    ));
     config.knowledge_graph.enabled = false;
     let mut credentials = CredentialsConfig::default();
     for id in ["mock-a", "mock-b"] {

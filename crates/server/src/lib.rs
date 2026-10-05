@@ -1,4 +1,5 @@
 pub mod antigravity_images;
+mod background_choice;
 mod chat_broadcast;
 #[cfg(target_os = "macos")]
 mod codex_app_server;

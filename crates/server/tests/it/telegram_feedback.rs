@@ -420,10 +420,6 @@ async fn write_process_config(home: &Path, port: u16, api_base: &str) {
         default_model: "fixture-model".to_owned(),
         base_url: Some(format!("{api_base}/v1")),
     }];
-    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
-        "telegram-feedback-provider".to_owned(),
-        "fixture-model".to_owned(),
-    ));
     config.security.hmac_auth_enabled = true;
     config.telegram.enabled = false;
     config.telegram.allowed_user_ids = vec![OWNER_ID];

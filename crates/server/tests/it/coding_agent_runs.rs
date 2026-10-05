@@ -188,10 +188,6 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
         default_model: "mock".to_owned(),
         base_url: Some(mock),
     }];
-    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
-        "coding-mock".to_owned(),
-        "mock".to_owned(),
-    ));
     config.coding_agents.bin_dirs = vec![bin.path().to_path_buf()];
     let app = support::build_test_app(home.path(), config, CredentialsConfig::default()).await;
     let base = serve(app).await;

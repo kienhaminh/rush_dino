@@ -123,10 +123,6 @@ async fn start(auto: bool, with_key: bool) -> Instance {
         default_model: DEFAULT_MODEL.to_owned(),
         base_url: Some(format!("{}/v1", llm_server.base)),
     }];
-    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
-        "recorded".to_owned(),
-        DEFAULT_MODEL.to_owned(),
-    ));
     config.security.hmac_auth_enabled = true;
     config.knowledge_graph.enabled = false;
     if auto {

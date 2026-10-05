@@ -11,6 +11,7 @@ mod antigravity_images;
 mod avatar_anatomy;
 mod background_actions;
 mod background_learning;
+mod background_model_choice;
 mod background_scope;
 mod bash_sandbox;
 mod benchmark_suites;

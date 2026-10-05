@@ -111,7 +111,7 @@ async fn create_live_app(home: &Path, provider: &LiveProvider) -> (axum::Router,
 
     let mut credentials = CredentialsConfig::default();
 
-    let (profile, profile_id) = match provider {
+    let profile = match provider {
         LiveProvider::OpenAI(key) => {
             let id = "test-openai".to_owned();
             credentials.profiles.insert(
@@ -121,17 +121,14 @@ async fn create_live_app(home: &Path, provider: &LiveProvider) -> (axum::Router,
                     ..Default::default()
                 },
             );
-            (
-                ProviderProfile {
-                    id: id.clone(),
-                    name: "Test OpenAI".to_owned(),
-                    provider_kind: Provider::OpenAI,
-                    auth_method: AuthMethod::ApiKey,
-                    default_model: "gpt-4o-mini".to_owned(),
-                    base_url: None,
-                },
-                id,
-            )
+            ProviderProfile {
+                id: id.clone(),
+                name: "Test OpenAI".to_owned(),
+                provider_kind: Provider::OpenAI,
+                auth_method: AuthMethod::ApiKey,
+                default_model: "gpt-4o-mini".to_owned(),
+                base_url: None,
+            }
         }
         LiveProvider::Anthropic(key) => {
             let id = "test-anthropic".to_owned();
@@ -142,24 +139,17 @@ async fn create_live_app(home: &Path, provider: &LiveProvider) -> (axum::Router,
                     ..Default::default()
                 },
             );
-            (
-                ProviderProfile {
-                    id: id.clone(),
-                    name: "Test Anthropic".to_owned(),
-                    provider_kind: Provider::Anthropic,
-                    auth_method: AuthMethod::ApiKey,
-                    default_model: "claude-haiku-4-5-20251001".to_owned(),
-                    base_url: None,
-                },
-                id,
-            )
+            ProviderProfile {
+                id: id.clone(),
+                name: "Test Anthropic".to_owned(),
+                provider_kind: Provider::Anthropic,
+                auth_method: AuthMethod::ApiKey,
+                default_model: "claude-haiku-4-5-20251001".to_owned(),
+                base_url: None,
+            }
         }
     };
 
-    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
-        profile_id,
-        profile.default_model.clone(),
-    ));
     config.profiles = vec![profile];
     config.save_to_path(&config_path).expect("save config");
     credentials

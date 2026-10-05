@@ -134,10 +134,6 @@ async fn start(home: &Path) -> Signed {
         default_model: MODEL.to_owned(),
         base_url: Some(format!("{mock}/v1")),
     }];
-    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
-        "mock".to_owned(),
-        MODEL.to_owned(),
-    ));
     let mut credentials = CredentialsConfig::default();
     credentials.profiles.insert(
         "mock".to_owned(),

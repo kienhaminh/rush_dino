@@ -28,19 +28,6 @@ pub struct ResolvedRuntimeProvider {
     pub provider_config: ProviderConfig,
 }
 
-pub fn runtime_status_from_config(
-    config: &AppConfig,
-    _credentials: &CredentialsConfig,
-) -> RuntimeStatus {
-    RuntimeStatus {
-        effective_profile_id: config
-            .background_model
-            .as_ref()
-            .map(|choice| choice.profile_id.clone()),
-        ..RuntimeStatus::default()
-    }
-}
-
 pub fn collect_trace_secrets(credentials: &CredentialsConfig) -> Vec<String> {
     let mut secrets = Vec::new();
     for key in [
@@ -77,13 +64,13 @@ pub async fn refresh_runtime_from_disk(
 ) -> Result<()> {
     let _refresh = runtime.refresh_lock.lock().await;
     let config = Arc::new(AppConfig::load_from_path(runtime.config_path())?);
-    let mut credentials =
+    let credentials =
         CredentialsConfig::load_from_path(runtime.credentials_path())?.with_env_fallbacks();
-    let mut status = runtime_status_from_config(config.as_ref(), &credentials);
-    let resolve_res = resolve_chat_provider(
+    let mut status = RuntimeStatus::default();
+    let resolve_res = crate::background_choice::resolve(
         config.as_ref(),
-        &mut credentials,
         runtime.credentials_path(),
+        runtime.pool().as_ref(),
     )
     .await;
 
@@ -109,52 +96,40 @@ pub async fn refresh_runtime_from_disk(
                 .transpose()?;
             let background_spans: Arc<std::sync::OnceLock<rushdino_agent::tracing::SpanOpener>> =
                 Arc::default();
-            let selected_model = match &resolved.provider_config {
-                ProviderConfig::OpenAI { model, .. }
-                | ProviderConfig::Anthropic { model, .. }
-                | ProviderConfig::OpenRouter { model, .. }
-                | ProviderConfig::Ollama { model, .. } => model,
-            };
-            let background_ready = config.background_model.as_ref().is_some_and(|choice| {
-                choice.profile_id == resolved.profile_id
-                    && !choice.model.trim().is_empty()
-                    && choice.model.trim() == selected_model
-            });
-            let knowledge_graph_service = (config.knowledge_graph.enabled && background_ready)
-                .then(|| {
-                    let spend = runtime.orchestration().spend.clone();
-                    let spans = background_spans.clone();
-                    let service = KnowledgeGraphService::new(
-                        (*pool).clone(),
-                        provider.clone(),
-                        config.knowledge_graph.clone(),
-                    )
-                    .with_chat_hook(Arc::new(move |provider, request| {
-                        let scope = rushdino_agent::spend::SpendScope::new(
-                            spend.clone(),
-                            rushdino_agent::spend::Origin::Background,
-                            Some("knowledge_graph".to_owned()),
-                        );
-                        let spans = spans.clone();
-                        Box::pin(async move {
-                            rushdino_agent::spend::scoped(
-                                scope,
-                                rushdino_agent::tracing::traced::chat(
-                                    &provider,
-                                    request,
-                                    rushdino_agent::tracing::Purpose::KgExtraction,
-                                    spans.get(),
-                                ),
-                            )
-                            .await
-                        })
-                    }));
-                    Arc::new(if let Some(jev) = &jev {
-                        service.with_jev(jev.clone())
-                    } else {
-                        service
+            let knowledge_graph_service = config.knowledge_graph.enabled.then(|| {
+                let spend = runtime.orchestration().spend.clone();
+                let spans = background_spans.clone();
+                let service = KnowledgeGraphService::new(
+                    (*pool).clone(),
+                    provider.clone(),
+                    config.knowledge_graph.clone(),
+                )
+                .with_chat_hook(Arc::new(move |provider, request| {
+                    let scope = rushdino_agent::spend::SpendScope::new(
+                        spend.clone(),
+                        rushdino_agent::spend::Origin::Background,
+                        Some("knowledge_graph".to_owned()),
+                    );
+                    let spans = spans.clone();
+                    Box::pin(async move {
+                        rushdino_agent::spend::scoped(
+                            scope,
+                            rushdino_agent::tracing::traced::chat(
+                                &provider,
+                                request,
+                                rushdino_agent::tracing::Purpose::KgExtraction,
+                                spans.get(),
+                            ),
+                        )
+                        .await
                     })
-                });
+                }));
+                Arc::new(if let Some(jev) = &jev {
+                    service.with_jev(jev.clone())
+                } else {
+                    service
+                })
+            });
             let knowledge_graph_bridge = knowledge_graph_service.as_ref().map(|gw| {
                 Arc::new(KnowledgeGraphBridge::new(gw.clone())) as Arc<dyn KnowledgeGraphAccess>
             });
@@ -230,6 +205,7 @@ pub async fn refresh_runtime_from_disk(
                     safety: runtime.orchestration().safety.clone(),
                     prompt_config: config.prompt.clone(),
                     capabilities: config.capabilities.clone(),
+                    background: Some(Arc::new(runtime.background_choices())),
                 },
                 provider_kind_label(&resolved.provider_kind).to_owned(),
                 auth_method,
@@ -243,31 +219,22 @@ pub async fn refresh_runtime_from_disk(
             if let Some(previous) = runtime.engine_opt() {
                 previous.stop_background_work().await;
             }
-            if background_ready {
-                engine.start_background_work();
-            }
+            engine.start_background_work();
             let _ = background_spans.set(rushdino_agent::tracing::SpanOpener::new(
                 engine.trace_store().clone(),
                 engine.trace_identity(),
             ));
 
-            runtime.orchestration().set_graph_profile(
-                background_ready
-                    .then(|| (resolved.profile_id.clone(), engine.plan_model().to_owned())),
-            );
-
             status.effective_profile_id = Some(resolved.profile_id);
             status.effective_provider_kind = Some(resolved.provider_kind);
             status.unavailable_error = None;
             status.chat_ready = true;
-            status.background_ready = background_ready;
             runtime.update_available(config, engine, knowledge_graph_service, status);
         }
         Err(err) => {
             if let Some(previous) = runtime.engine_opt() {
                 previous.stop_background_work().await;
             }
-            runtime.orchestration().set_graph_profile(None);
             status.unavailable_error = Some(err.to_string());
             tracing::info!("provider connection required: {err}");
             runtime.update_unavailable(config, status);
@@ -277,26 +244,12 @@ pub async fn refresh_runtime_from_disk(
     Ok(())
 }
 
-pub async fn resolve_chat_provider(
+pub async fn resolve_first_provider(
     config: &AppConfig,
     credentials: &mut CredentialsConfig,
     credentials_path: &Path,
 ) -> Result<ResolvedRuntimeProvider> {
     let mut first_error = None;
-    if let Some(choice) = &config.background_model {
-        match resolve_selected_provider(
-            config,
-            credentials,
-            credentials_path,
-            &choice.profile_id,
-            Some(&choice.model),
-        )
-        .await
-        {
-            Ok(resolved) => return Ok(resolved),
-            Err(err) => first_error = Some(err),
-        }
-    }
     for profile in &config.profiles {
         match resolve_profile_provider(config, credentials, credentials_path, &profile.id).await {
             Ok(resolved) => return Ok(resolved),

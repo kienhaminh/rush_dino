@@ -7,7 +7,7 @@ use std::{
 
 use rushdino_agent::{safety::ItemKind, tracing::TraceContext, AgentEngine};
 use rushdino_common::{AppError, Result};
-use rushdino_providers::types::ChatRequest;
+use rushdino_providers::{types::ChatRequest, ProviderService};
 use serde_json::Value;
 use tokio::sync::{broadcast, Semaphore};
 
@@ -112,10 +112,10 @@ impl GraphDispatcher {
         let Some(runtime) = runtime.upgrade() else {
             return Tick::Stop;
         };
-        let Ok(engine) = runtime.background_engine() else {
+        let Ok(engine) = runtime.engine() else {
             return Tick::Wait(Duration::from_millis(500));
         };
-        let profile = runtime.status().effective_profile_id;
+        let choices = runtime.background_choices();
         drop(runtime);
         self.sweep_traces(&engine, sweeps).await;
         if self.safety.kill_switch.engaged() {
@@ -134,7 +134,7 @@ impl GraphDispatcher {
                 tokio::spawn(async move {
                     let _permit = permit;
                     let _ownership = dispatch_guard;
-                    dispatcher.attempt(engine, launch, profile).await;
+                    dispatcher.attempt(engine, launch, choices).await;
                 });
                 Tick::Launched
             }
@@ -179,46 +179,61 @@ impl GraphDispatcher {
         &self,
         engine: Arc<AgentEngine>,
         launch: GraphLaunch,
-        profile: Option<String>,
+        choices: crate::background_choice::BackgroundChoices,
     ) {
         let pool = self.store.pool();
         let attempt = plan_trace::open_attempt(pool, &engine, &launch).await;
-        if profile.as_deref() != Some(&launch.provider_profile_id)
-            || engine.plan_model() != launch.model
+        let provider = match choices
+            .resolve_pinned(&launch.provider_profile_id, &launch.model)
+            .await
+            .and_then(|resolved| ProviderService::from_config(&resolved.provider_config))
         {
-            self.no_launch(&launch, &attempt, "pinned_provider_unavailable")
-                .await;
-            return;
-        }
+            Ok(provider) => provider,
+            Err(error) => {
+                tracing::info!(plan_id = %launch.plan_id, %error, "pinned plan provider unavailable");
+                self.no_launch(&launch, &attempt, "pinned_provider_unavailable")
+                    .await;
+                return;
+            }
+        };
         let agent = launch.node.agent_id.clone();
         if self.agent_paused(agent.as_deref()).await {
             self.no_launch(&launch, &attempt, rushdino_agent::safety::AGENT_PAUSED)
                 .await;
             return;
         }
-        let request = match self.prepare(&engine, &launch, &attempt).await {
+        let mut request = match self.prepare(&engine, &launch, &attempt).await {
             Ok(request) => request,
             Err(reason) => {
                 self.no_launch(&launch, &attempt, &reason).await;
                 return;
             }
         };
+        if let Some((model, effort)) = engine
+            .route_model_effort_with_jev(&launch.node.instructions, &provider)
+            .await
+        {
+            request.model = Some(model);
+            request.thinking_level = Some(effort);
+        }
         let call = rushdino_agent::tracing::LlmCall::start(&request, plan_trace::purpose(&launch));
-        let (result, uncertain, timed_out) =
-            match self.execute(&engine, &launch, request, &attempt).await {
-                Execution::Killed => {
-                    if let Err(error) = self.store.graph_killed(&launch).await {
-                        tracing::error!(plan_id=%launch.plan_id,"plan kill commit failed: {error}");
-                    }
-                    plan_trace::close_attempt(pool, &attempt, AttemptEnd::Killed).await;
-                    return;
+        let (result, uncertain, timed_out) = match self
+            .execute(&engine, &launch, request, &provider, &attempt)
+            .await
+        {
+            Execution::Killed => {
+                if let Err(error) = self.store.graph_killed(&launch).await {
+                    tracing::error!(plan_id=%launch.plan_id,"plan kill commit failed: {error}");
                 }
-                Execution::Finished {
-                    result,
-                    uncertain,
-                    timed_out,
-                } => (result, uncertain, timed_out),
-            };
+                plan_trace::close_attempt(pool, &attempt, AttemptEnd::Killed).await;
+                return;
+            }
+            Execution::Finished {
+                result,
+                uncertain,
+                timed_out,
+            } => (result, uncertain, timed_out),
+        };
         let failure = result.as_ref().err().cloned();
         self.finish(&launch, agent.as_deref(), result, uncertain)
             .await;
@@ -283,13 +298,14 @@ impl GraphDispatcher {
         engine: &AgentEngine,
         launch: &GraphLaunch,
         request: ChatRequest,
+        provider: &ProviderService,
         attempt: &Arc<TraceContext>,
     ) -> Execution {
         let execution = tokio::time::timeout(
             Duration::from_secs(launch.node.timeout_seconds),
             rushdino_agent::tracing::purpose::within(
                 plan_trace::purpose(launch),
-                engine.execute_prepared_plan_node(request, Some(attempt)),
+                engine.execute_prepared_plan_node(request, provider, Some(attempt)),
             ),
         );
         let (result, uncertain, timed_out) = tokio::select! {

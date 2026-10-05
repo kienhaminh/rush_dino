@@ -78,6 +78,7 @@ pub struct EngineBuildInput {
     pub safety: Arc<crate::safety::Safety>,
     pub prompt_config: rushdino_common::config::PromptConfig,
     pub capabilities: rushdino_common::config::CapabilitiesConfig,
+    pub background: Option<Arc<dyn crate::background_model::BackgroundProviderSource>>,
 }
 
 pub struct EngineDeps {
@@ -127,6 +128,7 @@ pub fn build_engine_deps(
         safety,
         prompt_config,
         capabilities,
+        background: _,
     } = input;
     let usage_store = Arc::new(ServiceUsageStore::new(pool.clone()));
     let jev = jev.map(|client| Arc::new((*client).clone().with_usage_store(usage_store.clone())));

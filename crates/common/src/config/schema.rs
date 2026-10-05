@@ -2,9 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{
-    BackgroundModel, OllamaConfig, Provider, ProviderModelConfig, ProviderProfile, TelegramConfig,
-};
+use super::{OllamaConfig, Provider, ProviderModelConfig, ProviderProfile, TelegramConfig};
 use crate::init;
 
 // ---------------------------------------------------------------------------
@@ -398,8 +396,6 @@ pub struct AppConfig {
     pub log_level: String,
     pub active_provider: Provider,
     pub profiles: Vec<ProviderProfile>,
-    #[serde(default)]
-    pub background_model: Option<BackgroundModel>,
     pub fallback_profile_ids: Vec<String>,
     pub data_dir: PathBuf,
     pub db_path: PathBuf,
@@ -447,7 +443,6 @@ impl Default for AppConfig {
             log_level: "info".to_owned(),
             active_provider: Provider::Ollama,
             profiles: Vec::new(),
-            background_model: None,
             fallback_profile_ids: Vec::new(),
             db_path: home.join("data.db"),
             data_dir: home,

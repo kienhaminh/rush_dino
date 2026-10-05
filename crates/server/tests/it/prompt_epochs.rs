@@ -255,10 +255,6 @@ impl Harness {
             default_model: "gpt-6-astra".to_owned(),
             base_url: Some(format!("{mock_base}/v1")),
         }];
-        config.background_model = Some(rushdino_common::config::BackgroundModel::new(
-            "epoch-mock".to_owned(),
-            "gpt-6-astra".to_owned(),
-        ));
         config.security.hmac_auth_enabled = true;
         config.agent.max_context_tokens = max_context_tokens;
         if let Some(secs) = cache_ttl_secs {

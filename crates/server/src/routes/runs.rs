@@ -48,11 +48,7 @@ pub async fn create_run(
     State(state): State<AppState>,
     Json(payload): Json<CreateRunRequest>,
 ) -> Result<Json<RunSnapshot>> {
-    let engine = if payload.project_id.is_some() {
-        state.background_engine()?
-    } else {
-        state.engine()?
-    };
+    let engine = state.engine()?;
     let session_id = payload
         .session_id
         .unwrap_or_else(|| format!("ui-run-{}", Uuid::new_v4()));

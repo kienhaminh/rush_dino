@@ -37,10 +37,6 @@ async fn create_test_app(home: &Path) -> axum::Router {
         default_model: "llama3.2".to_owned(),
         base_url: Some("http://127.0.0.1:11434".to_owned()),
     };
-    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
-        profile.id.clone(),
-        profile.default_model.clone(),
-    ));
     config.profiles = vec![profile];
     config.save_to_path(&config_path).expect("save config");
 

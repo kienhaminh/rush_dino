@@ -62,10 +62,6 @@ async fn start(home: &Path) -> Signed {
         default_model: "gpt-4.1-mini".to_owned(),
         base_url: Some(format!("{mock}/v1")),
     }];
-    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
-        "mock".to_owned(),
-        "gpt-4.1-mini".to_owned(),
-    ));
     let mut credentials = CredentialsConfig::default();
     credentials.profiles.insert(
         "mock".to_owned(),

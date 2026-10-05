@@ -137,12 +137,7 @@ pub(super) fn resolve_model(state: &AppState, spec: &VariantRequest) -> Result<V
         .map(str::trim)
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
-        .or_else(|| {
-            config
-                .background_model
-                .as_ref()
-                .map(|choice| choice.profile_id.clone())
-        })
+        .or_else(|| state.runtime_status().effective_profile_id)
         .ok_or_else(|| AppError::Validation("variant profileId is required".to_owned()))?;
     let (profile, catalog) = load_profile_catalog(&config, &profile_id)
         .map_err(|_| unknown_reference("profile", std::slice::from_ref(&profile_id)))?;

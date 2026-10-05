@@ -93,10 +93,8 @@ pub async fn judge_input(
         _ => None,
     };
     let mut candidates: Vec<(String, String)> = Vec::new();
-    let default = config
-        .background_model
-        .as_ref()
-        .map(|choice| choice.profile_id.as_str());
+    let effective = state.runtime_status().effective_profile_id;
+    let default = effective.as_deref();
     for profile in config
         .profiles
         .iter()

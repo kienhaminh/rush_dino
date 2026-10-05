@@ -238,10 +238,6 @@ pub(crate) async fn start_app_with(home: &Path, mock: Router) -> String {
         default_model: MODEL.to_owned(),
         base_url: Some(format!("{mock}/v1")),
     }];
-    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
-        "trace-mock".to_owned(),
-        MODEL.to_owned(),
-    ));
     config.security.hmac_auth_enabled = true;
     let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.to_owned()),

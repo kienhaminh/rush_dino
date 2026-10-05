@@ -52,37 +52,31 @@ struct PreparedTurn {
 }
 
 impl crate::engine::AgentEngine {
-    pub async fn submit_http_run(
-        self: &Arc<Self>,
-        session_id: &str,
-        conversation_id: &str,
-        user_input: &str,
-    ) -> Result<(
-        RunSnapshot,
-        oneshot::Receiver<std::result::Result<crate::engine::AssistantRunOutput, String>>,
-    )> {
-        self.submit_local_http_run(session_id, conversation_id, user_input, false)
-            .await
+    /// The provider, model and effort for an unattended run on `input`.
+    pub async fn background_overrides(&self, input: &str) -> AssistantRunOverrides {
+        let choice = self.background.choose(input, None).await;
+        AssistantRunOverrides {
+            model_selection: Some(rushdino_common::config::ModelSelection::Manual),
+            provider: Some(choice.provider),
+            provider_name: Some(choice.provider_name),
+            model: Some(choice.model),
+            profile_id: None,
+            thinking_level: choice.effort,
+        }
     }
 
-    pub(crate) async fn submit_local_http_run(
+    pub(crate) async fn submit_background_run(
         self: &Arc<Self>,
         session_id: &str,
         conversation_id: &str,
         user_input: &str,
-        background: bool,
     ) -> Result<(
         RunSnapshot,
         oneshot::Receiver<std::result::Result<crate::engine::AssistantRunOutput, String>>,
     )> {
-        self.submit_http_run_selected(
-            session_id,
-            conversation_id,
-            user_input,
-            background,
-            AssistantRunOverrides::default(),
-        )
-        .await
+        let overrides = self.background_overrides(user_input).await;
+        self.submit_http_run_selected(session_id, conversation_id, user_input, true, overrides)
+            .await
     }
 
     pub async fn submit_http_run_with_overrides(
@@ -182,7 +176,6 @@ impl crate::engine::AgentEngine {
             .model_selection
             .unwrap_or(self.config.model_selection)
             == rushdino_common::config::ModelSelection::Auto
-            && !background
         {
             self.route_model_effort_with_jev(user_input, provider)
                 .await

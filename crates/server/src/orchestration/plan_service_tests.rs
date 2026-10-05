@@ -13,8 +13,28 @@ async fn setup() -> (tempfile::TempDir, OrchestrationService) {
     };
     config.security.hmac_auth_enabled = true;
     let service = OrchestrationService::new(&config, &pool).await.unwrap();
-    service.set_graph_profile(Some(("test-provider".into(), "test-model".into())));
+    service.set_background(Arc::new(FixedProvider));
     (home, service)
+}
+
+struct FixedProvider;
+
+#[async_trait::async_trait]
+impl rushdino_agent::background_model::BackgroundProviderSource for FixedProvider {
+    async fn resolve(&self) -> Result<rushdino_agent::background_model::BackgroundProvider> {
+        let provider = rushdino_providers::ProviderService::from_config(
+            &rushdino_providers::types::ProviderConfig::Ollama {
+                base_url: "http://127.0.0.1:9/v1".into(),
+                model: "test-model".into(),
+                api_key: None,
+            },
+        )?;
+        Ok(rushdino_agent::background_model::BackgroundProvider {
+            provider: Arc::new(provider),
+            provider_name: "ollama".into(),
+            profile_id: "test-provider".into(),
+        })
+    }
 }
 
 fn graph(objective: &str) -> PlanGraph {

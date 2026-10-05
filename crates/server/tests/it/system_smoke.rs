@@ -38,10 +38,6 @@ async fn create_operator_test_app(home: &Path) -> axum::Router {
         default_model: "llama3.2".to_owned(),
         base_url: Some("http://127.0.0.1:11434".to_owned()),
     };
-    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
-        profile.id.clone(),
-        profile.default_model.clone(),
-    ));
     config.profiles = vec![profile];
     config.security.hmac_auth_enabled = true;
     support::build_test_app(
@@ -196,14 +192,14 @@ async fn startup_reconciles_stale_runs_and_provider_reload_preserves_history() {
     .await
     .expect("seed current run after startup recovery");
 
-    // Switching to a missing provider and back rebuilds the engine. Durable
+    // Switching model selection and back rebuilds the engine. Durable
     // history must still come from the same database/shared runtime services.
-    for profile in [Value::Null, json!("offline-ollama")] {
+    for selection in ["auto", "manual"] {
         let (status, _) = send_json(
             &app,
             Method::PATCH,
             "/api/config",
-            json!({ "background_model": if profile.is_null() { Value::Null } else { json!({"profile_id": profile, "model": "llama3.2"}) } }),
+            json!({ "agent": { "model_selection": selection } }),
         )
         .await;
         assert_eq!(status, StatusCode::OK);

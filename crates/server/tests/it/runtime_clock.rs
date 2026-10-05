@@ -283,10 +283,6 @@ async fn run_provider(provider: Provider, id: &str) -> Value {
     );
     let mut config =
         AppConfig::load_from_path(&home.path().join("config.toml")).unwrap_or_default();
-    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
-        profile_id,
-        profile.default_model.clone(),
-    ));
     config.profiles = vec![profile];
     let (app, state) = support::build_test_app_with_state(home.path(), config, credentials).await;
     let base = serve(app).await;
@@ -357,8 +353,13 @@ async fn run_provider(provider: Provider, id: &str) -> Value {
         let prepared = engine
             .prepare_plan_node(&epoch, &node, "Check current time", &[], &json!({}))
             .expect("prepare plan node");
+        let provider = engine
+            .background_overrides("Check current time")
+            .await
+            .provider
+            .expect("background provider");
         engine
-            .execute_prepared_plan_node(prepared, None)
+            .execute_prepared_plan_node(prepared, &provider, None)
             .await
             .expect("execute plan node");
         let requests = log.0.lock().unwrap().clone();

@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use axum::{body::Bytes, extract::State, http::StatusCode, routing::post, Json, Router};
 use reqwest::Method;
 use rushdino_common::{
-    config::{AuthMethod, BackgroundModel, ProfileSecrets, Provider, ProviderProfile},
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
@@ -170,9 +170,9 @@ async fn refused_refresh_asks_to_sign_in_again_and_a_good_one_is_stored() {
         let (status, body) = revoked
             .api
             .call(
-                Method::PATCH,
-                "/api/config",
-                Some(json!({"background_model": BackgroundModel::new(profile, model)})),
+                Method::POST,
+                "/api/chat",
+                Some(json!({"message": "probe", "profile_id": profile, "model": model})),
             )
             .await;
         assert_eq!(

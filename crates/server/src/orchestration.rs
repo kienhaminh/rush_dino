@@ -31,7 +31,8 @@ pub struct OrchestrationService {
     pub(crate) safety: Arc<rushdino_agent::safety::Safety>,
     operator_id: Option<String>,
     graph_ownership: Option<Arc<activation::DispatchOwnership>>,
-    graph_profile: std::sync::RwLock<Option<(String, String)>>,
+    background:
+        std::sync::OnceLock<Arc<dyn rushdino_agent::background_model::BackgroundProviderSource>>,
     runtime: std::sync::OnceLock<std::sync::Weak<crate::runtime_state::RuntimeState>>,
     home: std::path::PathBuf,
 }
@@ -81,7 +82,7 @@ impl OrchestrationService {
             safety,
             operator_id,
             graph_ownership,
-            graph_profile: std::sync::RwLock::new(None),
+            background: std::sync::OnceLock::new(),
             runtime: std::sync::OnceLock::new(),
             home: config.data_dir.clone(),
         })

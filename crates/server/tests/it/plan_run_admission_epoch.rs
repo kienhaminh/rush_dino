@@ -310,10 +310,6 @@ async fn plan_runs_bind_their_epoch_at_admission() {
         default_model: "gpt-6-astra".to_owned(),
         base_url: Some(format!("{mock_base}/v1")),
     }];
-    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
-        "admission-mock".to_owned(),
-        "gpt-6-astra".to_owned(),
-    ));
     config.security.hmac_auth_enabled = true;
     let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.to_owned()),

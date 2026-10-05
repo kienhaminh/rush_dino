@@ -9,7 +9,6 @@ pub async fn healthz(State(state): State<AppState>) -> Json<serde_json::Value> {
     Json(json!({
         "status": "ok",
         "chat_ready": runtime.chat_ready,
-        "background_ready": runtime.background_ready,
         "connection_required": !runtime.chat_ready,
         "uptime_secs": state.start_time.elapsed().as_secs(),
         "provider": runtime

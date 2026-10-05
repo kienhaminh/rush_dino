@@ -104,10 +104,6 @@ pub fn write_home(
             default_model: "recorded".to_owned(),
             base_url: Some(base.to_owned()),
         }];
-        config.background_model = Some(rushdino_common::config::BackgroundModel::new(
-            "recorded".to_owned(),
-            "recorded".to_owned(),
-        ));
     }
     config
         .save_to_path(&home.join("config.toml"))
