@@ -1,8 +1,9 @@
 # OpenRouter
 
 In the desktop app, open Settings → Providers and choose **Sign in with OpenRouter**
-or add a connection with an API key. The key is saved in `credentials.toml`; the profile and chosen
-default model are saved in `config.toml`. Select this connection and a model in
+and press **Open sign-in page**, or add a connection with an API key. The key is
+saved in `credentials.toml`; the profile and chosen default model are saved in
+`config.toml`. Select this connection and a model in
 the chat model picker, or select it for background work.
 
 Browser sign-in uses OpenRouter's PKCE S256 flow. RushDino starts a loopback
@@ -13,9 +14,11 @@ The profile uses API-key authentication after connection, with `openrouter/auto`
 as its default model. No API key is returned to the desktop client.
 
 Sign-in sessions are single-use and expire after five minutes. Cancel closes the
-callback listener and discards the pending server session; retry starts a new
-session. Failed sign-in does not create a profile. Existing manual-key profiles
-and their custom base URLs continue to use the manual connection form.
+callback listener and discards the pending server session, then returns the
+popup to **Open sign-in page**. Cancel from that initial state closes the popup.
+Opening the sign-in page again starts a new session. Failed sign-in does not
+create a profile. Existing manual-key profiles and their custom base URLs
+continue to use the manual connection form.
 
 OpenRouter uses `https://openrouter.ai/api/v1/chat/completions`. Model IDs retain
 their vendor namespace, for example `openrouter/auto`. Authentication uses an
@@ -73,8 +76,9 @@ swift test --disable-sandbox --filter OpenRouterOAuthAPITests
 ```
 
 The mock provides `#screen=settings&sec=providers&sheet=openrouter-signin` with
-`smorlogin=preparing|waiting|connecting|error`; `smorlogin=success` simulates
-completion after pressing Sign in. It never opens OpenRouter or stores a key.
+`smorlogin=idle|preparing|waiting|connecting|error`; `smorlogin=success` simulates
+completion after pressing **Open sign-in page**. It never opens OpenRouter or
+stores a key.
 
 The catalog tests exercise synchronization, model admission and inference, invalid
 authentication methods, catalog replacement, malformed responses, failed

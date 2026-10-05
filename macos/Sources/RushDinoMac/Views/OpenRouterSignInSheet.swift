@@ -18,7 +18,7 @@ struct OpenRouterSignInSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Sign in to OpenRouter")
                 .font(.system(size: Theme.headline, weight: .semibold))
-            Text("Sign in in your browser. RushDino will receive the local callback and connect automatically. Your OpenRouter API key is stored locally.")
+            Text("Sign in in your browser. RushDino will receive the callback and connect automatically.")
                 .font(.system(size: Theme.secondary))
                 .foregroundStyle(Theme.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -28,56 +28,50 @@ struct OpenRouterSignInSheet: View {
                     ProgressView().controlSize(.small)
                     Text("Preparing sign-in…")
                         .font(.system(size: Theme.secondary))
-                        .foregroundStyle(Theme.textMuted)
                 }
-            } else if failed {
-                if let signInError {
-                    Text(signInError)
-                        .font(.system(size: Theme.secondary))
-                        .foregroundStyle(Theme.danger)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            } else if connection != nil {
+            } else if session != nil, !failed {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(connection?.phase == .connecting ? "Connecting…" : "Waiting for browser sign-in…")
                         .font(.system(size: Theme.secondary))
                         .foregroundStyle(Theme.textMuted)
                 }
-                if session != nil, connection?.phase == .waiting {
-                    Button("Open sign-in page again") { openBrowser() }
-                        .buttonStyle(.settings(.soft))
+            } else if !failed {
+                Button("Open sign-in page") {
+                    loginTask = Task { await startLogin() }
                 }
+                .buttonStyle(.settings(.soft))
+                .disabled(store.settingsBusy)
+            }
+
+            if let error = signInError ?? connection?.error {
+                Text(error)
+                    .font(.system(size: Theme.secondary))
+                    .foregroundStyle(Theme.danger)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             HStack {
                 Button("Cancel") {
-                    stopAttempt()
-                    dismiss()
+                    if preparing || session != nil || failed {
+                        stopAttempt()
+                    } else {
+                        dismiss()
+                    }
                 }
                 .keyboardShortcut(.cancelAction)
                 Spacer()
-                if failed {
-                    Button("Try again") { retry() }
-                        .buttonStyle(.primary)
-                        .keyboardShortcut(.defaultAction)
-                }
             }
-            .padding(.top, 6)
         }
         .padding(24)
         .frame(width: 460)
-        .task {
-            loginTask = Task { await startLogin() }
-            await loginTask?.value
-        }
         .onChange(of: connection?.phase) { _, phase in
             if phase == .connected {
                 session = nil
                 NSApp.activate()
                 dismiss()
             } else if phase == .failed {
-                signInError = connection?.error ?? store.settingsError ?? "OpenRouter sign-in failed. Try again."
+                signInError = connection?.error ?? store.settingsError ?? "OpenRouter sign-in failed. Cancel and try again."
                 failed = true
                 cancelServerSession()
             }
@@ -104,7 +98,7 @@ struct OpenRouterSignInSheet: View {
 
         let state = UUID().uuidString
         guard let requestedCallback = URL(string: "http://localhost:0/openrouter/callback") else {
-            fail("Could not start the local sign-in listener. Try again.", attempt: currentAttempt)
+            fail("Could not start the local sign-in listener. Cancel and try again.", attempt: currentAttempt)
             return
         }
 
@@ -127,7 +121,7 @@ struct OpenRouterSignInSheet: View {
                     return
                 }
                 pending.cancel()
-                fail(store.settingsError ?? "Could not connect to OpenRouter. Try again.", attempt: currentAttempt)
+                fail(store.settingsError ?? "Could not connect to OpenRouter. Cancel and try again.", attempt: currentAttempt)
                 return
             }
 
@@ -145,7 +139,7 @@ struct OpenRouterSignInSheet: View {
             }
             if !NSWorkspace.shared.open(started.authURL) {
                 pending.cancel()
-                fail("The browser could not open. Try again.", attempt: currentAttempt)
+                fail("The browser could not open. Cancel and try again.", attempt: currentAttempt)
             }
         } catch is CancellationError {
             pending.cancel()
@@ -157,24 +151,10 @@ struct OpenRouterSignInSheet: View {
             pending.cancel()
             fail(
                 (error as? LocalizedError)?.errorDescription
-                    ?? "Could not start the local sign-in listener. Try again.",
+                    ?? "Could not start the local sign-in listener. Cancel and try again.",
                 attempt: currentAttempt
             )
         }
-    }
-
-    private func openBrowser() {
-        guard let session else { return }
-        guard NSWorkspace.shared.open(session.authURL) else {
-            fail("The browser could not open. Try again.", attempt: attempt)
-            return
-        }
-    }
-
-    private func retry() {
-        stopAttempt()
-        active = true
-        loginTask = Task { await startLogin() }
     }
 
     private func stopAttempt() {
