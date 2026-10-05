@@ -1,0 +1,79 @@
+//! The authenticated principal behind an invocation and the capabilities it holds.
+use super::TaskBinding;
+
+pub(crate) const AGENT_CAPABILITIES: [&str; 15] = [
+    "catalog.read",
+    "system.read",
+    "exec.process",
+    "execution.input",
+    "execution.cancel",
+    "execution.verify",
+    "exec.script",
+    "exec.task",
+    "artifact.read",
+    "artifact.write",
+    "files.read",
+    "files.write",
+    "workspace.read",
+    "workspace.isolate",
+    "workspace.integrate",
+];
+const DELEGATED_CAPABILITIES: [&str; 2] = ["catalog.read", "system.read"];
+
+/// The authenticated principal behind an invocation, derived from the
+/// transport or broker context.
+#[derive(Debug, Clone)]
+pub enum Caller {
+    Operator,
+    AgentRun {
+        run_id: String,
+        tool_call_id: String,
+        delegated: bool,
+        project_id: Option<String>,
+        task: Option<TaskBinding>,
+        trace: Option<(String, String)>,
+    },
+    Task(TaskBinding),
+}
+
+impl Caller {
+    pub(super) fn holds(&self, capability: &str) -> bool {
+        match self {
+            Self::Operator | Self::Task(_) => true,
+            Self::AgentRun {
+                delegated: false, ..
+            } => AGENT_CAPABILITIES.contains(&capability),
+            Self::AgentRun {
+                delegated: true, ..
+            } => DELEGATED_CAPABILITIES.contains(&capability),
+        }
+    }
+
+    pub(super) fn label(&self) -> &'static str {
+        match self {
+            Self::Operator => "operator",
+            Self::AgentRun { .. } => "agent",
+            Self::Task(_) => "task",
+        }
+    }
+
+    /// The trace and span an agent tool call runs under.
+    pub(super) fn trace_parent(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::AgentRun {
+                trace: Some((trace, span)),
+                ..
+            } => Some((trace, span)),
+            _ => None,
+        }
+    }
+
+    /// The task the caller itself is bound to, if any.
+    pub(crate) fn own_task(&self) -> Option<&TaskBinding> {
+        match self {
+            Self::Operator => None,
+            Self::AgentRun { task, .. } => task.as_ref(),
+            Self::Task(binding) => Some(binding),
+        }
+    }
+}
