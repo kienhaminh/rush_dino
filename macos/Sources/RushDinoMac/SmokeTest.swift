@@ -11,13 +11,15 @@ enum SmokeTest {
             && environment["RUSHDINO_PROMPT_CACHE_ARTIFACT"] == nil
             && environment["RUSHDINO_LEARNING_ARTIFACT"] == nil
             && environment["RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR"] == nil
-            && environment["RUSHDINO_RETENTION_ARTIFACT_DIR"] == nil {
+            && environment["RUSHDINO_RETENTION_ARTIFACT_DIR"] == nil
+            && environment["RUSHDINO_SCROLLER_ARTIFACT_DIR"] == nil {
             Task.detached { exit(await run()) }
             dispatchMain()
         }
         let app = NSApplication.shared
-        app.setActivationPolicy(environment["RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR"] == nil ? .prohibited : .regular)
-        if environment["RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR"] != nil { app.finishLaunching() }
+        let interactive = environment["RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR"] != nil || environment["RUSHDINO_SCROLLER_ARTIFACT_DIR"] != nil
+        app.setActivationPolicy(interactive ? .regular : .prohibited)
+        if interactive { app.finishLaunching() }
         Task.detached { exit(await run()) }
         app.run()
         fatalError("Smoke application stopped before completion")
@@ -27,6 +29,10 @@ enum SmokeTest {
         var backend: BackendProcess?
         defer { backend?.stop() }
         do {
+            if ProcessInfo.processInfo.environment["RUSHDINO_SCROLLER_ARTIFACT_DIR"] != nil {
+                try await scrollerRoundTrip()
+                return 0
+            }
             if ProcessInfo.processInfo.environment["RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR"] != nil {
                 try await windowChromeRoundTrip()
                 return 0

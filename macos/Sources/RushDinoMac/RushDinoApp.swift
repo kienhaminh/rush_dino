@@ -60,10 +60,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = AppStore()
     private var signalSources: [DispatchSourceSignal] = []
     private var workspaceWindow: WorkspaceWindow?
+    private let scrollerAppearance = ScrollerAppearance()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Launched as a bare executable (swift run), become a regular app.
         NSApp.setActivationPolicy(.regular)
+        scrollerAppearance.start()
         let window = WorkspaceWindow(store: store)
         workspaceWindow = window
         window.makeKeyAndOrderFront(nil)
@@ -100,6 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        scrollerAppearance.stop()
         store.shutdown()
     }
 }
