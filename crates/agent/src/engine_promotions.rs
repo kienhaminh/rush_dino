@@ -27,21 +27,16 @@ impl crate::engine::AgentEngine {
             .digest()
     }
 
-    async fn live_state(&self, config: &AppConfig) -> LiveState {
-        let model = config.background_model.as_ref().and_then(|choice| {
-            config
-                .profiles
-                .iter()
-                .find(|profile| profile.id == choice.profile_id)
-                .map(|profile| VariantModel {
-                    profile_id: choice.profile_id.clone(),
-                    model: if choice.model.trim().is_empty() {
-                        profile.default_model.clone()
-                    } else {
-                        choice.model.clone()
-                    },
-                })
-        });
+    /// The live state, with the default model of the profile `profile_id` names.
+    async fn live_state(&self, config: &AppConfig, profile_id: &str) -> LiveState {
+        let model = config
+            .profiles
+            .iter()
+            .find(|profile| profile.id == profile_id)
+            .map(|profile| VariantModel {
+                profile_id: profile.id.clone(),
+                model: profile.default_model.clone(),
+            });
         LiveState {
             model,
             compaction: CompactionSettings {
@@ -87,7 +82,12 @@ impl crate::engine::AgentEngine {
                 format!("no operator verdict names a Trial of {variant_id} as winner"),
             ));
         }
-        let changes = plan(&variant.spec, &self.live_state(config).await);
+        let changes = plan(
+            &variant.spec,
+            &self
+                .live_state(config, &variant.spec.model.profile_id)
+                .await,
+        );
         if changes.is_empty() {
             return Err(refused(
                 RefusalKind::Conflict,

@@ -63,6 +63,7 @@ impl PromotionStatus {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Change {
+    /// The default model of a provider profile.
     Model {
         from: Option<VariantModel>,
         to: VariantModel,
@@ -203,15 +204,12 @@ pub fn apply_to_config(changes: &[Change], config: &mut AppConfig) -> Result<()>
             Change::Model { to, .. } => {
                 config
                     .profiles
-                    .iter()
+                    .iter_mut()
                     .find(|profile| profile.id == to.profile_id)
                     .ok_or_else(|| {
                         unknown_reference("profile", std::slice::from_ref(&to.profile_id))
-                    })?;
-                config.background_model = Some(rushdino_common::config::BackgroundModel::new(
-                    to.profile_id.clone(),
-                    to.model.clone(),
-                ));
+                    })?
+                    .default_model = to.model.clone();
             }
             Change::Compaction { to, .. } => {
                 config.agent.max_context_tokens = Some(to.max_context_tokens);
