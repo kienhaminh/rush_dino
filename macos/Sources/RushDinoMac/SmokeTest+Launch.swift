@@ -88,6 +88,8 @@ func launchRoundTrip() async throws {
     print("smoke: conversation switches held the history loader until the load failed or landed (\(Int(historyLoaded * 1000)) ms)")
 
     let modelRouting = try await perRunModelsRoundTrip(store, api: api)
+    let providerOAuth = try await oauthProviderRoundTrip(store, api: api)
+    let providerOAuthCallback = try await oauthCallbackRoundTrip(store, api: api)
     try await questionRoundTrip(store, api: api)
     try await dinoPanelRoundTrip(store)
     let handoffs = try await chatHandoffsRoundTrip(store, api: api)
@@ -102,6 +104,8 @@ func launchRoundTrip() async throws {
             "historyLoadedMs": .number(Double(Int(historyLoaded * 1000))),
             "chatHandoffs": handoffs,
             "modelRouting": modelRouting,
+            "providerOAuth": providerOAuth,
+            "providerOAuthCallback": providerOAuthCallback,
         ]
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

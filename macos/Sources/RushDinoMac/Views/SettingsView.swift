@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     @Bindable var store: AppStore
     @State private var secret: SecretTarget?
+    @State private var oauthProvider: ProviderKind?
     @State private var pendingClear: CredentialKey?
     @AppStorage(Appearance.storageKey) private var appearance: Appearance = .system
     @AppStorage(AutonomyNotifier.enabledKey) private var notifications = true
@@ -23,6 +24,7 @@ struct SettingsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(item: $secret) { SecretEntrySheet(store: store, key: $0.key, context: $0.context).hintHost() }
+        .sheet(item: $oauthProvider) { ProviderOAuthSheet(store: store, kind: $0).hintHost() }
         .confirmationDialog(
             "Clear \(pendingClear?.title ?? "this key")?",
             isPresented: presented($pendingClear),
@@ -130,6 +132,7 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private func aiProviders(_ settings: SettingsData?) -> some View {
+        ProviderOAuthSection(store: store, settings: settings) { oauthProvider = $0 }
         SettingsGroup(
             title: "Background work",
             loading: settings == nil,

@@ -429,6 +429,13 @@ database, the workspace files (`SOUL.md`, `IDENTITY.md`, `USER.md`, `TOOLS.md`,
 `skills/`, `documents/`, `workspaces/`, `logs/` and `projects/<id>/library/`, the
 managed Library of each Project.
 
+Provider sign-in starts a short-lived PKCE session on the local server. For
+ChatGPT/Codex, the app binds loopback port `1455` before opening the browser,
+validates the callback state, and sends the accepted callback to the server
+over its authenticated API for token exchange and credential storage. The
+listener closes on completion, cancellation, or timeout. Claude's hosted
+callback supplies a code the operator pastes into the sign-in sheet.
+
 ## Reference Architecture
 
 ```text
