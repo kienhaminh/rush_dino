@@ -13,7 +13,7 @@ use sqlx::Row;
 
 use super::{
     artifact::{Encoding, NewArtifact},
-    parse_arguments,
+    errors, parse_arguments,
     process::page,
     task::{conflict, now},
     CommandHandler, CommandService, Invocation,
@@ -24,9 +24,9 @@ const NOTE_MAX: usize = 500;
 const OUTPUT_TAIL: u64 = 4096;
 
 fn store_error(error: sqlx::Error) -> CommandError {
-    tracing::error!(%error, "reconciliation persistence failed");
-    CommandError::new(
-        ErrorCode::ExecutionFailed,
+    errors::store_error(
+        error,
+        "reconciliation persistence failed",
         "reconciliation persistence is unavailable",
     )
 }
@@ -523,11 +523,11 @@ async fn validate(
             .await
             .map_err(store_error)?
             .ok_or_else(|| {
-                CommandError::new(
-                    ErrorCode::NotFound,
+                errors::not_found(
                     "no artifact with this id belongs to the execution's task",
+                    "artifactId",
+                    artifact_id,
                 )
-                .with_details(json!({"artifactId": artifact_id}))
             })?;
             Ok(json!({
                 "kind": "artifact",

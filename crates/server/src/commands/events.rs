@@ -2,12 +2,12 @@
 //! reconnecting desktop resumes from, execution detail and artifact bytes.
 use std::{sync::Arc, time::Duration};
 
-use rushdino_common::commands::{CommandError, ErrorCode};
+use rushdino_common::commands::CommandError;
 use serde_json::{json, Value};
 use sqlx::Row;
 use tokio::sync::broadcast;
 
-use super::{artifact::commands::content_page, task::task_not_found, CommandService};
+use super::{artifact::commands::content_page, errors, task::task_not_found, CommandService};
 
 const PAGE_DEFAULT: i64 = 50;
 const PAGE_MAX: i64 = 100;
@@ -23,8 +23,11 @@ pub struct EventNotice {
 }
 
 fn store_error(error: sqlx::Error) -> CommandError {
-    tracing::error!(%error, "command event store failed");
-    CommandError::new(ErrorCode::ExecutionFailed, "command event store failed")
+    errors::store_error(
+        error,
+        "command event store failed",
+        "command event store failed",
+    )
 }
 
 impl CommandService {

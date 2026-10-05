@@ -5,6 +5,7 @@ mod caller;
 mod catalog_commands;
 mod channel;
 mod checks;
+mod errors;
 pub mod events;
 mod files;
 pub(crate) mod http;

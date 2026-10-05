@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 use sqlx::Row;
 
 use super::{
+    errors,
     files::fs_error,
     parse_arguments,
     task::{now, task_not_found, version_conflict, TaskBinding, ADMITTING},
@@ -29,9 +30,9 @@ use snapshot::{manifest_sha, scan, Snapshot};
 pub(crate) const EVALUATOR: &str = "rushdino.execution.verify/1";
 
 pub(super) fn store_error(error: impl std::fmt::Display) -> CommandError {
-    tracing::error!(%error, "verification persistence failed");
-    CommandError::new(
-        ErrorCode::ExecutionFailed,
+    errors::store_error(
+        error,
+        "verification persistence failed",
         "verification persistence is unavailable",
     )
 }

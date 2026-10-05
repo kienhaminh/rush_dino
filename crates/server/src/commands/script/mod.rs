@@ -14,6 +14,7 @@ use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 
 use super::{
     channel::{read_frame, write_frame, Origin},
+    errors,
     task::now,
     CommandService,
 };
@@ -21,9 +22,9 @@ use super::{
 const FAILED_STATES: [&str; 4] = ["failed", "expired", "cancelled", "unknown"];
 
 fn store_error(error: sqlx::Error) -> CommandError {
-    tracing::error!(%error, "script persistence failed");
-    CommandError::new(
-        ErrorCode::ExecutionFailed,
+    errors::store_error(
+        error,
+        "script persistence failed",
         "script persistence is unavailable",
     )
 }

@@ -10,6 +10,8 @@ use rushdino_security::grants::{issue_task_credential, token_digest, Grant};
 use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
 
+use super::errors;
+
 pub(crate) const DEFAULT_MAX_ADMISSIONS: i64 = 64;
 pub(crate) const DEFAULT_DEADLINE_MS: i64 = 30 * 60 * 1000;
 const IN_FLIGHT_WAIT: Duration = Duration::from_secs(10);
@@ -88,9 +90,9 @@ pub(crate) fn now() -> String {
 }
 
 fn store_error(error: sqlx::Error) -> CommandError {
-    tracing::error!(%error, "command task persistence failed");
-    CommandError::new(
-        ErrorCode::ExecutionFailed,
+    errors::store_error(
+        error,
+        "command task persistence failed",
         "task persistence is unavailable",
     )
 }

@@ -8,7 +8,10 @@ use rushdino_common::commands::{CommandError, ErrorCode};
 use serde_json::{json, Value};
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 
-use crate::commands::task::{now, MAY_ACT};
+use crate::commands::{
+    errors,
+    task::{now, MAY_ACT},
+};
 
 pub(crate) const TERMINAL: [&str; 5] = ["succeeded", "failed", "expired", "cancelled", "unknown"];
 const OBSERVED: [&str; 2] = ["running", "cancel_requested"];
@@ -113,19 +116,19 @@ pub struct ExecutionStore {
 }
 
 fn store_error(error: sqlx::Error) -> CommandError {
-    tracing::error!(%error, "execution persistence failed");
-    CommandError::new(
-        ErrorCode::ExecutionFailed,
+    errors::store_error(
+        error,
+        "execution persistence failed",
         "execution persistence is unavailable",
     )
 }
 
 fn not_found(id: &str) -> CommandError {
-    CommandError::new(
-        ErrorCode::NotFound,
+    errors::not_found(
         "no execution with this id is visible to the task",
+        "executionId",
+        id,
     )
-    .with_details(json!({"executionId": id}))
 }
 
 impl ExecutionStore {

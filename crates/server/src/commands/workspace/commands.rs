@@ -20,6 +20,7 @@ use super::{
 };
 use crate::commands::{
     artifact::{reference, Encoding, NewArtifact},
+    errors,
     files::fs_error,
     parse_arguments,
     task::now,
@@ -79,11 +80,11 @@ pub(crate) async fn load_snapshot(
     .await
     .map_err(lookup_failed)?
     .ok_or_else(|| {
-        CommandError::new(
-            ErrorCode::NotFound,
+        errors::not_found(
             "no snapshot with this id belongs to the task",
+            "baseSnapshotId",
+            id,
         )
-        .with_details(json!({"baseSnapshotId": id}))
     })?;
     let manifest: Value = serde_json::from_str(&row.get::<String, _>("manifest"))
         .map_err(|_| CommandError::new(ErrorCode::ExecutionFailed, "snapshot is unreadable"))?;

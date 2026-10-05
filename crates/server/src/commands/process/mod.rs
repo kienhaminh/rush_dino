@@ -34,7 +34,7 @@ pub(crate) mod reason {
     pub const VERIFICATION: &str = "verification";
 }
 
-use super::TaskBinding;
+use super::{workspace, TaskBinding};
 
 /// A script's host bridge is a channel the server held; it cannot be
 /// reopened, so a worker that outlived its server is stopped.
@@ -667,20 +667,11 @@ impl ProcessService {
                 .bind(&task.project_id)
                 .fetch_optional(self.store.pool())
                 .await
-                .map_err(|error| {
-                    tracing::error!(%error, "workspace lookup failed");
-                    CommandError::new(ErrorCode::ExecutionFailed, "workspace lookup failed")
-                })?;
+                .map_err(workspace::lookup_failed)?;
         let root = path
             .and_then(|p| Path::new(&p).canonicalize().ok())
             .filter(|p| p.is_dir())
-            .ok_or_else(|| {
-                CommandError::new(
-                    ErrorCode::NotFound,
-                    "no workspace with this id belongs to the task's project",
-                )
-                .with_details(json!({"workspaceId": workspace_id}))
-            })?;
+            .ok_or_else(|| workspace::not_found(workspace_id))?;
         let relative = cwd.unwrap_or("");
         let candidate = Path::new(relative);
         if candidate.is_absolute()

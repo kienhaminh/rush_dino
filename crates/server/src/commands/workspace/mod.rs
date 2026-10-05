@@ -11,10 +11,9 @@ use std::path::PathBuf;
 
 use rushdino_common::commands::{CommandError, ErrorCode};
 use rushdino_security::workspace_fs::{FsResult, WorkspaceRoot};
-use serde_json::json;
 use sqlx::Row;
 
-use super::{task::TaskBinding, Invocation};
+use super::{errors, task::TaskBinding, Invocation};
 
 pub(super) const ISOLATED_PREFIX: &str = "iws_";
 
@@ -52,11 +51,11 @@ pub(super) struct Target {
 }
 
 pub(super) fn not_found(id: &str) -> CommandError {
-    CommandError::new(
-        ErrorCode::NotFound,
+    errors::not_found(
         "no workspace with this id belongs to the task's project",
+        "workspaceId",
+        id,
     )
-    .with_details(json!({"workspaceId": id}))
 }
 
 pub(super) fn task_of<'a>(call: &Invocation<'a>) -> Result<&'a TaskBinding, CommandError> {
