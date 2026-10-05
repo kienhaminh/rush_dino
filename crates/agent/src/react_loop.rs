@@ -1,7 +1,6 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use chrono::Utc;
 use futures::{future::join_all, FutureExt};
 use uuid::Uuid;
 
@@ -16,6 +15,10 @@ use rushdino_providers::{
 use tokio::sync::mpsc;
 
 use rushdino_security::{taint::TaintLevel, validation::scan_prompt_injection};
+
+mod model_turn;
+
+use model_turn::{Delivery, ModelTurns};
 
 use crate::{
     compaction::{compact_messages, needs_compaction},
@@ -120,12 +123,73 @@ pub async fn run_react_loop(
     provider: Arc<Provider>,
     registry: Arc<ToolRegistry>,
     session_ctx: Arc<SessionToolContext>,
-    mut messages: Vec<Message>,
+    messages: Vec<Message>,
     config: &AgentConfig,
     event_tx: Option<mpsc::Sender<StreamingEvent>>,
     trace_id: Option<&str>,
     trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
 ) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
+    let turns = ModelTurns {
+        provider: &provider,
+        delivery: Delivery::Blocking,
+        trace_id,
+        trace,
+        total_usage: None,
+    };
+    let tool_events = event_tx.as_ref();
+    drive(
+        &provider,
+        registry,
+        session_ctx,
+        messages,
+        config,
+        tool_events,
+        turns,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn run_react_loop_streaming(
+    provider: Arc<Provider>,
+    registry: Arc<ToolRegistry>,
+    session_ctx: Arc<SessionToolContext>,
+    messages: Vec<Message>,
+    config: &AgentConfig,
+    event_tx: mpsc::Sender<StreamingEvent>,
+    trace_id: Option<&str>,
+    trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
+) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
+    let turns = ModelTurns {
+        provider: &provider,
+        delivery: Delivery::Streaming(&event_tx),
+        trace_id,
+        trace,
+        total_usage: None,
+    };
+    let tool_events = Some(&event_tx);
+    drive(
+        &provider,
+        registry,
+        session_ctx,
+        messages,
+        config,
+        tool_events,
+        turns,
+    )
+    .await
+}
+
+async fn drive(
+    provider: &Arc<Provider>,
+    registry: Arc<ToolRegistry>,
+    session_ctx: Arc<SessionToolContext>,
+    mut messages: Vec<Message>,
+    config: &AgentConfig,
+    tool_events: Option<&mpsc::Sender<StreamingEvent>>,
+    mut turns: ModelTurns<'_>,
+) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
+    let trace = turns.trace;
     let (registry, session_ctx) = session_ctx.for_turn(&registry);
     if config.tool_selection == rushdino_common::config::ToolSelection::Jev {
         if let Some(query) = tool_selection_query(&messages) {
@@ -135,9 +199,7 @@ pub async fn run_react_loop(
     let registry = Arc::new(registry);
     let session_ctx = Arc::new(session_ctx);
     let mut tool_observer =
-        session_ctx.tool_observer(&tool_assessment_task(&messages), &provider, config, trace);
-    let mut last = None;
-    let mut total_usage: Option<Usage> = None;
+        session_ctx.tool_observer(&tool_assessment_task(&messages), provider, config, trace);
     let mut last_presented_content: Option<RichContent> = None;
     let mut all_timing: Vec<ToolTimingRecord> = Vec::new();
     let mut guard = TurnGuard::new(config.repeated_tool_calls);
@@ -147,7 +209,7 @@ pub async fn run_react_loop(
             messages = crate::tracing::scope::within(
                 trace,
                 compact_messages(
-                    &provider,
+                    provider,
                     messages,
                     config.max_context_tokens,
                     &config.compaction,
@@ -155,56 +217,29 @@ pub async fn run_react_loop(
             )
             .await;
         }
-        // --- Context size log (observability) ---
-        let context_tokens_estimate: usize =
-            messages.iter().map(|m| estimate_tokens(&m.content)).sum();
-        tracing::info!(
-            trace_id = trace_id.unwrap_or("none"),
-            context_tokens_estimate = context_tokens_estimate,
-            message_count = messages.len(),
-            "llm_call_context_size"
-        );
-        // ----------------------------------------
         let request = build_chat_request(messages.clone(), &session_ctx, config, &guard);
         let call = crate::tracing::LlmCall::start(
             &request,
             crate::tracing::purpose::of_iteration(iteration),
         );
-        let response = crate::spend::chat(&provider, request).await;
-        crate::tracing::hooks::note_llm_call(trace, &call, &response);
-        let response = response?;
-        let iteration_usage = response.usage.clone().unwrap_or_else(|| {
-            estimate_turn_usage(&messages, &response.content, &response.tool_calls)
-        });
-        accumulate_usage(&mut total_usage, &iteration_usage);
-        let mut response = response;
-        response.usage = Some(iteration_usage);
+        let response = turns.call(request, &call, &messages).await?;
 
         if response.tool_calls.is_empty() {
-            finalize_response_content(&mut response, last_presented_content.take());
-            let assistant_message = Message {
-                rich_content: response.rich_content.clone(),
-                ..Message::new(
-                    Uuid::new_v4().to_string(),
-                    Role::Assistant,
-                    response.content.clone(),
-                )
-            };
-            messages.push(assistant_message);
-            crate::project_checkpoint::flush(&messages).await?;
-            response.usage = total_usage.clone();
+            let response = turns
+                .conclude(response, last_presented_content.take(), &mut messages)
+                .await?;
             return Ok((response, messages, all_timing));
         }
 
-        let assistant_message = Message {
-            tool_calls: Some(response.tool_calls.clone()).filter(|x| !x.is_empty()),
+        messages.push(Message {
+            tool_calls: Some(response.tool_calls.clone()),
+            thinking: response.thinking.clone(),
             ..Message::new(
                 Uuid::new_v4().to_string(),
                 Role::Assistant,
                 response.content.clone(),
             )
-        };
-        messages.push(assistant_message);
+        });
         crate::project_checkpoint::flush(&messages).await?;
 
         if let Some(observer) = tool_observer.as_mut() {
@@ -214,9 +249,9 @@ pub async fn run_react_loop(
         let (rich_content, timing) = append_tool_outputs(
             &mut messages,
             registry.clone(),
-            response.tool_calls.clone(),
+            response.tool_calls,
             base_taint,
-            event_tx.as_ref(),
+            tool_events,
             &mut guard,
             trace,
             tool_observer.as_ref(),
@@ -229,12 +264,10 @@ pub async fn run_react_loop(
             last_presented_content = Some(rc);
         }
 
-        last = Some(response);
         if guard.stalled() {
             break;
         }
 
-        // Throttle between iterations to prevent rapid-fire tool cycling.
         if config.turn_delay_ms > 0 {
             tokio::time::sleep(std::time::Duration::from_millis(config.turn_delay_ms)).await;
         }
@@ -243,434 +276,21 @@ pub async fn run_react_loop(
     // Max iterations or a loop stall — make one final no-tools call so the model can
     // summarise what it has done and give the user a coherent response.
     // The persisted conversation history means the user can continue with a follow-up.
-    last.ok_or_else(|| AppError::Agent("empty ReAct execution".to_owned()))?;
+    if config.max_iterations == 0 {
+        return Err(AppError::Agent("empty ReAct execution".to_owned()));
+    }
     note_wrap_up_reason(trace, &guard);
 
     let mut wrap_up_request = build_chat_request(messages.clone(), &session_ctx, config, &guard);
-    wrap_up_request.tools = None; // force text response, no more tool calls
-
-    // --- Context size log (observability) ---
-    let context_tokens_estimate: usize = messages.iter().map(|m| estimate_tokens(&m.content)).sum();
-    tracing::info!(
-        trace_id = trace_id.unwrap_or("none"),
-        context_tokens_estimate = context_tokens_estimate,
-        message_count = messages.len(),
-        "llm_call_context_size"
-    );
-    // ----------------------------------------
+    wrap_up_request.tools = None;
     let wrap_up_call = crate::tracing::LlmCall::wrap_up(&wrap_up_request);
-    let wrap_up_result = crate::spend::chat(&provider, wrap_up_request).await;
-    crate::tracing::hooks::note_llm_call(trace, &wrap_up_call, &wrap_up_result);
-    let mut response = wrap_up_result?;
-    let wrap_up_usage = response
-        .usage
-        .clone()
-        .unwrap_or_else(|| estimate_turn_usage(&messages, &response.content, &[]));
-    accumulate_usage(&mut total_usage, &wrap_up_usage);
-    response.usage = total_usage.clone();
-
-    finalize_response_content(&mut response, last_presented_content.take());
-    messages.push(Message {
-        id: Uuid::new_v4().to_string(),
-        role: Role::Assistant,
-        content: response.content.clone(),
-        tool_calls: None,
-        rich_content: response.rich_content.clone(),
-        thinking: None,
-        trace_id: None,
-        cache_breakpoint: None,
-        is_ephemeral: None,
-        system_layers: None,
-        created_at: Utc::now(),
-    });
-    crate::project_checkpoint::flush(&messages).await?;
+    let response = turns
+        .call(wrap_up_request, &wrap_up_call, &messages)
+        .await?;
+    let response = turns
+        .conclude(response, last_presented_content.take(), &mut messages)
+        .await?;
     Ok((response, messages, all_timing))
-}
-
-#[allow(clippy::too_many_arguments)]
-pub async fn run_react_loop_streaming(
-    provider: Arc<Provider>,
-    registry: Arc<ToolRegistry>,
-    session_ctx: Arc<SessionToolContext>,
-    mut messages: Vec<Message>,
-    config: &AgentConfig,
-    event_tx: mpsc::Sender<StreamingEvent>,
-    trace_id: Option<&str>,
-    trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
-) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
-    let (registry, session_ctx) = session_ctx.for_turn(&registry);
-    if config.tool_selection == rushdino_common::config::ToolSelection::Jev {
-        if let Some(query) = tool_selection_query(&messages) {
-            session_ctx.select_tools_for_turn(query).await;
-        }
-    }
-    let registry = Arc::new(registry);
-    let session_ctx = Arc::new(session_ctx);
-    let mut tool_observer =
-        session_ctx.tool_observer(&tool_assessment_task(&messages), &provider, config, trace);
-    let mut last = None;
-    let mut total_usage: Option<Usage> = None;
-    let mut last_presented_content: Option<RichContent> = None;
-    let mut all_timing: Vec<ToolTimingRecord> = Vec::new();
-    let mut guard = TurnGuard::new(config.repeated_tool_calls);
-
-    for iteration in 0..config.max_iterations {
-        if needs_compaction(&messages, config.max_context_tokens, &config.compaction) {
-            messages = crate::tracing::scope::within(
-                trace,
-                compact_messages(
-                    &provider,
-                    messages,
-                    config.max_context_tokens,
-                    &config.compaction,
-                ),
-            )
-            .await;
-        }
-        // --- Context size log (observability) ---
-        let context_tokens_estimate: usize =
-            messages.iter().map(|m| estimate_tokens(&m.content)).sum();
-        tracing::info!(
-            trace_id = trace_id.unwrap_or("none"),
-            context_tokens_estimate = context_tokens_estimate,
-            message_count = messages.len(),
-            "llm_call_context_size"
-        );
-        // ----------------------------------------
-        let request = build_chat_request(messages.clone(), &session_ctx, config, &guard);
-        let call = crate::tracing::LlmCall::start(
-            &request,
-            crate::tracing::purpose::of_iteration(iteration),
-        );
-        let mut stream = match crate::spend::stream_chat(&provider, request).await {
-            Ok(stream) => stream,
-            Err(err) => {
-                crate::tracing::hooks::note_llm_failure(trace, &call, &err);
-                return Err(err);
-            }
-        };
-
-        let mut content = String::new();
-        let mut thinking = String::new();
-        let mut tool_calls: Vec<ToolCall> = Vec::new();
-        let mut emitted_text = false;
-        // Timing captured from the done chunk.
-        let mut stream_ttft_ms: Option<i64> = None;
-        let mut stream_total_ms: Option<i64> = None;
-        let mut stream_usage: Option<Usage> = None;
-
-        while let Some(chunk) = stream.recv().await {
-            if let Some(failure) = chunk.error {
-                let err = AppError::ProviderFailed(failure);
-                crate::tracing::hooks::note_llm_failure(trace, &call, &err);
-                return Err(err);
-            }
-            if !chunk.tool_calls.is_empty() {
-                if emitted_text {
-                    emitted_text = false;
-                    content.clear();
-                    let _ = event_tx.send(StreamingEvent::AssistantReset).await;
-                }
-                tool_calls.extend(chunk.tool_calls);
-            }
-
-            // Forward thinking delta before text delta and accumulate for persistence
-            if let Some(thinking_delta) = chunk.thinking_delta {
-                thinking.push_str(&thinking_delta);
-                let _ = event_tx
-                    .send(StreamingEvent::ChatChunk(ChatChunk {
-                        delta: String::new(),
-                        tool_calls: Vec::new(),
-                        done: false,
-                        usage: None,
-                        thinking_delta: Some(thinking_delta),
-                        total_ms: None,
-                        ttft_ms: None,
-                        error: None,
-                    }))
-                    .await;
-            }
-
-            if !chunk.delta.is_empty() && tool_calls.is_empty() {
-                emitted_text = true;
-                content.push_str(&chunk.delta);
-                let _ = event_tx
-                    .send(StreamingEvent::ChatChunk(ChatChunk {
-                        delta: chunk.delta,
-                        tool_calls: Vec::new(),
-                        done: false,
-                        usage: None,
-                        thinking_delta: None,
-                        total_ms: None,
-                        ttft_ms: None,
-                        error: None,
-                    }))
-                    .await;
-            }
-
-            if chunk.done {
-                stream_ttft_ms = chunk.ttft_ms;
-                stream_total_ms = chunk.total_ms;
-                stream_usage = chunk.usage;
-                break;
-            }
-        }
-
-        let iteration_usage = stream_usage
-            .clone()
-            .unwrap_or_else(|| estimate_turn_usage(&messages, &content, &tool_calls));
-        crate::tracing::hooks::note_llm_ok(
-            trace,
-            &call,
-            &ChatResponse {
-                content: content.clone(),
-                tool_calls: tool_calls.clone(),
-                rich_content: None,
-                usage: Some(iteration_usage.clone()),
-                finish_reason: "tool_calls".to_owned(),
-                total_ms: stream_total_ms,
-                ttft_ms: stream_ttft_ms,
-            },
-            stream_usage.as_ref(),
-        );
-        accumulate_usage(&mut total_usage, &iteration_usage);
-
-        if tool_calls.is_empty() {
-            let mut final_response = ChatResponse {
-                content,
-                tool_calls: Vec::new(),
-                rich_content: None,
-                usage: total_usage.clone(),
-                finish_reason: "stop".to_owned(),
-                ttft_ms: stream_ttft_ms,
-                total_ms: stream_total_ms,
-            };
-            finalize_response_content(&mut final_response, last_presented_content.take());
-            messages.push(Message {
-                id: Uuid::new_v4().to_string(),
-                role: Role::Assistant,
-                content: final_response.content.clone(),
-                tool_calls: None,
-                rich_content: final_response.rich_content.clone(),
-                thinking: if thinking.is_empty() {
-                    None
-                } else {
-                    Some(thinking)
-                },
-                trace_id: None,
-                cache_breakpoint: None,
-                is_ephemeral: None,
-                system_layers: None,
-                created_at: Utc::now(),
-            });
-            let _ = event_tx
-                .send(StreamingEvent::ChatChunk(ChatChunk {
-                    delta: String::new(),
-                    tool_calls: Vec::new(),
-                    done: true,
-                    usage: None,
-                    thinking_delta: None,
-                    total_ms: None,
-                    ttft_ms: None,
-                    error: None,
-                }))
-                .await;
-            return Ok((final_response, messages, all_timing));
-        }
-
-        let response = ChatResponse {
-            content,
-            tool_calls: tool_calls.clone(),
-            rich_content: None,
-            usage: Some(iteration_usage),
-            finish_reason: "tool_calls".to_owned(),
-            ttft_ms: stream_ttft_ms,
-            total_ms: stream_total_ms,
-        };
-
-        messages.push(Message {
-            id: Uuid::new_v4().to_string(),
-            role: Role::Assistant,
-            content: response.content.clone(),
-            tool_calls: Some(tool_calls),
-            rich_content: None,
-            thinking: if thinking.is_empty() {
-                None
-            } else {
-                Some(thinking)
-            },
-            trace_id: None,
-            cache_breakpoint: None,
-            is_ephemeral: None,
-            system_layers: None,
-            created_at: Utc::now(),
-        });
-
-        if let Some(observer) = tool_observer.as_mut() {
-            session_ctx.refresh_tool_observer(observer);
-        }
-        let base_taint = compute_base_taint(&messages);
-        let (rich_content, timing) = append_tool_outputs(
-            &mut messages,
-            registry.clone(),
-            response.tool_calls.clone(),
-            base_taint,
-            Some(&event_tx),
-            &mut guard,
-            trace,
-            tool_observer.as_ref(),
-            Some(provider.clone()),
-        )
-        .await;
-        all_timing.extend(timing);
-        if let Some(rc) = rich_content {
-            last_presented_content = Some(rc);
-        }
-        last = Some(response);
-        if guard.stalled() {
-            break;
-        }
-
-        if config.turn_delay_ms > 0 {
-            tokio::time::sleep(std::time::Duration::from_millis(config.turn_delay_ms)).await;
-        }
-    }
-
-    // Max iterations or a loop stall — make one final no-tools call so the model can
-    // summarise what it has done and stream a coherent response to the user.
-    // The persisted conversation history means the user can continue with a follow-up.
-    last.ok_or_else(|| AppError::Agent("empty ReAct execution".to_owned()))?;
-    note_wrap_up_reason(trace, &guard);
-
-    let mut wrap_up_request = build_chat_request(messages.clone(), &session_ctx, config, &guard);
-    wrap_up_request.tools = None; // force text response, no more tool calls
-
-    // --- Context size log (observability) ---
-    let context_tokens_estimate: usize = messages.iter().map(|m| estimate_tokens(&m.content)).sum();
-    tracing::info!(
-        trace_id = trace_id.unwrap_or("none"),
-        context_tokens_estimate = context_tokens_estimate,
-        message_count = messages.len(),
-        "llm_call_context_size"
-    );
-    // ----------------------------------------
-    let wrap_up_call = crate::tracing::LlmCall::wrap_up(&wrap_up_request);
-    let mut stream = match crate::spend::stream_chat(&provider, wrap_up_request).await {
-        Ok(stream) => stream,
-        Err(err) => {
-            crate::tracing::hooks::note_llm_failure(trace, &wrap_up_call, &err);
-            return Err(err);
-        }
-    };
-    let mut content = String::new();
-    let mut wrap_up_thinking = String::new();
-    let mut wrap_up_ttft_ms: Option<i64> = None;
-    let mut wrap_up_total_ms: Option<i64> = None;
-    let mut wrap_up_stream_usage: Option<Usage> = None;
-
-    while let Some(chunk) = stream.recv().await {
-        if let Some(failure) = chunk.error {
-            let err = AppError::ProviderFailed(failure);
-            crate::tracing::hooks::note_llm_failure(trace, &wrap_up_call, &err);
-            return Err(err);
-        }
-        if let Some(thinking_delta) = chunk.thinking_delta {
-            wrap_up_thinking.push_str(&thinking_delta);
-            let _ = event_tx
-                .send(StreamingEvent::ChatChunk(ChatChunk {
-                    delta: String::new(),
-                    tool_calls: Vec::new(),
-                    done: false,
-                    usage: None,
-                    thinking_delta: Some(thinking_delta),
-                    total_ms: None,
-                    ttft_ms: None,
-                    error: None,
-                }))
-                .await;
-        }
-        if !chunk.delta.is_empty() {
-            content.push_str(&chunk.delta);
-            let _ = event_tx
-                .send(StreamingEvent::ChatChunk(ChatChunk {
-                    delta: chunk.delta,
-                    tool_calls: Vec::new(),
-                    done: false,
-                    usage: None,
-                    thinking_delta: None,
-                    total_ms: None,
-                    ttft_ms: None,
-                    error: None,
-                }))
-                .await;
-        }
-        if chunk.done {
-            wrap_up_ttft_ms = chunk.ttft_ms;
-            wrap_up_total_ms = chunk.total_ms;
-            wrap_up_stream_usage = chunk.usage;
-            break;
-        }
-    }
-
-    let wrap_up_usage = wrap_up_stream_usage
-        .clone()
-        .unwrap_or_else(|| estimate_turn_usage(&messages, &content, &[]));
-    crate::tracing::hooks::note_llm_ok(
-        trace,
-        &wrap_up_call,
-        &ChatResponse {
-            content: content.clone(),
-            tool_calls: Vec::new(),
-            rich_content: None,
-            usage: Some(wrap_up_usage.clone()),
-            finish_reason: "stop".to_owned(),
-            total_ms: wrap_up_total_ms,
-            ttft_ms: wrap_up_ttft_ms,
-        },
-        wrap_up_stream_usage.as_ref(),
-    );
-    accumulate_usage(&mut total_usage, &wrap_up_usage);
-
-    let mut final_response = ChatResponse {
-        content,
-        tool_calls: Vec::new(),
-        rich_content: None,
-        usage: total_usage.clone(),
-        finish_reason: "stop".to_owned(),
-        ttft_ms: wrap_up_ttft_ms,
-        total_ms: wrap_up_total_ms,
-    };
-    finalize_response_content(&mut final_response, last_presented_content.take());
-    messages.push(Message {
-        id: Uuid::new_v4().to_string(),
-        role: Role::Assistant,
-        content: final_response.content.clone(),
-        tool_calls: None,
-        rich_content: final_response.rich_content.clone(),
-        thinking: if wrap_up_thinking.is_empty() {
-            None
-        } else {
-            Some(wrap_up_thinking)
-        },
-        trace_id: None,
-        cache_breakpoint: None,
-        is_ephemeral: None,
-        system_layers: None,
-        created_at: Utc::now(),
-    });
-    let _ = event_tx
-        .send(StreamingEvent::ChatChunk(ChatChunk {
-            delta: String::new(),
-            tool_calls: Vec::new(),
-            done: true,
-            usage: None,
-            thinking_delta: None,
-            total_ms: None,
-            ttft_ms: None,
-            error: None,
-        }))
-        .await;
-    Ok((final_response, messages, all_timing))
 }
 
 fn note_wrap_up_reason(trace: Option<&Arc<crate::tracing::TraceContext>>, guard: &TurnGuard) {
@@ -682,13 +302,6 @@ fn note_wrap_up_reason(trace: Option<&Arc<crate::tracing::TraceContext>>, guard:
         };
         trace.set_attribute(reason, serde_json::Value::Bool(true));
     }
-}
-
-fn finalize_response_content(response: &mut ChatResponse, presented_content: Option<RichContent>) {
-    let rich_content =
-        presented_content.unwrap_or_else(|| RichContent::from_markdown(response.content.clone()));
-    response.content = rich_content.fallback_text.clone();
-    response.rich_content = Some(rich_content);
 }
 
 fn build_chat_request(

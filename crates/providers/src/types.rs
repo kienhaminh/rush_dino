@@ -137,6 +137,45 @@ pub struct ChatResponse {
     /// Milliseconds from request sent to first token received (streaming only).
     #[serde(default)]
     pub ttft_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
+}
+
+impl ChatResponse {
+    /// Drains a provider stream into one response.
+    pub async fn collect(
+        mut stream: tokio::sync::mpsc::Receiver<ChatChunk>,
+    ) -> rushdino_common::Result<Self> {
+        let mut response = Self {
+            content: String::new(),
+            tool_calls: Vec::new(),
+            rich_content: None,
+            usage: None,
+            finish_reason: "stop".to_owned(),
+            total_ms: None,
+            ttft_ms: None,
+            thinking: None,
+        };
+        while let Some(chunk) = stream.recv().await {
+            if let Some(error) = chunk.error {
+                return Err(rushdino_common::AppError::ProviderFailed(error));
+            }
+            response.content.push_str(&chunk.delta);
+            response.tool_calls.extend(chunk.tool_calls);
+            if let Some(delta) = chunk.thinking_delta {
+                response.thinking.get_or_insert_default().push_str(&delta);
+            }
+            if chunk.usage.is_some() {
+                response.usage = chunk.usage;
+            }
+            if chunk.done {
+                response.total_ms = chunk.total_ms;
+                response.ttft_ms = chunk.ttft_ms;
+                break;
+            }
+        }
+        Ok(response)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -160,16 +199,51 @@ pub struct ChatChunk {
 }
 
 impl ChatChunk {
-    pub fn failed(error: rushdino_common::ProviderFailure) -> Self {
+    fn empty() -> Self {
         Self {
             delta: String::new(),
             tool_calls: Vec::new(),
-            done: true,
+            done: false,
             usage: None,
             thinking_delta: None,
             total_ms: None,
             ttft_ms: None,
+            error: None,
+        }
+    }
+
+    pub fn text(delta: impl Into<String>) -> Self {
+        Self {
+            delta: delta.into(),
+            ..Self::empty()
+        }
+    }
+
+    pub fn thinking(delta: impl Into<String>) -> Self {
+        Self {
+            thinking_delta: Some(delta.into()),
+            ..Self::empty()
+        }
+    }
+
+    pub fn calls(tool_calls: Vec<ToolCall>) -> Self {
+        Self {
+            tool_calls,
+            ..Self::empty()
+        }
+    }
+
+    pub fn end() -> Self {
+        Self {
+            done: true,
+            ..Self::empty()
+        }
+    }
+
+    pub fn failed(error: rushdino_common::ProviderFailure) -> Self {
+        Self {
             error: Some(error),
+            ..Self::end()
         }
     }
 }

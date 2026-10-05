@@ -247,18 +247,7 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                 }
                 let data = line.trim_start_matches("data:").trim();
                 if data == "[DONE]" {
-                    let _ = tx
-                        .send(ChatChunk {
-                            delta: String::new(),
-                            tool_calls: vec![],
-                            done: true,
-                            usage: None,
-                            thinking_delta: None,
-                            total_ms: None,
-                            ttft_ms: None,
-                            error: None,
-                        })
-                        .await;
+                    let _ = tx.send(ChatChunk::end()).await;
                     return;
                 }
 
@@ -314,18 +303,7 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                             .unwrap_or_default()
                             .to_owned();
                         if !delta.is_empty() {
-                            let _ = tx
-                                .send(ChatChunk {
-                                    delta,
-                                    tool_calls: vec![],
-                                    done: false,
-                                    usage: None,
-                                    thinking_delta: None,
-                                    total_ms: None,
-                                    ttft_ms: None,
-                                    error: None,
-                                })
-                                .await;
+                            let _ = tx.send(ChatChunk::text(delta)).await;
                         }
                     }
 
@@ -337,18 +315,7 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                             .unwrap_or_default()
                             .to_owned();
                         if !delta.is_empty() {
-                            let _ = tx
-                                .send(ChatChunk {
-                                    delta,
-                                    tool_calls: vec![],
-                                    done: false,
-                                    usage: None,
-                                    thinking_delta: None,
-                                    total_ms: None,
-                                    ttft_ms: None,
-                                    error: None,
-                                })
-                                .await;
+                            let _ = tx.send(ChatChunk::text(delta)).await;
                         }
                     }
 
@@ -422,20 +389,11 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                                         format!("{}|{}", call_id, item_obj_id)
                                     };
                                     let _ = tx
-                                        .send(ChatChunk {
-                                            delta: String::new(),
-                                            tool_calls: vec![ToolCall {
-                                                id,
-                                                name,
-                                                arguments,
-                                            }],
-                                            done: false,
-                                            usage: None,
-                                            thinking_delta: None,
-                                            total_ms: None,
-                                            ttft_ms: None,
-                                            error: None,
-                                        })
+                                        .send(ChatChunk::calls(vec![ToolCall {
+                                            id,
+                                            name,
+                                            arguments,
+                                        }]))
                                         .await;
                                 }
                             }
@@ -465,14 +423,8 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                         });
                         let _ = tx
                             .send(ChatChunk {
-                                delta: String::new(),
-                                tool_calls: vec![],
-                                done: true,
                                 usage,
-                                thinking_delta: None,
-                                total_ms: None,
-                                ttft_ms: None,
-                                error: None,
+                                ..ChatChunk::end()
                             })
                             .await;
                         return;
@@ -507,18 +459,7 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
                     // Reasoning / thinking events — forward as thinking_delta
                     "response.reasoning_summary_text.delta" => {
                         if let Some(text) = event.get("delta").and_then(Value::as_str) {
-                            let _ = tx
-                                .send(ChatChunk {
-                                    delta: String::new(),
-                                    tool_calls: vec![],
-                                    done: false,
-                                    usage: None,
-                                    thinking_delta: Some(text.to_owned()),
-                                    total_ms: None,
-                                    ttft_ms: None,
-                                    error: None,
-                                })
-                                .await;
+                            let _ = tx.send(ChatChunk::thinking(text.to_owned())).await;
                         }
                     }
 
