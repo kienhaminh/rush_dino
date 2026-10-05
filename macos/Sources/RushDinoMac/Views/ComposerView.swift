@@ -20,14 +20,17 @@ struct ComposerView: View {
     }
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 6) {
-            box
-            Text(store.isSending ? "⌘. stop" : "↩ send · ⇧↩ newline")
-                .font(.system(size: 11))
-                .foregroundStyle(Theme.textSubtle)
-                .opacity(canSend || store.canStopRun ? 1 : 0)
-                .padding(.trailing, 6)
-        }
+        box
+            .overlay(alignment: .bottomTrailing) {
+                if canSend || store.canStopRun {
+                    Text(store.isSending ? "⌘. stop" : "↩ send · ⇧↩ newline")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.textSubtle)
+                        .padding(.trailing, 6)
+                        .offset(y: 15)
+                        .allowsHitTesting(false)
+                }
+            }
         .frame(maxWidth: Theme.column)
         .frame(maxWidth: .infinity)
         .overlay(alignment: .bottomTrailing) {
