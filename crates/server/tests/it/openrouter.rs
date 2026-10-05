@@ -127,20 +127,9 @@ async fn sync_catalog_select_model_and_keep_last_good_snapshot() {
     assert_eq!(catalog.lock().unwrap().2, 1);
     let reply: Value = client.post(format!("{base}/api/chat")).json(&json!({"profile_id": id, "model": "vendor/model-a", "message": "Reply with the model name"})).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
     assert_eq!(reply["content"], "vendor/model-a");
-    let selected = client
-        .patch(format!("{base}/api/config"))
-        .json(&json!({"background_model": {"profile_id": id, "model": "vendor/model-a"}}))
-        .send()
-        .await
-        .unwrap();
-    assert!(
-        selected.status().is_success(),
-        "{}",
-        selected.text().await.unwrap()
-    );
     let invalid = client
-        .patch(format!("{base}/api/config"))
-        .json(&json!({"background_model": {"profile_id": id, "model": "vendor/unknown"}}))
+        .post(format!("{base}/api/chat"))
+        .json(&json!({"profile_id": id, "model": "vendor/unknown", "message": "Reply"}))
         .send()
         .await
         .unwrap();

@@ -13,7 +13,6 @@ func herdRoundTrip(_ api: APIClient) async throws {
     guard let profileID = profile["id"]?.stringValue else {
         throw APIError(message: "herd: profile has no id")
     }
-    try await smokeSetBackgroundModel(api, id: profileID)
     let initial = try await api.getAgents()
     guard initial.items.map(\.id).sorted() == starterTeam else {
         throw APIError(message: "herd: a fresh runtime lists \(initial.items.map(\.id)), not the five starter teammates")

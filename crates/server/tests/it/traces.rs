@@ -252,10 +252,6 @@ async fn credential_values_never_appear_in_excerpts() {
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("home");
     let mut config = AppConfig::load_from_path(&home.path().join("config.toml")).expect("config");
     config.profiles = vec![profile(&mock)];
-    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
-        "trace-mock".to_owned(),
-        "gpt-5.4".to_owned(),
-    ));
     let app = support::build_test_app(
         home.path(),
         config,
@@ -300,10 +296,6 @@ async fn saturated_span_buffer_never_fails_the_turn() {
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("home");
     let mut config = AppConfig::load_from_path(&home.path().join("config.toml")).expect("config");
     config.profiles = vec![profile(&mock)];
-    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
-        "trace-mock".to_owned(),
-        "gpt-5.4".to_owned(),
-    ));
     config.tracing.channel_capacity = 1;
     let app = support::build_test_app(home.path(), config, CredentialsConfig::default()).await;
     let base = serve(app).await;

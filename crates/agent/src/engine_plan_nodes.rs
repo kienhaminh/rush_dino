@@ -8,10 +8,6 @@ use rushdino_common::{
 use rushdino_providers::types::ChatRequest;
 
 impl crate::AgentEngine {
-    pub fn plan_model(&self) -> &str {
-        self.provider.model()
-    }
-
     pub fn plan_provider(&self) -> &'static str {
         crate::spend::provider_label(&self.provider)
     }
@@ -68,13 +64,14 @@ impl crate::AgentEngine {
     pub async fn execute_prepared_plan_node(
         &self,
         mut request: ChatRequest,
+        provider: &rushdino_providers::Provider,
         trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
     ) -> Result<(String, Option<(u64, u64)>)> {
         crate::runtime_context::add_current_time(&mut request);
         let purpose =
             crate::tracing::purpose::current().unwrap_or(crate::tracing::Purpose::PlanNode);
         let call = crate::tracing::LlmCall::start(&request, purpose);
-        let response = self.provider.chat(request).await;
+        let response = provider.chat(request).await;
         crate::tracing::hooks::note_llm_call(trace, &call, &response);
         let response = response?;
         if !response.tool_calls.is_empty() {

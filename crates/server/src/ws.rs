@@ -209,11 +209,7 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
 
             let (event_tx, mut event_rx) = mpsc::channel::<WsStreamEvent>(128);
 
-            let engine = match if request.project_id.is_some() {
-                runtime.background_engine()
-            } else {
-                runtime.engine()
-            } {
+            let engine = match runtime.engine() {
                 Ok(engine) => engine,
                 Err(err) => {
                     let _ = outbound_tx
@@ -566,25 +562,17 @@ pub(crate) async fn resolve_run_overrides(
             rushdino_common::config::ModelSelection::Auto
         }
     });
-    let use_background_model = requested_profile.is_none();
-    let profile_id = requested_profile
-        .or_else(|| {
-            config
-                .background_model
-                .as_ref()
-                .map(|choice| choice.profile_id.clone())
-        })
-        .or_else(|| state.runtime_status().effective_profile_id)
-        .ok_or_else(|| rushdino_common::AppError::Provider("Connect a provider to start".into()))?;
-    let model = model.or_else(|| {
-        config
-            .background_model
-            .as_ref()
-            .filter(|choice| use_background_model && choice.profile_id == profile_id)
-            .map(|choice| choice.model.clone())
-    });
-
-    let config = state.config();
+    let profile_id = match &requested_profile {
+        Some(profile_id) => profile_id.clone(),
+        None => {
+            state
+                .runtime
+                .background_choices()
+                .resolve()
+                .await?
+                .profile_id
+        }
+    };
     let profile_overrides = resolve_profile_override(
         config.as_ref(),
         &state.credentials_path,
@@ -596,7 +584,7 @@ pub(crate) async fn resolve_run_overrides(
     overrides.provider = profile_overrides.provider;
     overrides.provider_name = profile_overrides.provider_name;
     overrides.model = profile_overrides.model;
-    overrides.profile_id = profile_overrides.profile_id;
+    overrides.profile_id = requested_profile.and(profile_overrides.profile_id);
     Ok(overrides)
 }
 

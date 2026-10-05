@@ -170,10 +170,6 @@ log_level = "info"
 data_dir = "{home}"
 db_path = "{home / 'data.db'}"
 
-[background_model]
-profile_id = "benchmark"
-model = "benchmark"
-
 [[profiles]]
 id = "benchmark"
 name = "benchmark"

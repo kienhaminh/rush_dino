@@ -49,10 +49,6 @@ async fn an_unsandboxed_server_asks_before_each_command_that_can_write() {
         default_model: "recorded".to_owned(),
         base_url: Some(llm_server.base.clone()),
     }];
-    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
-        "recorded".to_owned(),
-        "recorded".to_owned(),
-    ));
     config.security.hmac_auth_enabled = true;
     config.knowledge_graph.enabled = false;
     let port = std::net::TcpListener::bind("127.0.0.1:0")

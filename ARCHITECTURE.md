@@ -223,7 +223,7 @@ judge is advisory only. From a winning Trial, two separate actions follow:
 applying its file diff to the real Project with a three-way merge that reports
 conflicts, or promoting its Variant to the live configuration through ADR 0004's
 risk tiers. Skill switches and `USER.md` apply at once with a changelog entry and
-revert; Main's prompt, tools, background model and compaction wait for approval.
+revert; Main's prompt, tools, compaction and a profile's default model wait for approval.
 Promotions take effect for new turns at their next Epoch boundary (ADR 0005).
 
 ### Skills
@@ -257,9 +257,12 @@ error, a timeout or an answer outside those values uses that provider's seed mod
 (ADR 0019). The app shows Auto, and a warning when the key is missing.
 
 Each chat request carries its provider profile and optional model; the picker never writes
-to shared configuration. Background work (inbox, cron, Plans and Telegram) uses the explicit
-`background_model = { profile_id, model }` choice in Providers settings and waits until it
-is configured. A fresh installation has no synthetic local model: the server stays healthy
+to shared configuration. Background work (inbox, cron, Plans, Telegram and background sessions)
+runs on the Background provider: the profile of the last Main chat request that named one, read
+from the run history, else the first profile that resolves. It is derived when each run starts
+(`crates/server/src/background_choice.rs`); an Agent's pinned model or tier wins, otherwise Jev
+picks the tier and effort within that profile, falling back to its seed model (ADR 0021). A Plan
+pins the profile and model when it is created. A fresh installation has no synthetic local model: the server stays healthy
 and the app asks the operator to connect a provider (ADR 0020).
 
 ## 3. Shared Soul, Identity, and Memory

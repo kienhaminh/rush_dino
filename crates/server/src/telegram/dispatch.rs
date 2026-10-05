@@ -84,7 +84,7 @@ impl TelegramGateway {
                 .await?;
             return Ok(());
         }
-        let engine = self.runtime.background_engine()?;
+        let engine = self.runtime.engine()?;
         let conversation_id = self
             .bind_conversation(&engine, update.bot_id, update.chat_id, update.user_id)
             .await?;
@@ -141,7 +141,7 @@ impl TelegramGateway {
             "proactive"
         };
 
-        let engine = self.runtime.background_engine()?;
+        let engine = self.runtime.engine()?;
         let conversation_id = self.bind_group_conversation(&engine, &update).await?;
         if !self.admitted(&update).await? {
             return Ok(());
@@ -168,8 +168,9 @@ impl TelegramGateway {
 
         let session_id = format!("telegram:{}:{}", update.bot_id, update.update_id);
         let input_rx = self.input_gate.register_session(&session_id).await;
+        let overrides = engine.background_overrides(&input).await;
         let (run, result_rx) = match engine
-            .submit_http_run(&session_id, conversation_id, &input)
+            .submit_http_run_with_overrides(&session_id, conversation_id, &input, overrides)
             .await
         {
             Ok(result) => result,
@@ -224,7 +225,7 @@ impl TelegramGateway {
         if !self.admitted(&update).await? {
             return Ok(());
         }
-        let engine = self.runtime.background_engine()?;
+        let engine = self.runtime.engine()?;
         let conversation_id = self.bind_group_conversation(&engine, &update).await?;
         if !self.admitted(&update).await? {
             return Ok(());

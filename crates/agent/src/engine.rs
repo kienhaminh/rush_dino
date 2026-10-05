@@ -111,6 +111,7 @@ pub struct AgentEngine {
     pub(crate) suites: Arc<crate::experiments::SuiteStore>,
     pub(crate) active_learning_reviews: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     pub(crate) trials_dir: std::path::PathBuf,
+    pub(crate) background: crate::background_model::BackgroundModels,
     inbox_dispatcher: Arc<crate::inbox_dispatcher::InboxDispatcher>,
     inbox_task: std::sync::Mutex<Option<crate::inbox_dispatcher::InboxTask>>,
 }
@@ -230,6 +231,12 @@ impl AgentEngine {
         let runtime = input.runtime.clone();
         let spend = input.spend.clone();
         let safety = input.safety.clone();
+        let background = crate::background_model::BackgroundModels::new(
+            input.background.clone(),
+            provider.clone(),
+            provider_name.clone(),
+            jev.clone(),
+        );
         let deps = build_engine_deps(
             input,
             crate::tracing::ModelIdentity {
@@ -260,7 +267,8 @@ impl AgentEngine {
                 safety.clone(),
             )
             .with_spend(spend.clone())
-            .with_projects(deps.project_requests.clone()),
+            .with_projects(deps.project_requests.clone())
+            .with_background(background.clone()),
         );
 
         Ok(Self {
@@ -301,6 +309,7 @@ impl AgentEngine {
             suites,
             active_learning_reviews: Arc::default(),
             trials_dir,
+            background,
         })
     }
 
@@ -410,34 +419,7 @@ impl AgentEngine {
         user_input: &str,
         provider: &Provider,
     ) -> Option<(String, ThinkingLevel)> {
-        let jev = self.jev.as_ref()?;
-        let query: String = user_input.chars().take(4000).collect();
-        let decision = match tokio::time::timeout(
-            std::time::Duration::from_secs(2),
-            jev.route_model_effort(&query),
-        )
-        .await
-        {
-            Ok(Ok(decision)) => decision,
-            Ok(Err(err)) => {
-                tracing::warn!(error = %err, "Jev model/effort routing failed; using default model");
-                return None;
-            }
-            Err(_) => {
-                tracing::warn!("Jev model/effort routing timed out; using default model");
-                return None;
-            }
-        };
-        let (Some(tier), Some(effort)) = (
-            rushdino_providers::ModelTier::parse(&decision.tier),
-            ThinkingLevel::parse(&decision.effort),
-        ) else {
-            tracing::warn!(
-                ?decision,
-                "Jev routed to an unknown tier or effort; using default model"
-            );
-            return None;
-        };
+        let (tier, effort) = self.background.route(user_input).await?;
         let resolved = provider.resolve_tier(tier);
         tracing::info!(
             model = %resolved.model,

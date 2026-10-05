@@ -21,7 +21,7 @@ pub async fn create_background_run(
 ) -> Result<Json<RunSnapshot>> {
     Ok(Json(
         state
-            .background_engine()?
+            .engine()?
             .start_background_action(
                 &payload.message,
                 payload.title.as_deref(),

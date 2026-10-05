@@ -1,0 +1,147 @@
+//! The provider, model and effort of an unattended run. The server names the provider (the last
+//! desktop chat pick, else the first profile that resolves); an agent's pinned model or tier
+//! wins, otherwise Jev picks the tier and effort within that provider.
+use std::{
+    collections::HashMap,
+    hash::{Hash, Hasher},
+    sync::{Arc, Mutex},
+};
+
+use rushdino_common::{jev::JevClient, Result};
+use rushdino_providers::{types::ThinkingLevel, ModelTier, Provider};
+
+use crate::agent_manager::AgentTemplate;
+
+const ROUTE_MEMO_LIMIT: usize = 512;
+
+pub struct BackgroundProvider {
+    pub provider: Arc<Provider>,
+    pub provider_name: String,
+    pub profile_id: String,
+}
+
+#[async_trait::async_trait]
+pub trait BackgroundProviderSource: Send + Sync {
+    async fn resolve(&self) -> Result<BackgroundProvider>;
+}
+
+pub struct BackgroundChoice {
+    pub provider: Arc<Provider>,
+    pub provider_name: String,
+    pub model: String,
+    pub effort: Option<ThinkingLevel>,
+}
+
+#[derive(Clone)]
+pub struct BackgroundModels {
+    source: Option<Arc<dyn BackgroundProviderSource>>,
+    fallback: Arc<Provider>,
+    fallback_name: String,
+    jev: Option<Arc<JevClient>>,
+    routes: Arc<Mutex<HashMap<u64, (ModelTier, ThinkingLevel)>>>,
+}
+
+impl BackgroundModels {
+    pub(crate) fn new(
+        source: Option<Arc<dyn BackgroundProviderSource>>,
+        fallback: Arc<Provider>,
+        fallback_name: String,
+        jev: Option<Arc<JevClient>>,
+    ) -> Self {
+        Self {
+            source,
+            fallback,
+            fallback_name,
+            jev,
+            routes: Arc::default(),
+        }
+    }
+
+    async fn provider(&self) -> (Arc<Provider>, String) {
+        if let Some(source) = &self.source {
+            match source.resolve().await {
+                Ok(resolved) => return (resolved.provider, resolved.provider_name),
+                Err(error) => {
+                    tracing::warn!(%error, "background provider unavailable; using the engine's")
+                }
+            }
+        }
+        (self.fallback.clone(), self.fallback_name.clone())
+    }
+
+    pub(crate) async fn choose(
+        &self,
+        input: &str,
+        template: Option<&AgentTemplate>,
+    ) -> BackgroundChoice {
+        let (provider, provider_name) = self.provider().await;
+        if let Some(chosen) = template
+            .map(|template| crate::model_choice::resolve_agent_model(template, &provider))
+            .filter(|chosen| chosen.source != "default")
+        {
+            return BackgroundChoice {
+                provider,
+                provider_name,
+                model: chosen.model,
+                effort: None,
+            };
+        }
+        let (model, effort) = match self.route(input).await {
+            Some((tier, effort)) => (provider.resolve_tier(tier).model, Some(effort)),
+            None => (provider.model().to_owned(), None),
+        };
+        BackgroundChoice {
+            provider,
+            provider_name,
+            model,
+            effort,
+        }
+    }
+
+    /// Jev's tier and effort for `input`; a text it already answered is not asked again.
+    pub(crate) async fn route(&self, input: &str) -> Option<(ModelTier, ThinkingLevel)> {
+        let jev = self.jev.as_ref()?;
+        let query: String = input.chars().take(4000).collect();
+        let key = {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            query.hash(&mut hasher);
+            hasher.finish()
+        };
+        if let Some(route) = self.routes.lock().ok()?.get(&key).cloned() {
+            return Some(route);
+        }
+        let decision = match tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            jev.route_model_effort(&query),
+        )
+        .await
+        {
+            Ok(Ok(decision)) => decision,
+            Ok(Err(err)) => {
+                tracing::warn!(error = %err, "Jev model/effort routing failed; using default model");
+                return None;
+            }
+            Err(_) => {
+                tracing::warn!("Jev model/effort routing timed out; using default model");
+                return None;
+            }
+        };
+        let (Some(tier), Some(effort)) = (
+            ModelTier::parse(&decision.tier),
+            ThinkingLevel::parse(&decision.effort),
+        ) else {
+            tracing::warn!(
+                ?decision,
+                "Jev routed to an unknown tier or effort; using default model"
+            );
+            return None;
+        };
+        if let Ok(mut routes) = self.routes.lock() {
+            if routes.len() >= ROUTE_MEMO_LIMIT {
+                routes.clear();
+            }
+            routes.insert(key, (tier, effort.clone()));
+        }
+        Some((tier, effort))
+    }
+}

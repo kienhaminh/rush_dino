@@ -11,7 +11,7 @@ use axum::{
 };
 use futures::{SinkExt, StreamExt};
 use rushdino_common::{
-    config::{AuthMethod, BackgroundModel, ProfileSecrets, Provider, ProviderProfile},
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
@@ -20,41 +20,6 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 use crate::support::{self, signed::serve};
 
 type Captured = Arc<Mutex<Vec<Value>>>;
-
-#[tokio::test]
-async fn background_choice_without_a_model_keeps_chat_ready_but_not_background() {
-    let home = tempfile::tempdir().unwrap();
-    let config = AppConfig {
-        profiles: vec![ProviderProfile {
-            id: "local-owner".into(),
-            name: "Local owner".into(),
-            provider_kind: Provider::Ollama,
-            auth_method: AuthMethod::None,
-            default_model: "owner-model".into(),
-            base_url: Some("http://127.0.0.1:9".into()),
-        }],
-        background_model: Some(BackgroundModel::new("local-owner", "")),
-        ..AppConfig::default()
-    };
-    let base =
-        serve(support::build_test_app(home.path(), config, CredentialsConfig::default()).await)
-            .await;
-    let health: Value = reqwest::get(format!("{base}/healthz"))
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(health["chat_ready"], true);
-    assert_eq!(health["background_ready"], false);
-    let artifact = Path::new(env!("CARGO_TARGET_TMPDIR")).join("background_model_empty.json");
-    std::fs::create_dir_all(artifact.parent().unwrap()).unwrap();
-    std::fs::write(
-        artifact,
-        serde_json::to_vec_pretty(&json!({"backgroundWithoutModelHealth": health})).unwrap(),
-    )
-    .unwrap();
-}
 
 async fn openai(State(captured): State<Captured>, Json(body): Json<Value>) -> Response {
     captured.lock().unwrap().push(body.clone());
@@ -145,7 +110,6 @@ async fn disconnected_server_is_healthy_and_does_not_offer_a_fake_model() {
         .await
         .unwrap();
     assert!(config.get("default_profile_id").is_none());
-    assert!(config["background_model"].is_null());
 }
 
 #[tokio::test]
@@ -275,7 +239,6 @@ async fn selected_models_route_each_run_without_global_or_background_mutation() 
         .await
         .unwrap();
     assert_eq!(health["chat_ready"], true);
-    assert_eq!(health["background_ready"], false);
     let before_delegate = captured_anthropic.lock().unwrap().len();
     let before_other = captured_openai.lock().unwrap().len();
     let delegated = client.post(format!("{base}/api/chat"))
@@ -296,34 +259,6 @@ async fn selected_models_route_each_run_without_global_or_background_mutation() 
         before_other,
         "delegate leaked to engine provider"
     );
-    for selection in [
-        json!({"profile_id": "missing-provider", "model": "gpt-4.1"}),
-        json!({"profile_id": "openai-chat", "model": "missing-model"}),
-    ] {
-        let rejected = client
-            .patch(format!("{base}/api/config"))
-            .json(&json!({"background_model": selection}))
-            .send()
-            .await
-            .unwrap();
-        assert!(!rejected.status().is_success());
-        let unchanged: Value = client
-            .get(format!("{base}/api/config"))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert_eq!(before, unchanged);
-    }
-    let configured = client
-        .patch(format!("{base}/api/config"))
-        .json(&json!({"background_model": {"profile_id": "openai-chat", "model": "gpt-4.1"}}))
-        .send()
-        .await
-        .unwrap();
-    assert!(configured.status().is_success());
     let independent = client
         .post(format!("{base}/api/chat"))
         .json(&json!({"message": "use this provider's seed", "profile_id": "openai-chat"}))
@@ -335,31 +270,7 @@ async fn selected_models_route_each_run_without_global_or_background_mutation() 
         captured_openai.lock().unwrap().last().unwrap()["model"],
         "gpt-4.1-mini"
     );
-    let selected_background_health: Value = client
-        .get(format!("{base}/healthz"))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(selected_background_health["background_ready"], true);
-    let deleted = client
-        .delete(format!("{base}/api/profiles/openai-chat"))
-        .send()
-        .await
-        .unwrap();
-    assert!(deleted.status().is_success());
-    let cleared: Value = client
-        .get(format!("{base}/api/config"))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert!(cleared["background_model"].is_null());
-    let artifact = json!({"httpReceipts": receipts, "openaiRequests": *captured_openai.lock().unwrap(), "anthropicRequests": *captured_anthropic.lock().unwrap(), "configUnchanged": before == after, "health": health, "selectedBackgroundHealth": selected_background_health, "deletedBackgroundCleared": true, "invalidBackgroundRejectedWithoutMutation": true});
+    let artifact = json!({"httpReceipts": receipts, "openaiRequests": *captured_openai.lock().unwrap(), "anthropicRequests": *captured_anthropic.lock().unwrap(), "configUnchanged": before == after, "health": health});
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("per_run_models.json");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, serde_json::to_vec_pretty(&artifact).unwrap()).unwrap();

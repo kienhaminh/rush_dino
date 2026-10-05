@@ -14,7 +14,6 @@ func questionRoundTrip(_ store: AppStore, api: APIClient) async throws {
         baseURL: "http://127.0.0.1:\(port)/v1", apiKey: "sk-smoke"
     ))
     guard let profileID = profile["id"]?.stringValue else { throw APIError(message: "question: missing profile") }
-    try await smokeSetBackgroundModel(api, id: profileID)
     await store.loadProfiles()
     store.switchChatModel(profileID: profileID, model: "gpt-4.1-mini")
     store.selection = .workspace(.chat)

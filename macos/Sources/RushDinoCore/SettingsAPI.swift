@@ -279,13 +279,6 @@ extension APIClient {
         try await send("DELETE", "/api/profiles/\(Self.pathSegment(id))")
     }
 
-    public func setBackgroundModel(_ selection: ProviderModelChoice?) async throws {
-        let value: JSONValue = selection.map {
-            .object(["profile_id": .string($0.profileID), "model": .string($0.model)])
-        } ?? .null
-        try await send("PATCH", "/api/config", body: .object(["background_model": value]))
-    }
-
     /// Model catalog for a saved profile.
     public func profileModels(id: String) async throws -> [String] {
         try await profileModelInfos(id: id).map(\.id)

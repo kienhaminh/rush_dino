@@ -29,7 +29,6 @@ pub struct SystemSummaryResponse {
     pub uptime_secs: u64,
     pub active_provider: String,
     pub effective_profile_id: Option<String>,
-    pub background_model: Option<rushdino_common::config::BackgroundModel>,
     pub runtime_unavailable_error: Option<String>,
     pub profiles_count: usize,
     pub fallback_profile_ids: Vec<String>,
@@ -178,7 +177,6 @@ pub async fn get_system_summary(
             .unwrap_or("unavailable")
             .to_owned(),
         effective_profile_id: runtime.effective_profile_id.clone(),
-        background_model: config.background_model.clone(),
         runtime_unavailable_error: runtime.unavailable_error.clone(),
         profiles_count: config.profiles.len(),
         fallback_profile_ids: config.fallback_profile_ids.clone(),
@@ -272,46 +270,7 @@ fn build_doctor_findings(
         });
     }
 
-    if let Some(choice) = &config.background_model {
-        if !config
-            .profiles
-            .iter()
-            .any(|profile| profile.id == choice.profile_id)
-            && !matches!(
-                choice.profile_id.as_str(),
-                "openai" | "anthropic" | "ollama"
-            )
-        {
-            findings.push(DoctorFindingView {
-                code: "background_model_missing".into(),
-                severity: "error".into(),
-                title: "Background provider is unavailable".into(),
-                detail: format!(
-                    "The selected background provider '{}' does not exist",
-                    choice.profile_id
-                ),
-                action: "Choose a background model in Settings → Providers".into(),
-                fixable: true,
-            });
-        } else if !profile_has_secret(credentials, &choice.profile_id)
-            && !config.profiles.iter().any(|profile| {
-                profile.id == choice.profile_id
-                    && profile.provider_kind == rushdino_common::config::Provider::Ollama
-            })
-        {
-            findings.push(DoctorFindingView {
-                code: "background_model_uncredentialed".into(),
-                severity: "warn".into(),
-                title: "Background provider needs a connection".into(),
-                detail: format!(
-                    "Connect '{}' before running background work",
-                    choice.profile_id
-                ),
-                action: "Connect the provider in Settings → Providers".into(),
-                fixable: true,
-            });
-        }
-    } else if !runtime_status.chat_ready {
+    if !runtime_status.chat_ready {
         findings.push(DoctorFindingView {
             code: "ai_credentials_missing".into(),
             severity: "info".into(),
@@ -381,28 +340,11 @@ pub async fn patch_thinking_level(
     Ok(axum::Json(PatchThinkingLevelResponse { level: body.level }))
 }
 
-fn profile_has_secret(credentials: &CredentialsConfig, profile_id: &str) -> bool {
-    credentials.profiles.get(profile_id).is_some_and(|secret| {
-        secret
-            .api_key
-            .as_deref()
-            .is_some_and(|value| !value.is_empty())
-            || secret
-                .access_token
-                .as_deref()
-                .is_some_and(|value| !value.is_empty())
-            || secret
-                .refresh_token
-                .as_deref()
-                .is_some_and(|value| !value.is_empty())
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::build_doctor_findings;
     use crate::runtime_state::RuntimeStatus;
-    use rushdino_common::{AppConfig, CredentialsConfig, Provider};
+    use rushdino_common::{AppConfig, CredentialsConfig};
 
     #[test]
     fn doctor_flags_missing_hmac_secret() {
@@ -414,30 +356,5 @@ mod tests {
         assert!(findings
             .iter()
             .any(|finding| finding.code == "api_secret_missing"));
-    }
-
-    #[test]
-    fn doctor_flags_invalid_default_profile_execution() {
-        let config = AppConfig {
-            background_model: Some(rushdino_common::config::BackgroundModel::new(
-                "primary".to_owned(),
-                "gpt-4.1-mini".to_owned(),
-            )),
-            profiles: vec![rushdino_common::config::ProviderProfile {
-                id: "primary".to_owned(),
-                name: "Primary".to_owned(),
-                provider_kind: Provider::OpenAI,
-                auth_method: rushdino_common::config::AuthMethod::ApiKey,
-                default_model: "gpt-4.1-mini".to_owned(),
-                base_url: None,
-            }],
-            ..AppConfig::default()
-        };
-        let credentials = CredentialsConfig::default();
-
-        let findings = build_doctor_findings(&config, &credentials, &RuntimeStatus::default());
-        assert!(findings
-            .iter()
-            .any(|finding| finding.code == "background_model_uncredentialed"));
     }
 }

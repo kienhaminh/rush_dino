@@ -319,10 +319,16 @@ impl InboxDispatcher {
             rx,
             None,
         ));
-        let config = crate::engine::AgentConfig {
-            model_override: Some(run.model.clone()),
-            ..self.turn.config.clone()
-        };
+        let (provider, config) = self
+            .background_turn(
+                &template,
+                input,
+                &crate::engine::AgentConfig {
+                    model_override: Some(run.model.clone()),
+                    ..self.turn.config.clone()
+                },
+            )
+            .await;
         let ctx = ToolExecutionContext {
             actor_id: binding.agent_id.clone(),
             session_id: run.session_id.clone(),
@@ -352,7 +358,7 @@ impl InboxDispatcher {
                 crate::project_checkpoint::within(
                     checkpoint,
                     Box::pin(run_react_loop(
-                        self.turn.provider.clone(),
+                        provider.clone(),
                         registry,
                         scoped,
                         messages,
@@ -364,6 +370,7 @@ impl InboxDispatcher {
                 ),
             ),
         );
+        let execute = crate::model_choice::with_provider(Some(provider), execute);
         let result = match &self.spend {
             Some(spend) => {
                 crate::spend::scoped(

@@ -98,7 +98,6 @@ private func chatControlsRoundTrip(_ api: APIClient) async throws {
         name: "Smoke chat", providerKind: .ollama, defaultModel: "smoke", baseURL: "http://127.0.0.1:9"
     ))
     guard let profileID = profile["id"]?.stringValue else { throw APIError(message: "chat: profile has no id") }
-    try await smokeSetBackgroundModel(api, id: profileID)
 
     let socket = try ChatSocket(api: api, conversationID: desktop)
     try await socket.connect(conversationID: desktop)
@@ -301,8 +300,6 @@ private func settingsRoundTrip(_ api: APIClient) async throws {
     guard let id = created["id"]?.stringValue else { throw APIError(message: "settings: create returned no id") }
     try check(try await profileKey(id) == "***", "created profile key not stored")
 
-    try await smokeSetBackgroundModel(api, id: id)
-    try check(try await api.getJSON("/api/config")["background_model"]?["profile_id"]?.stringValue == id, "background model not set")
 
     var draft = ProfileDraft(profile: created)
     draft.name = "Smoke renamed"

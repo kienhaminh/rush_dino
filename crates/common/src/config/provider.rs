@@ -45,19 +45,3 @@ pub struct OllamaConfig {
     pub base_url: String,
     pub model: String,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BackgroundModel {
-    pub profile_id: String,
-    #[serde(default)]
-    pub model: String,
-}
-
-impl BackgroundModel {
-    pub fn new(profile_id: impl Into<String>, model: impl Into<String>) -> Self {
-        Self {
-            profile_id: profile_id.into(),
-            model: model.into(),
-        }
-    }
-}

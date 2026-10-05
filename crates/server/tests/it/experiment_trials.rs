@@ -364,10 +364,6 @@ async fn trials_run_isolated_cached_and_capped() {
         profile("mock-a", MODEL_A, &base),
         profile("mock-b", MODEL_B, &base),
     ];
-    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
-        "mock-a".to_owned(),
-        MODEL_A.to_owned(),
-    ));
     config.knowledge_graph.enabled = false;
     let mut credentials = CredentialsConfig::default();
     credentials.profiles.insert("mock-a".to_owned(), secret());

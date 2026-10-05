@@ -5,7 +5,7 @@ use rushdino_common::{
     AppConfig, CredentialsConfig,
 };
 
-use super::{resolve_chat_provider, resolve_profile_provider};
+use super::{resolve_first_provider, resolve_profile_provider};
 
 fn temp_credentials_path() -> PathBuf {
     std::env::temp_dir().join(format!(
@@ -43,7 +43,7 @@ async fn auto_selects_anthropic_when_only_anthropic_present() {
     };
     let temp_path = temp_credentials_path();
 
-    let resolved = resolve_chat_provider(&config, &mut credentials, temp_path.as_path())
+    let resolved = resolve_first_provider(&config, &mut credentials, temp_path.as_path())
         .await
         .expect("should auto-select anthropic");
 
@@ -56,10 +56,6 @@ async fn auto_selects_anthropic_when_only_anthropic_present() {
 #[tokio::test]
 async fn rejects_oauth_profile_with_no_stored_credentials() {
     let config = AppConfig {
-        background_model: Some(rushdino_common::config::BackgroundModel::new(
-            "primary".to_owned(),
-            "gpt-5.3-codex".to_owned(),
-        )),
         profiles: vec![openai_oauth_profile()],
         ..AppConfig::default()
     };

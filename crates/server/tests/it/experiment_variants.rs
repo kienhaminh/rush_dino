@@ -73,10 +73,6 @@ async fn variants_are_content_addressed_validated_and_frozen_once_used() {
         default_model: "llama3.2".to_owned(),
         base_url: Some("http://127.0.0.1:11434".to_owned()),
     }];
-    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
-        "offline-ollama".to_owned(),
-        "llama3.2".to_owned(),
-    ));
     let (app, state) =
         support::build_test_app_with_state(home.path(), config, CredentialsConfig::default()).await;
     let mut artifact = serde_json::Map::new();

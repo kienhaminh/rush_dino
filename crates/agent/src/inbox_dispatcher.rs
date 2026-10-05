@@ -45,6 +45,7 @@ pub struct InboxDispatcher {
     pub spend: Option<Arc<crate::spend::SpendLedger>>,
     pub safety: Arc<crate::safety::Safety>,
     pub projects: Option<Arc<crate::project_requests::ProjectRequests>>,
+    pub background: Option<crate::background_model::BackgroundModels>,
 }
 
 impl InboxDispatcher {
@@ -65,7 +66,42 @@ impl InboxDispatcher {
             spend: None,
             safety,
             projects: None,
+            background: None,
         }
+    }
+
+    pub fn with_background(
+        mut self,
+        background: crate::background_model::BackgroundModels,
+    ) -> Self {
+        self.background = Some(background);
+        self
+    }
+
+    /// The provider and config for an unattended turn of `template` on `input`.
+    pub(crate) async fn background_turn(
+        &self,
+        template: &crate::agent_manager::AgentTemplate,
+        input: &str,
+        config: &AgentConfig,
+    ) -> (Arc<rushdino_providers::Provider>, AgentConfig) {
+        let Some(background) = &self.background else {
+            let config = AgentConfig {
+                model_override: crate::model_choice::model_override(template, &self.turn.provider)
+                    .or_else(|| config.model_override.clone()),
+                ..config.clone()
+            };
+            return (self.turn.provider.clone(), config);
+        };
+        let choice = background.choose(input, Some(template)).await;
+        let config = AgentConfig {
+            model_override: Some(choice.model),
+            thinking_level: choice
+                .effort
+                .unwrap_or_else(|| config.thinking_level.clone()),
+            ..config.clone()
+        };
+        (choice.provider, config)
     }
 
     pub fn with_spend(mut self, spend: Arc<crate::spend::SpendLedger>) -> Self {
@@ -289,14 +325,9 @@ impl InboxDispatcher {
         let refs: Vec<&str> = allowed.iter().map(String::as_str).collect();
         let scoped_ctx = Arc::new(session_ctx.for_teammate(&refs));
 
-        let child_config = match crate::model_choice::model_override(&template, &self.turn.provider)
-        {
-            Some(model) => AgentConfig {
-                model_override: Some(model),
-                ..self.turn.config.clone()
-            },
-            None => self.turn.config.clone(),
-        };
+        let (provider, child_config) = self
+            .background_turn(&template, &message.content, &self.turn.config)
+            .await;
 
         let agent_workspace = self
             .home_dir
@@ -392,17 +423,20 @@ impl InboxDispatcher {
                 ..SpanStart::new(SpanKind::Request, &span_name)
             });
         trace.bind_epoch(&epoch.id);
-        let run = with_tool_execution_context(
-            child_ctx,
-            run_react_loop(
-                self.turn.provider.clone(),
-                registry,
-                scoped_ctx,
-                messages,
-                &child_config,
-                None,
-                None,
-                Some(&trace),
+        let run = crate::model_choice::with_provider(
+            Some(provider.clone()),
+            with_tool_execution_context(
+                child_ctx,
+                run_react_loop(
+                    provider,
+                    registry,
+                    scoped_ctx,
+                    messages,
+                    &child_config,
+                    None,
+                    None,
+                    Some(&trace),
+                ),
             ),
         );
         let result = match &self.spend {

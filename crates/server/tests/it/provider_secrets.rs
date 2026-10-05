@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use rushdino_common::{
-    config::{AuthMethod, BackgroundModel, ProfileSecrets, Provider, ProviderProfile},
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
@@ -56,10 +56,6 @@ async fn provider_secrets_come_only_from_profiles_of_that_provider() {
             default_model: "openrouter/auto".into(),
             base_url: None,
         }],
-        background_model: Some(BackgroundModel::new(
-            "openai",
-            AppConfig::default().openai.model,
-        )),
         ..AppConfig::default()
     };
     let router = serve(

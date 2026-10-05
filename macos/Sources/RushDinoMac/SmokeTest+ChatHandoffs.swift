@@ -12,7 +12,6 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
         baseURL: "http://127.0.0.1:\(port)/v1", apiKey: "sk-smoke"
     ))
     guard let profileID = profile["id"]?.stringValue else { throw APIError(message: "main chat: missing profile") }
-    try await smokeSetBackgroundModel(api, id: profileID)
     await store.loadProfiles()
     store.switchChatModel(profileID: profileID, model: "gpt-4.1-mini")
     let main = AppStore.defaultDesktopConversationID

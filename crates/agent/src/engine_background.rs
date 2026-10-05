@@ -50,7 +50,7 @@ impl AgentEngine {
             .create_background_conversation(title, kind.as_str())
             .await?;
         match self
-            .submit_local_http_run(&conversation.id, &conversation.id, message, true)
+            .submit_background_run(&conversation.id, &conversation.id, message)
             .await
         {
             Ok((run, _result)) => Ok(run),

@@ -261,9 +261,6 @@ async fn live_registered_image_tool_uses_antigravity_google_sign_in() {
     init::ensure_rushdino_dir_at(&home).unwrap();
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).unwrap();
     config.agent.tool_evaluation = false;
-    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
-        "offline", "fixture",
-    ));
     config.profiles = vec![ProviderProfile {
         id: "offline".into(),
         name: "Offline".into(),

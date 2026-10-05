@@ -146,10 +146,6 @@ async fn provider_model_routes_report_catalog_metadata_without_provider_or_crede
     };
 
     let config = AppConfig {
-        background_model: Some(rushdino_common::config::BackgroundModel::new(
-            "offline-ollama".to_owned(),
-            "llama3.2".to_owned(),
-        )),
         profiles: profiles.clone(),
         ..AppConfig::default()
     };

@@ -370,13 +370,6 @@ pub async fn delete_profile(
     let mut config = AppConfig::load_from_path(&state.config_path)?;
     let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
 
-    if config
-        .background_model
-        .as_ref()
-        .is_some_and(|choice| choice.profile_id == id)
-    {
-        config.background_model = None;
-    }
     config.fallback_profile_ids.retain(|fid| fid != &id);
     config.profiles.retain(|p| p.id != id);
     credentials.profiles.remove(&id);

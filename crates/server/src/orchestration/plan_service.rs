@@ -6,7 +6,7 @@ use rushdino_agent::PlanToolContext;
 use rushdino_common::{AppError, Result};
 use serde_json::{json, Value};
 use sqlx::Row;
-use std::sync::Weak;
+use std::sync::{Arc, Weak};
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -184,8 +184,12 @@ impl OrchestrationService {
         Ok(())
     }
 
-    pub(crate) fn set_graph_profile(&self, profile: Option<(String, String)>) {
-        *self.graph_profile.write().expect("graph profile lock") = profile;
+    /// Where a new Plan's provider comes from; it pins that profile and model at creation.
+    pub(crate) fn set_background(
+        &self,
+        source: Arc<dyn rushdino_agent::background_model::BackgroundProviderSource>,
+    ) {
+        let _ = self.background.set(source);
     }
 
     pub(crate) fn graph_owner(&self) -> Result<&str> {
@@ -207,24 +211,25 @@ impl OrchestrationService {
                 "plan dispatcher is owned by another server".into(),
             ));
         }
-        let profile = self
-            .graph_profile
-            .read()
-            .expect("graph profile lock")
-            .clone();
-        let admission = if command.action == GraphAction::Create {
-            let (profile, model) = profile.as_ref().ok_or_else(|| {
-                AppError::Provider("configure a default provider before creating a plan".into())
-            })?;
-            Some(GraphAdmission {
+        let pinned = if command.action == GraphAction::Create {
+            let source = self
+                .background
+                .get()
+                .ok_or_else(|| AppError::Provider("Connect a provider to start".into()))?;
+            let resolved = source.resolve().await?;
+            Some((resolved.profile_id, resolved.provider.model().to_owned()))
+        } else {
+            None
+        };
+        let admission = match &pinned {
+            Some((profile, model)) => Some(GraphAdmission {
                 conversation_id: conversation
                     .ok_or_else(|| AppError::Validation("source conversation required".into()))?,
                 source_run_id: source_run,
                 provider_profile_id: profile,
                 model,
-            })
-        } else {
-            None
+            }),
+            None => None,
         };
         let epoch = self.admission_epoch(command.action).await?;
         self.store

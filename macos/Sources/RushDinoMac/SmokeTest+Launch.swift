@@ -72,7 +72,7 @@ func launchRoundTrip() async throws {
     ))
     guard let profileID = profile["id"]?.stringValue else { throw APIError(message: "launch: profile has no id") }
     let connectedHealth = try await api.getJSON("/healthz")
-    guard connectedHealth["status"]?.stringValue == "ok", connectedHealth["chat_ready"]?.boolValue == true, connectedHealth["background_ready"]?.boolValue == false else {
+    guard connectedHealth["status"]?.stringValue == "ok", connectedHealth["chat_ready"]?.boolValue == true else {
         throw APIError(message: "launch: connecting a provider did not enable independent chat")
     }
     await store.loadProfiles()

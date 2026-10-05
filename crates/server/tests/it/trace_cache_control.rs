@@ -126,10 +126,6 @@ async fn start(home: &Path) -> Signed {
         default_model: MODEL.to_owned(),
         base_url: Some(format!("{mock}/v1")),
     }];
-    config.background_model = Some(rushdino_common::config::BackgroundModel::new(
-        "cache-mock".to_owned(),
-        MODEL.to_owned(),
-    ));
     config.security.hmac_auth_enabled = true;
     config.limits = LimitsConfig::default();
     let mut credentials = CredentialsConfig {

@@ -119,11 +119,15 @@ impl crate::engine::AgentEngine {
             ws_event_tx: None,
         };
 
+        let choice = self.background.choose(user_input, None).await;
         let effective_config = AgentConfig {
-            thinking_level: self.effective_thinking_level(),
+            model_override: Some(choice.model.clone()),
+            thinking_level: choice
+                .effort
+                .unwrap_or_else(|| self.effective_thinking_level()),
             ..self.config.clone()
         };
-        let auth_method_db = match self.auth_method {
+        let auth_method_db = match choice.provider.kind_and_auth().1 {
             rushdino_common::config::AuthMethod::ApiKey => "apikey",
             rushdino_common::config::AuthMethod::OAuth => "oauth",
             rushdino_common::config::AuthMethod::None => "none",
@@ -134,8 +138,8 @@ impl crate::engine::AgentEngine {
                 self.tracer.clone(),
                 uuid::Uuid::new_v4().to_string(),
                 Some(conversation_id.to_owned()),
-                self.provider_name.clone(),
-                self.provider.model().to_owned(),
+                choice.provider_name.clone(),
+                choice.model.clone(),
                 auth_method_db,
                 Some(user_input),
             )
@@ -145,18 +149,21 @@ impl crate::engine::AgentEngine {
             &self.spend,
             crate::spend::Origin::Background,
             Some(conversation_id.to_owned()),
-            with_tool_execution_context(
-                context,
-                Box::pin(run_react_loop(
-                    self.provider.clone(),
-                    self.tool_registry.clone(),
-                    self.session_ctx.clone(),
-                    messages,
-                    &effective_config,
-                    None,
-                    None,
-                    Some(&trace),
-                )),
+            crate::model_choice::with_provider(
+                Some(choice.provider.clone()),
+                with_tool_execution_context(
+                    context,
+                    Box::pin(run_react_loop(
+                        choice.provider.clone(),
+                        self.tool_registry.clone(),
+                        self.session_ctx.clone(),
+                        messages,
+                        &effective_config,
+                        None,
+                        None,
+                        Some(&trace),
+                    )),
+                ),
             ),
         )
         .await;

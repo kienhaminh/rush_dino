@@ -311,10 +311,6 @@ async fn selected_memory_reaches_openai_compatible_provider_system_prompt() {
         base_url: Some(provider_url),
     };
     let config = AppConfig {
-        background_model: Some(rushdino_common::config::BackgroundModel::new(
-            profile.id.clone(),
-            profile.default_model.clone(),
-        )),
         profiles: vec![profile],
         ..AppConfig::default()
     };
