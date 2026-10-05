@@ -142,7 +142,6 @@ final class AppStore {
     var profiles: [ProviderProfileSummary] = []
     var chatModelChoice: ProviderModelChoice?
     @ObservationIgnored var chatModelChoiceWasPicked = false
-    var backgroundModelChoice: ProviderModelChoice?
     /// Available models per profile id, for the chat picker menu.
     var availableModels: [String: [AvailableModel]] = [:]
     var profilesLoading = false

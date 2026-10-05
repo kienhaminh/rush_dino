@@ -55,7 +55,6 @@ extension AppStore {
         if let loadedHealth {
             chatReady = loadedHealth.chatReady ?? loadedHealth.connectionRequired.map { !$0 } ?? chatReady
         }
-        backgroundModelChoice = Self.modelChoice(from: loadedConfig?["background_model"])
         if let loadedCredentials {
             hasTypeSafeKey = !(loadedCredentials[CredentialKey.typesafeAPIKey.rawValue]?.stringValue ?? "").isEmpty
         }
@@ -186,10 +185,6 @@ extension AppStore {
         return chatModelChoice?.model
     }
 
-    func setBackgroundModel(_ selection: ProviderModelChoice?) async -> Bool {
-        await runSettingsMutation { api in try await api.setBackgroundModel(selection) }
-    }
-
     func createOpenRouterProfile(name: String, apiKey: String, defaultModel: String, baseURL: String) async -> Bool {
         guard let api, !settingsBusy else { return false }
         settingsBusy = true
@@ -234,13 +229,6 @@ extension AppStore {
             await reloadSettings()
             return nil
         }
-    }
-
-    private static func modelChoice(from value: JSONValue?) -> ProviderModelChoice? {
-        guard let profileID = value?["profile_id"]?.stringValue,
-              let model = value?["model"]?.stringValue,
-              !profileID.isEmpty, !model.isEmpty else { return nil }
-        return ProviderModelChoice(profileID: profileID, model: model)
     }
 
     func setToolEvaluation(_ enabled: Bool) async -> Bool {

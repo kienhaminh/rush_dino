@@ -48,7 +48,6 @@ func autonomyRoundTrip(_ api: APIClient) async throws {
         name: "Smoke autonomy", providerKind: .ollama, defaultModel: "smoke", baseURL: "http://127.0.0.1:9"
     ))
     guard let profileID = profile["id"]?.stringValue else { throw APIError(message: "autonomy: profile has no id") }
-    try await smokeSetBackgroundModel(api, id: profileID)
     let job = try await api.postJSON("/api/cron", body: .object([
         "name": .string("Smoke job"),
         "schedule": .object(["kind": .string("every"), "interval_seconds": .number(3600)]),

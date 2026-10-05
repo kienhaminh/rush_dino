@@ -24,7 +24,6 @@ func experimentsRoundTrip(_ api: APIClient) async throws {
         guard let id = profile["id"]?.stringValue else { throw APIError(message: "experiments: profile has no id") }
         profileIDs[model] = id
     }
-    try await smokeSetBackgroundModel(api, id: profileIDs[astraModel]!)
 
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("smoke-experiments-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

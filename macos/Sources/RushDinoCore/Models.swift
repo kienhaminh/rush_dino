@@ -167,7 +167,6 @@ public struct HealthResponse: Decodable, Sendable {
     public let status: String
     public let provider: String?
     public let chatReady: Bool?
-    public let backgroundReady: Bool?
     public let connectionRequired: Bool?
     /// Whether shell commands run in the Seatbelt sandbox; nil from a server that does not say.
     public let shellSandbox: Bool?
@@ -175,7 +174,6 @@ public struct HealthResponse: Decodable, Sendable {
     enum CodingKeys: String, CodingKey {
         case status, provider
         case chatReady = "chat_ready"
-        case backgroundReady = "background_ready"
         case connectionRequired = "connection_required"
         case shellSandbox = "shell_sandbox"
     }
