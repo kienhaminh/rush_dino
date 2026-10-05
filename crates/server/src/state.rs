@@ -203,14 +203,11 @@ pub struct AppState {
     pub mcp_manager: Arc<McpManager>,
 }
 
-/// All services needed to construct an `AppState`.
+/// All services needed to construct an `AppState`; paths and orchestration come from `runtime`.
 pub struct AppStateConfig {
     pub runtime: Arc<RuntimeState>,
-    pub config_path: PathBuf,
-    pub credentials_path: PathBuf,
     pub input_gate: Arc<InputRequestGate>,
     pub hmac_auth: Option<Arc<HmacAuthState>>,
-    pub orchestration: Arc<crate::orchestration::OrchestrationService>,
     pub commands: Arc<crate::commands::CommandService>,
     pub rate_limiters: Option<Arc<EndpointLimiters>>,
     pub runtime_logs: Arc<RuntimeLogStore>,
@@ -225,14 +222,14 @@ impl AppState {
             openrouter_catalog: Arc::new(crate::openrouter_catalog::OpenRouterCatalog::new(
                 cfg.runtime.config().data_dir.clone(),
             )),
+            config_path: cfg.runtime.config_path().to_path_buf(),
+            credentials_path: cfg.runtime.credentials_path().to_path_buf(),
+            orchestration: cfg.runtime.orchestration().clone(),
             runtime: cfg.runtime,
             start_time: Instant::now(),
             dictation_slots: Arc::new(tokio::sync::Semaphore::new(2)),
-            config_path: cfg.config_path,
-            credentials_path: cfg.credentials_path,
             input_gate: cfg.input_gate,
             hmac_auth: cfg.hmac_auth,
-            orchestration: cfg.orchestration,
             commands: cfg.commands,
             rate_limiters: cfg.rate_limiters,
             runtime_logs: cfg.runtime_logs,

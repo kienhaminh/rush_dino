@@ -46,17 +46,10 @@ pub struct RuntimeState {
 }
 
 impl RuntimeState {
-    pub(crate) fn spend(&self) -> Arc<rushdino_agent::spend::SpendLedger> {
-        self.orchestration.spend.clone()
+    pub(crate) fn orchestration(&self) -> &Arc<crate::orchestration::OrchestrationService> {
+        &self.orchestration
     }
 
-    pub(crate) fn safety(&self) -> Arc<rushdino_agent::safety::Safety> {
-        self.orchestration.safety.clone()
-    }
-
-    pub(crate) fn set_graph_profile(&self, profile: Option<(String, String)>) {
-        self.orchestration.set_graph_profile(profile);
-    }
     pub fn new(
         initial_config: Arc<AppConfig>,
         pool: Arc<SqlitePool>,

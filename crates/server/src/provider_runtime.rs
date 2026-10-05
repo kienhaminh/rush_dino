@@ -165,7 +165,7 @@ pub async fn refresh_runtime_from_disk(
             });
             let knowledge_graph_service = (config.knowledge_graph.enabled && background_ready)
                 .then(|| {
-                    let spend = runtime.spend();
+                    let spend = runtime.orchestration().spend.clone();
                     let spans = background_spans.clone();
                     let service = KnowledgeGraphService::new(
                         (*pool).clone(),
@@ -269,8 +269,8 @@ pub async fn refresh_runtime_from_disk(
                     broadcast_tx: runtime.broadcast_tx(),
                     tracing_config: config.tracing.clone(),
                     trace_secrets: collect_trace_secrets(&credentials),
-                    spend: runtime.spend(),
-                    safety: runtime.safety(),
+                    spend: runtime.orchestration().spend.clone(),
+                    safety: runtime.orchestration().safety.clone(),
                     prompt_config: config.prompt.clone(),
                     capabilities: config.capabilities.clone(),
                 },
@@ -294,7 +294,7 @@ pub async fn refresh_runtime_from_disk(
                 engine.trace_identity(),
             ));
 
-            runtime.set_graph_profile(
+            runtime.orchestration().set_graph_profile(
                 background_ready
                     .then(|| (resolved.profile_id.clone(), engine.plan_model().to_owned())),
             );
@@ -310,7 +310,7 @@ pub async fn refresh_runtime_from_disk(
             if let Some(previous) = runtime.engine_opt() {
                 previous.stop_background_work().await;
             }
-            runtime.set_graph_profile(None);
+            runtime.orchestration().set_graph_profile(None);
             status.unavailable_error = Some(err.to_string());
             tracing::info!("provider connection required: {err}");
             runtime.update_unavailable(config, status);
