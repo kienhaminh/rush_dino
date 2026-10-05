@@ -1,12 +1,9 @@
 #[path = "engine_telegram_groups.rs"]
 pub(crate) mod telegram_groups;
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, RwLock},
-};
+use std::sync::{Arc, RwLock};
 
-use tokio::sync::{mpsc, oneshot, Mutex};
+use tokio::sync::{mpsc, oneshot};
 
 use rushdino_common::{
     config::AuthMethod, jev::JevClient, models::Message, models::Role, Result, RichContent,
@@ -103,7 +100,7 @@ pub struct AgentEngine {
     /// Shared runtime override — same Arc as RuntimeState.thinking_level_override.
     pub(crate) thinking_level_override: Arc<RwLock<Option<ThinkingLevel>>>,
     pub(crate) runtime: Arc<AgentRuntime>,
-    pub(crate) pending_assistant_runs: Arc<Mutex<HashMap<String, AssistantRunJob>>>,
+    pub(crate) pending_assistant_runs: crate::engine_assistant_runs::PendingAssistantRuns,
     pub(crate) tracer: Arc<crate::tracing::TraceStore>,
     pub(crate) spend: Arc<crate::spend::SpendLedger>,
     pub(crate) safety: Arc<crate::safety::Safety>,
@@ -290,7 +287,7 @@ impl AgentEngine {
             config,
             thinking_level_override: Arc::new(RwLock::new(None)),
             runtime,
-            pending_assistant_runs: Arc::new(Mutex::new(HashMap::new())),
+            pending_assistant_runs: Default::default(),
             tracer: deps.tracer,
             spend,
             safety,

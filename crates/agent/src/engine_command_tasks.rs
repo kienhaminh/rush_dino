@@ -62,19 +62,13 @@ impl crate::engine::AgentEngine {
             completion_tx: None,
             task_id: Some(task_id.to_owned()),
         };
-        self.pending_assistant_runs
-            .lock()
-            .await
-            .insert(run_id.to_owned(), job);
+        self.pending_assistant_runs.hold(job).await;
         let (snapshot, start_now) = self
             .runtime
             .start_admitted_run(run_id, conversation_id)
             .await?;
         if start_now {
-            if let Some(job) = self.pending_assistant_runs.lock().await.remove(run_id) {
-                let engine = self.clone();
-                tokio::spawn(async move { engine.execute_assistant_run(job).await });
-            }
+            self.launch_held_run(run_id).await;
         }
         Ok(snapshot)
     }
