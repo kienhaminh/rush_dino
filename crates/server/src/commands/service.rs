@@ -6,9 +6,9 @@ use sqlx::Row;
 
 use super::{
     artifact_commands, catalog_commands, events, files, machine, process, process_commands,
-    reconciliation, script_commands, system_commands, task_commands, verify_commands,
-    workspace_commands, workspace_integrate, workspace_isolate, workspace_journal, ArtifactStore,
-    Backends, Caller, CommandHandler, Observations, Registry, TaskStore, AGENT_CAPABILITIES,
+    reconciliation, script_commands, system_commands, task_commands, verify, workspace_commands,
+    workspace_integrate, workspace_isolate, workspace_journal, ArtifactStore, Backends, Caller,
+    CommandHandler, Observations, Registry, TaskStore, AGENT_CAPABILITIES,
 };
 
 /// Runtime facts the system commands report.
@@ -74,7 +74,7 @@ impl CommandService {
             Arc::new(process_commands::Input),
             Arc::new(process_commands::Cancel),
             Arc::new(reconciliation::Reconcile),
-            Arc::new(verify_commands::Verify),
+            Arc::new(verify::Verify),
         ];
         let registry = Registry::build(
             Arc::new(Catalog::compiled().clone()),

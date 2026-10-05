@@ -783,3 +783,11 @@ pub(crate) fn receipt_not_found(request_id: &str) -> CommandError {
     )
     .with_details(json!({"requestId": request_id}))
 }
+
+pub(crate) fn version_conflict(task_id: &str, state: &str, version: i64) -> CommandError {
+    CommandError::new(
+        ErrorCode::VersionConflict,
+        "the task changed since expectedVersion; read its current version and retry",
+    )
+    .with_details(json!({"taskId": task_id, "state": state, "version": version}))
+}
