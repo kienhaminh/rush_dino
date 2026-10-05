@@ -11,6 +11,7 @@ pub use error::StoreError;
 pub use types::{BudgetReservation, NoLaunchProof, ReservationRequest, ReservationSettlement};
 
 use rushdino_agent::spend::SpendLedger;
+use rushdino_common::time::{now_rfc3339_millis, rfc3339_millis as stamp};
 use sqlx::SqlitePool;
 use std::sync::Arc;
 
@@ -60,12 +61,4 @@ fn decode<T: serde::de::DeserializeOwned>(
     field: &'static str,
 ) -> Result<T, StoreError> {
     serde_json::from_str(&raw).map_err(|_| StoreError::Corrupt(field))
-}
-
-fn now() -> chrono::DateTime<chrono::Utc> {
-    chrono::Utc::now()
-}
-
-fn stamp(value: chrono::DateTime<chrono::Utc>) -> String {
-    value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }

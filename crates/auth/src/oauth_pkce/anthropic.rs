@@ -1,6 +1,5 @@
 use reqwest::Client;
 use serde::Deserialize;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use rushdino_common::{AppError, Result};
 
@@ -64,7 +63,10 @@ pub fn extract_anthropic_code(input: &str, verifier: &str) -> Result<String> {
 
 async fn post_token_request(client: &Client, body: serde_json::Value) -> Result<OAuthTokens> {
     let res = client
-        .post(TOKEN_URL)
+        .post(super::token_url(
+            "RUSHDINO_ANTHROPIC_OAUTH_TOKEN_URL",
+            TOKEN_URL,
+        ))
         // Anthropic token endpoint requires JSON body, not form-encoded (unlike standard OAuth 2.0)
         .json(&body)
         .send()
@@ -87,10 +89,7 @@ async fn post_token_request(client: &Client, body: serde_json::Value) -> Result<
         .await
         .map_err(|e| AppError::Provider(format!("Anthropic token parse error: {e}")))?;
 
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
+    let now = rushdino_common::time::unix_secs() as i64;
 
     Ok(OAuthTokens {
         access_token: token.access_token,

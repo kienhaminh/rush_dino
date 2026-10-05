@@ -1,14 +1,12 @@
 use std::collections::BTreeMap;
 
+use rushdino_common::digest::sha256_hex;
 use rushdino_common::{AppError, Result};
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
-use crate::{
-    learning_review_sources::sha256,
-    learning_reviews::{
-        LearningEvidence, LearningFinding, LearningReview, LearningReviewList, LearningScope,
-    },
+use crate::learning_reviews::{
+    LearningEvidence, LearningFinding, LearningReview, LearningReviewList, LearningScope,
 };
 
 pub async fn list_learning_reviews(
@@ -177,6 +175,6 @@ fn issue_key(finding: &LearningFinding) -> String {
         finding.category.as_str(),
         finding.target,
         finding.target_name.as_deref().unwrap_or(""),
-        sha256(&normalized)
+        sha256_hex(&normalized)
     )
 }

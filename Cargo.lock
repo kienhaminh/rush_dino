@@ -2236,6 +2236,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tokio",
+ "tracing",
  "url",
 ]
 
@@ -2255,7 +2257,6 @@ dependencies = [
  "rand 0.9.2",
  "reqwest",
  "rushdino-agent",
- "rushdino-auth",
  "rushdino-common",
  "rushdino-security",
  "rushdino-server",
@@ -2302,13 +2303,11 @@ name = "rushdino-knowledge-graph"
 version = "0.1.1"
 dependencies = [
  "chrono",
- "hex",
  "rushdino-common",
  "rushdino-providers",
  "rushdino-workspace-hack",
  "serde",
  "serde_json",
- "sha2",
  "sqlx",
  "tokio",
  "tracing",

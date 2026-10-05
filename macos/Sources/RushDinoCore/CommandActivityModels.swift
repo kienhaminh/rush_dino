@@ -347,7 +347,7 @@ public struct ExecutionNode: Hashable, Sendable, Identifiable {
     /// Seconds until the execution's deadline while it has not ended.
     public func remainingWait(now: Date = Date()) -> TimeInterval? {
         guard !Self.terminal.contains(state), let deadlineAt,
-              let deadline = CommandTimeline.date(deadlineAt) else { return nil }
+              let deadline = ServerDate.parse(deadlineAt) else { return nil }
         return max(0, deadline.timeIntervalSince(now).rounded())
     }
 }
@@ -515,12 +515,6 @@ public struct CommandTimeline: Sendable {
         events.filter {
             $0.executionId == id && ($0.kind == .executionState || $0.kind == .executionReconciled)
         }
-    }
-
-    static func date(_ text: String) -> Date? {
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return fractional.date(from: text) ?? ISO8601DateFormatter().date(from: text)
     }
 }
 

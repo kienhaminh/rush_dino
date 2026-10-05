@@ -18,14 +18,6 @@ pub fn canonical_home_dir() -> PathBuf {
         .join(".rushdino")
 }
 
-pub fn canonical_data_dir(home: &Path) -> PathBuf {
-    home.to_path_buf()
-}
-
-pub fn canonical_db_path(home: &Path) -> PathBuf {
-    home.join("data.db")
-}
-
 pub fn default_home_dir() -> PathBuf {
     canonical_home_dir()
 }

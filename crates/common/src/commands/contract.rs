@@ -2,7 +2,6 @@ use std::{collections::BTreeSet, fmt::Write, sync::OnceLock};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -155,7 +154,7 @@ impl Catalog {
             }
         }
         let canonical = canonical_json(&serde_json::to_value(&catalog).expect("catalog value"));
-        catalog.hash = format!("sha256:{:x}", Sha256::digest(canonical.as_bytes()));
+        catalog.hash = format!("sha256:{}", crate::digest::sha256_hex(&canonical));
         Ok(catalog)
     }
 

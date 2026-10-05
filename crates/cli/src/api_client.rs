@@ -4,7 +4,6 @@ use reqwest::{Client, Method};
 use rushdino_common::{AppConfig, AppError, CredentialsConfig, Result};
 use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
 use serde_json::Value;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub struct ApiClient {
     client: Client,
@@ -120,10 +119,7 @@ impl ApiClient {
         let bytes = body.as_deref().unwrap_or_default();
         let mut request = self.client.request(method.clone(), &url);
         if let Some(secret) = &self.signing_secret {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs();
+            let now = rushdino_common::time::unix_secs();
             let nonce = format!("{:032x}", rand::rng().random::<u128>());
             // Match the server's existing path-only canonical contract.
             let signature = compute_hmac(

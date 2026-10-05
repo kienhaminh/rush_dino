@@ -8,7 +8,6 @@ use async_trait::async_trait;
 use rushdino_common::commands::{CommandError, ErrorCode};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use sqlx::Row;
 
 use super::{
@@ -220,7 +219,7 @@ impl CommandHandler for Reconcile {
                 "only the signed operator reconciles executions",
             ));
         }
-        let digest = format!("{:x}", Sha256::digest(arguments.to_string().as_bytes()));
+        let digest = rushdino_common::digest::sha256_hex(arguments.to_string());
         let args: Args = parse_arguments(arguments)?;
         if args.evidence.is_empty() || args.evidence.len() > EVIDENCE_MAX {
             return Err(CommandError::invalid(format!(

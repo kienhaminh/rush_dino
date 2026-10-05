@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use sqlx::Row;
 
 use super::project_limits::{self, CapOverrides};
-use crate::state::AppState;
+use crate::{project_store::ensure_project, state::AppState};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -332,24 +332,6 @@ async fn project_activity(pool: &sqlx::SqlitePool, project_id: &str) -> Result<V
             })
         })
         .collect())
-}
-
-pub(crate) async fn project_exists(pool: &sqlx::SqlitePool, id: &str) -> Result<bool> {
-    Ok(
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)")
-            .bind(id)
-            .fetch_one(pool)
-            .await?,
-    )
-}
-
-/// Fails with `NotFound` unless project `id` exists.
-pub(crate) async fn ensure_project(pool: &sqlx::SqlitePool, id: &str) -> Result<()> {
-    if project_exists(pool, id).await? {
-        Ok(())
-    } else {
-        Err(AppError::NotFound(format!("project {id} not found")))
-    }
 }
 
 pub async fn list_project_conversations(

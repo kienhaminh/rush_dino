@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 impl PlanStore {
     pub(crate) async fn graph_expire(&self) -> Result<(), StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let rows:Vec<(String,String)>=sqlx::query_as("SELECT w.owner_id,w.work_id FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.state IN ('queued','executing','waiting_for_input') AND w.paused_at IS NULL AND w.deadline_at<=? LIMIT 64").bind(stamp(now())).fetch_all(&mut *tx).await?;
+        let rows:Vec<(String,String)>=sqlx::query_as("SELECT w.owner_id,w.work_id FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.state IN ('queued','executing','waiting_for_input') AND w.paused_at IS NULL AND w.deadline_at<=? LIMIT 64").bind(now_rfc3339_millis()).fetch_all(&mut *tx).await?;
         for (owner, work) in rows {
             set_state(&mut tx, &owner, &work, "failed", "deadline_expired").await?;
         }
@@ -24,7 +24,7 @@ impl PlanStore {
         reason: &str,
     ) -> Result<(), StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let changed=sqlx::query("UPDATE workflow_attempts SET status='failed',error=?,completed_at=? WHERE attempt_id=? AND owner_id=? AND status='running'").bind(reason).bind(stamp(now())).bind(&launch.attempt_id).bind(&launch.owner).execute(&mut *tx).await?;
+        let changed=sqlx::query("UPDATE workflow_attempts SET status='failed',error=?,completed_at=? WHERE attempt_id=? AND owner_id=? AND status='running'").bind(reason).bind(now_rfc3339_millis()).bind(&launch.attempt_id).bind(&launch.owner).execute(&mut *tx).await?;
         if changed.rows_affected() == 1 {
             budget_settlement::settle_tx(
                 &mut tx,
@@ -77,7 +77,7 @@ impl PlanStore {
             let owner: String = work.get("owner_id");
             let id: String = work.get("work_id");
             let revision: String = work.get("revision_id");
-            if work.get::<String, _>("deadline_at") <= stamp(now()) {
+            if work.get::<String, _>("deadline_at") <= now_rfc3339_millis() {
                 set_state(&mut tx, &owner, &id, "failed", "deadline_expired").await?;
                 continue;
             }
@@ -189,7 +189,8 @@ impl PlanStore {
                 estimated_cost_usd: None,
                 process_slots: 1,
                 planning: false,
-                deadline: now() + chrono::Duration::seconds(node.timeout_seconds as i64),
+                deadline: chrono::Utc::now()
+                    + chrono::Duration::seconds(node.timeout_seconds as i64),
             };
             match ledger::reserve_tx(&mut tx, &owner, &id, &reservation).await {
                 Ok(_) => {}
@@ -205,14 +206,14 @@ impl PlanStore {
                 Err(error) => return Err(error),
             }
             sqlx::query("INSERT INTO workflow_attempts (attempt_id,owner_id,work_id,revision_id,node_id,ordinal,status,input_json,started_at) VALUES (?,?,?,?,?,?,'running',?,?)")
-                .bind(&attempt).bind(&owner).bind(&id).bind(&revision).bind(&node.id).bind(ordinal).bind(encode(&inputs)?).bind(stamp(now())).execute(&mut *tx).await?;
+                .bind(&attempt).bind(&owner).bind(&id).bind(&revision).bind(&node.id).bind(ordinal).bind(encode(&inputs)?).bind(now_rfc3339_millis()).execute(&mut *tx).await?;
             events::bump_plan(
                 &mut tx,
                 &owner,
                 &id,
                 "workflow_node_started",
                 &json!({"nodeId":node.id,"attemptId":attempt}),
-                &stamp(now()),
+                &now_rfc3339_millis(),
             )
             .await?;
             let criteria = if node.id == "__verify" {
@@ -255,7 +256,7 @@ impl PlanStore {
         if status != "running" {
             return Ok(None);
         }
-        let at = stamp(now());
+        let at = now_rfc3339_millis();
         let (mut status, output, mut error, usage) = match result {
             Ok((output, usage)) if !output.trim().is_empty() && output.len() <= 65_536 => {
                 ("succeeded", Some(output), None, usage)

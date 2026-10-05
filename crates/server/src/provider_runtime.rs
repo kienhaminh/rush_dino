@@ -1,13 +1,8 @@
-use std::{
-    path::Path,
-    sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{path::Path, sync::Arc};
 
 use rushdino_agent::{
     engine_deps::EngineBuildInput, AgentConfig, AgentEngine, KnowledgeGraphAccess,
 };
-use rushdino_auth::{refresh_access_token, refresh_anthropic_token};
 use rushdino_common::jev::JevClient;
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
@@ -25,44 +20,6 @@ use crate::{
     mcp_manager::McpManager,
     runtime_state::{RuntimeState, RuntimeStatus},
 };
-
-/// Held while an OAuth token is refreshed and the credentials are rewritten, for every provider.
-pub(crate) static OAUTH_REFRESH_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-/// What storing a refreshed token pair did.
-#[derive(Debug, PartialEq, Eq)]
-enum Stored {
-    /// The pair is now stored for the profile.
-    Refreshed,
-    /// The stored refresh token had changed while this refresh ran, so another refresh won and
-    /// its access token is used instead.
-    Adopted(String),
-}
-
-/// Stores `tokens`, got by spending `used_refresh_token`, for `profile_id` in `credentials`.
-fn store_refreshed_tokens(
-    credentials: &mut CredentialsConfig,
-    profile_id: &str,
-    used_refresh_token: &str,
-    tokens: &rushdino_auth::OAuthTokens,
-) -> Result<Stored> {
-    let changed = || AppError::Provider("OAuth credentials changed during refresh".into());
-    let entry = credentials
-        .profiles
-        .get_mut(profile_id)
-        .ok_or_else(changed)?;
-    if entry.refresh_token.as_deref() != Some(used_refresh_token) {
-        return entry
-            .access_token
-            .clone()
-            .map(Stored::Adopted)
-            .ok_or_else(changed);
-    }
-    entry.access_token = Some(tokens.access_token.clone());
-    entry.refresh_token = Some(tokens.refresh_token.clone());
-    entry.token_expires_at = Some(tokens.expires_at);
-    Ok(Stored::Refreshed)
-}
 
 #[derive(Debug)]
 pub struct ResolvedRuntimeProvider {
@@ -325,8 +282,9 @@ pub async fn resolve_chat_provider(
     credentials: &mut CredentialsConfig,
     credentials_path: &Path,
 ) -> Result<ResolvedRuntimeProvider> {
+    let mut first_error = None;
     if let Some(choice) = &config.background_model {
-        if let Ok(resolved) = resolve_selected_provider(
+        match resolve_selected_provider(
             config,
             credentials,
             credentials_path,
@@ -335,14 +293,14 @@ pub async fn resolve_chat_provider(
         )
         .await
         {
-            return Ok(resolved);
+            Ok(resolved) => return Ok(resolved),
+            Err(err) => first_error = Some(err),
         }
     }
     for profile in &config.profiles {
-        if let Ok(resolved) =
-            resolve_profile_provider(config, credentials, credentials_path, &profile.id).await
-        {
-            return Ok(resolved);
+        match resolve_profile_provider(config, credentials, credentials_path, &profile.id).await {
+            Ok(resolved) => return Ok(resolved),
+            Err(err) => first_error = first_error.or(Some(err)),
         }
     }
     if let Some(resolved) = try_resolve_openai(config, credentials, credentials_path).await? {
@@ -351,7 +309,7 @@ pub async fn resolve_chat_provider(
     if let Some(resolved) = try_resolve_anthropic(config, credentials, credentials_path).await? {
         return Ok(resolved);
     }
-    Err(AppError::Provider("Connect a provider to start".to_owned()))
+    Err(first_error.unwrap_or_else(|| AppError::Provider("Connect a provider to start".to_owned())))
 }
 
 pub async fn resolve_selected_provider(
@@ -440,7 +398,9 @@ async fn try_resolve_openai(
     credentials: &mut CredentialsConfig,
     credentials_path: &Path,
 ) -> Result<Option<ResolvedRuntimeProvider>> {
-    if let Some(api_key) = credentials.effective_openai_key() {
+    if let Some(api_key) =
+        credentials.secret_for(&config.profiles, &Provider::OpenAI, &AuthMethod::ApiKey)
+    {
         let model = if !config.openai.model.trim().is_empty() {
             config.openai.model.clone()
         } else {
@@ -462,7 +422,7 @@ async fn try_resolve_openai(
     for profile in &config.profiles {
         if profile.provider_kind == Provider::OpenAI && profile.auth_method == AuthMethod::OAuth {
             if let Ok(access_token) =
-                resolve_openai_oauth_api_key(credentials, credentials_path, profile).await
+                rushdino_auth::valid_access_token(profile, credentials, credentials_path).await
             {
                 let model = if !profile.default_model.trim().is_empty() {
                     profile.default_model.clone()
@@ -482,20 +442,6 @@ async fn try_resolve_openai(
         }
     }
 
-    if let Some(access_token) = credentials.effective_openai_oauth() {
-        return Ok(Some(ResolvedRuntimeProvider {
-            profile_id: "openai".to_owned(),
-            provider_kind: Provider::OpenAI,
-            provider_config: ProviderConfig::OpenAI {
-                auth: OpenAIAuth::Codex {
-                    access_token: access_token.to_owned(),
-                },
-                model: config.openai.model.clone(),
-                base_url: None,
-            },
-        }));
-    }
-
     Ok(None)
 }
 
@@ -504,7 +450,9 @@ async fn try_resolve_anthropic(
     credentials: &mut CredentialsConfig,
     credentials_path: &Path,
 ) -> Result<Option<ResolvedRuntimeProvider>> {
-    if let Some(api_key) = credentials.effective_anthropic_key() {
+    if let Some(api_key) =
+        credentials.secret_for(&config.profiles, &Provider::Anthropic, &AuthMethod::ApiKey)
+    {
         let model = if !config.anthropic.model.trim().is_empty() {
             config.anthropic.model.clone()
         } else {
@@ -527,7 +475,7 @@ async fn try_resolve_anthropic(
         if profile.provider_kind == Provider::Anthropic && profile.auth_method == AuthMethod::OAuth
         {
             if let Ok(access_token) =
-                resolve_anthropic_oauth_api_key(credentials, credentials_path, profile).await
+                rushdino_auth::valid_access_token(profile, credentials, credentials_path).await
             {
                 let model = if !profile.default_model.trim().is_empty() {
                     profile.default_model.clone()
@@ -545,20 +493,6 @@ async fn try_resolve_anthropic(
                 }));
             }
         }
-    }
-
-    if let Some(access_token) = credentials.effective_anthropic_oauth() {
-        return Ok(Some(ResolvedRuntimeProvider {
-            profile_id: "anthropic".to_owned(),
-            provider_kind: Provider::Anthropic,
-            provider_config: ProviderConfig::Anthropic {
-                auth: AnthropicAuth::OAuth {
-                    access_token: access_token.to_owned(),
-                },
-                model: config.anthropic.model.clone(),
-                base_url: None,
-            },
-        }));
     }
 
     Ok(None)
@@ -616,7 +550,8 @@ pub(crate) async fn provider_config_from_profile(
         Provider::OpenAI => {
             if profile.auth_method == AuthMethod::OAuth {
                 let access_token =
-                    resolve_openai_oauth_api_key(credentials, credentials_path, profile).await?;
+                    rushdino_auth::valid_access_token(profile, credentials, credentials_path)
+                        .await?;
                 Ok(ProviderConfig::OpenAI {
                     auth: OpenAIAuth::Codex { access_token },
                     model: profile.default_model.clone(),
@@ -634,7 +569,8 @@ pub(crate) async fn provider_config_from_profile(
         Provider::Anthropic => {
             let auth = if profile.auth_method == AuthMethod::OAuth {
                 let access_token =
-                    resolve_anthropic_oauth_api_key(credentials, credentials_path, profile).await?;
+                    rushdino_auth::valid_access_token(profile, credentials, credentials_path)
+                        .await?;
                 AnthropicAuth::OAuth { access_token }
             } else {
                 let api_key = require_api_key(credentials.profiles.get(&profile.id), &profile.id)?;
@@ -661,153 +597,6 @@ fn require_api_key(secrets: Option<&ProfileSecrets>, profile_id: &str) -> Result
         )));
     }
     Ok(api_key.to_owned())
-}
-
-async fn resolve_openai_oauth_api_key(
-    credentials: &mut CredentialsConfig,
-    credentials_path: &Path,
-    profile: &ProviderProfile,
-) -> Result<String> {
-    let _lock = OAUTH_REFRESH_LOCK.lock().await;
-    if credentials_path.exists() {
-        *credentials = CredentialsConfig::load_from_path(credentials_path)?;
-    }
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
-
-    let secrets = credentials.profiles.get(&profile.id);
-
-    let access_token = secrets
-        .and_then(|s| s.access_token.as_deref())
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(str::to_owned);
-    let expires_at = secrets.and_then(|s| s.token_expires_at);
-    let is_expired = expires_at.is_some_and(|exp| exp <= now);
-
-    if let Some(token) = access_token {
-        if !is_expired {
-            return Ok(token);
-        }
-
-        let refresh_token = secrets
-            .and_then(|s| s.refresh_token.as_deref())
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .map(str::to_owned);
-
-        if let Some(ref_token) = refresh_token {
-            let client = reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(15))
-                .build()
-                .map_err(|_| AppError::Provider("OAuth refresh is unavailable".to_owned()))?;
-            match refresh_access_token(&client, &ref_token).await {
-                Ok(new_tokens) => {
-                    let mut latest = if credentials_path.exists() {
-                        CredentialsConfig::load_from_path(credentials_path)?
-                    } else {
-                        credentials.clone()
-                    };
-                    let stored =
-                        store_refreshed_tokens(&mut latest, &profile.id, &ref_token, &new_tokens)?;
-                    if stored == Stored::Refreshed {
-                        latest.save_to_path(credentials_path)?;
-                    }
-                    *credentials = latest;
-                    return Ok(match stored {
-                        Stored::Refreshed => new_tokens.access_token,
-                        Stored::Adopted(token) => token,
-                    });
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        "OAuth token refresh failed for profile '{}': {err}; falling back to cached access token",
-                        profile.id
-                    );
-                    return Ok(token);
-                }
-            }
-        }
-    }
-
-    Err(AppError::Provider(format!(
-        "provider '{}' is connected with OAuth but no valid credentials were found — please log in again",
-        profile.id
-    )))
-}
-
-async fn resolve_anthropic_oauth_api_key(
-    credentials: &mut CredentialsConfig,
-    credentials_path: &Path,
-    profile: &ProviderProfile,
-) -> Result<String> {
-    let _lock = OAUTH_REFRESH_LOCK.lock().await;
-    if credentials_path.exists() {
-        *credentials = CredentialsConfig::load_from_path(credentials_path)?;
-    }
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
-
-    let secrets = credentials.profiles.get(&profile.id);
-
-    let access_token = secrets
-        .and_then(|s| s.access_token.as_deref())
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(str::to_owned);
-    let expires_at = secrets.and_then(|s| s.token_expires_at);
-    let is_expired = expires_at.is_some_and(|exp| exp <= now);
-
-    if let Some(token) = access_token {
-        if !is_expired {
-            return Ok(token);
-        }
-
-        let refresh_token = secrets
-            .and_then(|s| s.refresh_token.as_deref())
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .map(str::to_owned);
-
-        if let Some(ref_token) = refresh_token {
-            let client = reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(15))
-                .build()
-                .map_err(|_| AppError::Provider("OAuth refresh is unavailable".to_owned()))?;
-            match refresh_anthropic_token(&client, &ref_token).await {
-                Ok(new_tokens) => {
-                    if credentials_path.exists() {
-                        *credentials = CredentialsConfig::load_from_path(credentials_path)?;
-                    }
-                    let stored =
-                        store_refreshed_tokens(credentials, &profile.id, &ref_token, &new_tokens)?;
-                    if stored == Stored::Refreshed {
-                        credentials.save_to_path(credentials_path)?;
-                    }
-                    return Ok(match stored {
-                        Stored::Refreshed => new_tokens.access_token,
-                        Stored::Adopted(token) => token,
-                    });
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        "Anthropic OAuth token refresh failed for profile '{}': {err}; falling back to cached access token",
-                        profile.id
-                    );
-                    return Ok(token);
-                }
-            }
-        }
-    }
-
-    Err(AppError::Provider(format!(
-        "provider '{}' is connected with Anthropic OAuth but no valid credentials were found — please log in again",
-        profile.id
-    )))
 }
 
 fn normalize_ollama_base_url(base_url: Option<&str>) -> String {

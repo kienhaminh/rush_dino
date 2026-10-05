@@ -132,24 +132,14 @@ pub fn truncate_bootstrap_content(content: &str, name: &str, max_chars: usize) -
     let head_chars = (max_chars as f64 * BOOTSTRAP_HEAD_RATIO) as usize;
     let tail_chars = (max_chars as f64 * BOOTSTRAP_TAIL_RATIO) as usize;
 
-    let head_end = clamp_to_char_boundary(content, head_chars);
+    let head_end = content.floor_char_boundary(head_chars);
     let tail_start_raw = content.len().saturating_sub(tail_chars);
-    let tail_start = clamp_to_char_boundary(content, tail_start_raw);
+    let tail_start = content.floor_char_boundary(tail_start_raw);
 
     let head = &content[..head_end];
     let tail = &content[tail_start..];
 
     format!("{head}\n\n[...truncated, read {name} for full content...]\n\n{tail}")
-}
-
-pub fn clamp_to_char_boundary(s: &str, mut index: usize) -> usize {
-    if index >= s.len() {
-        return s.len();
-    }
-    while !s.is_char_boundary(index) {
-        index -= 1;
-    }
-    index
 }
 
 #[cfg(test)]

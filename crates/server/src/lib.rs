@@ -18,6 +18,7 @@ pub mod mcp_manager;
 pub mod middleware;
 mod openrouter_catalog;
 pub mod orchestration;
+mod project_store;
 mod provider_runtime;
 pub mod routes;
 mod runtime_log_store;
@@ -593,7 +594,7 @@ pub async fn run_server() -> Result<()> {
     let home = init::default_home_dir();
     let config_path = home.join("config.toml");
     let credentials_path = home.join("credentials.toml");
-    let config = Arc::new(AppConfig::load_and_reconcile()?);
+    let config = Arc::new(AppConfig::load_from_path(&config_path)?);
     let credentials = Arc::new(CredentialsConfig::load()?);
 
     let pool = Arc::new(db::open_and_migrate(&config.db_path).await?);

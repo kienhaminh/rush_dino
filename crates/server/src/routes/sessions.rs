@@ -203,8 +203,9 @@ pub async fn list_agent_sessions(State(state): State<AppState>) -> Result<Json<S
 
 fn truncate_preview(content: &str) -> String {
     let trimmed = content.trim();
-    if trimmed.chars().count() <= 100 {
+    let cut = rushdino_common::text::truncate_chars(trimmed, 100);
+    if cut.len() == trimmed.len() {
         return trimmed.to_owned();
     }
-    trimmed.chars().take(100).collect::<String>() + "..."
+    format!("{cut}...")
 }

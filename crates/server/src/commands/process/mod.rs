@@ -279,7 +279,7 @@ impl ProcessService {
         } else {
             launch.timeout_ms
         };
-        let deadline_at = deadline.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let deadline_at = rushdino_common::time::rfc3339_millis(deadline);
         let admitted = self
             .store
             .admit_intent(

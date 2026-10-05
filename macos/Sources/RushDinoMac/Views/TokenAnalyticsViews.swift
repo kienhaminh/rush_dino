@@ -74,11 +74,8 @@ struct BreakdownPane: View {
     /// Day keys read "25 Sep"; agent and model keys stay as they are.
     private static func groupLabel(_ key: String?) -> String {
         guard let key else { return "main" }
-        let parser = DateFormatter()
-        parser.locale = Locale(identifier: "en_US_POSIX")
-        parser.dateFormat = "yyyy-MM-dd"
-        guard let date = parser.date(from: String(key.prefix(10))), key.count <= 10 else { return key }
-        return date.formatted(.dateTime.day().month(.abbreviated))
+        guard let date = ServerDate.localParser("yyyy-MM-dd").date(from: String(key.prefix(10))), key.count <= 10 else { return key }
+        return ServerDate.dayMonth(date)
     }
 
     var body: some View {

@@ -1,8 +1,4 @@
-use std::{
-    net::IpAddr,
-    sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{net::IpAddr, sync::Arc};
 
 use ipnet::IpNet;
 
@@ -180,10 +176,7 @@ pub async fn hmac_auth_middleware(
         Err(_) => return (StatusCode::BAD_REQUEST, "failed to read request body").into_response(),
     };
 
-    let now_unix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let now_unix = rushdino_common::time::unix_secs();
 
     let result = verify_request(
         &auth_value,

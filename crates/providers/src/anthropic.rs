@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use futures::StreamExt;
 use reqwest::{Client, RequestBuilder};
 use serde_json::{json, Value};
@@ -193,6 +195,7 @@ impl AnthropicProvider {
             //                  content_block_delta (type=input_json_delta, partial_json)
             //                  content_block_stop
             let mut pending_tools: Vec<ToolCall> = Vec::new();
+            let mut tool_slots: HashMap<u64, usize> = HashMap::new();
             let mut input_tokens: u32 = 0;
             let mut output_tokens: u32 = 0;
             let mut cache_read_tokens: Option<u32> = None;
@@ -261,6 +264,9 @@ impl AnthropicProvider {
                                     .and_then(Value::as_str)
                                     .unwrap_or_default()
                                     .to_owned();
+                                if let Some(index) = value.get("index").and_then(Value::as_u64) {
+                                    tool_slots.insert(index, pending_tools.len());
+                                }
                                 pending_tools.push(ToolCall {
                                     id,
                                     name,
@@ -269,8 +275,10 @@ impl AnthropicProvider {
                             }
                         }
                         "content_block_delta" => {
-                            let index =
-                                value.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                            let slot = value
+                                .get("index")
+                                .and_then(Value::as_u64)
+                                .and_then(|index| tool_slots.get(&index).copied());
                             // Text delta
                             if let Some(text) = value.pointer("/delta/text").and_then(Value::as_str)
                             {
@@ -287,17 +295,20 @@ impl AnthropicProvider {
                                 let _ = tx.send(ChatChunk::thinking(thinking.to_owned())).await;
                             }
                             // Tool input delta — append partial JSON string
-                            if let Some(partial) =
-                                value.pointer("/delta/partial_json").and_then(Value::as_str)
-                            {
-                                // Route by the Anthropic content block index so that
-                                // interleaved tool calls each accumulate their own JSON.
-                                append_tool_partial(&mut pending_tools, index, partial);
+                            if let (Some(partial), Some(slot)) = (
+                                value.pointer("/delta/partial_json").and_then(Value::as_str),
+                                slot,
+                            ) {
+                                append_tool_partial(&mut pending_tools, slot, partial);
                             }
                         }
                         "content_block_stop" => {
-                            // Finalize the last pending tool call: parse accumulated JSON string.
-                            if let Some(tool) = pending_tools.last_mut() {
+                            let tool = value
+                                .get("index")
+                                .and_then(Value::as_u64)
+                                .and_then(|index| tool_slots.get(&index))
+                                .and_then(|slot| pending_tools.get_mut(*slot));
+                            if let Some(tool) = tool {
                                 if let Some(raw) = tool.arguments.as_str() {
                                     if let Ok(parsed) = serde_json::from_str::<Value>(raw) {
                                         tool.arguments = parsed;
@@ -314,6 +325,7 @@ impl AnthropicProvider {
                             }
                             // Emit accumulated tool calls once the message is finishing.
                             if !pending_tools.is_empty() {
+                                tool_slots.clear();
                                 let calls = std::mem::take(&mut pending_tools);
                                 let _ = tx.send(ChatChunk::calls(calls)).await;
                             }
@@ -355,11 +367,9 @@ impl AnthropicProvider {
     }
 }
 
-/// Append `partial` JSON string to the tool at position `index` in `pending_tools`.
-/// Uses the Anthropic content block index rather than always targeting the last entry,
-/// ensuring interleaved tool calls each accumulate their own JSON arguments correctly.
-fn append_tool_partial(pending_tools: &mut [ToolCall], index: usize, partial: &str) {
-    if let Some(tool) = pending_tools.get_mut(index) {
+/// Appends `partial` JSON to the tool call at `slot` in `pending_tools`.
+fn append_tool_partial(pending_tools: &mut [ToolCall], slot: usize, partial: &str) {
+    if let Some(tool) = pending_tools.get_mut(slot) {
         if let Some(s) = tool.arguments.as_str() {
             tool.arguments = serde_json::json!(format!("{s}{partial}"));
         } else {
@@ -687,7 +697,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn append_tool_partial_routes_by_index() {
+    fn append_tool_partial_routes_by_slot() {
         // Two pending tool calls
         let mut tools: Vec<ToolCall> = vec![
             ToolCall {
@@ -702,13 +712,13 @@ mod tests {
             },
         ];
 
-        // index=0 → tool_a gets partial `{"k`
+        // slot 0 → tool_a gets partial `{"k`
         append_tool_partial(&mut tools, 0, r#"{"k"#);
-        // index=1 → tool_b gets partial `{"x`
+        // slot 1 → tool_b gets partial `{"x`
         append_tool_partial(&mut tools, 1, r#"{"x"#);
-        // index=0 → tool_a gets closing `":1}`
+        // slot 0 → tool_a gets closing `":1}`
         append_tool_partial(&mut tools, 0, r#"":1}"#);
-        // index=1 → tool_b gets closing `":2}`
+        // slot 1 → tool_b gets closing `":2}`
         append_tool_partial(&mut tools, 1, r#"":2}"#);
 
         assert_eq!(tools[0].arguments.as_str().unwrap(), r#"{"k":1}"#);

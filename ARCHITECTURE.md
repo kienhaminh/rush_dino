@@ -369,9 +369,10 @@ The desktop app exposes:
 - Settings, the master switch and the daily spend caps
 
 The `rushdino` CLI is the headless and recovery surface: bootstrap and service
-control (`init`, `start`, `stop`, `upgrade`), the kill switch, which works while the
-server is down, and, when the app is unavailable, Plan, agent and cron
-commands. `health`, `status` and `doctor` need the running server.
+control (`init`, `configure`, `start`, `stop`, `upgrade`, `downgrade`, `reset`,
+`uninstall`), the kill switch, which works while the server is down, and, when
+the app is unavailable, Plan, session, agent and cron commands. `health`,
+`status` and `doctor` need the running server.
 
 Documented commands (ADR 0006) share one contract catalog in
 `crates/common/src/commands/catalog.json`: `rushdino <scope> <action>`,
@@ -435,8 +436,9 @@ Provider sign-in starts a short-lived PKCE session on the local server. For
 ChatGPT/Codex, the app binds loopback port `1455` before opening the browser,
 validates the callback state, and sends the accepted callback to the server
 over its authenticated API for token exchange and credential storage. The
-listener closes on completion, cancellation, or timeout. Claude's hosted
-callback supplies a code the operator pastes into the sign-in sheet.
+listener closes on completion, cancellation, or timeout. OpenRouter uses the
+same callback receiver on a free loopback port. Claude's hosted callback
+supplies a code the operator pastes into the sign-in sheet.
 
 ## Reference Architecture
 

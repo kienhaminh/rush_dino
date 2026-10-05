@@ -411,7 +411,7 @@ impl TelegramGateway {
                         && valid_telegram_user_id(user.id)
                         && (1..=4_503_599_627_370_495).contains(&message.message_id)
                 });
-                let code_hash = code.as_deref().map(pairing::hash_code);
+                let code_hash = code.as_deref().map(rushdino_common::digest::sha256_hex);
                 pairing_storage::ingest_pairing_control(
                     self.pool.as_ref(),
                     bot.id,

@@ -1,0 +1,482 @@
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use super::{
+    BackgroundModel, OllamaConfig, Provider, ProviderModelConfig, ProviderProfile, TelegramConfig,
+};
+use crate::init;
+
+// ---------------------------------------------------------------------------
+// TLS / security configuration
+// ---------------------------------------------------------------------------
+
+/// TLS termination mode for the HTTP server.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TlsMode {
+    /// No TLS — plain HTTP.  Use this when TLS is terminated upstream (Nginx/Caddy).
+    #[default]
+    Proxy,
+    /// Native TLS — `axum-server` binds HTTPS directly using the cert/key paths below.
+    Native,
+}
+
+/// Security-related settings for the HTTP server.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SecurityConfig {
+    /// TLS mode: `"proxy"` (default) or `"native"`.
+    pub tls_mode: TlsMode,
+    /// Path to the TLS certificate file (PEM).  Required when `tls_mode = "native"`.
+    pub tls_cert: Option<PathBuf>,
+    /// Path to the TLS private key file (PEM).  Required when `tls_mode = "native"`.
+    pub tls_key: Option<PathBuf>,
+    /// Allowed CORS origins.  If empty, falls back to `localhost`-only defaults.
+    /// Example: `["http://localhost:3000", "https://yourdomain.com"]`
+    pub allowed_origins: Vec<String>,
+    /// Whether HMAC-SHA256 authentication is required on all API requests.
+    /// Defaults to `false` so existing installs keep working until they opt in.
+    pub hmac_auth_enabled: bool,
+    /// SSRF: hosts explicitly allowed even if their IPs are in private ranges.
+    pub allowed_external_hosts: Vec<String>,
+    /// CIDR ranges of trusted reverse proxies whose X-Forwarded-For header is
+    /// honored for rate limiting. Empty list (default) means X-Forwarded-For
+    /// is never trusted — the raw TCP peer address is always used.
+    #[serde(default)]
+    pub trusted_proxies: Vec<String>,
+}
+
+impl Default for SecurityConfig {
+    fn default() -> Self {
+        Self {
+            tls_mode: TlsMode::Proxy,
+            tls_cert: None,
+            tls_key: None,
+            allowed_origins: vec![
+                "http://localhost:3000".to_owned(),
+                "http://localhost:28847".to_owned(),
+            ],
+            hmac_auth_enabled: false,
+            allowed_external_hosts: Vec::new(),
+            trusted_proxies: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ShellExecSandboxConfig {
+    pub enabled: bool,
+    pub workspace_root: PathBuf,
+    pub allow_network: bool,
+    pub extra_write_roots: Vec<PathBuf>,
+}
+
+impl Default for ShellExecSandboxConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            workspace_root: PathBuf::from("workspaces"),
+            allow_network: false,
+            extra_write_roots: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ExecutionConfig {
+    pub shell_exec_sandbox: ShellExecSandboxConfig,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ToolSelection {
+    Agent,
+    #[default]
+    Jev,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ModelSelection {
+    #[default]
+    Manual,
+    Auto,
+}
+
+/// Agent runtime settings (e.g. context window size).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AgentSection {
+    #[serde(default = "default_tool_evaluation")]
+    pub tool_evaluation: bool,
+    #[serde(default)]
+    pub tool_selection: ToolSelection,
+    #[serde(default)]
+    pub model_selection: ModelSelection,
+    #[serde(default)]
+    pub thinking_level: Option<String>,
+    pub max_context_tokens: Option<usize>,
+    /// Maximum number of react-loop iterations per run. Defaults to 10.
+    /// Increase this for long-running tasks that require many tool calls.
+    pub max_iterations: Option<usize>,
+}
+
+fn default_tool_evaluation() -> bool {
+    true
+}
+
+impl Default for AgentSection {
+    fn default() -> Self {
+        Self {
+            tool_evaluation: true,
+            tool_selection: Default::default(),
+            model_selection: Default::default(),
+            thinking_level: None,
+            max_context_tokens: None,
+            max_iterations: None,
+        }
+    }
+}
+
+/// Configuration for a single external MCP server (HTTP/SSE transport).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct McpServerConfig {
+    /// Display name for this server (e.g. "filesystem").
+    pub name: String,
+    /// SSE endpoint URL (e.g. "http://localhost:3100/sse").
+    pub url: String,
+    /// Optional Authorization header value (e.g. "Bearer sk-...").
+    pub auth_header: Option<String>,
+}
+
+/// Local span store and trace API settings (P1-A1).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct TracingConfig {
+    pub enabled: bool,
+    pub max_excerpt_bytes: usize,
+    pub channel_capacity: usize,
+    /// Days to keep detailed spans before rollup deletes them.
+    pub retention_days: u32,
+}
+
+impl Default for TracingConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_excerpt_bytes: 4096,
+            channel_capacity: 1024,
+            retention_days: 30,
+        }
+    }
+}
+
+/// Bounds on command outputs and task artifacts (ADR 0006).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct CommandsConfig {
+    pub artifact_max_bytes: u64,
+    /// Live artifact bytes one task may hold.
+    pub task_artifact_max_bytes: u64,
+    /// Larger result data is stored as a task artifact.
+    pub inline_result_max_bytes: usize,
+    pub process: ProcessConfig,
+    /// Home folder `machine.*` measures and cleans; defaults to the user's home.
+    pub machine_home: Option<PathBuf>,
+    /// Folder `machine.scan` walks; defaults to the data volume.
+    pub machine_scan_root: Option<PathBuf>,
+}
+
+impl Default for CommandsConfig {
+    fn default() -> Self {
+        Self {
+            artifact_max_bytes: 20 << 20,
+            task_artifact_max_bytes: 200 << 20,
+            inline_result_max_bytes: 32 << 10,
+            process: ProcessConfig::default(),
+            machine_home: None,
+            machine_scan_root: None,
+        }
+    }
+}
+
+/// The confined `exec.process` backend. Off unless enabled on a qualified
+/// host with a verified Supervisor.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ProcessConfig {
+    pub enabled: bool,
+    /// Defaults to `rushdino-supervisor` next to the server executable.
+    pub supervisor_path: Option<PathBuf>,
+    /// Read-only roots (toolchains, SDKs) every domain may read and execute.
+    pub read_roots: Vec<PathBuf>,
+    /// stdout and stderr bytes kept per execution; more stops it.
+    pub output_max_bytes: u64,
+    pub supervisor_idle_exit_secs: u64,
+    /// Processes one task may hold at once, counting any not yet confirmed stopped.
+    pub max_active_per_task: u32,
+}
+
+impl Default for ProcessConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            supervisor_path: None,
+            read_roots: Vec::new(),
+            output_max_bytes: 8 << 20,
+            supervisor_idle_exit_secs: 60,
+            max_active_per_task: 2,
+        }
+    }
+}
+
+/// Local coding-agent CLIs (Claude Code, Codex, ...).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CodingAgentsConfig {
+    /// Searched before `PATH` and the usual install directories.
+    #[serde(default)]
+    pub bin_dirs: Vec<PathBuf>,
+}
+
+/// Spend caps, failure limits and loop guards for autonomous work.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct LimitsConfig {
+    /// USD per local calendar day across all API-key calls to priced models;
+    /// `None` disables the cap.
+    pub daily_usd_global: Option<f64>,
+    /// USD per local calendar day for each Project without its own override.
+    pub daily_usd_per_project: Option<f64>,
+    /// Consecutive failed runs after which a cron job or Agent is paused.
+    #[serde(default = "default_consecutive_failures_before_pause")]
+    pub consecutive_failures_before_pause: u32,
+    /// Identical tool calls in a row that stop a turn as `loop_stall`.
+    pub repeated_tool_calls: usize,
+}
+
+fn default_consecutive_failures_before_pause() -> u32 {
+    3
+}
+
+impl Default for LimitsConfig {
+    fn default() -> Self {
+        Self {
+            daily_usd_global: None,
+            daily_usd_per_project: None,
+            consecutive_failures_before_pause: default_consecutive_failures_before_pause(),
+            repeated_tool_calls: 3,
+        }
+    }
+}
+
+/// Trials of an Experiment (ADR 0007); metered under the `experiment` origin
+/// and still bound by the global caps.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ExperimentsConfig {
+    /// USD per local calendar day for priced API-key Trial calls; `None` disables the cap.
+    pub daily_usd: Option<f64>,
+    /// Trials per input and Variant.
+    pub repeats: u32,
+    /// Trials of one input running at the same time.
+    pub max_parallel: usize,
+    /// Largest manifested workspace a Trial copies.
+    pub max_workspace_bytes: u64,
+    pub max_workspace_files: u64,
+    /// Days a finished Trial's diff artifact is kept.
+    pub artifact_retention_days: u32,
+}
+
+impl Default for ExperimentsConfig {
+    fn default() -> Self {
+        Self {
+            daily_usd: Some(5.0),
+            repeats: 3,
+            max_parallel: 2,
+            max_workspace_bytes: 1 << 30,
+            max_workspace_files: 20_000,
+            artifact_retention_days: 7,
+        }
+    }
+}
+
+/// Installed skills and tools left out of the live configuration.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct CapabilitiesConfig {
+    pub disabled_skills: Vec<String>,
+    pub disabled_tools: Vec<String>,
+}
+
+/// Fractions of the context window: compaction starts above `threshold`
+/// and keeps the most recent `keep_recent` verbatim.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CompactionConfig {
+    pub threshold: f64,
+    pub keep_recent: f64,
+}
+
+impl Default for CompactionConfig {
+    fn default() -> Self {
+        Self {
+            threshold: 0.75,
+            keep_recent: 0.40,
+        }
+    }
+}
+
+/// Prompt Epoch settings.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PromptConfig {
+    #[serde(default, deserialize_with = "deserialize_epoch_retention_days")]
+    pub epoch_retention_days: u32,
+    /// How long a provider keeps a prompt cached after its last request. While it is warm, a
+    /// conversation does not take up changes its own agent made (`USER.md`, skills).
+    #[serde(default = "default_cache_ttl_secs")]
+    pub cache_ttl_secs: u64,
+}
+
+impl Default for PromptConfig {
+    fn default() -> Self {
+        Self {
+            epoch_retention_days: 0,
+            cache_ttl_secs: default_cache_ttl_secs(),
+        }
+    }
+}
+
+fn default_cache_ttl_secs() -> u64 {
+    300
+}
+
+fn deserialize_epoch_retention_days<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<u32, D::Error> {
+    let days = u32::deserialize(deserializer)?;
+    if days > 36_500 {
+        return Err(serde::de::Error::custom(
+            "epoch_retention_days must be between 0 and 36500",
+        ));
+    }
+    Ok(days)
+}
+
+/// Bootstrap file injection limits for the system prompt.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BootstrapConfig {
+    /// Max characters per bootstrap file (default: 20 000).
+    pub max_chars_per_file: Option<usize>,
+    /// Max total characters for all bootstrap files combined (default: 150 000).
+    pub max_total_chars: Option<usize>,
+}
+
+/// Local knowledge graph settings. Facts are extracted by the active provider
+/// and stored in the application database.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KnowledgeGraphConfig {
+    pub enabled: bool,
+    pub auto_context: bool,
+    pub max_context_facts: u32,
+    pub max_extraction_chars: u32,
+}
+
+impl Default for KnowledgeGraphConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            auto_context: true,
+            max_context_facts: 12,
+            max_extraction_chars: 4_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppConfig {
+    pub host: String,
+    pub port: u16,
+    pub log_level: String,
+    pub active_provider: Provider,
+    pub profiles: Vec<ProviderProfile>,
+    #[serde(default)]
+    pub background_model: Option<BackgroundModel>,
+    pub fallback_profile_ids: Vec<String>,
+    pub data_dir: PathBuf,
+    pub db_path: PathBuf,
+    pub brave_search_endpoint: String,
+    pub ollama: OllamaConfig,
+    pub openai: ProviderModelConfig,
+    pub anthropic: ProviderModelConfig,
+    pub security: SecurityConfig,
+    pub execution: ExecutionConfig,
+    pub knowledge_graph: KnowledgeGraphConfig,
+    #[serde(default)]
+    pub bootstrap: BootstrapConfig,
+    #[serde(default)]
+    pub agent: AgentSection,
+    /// External MCP servers connected via HTTP/SSE.
+    /// Tools discovered from these servers are available to all agents automatically.
+    #[serde(default)]
+    pub mcp_servers: Vec<McpServerConfig>,
+    #[serde(default)]
+    pub coding_agents: CodingAgentsConfig,
+    #[serde(default)]
+    pub tracing: TracingConfig,
+    #[serde(default)]
+    pub limits: LimitsConfig,
+    #[serde(default)]
+    pub prompt: PromptConfig,
+    #[serde(default)]
+    pub experiments: ExperimentsConfig,
+    #[serde(default)]
+    pub capabilities: CapabilitiesConfig,
+    #[serde(default)]
+    pub compaction: CompactionConfig,
+    #[serde(default)]
+    pub commands: CommandsConfig,
+    #[serde(default)]
+    pub telegram: TelegramConfig,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        let home = init::default_home_dir();
+        Self {
+            host: "127.0.0.1".to_owned(),
+            port: 28847,
+            log_level: "info".to_owned(),
+            active_provider: Provider::Ollama,
+            profiles: Vec::new(),
+            background_model: None,
+            fallback_profile_ids: Vec::new(),
+            db_path: home.join("data.db"),
+            data_dir: home,
+            brave_search_endpoint: "https://api.search.brave.com/res/v1/web/search".to_owned(),
+            ollama: OllamaConfig {
+                base_url: "http://localhost:11434/v1".to_owned(),
+                model: "llama3.2:latest".to_owned(),
+            },
+            openai: ProviderModelConfig {
+                model: "gpt-5.6-terra".to_owned(),
+            },
+            anthropic: ProviderModelConfig {
+                model: "claude-sonnet-5".to_owned(),
+            },
+            security: SecurityConfig::default(),
+            execution: ExecutionConfig::default(),
+            knowledge_graph: KnowledgeGraphConfig::default(),
+            bootstrap: BootstrapConfig::default(),
+            agent: AgentSection::default(),
+            mcp_servers: Vec::new(),
+            coding_agents: CodingAgentsConfig::default(),
+            tracing: TracingConfig::default(),
+            limits: LimitsConfig::default(),
+            prompt: PromptConfig::default(),
+            experiments: ExperimentsConfig::default(),
+            capabilities: CapabilitiesConfig::default(),
+            compaction: CompactionConfig::default(),
+            commands: CommandsConfig::default(),
+            telegram: TelegramConfig::default(),
+        }
+    }
+}

@@ -66,10 +66,7 @@ pub struct CompleteOAuthRequest {
 
 fn profile_supports_oauth_connect(profile: &ProviderProfile) -> bool {
     profile.auth_method == AuthMethod::OAuth
-        && matches!(
-            profile.provider_kind,
-            Provider::OpenAI | Provider::Anthropic
-        )
+        && rushdino_auth::supports_sign_in(&profile.provider_kind)
 }
 
 pub async fn list_profiles(State(state): State<AppState>) -> Result<Json<Vec<ProviderProfile>>> {
@@ -80,12 +77,9 @@ pub async fn list_profiles(State(state): State<AppState>) -> Result<Json<Vec<Pro
     if !profiles
         .iter()
         .any(|profile| profile.provider_kind == Provider::OpenAI)
-        && (credentials
-            .openai_api_key
-            .as_deref()
-            .is_some_and(|key| !key.trim().is_empty())
-            || (config.profiles.is_empty() && credentials.effective_openai_key().is_some())
-            || credentials.effective_openai_oauth().is_some())
+        && credentials
+            .secret_for(&config.profiles, &Provider::OpenAI, &AuthMethod::ApiKey)
+            .is_some()
     {
         profiles.push(ProviderProfile {
             id: "openai".to_owned(),
@@ -100,8 +94,9 @@ pub async fn list_profiles(State(state): State<AppState>) -> Result<Json<Vec<Pro
     if !profiles
         .iter()
         .any(|profile| profile.provider_kind == Provider::Anthropic)
-        && (credentials.effective_anthropic_key().is_some()
-            || credentials.effective_anthropic_oauth().is_some())
+        && credentials
+            .secret_for(&config.profiles, &Provider::Anthropic, &AuthMethod::ApiKey)
+            .is_some()
     {
         profiles.push(ProviderProfile {
             id: "anthropic".to_owned(),
@@ -312,11 +307,7 @@ pub async fn connect_profile_oauth_start(
 ) -> Result<Json<StartOAuthResponse>> {
     let config = AppConfig::load_from_path(&state.config_path)?;
     let profile = get_oauth_profile(&config, &profile_id)?;
-    let login = match profile.provider_kind {
-        Provider::OpenAI => rushdino_auth::oauth_pkce::start_login(),
-        Provider::Anthropic => rushdino_auth::oauth_pkce::anthropic::start_anthropic_login(),
-        _ => unreachable!(),
-    };
+    let login = rushdino_auth::start(&profile.provider_kind)?;
     let session_id = uuid::Uuid::new_v4().to_string();
     let auth_url = login.auth_url.clone();
     state
@@ -354,40 +345,18 @@ pub async fn connect_profile_oauth_complete(
         ));
     }
 
-    let client = reqwest::Client::new();
-    let tokens = match profile.provider_kind {
-        Provider::OpenAI => {
-            let code = rushdino_auth::oauth_pkce::extract_authorization_code(
-                &payload.redirect_url,
-                &pending.state,
-            )?;
-            rushdino_auth::oauth_pkce::complete_login(&client, &code, &pending.verifier).await?
-        }
-        Provider::Anthropic => {
-            let code = rushdino_auth::oauth_pkce::anthropic::extract_anthropic_code(
-                &payload.redirect_url,
-                &pending.verifier,
-            )?;
-            rushdino_auth::oauth_pkce::anthropic::complete_anthropic_login(
-                &client,
-                &code,
-                &pending.verifier,
-            )
-            .await?
-        }
-        _ => unreachable!(),
+    let login = rushdino_auth::oauth_pkce::PendingOAuthLogin {
+        verifier: pending.verifier,
+        state: pending.state,
+        auth_url: pending.auth_url,
     };
-    let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
-    let mut secrets = credentials
-        .profiles
-        .entry(profile.id.clone())
-        .or_default()
-        .clone();
-    secrets.access_token = Some(tokens.access_token);
-    secrets.refresh_token = Some(tokens.refresh_token);
-    secrets.token_expires_at = Some(tokens.expires_at);
-    credentials.profiles.insert(profile.id.clone(), secrets);
-    credentials.save_to_path(&state.credentials_path)?;
+    rushdino_auth::complete(
+        &profile,
+        &login,
+        &payload.redirect_url,
+        &state.credentials_path,
+    )
+    .await?;
 
     let _ = crate::refresh_engine_provider(&state).await;
 

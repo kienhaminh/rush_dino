@@ -122,7 +122,7 @@ enum ProjectFixtures {
 
     private static func ago(minutes: Double = 0, hours: Double = 0, plus seconds: Double = 0) -> String {
         let date = Date().addingTimeInterval(-(minutes * 60 + hours * 3600) + seconds)
-        return ISO8601DateFormatter().string(from: date)
+        return ServerDate.string(from: date)
     }
 
     private static func decode<T: Decodable>(_ json: String) throws -> T {

@@ -1,3 +1,4 @@
+import RushDinoCore
 import SwiftUI
 
 enum ProjectTab: String, CaseIterable, Identifiable {
@@ -290,20 +291,8 @@ enum PlanBucket: CaseIterable {
 }
 
 enum Stamp {
-    private static let parser: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter
-    }()
-    private static let fractional: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
-
     static func date(_ iso: String?) -> Date? {
-        guard let iso else { return nil }
-        return parser.date(from: iso) ?? fractional.date(from: iso)
+        ServerDate.parse(iso)
     }
 
     /// "12 min ago", "3 h ago", "Yesterday", then "30 Sep".
@@ -315,7 +304,7 @@ enum Stamp {
         let calendar = Calendar.current
         if calendar.isDate(date, inSameDayAs: now) { return "\(Int(seconds / 3600)) h ago" }
         if calendar.isDateInYesterday(date) { return "Yesterday" }
-        return date.formatted(.dateTime.day().month(.abbreviated))
+        return ServerDate.dayMonth(date)
     }
 
     /// Group heading of a run: "Today", "Yesterday", then "29 Sep".
@@ -324,11 +313,11 @@ enum Stamp {
         let calendar = Calendar.current
         if calendar.isDate(date, inSameDayAs: now) { return "Today" }
         if calendar.isDateInYesterday(date) { return "Yesterday" }
-        return date.formatted(.dateTime.day().month(.abbreviated))
+        return ServerDate.dayMonth(date)
     }
 
     static func clock(_ iso: String?) -> String {
-        date(iso).map { $0.formatted(date: .omitted, time: .shortened) } ?? ""
+        date(iso).map(ServerDate.time) ?? ""
     }
 
     /// "12.8 s", "12 min", "2m 36s" between two timestamps; "—" while open.

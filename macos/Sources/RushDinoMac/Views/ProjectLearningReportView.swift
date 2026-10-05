@@ -112,12 +112,6 @@ extension LearningReview {
     }
 
     var formattedCreatedAt: String {
-        let formatter = ISO8601DateFormatter()
-        let parsed = formatter.date(from: createdAt)
-            ?? {
-                formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-                return formatter.date(from: createdAt)
-            }()
-        return parsed?.formatted(date: .abbreviated, time: .shortened) ?? createdAt
+        ServerDate.parse(createdAt).map(ServerDate.dateTime) ?? createdAt
     }
 }

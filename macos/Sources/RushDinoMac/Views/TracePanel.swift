@@ -351,9 +351,7 @@ private struct DurationBar: View {
     }
 
     private func parse(_ timestamp: String) -> TimeInterval {
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return (fractional.date(from: timestamp) ?? ISO8601DateFormatter().date(from: timestamp))?.timeIntervalSince1970 ?? 0
+        ServerDate.parse(timestamp)?.timeIntervalSince1970 ?? 0
     }
 }
 

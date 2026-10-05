@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use rushdino_common::time::parse_rfc3339;
 use sqlx::Row;
 
 use rushdino_common::{
@@ -23,8 +23,8 @@ pub fn map_conversation(row: sqlx::sqlite::SqliteRow) -> Result<Conversation> {
     Ok(Conversation {
         id: row.try_get("id")?,
         title: row.try_get("title")?,
-        created_at: parse_ts(&created_at)?,
-        updated_at: parse_ts(&updated_at)?,
+        created_at: parse_rfc3339(&created_at)?,
+        updated_at: parse_rfc3339(&updated_at)?,
         owner_id: row.try_get("owner_id")?,
         source: row.try_get("source")?,
         kind,
@@ -60,14 +60,8 @@ pub fn map_message(row: sqlx::sqlite::SqliteRow) -> Result<Message> {
         cache_breakpoint: None,
         is_ephemeral: None,
         system_layers: None,
-        created_at: parse_ts(&row.try_get::<String, _>("created_at")?)?,
+        created_at: parse_rfc3339(&row.try_get::<String, _>("created_at")?)?,
     })
-}
-
-pub fn parse_ts(value: &str) -> Result<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value)
-        .map(|dt| dt.with_timezone(&Utc))
-        .map_err(|e| AppError::Validation(format!("invalid timestamp {value}: {e}")))
 }
 
 pub fn role_to_str(role: &Role) -> &'static str {

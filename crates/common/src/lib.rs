@@ -3,6 +3,7 @@ pub mod cleanup_manifests;
 pub mod commands;
 pub mod config;
 pub mod db;
+pub mod digest;
 pub mod error;
 pub mod init;
 pub mod jev;
@@ -17,6 +18,8 @@ pub mod skill_format;
 pub mod skills;
 pub mod starter_team;
 pub mod templates;
+pub mod text;
+pub mod time;
 
 pub use config::{
     AppConfig, CredentialsConfig, ExecutionConfig, McpServerConfig, Provider,

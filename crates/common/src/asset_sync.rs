@@ -18,9 +18,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 
+use crate::digest::sha256_hex;
 use crate::skills::{EMBEDDED_SKILL_FILES, SKILL_PATHS};
 
 /// Base URL for raw file access on GitHub. Points to the `main` branch of the
@@ -102,7 +102,7 @@ pub fn ensure_bundled_core_skills(home: &Path) -> crate::error::Result<()> {
 
     for (path, content) in EMBEDDED_SKILL_FILES {
         let destination = skills_dir.join(path);
-        let bundled_hash = sha256_bytes(content.as_bytes());
+        let bundled_hash = sha256_hex(content.as_bytes());
         let stored_hash = manifest.files.get(*path).map(String::as_str).unwrap_or("");
         if !destination.exists()
             || (!stored_hash.is_empty()
@@ -140,7 +140,7 @@ fn migrate_legacy_skills(
         let Some(migrated) = crate::skill_format::migrate_legacy(&content) else {
             continue;
         };
-        let pristine = sha256_bytes(content.as_bytes());
+        let pristine = sha256_hex(content.as_bytes());
         std::fs::write(&path, &migrated)?;
         info!(
             "asset_sync: migrated {} to the Agent Skills format",
@@ -152,7 +152,7 @@ fn migrate_legacy_skills(
             .unwrap_or_default();
         if let Some(stored) = manifest.files.get_mut(&relative) {
             if *stored == pristine {
-                *stored = sha256_bytes(migrated.as_bytes());
+                *stored = sha256_hex(migrated.as_bytes());
                 changed = true;
             }
         }
@@ -266,16 +266,7 @@ async fn sync_bundled_skills(home: &Path) -> crate::error::Result<()> {
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 fn sha256_file(path: &Path) -> String {
-    let bytes = std::fs::read(path).unwrap_or_default();
-    let mut hasher = Sha256::new();
-    hasher.update(&bytes);
-    hex::encode(hasher.finalize())
-}
-
-fn sha256_bytes(bytes: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    hex::encode(hasher.finalize())
+    sha256_hex(std::fs::read(path).unwrap_or_default())
 }
 
 fn build_http_client() -> crate::error::Result<reqwest::Client> {

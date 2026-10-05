@@ -3,7 +3,8 @@ use std::{
     sync::{Arc, RwLock},
 };
 
-use chrono::{Duration, Local, NaiveTime, SecondsFormat, TimeZone, Utc};
+use chrono::{Duration, Local, NaiveTime, SecondsFormat, TimeZone};
+use rushdino_common::time::now_rfc3339_millis;
 use rushdino_common::{
     config::{ExperimentsConfig, LimitsConfig},
     Result,
@@ -255,7 +256,7 @@ impl SpendLedger {
         .bind(if decision == Decision::Warn { "warn" } else { "allow" })
         .bind(to_i64(request.prompt_tokens.saturating_add(request.completion_tokens)))
         .bind(estimate)
-        .bind(Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true))
+        .bind(now_rfc3339_millis())
         .execute(&mut **tx)
         .await?;
         Ok(decision)
@@ -310,9 +311,7 @@ impl SpendLedger {
         .bind(usage.map(|(prompt, _)| to_i64(prompt)))
         .bind(usage.map(|(_, completion)| to_i64(completion)))
         .bind(cost)
-        .bind(
-            (status != "unknown").then(|| Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)),
-        )
+        .bind((status != "unknown").then(now_rfc3339_millis))
         .bind(reservation_id)
         .execute(&mut **tx)
         .await?;

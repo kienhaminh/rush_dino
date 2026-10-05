@@ -5,6 +5,7 @@ use std::{
 };
 
 use chrono::Utc;
+use rushdino_common::text::truncate_chars;
 use rushdino_common::{AppError, Result};
 
 /// Manages per-agent task logs stored as Markdown files on disk.
@@ -61,8 +62,8 @@ impl AgentTaskMemory {
         }
 
         let timestamp = Utc::now().to_rfc3339();
-        let task_preview = truncate_str(task, 200);
-        let outcome_preview = truncate_str(outcome, 200);
+        let task_preview = truncate_chars(task, 200);
+        let outcome_preview = truncate_chars(outcome, 200);
 
         let entry = format!(
             "## {timestamp}\n\n**Task**: {task_preview}\n**Outcome**: {outcome_preview}\n\n---\n\n"
@@ -88,18 +89,6 @@ impl AgentTaskMemory {
         let start = lines.len().saturating_sub(100);
         Some(lines[start..].join("\n"))
     }
-}
-
-/// Truncates a string to at most `max_chars` Unicode characters.
-fn truncate_str(s: &str, max_chars: usize) -> &str {
-    if s.chars().count() <= max_chars {
-        return s;
-    }
-    // Walk char indices to find the byte boundary at max_chars chars.
-    s.char_indices()
-        .nth(max_chars)
-        .map(|(byte_idx, _)| &s[..byte_idx])
-        .unwrap_or(s)
 }
 
 #[cfg(test)]

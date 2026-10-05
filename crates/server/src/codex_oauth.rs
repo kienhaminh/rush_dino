@@ -1,7 +1,4 @@
-use std::{
-    path::PathBuf,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::path::PathBuf;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use rushdino_common::{
@@ -59,62 +56,13 @@ impl CodexOAuthSource {
     }
 
     pub(crate) async fn auth(&self, feature: &str) -> Result<CodexOAuthAuth> {
-        let _lock = crate::provider_runtime::OAUTH_REFRESH_LOCK.lock().await;
         let (profile, mut credentials) = self
             .selected(feature)?
             .ok_or_else(|| reconnect(feature, "no connected OpenAI OAuth profile"))?;
-        let secret = credentials
-            .profiles
-            .get(&profile.id)
-            .cloned()
-            .ok_or_else(|| reconnect(feature, "OAuth credentials are unavailable"))?;
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs() as i64;
-        if secret.token_expires_at.is_some_and(|expiry| expiry <= now) {
-            let refresh = secret
-                .refresh_token
-                .as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .ok_or_else(|| reconnect(feature, "OAuth has expired"))?;
-            let client = reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(15))
-                .build()
-                .map_err(|_| reconnect(feature, "OAuth refresh is unavailable"))?;
-            let tokens = rushdino_auth::refresh_access_token(&client, refresh)
+        let token =
+            rushdino_auth::valid_access_token(&profile, &mut credentials, &self.credentials_path)
                 .await
-                .map_err(|_| reconnect(feature, "OAuth could not be refreshed"))?;
-            let mut latest = CredentialsConfig::load_from_path(&self.credentials_path)
-                .map_err(|_| reconnect(feature, "credentials could not be loaded"))?;
-            let latest_secret = latest
-                .profiles
-                .get(&profile.id)
-                .ok_or_else(|| reconnect(feature, "OAuth credentials changed"))?;
-            if latest_secret.refresh_token.as_deref() == Some(refresh) {
-                let target = latest
-                    .profiles
-                    .get_mut(&profile.id)
-                    .expect("selected OAuth profile remains present");
-                target.access_token = Some(tokens.access_token);
-                target.refresh_token = Some(tokens.refresh_token);
-                target.token_expires_at = Some(tokens.expires_at);
-                latest
-                    .save_to_path(&self.credentials_path)
-                    .map_err(|_| reconnect(feature, "refreshed credentials could not be saved"))?;
-                credentials = latest;
-            } else {
-                credentials = latest;
-            }
-        }
-        let token = credentials
-            .profiles
-            .get(&profile.id)
-            .and_then(|secret| secret.access_token.as_deref())
-            .map(str::trim)
-            .filter(|token| !token.is_empty())
-            .ok_or_else(|| reconnect(feature, "OAuth access token is unavailable"))?;
+                .map_err(|_| reconnect(feature, "OAuth has expired"))?;
         if token.len() > 64 * 1024 {
             return Err(reconnect(feature, "OAuth token is invalid"));
         }
@@ -137,7 +85,7 @@ impl CodexOAuthSource {
             .filter(|value| value.len() <= 128)
             .map(str::to_owned);
         Ok(CodexOAuthAuth {
-            access_token: token.to_owned(),
+            access_token: token,
             account_id: account.to_owned(),
             plan_type,
         })

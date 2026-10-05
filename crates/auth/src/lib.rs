@@ -1,6 +1,4 @@
-pub mod catalog;
 pub mod oauth_pkce;
+mod sign_in;
 
-pub use catalog::{auth_options_for_provider, AuthMethod, AuthOption, AuthProviderId};
-pub use oauth_pkce::anthropic::refresh_anthropic_token;
-pub use oauth_pkce::{refresh_access_token, OAuthTokens};
+pub use sign_in::{complete, start, supports_sign_in, valid_access_token};

@@ -1,7 +1,7 @@
 mod pkce;
 mod token;
 
-pub mod anthropic;
+pub(crate) mod anthropic;
 pub mod openrouter;
 
 use std::collections::HashMap;
@@ -12,7 +12,7 @@ use rushdino_common::{AppError, Result};
 
 use pkce::{generate_pkce, random_state};
 use token::exchange_code;
-pub use token::{refresh_access_token, OAuthTokens};
+pub(crate) use token::{refresh_access_token, OAuthTokens};
 
 const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const AUTHORIZE_URL: &str = "https://auth.openai.com/oauth/authorize";
@@ -25,12 +25,12 @@ pub struct PendingOAuthLogin {
     pub auth_url: String,
 }
 
-pub struct RedirectInput {
+pub(crate) struct RedirectInput {
     pub code: Option<String>,
     pub state: Option<String>,
 }
 
-pub fn parse_redirect_input(input: &str) -> RedirectInput {
+pub(crate) fn parse_redirect_input(input: &str) -> RedirectInput {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return RedirectInput {
@@ -62,18 +62,14 @@ pub fn parse_redirect_input(input: &str) -> RedirectInput {
     }
 }
 
-pub fn is_remote() -> bool {
-    if std::env::var("SSH_TTY").is_ok() || std::env::var("SSH_CONNECTION").is_ok() {
-        return true;
-    }
-    #[cfg(target_os = "linux")]
-    if std::env::var("DISPLAY").is_err() && std::env::var("WAYLAND_DISPLAY").is_err() {
-        return true;
-    }
-    false
+fn token_url(override_var: &str, default: &str) -> String {
+    std::env::var(override_var)
+        .ok()
+        .filter(|url| !url.trim().is_empty())
+        .unwrap_or_else(|| default.to_owned())
 }
 
-pub fn build_authorize_url(challenge: &str, state: &str) -> String {
+pub(crate) fn build_authorize_url(challenge: &str, state: &str) -> String {
     let mut url = url::Url::parse(AUTHORIZE_URL).expect("static URL is valid");
     url.query_pairs_mut()
         .append_pair("response_type", "code")
@@ -89,7 +85,7 @@ pub fn build_authorize_url(challenge: &str, state: &str) -> String {
     url.to_string()
 }
 
-pub fn start_login() -> PendingOAuthLogin {
+pub(crate) fn start_login() -> PendingOAuthLogin {
     let (verifier, challenge) = generate_pkce();
     let state = random_state();
     let auth_url = build_authorize_url(&challenge, &state);
@@ -100,7 +96,7 @@ pub fn start_login() -> PendingOAuthLogin {
     }
 }
 
-pub fn extract_authorization_code(input: &str, expected_state: &str) -> Result<String> {
+pub(crate) fn extract_authorization_code(input: &str, expected_state: &str) -> Result<String> {
     let parsed = parse_redirect_input(input);
     if let Some(ref parsed_state) = parsed.state {
         if parsed_state != expected_state {
@@ -114,7 +110,11 @@ pub fn extract_authorization_code(input: &str, expected_state: &str) -> Result<S
         .ok_or_else(|| AppError::Provider("No authorization code found in pasted input".into()))
 }
 
-pub async fn complete_login(client: &Client, code: &str, verifier: &str) -> Result<OAuthTokens> {
+pub(crate) async fn complete_login(
+    client: &Client,
+    code: &str,
+    verifier: &str,
+) -> Result<OAuthTokens> {
     exchange_code(client, code, verifier).await
 }
 

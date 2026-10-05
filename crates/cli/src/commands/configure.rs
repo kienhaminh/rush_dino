@@ -2,7 +2,6 @@ use colored::Colorize;
 use dialoguer::{theme::ColorfulTheme, Input, Password, Select};
 use std::fs;
 
-use rushdino_auth::{auth_options_for_provider, AuthMethod, AuthProviderId};
 use rushdino_common::{init, AppError, Result};
 
 use super::{rewrite_active_provider, rewrite_value, upsert_value};
@@ -110,38 +109,14 @@ pub async fn run(args: ConfigureArgs) -> Result<()> {
             println!("{} Configured Ollama with model {model}", "✔".green());
         }
         "openai" => {
-            let is_headless = rushdino_auth::oauth_pkce::is_remote();
-            if is_headless {
-                println!(
-                    "{} Detected headless or remote environment — using CLI-based authentication only.",
-                    "i".yellow()
-                );
-            }
-
-            let auth_options = auth_options_for_provider(AuthProviderId::OpenAI)
-                .iter()
-                .filter_map(|opt| match opt.method {
-                    AuthMethod::ApiKey => Some("API key"),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            let auth_selection = Select::with_theme(&ColorfulTheme::default())
-                .with_prompt("Choose OpenAI authentication method")
-                .items(&auth_options)
-                .default(0)
+            let key = Password::with_theme(&ColorfulTheme::default())
+                .with_prompt("OPENAI_API_KEY")
+                .allow_empty_password(true)
                 .interact()
-                .unwrap_or(0);
-
-            if auth_options[auth_selection] == "API key" {
-                let key = Password::with_theme(&ColorfulTheme::default())
-                    .with_prompt("OPENAI_API_KEY")
-                    .allow_empty_password(true)
-                    .interact()
-                    .unwrap_or_default();
-                config = rewrite_active_provider(config, "openai");
-                credentials = rewrite_value(credentials, "openai_api_key", &key);
-                println!("{} Configured OpenAI via API key", "✔".green());
-            }
+                .unwrap_or_default();
+            config = rewrite_active_provider(config, "openai");
+            credentials = rewrite_value(credentials, "openai_api_key", &key);
+            println!("{} Configured OpenAI via API key", "✔".green());
         }
         "anthropic" => {
             let auth_options = ["API key", "Skip"];

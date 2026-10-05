@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
+use rushdino_common::digest::sha256_hex;
+use rushdino_common::text::truncate_chars;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 
 use rushdino_common::{config::KnowledgeGraphConfig, jev::JevClient, Result};
@@ -72,8 +73,8 @@ impl KnowledgeGraphService {
             return Ok(stats);
         }
 
-        let clipped = truncate_text(trimmed, self.config.max_extraction_chars as usize);
-        let hash = hash_content(&clipped);
+        let clipped = truncate_chars(trimmed, self.config.max_extraction_chars as usize);
+        let hash = sha256_hex(clipped);
 
         let (source_id, changed) = self
             .repository
@@ -86,7 +87,7 @@ impl KnowledgeGraphService {
         }
 
         if let Some(jev) = &self.jev {
-            match jev.has_durable_fact(&clipped).await {
+            match jev.has_durable_fact(clipped).await {
                 Ok(false) => {
                     stats.skipped = 1;
                     return Ok(stats);
@@ -105,7 +106,7 @@ impl KnowledgeGraphService {
         let triples = extract_triples(
             &self.provider,
             self.chat_hook.as_ref(),
-            &clipped,
+            clipped,
             self.config.max_extraction_chars as usize,
         )
         .await;
@@ -234,17 +235,4 @@ fn format_fact(fact: &GraphFact) -> String {
             fact.evidence[0]
         )
     }
-}
-
-fn hash_content(content: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(content.as_bytes());
-    hex::encode(hasher.finalize())
-}
-
-fn truncate_text(input: &str, max_chars: usize) -> String {
-    if input.chars().count() <= max_chars {
-        return input.to_owned();
-    }
-    input.chars().take(max_chars).collect::<String>()
 }

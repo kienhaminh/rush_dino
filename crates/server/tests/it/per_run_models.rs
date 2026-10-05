@@ -11,7 +11,7 @@ use axum::{
 };
 use futures::{SinkExt, StreamExt};
 use rushdino_common::{
-    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    config::{AuthMethod, BackgroundModel, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
@@ -22,77 +22,36 @@ use crate::support::{self, signed::serve};
 type Captured = Arc<Mutex<Vec<Value>>>;
 
 #[tokio::test]
-async fn legacy_selection_migrates_to_background_without_changing_the_profile() {
+async fn background_choice_without_a_model_keeps_chat_ready_but_not_background() {
     let home = tempfile::tempdir().unwrap();
-    let path = home.path().join("config.toml");
-    std::fs::write(
-        &path,
-        r#"default_profile_id = "local-owner"
-[[profiles]]
-id = "local-owner"
-name = "Local owner"
-provider_kind = "ollama"
-auth_method = "none"
-default_model = "owner-model"
-base_url = "http://127.0.0.1:9"
-"#,
-    )
-    .unwrap();
-    let config = AppConfig::load_from_path(&path).unwrap();
+    let config = AppConfig {
+        profiles: vec![ProviderProfile {
+            id: "local-owner".into(),
+            name: "Local owner".into(),
+            provider_kind: Provider::Ollama,
+            auth_method: AuthMethod::None,
+            default_model: "owner-model".into(),
+            base_url: Some("http://127.0.0.1:9".into()),
+        }],
+        background_model: Some(BackgroundModel::new("local-owner", "")),
+        ..AppConfig::default()
+    };
     let base =
         serve(support::build_test_app(home.path(), config, CredentialsConfig::default()).await)
             .await;
-    let client = reqwest::Client::new();
-    let migrated: Value = client
-        .get(format!("{base}/api/config"))
-        .send()
+    let health: Value = reqwest::get(format!("{base}/healthz"))
         .await
         .unwrap()
         .json()
         .await
         .unwrap();
-    assert_eq!(
-        migrated["background_model"],
-        json!({"profile_id": "local-owner", "model": "owner-model"})
-    );
-    assert_eq!(migrated["profiles"][0]["default_model"], "owner-model");
-    assert!(migrated.get("default_profile_id").is_none());
-    let saved = client
-        .patch(format!("{base}/api/config"))
-        .json(&json!({"agent": {"tool_evaluation": false}}))
-        .send()
-        .await
-        .unwrap();
-    assert!(saved.status().is_success());
-    let stored = std::fs::read_to_string(path).unwrap();
-    assert!(!stored.contains("default_profile_id"));
-    let malformed_home = tempfile::tempdir().unwrap();
-    let mut malformed = AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
-    malformed.background_model.as_mut().unwrap().model.clear();
-    let malformed_base = serve(
-        support::build_test_app(
-            malformed_home.path(),
-            malformed,
-            CredentialsConfig::default(),
-        )
-        .await,
-    )
-    .await;
-    let malformed_health: Value = client
-        .get(format!("{malformed_base}/healthz"))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(malformed_health["chat_ready"], true);
-    assert_eq!(malformed_health["background_ready"], false);
-    let artifact = Path::new(env!("CARGO_TARGET_TMPDIR")).join("background_model_migration.json");
+    assert_eq!(health["chat_ready"], true);
+    assert_eq!(health["background_ready"], false);
+    let artifact = Path::new(env!("CARGO_TARGET_TMPDIR")).join("background_model_empty.json");
     std::fs::create_dir_all(artifact.parent().unwrap()).unwrap();
     std::fs::write(
         artifact,
-        serde_json::to_vec_pretty(&json!({"config": migrated, "storedConfig": stored, "malformedBackgroundHealth": malformed_health})).unwrap(),
+        serde_json::to_vec_pretty(&json!({"backgroundWithoutModelHealth": health})).unwrap(),
     )
     .unwrap();
 }

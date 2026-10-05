@@ -75,7 +75,7 @@ pub(super) async fn command_tx(
         {
             return Err(StoreError::conflict("kill_switch_engaged"));
         }
-        let at = stamp(now());
+        let at = now_rfc3339_millis();
         if command.action == GraphAction::Create {
             if command.expected_version != 0 {
                 return Err(StoreError::conflict("version_conflict"));
@@ -94,8 +94,10 @@ pub(super) async fn command_tx(
                 return Err(StoreError::conflict("plan_id_exists"));
             }
             let revision = uuid::Uuid::new_v4().to_string();
-            let deadline =
-                stamp(now() + chrono::Duration::seconds(budget().max_wall_time_seconds as i64));
+            let deadline = stamp(
+                chrono::Utc::now()
+                    + chrono::Duration::seconds(budget().max_wall_time_seconds as i64),
+            );
             sqlx::query("INSERT INTO works (work_id,owner_id,command_id,request,objective,criteria_json,conversation_id,admission_json,budget_limits_json,deadline_at,state,reason,work_version,event_cursor,revision_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,'queued','draft',1,1,?,?,?)")
                 .bind(work).bind(owner).bind(&command.command_id).bind(&graph.objective).bind(&graph.objective).bind(encode(&graph.criteria)?)
                 .bind(admission.conversation_id).bind(encode(&json!({"kind":"workflow_graph","providerProfileId":admission.provider_profile_id,"model":admission.model,"sourceRunId":admission.source_run_id,"capabilities":["agent"]}))?).bind(encode(&budget())?).bind(deadline).bind(&revision).bind(&at).bind(&at).execute(&mut **tx).await?;
@@ -237,7 +239,7 @@ async fn insert_revision(
     .bind(work)
     .fetch_one(&mut **tx)
     .await?;
-    sqlx::query("INSERT INTO workflow_revisions (revision_id,owner_id,work_id,ordinal,graph_json,graph_digest,created_at) VALUES (?,?,?,?,?,?,?)").bind(id).bind(owner).bind(work).bind(ordinal).bind(encode(graph)?).bind(plan_graph_digest(graph).map_err(|_|StoreError::invalid("invalid_graph"))?).bind(stamp(now())).execute(&mut **tx).await?;
+    sqlx::query("INSERT INTO workflow_revisions (revision_id,owner_id,work_id,ordinal,graph_json,graph_digest,created_at) VALUES (?,?,?,?,?,?,?)").bind(id).bind(owner).bind(work).bind(ordinal).bind(encode(graph)?).bind(plan_graph_digest(graph).map_err(|_|StoreError::invalid("invalid_graph"))?).bind(now_rfc3339_millis()).execute(&mut **tx).await?;
     Ok(())
 }
 

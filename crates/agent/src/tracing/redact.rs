@@ -37,17 +37,7 @@ impl ExcerptRedactor {
         }
         out = self.registry.redact(&out);
         let truncated = out.len() > max_bytes;
-        (truncate_bytes(&out, max_bytes), truncated)
+        out.truncate(out.floor_char_boundary(max_bytes));
+        (out, truncated)
     }
-}
-
-fn truncate_bytes(text: &str, max_bytes: usize) -> String {
-    if text.len() <= max_bytes {
-        return text.to_owned();
-    }
-    let mut end = max_bytes;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text[..end].to_owned()
 }

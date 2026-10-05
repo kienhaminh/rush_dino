@@ -211,15 +211,12 @@ async fn openrouter_oauth_exchange_persists_key_and_returns_only_profile_identit
     assert_eq!(query["state"], native_state);
     assert_eq!(query["key_label"], "RushDino");
     assert_eq!(query["code_challenge_method"], "S256");
-    assert_eq!(
-        world
-            .state
-            .pending_openrouter_oauth
-            .get(session_id)
-            .await
-            .is_some(),
-        true
-    );
+    assert!(world
+        .state
+        .pending_openrouter_oauth
+        .get(session_id)
+        .await
+        .is_some());
     let before = AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
     assert!(
         before.profiles.is_empty(),
@@ -249,15 +246,16 @@ async fn openrouter_oauth_exchange_persists_key_and_returns_only_profile_identit
         .await
         .is_none());
 
-    let requests = world.exchange.requests.lock().unwrap();
-    assert_eq!(requests.len(), 1);
-    let request = &requests[0];
-    assert!(request.authorization.is_none());
-    assert_eq!(request.body["code"], "fixture-code");
-    assert_eq!(request.body["code_challenge_method"], "S256");
-    let verifier = request.body["code_verifier"].as_str().unwrap();
-    assert_eq!(query["code_challenge"], s256(verifier));
-    drop(requests);
+    {
+        let requests = world.exchange.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        let request = &requests[0];
+        assert!(request.authorization.is_none());
+        assert_eq!(request.body["code"], "fixture-code");
+        assert_eq!(request.body["code_challenge_method"], "S256");
+        let verifier = request.body["code_verifier"].as_str().unwrap();
+        assert_eq!(query["code_challenge"], s256(verifier));
+    }
 
     let config = AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
     let profile = config

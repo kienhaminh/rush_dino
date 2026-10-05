@@ -4,8 +4,10 @@ pub(super) mod commands;
 
 use std::{sync::Arc, time::Duration};
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, Utc};
 use rushdino_common::commands::{CommandError, CommandResult, ErrorCode};
+pub(crate) use rushdino_common::time::now_rfc3339_millis as now;
+use rushdino_common::time::rfc3339_millis;
 use rushdino_security::grants::{issue_task_credential, token_digest, Grant};
 use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
@@ -83,10 +85,6 @@ pub(crate) struct NewInvocation<'a> {
     pub reserve: bool,
     /// The trace and parent span the caller runs under, if it carries one.
     pub trace: Option<(&'a str, &'a str)>,
-}
-
-pub(crate) fn now() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
 fn store_error(error: sqlx::Error) -> CommandError {
@@ -761,7 +759,7 @@ pub(crate) async fn record_effect(
 }
 
 pub(crate) fn deadline_after(ms: i64) -> String {
-    (Utc::now() + chrono::Duration::milliseconds(ms)).to_rfc3339_opts(SecondsFormat::Millis, true)
+    rfc3339_millis(Utc::now() + chrono::Duration::milliseconds(ms))
 }
 
 pub(crate) fn task_not_found(task_id: &str) -> CommandError {

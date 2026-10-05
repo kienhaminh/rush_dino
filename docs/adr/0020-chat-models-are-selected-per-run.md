@@ -16,9 +16,6 @@ A fresh home has no synthetic Ollama profile. The local server reports healthy
 while waiting for a provider connection, with separate chat/background readiness
 fields. The desktop shows “Connect a provider to start”.
 
-Existing `default_profile_id` configurations are read as a background choice using
-that profile's seed model. Subsequent saves write only `background_model`.
-
 ## Rationale
 
 A global default coupled an interactive chat choice to unattended work. Explicit

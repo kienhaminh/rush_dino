@@ -11,7 +11,6 @@ use rushdino_common::{
 };
 use rushdino_providers::types::ModelInfo;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
 
 #[path = "openrouter_discovery.rs"]
@@ -76,8 +75,8 @@ pub(crate) fn base_url(profile: &ProviderProfile) -> Result<String> {
 
 fn cache_path(data_dir: &Path, base: &str) -> PathBuf {
     data_dir.join("model-catalogs").join(format!(
-        "openrouter-{:x}.json",
-        Sha256::digest(base.as_bytes())
+        "openrouter-{}.json",
+        rushdino_common::digest::sha256_hex(base)
     ))
 }
 

@@ -268,10 +268,7 @@ struct EpochRetentionSettingsView: View {
     }
 
     private func formattedTime(_ value: String) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let date = formatter.date(from: value) ?? ISO8601DateFormatter().date(from: value)
-        return date?.formatted(date: .abbreviated, time: .shortened) ?? value
+        ServerDate.parse(value).map(ServerDate.dateTime) ?? value
     }
 }
 

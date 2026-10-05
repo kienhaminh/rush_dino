@@ -101,7 +101,7 @@ enum WorkspaceFixtures {
     static func planDetails() throws -> [PlanDetail] {
         let conversation = ConversationSelection.desktopDefaultID
         func at(_ offset: TimeInterval) -> String {
-            ISO8601DateFormatter().string(from: Date().addingTimeInterval(offset))
+            ServerDate.string(from: Date().addingTimeInterval(offset))
         }
         func node(
             _ id: String, agent: String, after: [String], takes: [String], makes: [String], limit: Int = 900,
@@ -195,7 +195,7 @@ enum WorkspaceFixtures {
 
     static func automations() throws -> ([CronJob], [String: [CronRun]]) {
         func at(_ offset: TimeInterval) -> String {
-            ISO8601DateFormatter().string(from: Date().addingTimeInterval(offset))
+            ServerDate.string(from: Date().addingTimeInterval(offset))
         }
         func quoted(_ text: String?) -> String { text.map { "\"\($0)\"" } ?? "null" }
         let day: TimeInterval = 86_400

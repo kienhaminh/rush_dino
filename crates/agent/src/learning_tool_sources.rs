@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 
+use rushdino_common::digest::sha256_hex;
 use rushdino_common::Result;
 use serde_json::{json, Value};
 use sqlx::Row;
 
 use crate::{
     engine::AgentEngine,
-    learning_review_sources::{sha256, EpisodeRow, LearningSourcePrompt},
+    learning_review_sources::{EpisodeRow, LearningSourcePrompt},
     learning_reviews::LearningEvidence,
 };
 
@@ -79,7 +80,7 @@ impl AgentEngine {
                             .try_get::<Option<String>, _>("epoch_id")?
                             .unwrap_or_else(|| run.epoch_id.clone()),
                         source_id: source_id.clone(),
-                        source_hash: sha256(&source_text),
+                        source_hash: sha256_hex(&source_text),
                         quote: String::new(),
                         source_text: source_text.clone(),
                         trace_id: Some(run.trace_id.clone()),

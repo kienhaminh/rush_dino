@@ -3,7 +3,8 @@ use std::collections::HashSet;
 use rushdino_common::{AppError, Result};
 use serde::Serialize;
 
-use crate::learning_review_sources::{sha256, LearningReviewCorpus};
+use crate::learning_review_sources::LearningReviewCorpus;
+use rushdino_common::digest::sha256_hex;
 
 impl LearningReviewCorpus {
     pub(crate) fn limit_prompt_bytes(&mut self, budget: usize) -> Result<()> {
@@ -38,7 +39,7 @@ impl LearningReviewCorpus {
         self.sources.retain(|id, _| retained.contains(id.as_str()));
         self.analyzed_episodes = self.episodes.len();
         self.skipped_episodes += original_count - self.episodes.len();
-        self.corpus_hash = sha256(&encoded(&(&self.corpus_hash, budget, &self.episodes))?);
+        self.corpus_hash = sha256_hex(&encoded(&(&self.corpus_hash, budget, &self.episodes))?);
         Ok(())
     }
 }

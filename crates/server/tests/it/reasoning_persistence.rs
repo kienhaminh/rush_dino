@@ -74,11 +74,11 @@ async fn anthropic(State(captured): State<Captured>, Json(body): Json<Value>) ->
         if streaming {
             return sse(&[
                 json!({"type": "message_start", "message": {"usage": {"input_tokens": 10}}}),
-                json!({"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": call_id, "name": "message", "input": {}}}),
-                json!({"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": card.to_string()}}),
+                json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}}),
+                json!({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": PLAN_THOUGHT}}),
                 json!({"type": "content_block_stop", "index": 0}),
-                json!({"type": "content_block_start", "index": 1, "content_block": {"type": "thinking", "thinking": ""}}),
-                json!({"type": "content_block_delta", "index": 1, "delta": {"type": "thinking_delta", "thinking": PLAN_THOUGHT}}),
+                json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": call_id, "name": "message", "input": {}}}),
+                json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": card.to_string()}}),
                 json!({"type": "content_block_stop", "index": 1}),
                 json!({"type": "message_delta", "usage": {"output_tokens": 2}}),
                 json!({"type": "message_stop"}),
@@ -147,7 +147,8 @@ async fn create_conversation(client: &reqwest::Client, base: &str) -> String {
 // Failure modes: the blocking turn drops reasoning the provider returned; one path
 // keeps reasoning only on the final reply and loses it on the tool-call message;
 // the streamed turn persists reasoning the blocking turn does not, so the same
-// conversation reads differently depending on the transport that ran it.
+// conversation reads differently depending on the transport that ran it; the streamed
+// tool call loses its arguments when a thinking block comes before it.
 #[tokio::test]
 async fn blocking_and_streamed_turns_persist_the_same_reasoning() {
     let home = tempfile::tempdir().unwrap();

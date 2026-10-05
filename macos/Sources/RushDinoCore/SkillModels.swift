@@ -39,9 +39,7 @@ public struct SkillEvalRun: Decodable, Hashable, Sendable {
     }
 
     public var date: Date? {
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return fractional.date(from: at) ?? ISO8601DateFormatter().date(from: at)
+        ServerDate.parse(at)
     }
 }
 

@@ -9,9 +9,9 @@ use std::{
 };
 
 use rushdino_common::config::ProcessConfig;
+use rushdino_common::digest::sha256_hex;
 use rushdino_supervisor::protocol::{self, PROTOCOL};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 const READY: Duration = Duration::from_secs(5);
 const CALL: Duration = Duration::from_secs(15);
@@ -61,9 +61,7 @@ pub struct Backend {
 }
 
 fn sha256_file(path: &Path) -> Option<String> {
-    std::fs::read(path)
-        .ok()
-        .map(|bytes| format!("{:x}", Sha256::digest(bytes)))
+    std::fs::read(path).ok().map(sha256_hex)
 }
 
 fn qualified_host() -> Result<(), String> {
@@ -155,7 +153,7 @@ impl Backend {
     }
 
     pub(crate) fn supervisor_home(&self, task_id: &str) -> PathBuf {
-        let digest = format!("{:x}", Sha256::digest(task_id.as_bytes()));
+        let digest = sha256_hex(task_id);
         self.supervisor_root().join(&digest[..16])
     }
 
