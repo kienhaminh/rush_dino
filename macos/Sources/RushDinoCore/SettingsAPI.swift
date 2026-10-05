@@ -156,7 +156,31 @@ public struct ProviderProfileSummary: Decodable, Identifiable, Hashable, Sendabl
         if !options.contains(where: { $0.id == defaultModel }) {
             options.insert(AvailableModel(id: defaultModel, name: nil), at: 0)
         }
-        return options
+        let promoted = options.filter(\.isNewFree).sorted {
+            if $0.isStealth != $1.isStealth { return $0.isStealth }
+            return ($0.openRouter?.freeDetectedAt ?? 0) > ($1.openRouter?.freeDetectedAt ?? 0)
+        }
+        let promotedIDs = Set(promoted.map(\.id))
+        return promoted + options.filter { !promotedIDs.contains($0.id) }
+    }
+}
+
+public struct OpenRouterModelMetadata: Decodable, Hashable, Sendable {
+    public let isFree: Bool
+    public let isStealth: Bool
+    public let freeDetectedAt: TimeInterval?
+
+    enum CodingKeys: String, CodingKey {
+        case isFree = "is_free"
+        case isStealth = "is_stealth"
+        case freeDetectedAt = "free_detected_at"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        isFree = try container.decodeIfPresent(Bool.self, forKey: .isFree) ?? false
+        isStealth = try container.decodeIfPresent(Bool.self, forKey: .isStealth) ?? false
+        freeDetectedAt = try container.decodeIfPresent(TimeInterval.self, forKey: .freeDetectedAt)
     }
 }
 
@@ -164,13 +188,29 @@ public struct ProviderProfileSummary: Decodable, Identifiable, Hashable, Sendabl
 public struct AvailableModel: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public let name: String?
+    public let openRouter: OpenRouterModelMetadata?
 
-    public init(id: String, name: String?) {
+    enum CodingKeys: String, CodingKey {
+        case id, name
+        case openRouter = "openrouter"
+    }
+
+    public init(id: String, name: String?, openRouter: OpenRouterModelMetadata? = nil) {
         self.id = id
         self.name = name
+        self.openRouter = openRouter
     }
 
     public var displayName: String { name?.isEmpty == false ? name! : id }
+    public var isFree: Bool { openRouter?.isFree == true }
+    public var isStealth: Bool { openRouter?.isStealth == true }
+    public var isNewFree: Bool { isNewFree(at: .now) }
+
+    public func isNewFree(at now: Date = .now) -> Bool {
+        guard isFree, let detectedAt = openRouter?.freeDetectedAt else { return false }
+        let age = now.timeIntervalSince1970 - detectedAt
+        return age >= 0 && age < 7 * 24 * 60 * 60
+    }
 }
 
 public struct ProviderCatalogSync: Decodable, Sendable {

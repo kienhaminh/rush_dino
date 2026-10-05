@@ -47,6 +47,7 @@ mod model_routing;
 mod model_switch_context;
 mod model_tiers;
 mod openrouter;
+mod openrouter_discovery;
 mod pause_deadline;
 mod per_run_models;
 mod plan_run_admission_epoch;

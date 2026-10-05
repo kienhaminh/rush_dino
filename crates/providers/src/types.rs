@@ -181,6 +181,16 @@ pub struct ModelInfo {
     pub description: Option<String>,
     pub context_window: Option<u32>,
     pub is_reasoning: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub openrouter: Option<OpenRouterModelInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OpenRouterModelInfo {
+    pub is_free: bool,
+    pub is_stealth: bool,
+    pub created_at: Option<i64>,
+    pub free_detected_at: Option<i64>,
 }
 
 /// Authentication method for OpenAI-compatible providers.

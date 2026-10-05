@@ -28,7 +28,10 @@ fn fixture(id: &str) -> Value {
 }
 
 async fn chat(headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    assert_eq!(headers["authorization"], "Bearer fixture-openrouter-key");
+    assert_eq!(
+        headers["authorization"],
+        "Bearer sk-or-v1-fixture-openrouter-key"
+    );
     assert!(body.get("max_completion_tokens").is_none());
     assert!(body.get("store").is_none());
     let chunk = json!({"choices": [{"index": 0, "delta": {"content": body["model"]}, "finish_reason": "stop"}]});
@@ -45,7 +48,7 @@ async fn create(
     upstream: &str,
     auth: &str,
 ) -> reqwest::Response {
-    client.post(format!("{base}/api/profiles")).json(&json!({"name": "OpenRouter fixture", "provider_kind": "openrouter", "auth_method": auth, "default_model": "openrouter/auto", "base_url": format!("{upstream}/api/v1"), "api_key": "fixture-openrouter-key"})).send().await.unwrap()
+    client.post(format!("{base}/api/profiles")).json(&json!({"name": "OpenRouter fixture", "provider_kind": "openrouter", "auth_method": auth, "default_model": "openrouter/auto", "base_url": format!("{upstream}/api/v1"), "api_key": "sk-or-v1-fixture-openrouter-key"})).send().await.unwrap()
 }
 
 // Failure cases: unsupported auth, stale/partial catalogs, loss after restart,
@@ -85,6 +88,22 @@ async fn sync_catalog_select_model_and_keep_last_good_snapshot() {
     );
     let profile: Value = response.json().await.unwrap();
     let id = profile["id"].as_str().unwrap();
+    let listed: Value = client
+        .get(format!("{base}/api/profiles"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        listed.as_array().unwrap().len(),
+        1,
+        "OpenRouter keys must not produce an OpenAI profile: {listed}"
+    );
+    assert_eq!(listed[0]["id"], id);
     let models_url = format!("{base}/api/providers/{id}/models");
     let response = client.get(&models_url).send().await.unwrap();
     assert!(response.status().is_success());
@@ -201,7 +220,7 @@ async fn sync_catalog_select_model_and_keep_last_good_snapshot() {
     let cache_dir = home.path().join("model-catalogs");
     for entry in std::fs::read_dir(cache_dir).unwrap() {
         let bytes = std::fs::read_to_string(entry.unwrap().path()).unwrap();
-        assert!(!bytes.contains("fixture-openrouter-key"));
+        assert!(!bytes.contains("sk-or-v1-fixture-openrouter-key"));
     }
     let artifact = Path::new(env!("CARGO_TARGET_TMPDIR")).join("openrouter-sync.json");
     std::fs::create_dir_all(artifact.parent().unwrap()).unwrap();

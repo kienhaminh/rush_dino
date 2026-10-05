@@ -169,7 +169,7 @@ async fn provider_model_routes_report_catalog_metadata_without_provider_or_crede
     let (status, _, listed_profiles_json) = get_json(&app, "/api/profiles").await;
     assert_eq!(status, StatusCode::OK);
     let listed_profiles = listed_profiles_json.as_array().unwrap();
-    assert_eq!(listed_profiles.len(), profiles.len() + 1);
+    assert_eq!(listed_profiles.len(), profiles.len());
     for profile in &profiles {
         assert!(listed_profiles
             .iter()
@@ -183,8 +183,10 @@ async fn provider_model_routes_report_catalog_metadata_without_provider_or_crede
                 .any(|profile| listed["id"].as_str() == Some(profile.id.as_str()))
         })
         .collect();
-    assert_eq!(extra_profiles.len(), 1);
-    assert_eq!(extra_profiles[0]["id"], "openai");
+    assert!(
+        extra_profiles.is_empty(),
+        "configured providers must not produce duplicate synthetic profiles"
+    );
     let serialized_profiles = listed_profiles_json.to_string();
     for secret in expected_secrets {
         assert!(

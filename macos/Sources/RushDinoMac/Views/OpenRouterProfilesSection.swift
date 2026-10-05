@@ -29,6 +29,7 @@ struct OpenRouterProfilesSection: View {
             } else {
                 ForEach(profiles) { profile in
                     profileRow(profile)
+                    newFreeModels(profile)
                 }
                 SettingsRow(label: "Add another profile") {
                     Button("Add profile…") { showingAddProfile = true }
@@ -56,6 +57,9 @@ struct OpenRouterProfilesSection: View {
             Button("Cancel", role: .cancel) { profileToRemove = nil }
         } message: {
             Text("The profile’s saved API key will also be removed.")
+        }
+        .task {
+            await store.refreshOpenRouterCatalogsWhileVisible()
         }
     }
 
@@ -90,6 +94,7 @@ struct OpenRouterProfilesSection: View {
                     } label: {
                         HStack {
                             Text(model.displayName)
+                            ModelMetadataBadges(model: model)
                             if store.chatModelChoice == ProviderModelChoice(profileID: profile.id, model: model.id) {
                                 Image(systemName: "checkmark")
                             }
@@ -128,6 +133,39 @@ struct OpenRouterProfilesSection: View {
             }
             .buttonStyle(.settings(.destructiveLink))
             .disabled(store.settingsBusy)
+        }
+    }
+
+    private func newFreeModels(_ profile: ProviderProfileSummary) -> some View {
+        let models = (store.availableModels[profile.id] ?? [])
+            .filter(\.isNewFree)
+            .sorted {
+                if $0.isStealth != $1.isStealth { return $0.isStealth }
+                return ($0.openRouter?.freeDetectedAt ?? 0) > ($1.openRouter?.freeDetectedAt ?? 0)
+            }
+        return SettingsGroup(
+            title: "New free models",
+            empty: models.isEmpty,
+            emptyText: "No new free models are listed. Automatic catalog scans continue while the server runs; this page refreshes the cached catalog every minute.",
+            footer: "New lasts seven days after first detection. Stealth is a heuristic based on the model namespace or description, not verified model identity."
+        ) {
+            ForEach(models) { model in
+                SettingsRow(
+                    label: model.displayName,
+                    detail: model.id,
+                    status: StatusLine(
+                        dot: .live,
+                        text: model.isStealth ? "New · Free · Stealth" : "New · Free"
+                    )
+                ) {
+                    Button("Use model") {
+                        store.switchChatModel(profileID: profile.id, model: model.id)
+                    }
+                    .buttonStyle(.settings(.soft))
+                    .disabled(store.settingsBusy || store.profilesLoading)
+                    .help("Use this model for chat.")
+                }
+            }
         }
     }
 }
