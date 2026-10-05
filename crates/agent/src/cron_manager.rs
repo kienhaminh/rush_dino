@@ -752,22 +752,12 @@ fn parse_timezone(tz: &str) -> Result<Tz> {
         .map_err(|_| AppError::Validation(format!("invalid timezone: {tz}")))
 }
 
-/// Detect the system's IANA timezone name, falling back to UTC offset.
+/// The system's IANA time zone, else a fixed `Etc/GMT` zone for the current UTC offset.
 fn detect_system_timezone() -> String {
-    // Try iana-time-zone crate-style detection via chrono
-    let local_now = Local::now();
-    let offset = local_now.offset().local_minus_utc();
-    // Try to match the offset against known IANA timezones.
-    // For a reliable result, use the TZ env var or platform detection.
-    if let Ok(tz_name) = std::env::var("TZ") {
-        if !tz_name.is_empty() {
-            if let Ok(_tz) = tz_name.parse::<Tz>() {
-                return tz_name;
-            }
-        }
+    if let Some((name, _)) = crate::runtime_context::system_time_zone() {
+        return name;
     }
-    // Fallback: map UTC offset to a fixed Etc/GMT timezone
-    let hours = offset / 3600;
+    let hours = Local::now().offset().local_minus_utc() / 3600;
     if hours == 0 {
         "UTC".to_owned()
     } else {
