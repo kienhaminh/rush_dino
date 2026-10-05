@@ -8,6 +8,7 @@ pub mod compaction;
 pub mod context;
 pub mod conversation;
 mod conversation_mapper;
+mod cron_expr;
 pub mod cron_manager;
 pub mod danger;
 pub mod engine;
