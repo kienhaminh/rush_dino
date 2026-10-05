@@ -1,5 +1,7 @@
 # ADR 0020: Select chat models per run and configure background work separately
 
+Status: accepted; its background-work part is superseded by [0021](0021-background-runs-derive-their-model.md)
+
 ## Decision
 
 The chat picker keeps a local provider/model choice and sends it with each HTTP or

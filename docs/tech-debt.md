@@ -17,6 +17,8 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 
 ## Model selection (ADR 0019)
 
+- **Spend estimates for some background work use the engine's provider, not the derived one (ADR 0021).** `graph_claim(engine.plan_provider(), engine.plan_subscription())` in `plan_dispatch.rs` reserves a Plan node's budget under the engine's provider kind even when the Plan is pinned to another profile, and `run_cron_job` prechecks spend against `self.provider`. Pass the pinned or derived provider into both.
+- **The last chat pick lives only as long as desktop run history.** It is read from `runtime_runs`; if those rows are pruned, background work falls back to the first profile that resolves. Project-scoped chat requests do not record a pick.
 - **Auto adds up to two seconds to each Main chat message.** Jev's tier choice was checked on four messages with the real API (greetings to `fast`/`low`, hard tasks to `deep`/`high`); how it splits the middle between `balanced` and the ends is unmeasured. Add cases to `jev_calibration::jev_routes_easy_and_hard_messages_to_different_tiers` and read `jev_routing.json`.
 - **Auto covers Main's chat turns only**, not Project PM inbox turns, Plan nodes or Agents with a pinned model or tier.
 - **The missing-key warning is untested in the app.** `hasTypeSafeKey` is compiled but no test or smoke step asserts the picker or the panel text.

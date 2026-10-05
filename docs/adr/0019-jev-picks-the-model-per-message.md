@@ -1,6 +1,6 @@
 # Jev picks the model tier and reasoning effort of each chat message
 
-Status: accepted
+Status: accepted, amended by [0021](0021-background-runs-derive-their-model.md)
 
 ## Context
 
@@ -19,3 +19,7 @@ The chat picker makes the user choose a model and an effort for every kind of me
 - Each Main chat message waits up to two seconds for Jev in auto mode.
 - The tier thresholds are Jev's; `jev_routing.json` from `jev_calibration::jev_routes_easy_and_hard_messages_to_different_tiers` with a real key shows where it puts easy and hard messages.
 - Auto does not cover Project PM inbox turns, Plan nodes or Agents with a pinned model or tier.
+
+## Amendment (ADR 0021)
+
+"Background runs use the explicit background model (ADR 0020)" no longer holds: background runs use the provider of the last chat pick, and Jev picks their tier and effort as it does here. Everything else stands.

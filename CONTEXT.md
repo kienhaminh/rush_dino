@@ -33,6 +33,10 @@ _Avoid_: Model level, model size
 How Main's chat turns choose a model and reasoning effort: `manual` uses the chat picker's choice, `auto` has Jev pick a Model tier and an effort for each message and falls back to that provider's seed model when it cannot.
 _Avoid_: Model routing mode
 
+**Background provider**:
+The provider profile unattended work (cron, the agent inbox, Project PM turns, Plans, Telegram, background sessions) runs on: the profile of the last Main chat request that named one, else the first profile that resolves. Jev picks the Model tier and effort within it.
+_Avoid_: Background model
+
 **Temperament**:
 The personality an Agent is given once, when it is created: one primary trait and at most one secondary trait, stored on the Agent, written into its instructions as manner and never as lower quality, and drawn by its Avatar. It never changes; a different personality means removing the Agent and creating a new one.
 _Avoid_: Persona, mood

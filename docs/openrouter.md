@@ -4,7 +4,7 @@ In the desktop app, open Settings → Providers and choose **Sign in with OpenRo
 and press **Open sign-in page**, or add a connection with an API key. The key is
 saved in `credentials.toml`; the profile and chosen default model are saved in
 `config.toml`. Select this connection and a model in
-the chat model picker, or select it for background work.
+the chat model picker; background work follows the last connection picked there.
 
 Browser sign-in uses OpenRouter's PKCE S256 flow. RushDino starts a loopback
 callback listener on a free localhost port before opening the browser. OpenRouter
