@@ -1,0 +1,32 @@
+# Development procedures
+
+## Worktrees and build isolation
+
+- Keep at most five active worktrees. Remove each merged checkout with `git worktree remove .worktrees/<topic>`.
+- Give every checkout its own `target/`; parallel builds cannot share one because they overwrite workspace-crate artifacts. The local, gitignored `.cargo/config.toml` uses `sccache` as `rustc-wrapper`; install `sccache` before building and copy that config into new worktrees.
+- From the main checkout, create and prepare a worktree with:
+
+  ```sh
+  git worktree add .worktrees/<topic> -b <type>/<topic> dev
+  mkdir -p .worktrees/<topic>/.cargo
+  cp .cargo/config.toml .worktrees/<topic>/.cargo/
+  cp -c -R target .worktrees/<topic>/target
+  ```
+
+  `cp -c -R` reuses existing artifacts through APFS copy-on-write while keeping each checkout's output separate.
+
+## Dependencies and build output
+
+- `crates/workspace-hack` is generated from `.config/hakari.toml`; change it only through `cargo hakari`. After adding or changing a dependency, or adding a workspace member, run `cargo hakari generate && cargo hakari manage-deps` and include the generated changes. Install with `cargo install --locked cargo-hakari` when needed.
+- Build with the configured profile and features. Per-command `--features`, `RUSTFLAGS`, or `CARGO_INCREMENTAL` creates another artifact set.
+- A `Cargo.lock` change leaves an old artifact set. Remove it with `scripts/prune-target.sh`; `scripts/prune-target.sh install` installs hooks once per clone, and they prune on merges, checkouts, or rebases that change `Cargo.lock`. Run `cargo clean` after a Rust toolchain upgrade.
+
+## Dead-code analysis
+
+- `python3 scripts/deadcode.py --build` finds unused dependencies, unreferenced public items, uncompiled Rust files, and unmentioned scripts. It requires `cargo-machete`, installable with `cargo install --locked cargo-machete`.
+- Before removing findings, run `--full` for per-symbol Rust references and Swift analysis with periphery 3.8.0. Set `RUST_ANALYZER="rustup run 1.98.0 rust-analyzer"`; older versions miss method calls. Let the compiler confirm Rust removals, and record kept findings with reasons in `.config/deadcode.toml`.
+
+## Focused development tools
+
+- For changes affecting boot time, memory, or turn latency, run `python3 scripts/benchmark.py` before and after, then compare with `--compare <earlier results.json>`. It uses a disposable home and mock LLM.
+- For macOS live development, `./scripts/dev-watch.sh` rebuilds and reloads when `macos/Sources` changes.

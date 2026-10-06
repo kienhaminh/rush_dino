@@ -1,0 +1,47 @@
+# Coding and test standards
+
+## Behavior and ownership
+
+- Preserve observable contracts across HTTP, CLI, and agent tools: response shapes, refusal codes, ordering, persistence, cancellation, and recovery. Coordinate intentional breaking changes with every consumer.
+- Enforce required files, schema, scope, and workspace invariants in code at request admission.
+- In crates that depend on `common`, use `rushdino_common::Result` / `AppError`; keep `security`'s error types and dependency direction independent. Use runtime `sqlx::query(...)` with bound parameters. Log background-task failures with `tracing` and keep the server running.
+- Keep async cancellation, shutdown, cleanup, and recovery with the owner of the work or child process. Share behavior only when lifecycle and error contracts agree.
+- Keep comments short and limited to contracts or invariants. Put rationale in a commit or ADR. Remove dead code found in the task; remove a feature from routes, aliases, startup wiring, tests, and docs.
+
+## Schema
+
+- Put each semantic change in a new `crates/common/migrations/<UTC YYYYMMDDHHMMSS>_description.sql`. Never edit a merged migration; update [docs/schema.md](docs/schema.md).
+
+## Testing
+
+- Write unit tests before the implementation they cover. Highly prefer E2E tests as the sole testing mechanism; use them for complex behavior and save a verifiable, repeatable artifact at the end of each E2E run. When isolation is necessary, enumerate failure modes before writing the test and implementation.
+- Assert observable behavior and cover distinct failure modes; keep meaningful checks intact.
+- Put Rust unit tests in sibling `foo_tests.rs` files wired from `foo.rs` with `#[cfg(test)]` and `#[path = "foo_tests.rs"]`. Register integration modules in `crates/<crate>/tests/it/main.rs`; use `tests/support/` for shared fixtures.
+- Test modules run in parallel in one process. Give each test its own temporary state and `RUSHDINO_HOME`, bind listeners to `127.0.0.1:0`, and pass child environment with `Command::env` rather than setting process-wide variables.
+
+## Runtime and product
+
+- Use a disposable `RUSHDINO_HOME=<tmpdir>` for manual runs and tests. Store secrets in `credentials.toml`, never `config.toml`; keep secrets out of logs, traces, errors, and evidence artifacts.
+- The desktop app manages Telegram connections and agent questions. The CLI handles bootstrap, service control, and hard repair.
+- Every UI change updates `docs/design/mock.html` in the same task, including affected screens, interactions, and states.
+- For brand changes, follow [docs/brand/BRAND.md](docs/brand/BRAND.md). Mirror `docs/brand/tokens.json` in `macos/Sources/RushDinoMac/Theme.swift` and `landing/app/globals.css`; after token changes run `python3 scripts/brand-preview.py`.
+
+## Verification
+
+- Before calling work done and before every push, all three workspace checks must pass:
+
+  ```sh
+  cargo check --workspace
+  cargo clippy --workspace -- -D warnings
+  cargo test --workspace
+  ```
+
+- Run focused checks while iterating. Format touched Rust files with `cargo fmt -p <crate>` or `rustfmt <file>`.
+- For macOS, use `./scripts/build-and-run.sh [smoke|release]` and `cd macos && swift test`. For landing, use `landing/package.json`; capture screenshots with `node scripts/landing-shots.mjs`.
+
+## Git
+
+- Branch from an up-to-date `dev`; PRs target `dev`; `main` is release-only.
+- Use branch names `<type>/<topic>` and commit subjects `<type>(<scope>): <subject>`. Types are `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `ci`, and `chore`; CI commits use `ci: <subject>`.
+- Keep `<topic>` short and kebab-case. Use the crate or area as `<scope>`, without the `rushdino-` prefix. Subjects are imperative, lowercase, under about 72 characters, and have no trailing period.
+- Keep one logical change per commit; explain non-obvious reasons in the body. Breaking config, API, or schema changes use `feat(<scope>)!:` and a `BREAKING CHANGE:` footer.
