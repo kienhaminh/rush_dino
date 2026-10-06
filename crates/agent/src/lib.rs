@@ -9,6 +9,7 @@ pub mod compaction;
 pub mod context;
 pub mod conversation;
 mod conversation_mapper;
+mod conversation_storage;
 mod cron_expr;
 pub mod cron_manager;
 mod cron_runs;
